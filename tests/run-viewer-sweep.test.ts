@@ -64,14 +64,14 @@ function addRun(root: string, cell: string, status = 'complete'): string {
   const data = join(root, cell, 'data')
   const store = new Store(data)
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const persona = createProjectPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'owner_a', roleLabel: 'Owner' },
     ...{ originAllowlist: [ORIGIN], authKind: 'bearer', secret: LOGIN, canaryMarkers: [] },
   })
   const { id } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
     ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

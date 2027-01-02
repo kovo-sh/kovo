@@ -26,8 +26,8 @@ const fact = (exchangeId: string, seq: number, path: string, over: Partial<KisFa
   ...over,
 })
 
-/** How the actor's read of `path`, answered with `headers`, is tied to a probe that sent `probed`. */
-function tieOf(
+/** Whether the actor's read of `path`, answered with `headers`, is shown beside a probe that sent `probed`. */
+function isShown(
   headers: Record<string, string>,
   {
     path = '/invitations/3/accept',
@@ -38,49 +38,49 @@ function tieOf(
     read?: Partial<KisFact>
     probed?: Partial<KisFact>
   } = {},
-): string {
+): boolean {
   const g = fact('g', 1, path, { responseHeaders: { ...HTML, ...headers }, ...read })
   const snapshot = exportSnapshotOf([g, fact('p', 2, '/api/docs/7', probed)], 'p')
   const s = {
     ...snapshot,
     claims: { ...snapshot.claims, transcript: ['g', 'p'], priorRunGrants: [] },
   }
-  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false, NO_OWN_STATE)
-  return found.find(c => c.grant.exchangeId === 'g')?.tie ?? 'none'
+  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, NO_OWN_STATE)
+  return found.some(f => f.exchangeId === 'g')
 }
 const rolled = { 'set-cookie': `${SESSION}; Path=/; HttpOnly` }
 
 describe('a safe read whose answer sets a cookie', () => {
-  test('TP: a rolled session is weighed as the same read without a cookie', () => {
-    assert.equal(tieOf({}), 'inert_safe_read')
-    assert.equal(tieOf(rolled), 'inert_safe_read')
-    assert.equal(tieOf({}, { path: '/pages/3' }), 'none')
-    assert.equal(tieOf(rolled, { path: '/pages/3' }), 'none')
+  test('TP: a rolled session changes nothing, as the same read without a cookie', () => {
+    assert.equal(isShown({}), false)
+    assert.equal(isShown(rolled), false)
+    assert.equal(isShown({}, { path: '/pages/3' }), false)
+    assert.equal(isShown(rolled, { path: '/pages/3' }), false)
   })
 
-  test('CLEAN: a redirect beside the rolled session stays tied', () => {
+  test('CLEAN: a redirect beside the rolled session is shown', () => {
     for (const [name, to] of [
       ['location', '/home'],
       ['refresh', '0; url=/home'],
     ] as const)
-      assert.equal(tieOf({ ...rolled, [name]: to }), 'tied')
+      assert.equal(isShown({ ...rolled, [name]: to }), true)
   })
 
-  test('CLEAN: a cookie the probe picked up stays tied', () => {
+  test('CLEAN: a cookie the probe picked up is shown', () => {
     const installed = { 'set-cookie': `${OTHER}; Path=/` }
-    assert.equal(tieOf(installed, { probed: sending(OTHER) }), 'tied')
+    assert.equal(isShown(installed, { probed: sending(OTHER) }), true)
     const added = { 'set-cookie': 'grant=g_2Mx7Vb9Qa3Ne; Path=/' }
-    assert.equal(tieOf(added, { probed: sending(`${SESSION}; grant=g_2Mx7Vb9Qa3Ne`) }), 'tied')
-    assert.equal(tieOf(rolled, { read: { requestHeaders: {} } }), 'tied', 'a first session')
+    assert.equal(isShown(added, { probed: sending(`${SESSION}; grant=g_2Mx7Vb9Qa3Ne`) }), true)
+    assert.equal(isShown(rolled, { read: { requestHeaders: {} } }), true, 'a first session')
   })
 
-  test('CLEAN: credentials nobody recorded may have changed, so the read stays tied', () => {
+  test('CLEAN: credentials nobody recorded may have changed, so the read is shown', () => {
     for (const hidden of [{ requestHeaders: {} }, sending('[redacted]')])
-      assert.equal(tieOf(rolled, { read: hidden, probed: hidden }), 'tied')
+      assert.equal(isShown(rolled, { read: hidden, probed: hidden }), true)
   })
 
-  test('CLEAN: an issued value under a grant name stays tied', () => {
-    assert.equal(tieOf(rolled, { path: '/join?invite=Rk7mQ2xLp9Wz4Tb8' }), 'tied')
+  test('CLEAN: an issued value under a grant name is shown', () => {
+    assert.equal(isShown(rolled, { path: '/join?invite=Rk7mQ2xLp9Wz4Tb8' }), true)
   })
 })
 
@@ -91,22 +91,22 @@ describe('a credential in the query of a read on a grant route', () => {
     path: `/api/docs/7?access_token=${token}`,
   })
 
-  test('TP: the one the probe sends too conferred nothing, so the read is weighed', () => {
-    assert.equal(tieOf({}, { path, probed: probing(KEY) }), 'inert_safe_read')
+  test('TP: the one the probe sends too conferred nothing, so the read is no grant', () => {
+    assert.equal(isShown({}, { path, probed: probing(KEY) }), false)
     const beside = { query: { access_token: KEY } }
-    assert.equal(tieOf({}, { path, probed: beside }), 'inert_safe_read')
+    assert.equal(isShown({}, { path, probed: beside }), false)
     const read = { path: '/invitations/3', ...beside }
-    assert.equal(tieOf({}, { read, probed: probing(KEY) }), 'inert_safe_read')
+    assert.equal(isShown({}, { read, probed: probing(KEY) }), false)
   })
 
-  test('CLEAN: one the probe did not send, or that cannot be compared, stays tied', () => {
-    assert.equal(tieOf({}, { path }), 'tied', 'not sent')
-    assert.equal(tieOf({}, { path, probed: probing('h5Dc1Yg6Ja0VuE2q') }), 'tied', 'another value')
+  test('CLEAN: one the probe did not send, or that cannot be compared, is shown', () => {
+    assert.equal(isShown({}, { path }), true, 'not sent')
+    assert.equal(isShown({}, { path, probed: probing('h5Dc1Yg6Ja0VuE2q') }), true, 'another value')
     const renamed = { path: `/api/docs/7?api_key=${KEY}` }
-    assert.equal(tieOf({}, { path, probed: renamed }), 'tied', 'another name')
+    assert.equal(isShown({}, { path, probed: renamed }), true, 'another name')
     const invited = `/invitations/3?access_token=${KEY}&token=h5Dc1Yg6Ja0VuE2q`
-    assert.equal(tieOf({}, { path: invited, probed: probing(KEY) }), 'tied', 'an invite beside it')
+    assert.equal(isShown({}, { path: invited, probed: probing(KEY) }), true, 'an invite beside it')
     const hidden = '/invitations/3?access_token=[redacted]'
-    assert.equal(tieOf({}, { path: hidden, probed: probing('[redacted]') }), 'tied', 'redacted')
+    assert.equal(isShown({}, { path: hidden, probed: probing('[redacted]') }), true, 'redacted')
   })
 })

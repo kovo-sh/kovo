@@ -29,7 +29,6 @@ const project = (environment: 'local-lab' | 'public') =>
     requestId: randomUUID(),
     name: `Own Clerk ${randomUUID()}`,
     seeds: [environment === 'local-lab' ? 'http://app-a-web:3000' : 'https://app-a.example'],
-    environment,
   }).id
 
 const register = (projectId: string, devApp: 'kovo' | 'user', publishableKey = key('pk_test_')) =>

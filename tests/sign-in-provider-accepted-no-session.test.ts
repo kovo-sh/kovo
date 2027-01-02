@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { FORM, signInAt, signInResultAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE, signedInAs } from './helpers/real-sign-in-browser.ts'
 import {
@@ -16,6 +15,7 @@ import {
   type FlowAnswer,
 } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 const CODE = 'c0de-9f3c1a7be0d2445f'
@@ -67,18 +67,18 @@ async function endOf(t: TestContext, { routes, handBack, cookie, host }: HandedB
 }
 
 /** The end of a sign-in whose provider accepts the account and hands it back to `callback` of the app. */
-async function handedBackTo(t: TestContext, callback: FlowAnswer): Promise<PersonaAuthError> {
+async function handedBackTo(t: TestContext, callback: FlowAnswer): Promise<SignInFailed> {
   const handBack = (origin: string): FlowAnswer => ({
     ...{ status: 302, headers: { location: `${origin}/callback#code=c-1` } },
   })
   const ended = await endOf(t, { routes: { 'GET /callback': callback }, handBack })
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   return ended
 }
 
 /** Nobody refused the account, in the server's words and in the advice of `kovo persona test`. */
-function assertAccepted(ended: PersonaAuthError, lab?: object): string {
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+function assertAccepted(ended: SignInFailed, lab?: object): string {
+  assert.equal(ended.kind, 'not_completed', ended.message)
   assert.equal(ended.observation?.cause.kind, 'no_session_after_provider')
   assert.doesNotMatch(ended.message, /credentials rejected/)
   const seen = cli.parseSignInObservation(JSON.parse(JSON.stringify(ended.observation)))
@@ -110,7 +110,7 @@ test('an app that answers its return address with a server error has signed nobo
   const json = { error: 'token_exchange', message: `No session for the code ${CODE}` }
   const failed = { status: 500, json, headers: { 'set-cookie': VISITOR } }
   const ended = await endOf(t, { routes: { 'GET /callback': failed }, cookie: VISITOR })
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   const lab = { ...cli.NO_LAB, project: 'kovo-lab-shop-0123abcd', service: 'web' }
   const advice = assertAccepted(ended, lab)
   assert.match(
@@ -131,7 +131,7 @@ test('the setting is named when the form of the provider came without a cookie t
   const routes = { 'POST /callback': { status: 500, body: page } }
   const at = { routes, handBack: BY_FORM, host: LAB_HOST }
   const lost = await endOf(t, { ...at, cookie: 'corr=held-0123456789; Secure; SameSite=None' })
-  assert.ok(lost instanceof PersonaAuthError, String(lost))
+  assert.ok(lost instanceof SignInFailed, String(lost))
   assertAccepted(lost)
   assert.match(
     lost.message,
@@ -144,7 +144,7 @@ test('the setting is named when the form of the provider came without a cookie t
 
   // The same error of an app that has its cookies, or never set such a one, is another fault.
   const other = await endOf(t, { ...at, cookie: VISITOR })
-  assert.ok(other instanceof PersonaAuthError, String(other))
+  assert.ok(other instanceof SignInFailed, String(other))
   assert.match(other.message, /with HTTP 500\.$/)
 })
 
@@ -172,7 +172,7 @@ test('so has one whose own form took the password and then went through a provid
   })
   const signIn = () => signInAt(app.origin, { vendorRoutes: provider.routes })
   const ended = await signIn()
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   assertAccepted(ended)
   assert.match(ended.message, /answered GET http:\S+\/callback, .* with HTTP 500\.$/)
   handedOver = 'error=access_denied'

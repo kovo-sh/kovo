@@ -8,6 +8,7 @@ import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/b
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { APP, refresherInputsStore } from './helpers/refresher-inputs-store.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const FORK = 'kovo-pgfork-00000000000000a1'
 
@@ -23,7 +24,7 @@ function lab(t: TestContext) {
   })
   const { store, projectId, personaId } = stored
   const refresh = (runId?: string) =>
-    manager.authenticatePersona(store, projectId, personaId, undefined, runId)
+    manager.authenticatePersona(store, projectId, personaId, undefined, runId).then(succeeded)
   return { ...stored, manager, refresh, launches: () => launches }
 }
 

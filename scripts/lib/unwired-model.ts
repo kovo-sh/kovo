@@ -91,27 +91,20 @@ export const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__)\/|(?:\.test|\.spec)\.[
  * Known precision-sensitive / gate-tracked unwired primitives preserved across baseline refreshes.
  * These MUST NEVER be rushed live without their measured-gate ticket.
  */
-export const DEFAULT_KEEP_UNWIRED: readonly KeepUnwiredEntry[] = [
-  {
-    key: 'src/server/core/scope/policy.ts::signScopeManifest',
-    disposition: 'keep-unwired',
-    ticket: 'MEASURED-GATE-SIGNED-SCOPE',
-    reason:
-      'Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands.',
-  },
-  {
-    key: 'src/server/core/scope/policy.ts::evaluateSignedScopeRequest',
-    disposition: 'keep-unwired',
-    ticket: 'MEASURED-GATE-SIGNED-SCOPE',
-    reason:
-      'Precision-sensitive signed-scope request enforcement; keep unwired until measured-gate ticket lands.',
-  },
-]
+export const DEFAULT_KEEP_UNWIRED: readonly KeepUnwiredEntry[] = []
 
 /** Exact-path production entrypoint files (resolved through move-ledger aliases). */
 export const PRODUCTION_ENTRYPOINT_FILES: readonly string[] = ['src/server.ts', 'src/actions.ts']
-/** Additional exact-path reachability-walk entrypoints (client bundle roots). */
-export const REACHABILITY_ENTRYPOINT_FILES: readonly string[] = ['src/router.tsx', 'src/client.tsx']
+/**
+ * Additional exact-path reachability-walk entrypoints: the client bundle roots, and the lab copy gate, which Docker
+ * starts by path (`packages/cli/assets/docker-compose-copies.yml`) and which starts `serve.ts` in a second process.
+ */
+export const REACHABILITY_ENTRYPOINT_FILES: readonly string[] = [
+  'src/router.tsx',
+  'src/client.tsx',
+  'src/server/runtime/lab-copy-gate/main.ts',
+  'src/server/runtime/lab-copy-gate/serve.ts',
+]
 /** Hard-coded reachability root symbols (`<file>::<symbol>`), resolved through move-ledger aliases. */
 export const REACHABILITY_ROOT_SYMBOLS: readonly string[] = ['src/server/execution.ts::Execution']
 /**

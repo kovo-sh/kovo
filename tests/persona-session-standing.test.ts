@@ -90,11 +90,13 @@ const HOST: CustodyHost = {
 
 /** Whether a check page that serves the account vouches for a refused request of `persona`. */
 const vouches = (persona: Partial<ResolvedPersona>, refused?: Refused): Promise<boolean> =>
-  new PersonaSessionStanding({ probe: async () => 'alive' }, new PersonaSessionWindows()).lives(
-    refusedExchange(persona, refused),
-    1,
-    HOST,
-  )
+  new PersonaSessionStanding(
+    { probe: async () => 'alive' },
+    new PersonaSessionWindows(
+      () => 0,
+      () => false,
+    ),
+  ).lives(refusedExchange(persona, refused), 1, HOST)
 
 test('the check page vouches for a request that rode the one credential it was asked with', async () => {
   const cookies = { sid: 'g1', theme: 'dark' }
@@ -118,7 +120,10 @@ test('the check page does not vouch for another credential, nor for another orig
 test('nothing is remembered: every refusal of one address asks the page again, whatever it answered before', async () => {
   const answers = ['alive', 'alive', 'dead', 'alive'] as const
   let asked = 0
-  const windows = new PersonaSessionWindows()
+  const windows = new PersonaSessionWindows(
+    () => 0,
+    () => false,
+  )
   const probe = async () => answers[asked++] ?? assert.fail('asked too often')
   const standing = new PersonaSessionStanding({ probe }, windows)
   const refused = refusedExchange({}, { cookies: { sid: 'g1' } })

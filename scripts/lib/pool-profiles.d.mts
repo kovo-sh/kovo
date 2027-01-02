@@ -27,25 +27,17 @@ export interface JobProfile {
 export type BilledJobProfile = JobProfile & { readonly workloadClass: WorkloadClass }
 export declare const JOB_PROFILES: Readonly<Record<string, JobProfile>>
 export declare const DEFAULT_JOB_KIND: string
-export declare const NODE_GATE_RUNNING_REASON: 'node_gate_running'
-/** The live-lease counts of one node the role rule reads (pool-headroom `leaseInflight`). */
-export interface MergeCheckFold {
-  readonly mergeGates?: number
-  readonly trainChecks?: number
-}
 export interface NodeRoleRefusal {
   readonly node: string
   readonly reason: string
   readonly role: NodeRole
 }
-/** Split placeable nodes for one job under the live leases `inflightByNode`; throws on an unknown role or class. */
+/** Split placeable nodes for one job by node role; throws on an unknown role or class. */
 export declare function partitionByNodeRole<N extends { readonly name: string }>(
   nodes: readonly N[],
   job: { readonly jobKind: unknown; readonly workloadClass: WorkloadClass },
-  inflightByNode: Readonly<Record<string, MergeCheckFold | undefined>>,
 ): {
   readonly admitted: N[]
-  readonly waiting: (NodeRoleRefusal & { readonly reason: typeof NODE_GATE_RUNNING_REASON })[]
   readonly refused: NodeRoleRefusal[]
   readonly preferred: N[]
 }

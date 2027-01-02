@@ -25,6 +25,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import type { SeedSynthToolCall } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** Mirrors the module-private `LAB_EXIT_DIAGNOSTIC_BYTES` byte bound in `lab-runner-base.ts`. */
 const LAB_EXIT_DIAGNOSTIC_BYTES = 4_096
@@ -306,7 +307,7 @@ async function synthesizeJson(t: TestContext, turns: SeedSynthToolCall[][]) {
       observePin: async () => PIN,
       bootFresh: async req => {
         discovery.push(req.discoveryTimeoutMs)
-        return stack()
+        return ok(stack())
       },
       attach: async () => stack(),
     },
@@ -315,7 +316,7 @@ async function synthesizeJson(t: TestContext, turns: SeedSynthToolCall[][]) {
       driver: async req => {
         const calls = turns[req.turn - 1]
         if (calls === undefined) throw new Error(`script exhausted at turn ${req.turn}`)
-        return { text: '', calls, spendUsd: 0.01 }
+        return ok({ text: '', calls, spendUsd: 0.01 })
       },
       explore: () => ({
         runStep: async () => {

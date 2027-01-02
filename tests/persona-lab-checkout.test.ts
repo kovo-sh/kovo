@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { elementOf, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-lab-checkout-'))
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -23,7 +24,6 @@ const { payPersonaCheckoutSchema, recordPersonaEntitlementSchema, registerLabVen
   await import('../src/domain.ts')
 const { payLabCheckout, payPersonaCheckout } =
   await import('../src/server/boundary/auth/persona-checkout.ts')
-const { PersonaAuthError } = await import('../src/server/boundary/auth/persona-auth-types.ts')
 const { recordPersonaEntitlement } =
   await import('../src/server/boundary/custody/persona-entitlement.ts')
 const { registerLabVendorRoutes } =
@@ -66,7 +66,6 @@ function project(environment: 'local-lab' | 'public', routes: LabVendorRoutes | 
     requestId: randomUUID(),
     name: 'Checkout',
     seeds: [seed],
-    environment,
   })
   if (routes !== null) {
     const input = { requestId: randomUUID(), projectId: id, routes }
@@ -139,7 +138,7 @@ const signsIn = (page: AuthBrowserPage) => {
     const step = args[5]?.afterSignIn
     assert.equal(step?.kind, 'use_page')
     if (step?.kind === 'use_page') await step.run(page)
-    return {
+    return ok({
       personaId: 'p',
       handle: 'ada',
       adapterUsed: 'browser_session',
@@ -148,7 +147,7 @@ const signsIn = (page: AuthBrowserPage) => {
       accountAnswers: [],
       heldBack: [],
       unopenedPage: null,
-    }
+    })
   }
   return { authenticatePersona }
 }
@@ -278,9 +277,11 @@ test('a failed sign-in is its own outcome, with the password scrubbed', async ()
   const projectId = project('local-lab', ROUTES)
   const personaId = addPersona(projectId, 'browser_session')
   const failing = {
-    authenticatePersona: async () => {
-      throw new PersonaAuthError('INVALID_CREDENTIALS', `refused ${PASSWORD}`)
-    },
+    authenticatePersona: async () =>
+      err({
+        ...{ kind: 'credentials_refused' as const, message: `refused ${PASSWORD}` },
+        observation: null,
+      }),
   }
   const out = await payPersonaCheckout(store, failing, { projectId, personaId, path: '/buy' })
   assert.equal(out.kind, 'sign_in_failed')

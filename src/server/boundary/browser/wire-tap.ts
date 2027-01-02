@@ -589,7 +589,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       }, hopGrant, lifetime.signal)
     }
     const recovery = {
-      runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method,
+      runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method, forkDial: scope.forkDial ?? null,
       pageOrigin: site.pageOrigin, navigation: req.navigation, hasOriginAnswered: (o: string) => site.broker.hasOriginAnswered(o),
       admission: admitted, signal: site.signal, onWait: (err: unknown) => site.onHopWait?.(url.href, err),
     }

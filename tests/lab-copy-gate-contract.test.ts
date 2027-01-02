@@ -17,11 +17,11 @@ import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { recordedLab } from '../src/server/runtime/lab-copy-gate/lab-record.ts'
 import { originalOf } from '../src/server/runtime/lab-copy-gate/original.ts'
-import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { assertFault, assertRefused, done } from './helpers/lab-copy-ends.ts'
 
 const ID = 'ab'.repeat(16)
 const never = new AbortController().signal
@@ -32,9 +32,6 @@ function scratch(t: TestContext): string {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
-
-const refusedAs = (kind: string) => (err: unknown) =>
-  err instanceof Refused && err.refusal.kind === kind && err.refusal.reason.endsWith('.')
 
 test('the gate loads no installed package: nothing is installed beside it', () => {
   // Each program by its full name: a change to any file it loads then selects this test.
@@ -106,8 +103,8 @@ test('only a record wholly in its form names the containers of a lab', t => {
     writeFileSync(file, JSON.stringify(value))
     return recordedLab(file, name)
   }
-  assert.deepEqual(read({ version: 1, labs: [good] }), good)
-  assert.throws(() => read({ version: 1, labs: [] }), refusedAs('lab_not_recorded'))
+  assert.deepEqual(done(read({ version: 1, labs: [good] })), good)
+  assertRefused(read({ version: 1, labs: [] }), 'lab_not_recorded')
   for (const bad of [
     { ...good, app: { container: 'app-a-web-1', port: 3000 } },
     { ...good, app: { container: `${APP}/../x`, port: 3000 } },
@@ -116,8 +113,8 @@ test('only a record wholly in its form names the containers of a lab', t => {
     { ...good, kovo: ['$(id)'] },
     { ...good, extra: true },
   ])
-    assert.throws(() => read({ version: 1, labs: [good, bad] }), refusedAs('record_unreadable'))
-  assert.throws(() => recordedLab(join(file, 'none'), name), refusedAs('record_unreadable'))
+    assertRefused(read({ version: 1, labs: [good, bad] }), 'record_unreadable')
+  assertRefused(recordedLab(join(file, 'none'), name), 'record_unreadable')
 })
 
 /** An engine's description of a container that asks for nothing special. */
@@ -146,14 +143,14 @@ test('a copy keeps the limits and rights of its original, and none of its labels
     Tmpfs: { '/tmp': 'size=1m' },
     PortBindings: { x: [] },
   }
-  const { config, hostConfig, aliases, env, inMemory } = originalOf(described(host), 'app')
+  const { config, hostConfig, aliases, env, inMemory } = done(originalOf(described(host), 'app'))
   const { PortBindings: _published, ...kept } = host
   assert.deepEqual(hostConfig, { Memory: 5, IpcMode: 'private', ...kept })
   assert.deepEqual(config.Labels, { 'com.docker.compose.project': '' })
   assert.deepEqual(aliases, ['app-a-web-1', 'web'])
   assert.equal(env.get('A'), '1=2')
   assert.ok(inMemory.includes('/tmp'))
-  assert.deepEqual(originalOf(described(), 'app').hostConfig.CapDrop, ['NET_RAW'])
+  assert.deepEqual(done(originalOf(described(), 'app')).hostConfig.CapDrop, ['NET_RAW'])
 })
 
 test('a right no copy may have refuses the copy, also one Kovo does not know', () => {
@@ -175,12 +172,12 @@ test('a right no copy may have refuses the copy, also one Kovo does not know', (
     { ExtraHosts: ['db:10.0.0.1'] },
     { SettingOfANewerEngine: 'on' },
   ])
-    assert.throws(() => originalOf(described(host), 'app'), refusedAs('setting_not_copied'))
+    assertRefused(originalOf(described(host), 'app'), 'setting_not_copied')
 })
 
 test('the log of a copy goes where that of its original does, but never away from the engine', () => {
   const logOf = (LogConfig: object): unknown =>
-    originalOf(described({ LogConfig }), 'app').hostConfig.LogConfig
+    done(originalOf(described({ LogConfig }), 'app')).hostConfig.LogConfig
   const bounded = { Type: 'json-file', Config: { 'max-size': '10m' } }
   assert.deepEqual(logOf(bounded), bounded)
   assert.deepEqual(logOf({ Type: 'syslog', Config: { 'syslog-address': 'udp://10.0.0.1:514' } }), {
@@ -192,23 +189,23 @@ test('a folder of a volume is known by its path, however the lab file writes it'
   const at = (Target: string, Subpath: string) => {
     const Mounts = [{ Type: 'volume', Source: 'v', Target, VolumeOptions: { Subpath } }]
     const seen = { Mounts: [{ Type: 'volume', Name: 'v', Destination: '/data', RW: true }] }
-    const [mount] = originalOf(described({ Mounts }, seen), 'app').mounts
+    const [mount] = done(originalOf(described({ Mounts }, seen), 'app')).mounts
     return mount?.kind === 'volume' ? mount.subpath : null
   }
   for (const target of ['/data', '/data/', '/x/../data']) assert.equal(at(target, 'a'), 'a')
   const tmpfs = { Mounts: [{ Type: 'tmpfs', Target: '/var/lib/data/' }] }
-  assert.ok(originalOf(described(tmpfs), 'app').inMemory.includes('/var/lib/data'))
+  assert.ok(done(originalOf(described(tmpfs), 'app')).inMemory.includes('/var/lib/data'))
 })
 
 test('names and mounts a copy could not take over safely are refused', () => {
   const alias = { NetworkSettings: { Networks: { x: { Aliases: ['web;reboot'] } } } }
-  assert.throws(() => originalOf(described({}, alias), 'app'), refusedAs('unsafe_name'))
-  const mounted = (mount: object) => () =>
+  assertRefused(originalOf(described({}, alias), 'app'), 'unsafe_name')
+  const mounted = (mount: object) =>
     originalOf(described({}, { Mounts: [{ Destination: '/data', RW: true, ...mount }] }), 'app')
-  assert.throws(mounted({ Type: 'bind', Source: '/home' }), refusedAs('data_on_host_path'))
-  assert.throws(mounted({ Type: 'npipe' }), refusedAs('setting_not_copied'))
+  assertRefused(mounted({ Type: 'bind', Source: '/home' }), 'data_on_host_path')
+  assertRefused(mounted({ Type: 'npipe' }), 'setting_not_copied')
   const climbing = { Type: 'volume', Name: 'v', Destination: '/data/../etc' }
-  assert.throws(mounted(climbing), refusedAs('unsafe_name'))
+  assertRefused(mounted(climbing), 'unsafe_name')
 })
 
 /** One tar entry as the engine writes it. */
@@ -282,7 +279,7 @@ test('a lab goes on although the engine refuses to unpause it at first', async t
     verb === 'unpause' && refusals-- > 0 ? 500 : 204,
   )
   const work = shop.whilePaused([APP, DB], never, async pause => {
-    await pause([APP, DB])
+    done(await pause([APP, DB]))
     assert.deepEqual([...paused].sort(), [APP, DB])
     assert.deepEqual(journal.paused, [APP, DB], 'a killed gate finds both')
     throw new Error('the copy failed')
@@ -298,10 +295,7 @@ test('a pause that lands after another one failed is undone too', async t => {
     await delay(200)
     return 204
   })
-  await assert.rejects(
-    shop.whilePaused([APP, DB], never, pause => pause([APP, DB])),
-    /500/,
-  )
+  assertFault(await shop.whilePaused([APP, DB], never, pause => pause([APP, DB])), 'said_no', /500/)
   await delay(300)
   assert.deepEqual([...paused], [])
 })
@@ -311,10 +305,10 @@ test('a lab goes on as soon as nobody waits, although the engine still works on 
   const caller = new AbortController()
   const engineCall = Promise.withResolvers<void>()
   const work = shop.whilePaused([APP, DB], caller.signal, async pause => {
-    await pause([APP, DB])
+    done(await pause([APP, DB]))
     caller.abort(new Error('the gate is stopping'))
     await engineCall.promise
-    await pause([DB])
+    return pause([DB])
   })
   work.catch(() => {})
   while (journal.paused.length > 0) await delay(5)

@@ -14,9 +14,10 @@ import {
   renderFrontierItem,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
-import { crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
+import { accessFactsOn, crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
@@ -75,8 +76,7 @@ function surface() {
       assert.equal(ledger.recordExchange({ ...spelled(op), ...by, ...round }).kind, 'recorded')
     },
     judge: (op: string, persona: string, oracle: string) => {
-      const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
+      const proof = { oracle, persona, ...closingVerdictOf(oracle) }
       const out = ledger.recordProve({
         attestedOwners: [],
         wireObservedServedIdParams: [],
@@ -97,7 +97,7 @@ function surface() {
     line: (op: string) => {
       const found = frontierItemNamed(adapter.frontier(), op)
       assert.equal(found.kind, 'found', op)
-      return found.kind === 'found' ? renderFrontierItem(found.item, 'open') : ''
+      return found.kind === 'found' ? renderFrontierItem(found.item, { kind: 'open' }) : ''
     },
   }
 }
@@ -157,7 +157,7 @@ describe('the open work', () => {
     s.allow('/uploads', ['GET', 'DELETE'])
     const names = s.names()
     for (const op of [...SPEC, 'GET /uploads', 'DELETE /uploads']) assert.ok(names.includes(op), op)
-    assert.match(s.line('PUT /settings'), /\tsibling2xxPersonas=root(\t|$)/)
+    assert.match(s.line('PUT /settings'), /\tsiblingActedPersonas=root(\t|$)/)
     assert.equal(new Set(names).size, names.length, 'every row has a name of its own')
     // The reads, the admin's read, the spec's writes, `OPTIONS /uploads` and the two methods it allows.
     assert.equal(names.length, 100 + 1 + SPEC.length + 3, 'nothing is clipped')
@@ -189,11 +189,13 @@ describe('personas served the same operation in separate forks', () => {
     )
   })
 
-  it('a verdict on one persona leaves the other one owed', () => {
+  it('a verdict on one persona closes the row and leaves the other one a fact', () => {
     const s = surface()
     s.answer('GET /apart', 'mia', 200, fork('f1'))
     s.answer('GET /apart', 'max', 200, fork('f2'))
     s.judge('GET /apart', 'mia', 'intra_tenant_rbac')
-    assert.deepEqual(unjudgedPersonasOn(s.adapter.tally().open, 'GET /apart'), ['max'])
+    const { open } = s.adapter.tally()
+    assert.deepEqual(unjudgedPersonasOn(open, 'GET /apart'), [])
+    assert.deepEqual(accessFactsOn(open, 'GET /apart'), ['max:unjudged'])
   })
 })

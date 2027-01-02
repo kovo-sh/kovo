@@ -41,6 +41,7 @@ import {
 } from '../src/server/runtime/llm/token-telemetry.ts'
 import { Store } from '../src/server/store.ts'
 import { measuredRunTelemetry } from './helpers/run-telemetry.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 const KEY = 'sk-or-fixture-key-000001'
@@ -385,9 +386,14 @@ describe('prompt storage and region on the wire', () => {
     }
     const test = (over: Partial<ResolvedModelProfile>) =>
       testProvider(profile(over), undefined, { fetch: seam })
-    await assert.rejects(test({ region: 'eu' }), /in the EU \(region\).*Settings, Models/)
-    const elsewhere = test({ region: 'eu', providerRouting: { only: ['fireworks'] } })
-    await assert.rejects(elsewhere, /Nothing was sent: no OpenRouter host/)
+    const sentenceOf = async (over: Partial<ResolvedModelProfile>) => {
+      const tested = await test(over)
+      assert.ok(isErr(tested) && tested.error.kind === 'provider_failed')
+      return tested.error.failure.message
+    }
+    assert.match(await sentenceOf({ region: 'eu' }), /in the EU \(region\).*Settings, Models/)
+    const elsewhere = await sentenceOf({ region: 'eu', providerRouting: { only: ['fireworks'] } })
+    assert.match(elsewhere, /Nothing was sent: no OpenRouter host/)
     assert.deepEqual(
       bodies.map(body => body.provider),
       [{ only: ['sail/fp4/eu'], ...NO_STORAGE }],

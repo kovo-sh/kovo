@@ -6,6 +6,7 @@
  *   registers `none` when its lab fakes no vendor, so a previous boot's routes never outlive it.
  * - Reading: a project that is not local-lab never has routes, whatever its row holds.
  */
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import { X509Certificate } from 'node:crypto'
 import type { z } from 'zod'
 import {
@@ -40,7 +41,7 @@ export function registerLabVendorRoutes(
 ): { id: string; hosts: string[] } {
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
-    if (project.environment !== 'local-lab') {
+    if (!isLabProject(project)) {
       throw new Error(
         'Only a local-lab project (the project kovo lab boot registers) has faked vendor routes.',
       )
@@ -74,7 +75,7 @@ export function projectLabVendorRoutes(
   storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   projectId: string,
 ): LabVendorRoutes {
-  if (storage.project(projectId).environment !== 'local-lab') return NO_ROUTES
+  if (!isLabProject(storage.project(projectId))) return NO_ROUTES
   return storage.boundaryRows.projectLabVendorRoutes(projectId)
 }
 
@@ -83,7 +84,7 @@ export function projectLabDataStores(
   storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   projectId: string,
 ): readonly string[] {
-  if (storage.project(projectId).environment !== 'local-lab') return []
+  if (!isLabProject(storage.project(projectId))) return []
   return storage.boundaryRows.projectLabDataStores(projectId)
 }
 
@@ -108,7 +109,7 @@ export function projectLabNotes(
   storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   run: RunInventory & { readonly projectId: string },
 ): readonly string[] {
-  if (storage.project(run.projectId).environment !== 'local-lab') return []
+  if (!isLabProject(storage.project(run.projectId))) return []
   const routes = projectLabVendorRoutes(storage, run.projectId)
   const hosts = routes.kind === 'gate' ? routes.hosts : []
   return [

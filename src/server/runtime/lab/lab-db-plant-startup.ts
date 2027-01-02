@@ -323,12 +323,14 @@ async function composeContainers(
  * Every server database a lab container's metadata names, plus the SQLite files found in it (`findSqlite`); a MySQL / MariaDB
  * server whose env names no database yields every database its catalog lists (none listed: a gap). Each is verified later by
  * catalog introspection. `notes` go to the log here, too. `runId`: the run that asks, if one does.
+ * `kovoTmpfs`: as in `findSqlite`.
  */
 export async function candidateConnections(
   meta: ContainerMeta,
   exec: DbPlantExecutor,
   signal: AbortSignal,
   runId?: string,
+  kovoTmpfs: readonly string[] = [],
 ): Promise<{ conns: DbConnection[]; gaps: LabDbGap[]; notes: string[] }> {
   const engine = declaredServerEngine(meta.env)
   const conns: DbConnection[] = []
@@ -355,7 +357,7 @@ export async function candidateConnections(
       gaps.push(dbUnreachable(`${engine}@${at}: secret file unreadable: ${errText(err)}`))
     }
   }
-  const sqlite = await findSqlite(meta, exec, signal)
+  const sqlite = await findSqlite(meta, exec, signal, kovoTmpfs)
   const ofRun = runId === undefined ? {} : { runId }
   for (const file of sqlite.files)
     conns.push({ engine: 'sqlite', container: meta.id, file, ...ofRun })

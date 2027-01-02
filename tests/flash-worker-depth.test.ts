@@ -32,6 +32,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -91,7 +92,7 @@ async function runWorker(
     kernel: testKernelPort({ postSourceLead: lead => void sourceLeads.push(lead) }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: { execBash: async () => inlineSandboxExecResult({ stdout: 'ok' }) },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

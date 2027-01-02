@@ -128,9 +128,9 @@ function checkMergedTreeTimed(
 ): InfraVerdict<PreEnqueueResult> {
   // A parent `node --test` context would make children report into it (exit 0) instead of failing.
   // The gate runner selects the pinned node itself (scripts/lib/prefer-mise-node.sh), whatever node runs this check.
-  const { NODE_TEST_CONTEXT: _parentTestContext, ...childEnv } = ensureKovoTmpEnv(
-    deps.env ?? process.env,
-  )
+  // KOVO_MERGE_GATE: no child of this gate may open a live model provider (open-live-eval-provider.mts refuses).
+  const { NODE_TEST_CONTEXT: _ctx, ...env } = ensureKovoTmpEnv(deps.env ?? process.env)
+  const childEnv = { ...env, KOVO_MERGE_GATE: '1' }
   // An FP parity corpus case without its pin signature fails the pin suites in every train batch: refuse it here.
   const unpinned = pinSignatureFailure(wt, prep.changedFiles)
   if (unpinned) return conclusive({ ok: false, ...unpinned, ...stats(0, 0, 'parity-pin') })

@@ -1,11 +1,9 @@
 // The record of a booted lab (`<kovoHome>/labs/<project>.json`): the Kovo project it registered, its origin, how to
 // restart it and the ports forwarded to it.
-import { existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { parseLabDatabase } from './lab-database.mjs'
+import { labFileNames, labPath, readableLabFile, readLabFile } from './lab-own-files.mjs'
 import { isProjectId } from './lab-register.mjs'
-import { readPrivateFile } from './private-file.mjs'
 
 /**
  * @typedef {{ args: string[], override: string, service: string, network: string, alias: string, root: string,
@@ -22,9 +20,8 @@ import { readPrivateFile } from './private-file.mjs'
  *   project has: the lab started on new data, or Kovo could not read which those are
  */
 
-const labsDir = home => join(home, 'labs')
 /** The record file of a lab. @param {string} home @param {string} project */
-export const recordPath = (home, project) => join(labsDir(home), `${project}.json`)
+export const recordPath = (home, project) => labPath(home, `${project}.json`)
 
 const isStringArray = v => Array.isArray(v) && v.every(x => typeof x === 'string')
 
@@ -45,8 +42,7 @@ function parseUntoldUsers(raw) {
 
 /** What the record file holds; nothing without one. @param {string} home @param {string} project @returns {Record<string, any>} */
 function readRaw(home, project) {
-  const file = recordPath(home, project)
-  return (existsSync(file) ? JSON.parse(readPrivateFile(file)) : null) ?? {}
+  return JSON.parse(readLabFile(home, `${project}.json`) ?? 'null') ?? {}
 }
 
 /**
@@ -68,15 +64,16 @@ export function readLabRecord(home, project) {
 }
 
 /** The compose projects of the labs with a record file, whatever is in it. @param {string} home @returns {string[]} */
-export function recordedLabs(home) {
-  if (!existsSync(labsDir(home))) return []
-  return readdirSync(labsDir(home)).filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length))
-}
+export const recordedLabs = home =>
+  labFileNames(home).filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length))
 
-/** The labs with a record, by compose project. @param {string} home @returns {{ project: string, record: LabRecord }[]} */
+/**
+ * The labs with a record that this user may read, by compose project.
+ * @param {string} home @returns {{ project: string, record: LabRecord }[]}
+ */
 export const labRecords = home =>
   recordedLabs(home).flatMap(project => {
-    const record = readLabRecord(home, project)
+    const record = readableLabFile(home, `${project}.json`) === null ? null : readLabRecord(home, project)
     return record === null ? [] : [{ project, record }]
   })
 

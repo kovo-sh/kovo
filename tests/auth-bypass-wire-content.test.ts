@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import {
   settleAuthBypassLedger,
   type AuthBypassRound,

@@ -4,6 +4,7 @@
  * `lab-copy-gate-docker.test.ts` and its siblings.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -11,8 +12,10 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import type { CopyId, LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
+import { pathToFileURL } from 'node:url'
+import type { CopyId } from '../src/domain/lab-copies.ts'
 import { isCopyId, isFrozenId, isLabName } from '../src/domain/lab-copies.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import {
   freeBlocks,
@@ -31,18 +34,16 @@ import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import type { Frozen, FrozenPart } from '../src/server/runtime/lab-copy-gate/freeze.ts'
 import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
-import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { namesUnsafeJournal } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import { sqliteFilesIn, tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
 import { watch } from '../src/server/runtime/lab-copy-gate/watch.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import type { Log } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { assertFault, assertRefused, done } from './helpers/lab-copy-ends.ts'
 import { databasesIn, sqliteLines } from './helpers/lab-copy-lines.ts'
 
 const never = new AbortController().signal
-const refusedAs = (kind: LabCopyRefusalKind) => (err: unknown) =>
-  err instanceof Refused && err.refusal.kind === kind
 
 function scratch(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'copy-gate-'))
@@ -96,7 +97,7 @@ test('an archive the gate stops reading is closed: the engine answers nothing ab
       response.on('drain', more)
       more()
     })
-    const tar = await engine.archive('db', '/run/secrets', never)
+    const tar = done(await engine.archive('db', '/run/secrets', never))
     if (stop === 'an entry is broken') await assert.rejects(sqliteFilesIn(tar), /size|number/i)
     else
       for await (const { path } of tarFiles(tar, 1)) {
@@ -159,8 +160,6 @@ async function silentCopy(t: TestContext, frozen: Frozen) {
   return { copy, caller, stop }
 }
 
-const didNotStart = refusedAs('copy_did_not_start')
-
 test('a copy is refused when a container of it stops, also while a question to it is still open', async t => {
   for (const [frozen, end] of [
     [SQLITE, '-app'],
@@ -169,14 +168,14 @@ test('a copy is refused when a container of it stops, also while a question to i
   ] as const) {
     const { copy, stop } = await silentCopy(t, frozen)
     await stop(end)
-    await assert.rejects(copy, didNotStart)
+    assertRefused(await copy, 'copy_did_not_start')
   }
 })
 
 test('a caller that hangs up ends the wait for an app that never answers', async t => {
   const { copy, caller } = await silentCopy(t, SQLITE)
   caller.abort(new Error('the caller hung up'))
-  await assert.rejects(copy, err => !(err instanceof Refused))
+  await assert.rejects(copy, /the caller hung up|aborted/)
 })
 
 test('why a lab does not go on yet is logged once, not at every try', async t => {
@@ -227,14 +226,14 @@ test('a block another network took meanwhile is no failure, and any other error 
       response.writeHead(status).end('{}')
     })
   })
-  await makeClosedNetwork(engine, 'one', {})
+  done(await makeClosedNetwork(engine, 'one', {}))
   assert.equal(made.length, 1)
   assert.notEqual(made[0], taken[0])
 
   taken = []
   let calls = 0
   refuse = () => (calls++, 500)
-  await assert.rejects(makeClosedNetwork(engine, 'two', {}), /500/)
+  assertFault(await makeClosedNetwork(engine, 'two', {}), 'said_no', /500/)
   assert.equal(calls, 1)
 })
 
@@ -253,14 +252,14 @@ test('a block of a network the engine is still making, and does not list yet, is
       response.end(JSON.stringify(asked.length === 1 ? { message } : {}))
     })
   })
-  await makeClosedNetwork(engine, 'one', {})
+  done(await makeClosedNetwork(engine, 'one', {}))
   assert.deepEqual(asked.sort(), ['10.220.0.0/28', '10.220.0.16/28'])
 })
 
 test('a network that is not as closed as the gate asked for is refused', async t => {
   let net: object = CLOSED
   const engine = await fakeEngine(t, (_call, response) => response.end(JSON.stringify(net)))
-  await proveClosed(engine, 'one')
+  done(await proveClosed(engine, 'one'))
   for (const open of [
     { Internal: false },
     { EnableIPv6: true },
@@ -269,7 +268,7 @@ test('a network that is not as closed as the gate asked for is refused', async t
     { Containers: { a: {} } },
   ]) {
     net = { ...CLOSED, ...open }
-    await assert.rejects(proveClosed(engine, 'one'), refusedAs('network_not_closed'))
+    assertRefused(await proveClosed(engine, 'one'), 'network_not_closed')
   }
 })
 
@@ -289,7 +288,7 @@ class Client extends Engine {
   ) {
     const { exitCode, text } = this.says(cmd.at(-1) ?? '')
     if (exitCode === 0) take(Buffer.from(text))
-    return { exitCode, stderr: exitCode === 0 ? '' : text }
+    return ok({ exitCode, stderr: exitCode === 0 ? '' : text })
   }
 }
 const root = { engine: 'mysql', user: 'root', database: 'app', password: '' } as const
@@ -457,6 +456,22 @@ test('after a power cut, or when its whole container was killed, nobody knows ho
   assert.deepEqual(new Set(await saidAfter(t, dir)), new Set(['not_known']))
 })
 
+test('when the process that saw the gate run out of memory is ended before its note, nobody knows either', async t => {
+  const dir = scratch(t)
+  const count = join(dir, 'memory.events')
+  writeFileSync(count, 'oom_kill 1\n')
+  new Journal(dir).working(lab)
+  const watching = join(import.meta.dirname, '../src/server/runtime/lab-copy-gate/watch.ts')
+  const js = `import { writeSync } from 'node:fs'
+    const { watch } = await import(${JSON.stringify(pathToFileURL(watching).href)})
+    const { why } = await watch(['-e', "process.kill(process.pid, 'SIGKILL')"], [${JSON.stringify(count)}])
+    writeSync(1, why)
+    process.kill(process.pid, 'SIGKILL')`
+  const ended = spawnSync(process.execPath, ['-e', js], { encoding: 'utf8' })
+  assert.deepEqual([ended.stdout, ended.signal], ['out_of_memory', 'SIGKILL'], ended.stderr)
+  assert.deepEqual(new Set(await saidAfter(t, dir)), new Set(['not_known']))
+})
+
 test('a gate that ran out of memory between two requests blames no lab', t => {
   const dir = scratch(t)
   new Journal(dir).working(lab)
@@ -471,7 +486,7 @@ test('a table the login may not read refuses the count of all rows', async () =>
     exitCode: 0,
     text: hidden(sql) ? '["secret","id","1"]\n' : '',
   }))
-  await assert.rejects(serverDigest(engine, 'db', root, never), refusedAs('data_not_all_visible'))
+  assertRefused(await serverDigest(engine, 'db', root, never), 'data_not_all_visible')
 })
 
 test('a lock that shows only while the rows are read ends the reading', async () => {
@@ -484,7 +499,7 @@ test('a lock that shows only while the rows are read ends the reading', async ()
     new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(new Error('given up')))
     })
-  await assert.rejects(unlessLocked(engine, 'db', root, never, heldUp), refusedAs('data_locked'))
+  assertRefused(await unlessLocked(engine, 'db', root, never, heldUp), 'data_locked')
   assert.equal(looks, 3)
 })
 
@@ -497,7 +512,7 @@ test('what a database client says of a row is in no log', async () => {
   ] as const) {
     const engine = new Client(() => ({ exitCode, text }))
     const ask = () => serverDigest(engine, 'db', root, never)
-    await assert.rejects(answering(ask, 'No.', log, never), refusedAs('database_not_answering'))
+    assertRefused(await answering(ask, 'No.', log, never), 'database_not_answering')
   }
   assert.equal(logged.length, 2)
   for (const line of logged) assert.doesNotMatch(line, /ann/)
@@ -519,7 +534,7 @@ test('a journal mode without a safe middle is seen in the settings of an app', (
 test('of the logins a lab names, the one that is shown every database is tried first', async () => {
   const logins = async (kind: 'postgres' | 'mysql' | 'mariadb', env: Record<string, string>) => {
     const database = { id: 'db', env: new Map(Object.entries(env)) }
-    const found = await serverLoginsOf(new Engine('/none'), database, kind, never)
+    const found = done(await serverLoginsOf(new Engine('/none'), database, kind, never))
     return found.map(login => [login.user, login.password, seesEveryDatabase(login)])
   }
   const app = { MYSQL_DATABASE: 'shop', MYSQL_USER: 'app', MYSQL_PASSWORD: 'a' }

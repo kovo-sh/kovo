@@ -46,7 +46,7 @@ test('a hanging container stop never keeps the workspace relay socket open', asy
   const { seam, run } = hangingShutdownSeam(t, () => closing)
   const bridge = buildCodingSwarmRuntimeFromSeam(seam, run)
   const ws = await openProvisioned(bridge.runtime, 'w1', new AbortController().signal)
-  await ws.sandbox.execBash({ command: 'true' }) // opens the sticky lease + its relay listener
+  await ws.sandbox.execBash({ command: 'echo note > /kovo-scratch/note' }) // private state opens the sticky lease + its relay listener
   const socket = join(ws.scratchDir, '.kovo-relay.sock')
   assert.ok(existsSync(socket), 'the relay listens while the workspace is leased')
   closing = true

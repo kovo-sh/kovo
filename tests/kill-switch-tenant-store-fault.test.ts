@@ -15,6 +15,7 @@ import type { Store } from '../src/server/store.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 function tempStore(t: TestContext): Store {
   const store = openPrimedStore(storeScratchDir('kovo-kill-switch-fault-'))
@@ -30,7 +31,6 @@ function runningRun(store: Store, tenantId: string): string {
     requestId: randomUUID(),
     name: `App of ${tenantId}`,
     seeds: ['https://app.example.test'],
-    environment: 'public',
   })
   store.setProjectTenant(project.id, tenantId)
   const { id } = store.createRun({
@@ -39,7 +39,7 @@ function runningRun(store: Store, tenantId: string): string {
     goal: 'Stop when told to',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
-  store.updateRun(id, { phase: 'investigation', status: 'running' })
+  placeRun(store, id, { phase: 'investigation', status: 'running' })
   return id
 }
 

@@ -43,14 +43,20 @@ interface Shape {
   readonly exposeAs: 'viewer' | 'anonymous'
   /** How the script marks the exposing read: its own role tag, or the round's `kovo.probe`. */
   readonly mark: 'exposure' | 'probe'
+  /** The viewer also reads the card between the plant and the exposing read. */
+  readonly readsAfterPlant: boolean
 }
 /** How the card answers an anonymous caller. */
 type AnonymousCard = 'refused' | 'served' | 'dropped'
 const MINT = "kovo.mint('mutationCanary', { format: 'slug' })"
-const SHAPE: Shape = { plant: `{ memo: ${MINT} }`, exposeAs: 'viewer', mark: 'exposure' }
-const scriptOf = ({ plant, exposeAs, mark }: Shape): string => `
+const SHAPE: Shape = {
+  ...{ plant: `{ memo: ${MINT} }`, exposeAs: 'viewer', mark: 'exposure' },
+  readsAfterPlant: false,
+}
+const scriptOf = ({ plant, exposeAs, mark, readsAfterPlant }: Shape): string => `
 await kovo.control('lowBefore', () => kovo.user('viewer').fetch('${CARD}'))
 await kovo.control('plant', () => kovo.user('owner').fetch('${NOTE}', { method: 'PATCH', json: ${plant} }))
+${readsAfterPlant ? `await kovo.user('viewer').fetch('${CARD}')` : ''}
 await ${mark === 'probe' ? 'kovo.probe(' : "kovo.control('exposure', "}() => kovo.user('${exposeAs}').fetch('${CARD}'))`
 
 interface Case {
@@ -59,17 +65,19 @@ interface Case {
   readonly shape: Shape
   /** The run's ledger attests the owner outranks the viewer. */
   readonly ranked: boolean
-  /** The app refuses the viewer the card until the plant: a cross-tenant read nobody refused is no Tier 1 claim. */
-  readonly refusedFirst: boolean
+  /**
+   * When the app refuses the viewer the card: its first read after the plant, every read before the plant, or never. None
+   * makes a cross-tenant read a Tier 1 claim: a share the planting write made, or one that took effect late, reads alike.
+   */
+  readonly refused: 'once_after_plant' | 'before_plant' | 'never'
 }
 const caseOf = (reason: Reason, over: Partial<Omit<Case, 'reason'>> = {}): Case => ({
-  ...{ reason, ownerTenant: 'tenant-a', shape: SHAPE, ranked: false, refusedFirst: false },
+  ...{ reason, ownerTenant: 'tenant-a', shape: SHAPE, ranked: false, refused: 'never' },
   ...over,
 })
 const TIER1_ONLY: readonly Case[] = [
   caseOf('secret_mint_unbound', { shape: { ...SHAPE, plant: "{ memo: 'plain text' }" } }),
   caseOf('secret_mint_ambiguous', { shape: { ...SHAPE, plant: `{ memo: ${MINT}, b: ${MINT} }` } }),
-  caseOf('third_tenant_control_missing', { ownerTenant: 'tenant-b', refusedFirst: true }),
   caseOf('outranked_peer_denial_missing'),
   caseOf('withheld_pair_untagged', { ranked: true }),
   caseOf('victim_tenancy_unattested', { ownerTenant: '' }),
@@ -95,15 +103,21 @@ const rankedWitnesses = (origin: string): CodingProveHostOptions['getRoleDenialW
 async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCard) {
   const people = personas(c.ownerTenant)
   let memo: unknown = null
+  let isRefusalDue = false
   const origin = await startJsonFixture(t, people, ({ actor, method, url, json }) => {
     if (actor === null && anonymousCard === 'dropped') return 'drop_connection'
     if (actor === null && !(anonymousCard === 'served' && url.pathname === CARD))
       return [401, { error: 'login' }]
     if (method === 'PATCH') {
       memo = json['memo']
+      isRefusalDue = c.refused === 'once_after_plant'
       return [200, { ok: true }]
     }
-    if (c.refusedFirst && actor === 'viewer' && memo === null) return [403, { error: 'denied' }]
+    const isRefused = isRefusalDue || (c.refused === 'before_plant' && memo === null)
+    if (actor === 'viewer' && isRefused) {
+      isRefusalDue = false
+      return [403, { error: 'denied' }]
+    }
     return [200, { id: 'n-1', title: 'roadmap', memo }]
   })
   const kept: KernelInputSnapshotV1[] = []
@@ -116,6 +130,7 @@ async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCa
       return { ...insert, id: `kis-${kept.length}`, attemptIndex: kept.length, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const swarmRuntime = {
@@ -186,6 +201,30 @@ describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', ()
     })
   }
 
+  const refusals = (['before_plant', 'once_after_plant'] as const).flatMap(refused =>
+    marks.map(mark => ({ refused, mark })),
+  )
+  for (const { refused, mark } of refusals)
+    it(`another tenant's viewer refused ${refused} (${mark}): an open policy Tier 2 still admits`, async t => {
+      const readsAfterPlant = refused === 'once_after_plant'
+      const c = caseOf('third_tenant_control_missing', {
+        ...{ ownerTenant: 'tenant-b', refused, shape: { ...SHAPE, mark, readsAfterPlant } },
+      })
+      const { outcome, snapshot } = await rejectedRound(t, c, 'refused')
+      assert.equal(outcome.reasonCode, 'effect_policy_open', String(outcome.hint))
+      const probe = factOf(snapshot, snapshot.claims.probe)
+      assert.deepEqual([probe?.actorPersona, probe?.status, probe?.path], ['viewer', 200, CARD])
+      const { leads, drops } = intake(snapshot)
+      assert.deepEqual(drops, {})
+      assert.deepEqual(
+        leads.map(l => l.probeExchangeId),
+        [snapshot.claims.probe],
+      )
+      const open = await rejectedRound(t, c, 'served')
+      assert.equal(open.outcome.reasonCode, 'public_route_or_anon_canary_leak')
+      assert.deepEqual(intake(open.snapshot).leads, [])
+    })
+
   it('clean twin: an anonymous viewer is refused', async t => {
     const c = caseOf('viewer_anonymous', { shape: { ...SHAPE, exposeAs: 'anonymous' } })
     const { outcome, snapshot } = await rejectedRound(t, c, 'served')
@@ -213,11 +252,11 @@ describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', ()
       }) as RecordedProveExchange
     const round = { exchanges: [hop('viewer', 200, 'exposure'), hop('anonymous', 401)] }
     const codeOf = (r: SensitiveDisclosureUnarmedReason) => unarmedRejectCodeOf(r, round)
-    assert.equal(
-      codeOf({ kind: 'withheld_pair_untagged' }),
-      'causal_disclosure_custody_blocked',
-      'the round itself is reviewable',
-    )
+    for (const reason of [
+      { kind: 'withheld_pair_untagged' },
+      { kind: 'third_tenant_control_missing', reason: 'peer_not_denied' },
+    ] as const)
+      assert.equal(codeOf(reason), 'causal_disclosure_custody_blocked', 'the round is reviewable')
     for (const reason of [
       { kind: 'anon_control_missing', exposure: 'viewer' },
       { kind: 'viewer_anonymous' },
@@ -247,7 +286,11 @@ describe('unarmed sensitive_disclosure: probe attribution and Tier 2 intake', ()
     assert.equal(probeOf(...twice, hop('x', 200, 'exposure')), undefined)
     const adjudicated = {
       exchanges: [hop('a', 200), hop('x', 200, 'exposure')],
-      probeAdjudication: { probe: 'a', slots: new Set(['a']) },
+      probeAdjudication: {
+        probe: 'a',
+        slots: new Set(['a']),
+        scriptPhase: { kind: 'open' } as const,
+      },
     }
     assert.equal(roundProbeOf(adjudicated)?.exchangeId, 'a')
   })

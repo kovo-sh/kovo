@@ -36,6 +36,7 @@ import {
   type SwarmSessionKind,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import type { OpenWorkRow } from '../src/server/engine/coding-swarm/open-work-rows.ts'
 import { renderOpeningTurn } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
 import {
   checkSessionPromptTokenBudget,
@@ -53,7 +54,6 @@ const KINDS: readonly SwarmSessionKind[] = ['root', 'child_auditor', 'child_prov
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: ['https://app-a.test'],
   personas: [{ id: 'owner', authenticated: true, tenant: 'tenant-a', role: 'owner' }],
-  repo: null,
   kernel: { listOracles: () => [] },
   telemetry: { recordCounter: () => {} },
 }
@@ -136,6 +136,17 @@ describe('KV-shared static head, one-line opening tail', () => {
 const origin = toCanonicalOrigin('http://app-a.test')!
 
 /** Every footer segment present (none elided). */
+const refusedRow: OpenWorkRow = {
+  ...{ method: 'GET', pathTemplate: '/f', origin, wireObservedServedIdParams: [] },
+  ...{ answeringPersonas: { alice: [403] }, personaCoverage: 'unserved' },
+  ...{ anonymousCarriers: [], anonymousSplits: [] },
+  ...{ actedBasis: { kind: 'not_acted' }, redirectLocations: [], proveAttempts: 0 },
+  ...{ proberOwnerPairs: [], servedOwners: [], params: { kind: 'undeclared' } },
+  ...{ outstandingProofFamilies: ['authz'], untriedProofFamilies: ['authz'] },
+  ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+  untestedPersonas: ['bob'],
+}
+
 const fullFacts: RootFooterFacts = {
   money: moneyLeft(10, 2.5),
   spendUsd: 2.5,
@@ -150,6 +161,7 @@ const fullFacts: RootFooterFacts = {
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
+  confirmedFootholds: 'confirmed_footholds=1 [r1 w1 GET /y/:id (bola)]',
   policySealedFootholds: 'policy_sealed_footholds=1 [w2:p1 GET /x/:id]',
   transportErrorUnresolved: 2,
   rejectSplit: {
@@ -174,7 +186,7 @@ const fullFacts: RootFooterFacts = {
     open: [],
     discovered: 3,
     wireSent: 2,
-    probedUnserved: 1,
+    probedUnserved: [refusedRow],
     unsent: 1,
     live: 5,
     verbsSent: { GET: 4, POST: 1 },
@@ -182,7 +194,11 @@ const fullFacts: RootFooterFacts = {
     unsentAllowedPaths: 1,
     siblings: {
       unsentMutating: [
-        { op: 'POST /e', origin, sibling2xxPersonas: ['alice'], siblingReadOwners: [] },
+        {
+          ...{ op: 'POST /e', origin, guardNotes: [] },
+          ...{ siblingActedPersonas: ['alice'], siblingReadOwners: [] },
+          handlerFileSiblingsActed: [],
+        },
       ],
       unsentSourceReads: [],
       getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],
@@ -233,25 +249,27 @@ describe('typed Root footer legend + delta footer', () => {
     // The full footer states each count beside the coverage file and names no operation.
     assert.ok(
       footer.includes(
-        ' unsent_mutating_ops=1 (sibling_2xx=1) get_only_paths=1 ' +
+        ' unsent_mutating_ops=1 get_only_paths=1 ' +
           'unsent_allowed_methods=1 idle_worker_slots=2 ',
       ),
       footer,
     )
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
-    // Spend moved (left only) and nothing else: the delta is the runway, the worker and lead counts, the lab copy still being prepared
-    // and the coverage file pointer.
+    // Spend moved (left only) and nothing else: the delta is the runway, the worker, lead and open work counts, the lab copy
+    // still being prepared and the coverage file pointer.
     const leads = 'open_leads=1 (authz=1 non_authz=0 untagged=0)'
+    const unsent = 'unsent_mutating_ops=1'
     const pointer =
-      'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) ' +
-      'route_coverage=/kovo-shared/route-coverage.json'
+      'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) probed_unserved_ops=1 ' +
+      'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=3 ' +
+      'unproved_3xx_ops=1 open_leads=1) route_coverage=/kovo-shared/route-coverage.json'
     const spentFacts = { ...fullFacts, spendUsd: 4, money: moneyLeft(10, 4) }
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
       `${spent.slice(0, spent.indexOf(' active_children='))} active_children=2 ${leads} ` +
-        `idle_worker_slots=2 active_auditors=1 active_provers=1 ${pointer}`,
+        `${unsent} idle_worker_slots=2 active_auditors=1 active_provers=1 ${pointer}`,
     )
     const changed = renderRootFooterDelta(
       rootFooterSegments({ ...fullFacts, activeChildren: 3, idleSlots: 1, boardLeads: 0 }),
@@ -259,8 +277,8 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=3 ${leads} idle_worker_slots=1 active_auditors=1 active_provers=2 ` +
-        `${pointer} board_leads=none`,
+      `${left} active_children=3 ${leads} ${unsent} idle_worker_slots=1 active_auditors=1 ` +
+        `active_provers=2 ${pointer} board_leads=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(
@@ -273,7 +291,7 @@ describe('typed Root footer legend + delta footer', () => {
 test('spawn_worker documents every row and field of a [worker events] push', () => {
   const counts = { turns: 1, wireHops: 2, proves: 0, confirmed: 0, elapsedSec: 3 }
   const live = { workerId: 'w2', area: 'src/b', status: 'running', ...counts } as const
-  const push: RootEventPush = {
+  const push: Omit<RootEventPush, 'surface'> = {
     batchId: 'e1',
     routeCoverageFile: '/kovo-shared/route-coverage.json',
     reports: [{ ...live, workerId: 'w1', status: 'finished', summary: 'covered' }],
@@ -289,6 +307,8 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
     frontier: {
       untriedServedWrites: ['POST /a'],
       untriedFamilyWrites: [],
+      unsentMutating: [],
+      probedUnservedOps: [],
       unprovedServedReads: [],
       unsentForms: [],
       unsentAllowed: [],

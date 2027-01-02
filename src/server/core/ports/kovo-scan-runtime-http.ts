@@ -1,6 +1,6 @@
 /** KovoScanRuntime port shapes: HTTP wire request/response, prove I/O, and surface snapshot types (re-exported by `kovo-scan-runtime.ts`). */
 import type { PersonaSessionStamp } from './persona-session-stamp.ts'
-import type { JarLineage, WireBindingHmac } from './kernel-host-ports.ts'
+import type { JarLineage } from './kernel-host-ports.ts'
 
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
 export interface RuntimeMultipartPart {
@@ -222,10 +222,12 @@ export type RuntimeMadeUpTwinSource =
  * `vault_atom` (recall-a86a57f88a) records none either: the persona read presents that one vault credential alone.
  * `omit_atoms` records none either: the hop leaves the `omit` credentials out, on a frozen fork of the
  * `frozenForkFromJarId` round session key's jar and with that session's own login.
- * `omit_cookie_values` records none either: the persona read leaves out every cookie whose value has one of these run
- * HMACs and is otherwise the persona's own hop, on its own session and jar.
  * `made_up_twin` records none either: an anonymous read carries the credentials `source` names with made-up values, on a
  * jar of its own. Whatever it is served, anyone who sends any credential is served.
+ * `capability_readback` records none either: the host re-sends a read that served `secret`, and the fact emits
+ * `capabilityId` only when this answer serves it again.
+ * `forged_session` records the forged credential line: an anonymous hop on an empty jar presents the JWS the host signed,
+ * and nothing else. Its fact attests the derivation only on the arm `attestation` marks.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -241,8 +243,33 @@ export type RuntimeHostCookieCustody =
       readonly omit: readonly RuntimeHostOmitCredentialAtom[]
       readonly frozenForkFromJarId: string
     }
-  | { readonly kind: 'omit_cookie_values'; readonly values: readonly WireBindingHmac[] }
   | { readonly kind: 'made_up_twin'; readonly source: RuntimeMadeUpTwinSource }
+  | {
+      readonly kind: 'capability_readback'
+      readonly capabilityId: string
+      readonly secret: string
+    }
+  | ({ readonly kind: 'forged_session' } & RuntimeForgedSession)
+
+/** Where a forged session token rides. */
+export type ForgedSessionCarrier =
+  | { readonly kind: 'cookie'; readonly name: string }
+  | { readonly kind: 'authorization_bearer' }
+
+/** One token the host signed, the slot it rides, and what its fact says of the derivation. */
+export interface RuntimeForgedSession {
+  readonly carrier: ForgedSessionCarrier
+  readonly jws: string
+  readonly attestation:
+    | { readonly kind: 'control' }
+    | {
+        readonly kind: 'derived'
+        readonly derivedFromCapabilityId: string
+        readonly derivedCapabilityId: string
+        readonly alg: string
+        readonly timestampMs: number
+      }
+}
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof
@@ -436,6 +463,6 @@ export interface RuntimeSurfaceTemplate extends RuntimeWireTemplate {
 export interface RuntimeSurfaceSnapshot {
   readonly templates: readonly RuntimeSurfaceTemplate[]
   readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
-  /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
+  /** The `$0` repo topology digest (`repo-tree.md`); `null`: this port serves none. */
   readonly repoTree: string | null
 }

@@ -73,7 +73,7 @@ import {
 import { nodeLifecycle } from './pool-registry.mts'
 import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
 import { tasksPerCore } from './pool-cpu-pressure-rank.mts'
-import { capacityWait } from './pool-cpu-floor.mts'
+import { capacityWait, roomIsOverShared } from './pool-cpu-floor.mts'
 import { byPlacementTier } from './pool-placement-tier.mts'
 import { admitByPriorityReservation, priorityHold } from './pool-admission-order.mts'
 import { MEM_PSI_WEIGHT, computeFastPressureCeiling } from './pool-psi-probe.mts'
@@ -372,18 +372,22 @@ export function selectShardFloorNode(
  * A pre-queue check's floor pick (pre-enqueue-shard-run `floorPick`): the gate pick's admission, then the node of
  * the lowest `placementTier`, then the one running the fewest checks (`checksByNode`, pool-shard-floor-foreign `countChecks`), ties to the least loaded, among those one
  * more shard keeps at or under one runnable task per core. None left: a `checks_over_capacity` wait (`overCapacity`).
+ * `shardCores`: what that shard is billed. The last try of a sharded gate picks here too, billed one task
+ * (remote-sharded-gate `placeCalmNode`).
  */
 export function selectCheckFloorNode(
   nodes,
   inflightByNode,
-  { lastPlacedAt, cleanHeldShards, checksByNode },
+  { lastPlacedAt, cleanHeldShards, checksByNode, shardCores },
 ) {
   requireHeldCounts('selectCheckFloorNode', { cleanHeldShards })
+  if (!(shardCores > 0))
+    throw new TypeError('selectCheckFloorNode: shardCores must be billed cores')
   const { rows, rejected, floorChecks } = floorRows(nodes, inflightByNode, {
     lastPlacedAt,
     cleanHeldShards,
   })
-  const judged = rows.map(r => ({ ...r, check: checkFloorRow(r, checksByNode) }))
+  const judged = rows.map(r => ({ ...r, check: checkFloorRow(r, checksByNode, shardCores) }))
   const { fit, over } = rankCheckFloor(judged)
   for (const c of over) rejected.push({ node: c.node, reason: CHECKS_OVER_CAPACITY_REASON })
   const extra = { floorChecks, overCapacity: over }
@@ -394,8 +398,8 @@ export function selectCheckFloorNode(
   return floorPlace(fit[0], rejected, { ...extra, foreignLoad, check: fit[0].check })
 }
 
-/** One admitted node's whole load for one billed check shard (`checkFloorLoad`). */
-function checkFloorRow({ node, h, inflight, launchCores }, checksByNode) {
+/** One admitted node's whole load once work billed `shardCores` joins it (`checkFloorLoad`). */
+function checkFloorRow({ node, h, inflight, launchCores }, checksByNode, shardCores) {
   const sampled = measuredBusyCores(node) !== null || finite(node.load1) !== null
   return checkFloorLoad({
     node: node.name,
@@ -404,7 +408,7 @@ function checkFloorRow({ node, h, inflight, launchCores }, checksByNode) {
     liveCores: sampled ? leasedCpuLoad(node, inflight) : null,
     launchCores,
     running: checksByNode.get(node.name),
-    shardCores: JOB_PROFILES['pre-enqueue-check'].cores,
+    shardCores,
   })
 }
 
@@ -505,7 +509,7 @@ export function admissionRefusal(node, prof) {
   if (prof.requiresDocker && !node.hasDocker) return 'requires_docker'
   if (prof.requiresKvm && !node.hasKvm) return 'requires_kvm'
   if (prof.headlessOnly && node.interactive) return 'headless_only'
-  // The gate nodes run scans and checks side by side; only the node kept out of landings waits for its scan to end.
+  // The gate nodes run scans and checks side by side; only the node kept out of landings waits for a scan that asked for quiet.
   // Every class but `worker` waits: the shard floor pick places static checks under the billed merge-gate profile.
   const worker = (prof.workloadClass ?? 'worker') === 'worker'
   if (node.gateDisabled === true && !worker && node.scanLocks > 0) return SCAN_RUNNING_REASON
@@ -581,7 +585,9 @@ function remoteWorkerRamFits(node, inflight, headroom, needRamGb, minRatio) {
  * (`sharesGateDemandNode`); `admitByPriorityReservation` refuses gate classes per node (`gates_saturated`: hot `io` PSI, or a static check eating the merge-gate reservation).
  * Returns { action: 'place', node, ... } or { action: 'wait', reason, bestHeadroom, bestNode, rejected }. A `cpuFloor`
  * profile's wait also names the least loaded node short of CPU only (`cpuFloor`, pool-cpu-floor.mts); pool-scheduler
- * `selectNode` places the job there. Every refusal above, RAM and the memory / IO pressure ceilings still hold.
+ * `selectNode` places the job there; so it does for one of many alike jobs (`evenly`) when the nodes with room already
+ * run so many of them that such a node costs it less (`roomIsOverShared`). Every refusal above, RAM and the memory / IO
+ * pressure ceilings still hold.
  */
 export function selectNodeForProfile(
   nodes,
@@ -593,6 +599,7 @@ export function selectNodeForProfile(
     lastPlacedAt = {},
     gateDemand = null,
     lightweight = false,
+    evenly = false,
   } = {},
 ) {
   const workloadClass = prof.workloadClass ?? 'worker'
@@ -694,7 +701,8 @@ export function selectNodeForProfile(
     a.order - b.order
   rows.sort((a, b) => b.h.effectiveFreeRatio - a.h.effectiveFreeRatio || tieBreak(a, b))
   let pool = rows.filter(r => r.eligible)
-  if (pool.length === 0) {
+  const spreadOut = evenly && prof.cpuFloor === true && roomIsOverShared(rows)
+  if (pool.length === 0 || spreadOut) {
     const healthyRatio = Math.max(minHeadroom, HEALTHY_HEADROOM_RATIO)
     return capacityWait(rows, { healthyRatio, cpuFloor: prof.cpuFloor === true, rejected })
   }

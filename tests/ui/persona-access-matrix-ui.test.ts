@@ -188,8 +188,6 @@ async function seedWorkspace(dataDir: string): Promise<SeedIds> {
       requestId: randomUUID(),
       name,
       seeds: ['https://app.example.com'],
-      environment: 'public',
-      includeSubdomains: false,
     } as never)
   try {
     const matrix = mk('Typed access matrix geometry')

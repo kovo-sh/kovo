@@ -1,4 +1,5 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
+import { assertNever } from '../../run-status.ts'
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
 import { s0EpochOf, type S0Epoch } from '../ids/state-plane.ts'
 import type {
@@ -76,6 +77,36 @@ export interface GraphqlErrorReading {
 export type RequestAuthCarrier = 'cookie_only' | 'non_cookie' | 'mixed' | 'anonymous' | 'unattested'
 
 /**
+ * What a signed-out request presented that an app could read as a key: the names (never a value) of its headers that are
+ * neither transport, request shaping nor anti-forgery, and of its recorded credential parameters. A cookie the server
+ * hands any visitor is none. `bare`: nothing. `carrierNames`: lowercased, sorted and distinct, never empty.
+ */
+export type AnonymousCarrierFootprint =
+  | { readonly kind: 'bare' }
+  | { readonly kind: 'presented'; readonly carrierNames: readonly string[] }
+
+/** The carriers a footprint names (`[]`: a bare request). */
+export function carrierNamesOf(f: AnonymousCarrierFootprint): readonly string[] {
+  switch (f.kind) {
+    case 'bare':
+      return []
+    case 'presented':
+      return f.carrierNames
+    default:
+      return assertNever(f)
+  }
+}
+
+/** Whether `a` presented only carriers `b` did too, and left at least one of them out. */
+export function presentsFewerCarriers(
+  a: AnonymousCarrierFootprint,
+  b: AnonymousCarrierFootprint,
+): boolean {
+  const [mine, theirs] = [carrierNamesOf(a), new Set(carrierNamesOf(b))]
+  return mine.length < theirs.size && mine.every(name => theirs.has(name))
+}
+
+/**
  * What an answer has to do with a credential, never a value of one. `issued`: the answers of its row handed one over
  * (`responseCredentialIssuance`). `issuing_exchange`: its request set a value that the later exchange `exchangeId` sent and
  * was answered with a credential (`credentialLinkReader`). `none`: neither, or no tapped hop shows it.
@@ -115,6 +146,8 @@ export interface SurfaceSighting {
   readonly credentialBearing: CredentialBearing
   /** What signed the request in. Left out: `unattested`, or the row predates the field. */
   readonly requestAuth?: Exclude<RequestAuthCarrier, 'unattested'> | undefined
+  /** What a signed-out request presented. Left out: the request was signed in, no record says, or the row predates the field. */
+  readonly anonymousCarriers?: AnonymousCarrierFootprint | undefined
   /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
   readonly graphqlErrors?: GraphqlErrorReading | undefined
   /**
@@ -138,6 +171,29 @@ export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
 }
 
 /**
+ * What a sealed round still says of its claims, by the names their capsules are sealed under. One on access control settles
+ * all of it for the round's persona and carriers. `unnamed`: the host named none (a row saved before it did). `dropped`: the
+ * review dropped the case, so the round settles nothing.
+ */
+export type SealedClaims =
+  | { readonly kind: 'named' | 'dropped'; readonly claims: readonly string[] }
+  | { readonly kind: 'unnamed' }
+
+/** The claims the host sealed, whether or not they still stand (`[]`: it named none). */
+export const claimNamesOf = (sealed: SealedClaims): readonly string[] =>
+  sealed.kind === 'unnamed' ? [] : sealed.claims
+
+/** A sealed case the policy review dropped: the one record of it, which the run's leads and operations both read. */
+export interface DroppedProof {
+  /** The exchange the case rested on: it names the proof. */
+  readonly probeExchangeId: string
+  /** The raw requests that changed the copy it ran on. */
+  readonly changedBy: readonly string[]
+  /** How the board says that it reopened a lead (`seq`: of the line it posts). */
+  readonly announce: (line: string) => { readonly seq: number }
+}
+
+/**
  * How one prove round ended on its operation. `confirmed` carries the host receipt that proves it. `kernel_judged`: a kernel
  * ruled on the claim without confirming it (`open`: it left the claim open). `policy_sealed`: the wire left the policy open
  * and the host sealed the round's live effect for the policy review, which decides it. `host_unarmed`: no kernel judged it, because
@@ -150,14 +206,25 @@ export type ProofSettlementState =
       readonly kind: 'kernel_judged'
       readonly outcome: 'enforced_control' | 'not_applicable' | 'open'
     }
-  | { readonly kind: 'policy_sealed'; readonly outcome: 'open' }
+  | {
+      readonly kind: 'policy_sealed'
+      readonly outcome: 'open'
+      readonly sealed: SealedClaims
+      /** The exchanges of each standing round on the row (an older row names none), by which a dropped case finds its own. */
+      readonly rounds: readonly (readonly string[])[]
+    }
   | {
       readonly kind: 'host_unarmed'
       readonly outcome: 'open' | 'blocked_missing_prereq' | 'transient_error'
     }
 
+/** How a proof settled, without what a sealed one holds of its rounds. */
+export type ShownSettlement =
+  | Exclude<ProofSettlementState, { readonly kind: 'policy_sealed' }>
+  | Pick<Extract<ProofSettlementState, { readonly kind: 'policy_sealed' }>, 'kind' | 'outcome'>
+
 /** The obligation outcome a verdict stands for (an `open` one was judged and left open, or never judged). */
-export const surfaceOutcomeOf = (v: ProofSettlementState): ObligationOutcome =>
+export const surfaceOutcomeOf = (v: ShownSettlement): ObligationOutcome =>
   v.kind === 'confirmed' ? 'confirmed' : v.outcome
 
 /**
@@ -178,6 +245,8 @@ export interface SurfaceProve extends OperationSpelling {
    * word, and no proof that the probe selected their object: it settles nothing.
    */
   readonly attestedOwners: readonly string[]
+  /** What the decisive probe presented signed out (`SurfaceSighting.anonymousCarriers`): the round settles access with those alone. */
+  readonly anonymousCarriers?: AnonymousCarrierFootprint | undefined
   /** `SurfaceSighting.wireObservedServedIdParams` of the decisive probe: the round settles that set alone. */
   readonly wireObservedServedIdParams: readonly string[]
   readonly verdict: ProofSettlementState
@@ -193,6 +262,10 @@ export interface SurfaceProve extends OperationSpelling {
  * whose checkpoint this one started from (`prior_run`: never one of this run's own answers or verdicts).
  */
 export type SurfacePhase = 'live' | 'resumed' | 'prior_run'
+
+/** Whether this run saw it, in this session or an earlier one of it (a prior run reports its own). */
+export const isOwnFact = ({ phase }: { readonly phase: SurfacePhase }): boolean =>
+  phase !== 'prior_run'
 
 /**
  * Where a mount path was seen: the base path a served spec declares, the path the root `GET /` redirected to, or an
@@ -224,8 +297,8 @@ interface SentAction {
 }
 
 /**
- * One distinct `(universe, persona, request credential carrier, status, redirect target, undeclared action, served-id
- * parameters, attested owners)` answer and the first exchange that showed it.
+ * One distinct `(universe, persona, request credential carrier, signed-out carriers, status, redirect target, undeclared
+ * action, served-id parameters, attested owners)` answer and the first exchange that showed it.
  */
 export interface SurfaceAnswer extends SurfaceSighting, SentAction {
   readonly phase: SurfacePhase
@@ -284,6 +357,8 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly spelledInSource: boolean
   /** Every `path:line` (repo-relative) a source route was registered at: the host saw the line exists. First-seen order. */
   readonly handlers: readonly string[]
+  /** What workers wrote on the route's guards at those registrations, first-seen order (`[]`: nothing). */
+  readonly guardNotes: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
   /**
@@ -293,6 +368,11 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly paramSlots: readonly DeclaredParamSlot[]
   /** The first concrete path this run saw answer `2xx`, including the transport of a placed GraphQL operation. */
   readonly liveExemplar: string | null
+  /**
+   * The operation's `2xx` paths, on the target or a lab fork, as evidence of a numeric mount (`numericSlotPathOf`): one per
+   * number, and no more than the two that already prove it a record id. Read by mount inference alone, never exported.
+   */
+  readonly mountPaths: readonly string[]
 }
 
 export type SurfaceRejection =

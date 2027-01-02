@@ -5,7 +5,7 @@
 import { GATE_CORES_RESERVED_REASON } from './pool-gate-core-reserve.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 import { HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
-import { JOB_PROFILES, NODE_GATE_RUNNING_REASON } from './pool-profiles.mjs'
+import { JOB_PROFILES } from './pool-profiles.mjs'
 
 export const MIN_HEADROOM = 0.15
 /**
@@ -56,7 +56,7 @@ export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb:
  * it first, at their probed weight); `selectShardFloorNode` then adds every other eligible node, weighted at this floor.
  */
 export const SHARD_GATE_MIN_HEADROOM = 0.05
-/** A static check on a `gateDisabled` node that runs a warm-farm scan: the check would skew the scan's timings. */
+/** A static check on a `gateDisabled` node where a scan asked for quiet: the check would skew the scan's timings. */
 export const SCAN_RUNNING_REASON = 'scan_running'
 /** A gate class skips this node for now: quarantined or drained by gate-worker-health.mts until it is healthy again. */
 export const GATE_HOST_UNHEALTHY_REASON = 'gate_host_unhealthy'
@@ -76,7 +76,6 @@ export const TRANSIENT_REFUSAL_REASONS: readonly string[] = Object.freeze([
   'containers_saturated',
   'gates_saturated',
   GATE_CORES_RESERVED_REASON,
-  NODE_GATE_RUNNING_REASON,
   SCAN_RUNNING_REASON,
   'not_online:draining',
   GATE_HOST_UNHEALTHY_REASON,
@@ -126,7 +125,6 @@ export const CAPACITY_WAIT_REASONS: readonly string[] = Object.freeze([
   'nodes_unavailable',
   'gates_saturated',
   GATE_CORES_RESERVED_REASON,
-  NODE_GATE_RUNNING_REASON,
   GATE_PRIORITY_REASON,
 ])
 /** The decision fields a refusal is judged by. */

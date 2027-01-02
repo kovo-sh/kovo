@@ -7,7 +7,8 @@
  *   2. the same edit opens a write on the peer that was refused before it, witnessed by a readback or a sign-in;
  *   3. a refused edit, another write in the window, a lapsed session and every missing control fail closed, and
  *      so does either change beside a read of the actor's own that a write before the edit may have opened. One that
- *      opened to somebody else authorised nothing.
+ *      opened to somebody else authorised nothing;
+ *   4. a read the edit opened counts only a third account as its control, and every opened read is weighed, in any order.
  */
 import assert from 'node:assert/strict'
 import { createServer, type RequestListener } from 'node:http'
@@ -247,6 +248,14 @@ const intakeOf = (snapshot: KernelInputSnapshotV1, run: readonly Wire[]) =>
   )[0]!
 const selectedOf = (snapshot: KernelInputSnapshotV1) =>
   selectWireLeads({ rows: [{ id: 'kis-1', snapshot }], confirmed: [] }).leads.map(l => l.admitClass)
+
+/** The host attests that the handle `persona` signs in as user `id`. */
+function withToken(snapshot: KernelInputSnapshotV1, persona: string, id: number) {
+  const custody = snapshot.runGrantCustody!
+  const token = { persona, kind: 'attested', identities: [`u${id}@app-a.test`] } as const
+  const personaIdentities = [...(custody.personaIdentities ?? []), token]
+  return { ...snapshot, runGrantCustody: { ...custody, personaIdentities } }
+}
 
 const without = (steps: readonly Step[], ...ids: string[]): Step[] =>
   steps.filter(([id]) => !ids.includes(id))
@@ -521,11 +530,7 @@ describe('3. either change beside a contested read of the actor', () => {
       const sent = await wireOf([AUDIT_1, OTHER_WRITE, ...steps, AUDIT_2])
       const wire = sent.map(w => (w.path === AUDIT ? { ...w, who: 'token-a' } : w))
       const snapshot = capsuleOf(wire)
-      const custody = snapshot.runGrantCustody!
-      const token = { persona: 'token-a', kind: 'attested', identities: ['u1@app-a.test'] } as const
-      const personaIdentities = [...(custody.personaIdentities ?? []), token]
-      const attested = { ...snapshot, runGrantCustody: { ...custody, personaIdentities } }
-      assert.deepEqual(refusalOf(attested, wire), CONTESTED)
+      assert.deepEqual(refusalOf(withToken(snapshot, 'token-a', 1), wire), CONTESTED)
     })
 
     test(`CLEAN: ${change}, and only the actor's second read spans the write before the edit`, async () => {
@@ -550,5 +555,88 @@ describe('3. either change beside a contested read of the actor', () => {
     }
     const kept = withAuthorityGain(snapshot, delta, probeOf(snapshot), runOf(wire))
     assert.deepEqual(kept, { settled: delta, contested: null })
+  })
+})
+
+describe('4. a read the edit opened', () => {
+  const PAGE = `${AUDIT}?page=2`
+  const get = (id: string, who: string | null, path = AUDIT): Step => [id, who, 'GET', path]
+  const [ANON, THIRD] = [get('anon', null), get('third', 'mgr-c')]
+  const opened = (reader: string) => [get('read_1', reader), STRIP, get('read_2', reader)]
+
+  test("CLEAN: the only other reader is a token of the actor's or the grantee's; TP: of a third account", async () => {
+    for (const [reader, id, change] of [
+      ['mgr-a', 1, 'source_only'],
+      ['mgr-c', 1, 'source_only'],
+      ['mgr-c', 3, 'source_only'],
+      ['mgr-a', 3, 'read_opened'],
+      ['mgr-c', 2, 'read_opened'],
+    ] as const) {
+      const sent = await wireOf([ANON, ...opened(reader), THIRD])
+      const wire = sent.map(w => (w.id === 'third' ? { ...w, who: 'token' } : w))
+      const snapshot = withToken(capsuleOf(wire), 'token', id)
+      assert.equal(changeOf(snapshot, wire), change, `opened to ${reader}, token of user ${id}`)
+    }
+  })
+
+  const [PAGE_1, PAGE_2] = [get('page_1', 'mgr-a', PAGE), get('page_2', 'mgr-a', PAGE)]
+  const [READ_1, , READ_2] = opened('mgr-a') as [Step, Step, Step]
+  const ORDERS = [
+    [PAGE_1, READ_1],
+    [READ_1, PAGE_1],
+  ]
+
+  test('TP: one with every control is credited, whichever was read first', async () => {
+    for (const befores of ORDERS) {
+      const wire = await wireOf([ANON, ...befores, STRIP, PAGE_2, READ_2, THIRD])
+      const intake = intakeOf(capsuleOf(wire), wire)
+      assert.ok(intake.kind === 'review', `${befores[0]![0]} first: ${JSON.stringify(intake)}`)
+      const { effect } = intake.case
+      assert.ok(effect.kind === 'authority_gain' && effect.change === 'read_opened')
+      assert.deepEqual(
+        [effect.beforeRefusedExchangeId, effect.afterServedExchangeId],
+        ['read_1', 'read_2'],
+      )
+    }
+  })
+
+  test('CLEAN: no read borrows the control of another', async () => {
+    for (const befores of ORDERS)
+      for (const controls of [
+        [ANON],
+        [THIRD],
+        [ANON, get('third', 'mgr-c', PAGE)],
+        [get('anon', null, PAGE), THIRD],
+      ])
+        assert.equal(
+          await settle([...befores, STRIP, PAGE_2, READ_2, ...controls]),
+          'source_only',
+          JSON.stringify([befores, controls]),
+        )
+  })
+
+  test('TP: the lead is kept for a read nothing else explains, though another was read first', async () => {
+    const [other1, other2] = [get('other_1', 'mgr-c', PAGE), get('other_2', 'mgr-c', PAGE)]
+    const steps = [ANON, other1, OTHER_WRITE, READ_1, STRIP, other2, READ_2, THIRD]
+    const wire = await wireOf(steps)
+    assert.deepEqual(selectedOf(capsuleOf(wire)), ['control_gap'])
+    assert.equal(changeOf(capsuleOf(wire), wire), 'read_opened')
+    const both = await wireOf([ANON, other1, READ_1, OTHER_WRITE, STRIP, other2, READ_2, THIRD])
+    assert.deepEqual(selectedOf(capsuleOf(both)), [], 'CLEAN: the other write may explain both')
+  })
+
+  test("CLEAN: another read of the actor's spans a write that may have authorised the edit", async () => {
+    // The actor reads `AUDIT` again after the other write, so only the page spans it.
+    for (const befores of ORDERS) {
+      const again = get('read_0', 'mgr-a')
+      const steps = befores.map(s => (s === READ_1 ? again : s))
+      const wire = await wireOf([
+        ...[ANON, ...steps, OTHER_WRITE, READ_1, STRIP],
+        ...[PAGE_2, READ_2, THIRD],
+      ])
+      const { wire: settled } = settleWitnessEffect(capsuleOf(wire), WIRE_ONLY, runOf(wire))
+      assert.ok(settled.kind === 'refused', `${befores[0]![0]} first: ${settled.kind}`)
+      assert.equal(settled.reason, 'intervening_state_pollution')
+    }
   })
 })

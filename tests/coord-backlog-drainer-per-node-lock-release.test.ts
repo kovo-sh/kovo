@@ -150,9 +150,9 @@ test('every terminal node status finishes its stream; active, pending and unknow
 
 /** Preloaded into the drainer's children: `kovo-dispatch.mjs --dag` runs the real DAG runner over file-gated workers. */
 const dispatchStandIn = (dir: string) => `
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeSync } from 'node:fs'
 if (process.argv[1]?.endsWith('/kovo-dispatch.mjs')) {
-  const { runDag } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib/kovo-dispatch-dag.mjs')).href)})
+  const { runDag, formatDagSummary } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib/kovo-dispatch-dag.mjs')).href)})
   const { openDagRun } = await import(${JSON.stringify(pathToFileURL(join(ROOT, 'scripts/lib/kovo-dispatch-dag-inbox.mts')).href)})
   const { jobs } = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--dag') + 1], 'utf8'))
   const nodes = jobs.map(job => ({ id: 'node-' + job.stream, kind: 'job', job, lease: job.lease, dependsOn: [] }))
@@ -162,8 +162,11 @@ if (process.argv[1]?.endsWith('/kovo-dispatch.mjs')) {
     while (!existsSync(${JSON.stringify(dir)} + '/done-' + job.stream)) await new Promise(r => setTimeout(r, 20))
     return { exit: 0 }
   }
-  await runDag(nodes, { runNode, live, env })
+  const results = await runDag(nodes, { runNode, live, env })
   live.close()
+  // The real dispatcher's summary, where a job's id is its stream.
+  const byStream = new Map(nodes.map(n => [n.job.stream, results.get(n.id)]))
+  writeSync(1, formatDagSummary(nodes.map(n => ({ ...n, id: n.job.stream })), byStream, 0))
   process.exit(0)
 }
 `

@@ -11,6 +11,7 @@
  *  - Preserved: a read probe, or a write with no kept mutation canary, sends the unchanged control.
  *  - A script's earlier `M`-bearing anonymous call never stands in for the swapped post-probe control.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
@@ -96,7 +97,7 @@ function round(
   const reply = (status: number) => ex({ exchangeId: `w${wire.length}`, seq: 10, status })
   const send: AnonControlSend = async req => {
     wire.push({ who: 'anon', req })
-    return reply(401)
+    return ok(reply(401))
   }
   return { core, state, counters, wire, send }
 }

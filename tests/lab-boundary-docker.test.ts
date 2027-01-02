@@ -87,7 +87,7 @@ function labRepo(root: string): string {
 }
 
 test(
-  'A2 LabRunner: hard-blocked on public / without env; live --internal target is cap-dropped, sanitized, ' +
+  'A2 LabRunner: hard-blocked on public, with or without the retired env; live --internal target is cap-dropped, sanitized, ' +
     'egress-blocked, patchable, and leaves no orphans',
   { skip },
   async t => {
@@ -106,8 +106,8 @@ test(
     })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, async () => {
       await assert.rejects(
-        runner.startLabTarget({ runId, environment: 'local-lab', repoDir }),
-        /KOVO_ALLOW_LOCAL_LAB/,
+        runner.startLabTarget({ runId, environment: 'public', repoDir }),
+        /forbidden/,
       )
     })
     assert.equal(
@@ -338,13 +338,11 @@ test(
         requestId: randomUUID(),
         name: 'Lab stack',
         seeds: ['http://127.0.0.1:8080'],
-        environment: 'local-lab',
       })
       const { id: runId } = storage.createRun({
         requestId: randomUUID(),
         projectId,
         goal: 'Boot a lab of several services',
-        sourceMode: 'public',
         capabilityTier: 2,
         budgetUsd: 1,
         budgetRequests: 50,

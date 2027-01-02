@@ -18,9 +18,11 @@
  *     writable for a non-root user. Several volumes are filled by helpers side by side ({@link settleForkSteps}).
  *   - Every copy shares blocks where the volume's filesystem can (`cp --reflink=auto`, {@link CLONE_SCRIPT}).
  *   - A refused `volume create` or copy (by the engine, or an engine-socket source by the sandbox rule) is a
- *     {@link LabVolumeCloneError}; the caller's own abort stays that abort.
+ *     {@link VolumeCloneFault}; the caller's own abort is thrown.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { err, isOk, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import {
   isMissingContainerError,
@@ -33,7 +35,7 @@ import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import type { UnsettledFinding } from './lab-s0-forkability.ts'
 
 const volumeMount = (volumeName: string, dataDir: string): string =>
   `type=volume,source=${volumeName},target=${dataDir}`
@@ -43,17 +45,32 @@ export const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
 /** Read-only mount point of the source volume inside the clone helper. */
 const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
 
-/** The engine could not create or fill a clone volume (its own error is the `cause`), so no fork can own that data. */
-export class LabVolumeCloneError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'LabVolumeCloneError')
-  }
-
-  constructor(context: string, cause: unknown) {
-    super(`${context} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
-    this.name = 'LabVolumeCloneError'
-  }
+/**
+ * The engine could not create or fill a clone volume (its own error is the `cause`), so no fork can own that data now. It
+ * is never a fact about the target: the next try makes another volume.
+ */
+export interface VolumeCloneFault extends UnsettledFinding {
+  readonly fault: 'fork_volume_clone_failed'
+  /** `source_denied`: the user the copy is for may not read an entry of the source. */
+  readonly because: 'source_denied' | 'engine_failed'
+  readonly cause: unknown
 }
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+export const volumeCloneFault = (
+  context: string,
+  cause: unknown,
+  because: VolumeCloneFault['because'] = 'engine_failed',
+): VolumeCloneFault => ({
+  ...{ kind: 'unsettled', fault: 'fork_volume_clone_failed', because, cause },
+  detail: `${context} failed: ${messageOf(cause)}`,
+})
+
+/** `fault` beside other errors, or for a caller whose own contract is to reject. */
+export const volumeCloneError = ({ detail, cause }: VolumeCloneFault): Error =>
+  new Error(detail, { cause })
 
 /** The `--label` argv every lab data-volume clone and its copy helper carry. */
 export function labVolumeCloneLabels(
@@ -65,19 +82,20 @@ export function labVolumeCloneLabels(
 }
 
 /**
- * Creates the labelled (still empty) clone volume `volumeName`. A rejection proves nothing about the engine (an abort
+ * Creates the labelled (still empty) clone volume `volumeName`. A failure proves nothing about the engine (an abort
  * may land after it made the volume): the caller removes `volumeName` either way.
  */
 export async function createLabVolumeClone(
   docker: DockerRunner,
   input: { readonly volumeName: string; readonly labels: readonly string[] },
   signal: AbortSignal | undefined,
-): Promise<void> {
+): Promise<Result<void, VolumeCloneFault>> {
   try {
     await docker(['volume', 'create', ...input.labels, input.volumeName], signal)
-  } catch (err) {
-    if (signal?.aborted) throw err
-    throw new LabVolumeCloneError(`lab volume clone create ${input.volumeName}`, err)
+    return ok(undefined)
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return err(volumeCloneFault(`lab volume clone create ${input.volumeName}`, error))
   }
 }
 
@@ -96,11 +114,11 @@ export async function copyIntoLabVolumeClone(
     readonly context: string
   },
   signal: AbortSignal | undefined,
-): Promise<void> {
+): Promise<Result<void, VolumeCloneFault>> {
   const { into, fromVolume, ...helper } = input
   const source = `type=volume,source=${fromVolume}`
   const copy = { from: `${LAB_VOLUME_CLONE_SOURCE}/.`, to: `${into.dataDir}/` }
-  await runCloneHelper(docker, { ...helper, into, source, copy }, signal)
+  return runCloneHelper(docker, { ...helper, into, source, copy }, signal)
 }
 
 /** Where a mount clone's helper mounts the fresh volume: every image's `/tmp` seeds it world-writable (`1777`). */
@@ -149,12 +167,12 @@ export async function copyMountIntoLabVolumeClone(
     readonly context: string
   },
   signal: AbortSignal | undefined,
-): Promise<void> {
+): Promise<Result<void, VolumeCloneFault>> {
   const { volumeName, user, ...helper } = input
   const into = { volumeName, user, dataDir: LAB_MOUNT_CLONE_ROOT }
   const to = `${LAB_MOUNT_CLONE_ROOT}/${LAB_MOUNT_CLONE_SUBPATH}`
   const copy = { from: LAB_VOLUME_CLONE_SOURCE, to }
-  await runCloneHelper(docker, { ...helper, into, copy }, signal)
+  return runCloneHelper(docker, { ...helper, into, copy }, signal)
 }
 
 /** `cp`'s status once it walked the whole source but could not copy some entry (a killed `cp` exits 128 + n). */
@@ -175,16 +193,11 @@ const CP_SOURCE_DENIED =
   // @syntactic-regex: wire-grammar coreutils / busybox `cp` stderr for a source entry it may not read (EACCES)
   /^cp: (?:cannot|can't) (?:access|stat|open) '\/kovo-baseline[^']*'(?: for reading)?: Permission denied\r?$/
 
-/** Whether a mount clone failed because its user may not read an entry of the source. */
-export function isCloneSourceDenied(err: unknown): boolean {
-  if (!(err instanceof LabVolumeCloneError)) return false
-  const { cause } = err
-  return (
-    cause instanceof EngineArgvExitError &&
-    cause.exitCode === CP_PARTIAL_EXIT_CODE &&
-    cause.stderr.split('\n').some(line => CP_SOURCE_DENIED.test(line))
-  )
-}
+/** Whether `cp` failed because its user may not read an entry of the source. */
+const isSourceDenied = (cause: unknown): boolean =>
+  cause instanceof EngineArgvExitError &&
+  cause.exitCode === CP_PARTIAL_EXIT_CODE &&
+  cause.stderr.split('\n').some(line => CP_SOURCE_DENIED.test(line))
 
 /** The one unprivileged `cp -a` helper: `source` read-only at {@link LAB_VOLUME_CLONE_SOURCE}, the clone writable. */
 async function runCloneHelper(
@@ -198,7 +211,7 @@ async function runCloneHelper(
     readonly context: string
   },
   signal: AbortSignal | undefined,
-): Promise<void> {
+): Promise<Result<void, VolumeCloneFault>> {
   const { into, source, copy, imageName, labels } = input
   const cloneSignal = AbortSignal.any([
     AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS),
@@ -218,11 +231,13 @@ async function runCloneHelper(
   try {
     assertSandboxRuleArgv(argv, 'lab')
     await docker(argv, cloneSignal)
-  } catch (err) {
+    return ok(undefined)
+  } catch (error) {
     // A cut-off CLI leaves its container running: only its removal releases the volume.
-    if (cloneSignal.aborted) await removeCloneHelper(docker, name, err)
-    if (signal?.aborted) throw err
-    throw new LabVolumeCloneError(input.context, err)
+    if (cloneSignal.aborted) await removeCloneHelper(docker, name, error)
+    if (signal?.aborted) throw error
+    const because = isSourceDenied(error) ? 'source_denied' : 'engine_failed'
+    return err(volumeCloneFault(input.context, error, because))
   }
 }
 
@@ -241,29 +256,69 @@ export async function removeCloneHelper(
 }
 
 /**
- * Every value of the fork `steps` running side by side, in order, once ALL of them settled: a failed one never leaves a
- * sibling still creating what the caller's teardown is about to remove. A lone failure is thrown as it is (also when
- * several steps waited for the one that failed), and several
- * failed volume clones stay a {@link LabVolumeCloneError}. The caller's own abort stays that abort, unless a cut-off
+ * What several `failures` are thrown as: a lone one as it is. The caller's own abort stays that abort, unless a cut-off
  * helper was not removed ({@link removeCloneHelper}).
+ */
+function foldFailures(failures: readonly unknown[], context: string, signal: AbortSignal): unknown {
+  const unreaped = failures.some(error => error instanceof AggregateError)
+  if (failures.length === 1 || (signal.aborted && !unreaped)) return failures[0]
+  return new AggregateError(failures, `${context}: ${failures.map(messageOf).join('; ')}`)
+}
+
+/**
+ * Every value of the fork `steps` running side by side, in order, once ALL of them settled: a failed one never leaves a
+ * sibling still creating what the caller's teardown is about to remove. Several steps that waited for the one that failed
+ * are one failure ({@link foldFailures}).
  */
 export async function settleForkSteps<T extends readonly unknown[] | []>(
   steps: T,
   context: string,
   signal: AbortSignal,
 ): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
-  const seen = new Set<unknown>()
+  const failures = new Set<unknown>()
   for (const step of await Promise.allSettled(steps))
-    if (step.status === 'rejected') seen.add(step.reason)
-  const failures = [...seen]
-  if (failures.length === 0) return Promise.all(steps) // every one settled above
-  const unreaped = failures.some(err => err instanceof AggregateError)
-  if (failures.length === 1 || (signal.aborted && !unreaped)) throw failures[0]
-  const texts = failures.map(err => (err instanceof Error ? err.message : String(err)))
-  const all = new AggregateError(failures, `${context}: ${texts.join('; ')}`)
-  throw failures.every(err => err instanceof LabVolumeCloneError)
-    ? new LabVolumeCloneError(context, all)
-    : all
+    if (step.status === 'rejected') failures.add(step.reason)
+  if (failures.size === 0) return Promise.all(steps) // every one settled above
+  throw foldFailures([...failures], context, signal)
+}
+
+type CloneStep = Promise<Result<unknown, VolumeCloneFault>>
+type Cloned<T extends readonly CloneStep[]> = {
+  -readonly [K in keyof T]: Awaited<T[K]> extends Result<infer V, VolumeCloneFault> ? V : never
+}
+
+/**
+ * {@link settleForkSteps} for steps that may also fail to clone a volume. Failed clones alone stay a
+ * {@link VolumeCloneFault}; beside any other failure they are thrown with it.
+ */
+export async function settleCloneSteps<T extends readonly CloneStep[] | []>(
+  steps: T,
+  context: string,
+  signal: AbortSignal,
+): Promise<Result<Cloned<T>, VolumeCloneFault>>
+export async function settleCloneSteps(
+  steps: readonly CloneStep[],
+  context: string,
+  signal: AbortSignal,
+): Promise<Result<unknown, VolumeCloneFault>> {
+  const values: unknown[] = []
+  /** Each failure once, with the error it is beside others. */
+  const failures = new Map<unknown, unknown>()
+  const faults = new Map<unknown, VolumeCloneFault>()
+  for (const step of await Promise.allSettled(steps))
+    if (step.status === 'rejected') failures.set(step.reason, step.reason)
+    else if (isOk(step.value)) values.push(step.value.value)
+    else if (!failures.has(step.value.error)) {
+      const error = volumeCloneError(step.value.error)
+      failures.set(step.value.error, error)
+      faults.set(error, step.value.error)
+    }
+  if (failures.size === 0) return ok(values)
+  const folded = foldFailures([...failures.values()], context, signal)
+  const lone = faults.get(folded)
+  if (lone !== undefined) return err(lone)
+  if (faults.size === failures.size) return err(volumeCloneFault(context, folded))
+  throw folded
 }
 
 /** Where a data volume's clone holds the data: at its root, or under {@link LAB_MOUNT_CLONE_SUBPATH} as a mount's does. */
@@ -296,7 +351,7 @@ export async function removeForkVolume(
 
 /**
  * Remove a gone fork's clone volumes side by side, each through `step` (one failure never keeps the rest). Every named one is
- * removed, also when its `volume create` rejected: an abort can land after the engine made it. A removed one leaves
+ * removed, also when its `volume create` failed: an abort can land after the engine made it. A removed one leaves
  * `clones`, so a retry sees only what is left.
  */
 export async function reapForkClones(

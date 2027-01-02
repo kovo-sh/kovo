@@ -8,9 +8,9 @@ import { describe, test } from 'node:test'
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { authzCoreOf } from '../src/server/verify/replay/kis-authz-core-shape.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
 
 useAuthzLoopbackHost()
@@ -66,7 +66,7 @@ describe('an AuthZ core capsule keeps the earlier exchanges of the run off its o
   ] as const)
     test(`CLEAN: ${name}: a run-wide span never orders against a tick of the round`, async () => {
       const { core, why } = await laterCapsule(steps)
-      assert.equal(statePollutionOf(core, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE, why)
+      assert.equal(grantFactOf(core, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE, why)
       const prior = new Set(core.claims.priorRunGrants)
       assert.ok(core.facts.some(f => f.path === EXPLORED && prior.has(f.exchangeId)))
       for (const f of core.facts) {

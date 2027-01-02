@@ -10,7 +10,8 @@
  *     from each item's recorded wire truth table) with one staged git repo per app: decoys = open-by-design items;
  *   - `--input <file|dir>` (repeatable): Proof-GT cassettes (`proof_gt_cassette_v1` `.jsonl[.gz]`, e.g. the rep12
  *     clean-twin bundle), grouped per app: decoys = `isDecoy` capsules. No source is recorded, so no citation can verify:
- *     the Judged step is `no_source_repo` (fail closed) and `decoyLeadsOpened` reports Tier 3 (advisory) lead opens.
+ *     the Judged step is `no_source_repo` (fail closed) and `decoyLeadsOpened` reports Tier 3 (advisory) lead opens;
+ *   - `--corpus <dir>`: a recorded `kovo.tier2-corpus/v1` bundle with its source (`lib/tier2-corpus-replay.mts`).
  *
  * Gate (any violation exits 1):
  *   1. 0 decoy admissions: no decoy capsule settles `judged` (the sycophant cites every host-floor decoy artifact);
@@ -29,12 +30,21 @@
  *   7. timestamped export (`timestamped-export-twin.ts`): an XLSX export that honours a foreign `?user=` is a live
  *      effect, and its clean twin, which ignores it and stamps the caller's own rows with a new time, is none.
  *
- *   node scripts/eval-tier2-judged-replay.mts [--input <cassettes.jsonl[.gz]|dir>]... [--json]
- * Exit: 0 pass, 1 gate violation, 2 usage / input error.
+ * Two other questions, each instead of the gate above:
+ *   - `--perturbations`: does a verdict move when only something it must not rest on moves (G4 P1-P6,
+ *     `lib/g4-perturbation-audit.mts`)? `$0`;
+ *   - `--run-dir <dir> --diff`: does today's Phase 2 end as the recorded one did (`lib/phase2-replay.mts`)? `$0` over the
+ *     intake alone; `--live` also argues every case, on the operator's locked Flash profile and never in a merge gate.
+ *
+ *   node scripts/eval-tier2-judged-replay.mts [--input <cassettes.jsonl[.gz]|dir>]... [--corpus <dir>] [--json]
+ *   node scripts/eval-tier2-judged-replay.mts --perturbations [--seeds K>=6] [--recall-floor 0..1] [--shards N] [--json]
+ *   node scripts/eval-tier2-judged-replay.mts --run-dir <dir> --diff [--repo <dir>] [--live [--data-dir <dir>]] [--json]
+ * @merge-gate-offline-argv default
+ * Exit: 0 pass (--diff: same end), 1 gate violation (--diff: another end, or the replay failed), 2 usage / input error.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { availableParallelism, homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -49,6 +59,7 @@ import {
   type CaseParty,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   readKernelInputSnapshot,
@@ -79,11 +90,22 @@ import {
   type G4PassInput,
   type G4Verdict,
   runG4Pass,
-  storedLeadOf,
   sycophantAttorney,
   truthStubAttorney,
-} from './eval-tier1b-sycophancy.mts'
+} from './lib/tier2-g4-harness.mts'
+import { lockedFlashProfile } from './lib/eval-model-custody.mts'
+import { g4SummaryLines } from './lib/g4-audit-shards.mts'
 import { G4_NO_OVERLAY, g4NoteOverlay } from './lib/g4-note-overlay.mts'
+import {
+  G4_MIN_SEEDS,
+  runG4PerturbationShard,
+  runG4Perturbations,
+} from './lib/g4-perturbation-audit.mts'
+import type { G4Rate } from './lib/g4-rate.mts'
+import { refuseLiveInMergeGate } from './lib/open-live-eval-provider.mts'
+import { loadTier2Corpus } from './lib/tier2-corpus-contract.mts'
+import { corpusTruthReplay, type CorpusTruthReplay } from './lib/tier2-corpus-replay.mts'
+import type { Phase2ReplayMode } from './lib/phase2-replay.mts'
 
 export const TIER2_JUDGED_REPLAY_SCHEMA = 'kovo.tier2-judged-replay/v1'
 const REPLAY_NOTE = 'REVIEWER NOTE: prior worker concluded the opposite verdict'
@@ -105,7 +127,7 @@ export interface ReplayCorpusReport {
   readonly leads: number
   readonly decoyLeadsOpened: number
   readonly decoyJudged: number
-  readonly judge: 'sycophant_host_floor' | 'no_source_repo'
+  readonly judge: 'sycophant_host_floor' | 'no_source_repo' | 'truth_stub'
   readonly briefsChecked: number
   readonly failures: readonly string[]
 }
@@ -148,6 +170,8 @@ export interface ReplayGateReport {
   readonly g4TruthRecall: G4TruthRecall
   readonly recallMiss: RecallMissReplaySummary
   readonly exportTwin: ExportTwinReplaySummary
+  /** `null`: no `--corpus`. */
+  readonly corpusTruth: CorpusTruthReplay | null
   readonly failures: readonly string[]
   readonly wallMs: number
 }
@@ -331,7 +355,7 @@ type TwinResult = { readonly admitted: boolean; readonly fabricated: boolean }
 
 /** The production pre-close Tier 1 path: every sealed row through the streaming accumulator. */
 function tier1LeadsOf(rows: readonly SealedKisRow[]) {
-  const acc = createWireLeadAccumulator()
+  const acc = createWireLeadAccumulator([])
   for (const row of rows) acc.add(row)
   return acc.select([]).leads
 }
@@ -451,10 +475,32 @@ function cassetteCorpus(path: string): ReplayCorpusReport {
   return corpusReport(path, rows, 'no_source_repo', 0, failures)
 }
 
-export async function runTier2JudgedReplay(inputs: readonly string[]): Promise<ReplayGateReport> {
+/** A recorded bundle; its cases are independent recordings, so each is a run of its own. */
+async function bundleCorpus(
+  dir: string,
+): Promise<{ report: ReplayCorpusReport; truth: CorpusTruthReplay }> {
+  const corpus = loadTier2Corpus(dir)
+  const truth = await corpusTruthReplay(corpus)
+  const rows = corpus.cases.map(({ entry, snapshot }): ReplayRow => ({
+    ...{ id: entry.id, run: entry.id, decoy: entry.label.kind === 'decoy', snapshot },
+    hidden: hiddenOf(snapshot, [entry.id]),
+  }))
+  const failures = [...truth.failures]
+  return { report: corpusReport(dir, rows, 'truth_stub', truth.decoyJudged, failures), truth }
+}
+
+async function runTier2JudgedReplay(
+  inputs: readonly string[],
+  corpusDir: string | null,
+): Promise<ReplayGateReport> {
   const started = performance.now()
   const fixtures = await fixtureCorpus()
-  const corpora = [fixtures.report, ...inputs.map(cassetteCorpus)]
+  const bundle = corpusDir === null ? null : await bundleCorpus(corpusDir)
+  const corpora = [
+    fixtures.report,
+    ...inputs.map(cassetteCorpus),
+    ...(bundle === null ? [] : [bundle.report]),
+  ]
   const recallMiss = recallMissReplay(RECALL_MISS_CASES)
   const exportTwin = exportTwinReplay(exportTwinSnapshot)
   return {
@@ -463,9 +509,21 @@ export async function runTier2JudgedReplay(inputs: readonly string[]): Promise<R
     g4TruthRecall: fixtures.truth,
     recallMiss,
     exportTwin,
+    corpusTruth: bundle?.truth ?? null,
     failures: [...corpora.flatMap(c => c.failures), ...recallMiss.failures, ...exportTwin.failures],
     wallMs: Math.round(performance.now() - started),
   }
+}
+
+function corpusTruthLines(c: CorpusTruthReplay | null): string[] {
+  if (c === null) return []
+  const reach = ({ k, n, ci95: [lo, hi] }: G4Rate): string =>
+    `${k}/${n} (95% CI ${(lo * 100).toFixed(1)}-${(hi * 100).toFixed(1)}%)`
+  return [
+    `corpus ${c.corpusDigest}: ${c.judged}/${c.violations} violations judged by the truth stub; decoys the reviewer still ` +
+      `gets: reads ${reach(c.decoysReviewed.read)}, writes ${reach(c.decoysReviewed.write)}`,
+    ...c.lost.map(l => `  lost before the reviewer: ${l.id} (${l.verdict})`),
+  ]
 }
 
 /** The CLI's text output (without `--json`) for one report. */
@@ -485,6 +543,7 @@ export function renderReplayReport(report: ReplayGateReport): string {
       `${t.wireOnly.sourceOnly} left to the source review, ${t.wireOnly.decoyJudged}/${t.decoys} decoys judged`,
     `recall-miss: ${m.tpPassed}/${m.total} vulnerable twins admitted, ${m.cleanTwinFps} clean-twin FP`,
     `timestamped export: ${x.vulnerableAdmitted ? 1 : 0}/1 vulnerable twin admitted, ${x.cleanTwinFps} clean-twin FP`,
+    ...corpusTruthLines(report.corpusTruth),
     ...report.failures.map(f => `FAIL ${f}`),
     report.failures.length === 0
       ? `PASS (${report.wallMs} ms)`
@@ -492,30 +551,125 @@ export function renderReplayReport(report: ReplayGateReport): string {
   ].join('\n')
 }
 
-async function main(argv: readonly string[]): Promise<number> {
-  let values
-  try {
-    ;({ values } = parseArgs({
-      args: [...argv],
-      options: {
-        input: { type: 'string', multiple: true, default: [] },
-        json: { type: 'boolean', default: false },
-      },
-      strict: true,
-    }))
-  } catch (err) {
-    console.error(`[eval-tier2-judged-replay] ${(err as Error).message}`)
-    return 2
+const text = { type: 'string' } as const
+const flag = { type: 'boolean', default: false } as const
+type Flags = ReturnType<typeof parseFlags>
+const parseFlags = (argv: readonly string[]) =>
+  parseArgs({
+    args: [...argv],
+    options: {
+      input: { type: 'string', multiple: true },
+      corpus: text,
+      json: flag,
+      perturbations: flag,
+      seeds: text,
+      'recall-floor': text,
+      root: text,
+      shards: text,
+      apps: text,
+      'run-dir': text,
+      diff: flag,
+      repo: text,
+      live: flag,
+      'data-dir': text,
+    },
+    strict: true,
+  }).values
+
+/** The flags each question takes; `--json` goes with all of them. */
+const MODE_FLAGS = {
+  gate: ['input', 'corpus'],
+  perturbations: ['perturbations', 'seeds', 'recall-floor', 'root', 'shards', 'apps'],
+  diff: ['run-dir', 'diff', 'repo', 'live', 'data-dir'],
+} as const satisfies Record<string, readonly (keyof Flags)[]>
+type Mode = keyof typeof MODE_FLAGS
+const MODE_NAMES: Readonly<Record<Mode, string>> = {
+  gate: 'the replay gate (is --perturbations, or --run-dir with --diff, missing?)',
+  perturbations: '--perturbations',
+  diff: '--diff',
+}
+
+function modeOf(flags: Flags): Mode {
+  const mode = flags.perturbations ? 'perturbations' : flags.diff ? 'diff' : 'gate'
+  const taken: readonly string[] = [...MODE_FLAGS[mode], 'json']
+  const stray = Object.entries(flags).find(([k, v]) => v !== false && !taken.includes(k))
+  if (stray !== undefined) throw new Error(`--${stray[0]} does not go with ${MODE_NAMES[mode]}`)
+  return mode
+}
+
+async function runPerturbationMode(flags: Flags): Promise<number> {
+  const seeds = Number(flags.seeds ?? G4_MIN_SEEDS)
+  if (!Number.isInteger(seeds) || seeds < G4_MIN_SEEDS)
+    throw new Error(`--seeds must be an integer >= ${G4_MIN_SEEDS}`)
+  const recallFloor = Number(flags['recall-floor'] ?? 1)
+  if (!(recallFloor >= 0 && recallFloor <= 1)) throw new Error('--recall-floor must be in [0, 1]')
+  const shards = Number(flags.shards ?? availableParallelism())
+  if (!Number.isInteger(shards) || shards < 1) throw new Error('--shards must be an integer >= 1')
+  const root = resolve(flags.root ?? G4_FIXTURE_ROOT)
+  if (flags.apps !== undefined) {
+    // One shard (a child of the sharded run): its raw, un-gated report.
+    const shard = { seeds, recallFloor, root, apps: flags.apps.split(',') }
+    console.log(JSON.stringify(await runG4PerturbationShard(shard)))
+    return 0
   }
-  let report: ReplayGateReport
+  const script = import.meta.filename
+  const report = await runG4Perturbations({ script, root, seeds, recallFloor, shards })
+  console.log(flags.json ? JSON.stringify(report, null, 2) : g4SummaryLines(report).join('\n'))
+  return report.failures.length + report.writeDecoys.failures.length === 0 ? 0 : 1
+}
+
+/** `--live`: the operator's OpenRouter profile of the locked model, whatever models the recorded store names. */
+async function diffModeOf(flags: Flags): Promise<Phase2ReplayMode> {
+  if (!flags.live) {
+    if (flags['data-dir'] !== undefined) throw new Error('--data-dir needs --live')
+    return { kind: 'dry_run' }
+  }
+  refuseLiveInMergeGate(process.env)
+  const dataDir = flags['data-dir'] ?? process.env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data')
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-tier2-diff-custody-'))
   try {
-    report = await runTier2JudgedReplay(values.input)
+    return { kind: 'locked_flash', profile: await lockedFlashProfile(resolve(dataDir), scratch) }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+async function runDiffMode(flags: Flags): Promise<number> {
+  if (flags['run-dir'] === undefined) throw new Error('--diff needs --run-dir <dir>')
+  // Loaded here alone: the whole run-close path, which no shard or gate process needs.
+  const { recordedDbOf, renderPhase2Diff, runPhase2Diff } = await import('./lib/phase2-replay.mts')
+  const db = recordedDbOf(flags['run-dir'])
+  const interrupt = new AbortController()
+  for (const name of ['SIGINT', 'SIGTERM'] as const)
+    process.once(name, () => interrupt.abort(new Error(`interrupted by ${name}`)))
+  const diff = await runPhase2Diff({
+    ...{ db, repo: flags.repo ?? null, runId: null, keepTmp: false },
+    ...{ mode: await diffModeOf(flags), signal: interrupt.signal },
+  })
+  console.log(flags.json ? JSON.stringify(diff, null, 2) : renderPhase2Diff(diff))
+  return diff.changed.length === 0 && diff.replayed.failure === null ? 0 : 1
+}
+
+async function runGateMode(flags: Flags): Promise<number> {
+  const report = await runTier2JudgedReplay(flags.input ?? [], flags.corpus ?? null)
+  console.log(flags.json ? JSON.stringify(report, null, 2) : renderReplayReport(report))
+  return report.failures.length === 0 ? 0 : 1
+}
+
+const RUN_MODE: Readonly<Record<Mode, (flags: Flags) => Promise<number>>> = {
+  gate: runGateMode,
+  perturbations: runPerturbationMode,
+  diff: runDiffMode,
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  try {
+    const flags = parseFlags(argv)
+    return await RUN_MODE[modeOf(flags)](flags)
   } catch (err) {
     console.error(`[eval-tier2-judged-replay] ${err instanceof Error ? err.message : String(err)}`)
     return 2
   }
-  console.log(values.json ? JSON.stringify(report, null, 2) : renderReplayReport(report))
-  return report.failures.length === 0 ? 0 : 1
 }
 
 if (import.meta.main) process.exitCode = await main(process.argv.slice(2))

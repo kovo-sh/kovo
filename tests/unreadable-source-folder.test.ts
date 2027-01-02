@@ -10,6 +10,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import { enumerateWorkspaceFiles } from '../src/server/discovery/workspace-file-budget.ts'
 import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
 import { Execution } from '../src/server/execution.ts'
@@ -23,11 +24,10 @@ import {
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import type { Store } from '../src/server/store.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { makeStore, makeTempDir, setupApprovedRun } from './v4-tier-helpers.ts'
-
-const UNREADABLE_EVENT = 'run.white_box_repo_unreadable'
 
 /** Takes every permission off `path` until the end of the block (the test's folder is removed right after it). */
 function lock(path: string): Disposable {
@@ -111,9 +111,9 @@ describe(
     })
 
     for (const locked of [false, true])
-      test(`a session over ${locked ? 'an unreadable' : 'a readable'} folder: what the run and the report say`, async t => {
+      test(`a session over ${locked ? 'an unreadable folder never opens, and says why' : 'a readable folder reads it'}`, async t => {
         const { storage, runId, reposDir } = await approvedRun(t)
-        storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+        placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
         const deps = {
           ...{
             storage,
@@ -126,7 +126,8 @@ describe(
         }
         using _locked = locked ? lock(reposDir) : null
         let mounted: readonly string[] | undefined
-        await runRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), {
+        const workers = storage.workerList(runId).length
+        const session = runRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), {
           kind: 'null',
           worker: { title: 'source', objective: 'open the seam' },
           prepare: (_graph, run) => run,
@@ -135,18 +136,18 @@ describe(
               ?.mountedRepos
           },
         })
-        assert.deepEqual(mounted, locked ? [] : ['acme/app'])
-        const said = eventsOf(storage, runId, UNREADABLE_EVENT)
-        assert.deepEqual(
-          said.map(e => e.detail),
-          locked ? [{ errorName: 'EACCES' }] : [],
-        )
-        storage.writeReport(storage.run(runId), true)
-        const gaps = storage.runDetail(runId).reports[0]!.body.gaps
-        assert.equal(
-          gaps.filter(gap => /repository could not be read/.test(gap)).length,
-          locked ? 1 : 0,
-        )
+        if (!locked) {
+          await session
+          assert.deepEqual(mounted, ['acme/app'])
+          return
+        }
+        await assert.rejects(session, {
+          name: 'RunIntakeRefusedError',
+          code: 'source_unreadable',
+          message: /could not read the project's source code \(EACCES\)/,
+        })
+        assert.equal(mounted, undefined, 'no turn was driven')
+        assert.equal(storage.workerList(runId).length, workers, 'nothing was opened')
       })
 
     test('Phase 0 names the folder it could not read, and the run goes on', async t => {
@@ -164,6 +165,21 @@ describe(
         staticWorkspace: { unreadable: object } | null
       }
       assert.deepEqual(staticWorkspace?.unreadable, { dir_EACCES: 1 })
+    })
+
+    test('a schema in a folder that cannot be read is counted as unread, and a missing folder declares nothing', t => {
+      const root = repoTree(t, { 'acme/app/schema.graphql': 'type Query { me: String }\n' })
+      const read = (dir: string) => {
+        const { routes, unread } = extractStaticSdlRoutes(dir)
+        return { routes: routes.length, unread }
+      }
+      const repos = join(root, 'acme')
+      assert.deepEqual(read(repos), { routes: 1, unread: 0 })
+      assert.deepEqual(read(join(root, 'missing')), { routes: 0, unread: 0 })
+      for (const locked of [root, repos]) {
+        using _locked = lock(locked)
+        assert.deepEqual(read(repos), { routes: 0, unread: 1 }, locked)
+      }
     })
 
     test('the time budget is not settled on "0 repos", and work that needs the source says why it stops', async t => {

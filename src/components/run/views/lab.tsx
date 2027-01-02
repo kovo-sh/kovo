@@ -1,6 +1,7 @@
 // Local lab runner panel (local-lab projects only), shown on the Overview and
 // on the consent sheet: stack state, services, seed recipe,
 // loopback origin; Start / Stop, Health check and Refresh.
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { checkRunLabHealthAction, startRunLabAction, stopRunLabAction } from '../../../actions.ts'
@@ -14,7 +15,7 @@ export function LabPanel({ className }: { className?: string }) {
   const { detail, refresh } = useRun()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null)
-  if (detail.project.environment !== 'local-lab') return null
+  if (!isLabProject(detail.project)) return null
   const cfg = detail.project.labConfig
   const target = detail.labTarget
   const runId = detail.run.id

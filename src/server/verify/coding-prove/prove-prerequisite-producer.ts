@@ -23,7 +23,10 @@ import { decodeOp } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import { foldRequestKey } from '../../kernel/support/protocol-state-fresh-state.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import { sourceAuthorityTwinPremise } from './prove-mass-assign-premise.ts'
+import {
+  sourceAuthorityTwinPremise,
+  type UnresolvedRestrictedPremise,
+} from './prove-mass-assign-premise.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { freshStateOf, mutationCanariesOf } from './prove-protocol-race-settlement.ts'
 import {
@@ -181,7 +184,11 @@ function restrictedPremiseOf(
   core: ProveHostCore,
   state: RoundState,
   omission: Ex,
-): { boundary: RestrictedBoundary; evidence?: RecordedRoundExchange; premiseGap?: string } {
+): {
+  boundary: RestrictedBoundary
+  evidence?: RecordedRoundExchange
+  premiseGap?: UnresolvedRestrictedPremise
+} {
   const restrictedWritePath = pathArg(state, 'restrictedWritePath')
   const writer = personaInfoOf(core, omission.actorPersona)
   const sourced = sourceAuthorityTwinPremise({
@@ -209,6 +216,6 @@ function restrictedPremiseOf(
       restrictedFieldPremise: sourced.kind === 'unresolved' ? null : sourced.premise,
     },
     ...(sourced.kind === 'resolved' ? { evidence: sourced.evidence } : {}),
-    ...(sourced.kind === 'unresolved' ? { premiseGap: sourced.gap } : {}),
+    ...(sourced.kind === 'unresolved' ? { premiseGap: sourced } : {}),
   }
 }

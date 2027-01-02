@@ -35,7 +35,7 @@ const prgReplay: SeamCell = async twin => {
   const store = openPrimedStore(dir)
   cleanup.defer(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [PRG_ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [PRG_ORIGIN] },
   })
   const { id: runId } = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId, goal: 'kis', capabilityTier: 2 }),

@@ -4,7 +4,8 @@
  * and the engine's own in-run `SwarmBoard` are owned elsewhere.
  */
 import type { BoardAuthorRole, BoardMessageKind } from '../../domain.ts'
-import { AssignmentNotFoundError } from '../core/ports/oob-drain.ts'
+import { RunNotFoundError } from '../core/ports/oob-drain.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { InlineVerificationVerdictPost } from '../core/ports/remediation-and-verify.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
 import { redact, type NamedSecret } from '../redact.ts'
@@ -20,13 +21,6 @@ interface HostBoardPost {
   readonly refApprovalId?: string
   /** The origins a later scope revocation matches: known here, or those of the worker the post speaks for. */
   readonly sourceOrigins: readonly string[] | { readonly workerId: string }
-}
-
-interface ApprovalPostTarget {
-  readonly approvalId: string
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
 }
 
 const COORDINATOR: readonly string[] = ['coordinator']
@@ -73,11 +67,15 @@ export class RunBoardPoster {
 
   /** The verified worker's own origins (scope-revocation provenance of its verdict); none once the worker row is gone. */
   private workerOrigins(assignmentId: string): readonly string[] {
-    try {
-      return this.storage.worker(assignmentId).sourceOrigins
-    } catch (err) {
-      if (err instanceof AssignmentNotFoundError) return []
-      throw err
+    const worker = this.storage.findWorker(assignmentId)
+    if (worker.ok) return worker.value.sourceOrigins
+    switch (worker.error.kind) {
+      case 'assignment_not_found':
+        return []
+      case 'run_not_found': // never stored apart: without its run, nothing says whose origins these are
+        throw new RunNotFoundError()
+      default:
+        return assertNever(worker.error)
     }
   }
 
@@ -130,47 +128,6 @@ export class RunBoardPoster {
       mentions: ['all'],
       sourceOrigins: [origin],
     })
-  }
-
-  postApprovalCard(
-    run: Run,
-    input: ApprovalPostTarget & { readonly rationale: string },
-    secrets: readonly NamedSecret[],
-  ): BoardMessageRow | null {
-    const target = `${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`
-    return this.post(
-      run,
-      {
-        authorHandle: 'broker',
-        authorRole: 'system',
-        kind: 'approval',
-        body: `Approval required · Tier ${run.capabilityTier} ${target} — ${input.rationale.slice(0, 400)}`,
-        mentions: COORDINATOR,
-        refApprovalId: input.approvalId,
-        sourceOrigins: [input.origin],
-      },
-      secrets,
-    )
-  }
-
-  postApprovalResolution(
-    run: Run,
-    input: ApprovalPostTarget & { readonly decision: string },
-    secrets: readonly NamedSecret[],
-  ): void {
-    this.post(
-      run,
-      {
-        authorHandle: 'broker',
-        authorRole: 'system',
-        kind: 'status',
-        body: `Tier-3 ${input.decision} · ${input.method.toUpperCase()} ${boardHost(input.origin)}${input.pathAndQuery}`,
-        mentions: COORDINATOR,
-        refApprovalId: input.approvalId,
-        sourceOrigins: [input.origin],
-      },
-      secrets,
-    )
   }
 
   /** Release the run's verdict dedupe set on run disposal. */

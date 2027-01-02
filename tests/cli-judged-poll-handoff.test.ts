@@ -45,13 +45,11 @@ function scanRun(
     requestId: randomUUID(),
     name: 'CLI Scan (tier2)',
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Tier 2 Judged poll handoff',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 10,

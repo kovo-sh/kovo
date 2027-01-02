@@ -54,6 +54,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostVolumes } from './helpers/host-volumes.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const LIVE = 'app-a_data'
 const USER = '1000:1000' as NonRootUidGid
@@ -99,7 +100,7 @@ function crashCopy(from: string, to: string): void {
 }
 
 /** An engine whose one live volume is `dir/live`. */
-function lab(t: TestContext) {
+function lab(t: TestContext, broken: { readonly volume: string } | null = null) {
   const dir = scratchDir(t, 'ksec-')
   const [liveDir, state] = [join(dir, 'live'), join(dir, 'state')]
   for (const path of [liveDir, state]) mkdirSync(path)
@@ -110,6 +111,8 @@ function lab(t: TestContext) {
     assertSandboxRuleArgv(argv, 'lab')
     if (flagValues(argv, '--name')[0]?.startsWith('kovo-lab-sqlcopy-'))
       shown.push(flagValues(argv, '--mount'))
+    if (broken !== null && argv[1] === 'create' && argv.at(-1)?.startsWith(broken.volume))
+      throw new Error('engine: no space left on device')
     return volumes.answer(argv) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir: state, ownerPid: process.pid })
@@ -123,10 +126,10 @@ function lab(t: TestContext) {
   })
   /** One helper's copy of `source` in a new volume; answers the directory a container mounts of it. */
   const cloned = async (source: string, volumeName: string): Promise<string> => {
-    await createLabVolumeClone(docker, { volumeName, labels: [] }, signal())
+    clonedOrThrow(await createLabVolumeClone(docker, { volumeName, labels: [] }, signal()))
     const helper = { imageName: 'relay:1', labels: [], context: 'contract' }
     const copy = { volumeName, user: USER, source: `type=volume,source=${source}`, ...helper }
-    await copyMountIntoLabVolumeClone(docker, copy, signal())
+    clonedOrThrow(await copyMountIntoLabVolumeClone(docker, copy, signal()))
     const mount = `type=volume,source=${volumeName},target=/data,volume-subpath=kovo-clone`
     return volumes.pathIn(['run', '--mount', mount], '/data')
   }
@@ -217,6 +220,18 @@ test('check: SQLite looks at a copy of each frozen file, and refuses a damaged o
   assert.deepEqual(bytesIn(s0), before, 'S_0 keeps its journals as they were')
   assert.deepEqual(h.volumes.left(), ['s0'], 'nothing of the check is left')
   assert.equal(rows(live).length, 400)
+})
+
+test('a check the engine had no volume for is a fault of the moment, and says nothing of the files', async t => {
+  const h = lab(t, { volume: 'kovo-lab-sqlcheck-' })
+  liveWalDb(t, join(h.liveDir, 'app.db'), 4)
+  await h.cloned(LIVE, 's0')
+  const refused = await h.refusal('s0', 'app.db')
+  assert.equal(refused?.fault, 'fork_volume_clone_failed')
+  assert.match(
+    refused?.detail ?? '',
+    /^SQLite could not look at the frozen files: lab volume clone create kovo-lab-sqlcheck-\w+ failed: engine: no space/,
+  )
 })
 
 test('check: a database that is a symlink is read with the journals beside the file it leads to', async t => {

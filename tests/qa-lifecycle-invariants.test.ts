@@ -64,6 +64,7 @@ import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
 import { StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -137,7 +138,6 @@ function setupApprovedRun(store: Store, name = 'Lifecycle App', origin = TEST_OR
   const project = store.createProject(newProject.parse({
     requestId: randomUUID(),
     name,
-    environment: 'public',
     seeds: [origin],
   }))
   const createdRun = store.createRun(newRun.parse({
@@ -162,11 +162,6 @@ function setupApprovedRun(store: Store, name = 'Lifecycle App', origin = TEST_OR
   const asset = run.candidates[0]!
   const worker = store.makeWorker(run, 'investigation', asset, 'Lifecycle Worker', 'Verify controls')
   return { projectId: project.id, runId: run.id, run, asset, worker }
-}
-
-function setRunStatusDirect(store: Store, runId: string, status: RunStatus): void {
-  store.flushNow()
-  store.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run(status, runId)
 }
 
 function sampleHttpSpec(title: string, origin = TEST_ORIGIN): DeclarativeReplaySpec {
@@ -432,7 +427,7 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
       utimesSync(scratchFile, staleMtimeSec, staleMtimeSec)
       utimesSync(scratchDir, staleMtimeSec, staleMtimeSec)
 
-      setRunStatusDirect(store, runId, status)
+      placeRun(store, runId, { status })
       runByStatus.set(status, { runId, scratchDir })
     }
 
@@ -871,16 +866,17 @@ describe('Matrix 3: Post-run exports & buildVerdict integrity across every RunSt
     // 1. Test all 4 finding compositions across representative terminal + paused + running statuses
     //    AND buildVerdict across EVERY RunStatus (all 7) with interrupted=false|true.
     const exportMatrixStatuses: readonly RunStatus[] = ['paused', 'budget_paused', 'complete', 'stopped', 'failed', 'running']
-    const runsByComposition = new Map<Composition, ReturnType<typeof setupApprovedRun>>()
+    // A run that has ended stays so: each status has a run of its own.
+    const runOf = new Map<string, ReturnType<typeof setupApprovedRun>>()
     for (const composition of COMPOSITIONS) {
-      const ctx = setupApprovedRun(store, `Export-${composition}`)
-      runsByComposition.set(composition, ctx)
-      const ids = populateRunComposition(store, ctx, composition)
-
-      for (const status of exportMatrixStatuses) {
-        setRunStatusDirect(store, ctx.runId, status)
+      for (const status of RUN_STATUSES) {
+        const ctx = setupApprovedRun(store, `Export-${composition}-${status}`)
+        runOf.set(`${composition}/${status}`, ctx)
+        const ids = populateRunComposition(store, ctx, composition)
+        placeRun(store, ctx.runId, { status })
         const currentRun = store.run(ctx.runId)
         const reportId = store.writeReport(currentRun, false)
+        if (!exportMatrixStatuses.includes(status)) continue
 
         // (a) Markdown export
         const mdExport = exportReportMarkdown(store, ctx.runId, reportId)
@@ -945,11 +941,9 @@ describe('Matrix 3: Post-run exports & buildVerdict integrity across every RunSt
 
     // 2. Test buildVerdict across EVERY RunStatus (all 7), all 4 compositions, and interrupted=false|true
     for (const composition of COMPOSITIONS) {
-      const ctx = runsByComposition.get(composition)!
-
       for (const status of RUN_STATUSES) {
-        setRunStatusDirect(store, ctx.runId, status)
-        const detail = store.runDetail(ctx.runId) as unknown as Detail
+        const detail = store.runDetail(runOf.get(`${composition}/${status}`)!.runId) as unknown as Detail
+        assert.equal(detail.run.status, status)
 
         for (const interrupted of [false, true]) {
           const verdict = buildVerdict(detail, detail.findings, interrupted)

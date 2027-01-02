@@ -24,7 +24,6 @@ const MARKER = 'kovo_tc_0123456789abcdef0123456789abcdef'
 function promptFor(personas: readonly SwarmFloorPersona[], kind: SwarmSessionKind): string {
   return buildWorkerSystemPrompt(
     {
-      repo: null,
       allowedOrigins: [ORIGIN],
       personas,
       kernel: { listOracles: () => ['cross_tenant_read'] },

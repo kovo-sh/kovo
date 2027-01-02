@@ -2,8 +2,8 @@
  * Proof-GT cassette schema + loader + replay (SHIFT-LEFT-PROOF-GT-V2).
  *
  * A cassette is one recorded real-OSS Proof-GT case (a ground-truth finding or its clean-twin decoy) carrying the
- * Kernel-Input Snapshot the live settlement persisted. `replayCassette` re-evaluates that snapshot through
- * `evaluateSnapshot` — the same read-only `createKernel()` replay entrypoint `scripts/check-kis-flips.mts` uses — so
+ * Kernel-Input Snapshot the live settlement persisted. `replayCassette` re-judges that snapshot through `evaluateRow`
+ * (`kis-capsule-evaluation.mts`) — the same read-only replay `scripts/check-kis-flips.mts` streams run DBs through — so
  * there is zero duplicate settlement logic and zero I/O inside the kernel. Loading fails closed: malformed JSON, an
  * unsupported schema, a missing field, a duplicate `caseId`, or a snapshot the single reader `readKernelInputSnapshot`
  * refuses (self-contained: a cassette cites no `kis_exchanges` body) all throw.
@@ -15,12 +15,13 @@ import {
   type ProofGtCassetteRecord,
   readCassetteText,
 } from './proof-gt-cassette-stream.mts'
-import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import {
   type KernelInputSnapshotV1,
   readKernelInputSnapshot,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
+import { assertNever } from '../../src/shared/run-status.ts'
+import { evaluateRow, type KisCapsuleEvaluation } from './kis-capsule-evaluation.mts'
 import { autopsySnapshot, type SubbucketAutopsy } from './proof-gt-autopsy.mts'
 import {
   legacyV1FamilyOf,
@@ -206,31 +207,50 @@ export function readProofGtCassettes(path: string): ProofGtCassetteV1[] {
  * reader refuses (`invalid_capsule`, the retired legacy families) is re-read as its `schemaVersion: 3` causal upcast
  * (`proof-gt-legacy-v1-upcast.mts`). Every other refusal, and a legacy record that does not upcast, stays refused.
  */
-function readCassetteSnapshot(raw: unknown): ReturnType<typeof readKernelInputSnapshot> {
+export function readCassetteSnapshot(raw: unknown): ReturnType<typeof readKernelInputSnapshot> {
   const read = readKernelInputSnapshot(JSON.stringify(raw), KIS_INLINE_ONLY)
   if (read.ok || read.reason !== 'invalid_capsule' || legacyV1FamilyOf(raw) === null) return read
   const upcast = upcastLegacyV1SnapshotForOfflineReplay(raw)
   return upcast === null ? read : readKernelInputSnapshot(JSON.stringify(upcast), KIS_INLINE_ONLY)
 }
 
+/** The verdict a cassette's evaluation states; a round with no replayable kernel input is `unreplayable`, never a veto. */
+function verdictOf(
+  e: Exclude<KisCapsuleEvaluation, { kind: 'integrity_rejected' }>,
+): Pick<ProofGtReplayResult, 'verdict' | 'kernelReason'> {
+  switch (e.kind) {
+    case 'evaluated':
+      return e.after.kind === 'confirmed'
+        ? { verdict: e.after, kernelReason: null }
+        : {
+            verdict: { kind: 'rejected', rejectReason: e.after.rejectCode },
+            kernelReason: e.after.reason,
+          }
+    case 'non_kernel_custody':
+    case 'capsule_lost':
+    case 'unsupported_oracle':
+      return {
+        verdict: { kind: 'unreplayable', oracle: e.snapshot.oracle },
+        kernelReason: null,
+      }
+    default:
+      return assertNever(e, 'KisCapsuleEvaluation')
+  }
+}
+
 /** Re-evaluate one cassette's snapshot against THIS worktree's untouched kernel (pure, synchronous, `$0`). */
 export function replayCassette(cassette: ProofGtCassetteV1): ProofGtReplayResult {
-  const read = readCassetteSnapshot(cassette.snapshot)
-  if (!read.ok) {
+  const evaluation = evaluateRow(
+    { source: 'cassette', runId: null, id: cassette.caseId },
+    readCassetteSnapshot(cassette.snapshot),
+    { kind: 'none' },
+  )
+  if (evaluation.kind === 'integrity_rejected') {
     throw new ProofGtCassetteError(
-      `${cassette.caseId}: snapshot is not a valid kernel-input snapshot (${read.reason})`,
+      `${cassette.caseId}: snapshot is not a valid kernel-input snapshot (${evaluation.reason})`,
     )
   }
-  const snapshot = read.snapshot
-  const after = evaluateSnapshot(snapshot)
-  const verdict: ProofGtReplayVerdict =
-    after === null
-      ? { kind: 'unreplayable', oracle: snapshot.oracle }
-      : after.confirmed
-        ? { kind: 'confirmed' }
-        : { kind: 'rejected', rejectReason: after.rejectedBy ?? after.reasonCode ?? 'unknown' }
-  const kernelReason = after === null || after.confirmed ? null : after.reason
-  return { cassette, snapshot, verdict, kernelReason }
+  return { cassette, snapshot: evaluation.snapshot, ...verdictOf(evaluation) }
 }
 
 /** `--apps` / `--bucket` selection, applied where a record is decoded (structured-clone safe for replay-process hand-off). */

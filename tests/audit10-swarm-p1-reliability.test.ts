@@ -25,13 +25,13 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type {
   ExploreScriptOutcome,
   RuntimeSourceLead,
   RuntimeTranscriptTurn,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SharedReceiptCapsules } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import {
@@ -51,7 +51,6 @@ import {
   type SwarmLlmRequest,
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { WorkerSettlementGrace } from '../src/server/engine/coding-swarm/worker-settlement-grace.ts'
 import { exhaustedTurnError } from '../src/server/engine/live-turn-exhaustion.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { chaosRuntime, type ChaosRuntimeOptions } from './helpers/engine-chaos-harness.ts'
@@ -240,12 +239,32 @@ describe('A10-07: an attempt cancels only siblings whose lead it settled', () =>
     assert.deepEqual(stopping(), [undefined, undefined], 'another operation, another oracle')
 
     f.board.markConfirmed(confirmation('w1', 'r3', 'GET /api/items/:id'))
-    assert.deepEqual(stopping(), [2, 2], 'w2 and w3 follow the settled lead')
-    while (f.pool.busy > 2) await nextReports(f.pool, f.run.signal)
+    assert.deepEqual(
+      stopping(),
+      [2, undefined],
+      'the host stops w2 and w3; the Root asked for nothing',
+    )
+    const reports: { workerId: string; status: string; summary: string }[] = []
+    while (reports.length < 2) reports.push(...(await nextReports(f.pool, f.run.signal)))
+    assert.deepEqual(reports.map(r => [r.workerId, r.status]).sort(), [
+      ['w2', 'sibling_confirmed'],
+      ['w3', 'sibling_confirmed'],
+    ])
+    for (const { summary } of reports)
+      assert.match(
+        summary,
+        /^sibling_confirmed \(reason: attempt_group g1 confirmed by w1: bola on /,
+      )
+    assert.equal(f.c('worker.stop.sibling_confirmed'), 2)
+    assert.equal(f.c('worker.stop.stopped_by_root'), undefined)
     assert.deepEqual(
       f.pool.activeFacts().map(w => w.workerId),
       ['w1', 'w4'],
       'the confirming attempt and the sibling with no anchored lead keep going',
+    )
+    assert.match(
+      SPAWN_WORKER_PI_TOOL.description,
+      /stops each sibling whose own lead that proof settles/,
     )
     await f.close()
   })
@@ -253,32 +272,41 @@ describe('A10-07: an attempt cancels only siblings whose lead it settled', () =>
 
 describe('A10-08: no deadline is unbounded grace', () => {
   it('defers the abort to the round in flight and arms no timer', async () => {
-    const counters: string[] = []
-    const grace = new WorkerSettlementGrace(n => void counters.push(n), liveHostRuntime)
     const round = Promise.withResolvers<void>()
-    const { rt } = chaosRuntime({
-      runId: 'grace',
-      target: TARGET,
-      llm: scriptedLlm(parked),
+    const started = Promise.withResolvers<AbortSignal>()
+    const abortedAtTheEnd: boolean[] = []
+    const prove = { command: 'kovo-run --prove bola --op "GET /api/items/{id}"', stdin: 's' }
+    const f = poolOf({
+      complete: () => served('', [['bash', prove]]),
       kernel: {
         runProofScript: async i => {
+          assert.ok(i.caller?.kind === 'swarm_worker')
+          const { signal } = i.caller
+          started.resolve(signal)
           await round.promise
+          abortedAtTheEnd.push(signal.aborted)
           return { confirmed: true, oracle: i.oracle, round: 2, receiptId: 'r1', receipt: {} }
         },
       },
     })
-    const proof = grace.wrap(rt).kernel.runProofScript({ oracle: 'bola', script: 's' })
-    let aborted = false
-    grace.requestStop(() => void (aborted = true), null)
+    f.launch('w1')
+    const signal = await started.promise
+    f.pool.stop('w1', 'covered')
     await new Promise(r => setImmediate(r))
-    assert.equal(aborted, false)
+    assert.equal(signal.aborted, false)
     round.resolve()
-    assert.equal((await proof).confirmed, true)
-    assert.equal(aborted, true, 'the stop lands once the round settled')
-    assert.deepEqual(counters, [
-      'worker.stop_deferred_active_settlement',
-      'worker.stop_grace_round_settled',
-    ])
+    const [report] = await nextReports(f.pool, f.run.signal)
+    assert.deepEqual(abortedAtTheEnd, [false])
+    assert.equal(report?.confirmed, 1)
+    assert.equal(signal.aborted, true, 'the stop lands once the round settled')
+    assert.deepEqual(
+      [...f.counters.keys()].filter(n => /\.worker\.stop_(deferred|grace)/.test(n)),
+      [
+        'coding_swarm.worker.stop_deferred_active_settlement',
+        'coding_swarm.worker.stop_grace_round_settled',
+      ],
+    )
+    await f.close()
   })
 })
 

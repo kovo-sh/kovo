@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import { redactExportText, redactHeaders } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { canonicalJson } from '../../core/scope/policy.ts'
+import { canonicalJson } from '../../core/json/canonical-json.ts'
 import type { brokerExchanges } from '../../storage/schema.ts'
 import type {
   PortableCompositeReceiptRecord,

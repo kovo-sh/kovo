@@ -339,10 +339,9 @@ test('M1: project schema helper stays usable (guards against accidental import d
     requestId: randomUUID(),
     name: 'm1 core fixture project',
     seeds: [fakeOrigin],
-    environment: 'public',
   })
   assert.ok(project)
-  assert.equal(project.environment, 'public')
+  assert.deepEqual(project.seeds, [fakeOrigin])
 })
 
 // ============================================================================

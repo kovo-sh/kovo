@@ -28,7 +28,6 @@ const ANON: SwarmFloorPersona = { id: 'anonymous', authenticated: false, tenant:
 function workerRuntime(origin: string, personas: readonly SwarmFloorPersona[]) {
   const counters = new Map<string, number>()
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: [origin],
     personas,
     kernel: {
@@ -114,8 +113,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
     assert.ok(Buffer.byteLength(shared) >= KB4, `shared prefix ${Buffer.byteLength(shared)} B`)
     assert.ok(
       promptA.includes(
-        'Configured personas (never invent sign-in values; bootstrap accounts declared in /repos ' +
-          'initialization code may be checked): anonymous (unauthenticated), ' +
+        'Configured personas (never invent sign-in values; bootstrap accounts and default tokens declared in /repos ' +
+          'initialization code or config may be checked): anonymous (unauthenticated), ' +
           'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)',
       ),
     )
@@ -139,8 +138,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
       'root',
     )
     const labels =
-      'Configured personas (never invent sign-in values; bootstrap accounts declared in /repos ' +
-      'initialization code may be checked): anonymous (unauthenticated), ' +
+      'Configured personas (never invent sign-in values; bootstrap accounts and default tokens declared in /repos ' +
+      'initialization code or config may be checked): anonymous (unauthenticated), ' +
       'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)'
     assert.ok(root.indexOf(labels) > staticHead(root).length)
   })

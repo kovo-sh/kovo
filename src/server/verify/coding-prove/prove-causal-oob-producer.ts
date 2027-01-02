@@ -15,7 +15,7 @@
 import { tokenPattern } from '../../boundary/transport/canary-broker-callback.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type {
   HostCanary,
   HostExchangeSpan,
@@ -29,6 +29,8 @@ import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../ker
 import {
   type OobBoundaryReceipt,
   type OobCustodyInput,
+  type OobWriterPrivilege,
+  mintedJarOobWriterPrivilegeOf,
   writerPrivilegeOf,
 } from './oob/causal-assembly.ts'
 import {
@@ -51,6 +53,7 @@ import { carriedMints, type OobTriggerLineage } from './oob/trigger-lineage.ts'
 import type { ProveOobCallback, ProveOobMint } from './prove-host-ports.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
+import { mintRefusedAnonymouslyIn } from './prove-auth-jar-account.ts'
 import { attestedAuthHeadersOf } from './prove-prior-run-custody.ts'
 
 const HEX_DIGIT_BITS = 4
@@ -116,6 +119,8 @@ export interface OobCausalHostRound {
    * bytes is an unreadable plane, which fails the round closed. See `heldBytesOf` for the only rows that carry them.
    */
   readonly binaryCustody: (exchangeId: string) => FactBinaryCustody | null
+  /** Each exchange's sender privilege, from host auth custody alone (`null`: unattested). */
+  readonly writerPrivilege: (fact: Readonly<HostExchangeFact>) => OobWriterPrivilege
 }
 
 export type OobCausalUnarmedReason =
@@ -164,7 +169,7 @@ function heldBytesOf(round: OobCausalHostRound): (exchangeId: string) => FactBin
  */
 const ledgerRowOf =
   (
-    round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody'>,
+    round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody' | 'writerPrivilege'>,
     heldBytes: OobCausalHostRound['binaryCustody'],
   ) =>
   (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeInput => ({
@@ -179,8 +184,9 @@ const ledgerRowOf =
     // Attested actor custody rides every carrier row (a credential-free pair is one with no actor on either side).
     actorPersona: f.actor,
     tenant: f.actorTenant,
-    // The kernel's Tier B writer gate reads this slot as host-attested custody: the auth-custody stamp only.
-    role: writerPrivilegeOf(f),
+    // The kernel's Tier B writer gate reads this slot as host-attested custody: the auth-custody stamp, or
+    // for a `kovo.jar({ bearer, from })` hop that of the persona whose session minted its token.
+    role: round.writerPrivilege(f),
     status: f.status,
     requestHeaders: { ...f.requestHeaders },
     // The hop's broker-attested credential header names and wire-auth custody (never the scrubbed header plane).
@@ -377,6 +383,8 @@ export function settleRoundOobCausal(
     readonly hostOrder: OobCausalHostRound['hostOrder']
     readonly wireAuthCustody: OobCausalHostRound['wireAuthCustody']
     readonly binaryCustody: OobCausalHostRound['binaryCustody']
+    /** The run's fact log: where a jar's token was minted, and whether that mint refuses an anonymous caller. */
+    readonly factLog: HostFactLog
   },
   opts: {
     readonly onCounter: ((name: string, delta?: number) => void) | undefined
@@ -422,6 +430,9 @@ export function settleRoundOobCausal(
     ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
     wireAuthCustody: round.wireAuthCustody,
     binaryCustody: round.binaryCustody,
+    writerPrivilege: f =>
+      writerPrivilegeOf(f) ??
+      mintedJarOobWriterPrivilegeOf(f, round.factLog, mintRefusedAnonymouslyIn(round.factLog)),
     control: control ? { kind: 'sent', carrier: control } : { kind: 'missing' },
     window:
       l.kind === 'stored_trigger_bound'

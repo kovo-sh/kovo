@@ -16,6 +16,7 @@ import { expiredAt, PERIODIC } from '../helpers/refresh-trigger.ts'
 import { outsideHost } from '../helpers/outside-host.ts'
 import { heldSessionOf } from '../helpers/session-file-state.ts'
 import { routedProvider, signInFlowApp, type FlowRoute } from '../helpers/sign-in-flow-app.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 // A missing browser fails here, by name, and not as a sign-in that did not work.
@@ -80,7 +81,12 @@ async function openPageOf(
   const held = () => heldSessionOf(sessionPath).bundle?.cookies ?? []
   const holds = () => held().find(({ name }) => name === 'app_session')
   assert.equal(holds()?.value, token(1))
-  return { app, idp, stop, refresh, holds, closed: browserClosed.promise }
+  const renew = (...args: Parameters<typeof refresh>) => refresh(...args).then(succeeded)
+  const { nextRenewalAtMs } = refresh
+  return {
+    ...{ app, idp, stop, holds, closed: browserClosed.promise },
+    refresh: Object.assign(renew, { nextRenewalAtMs }),
+  }
 }
 
 const until = async (holds: () => boolean): Promise<void> => {
@@ -128,7 +134,7 @@ for (const [name, everySoOften] of [
     for (const n of [2, 3]) {
       due = n
       await until(() => app.seen.length === n - 1)
-      assert.equal(await refresh(undefined, PERIODIC), undefined)
+      assert.equal(await refresh(undefined, PERIODIC), 'renewed')
       assert.equal(holds()?.value, token(n))
     }
     assert.deepEqual(app.writes, ['POST /login'])
@@ -160,7 +166,7 @@ test('a page opened again goes to the provider and back, and the cookies it then
   for (const n of [2, 3]) {
     // The app does not take the old token any more. The second time the address has a fragment.
     refuses = true
-    assert.equal(await refresh(undefined, expiredAt(n - 1)), undefined)
+    assert.equal(await refresh(undefined, expiredAt(n - 1)), 'renewed')
     const now = holds()
     assert.deepEqual([now?.value, now?.issuedSameSite], [token(n), 'Lax'])
   }
@@ -211,7 +217,7 @@ test('Kovo is told once the page has what the provider gave it, or stored a toke
   assert.equal(await refresh(undefined, PERIODIC), 'unchanged')
   for (const n of [2, 3, 4]) {
     assert.equal(await next(n, 'provider'), 1)
-    assert.equal(await refresh(undefined, PERIODIC), undefined, 'the first look finds it')
+    assert.equal(await refresh(undefined, PERIODIC), 'renewed', 'the first look finds it')
     assert.equal(holds()?.value, token(n))
     assert.equal(await refresh(undefined, PERIODIC), 'unchanged')
   }
@@ -251,7 +257,7 @@ test('while nobody answers at the provider or the app, the page is opened again 
   files['/authorize'] = { to: `${app.origin}/callback` }
   const fails = async (who: string): Promise<void> => {
     await assert.rejects(refresh(undefined, expiredAt(given)), {
-      name: 'PersonaAuthError',
+      kind: 'unreachable',
       message:
         `The session of ada was not renewed: ${who} could not be reached. ` +
         'ada goes on as soon as it can be reached again.',
@@ -264,12 +270,12 @@ test('while nobody answers at the provider or the app, the page is opened again 
   await fails(at)
   await fails(at)
   await provider.comeBack()
-  assert.equal(await refresh(undefined, expiredAt(1)), undefined)
+  assert.equal(await refresh(undefined, expiredAt(1)), 'renewed')
   assert.equal(holds()?.value, token(2))
   home = 'no_answer'
   await fails(`the app (${new URL(app.origin).host})`)
   home = 'to_provider'
-  assert.equal(await refresh(undefined, expiredAt(2)), undefined)
+  assert.equal(await refresh(undefined, expiredAt(2)), 'renewed')
   assert.equal(holds()?.value, token(3))
   // The provider answers, and brings nothing newer: that is no address out of reach.
   await assert.rejects(refresh(undefined, expiredAt(3)), /brought no newer one, also when/)

@@ -39,6 +39,7 @@ import { listenDisposableStream } from '../src/server/runtime/disposable-handles
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { BRIDGE_MAC, NETWORK_ID, ipv4, podmanShim, routeTable } from './helpers/podman-shim.ts'
@@ -173,7 +174,7 @@ test('an isolation makes one bridge for each network, and starts a server only o
     ],
   }
   const { calls, ledger, io, start } = await isolationOf(t, { peers: [mail] })
-  const isolation = await start()
+  const isolation = clonedOrThrow(await start())
   const created = calls.filter(argv => argv[1] === 'create' && argv[0] === 'network')
   assert.equal(created.length, 3)
   assert.ok(created.every(argv => argv.includes('--internal')))
@@ -212,7 +213,7 @@ test('an isolation makes one bridge for each network, and starts a server only o
 
 test('an app on no engine network still gets a bridge, and nothing else is on it', async t => {
   const { calls, start } = await isolationOf(t, { ...noSiblings(), servers: [] })
-  const isolation = await start()
+  const isolation = clonedOrThrow(await start())
   const [created, ...others] = calls.filter(argv => argv[0] === 'network')
   assert.deepEqual([created?.at(-1), others], [isolation.network, []])
   assert.deepEqual(isolation.appBridges, [])

@@ -8,12 +8,18 @@ import type { GraphqlOperationType } from '../core/graphql/lexer.ts'
 export const PARAM_PLANES = ['query', 'body', 'graphql_arg', 'header', 'cookie'] as const
 export type ParamPlane = (typeof PARAM_PLANES)[number]
 
-/** What declared a parameter. `source_anchored`: a `file:line` of the repo holds the declaration. */
+/**
+ * What declared a parameter. `graphql_partial`: a schema answer that may leave out other inputs of the operation.
+ * `source_anchored`: a `file:line` of the repo holds the declaration. `source_read_input`: a worker read the handler take it
+ * and the anchored file spells it; the handler may take others.
+ */
 export const PARAM_DECLARATION_SOURCES = [
   'openapi',
   'graphql',
+  'graphql_partial',
   'html_form',
   'source_anchored',
+  'source_read_input',
 ] as const
 export type ParamDeclarationSource = (typeof PARAM_DECLARATION_SOURCES)[number]
 

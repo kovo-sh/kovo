@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, it, test } from 'node:test'
+import { type DockerLane, LANE_JOB_KIND } from '../scripts/lib/merge-docker-suite.mts'
 import { costArgs, type JobCost, receivedJobCost } from '../scripts/lib/pool-job-cost.mts'
 import { createMemoryLeaseStore, transactPlacement } from '../scripts/lib/pool-leases.mjs'
 import { memoryBoard } from '../scripts/lib/pool-scheduler-priority.mts'
@@ -25,7 +26,12 @@ const GB = 1024 * 1024
 const WORKERS = [1, 2, 3, 4, 5].map(i => `kovo-worker-${i}`)
 
 type Row = { readonly name: string; readonly [field: string]: unknown }
-type Lease = { readonly node: string; readonly cores: number; readonly ramGb: number }
+type Lease = {
+  readonly node: string
+  readonly jobKind: string
+  readonly cores: number
+  readonly ramGb: number
+}
 type Pick = {
   readonly decision: { readonly action: string; readonly reason?: string; readonly node?: string }
   readonly lease: Lease | null
@@ -120,9 +126,16 @@ describe('the spread of picks that find free cores', () => {
   it('is even though the worker that merge checks try first runs a pre-queue check', () => {
     const p = pool(WORKERS.map(n => worker(n, n === 'kovo-worker-3' ? 40 : 4, 50)))
     p.hold('pre-enqueue-check', 'kovo-worker-3')
-    const { 'kovo-worker-3': _without_a_free_core, ...withCores } = each(2)
-    assert.deepEqual(p.burst(8, { cost: COST }), withCores)
+    // Without a free core it takes none of the first four, then its share: one there costs less than a second elsewhere.
+    const { 'kovo-worker-3': _without_a_free_core, ...withCores } = each(1)
+    assert.deepEqual(p.burst(4, { cost: COST }), withCores)
+    assert.deepEqual(p.burst(5, { cost: COST }), each(1))
     assert.equal(p.pick().lease?.node, 'kovo-worker-3', 'a type check still goes there first')
+  })
+
+  it('does not pile a landing onto the only worker with free cores', () => {
+    const nodes = WORKERS.map(n => worker(n, n === 'kovo-worker-3' ? 2 : 34, 50))
+    assert.deepEqual(pool(nodes).burst(15, { cost: COST }), each(3))
   })
 })
 
@@ -147,7 +160,24 @@ describe('a worker with more runnable tasks than cores', () => {
     const halfIdle = { pressure: { cpuBusyRatio: 0.5 } }
     const { [overrun]: few = 0 } = spread({ pressure: { cpuBusyRatio: 1 } }, halfIdle)
     assert.equal(few, 1)
-    assert.equal(spread({ load1: 2 }, halfIdle)[overrun], undefined, 'others have free cores')
+    const free = spread({ load1: 2 }, halfIdle)
+    assert.equal(free[overrun], 1, 'one of 20, though others have free cores')
+  })
+})
+
+describe('the suites of a pre-queue check', () => {
+  const job = LANE_JOB_KIND['pre-queue']
+
+  it('wait while no worker has a free core; those of a landing start', () => {
+    assert.deepEqual(pool(busy()).burst(10, { job, cost: COST }), {})
+    assert.deepEqual(pool(busy()).burst(10, { job: LANE_JOB_KIND.landing, cost: COST }), each(2))
+  })
+
+  it('go to a worker that runs no merge gates, when only that one has room', () => {
+    const nodes = [...busy(), { ...worker('kovo-worker-9', 2), gateDisabled: true }]
+    const p = pool(nodes)
+    assert.deepEqual(Object.keys(p.burst(3, { job, cost: COST })), ['kovo-worker-9'])
+    assert.deepEqual(billed(p.pick({ job, cost: COST })), COST)
   })
 })
 
@@ -177,8 +207,8 @@ test('a cost is two positive numbers, for a pick only', () => {
   assert.throws(() => parseCliArgs(['status', ...costArgs(COST)]), /apply to pick only/)
 })
 
-for (const lane of ['landing', 'pre-queue'])
-  test(`real process: the lease of a ${lane} suite holds the stated cost while it runs`, t => {
+for (const lane of ['landing', 'pre-queue'] as const satisfies readonly DockerLane[])
+  test(`real process: the lease of a ${lane} suite holds its job kind and the stated cost while it runs`, t => {
     const dir = mkdtempSync(join(tmpdir(), 'container-tests-fit-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const [local, remote, bin] = ['local', 'remote', 'bin'].map(d => join(dir, d)) as [
@@ -235,7 +265,7 @@ for (const lane of ['landing', 'pre-queue'])
     assert.equal(r.status, 0, r.stderr)
     const held = (JSON.parse(readFileSync(seen, 'utf8')) as { leases: (Lease & object)[] }).leases
     assert.deepEqual(
-      held.map(l => ({ cores: l.cores, ramGb: l.ramGb })),
-      [COST],
+      held.map(l => ({ jobKind: l.jobKind, cores: l.cores, ramGb: l.ramGb })),
+      [{ jobKind: LANE_JOB_KIND[lane], ...COST }],
     )
   })

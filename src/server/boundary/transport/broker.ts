@@ -11,6 +11,8 @@ import {
   type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabGateway, type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { err, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { type HeldBack, heldBackError, type SlotRefusal } from './broker-errors.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
@@ -35,11 +37,8 @@ import type {
 import { type PersonaAuthCounters, type QuiesceHopGrant, quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
-  type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
-  EXTERNAL_ORIGIN_MAX_IN_FLIGHT, EXTERNAL_ORIGIN_MAX_RPS_CAP, isLoopbackOrigin, LOOPBACK_ORIGIN_MAX_IN_FLIGHT,
-  LOOPBACK_ORIGIN_MAX_RPS_CAP, normalizeIpBucketKey, resolveBrokerPerOriginConcurrencyCap,
-  resolveBrokerPerOriginRpsCap, resolveExternalApexBucketKey, resolveExternalApexRpsCap,
-  resolveExternalIpConcurrencyCap, resolveExternalIpRpsCap, type TargetClass,
+  LOOPBACK_ORIGIN_MAX_IN_FLIGHT, LOOPBACK_ORIGIN_MAX_RPS_CAP,
+  resolveBrokerPerOriginConcurrencyCap, resolveBrokerPerOriginRpsCap,
 } from '../../target-load-policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { RequestAdmissionEngine, type StateChangeDecision } from './request-admission.ts'
@@ -49,12 +48,13 @@ import { requireExchangeResult } from './pipeline.ts'
 import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineTrace, Protocol } from './spi.ts'
 import { type BrokerForkDial, forkDialExchangeHooks, requestForkDialOf } from './broker-fork-dial.ts'
 import { underDeadline } from './broker-wire-deadline.ts'
-import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
+import { acquireOriginWirePermit, breakerScopeOf, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
+import { denialRecoveryOf } from './origin-wire-budget.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
 import {
-  type BrokerAuditMeta, BrokerCircuitOpen, BrokerDenied, type BrokerExchangeResult, type BrokerHttpRequest,
-  type BrokerLoadEvent, type BrokerReauthHandler, BrokerThrottled, defaultMaxBodyBytes, hardMaxBodyBytes, maxRedirects,
+  type BrokerAuditMeta, BrokerDenied, type BrokerExchangeResult, type BrokerHttpRequest,
+  type BrokerLoadEvent, type BrokerReauthHandler, defaultMaxBodyBytes, hardMaxBodyBytes, maxRedirects,
   normalizeRunKey, type PublicAddress, type PublicObservation, type RawHttpResponse, type Resolver, type RouteScope,
 } from './broker-types.ts'
 import { defaultWsTransport, type WebsocketTransport } from './broker-ws.ts'
@@ -69,6 +69,7 @@ import { type RedeemedTokenRegistration, type RedeemedTokenScope, targetCopyOf }
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
 import { type CompanionProofHop, probeOnOwnSession } from './broker-renewal-proof.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
+import type { RecoveredCredential } from './broker-reauth-recovery.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
 export {
@@ -119,12 +120,6 @@ export type Grant = {
   /** Optional live getter for dynamic mid-run RPS updates (survives `{ ...grant }` spreads). */
   getMaxRpsPerOrigin?: () => number
   allowLocalLab?: boolean
-  /**
-   * R2-16: Optional per-grant `TargetClass` override (`'external' | 'loopback' | 'local_lab'`)
-   * forcing load-policy caps (e.g. external caps on loopback fixtures without toggling env-wide
-   * `KOVO_ALLOW_LOCAL_LAB`). Takes precedence over `BrokerOptions.targetClassOverride`.
-   */
-  targetClassOverride?: TargetClass
   personas?: ReadonlyMap<string, ResolvedPersona>
   secrets?: readonly NamedSecret[]
   sandboxWriteAllowlist?: ApprovedEndpointPattern[]
@@ -160,11 +155,6 @@ export type Grant = {
    * Absent = nowhere: no page of the scan changes anything there.
    */
   labGateway?: LabGateway
-  /**
-   * Durable, route-scoped operator lease (Run approval_leases). A match authorizes the normalized
-   * route across probe iterations and replays; it never widens origin scope.
-   */
-  approvalLeases?: (origin: string, method: string, pathAndQuery: string, personaHandle?: string | null) => boolean
   /**
    * Exact-fingerprint Tier-3 authorization. The optional context carries the bytes/flags of the
    * precise request so auto-approvals cannot be replayed against a different path, persona, body,
@@ -232,18 +222,7 @@ export type BrokerOptions = {
   admissionEngine?: RequestAdmissionEngine
   /** R2-H-19: TTL in ms for per-origin batch/race burst owner locks (defaults to 60_000 ms). */
   batchLockTtlMs?: number
-  /** Optional override for the shared external registrable-apex RPS safety ceiling (defaults to `KOVO_EXTERNAL_APEX_MAX_RPS` or `EXTERNAL_APEX_MAX_RPS_CAP`). */
-  externalApexMaxRps?: number
-  /** R2-16: Optional override for the shared external per-IP aggregate RPS ceiling (defaults to `KOVO_EXTERNAL_IP_MAX_RPS` or 45). */
-  externalIpMaxRps?: number
-  /** R2-16: Optional override for the shared external per-IP aggregate concurrent in-flight ceiling (defaults to `KOVO_EXTERNAL_IP_MAX_IN_FLIGHT` or 8). */
-  externalIpMaxInFlight?: number
-  /**
-   * R2-16: Optional `TargetClass` override (`'external' | 'loopback' | 'local_lab'`) forcing
-   * load-policy enforcement (e.g. external caps on loopback fixtures without toggling env-wide flags).
-   */
-  targetClassOverride?: TargetClass
-  /** R2-16: Structured throttle / breaker / aggregate-cap telemetry callback. */
+  /** R2-16: Structured throttle / breaker telemetry callback. */
   onLoadEvent?: (event: BrokerLoadEvent) => void
   /** C14: opt-in run-scoped pre-dial wire budget + tarpit quarantine (`origin-budget-breaker.ts`); runless calls are exempt. */
   originBudgetBreaker?: OriginBudgetBreakerConfig
@@ -319,10 +298,6 @@ function collectSecrets(req: BrokerHttpRequest, grant: Grant): NamedSecret[] {
 }
 
 export {
-  EXTERNAL_APEX_MAX_RPS_CAP,
-  EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
-  EXTERNAL_ORIGIN_MAX_RPS_CAP,
-  isLoopbackOrigin,
   LOOPBACK_ORIGIN_MAX_IN_FLIGHT,
   LOOPBACK_ORIGIN_MAX_RPS_CAP,
 }
@@ -368,12 +343,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }
 
   /** The single exchange chokepoint (H1 / WS): a hop's lab fork dial rewrites only its own wire request. */
-  protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<ExchangeCtx> {
+  protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<Result<ExchangeCtx, HeldBack>> {
     let dial: BrokerForkDial | null
     try {
       dial = requestForkDialOf(request)
-    } catch (err) {
-      return Promise.reject(err)
+    } catch (cause) {
+      return Promise.reject(cause)
     }
     return super.runPipeline(request, dial ? forkDialExchangeHooks(hooks, dial) : hooks, hopLimit)
   }
@@ -395,142 +370,73 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     signal: AbortSignal,
     bypassConcurrency = false,
     routeTemplate?: RouteScope,
-    localLab = false,
     runKey?: string,
     slotOptions?: {
-      resolvedIp?: string | undefined
-      targetClassOverride?: TargetClass | undefined
       storage?: SecondOrderStore | undefined
-      /** Max admission wait: a Retry-After longer than this fails fast with `BrokerThrottled` instead of sleeping. */
+      /** Max admission wait: a Retry-After longer than this is refused as `throttled` instead of sleeping. */
       admissionBudgetMs?: number
       /** Rate-limit probe hop (`BrokerHttpRequest.rawRateLimitProbe`): admitted without waiting out a Retry-After. */
       rawRateLimitProbe?: boolean
       /** Whose pacing and breaker state admits the hop (`ForkAdmissionLanes`): a fork's own lane, else the origin. */
       lane?: string
     },
-  ): Promise<() => void> {
+  ): Promise<Result<() => void, SlotRefusal>> {
     const lane = slotOptions?.lane ?? origin
-    const targetClassOverride = slotOptions?.targetClassOverride ?? this.options.targetClassOverride
-    const targetClass = classifyTargetClass(origin, {
-      allowLocalLab: localLab,
-      ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-    })
-    const inFlightCap = resolveBrokerPerOriginConcurrencyCap(origin, localLab, process.env, targetClassOverride)
+    const inFlightCap = resolveBrokerPerOriginConcurrencyCap(process.env)
     const readConfiguredRps = () =>
-      resolveBrokerPerOriginRpsCap(
-        origin,
-        typeof maxRps === 'function' ? maxRps() : maxRps,
-        localLab,
-        targetClassOverride,
-      )
-    const apexKey = resolveExternalApexBucketKey(origin, localLab, targetClassOverride)
-    let fallbackHostIp: string | null = null
-    if (!slotOptions?.resolvedIp && targetClass === 'external') {
-      try {
-        fallbackHostIp = new URL(origin).hostname
-      } catch { /* ignore invalid origin */ }
-    }
-    const ipKey = targetClass === 'external'
-      ? normalizeIpBucketKey(slotOptions?.resolvedIp ?? fallbackHostIp)
-      : null
-    const readApexRps = () => resolveExternalApexRpsCap(process.env, this.options.externalApexMaxRps)
-    const readIpRps = () => resolveExternalIpRpsCap(process.env, this.options.externalIpMaxRps)
-    const readIpInFlightCap = () => resolveExternalIpConcurrencyCap(process.env, this.options.externalIpMaxInFlight)
+      resolveBrokerPerOriginRpsCap(typeof maxRps === 'function' ? maxRps() : maxRps)
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const groupRunKey = normalizeRunKey(runKey)
     const state = this.health(lane, readConfiguredRps())
-    this.assertOriginAdmissible(origin, state)
     if (!state.openReason) state.openUntil = undefined
-    if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
 
     for (;;) {
+      const open = this.circuitRefusal(origin, state, routeTemplate, lane)
+      if (open !== null) return err(open)
       signal.throwIfAborted()
-      this.assertOriginAdmissible(origin, state)
-      if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
       const now = this.now()
       const configuredRps = readConfiguredRps()
       const rps = Math.max(1, Math.min(configuredRps, state.adaptiveRps ?? configuredRps))
       refillTokenBucket(state, rps, now)
 
-      const apexRps = apexKey ? readApexRps() : 0
-      const apexBucket = apexKey ? this.acquireAggregateBucket('apex', apexKey, apexRps, now, runKey) : undefined
-      const ipRps = ipKey ? readIpRps() : 0
-      const ipInFlightCap = ipKey ? readIpInFlightCap() : 0
-      const ipBucket = ipKey ? this.acquireAggregateBucket('ip', ipKey, ipRps, now, runKey) : undefined
-
       const retryAfterWait =
         slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(lane, state, routeTemplate, now)
-      if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) throw new BrokerThrottled(origin, retryAfterWait, 'Retry-After exceeds the admission budget')
+      if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) {
+        const detail = 'Retry-After exceeds the admission budget'
+        return err({ kind: 'throttled', origin, retryAfterMs: retryAfterWait, detail })
+      }
       const concurrencyOk = bypassConcurrency || state.inFlight < inFlightCap
-      const apexTokensOk = !apexBucket || apexBucket.tokens >= 1
-      const ipTokensOk = !ipBucket || ipBucket.tokens >= 1
-      const ipConcurrencyOk = bypassConcurrency || !ipBucket || ipBucket.inFlight < ipInFlightCap
-      const admissible = retryAfterWait <= 0 && concurrencyOk && apexTokensOk && ipTokensOk && ipConcurrencyOk
+      const admissible = retryAfterWait <= 0 && concurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
       if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, lane, state.tokens, inFlightCap))) {
-        const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass)
+        const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage)
         const wire = acquireOriginWirePermit(
-          telemetryRunId, requireCanonicalOrigin(origin), this.options.originBudgetBreaker, emitBudget, this.runtime,
+          telemetryRunId, breakerScopeOf(requireCanonicalOrigin(origin), lane),
+          this.options.originBudgetBreaker, emitBudget, this.runtime,
         )
-        if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
+        if (!wire.ok) {
+          const covers = { scope: 'origin', recovery: denialRecoveryOf(wire.reason) } as const
+          return err({ kind: 'circuit_open', origin, reason: `pre-dial ${wire.reason}`, covers })
+        }
         const settleHalfOpenProbe = this.claimHalfOpenProbe(state)
         state.tokens -= 1
-        if (apexBucket) apexBucket.tokens -= 1
-        if (ipBucket) {
-          ipBucket.tokens -= 1
-          ipBucket.inFlight += 1
-        }
         state.inFlight += 1
         let released = false
-        return () => {
+        return ok(() => {
           if (released) return
           released = true
           state.inFlight = Math.max(0, state.inFlight - 1)
-          if (ipBucket) ipBucket.inFlight = Math.max(0, ipBucket.inFlight - 1)
           wire.settle()
           settleHalfOpenProbe()
-        }
+        })
       }
 
       let waitMs = 40
-      let aggregateWaitKind: AggregateBucketKind | null = null
-      let aggregateWaitKey: string | null = null
       if (retryAfterWait > 0) {
         waitMs = Math.min(1_000, Math.max(50, retryAfterWait))
       } else {
-        const tokenWait = Math.max(
-          computeTokenWaitMs(state.tokens, rps),
-          apexBucket ? computeTokenWaitMs(apexBucket.tokens, apexRps) : 0,
-          ipBucket ? computeTokenWaitMs(ipBucket.tokens, ipRps) : 0,
-        )
+        const tokenWait = computeTokenWaitMs(state.tokens, rps)
         if (tokenWait > 0) waitMs = tokenWait
-        if (ipBucket && (!ipTokensOk || !ipConcurrencyOk)) {
-          aggregateWaitKind = 'ip'
-          aggregateWaitKey = ipKey
-        } else if (apexBucket && !apexTokensOk) {
-          aggregateWaitKind = 'apex'
-          aggregateWaitKey = apexKey
-        }
-      }
-      if (aggregateWaitKind && aggregateWaitKey) {
-        const dedupeKey = `${aggregateWaitKind}:${aggregateWaitKey}`
-        const lastEmitted = this.lastAggregateWaitEventAt.get(dedupeKey) ?? -Infinity
-        if (now - lastEmitted >= 500) {
-          this.lastAggregateWaitEventAt.set(dedupeKey, now)
-          this.emitLoadEvent(
-            {
-              kind: 'broker.aggregate_cap_wait',
-              runId: telemetryRunId,
-              origin,
-              targetClass,
-              bucketKind: aggregateWaitKind,
-              bucketKey: aggregateWaitKey,
-              waitMs,
-              reason: `Pacing request for ${origin} against shared external ${aggregateWaitKind} bucket "${aggregateWaitKey}" (${waitMs}ms).`,
-            },
-            slotOptions?.storage,
-          )
-        }
       }
       await new Promise<void>((resolve, reject) => {
         const settle = (): void => {
@@ -651,6 +557,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return vaultSecretValues(secrets, grant.personas, value => this.appShippedValues.has(runKey, scope, value))
   }
 
+  /** One HTTP exchange. One whose hop got no slot is an `Err`: a caller that reads the app's answer must tell it apart. */
   protected async executePreparedHttp(
     prepared: ReturnType<RequestBroker['prepareHttpRequest']> | null,
     req: BrokerHttpRequest,
@@ -659,7 +566,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     options: {
       bypassConcurrency: boolean
       preResolvedAddresses?: PublicAddress[] | undefined
-      reauthAttempted?: boolean
+      /** The exchange is not recovered again; a retry says which login it was given. */
+      reauthAttempted?: boolean | RecoveredCredential
       refreshedPersonaHeaders?: Record<string, string>
       /** Host read that asks what the app takes (`credential-place.ts`): send exactly these credentials. */
       credentialPlace?: CredentialPlace
@@ -675,15 +583,22 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       /** The request goes out as an account nobody has (`broker-refused-session.ts`): no ledger compares it with a real one. */
       madeUpTwin?: boolean
     },
-  ): Promise<BrokerExchangeResult> {
+  ): Promise<Result<BrokerExchangeResult, HeldBack>> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.
     const hooks = this.h1ExchangeHooks(prepared, req, grant, options)
-    return requireExchangeResult(await this.runPipeline({ protocol: 'h1', http: req, grant, signal }, hooks, maxRedirects))
+    return mapResult(await this.runPipeline({ protocol: 'h1', http: req, grant, signal }, hooks, maxRedirects), requireExchangeResult)
+  }
+
+  /** {@link executePreparedHttp} for the public methods, and for a host read whose every failure means the same. */
+  protected async executePreparedHttpOrThrow(
+    ...args: Parameters<RequestBroker['executePreparedHttp']>
+  ): Promise<BrokerExchangeResult> {
+    return unwrapOrThrow(await this.executePreparedHttp(...args), heldBackError)
   }
 
   async executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult> {
     if (req.hostMadeUpTwinOf === undefined)
-      return this.executePreparedHttp(null, req, grant, signal, { bypassConcurrency: false })
+      return this.executePreparedHttpOrThrow(null, req, grant, signal, { bypassConcurrency: false })
     const { persona: _persona, personaHandle: _handle, ...anonymous } = req
     const twin = madeUpTwinExchangeOf(req, grant, {
       placeAt: (real, url) => this.credentialPlaceAt(real, req.method, url),
@@ -691,7 +606,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
         jarCookieHeaderOf(this.sessionJars.get(resolveJarKey({ ...anonymous, session }, grant).jarKey)?.cookies.values(), url),
     })
     const options = { bypassConcurrency: false, reauthAttempted: true, madeUpTwin: true }
-    return this.executePreparedHttp(null, twin.req, twin.grant, signal, options)
+    return this.executePreparedHttpOrThrow(null, twin.req, twin.grant, signal, options)
   }
 
   /** Persona, grant, and request secrets for one exchange (`collectSecrets`, kept here with its clone-baseline entry). */
@@ -804,7 +719,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       ...{ personaHandle, persona: grant.personas?.get(personaHandle), request: req, callerSignal, now: () => this.now() },
       send: async (probe, headers) => {
         const ask = rides === 'own_session' ? probeOnOwnSession(probe, req) : probe
-        const res = await this.executePreparedHttp(null, ask, grant, callerSignal ?? fallbackSignal, {
+        const res = await this.executePreparedHttpOrThrow(null, ask, grant, callerSignal ?? fallbackSignal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(headers ? { refreshedPersonaHeaders: headers } : {}),
         })

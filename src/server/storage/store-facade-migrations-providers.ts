@@ -15,15 +15,11 @@ import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
+import { isSafeCredentialId } from '../core/fs/credential-file.ts'
 import type { MigrationContext, MigrationStep } from './store-session.ts'
 
 /** `store_settings` key holding the credential ids v15 retired (JSON string array) until the post-commit sweep. */
 const RETIRED_MODEL_CREDENTIALS_SETTING = 'model_credentials_retired'
-
-function isSafeCredentialId(id: string): boolean {
-  // @syntactic-regex: wire-grammar POSIX portable filename character set — credential ids are plain file names in credentials/.
-  return /^[A-Za-z0-9._-]{1,128}$/.test(id) && id !== '.' && id !== '..'
-}
 
 const MODEL_PROVIDERS_DDL = `
   CREATE TABLE IF NOT EXISTS model_providers (

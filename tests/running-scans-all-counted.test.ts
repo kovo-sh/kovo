@@ -32,6 +32,8 @@ import { projectsRpc } from '../src/server/app/rpc/projects.ts'
 import { Execution } from '../src/server/execution.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const PLAIN = 'http://api:3001'
 /** More than the dashboard lists. */
@@ -51,18 +53,18 @@ function server(t: TestContext) {
   })
   const projectOf = (name: string, origin: string) =>
     store.createProject({
-      ...{ requestId: randomUUID(), name, seeds: [origin], environment: 'local-lab' as const },
+      ...{ requestId: randomUUID(), name, seeds: [origin] },
     }).id
   const scanned = projectOf('app-a', PLAIN)
   const starting = projectOf('app-b', 'http://127.0.0.1:9')
   type Run = ReturnType<typeof store.run>
   const run = (projectId: string, state: Pick<Run, 'status' | 'phase'>) => {
     const { id } = store.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'g', sourceMode: 'public' as const },
+      ...{ requestId: randomUUID(), projectId, goal: 'g' },
       ...{ capabilityTier: 2 as const, budgetUsd: 5, budgetRequests: 50, maxRpsPerOrigin: 10 },
       ...{ workerConcurrency: 1, workerMaxTurns: 5, approvedPersonaIds: [] },
     })
-    store.updateRun(id, state)
+    placeRun(store, id, state)
     return id
   }
   /** Newer runs that have ended, so that the dashboard's lists do not hold an older one. */
@@ -144,7 +146,7 @@ for (const status of ['complete', 'paused'] as const)
     kovo.buryUnder(kovo.scanned)
     const retest = kovo.queueRetest(runId)
     for (const state of ['queued', 'running'] as const) {
-      kovo.store.updateWorker(retest.id, { status: state })
+      placeWorker(kovo.store, retest.id, { status: state })
       const check = await startLab(t, kovo.starting, kovo.rpc)
       assert.ok(check.kind === 'refused', `${state}: ${JSON.stringify(check)}`)
       assert.ok(check.reason.includes(PLAIN), check.reason)
@@ -155,7 +157,7 @@ for (const status of ['complete', 'paused'] as const)
         commands,
       )
     }
-    kovo.store.updateWorker(retest.id, { status: 'complete' })
+    placeWorker(kovo.store, retest.id, { status: 'complete' })
     assert.deepEqual(await startLab(t, kovo.starting, kovo.rpc), { kind: 'free' })
   })
 

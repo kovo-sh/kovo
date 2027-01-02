@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import { selectionClassOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
 import { tokenGatedCrossingOf } from '../src/server/verify/policy-corroboration/anon-crossing-proof.ts'
@@ -86,6 +86,13 @@ async function serveApp(): Promise<AppCopy> {
         sessions.add(token)
         return send(200, { token })
       }
+      // A lookup that makes an empty record for a name it does not know.
+      if (route === 'POST /api/record')
+        return send(200, {
+          id: randomUUID(),
+          user: sent.user,
+          notes: sent.user === OLGA ? notes : [],
+        })
       if (route === 'POST /api/login') {
         if (sent.user !== OLGA || sent.password !== password)
           return send(401, { error: 'invalid_credentials' })
@@ -141,6 +148,8 @@ const LOOKUP = `${PLANT}
 const ask = user => anon.fetch('/api/lookup', { method: 'POST', json: { user } })
 await ask('${NOBODY}')
 await kovo.probe(() => ask('${OLGA}'))`
+
+const RECORD = LOOKUP.replace('/api/lookup', '/api/record')
 
 const SWITCH = `${PLANT}
 const jar = kovo.jar({ bearer: '/token' })
@@ -441,6 +450,51 @@ describe('3. an anonymous request that named the owner', () => {
     const beside = reviewOf(row, { ...open, id: 'other' })
     assert.equal(beside.leads, 0)
     assert.ok(beside.drops.includes('operation_anon_2xx'), beside.drops.join())
+  })
+
+  it('TP: a lookup that made an empty record for an unknown name is reviewed as a disclosure', async () => {
+    const row = await sealed(RECORD)
+    const { snapshot: s } = row
+    const decoy = factOf(s, isDecoy)
+    assert.equal(decoy.status, 200)
+    assert.deepEqual(guardedDisclosureOf(s, probeOf(s))?.decoy, {
+      ...{ kind: 'fresh_empty_record', exchangeId: decoy.exchangeId, canaryAbsent: true },
+    })
+    assert.deepEqual(reviewOf(row), { leads: 1, drops: [], wire: 'disclosure' })
+  })
+
+  it('CLEAN: the unknown name was given data, or the record is not kept back', async () => {
+    const row = await sealed(RECORD)
+    const { snapshot: s } = row
+    const [probe, decoy] = [probeOf(s), factOf(s, isDecoy)]
+    const shown = probe.responseJson as { id: string; notes: string[] }
+    const empty = decoy.responseJson as object
+    const { 'the decoy was only not found': _, ...controls } = controlTwins(row)
+    const twins: Readonly<Record<string, Edit>> = {
+      ...controls,
+      "the decoy shows the owner's notes": changed(isDecoy, answering({ ...empty, ...shown })),
+      'the decoy lists an entry': changed(isDecoy, answering({ ...empty, notes: ['x'] })),
+      'the decoy names the owner': changed(isDecoy, answering({ ...empty, user: OLGA })),
+      'the decoy states a text of its own': changed(isDecoy, answering({ error: 'no such user' })),
+      'the decoy states an id the run held before': facts =>
+        changed(f => f.path === '/api/notes' && f.actorPersona === 'olga', {
+          responseBody: JSON.stringify(empty),
+        })(facts),
+      'the decoy was cut': changed(isDecoy, {
+        responseHeaders: { ...decoy.responseHeaders, 'x-kovo-truncated': '1' },
+      }),
+      'the owner read is open': changed(isRefusedRead, answering({ notes: shown.notes })),
+      'the owner read was never refused': without(isRefusedRead),
+      'a third lookup was served data': adding(probe, {
+        ...{ sentOrder: 0, doneOrder: 0, requestBody: '{"user":"usr_guest"}' },
+        ...answering({ notes: ['x'] }),
+      }),
+    }
+    for (const [why, edit] of Object.entries(twins)) {
+      const twin = edited(row, edit)
+      assert.equal(guardedDisclosureOf(twin.snapshot, probeOf(twin.snapshot)), null, why)
+      assert.equal(reviewOf(twin).leads, 0, why)
+    }
   })
 
   it("TP: a session issued for the owner's name alone crosses, and CLEAN without its control", async () => {

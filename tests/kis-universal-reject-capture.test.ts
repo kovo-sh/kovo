@@ -173,7 +173,7 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
   assert.deepEqual([...new Set(rows.map(r => r.outcome))].sort(), ['confirmed', 'rejected'])
   assert.equal(rt.counters()['kis.projector.query_differential_captured'], rows.length)
 
-  const leads = createWireLeadAccumulator()
+  const leads = createWireLeadAccumulator([])
   for (const row of rows) {
     const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
     assert.ok(read.ok, 'unreadable === 0')
@@ -248,7 +248,7 @@ test('an actorless arm never makes a public object of the route an authenticated
   const arm = read.snapshot.facts.find(f => f.exchangeId === round.baselines[0].trigger.exchangeId)
   assert.ok(arm)
   const selectWith = (facts: (typeof arm)[]) => {
-    const leads = createWireLeadAccumulator()
+    const leads = createWireLeadAccumulator([])
     const probe = {
       ...arm,
       exchangeId: 'authed',
@@ -443,11 +443,11 @@ test('check-kis-flips counts non-codec rounds apart with zero veto shifts', asyn
   ])
   assert.equal(json.status, 0, json.stderr)
   const { totals } = JSON.parse(json.stdout) as { totals: Record<string, number> }
-  const { snapshots, hostGapSnapshots, kernelDirectSnapshots, vetoShifts, regressions } = totals
-  assert.deepEqual([snapshots, hostGapSnapshots, kernelDirectSnapshots], [3, 1, 1])
-  assert.equal(totals.kernelCapsuleLostSnapshots, 1)
+  const { snapshots, hostGap: hostGaps, kernelDirect, vetoShifts, regressions } = totals
+  assert.deepEqual([snapshots, hostGaps, kernelDirect], [3, 1, 1])
+  assert.equal(totals.capsuleLost, 1)
   assert.deepEqual([vetoShifts, regressions], [0, 0])
-  assert.deepEqual([totals.invalidSnapshots, totals.unsupportedSnapshots], [0, 0])
+  assert.deepEqual([totals.integrityRejected, totals.unsupportedOracle], [0, 0])
   assert.ok(
     text.stdout.includes('Host gaps (no kernel verdict to replay): 1 snapshots.'),
     text.stdout,

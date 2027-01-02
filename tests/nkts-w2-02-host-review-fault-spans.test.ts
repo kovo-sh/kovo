@@ -3,12 +3,13 @@
  * model gave; and the span-claim check always reads the probe its review rests on.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
+import { scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -62,7 +63,8 @@ const submits: AttorneyPort['argue'] = async () => ({ kind: 'submitted', args: C
 /** One production pass over that case: its summary, what the span-claim check read, and the persisted verdicts. */
 async function passOf(
   argue: AttorneyPort['argue'],
-  verify: () => Promise<SpanClaimFinding> = async () => ({ kind: 'consistent' }),
+  verify: (input: SpanClaimCheckInput) => Promise<SpanClaimFinding> = async input =>
+    scriptedConsistentOf(input),
   signal: AbortSignal = new AbortController().signal,
   patch: Partial<Pick<Tier2JudgedPass, 'snapshotOf'>> = {},
 ) {
@@ -85,7 +87,7 @@ async function passOf(
       spanClaims: {
         verify: input => {
           checked.push(input)
-          return verify()
+          return verify(input)
         },
       },
     },
@@ -185,10 +187,12 @@ describe('the probe of a span-claim check', () => {
       hostMints: _own,
       credentialSignIn,
       mintedCredential,
+      gatedCredential,
       authorityGain,
       ...shown
     } = input.review.probe
-    assert.deepEqual([credentialSignIn, mintedCredential, authorityGain], ['none', 'none', 'none'])
+    for (const unrecorded of [credentialSignIn, mintedCredential, gatedCredential, authorityGain])
+      assert.equal(unrecorded, 'none')
     assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(shown, null, 2)}`))
     assert.match(system, /literally contradicted by the CITED SPANS or the PROBE:\n/)
   })

@@ -99,7 +99,7 @@ const LANDED_ONLY: ReadonlyMap<string, CheckedTip> = new Map()
  */
 export function nodeReadiness(
   node: OrderedNode,
-  results: ReadonlyMap<string, TerminalResult>,
+  results: Pick<ReadonlyMap<string, TerminalResult>, 'get' | 'has'>,
   checked: ReadonlyMap<string, CheckedTip> = LANDED_ONLY,
 ): NodeReadiness {
   const failed = node.dependsOn.find(d => {

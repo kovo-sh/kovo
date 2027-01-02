@@ -35,6 +35,7 @@ import type {
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { realScanSeam } from './helpers/real-scan-seam.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const liveTimeouts = (): number =>
   process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
@@ -201,7 +202,7 @@ describe('coordinator host summary survives every exit', () => {
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
+      repo: sourceRepoPort(),
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),

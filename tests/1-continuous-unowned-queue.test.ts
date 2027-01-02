@@ -2,7 +2,7 @@
  * The run's one list of open operations, and no failover of an oversized prompt (Rung 1, hermetic, `$0`, < 10s):
  *   1. `kovo-board open` names every operation with an open proof family, unclipped and in first-seen order, `3xx`
  *      served and unsent source routes included;
- *   2. the production engine serves it, a claimed lead takes its operation out, and `finish_scan` is never held by it;
+ *   2. the production engine serves it, a claimed lead leaves its operation open, and `finish_scan` is never held by it;
  *   3. the real turn driver never sends a prompt that overflowed one window to a profile with the same or a smaller one.
  */
 import assert from 'node:assert/strict'
@@ -28,9 +28,11 @@ import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const at = toCanonicalOrigin(ORIGIN)!
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
+const CONFIRMED: ProofSettlementState = { kind: 'confirmed', receiptId: 'rc' }
 const UNARMED: ProofSettlementState = { kind: 'host_unarmed', outcome: 'open' }
 const ALL = ['authz', 'input_execution', 'header_contract']
 
@@ -101,7 +103,7 @@ function surface() {
       adapter
         .frontier()
         .filter((i): i is Extract<FrontierItem, { kind: 'operation' }> => i.kind === 'operation')
-        .filter(i => [null, reader].includes(board.leads.frontierHolderOf(claimOf(i), reader)))
+        .filter(i => [null, reader].includes(board.leads.frontierHolderOf(claimOf(i))))
         .map(i => i.row),
   }
 }
@@ -130,13 +132,16 @@ describe('the open operations', () => {
       origin: at,
       wireObservedServedIdParams: [],
       answeringPersonas: { mia: [302] },
+      anonymousCarriers: [],
+      anonymousSplits: [],
       personaCoverage: 'redirect_only',
       actedBasis: { kind: 'prg_write_3xx' },
       redirectLocations: ['/orders/:id'],
       proveAttempts: 0,
       proberOwnerPairs: [],
       servedOwners: [],
-      ...{ sibling2xxPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+      ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
+      untestedPersonas: ['max'],
       outstandingProofFamilies: ALL,
       untriedProofFamilies: ALL,
       params: { kind: 'undeclared' },
@@ -148,26 +153,30 @@ describe('the open operations', () => {
     )
   })
 
-  it('each family leaves on its own verdict; authz waits for every persona served', () => {
+  it('each family leaves on its own first verdict, whoever it judged', () => {
     const s = surface()
     s.answer('PATCH /orders/7', 'mia', 200)
     s.answer('PATCH /orders/7', 'max', 200)
     s.answer('PATCH /orders/7', 'max', 403)
     declareClosedSchema(s.ledger, ORIGIN, 'PATCH /orders/7')
     const open = () => s.open().map(r => [r.proveAttempts, r.outstandingProofFamilies])
-    s.judge('PATCH /orders/7', 'mia', 'intra_tenant_rbac')
-    assert.deepEqual(open(), [[1, ALL]], 'max was served and never judged')
     s.judge('PATCH /orders/7', 'max', 'intra_tenant_rbac', UNARMED)
-    assert.deepEqual(open(), [[2, ALL]], 'an unarmed round judges nothing and still counts')
+    assert.deepEqual(open(), [[1, ALL]], 'an unarmed round judges nothing and still counts')
+    s.judge('PATCH /orders/7', 'mia', 'intra_tenant_rbac')
+    assert.deepEqual(open(), [[2, ['input_execution', 'header_contract']]])
+    assert.deepEqual(s.open()[0]?.accessOpen, [{ persona: 'max', reason: 'refusal_recorded' }])
     s.judge('PATCH /orders/7', 'max', 'intra_tenant_rbac')
     assert.deepEqual(open(), [[3, ['input_execution', 'header_contract']]])
+    assert.equal(s.open()[0]?.accessOpen, undefined)
     s.judge('PATCH /orders/7', 'max', 'header_contract')
     assert.deepEqual(open(), [[4, ['input_execution']]])
     s.judge('PATCH /orders/7', 'max', 'xss_stored')
+    assert.deepEqual(open(), [[5, ['input_execution']]], 'a refutation rules out one sink alone')
+    s.judge('PATCH /orders/7', 'max', 'query_differential', CONFIRMED)
     assert.deepEqual(open(), [])
   })
 
-  it('a claimed lead takes its operation out until its holder stops', () => {
+  it('a claimed lead never takes its operation out, a claimed row does until its holder stops', () => {
     const s = surface()
     s.answer('PATCH /orders/7', 'mia', 200)
     s.answer('GET /orders', 'mia', 200)
@@ -176,6 +185,10 @@ describe('the open operations', () => {
     assert.equal(s.open().length, 2, 'an open lead has no owner')
     const noWire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
     assert.equal(s.board.leads.claim(event.seq, 'w2', noWire).kind, 'claimed')
+    assert.equal(s.open().length, 2, 'a claimed lead holds no row')
+    const row = { kind: 'operation', origin: at, route: anchor.route } as const
+    const claim = { ...row, wireObservedServedIdParams: [] }
+    assert.equal(s.board.leads.claimFrontier(claim, 'w2', noWire).kind, 'claimed')
     assert.deepEqual(opsOf(s.open()), ['GET /orders'])
     assert.equal(s.open('w2').length, 2, 'its holder still sees it')
     const cause = { kind: 'session_ended', status: 'finished' } as const
@@ -265,11 +278,9 @@ describe('context_overflow failover in the turn driver', () => {
     }
     let ended = 'served'
     await runtime.run(async () => {
-      try {
-        await driver(request)
-      } catch (err) {
-        ended = (err as { kind?: string }).kind ?? String(err)
-      }
+      const turn = await driver(request)
+      if (isErr(turn))
+        ended = turn.error.kind === 'provider_failed' ? turn.error.failure.kind : turn.error.kind
     })
     return { dialed: provider.requests.map(r => r.profileId), ended }
   }

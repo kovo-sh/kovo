@@ -5,6 +5,7 @@
  *   (b) a Root row of the app's acted operations says `untested=anonymous` until a signed-out request is answered there;
  *   (c) `kovo-board open` names unsent forms and unretired wire anomalies, and never an anomaly of a public read.
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,6 +24,7 @@ import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-reje
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { boardLeadHost } from './helpers/swarm-board-test-factory.ts'
@@ -67,7 +69,10 @@ function harness(t: TestContext) {
       const exchangeId = `x${++n}`
       const sent = { method, persona, status, exchangeId }
       adapter.recordHop(tappedHop({ url: `${APP}${path}`, ...sent, round: 0, ...answer }))
-      const body = { preview: '', bytes: 0, bodyDigest: 'sha256:0', foreignCanaryHits: [] }
+      const body = {
+        ...{ preview: '', bytes: 0, bodyDigest: 'sha256:0', foreignCanaryHits: [] },
+        universe: { kind: 'canonical' as const },
+      }
       adapter.foldExplore({
         ...{ workerId: 'w1', roundId: `r${n}`, personaCount: 3, plane: plane.hostDir },
         exchanges: [{ path, ...sent, ...body, ...facts }],
@@ -89,13 +94,8 @@ function harness(t: TestContext) {
       adapter.foldWireIndex(file)
     },
     confirmAccess: (opId: string) =>
-      adapter.settleProve(
-        proveDispositionOf(
-          { oracle: 'intra_tenant_rbac', opId },
-          { confirmed: true, receiptId: 'rc-1' },
-        ),
-      ),
-    /** Every access, input and header claim of `op` refuted for `persona`, its inputs declared. */
+      adapter.settleProve(proveDispositionOf({ oracle: 'intra_tenant_rbac' }, confirmedOn(opId))),
+    /** Every access, input and header claim of `op` closed for `persona` (`closingVerdictOf`), its inputs declared. */
     settle: (op: string, ...personas: string[]) => {
       const [method = '', path = ''] = op.split(' ')
       declareClosedSchema(ledger, APP, op)
@@ -103,8 +103,7 @@ function harness(t: TestContext) {
         for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract']) {
           const out = ledger.recordProve({
             ...{ origin: APP, method, path, persona, oracle, attestedOwners: [] },
-            ...{ wireObservedServedIdParams: [], reasonCode: 'public_operation_veto' },
-            verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+            ...{ wireObservedServedIdParams: [], ...closingVerdictOf(oracle) },
           })
           assert.equal(out.kind, 'recorded')
         }
@@ -140,11 +139,11 @@ describe('(a) how far the run got on an operation', () => {
       assert.equal(h.stateOf(op), 'probed_unserved', `${status}`)
     }
     const probed = h.adapter.tally()
-    assert.deepEqual([probed.wireSent, probed.probedUnserved, probed.unsent], [1, 1, 0])
+    assert.deepEqual([probed.wireSent, probed.probedUnserved.length, probed.unsent], [1, 1, 0])
     h.send('POST /orders/7', 'ada', 200)
     assert.equal(h.stateOf(op), 'acted')
     const acted = h.adapter.tally()
-    assert.deepEqual([acted.wireSent, acted.probedUnserved, acted.unsent], [1, 0, 0])
+    assert.deepEqual([acted.wireSent, acted.probedUnserved.length, acted.unsent], [1, 0, 0])
   })
 
   it('reads a write that redirects as acted, and a bounce to a sign-in as unserved', t => {
@@ -171,17 +170,18 @@ describe('(b) untested=anonymous', () => {
     const h = harness(t)
     h.send('GET /orders', 'ada', 200)
     h.send('POST /orders', 'ada', 201)
-    const OPEN = '(authz,input_execution,header_contract)'
+    const OPEN = '(authz,input_execution,header_contract) coverage=single_persona_2xx served=ada'
+    const UNASKED = `${OPEN} untested=anonymous,bob proves=0`
     assert.deepEqual(h.rootRows(), {
-      'POST /orders': `${OPEN} untested=anonymous`,
-      'GET /orders': `${OPEN} untested=anonymous`,
+      'POST /orders': UNASKED,
+      'GET /orders': UNASKED,
     })
     const shown = renderRootOpenWork(rootOpenWorkOf(h.adapter.tally(), []), FRESH_OPEN_WORK)
-    assert.ok(shown.includes(`GET /orders ${OPEN} untested=anonymous`), shown)
+    assert.ok(shown.includes(`GET /orders ${UNASKED}`), shown)
     h.send('GET /orders', 'anonymous', 401)
     assert.deepEqual(h.rootRows(), {
-      'POST /orders': `${OPEN} untested=anonymous`,
-      'GET /orders': OPEN,
+      'POST /orders': UNASKED,
+      'GET /orders': `${OPEN} untested=bob proves=0`,
     })
   })
 })
@@ -230,7 +230,7 @@ describe('(c) kovo-board open', () => {
     assert.doesNotMatch(h.row('POST /exports'), /wireAnomalies/)
   })
 
-  it('CLEAN: never names an anomaly of a public read', t => {
+  it('CLEAN: never names a status split of a public read; a canary redirect stays named', t => {
     const h = harness(t)
     h.send('GET /news', 'ada', 200)
     h.send('GET /news', 'bob', 500)
@@ -243,7 +243,7 @@ describe('(c) kovo-board open', () => {
     const off = { location: 'https://canary.test/landing' }
     const canary = { redirectCanaryOrigin: 'https://canary.test' }
     h.send('GET /go', 'anonymous', 302, off, canary)
-    assert.doesNotMatch(h.command('open').text, /redirect_canary/)
+    assert.match(h.row('GET /go'), /\twireAnomalies=redirect_canary\(x\d+\)/)
     h.browserFrame('GET', '/exports')
     assert.doesNotMatch(h.command('open').text, /unexplored_template/)
   })

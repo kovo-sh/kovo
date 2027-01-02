@@ -180,6 +180,42 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     assert.match(out.reasonCode ?? '', /missing_victim_canary/, out.hint ?? '')
   })
 
+  /** The round as a worker sends it: no oracle, no mode, so the sealed facts alone pick the candidates. */
+  const proveUniversal = (script: string, v: Variant) => {
+    variant = v
+    return rt.kernel.runProofScript({ oracle: 'universal', script })
+  }
+  const LABELLED = membershipExample().replace(
+    'params: { objectIds: ids } }',
+    "params: { objectIds: ids }, witness: 'field_scope' }",
+  )
+
+  for (const [name, script] of [
+    ['no witness label', membershipExample()],
+    ["the `witness: 'field_scope'` label", LABELLED],
+  ] as const)
+    it(`universal, ${name}: the decoy mint admits membership; the leak confirms, the clean twin rejects`, async () => {
+      assert.equal(/witness:/.test(script), script === LABELLED)
+      const vuln = await proveUniversal(script, 'vuln')
+      assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+      assert.equal(vuln.oracle, 'field_scope_rls')
+      const clean = await proveUniversal(script, 'clean')
+      assert.equal(clean.confirmed, false, 'clean twin must never confirm')
+      assert.match(`${clean.reasonCode} ${clean.hint}`, /membership_reflection_only/)
+    })
+
+  it('universal: the same leak with neither the label nor the mint is never a field_scope_rls round', async () => {
+    const script = `
+      const { owner, peer } = kovo.users
+      const notes = kovo.mint('victimCanary')
+      await kovo.control('victimSetup', () => owner.fetch('/fixture-a/docs', { method: 'POST', json: { notes } }))
+      await kovo.control(() => peer.fetch('/fixture-a/docs', { query: { notes: 'none' } }))
+      await kovo.probe(() => peer.fetch('/fixture-a/docs', { query: { notes } }))`
+    const out = await proveUniversal(script, 'vuln')
+    assert.equal(out.confirmed, false)
+    assert.doesNotMatch(JSON.stringify(out), /field_scope_rls|membership_/)
+  })
+
   it('the membershipDecoy mint refuses a value that is not a round-minted owner canary', async () => {
     for (const permutes of ["kovo.mint('mutationCanary')", "'kovo_tc_not_minted_here'"]) {
       const script = `kovo.mint('membershipDecoy', { permutes: ${permutes} })`

@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
@@ -529,6 +529,7 @@ function tier2Of(c: Tier2Case): string {
     outcome: { kind: 'replied' as const, reply, checks, spanClaim },
     thinWire: LIVE_EFFECT,
     preWriteOwner: 'none' as const,
+    probeResponse: { kind: 'none' as const },
     premise: WRITE_PREMISE,
     intakeCommitSha: INTAKE,
     spanClaim,

@@ -76,7 +76,6 @@ function harness(t: TestContext) {
     requestId: randomUUID(),
     name: 'kis-v3',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const runId = store.createRun(
     newRun.parse({
@@ -202,12 +201,15 @@ test('fail closed: a corrupt or missing kis_exchanges body refuses the capsule (
     signal: t.signal,
   })
   assert.equal(flips.status, 0, flips.stderr)
-  const totals = (JSON.parse(flips.stdout) as { totals: Record<string, number> }).totals
+  const { totals, integrityReasons } = JSON.parse(flips.stdout) as {
+    totals: Record<string, number>
+    integrityReasons: Record<string, number>
+  }
   assert.equal(totals.snapshots, 2)
-  assert.equal(totals.integrityRejectedSnapshots, 1)
-  assert.equal(totals.invalidSnapshots, 1)
-  assert.equal(totals.legacyUpcastSnapshots, 1)
-  assert.equal(totals.unsupportedSnapshots, 1)
+  assert.equal(totals.integrityRejected, 1)
+  assert.deepEqual(integrityReasons, { digest_mismatch: 1 })
+  assert.equal(totals.legacyUpcast, 1)
+  assert.equal(totals.unsupportedOracle, 1)
 
   using raw = new DatabaseSync(dbPath)
   raw.prepare('DELETE FROM kis_exchanges WHERE sha256 = ?').run(victim!.sha256)

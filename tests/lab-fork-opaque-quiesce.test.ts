@@ -59,6 +59,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const execFileAsync = promisify(execFile)
@@ -273,7 +274,7 @@ async function rig(t: TestContext): Promise<Rig> {
       const copies: AttachForkVolumeClone[] = []
       cleanup.defer(() => reapForkClones(io, runId, copies, run => run(), signal))
       const stack = { runId, sources: s0.sources, helperImage: IMAGE }
-      const sources = await cloneStackSources(io, stack, copies, signal)
+      const sources = clonedOrThrow(await cloneStackSources(io, stack, copies, signal))
       const ledger: ForkLedger = { runId, created: [] }
       cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
       const networkId = (await raw(['network', 'inspect', '--format', '{{.Id}}', network])).trim()
@@ -351,7 +352,8 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       assert.ok(s0.pausedMs > 0)
       await dropOpaqueS0(io, r.runId, s0.held)
     }
-    assert.equal(claims.filter(c => (c as { runId: string }).runId === r.runId).length, 5)
+    // The sibling and the app, each in every round.
+    assert.equal(claims.filter(c => (c as { runId: string }).runId === r.runId).length, 10)
     // Hashing is Phase B: nothing but the copy, the commit and the ownership audit ran under the pause.
     const verbs = r.seen.map(args => (args.includes('-e') ? 'node' : (args[0] ?? '')))
     assert.ok(verbs.lastIndexOf('node') > verbs.lastIndexOf('unpause'))
@@ -422,15 +424,17 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const { signal } = t
     const copies: AttachForkVolumeClone[] = []
     const fork = { runId: r.runId, sources: s0.sources, helperImage: IMAGE }
-    const isolation = await startForkIsolation(
-      forkIo,
-      {
-        ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
-        ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
-        sources: cloneStackSources(io, fork, copies, signal),
-        appNetworks: [(await raw(['network', 'inspect', '-f', '{{.Id}}', r.network])).trim()],
-      },
-      ledger,
+    const isolation = clonedOrThrow(
+      await startForkIsolation(
+        forkIo,
+        {
+          ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
+          ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
+          sources: cloneStackSources(io, fork, copies, signal),
+          appNetworks: [(await raw(['network', 'inspect', '-f', '{{.Id}}', r.network])).trim()],
+        },
+        ledger,
+      ),
     )
     const dial = `require('net').connect(7777,'app-a-kv').on('data',d=>process.stdout.write(d))`
     const dialer = ['run', '--rm', ...HARDENED, '--network', isolation.network]
@@ -600,7 +604,9 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const turns = r.seen
       .map(([verb]) => verb)
       .filter(verb => verb === 'pause' || verb === 'unpause')
-    assert.deepEqual(turns, ['pause', 'unpause', 'pause', 'unpause'])
+    // One `pause` holds the sibling and the app; each is resumed by its own `unpause`.
+    const turn = ['pause', 'unpause', 'unpause']
+    assert.deepEqual(turns, [...turn, ...turn])
   })
 
   test('an abort in the middle of the copy still resumes the sibling and removes the copy', async t => {
@@ -700,7 +706,7 @@ await freezeStackS0(
 
     assert.equal(await isPaused(id), true, 'the crash left the live sibling frozen')
     const record = readLabRunRecord(r.stateDir, r.runId)
-    assert.deepEqual(record?.pausedContainers, [id])
+    assert.deepEqual(record?.pausedContainers, [id, primary?.id])
     assert.deepEqual(record?.images, [image])
 
     // The host-wide label scan of a real recovery would reach other tests' labs: only this run's record is swept here.
@@ -712,7 +718,7 @@ await freezeStackS0(
       results.map(({ runId, residual }) => ({ runId, residual })),
       [{ runId: r.runId, residual: null }],
     )
-    assert.equal(await isPaused(id), false)
+    assert.deepEqual([await isPaused(id), await isPaused(primary?.id ?? '')], [false, false])
     assert.equal((await raw(['image', 'ls', '-q', image])).trim(), '')
     assert.deepEqual(await r.leftovers(), [])
     assert.equal(readLabRunRecord(r.stateDir, r.runId), null)
@@ -1008,20 +1014,25 @@ await freezeStackS0(
     cleanup.defer(() => stopForkIsolation(forkIo, ledger))
     const { netns } = again.stack.members[0] ?? assert.fail('no primary')
     assert.ok(netns.kind === 'segments')
-    const isolation = await startForkIsolation(
-      forkIo,
-      {
-        ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
-        ...{ peers, resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
-        ...{ sources, appNetworks: netns.endpoints.map(({ network }) => network) },
-      },
-      ledger,
+    const isolation = clonedOrThrow(
+      await startForkIsolation(
+        forkIo,
+        {
+          ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
+          ...{ peers, resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
+          ...{ sources, appNetworks: netns.endpoints.map(({ network }) => network) },
+        },
+        ledger,
+      ),
     )
     assert.equal(isolation.appBridges.length, 1)
     assert.equal(copies.length, 1, 'the app and the worker share the fork copy')
     const app = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     ledger.created.push({ kind: 'container', name: app })
-    const own = forkMountValue(await sources, s0.app.mounts[0] ?? assert.fail('no app mount'))
+    const own = forkMountValue(
+      clonedOrThrow(await sources),
+      s0.app.mounts[0] ?? assert.fail('no app mount'),
+    )
     const run = ['run', '--detach', ...kovoOwned, '--name', app, ...base]
     run.push('--network', isolation.network)
     const launch = [...run, '--log-driver', 'none', '--mount', own, IMAGE, 'sleep', '600']

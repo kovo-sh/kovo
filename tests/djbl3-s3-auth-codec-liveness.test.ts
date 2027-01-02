@@ -191,7 +191,6 @@ function probeFixture(
     requestId: randomUUID(),
     name: 'Probe',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),

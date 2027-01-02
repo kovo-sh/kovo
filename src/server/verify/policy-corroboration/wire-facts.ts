@@ -18,6 +18,7 @@
  */
 export {
   isAnonymousKisFact,
+  isOwnAnswer,
   decodedRequestOf,
   reviewedOperationOf,
   operationKeyOf,
@@ -47,6 +48,7 @@ export {
   emptyJsonRootOf,
   isTypedForbiddenFact,
   isRefusedProbe,
+  statesDataFreeRefusal,
   leafCarries,
 } from './wire-answer.ts'
 export {

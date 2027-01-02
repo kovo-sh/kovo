@@ -19,6 +19,7 @@ import {
 } from '../src/server/app/cli/seed-persona-admit.ts'
 import { listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const SHA = (c: string) => c.repeat(64)
 const LAB_INPUTS_PIN = {
@@ -68,7 +69,7 @@ function minimalRecipe(pin: Record<string, unknown>): Record<string, unknown> {
 
 describe('lab_inputs recipe pin contract', () => {
   it('parses a compose + image digest pin with no whole-tree hash', () => {
-    const recipe = parseSeedRecipe(minimalRecipe(LAB_INPUTS_PIN))
+    const recipe = seedOk(parseSeedRecipe(minimalRecipe(LAB_INPUTS_PIN)))
     assert.deepEqual(recipe.pin, LAB_INPUTS_PIN)
   })
 
@@ -79,7 +80,7 @@ describe('lab_inputs recipe pin contract', () => {
       { ...LAB_INPUTS_PIN, scope: 'work_tree' },
       { scope: 'lab_inputs', registryBaseImageDigests: {} },
     ])
-      assert.throws(() => parseSeedRecipe(minimalRecipe(pin)), /RECIPE_SCHEMA_INVALID/)
+      assert.equal(seedDriftOf(parseSeedRecipe(minimalRecipe(pin))).reason, 'RECIPE_SCHEMA_INVALID')
   })
 })
 
@@ -213,7 +214,6 @@ describe('seeded persona admission (src/server, not scripts/)', () => {
       requestId: randomUUID(),
       name: 'Seeded lab',
       seeds: [ORIGIN],
-      environment: 'local-lab',
     })
     return { storage, projectId }
   }

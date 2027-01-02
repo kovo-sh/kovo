@@ -58,7 +58,7 @@ Constants:
      ```bash
      node scripts/check-post-merge-review.mts --fail-on-open --commit "$TARGET_SHA" --snapshot-pending-wait || echo "BLOCKED: open post-merge review P0(s)"
      ```
-     Always pass `--commit` and `--snapshot-pending-wait`. The check waits for the reviews already running when it starts and ignores later ones, so landings go on. It still blocks on a closed P0 whose fix is missing from the commit, anything git cannot place, review errors, and a running review that never finishes.
+     Always pass `--commit` and `--snapshot-pending-wait`. The check waits for the reviews already running when it starts and ignores later ones, so landings go on. It still blocks on a closed P0 whose fix is missing from the commit, a landed commit that has no review row (`UNREVIEWED`), a P0 that only the coordinator backlog names, anything git cannot place, review errors, and a running review that never finishes. For a closed P0 that blocks as `restored_by_revert`, `--prove-absent <id> --commit <sha> --control <test name>` can prove the fault is not in this release. Record `--except <id> --commit <full sha> --decision <tag> --by <name> --reason <text>` only after the owner has decided to ship that exact commit with that P0; never decide it yourself.
    - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.

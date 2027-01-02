@@ -24,7 +24,9 @@ import {
 import { modelProfiles } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const INDEX = 'events_run_kind_id'
@@ -47,11 +49,10 @@ function openStore(t: TestContext, dir: string): Store {
 
 function createRun(storage: Store): string {
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Reads', seeds: ['https://fixture.test'] },
-    environment: 'public',
+    ...{ requestId: randomUUID(), name: 'Reads', seeds: ['http://127.0.0.1:9'] },
   })
   return storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'g', sourceMode: 'public', capabilityTier: 1 },
+    ...{ requestId: randomUUID(), projectId, goal: 'g', capabilityTier: 1 },
   } as Parameters<Store['createRun']>[0]).id
 }
 
@@ -72,29 +73,31 @@ function statementsOf(storage: Store, act: () => void): string[] {
   return seen
 }
 
-function assertModeLookupUsesIndex(storage: Store, runId: string): void {
-  const [sql, ...others] = statementsOf(storage, () => storage.hasExplicitEnvironmentMode(runId))
+const KIND = 'probe.kind'
+
+function assertKindLookupUsesIndex(storage: Store, runId: string): void {
+  const [sql, ...others] = statementsOf(storage, () => storage.eventsOfKinds(runId, [KIND]))
   assert.ok(sql)
   assert.deepEqual(others, [])
   const plan = storage.client
     .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-    .all(storage.workspace.id, runId, 'scope.environment_mode', 1)
+    .all(storage.workspace.id, runId, KIND)
     .map(row => String(row['detail']))
   assert.deepEqual(plan, [`SEARCH events USING INDEX ${INDEX} (run_id=? AND kind=?)`])
 }
 
-test('the explicit-mode lookup reads one kind of event through the index, and answers as before', t => {
+test('a lookup by kind reads one kind of event through the index, and answers as before', t => {
   const storage = openStore(t, tempDir(t))
   const runId = createRun(storage)
   const otherId = createRun(storage)
   for (const kind of ['b.second', 'a.first', 'b.second'])
     storage.event(runId, kind, `message of ${kind}`, { kind })
-  assertModeLookupUsesIndex(storage, runId)
-  assert.equal(storage.hasExplicitEnvironmentMode(runId), false)
+  assertKindLookupUsesIndex(storage, runId)
+  assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [])
 
-  storage.setEnvironmentMode(storage.run(runId), 'staging_isolated')
-  assert.equal(storage.hasExplicitEnvironmentMode(runId), true)
-  assert.equal(storage.hasExplicitEnvironmentMode(otherId), false)
+  storage.event(runId, KIND, 'message', { n: 1 })
+  assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [{ kind: KIND, detail: { n: 1 } }])
+  assert.deepEqual(storage.eventsOfKinds(otherId, [KIND]), [])
 
   // Reads of all events of a run keep the order they were written in, whatever index serves them.
   const ids = storage.runTelemetryRows.coverageTelemetry(runId).events.map(event => event.id)
@@ -108,18 +111,18 @@ test('the explicit-mode lookup reads one kind of event through the index, and an
   )
 })
 
-test('a failed explicit-mode lookup throws: it never reads as an explicit mode', t => {
+test('a failed lookup by kind throws: it never reads as no events', t => {
   const storage = openStore(t, tempDir(t))
   const runId = createRun(storage)
   storage.client.exec('ALTER TABLE events RENAME TO events_gone')
-  assert.throws(() => storage.hasExplicitEnvironmentMode(runId))
+  assert.throws(() => storage.eventsOfKinds(runId, [KIND]))
 })
 
 test('a database of form 17 gains the index in the numbered step, with its events', t => {
   const dir = tempDir(t)
   const before = openStore(t, dir)
   const runId = createRun(before)
-  before.setEnvironmentMode(before.run(runId), 'staging_isolated')
+  before.event(runId, KIND, 'message', { n: 1 })
   for (const kind of ['z.last', 'a.first', 'm.middle']) before.event(runId, kind, kind, {})
   const events = before.eventsAfter(runId, 0)
   before.close()
@@ -130,9 +133,13 @@ test('a database of form 17 gains the index in the numbered step, with its event
   const storage = openStore(t, dir)
   assert.deepEqual(storage.migrationReport.applied, [
     { version: 18, name: 'v18_events_run_kind_index' },
+    { version: 19, name: 'v19_patch_trial_job' },
+    { version: 20, name: 'v20_steps_and_patches' },
+    { version: 21, name: 'v21_unfinished_checks' },
+    { version: 22, name: 'v22_mvp_cleanup' },
   ])
-  assertModeLookupUsesIndex(storage, runId)
-  assert.equal(storage.hasExplicitEnvironmentMode(runId), true)
+  assertKindLookupUsesIndex(storage, runId)
+  assert.deepEqual(storage.eventsOfKinds(runId, [KIND]), [{ kind: KIND, detail: { n: 1 } }])
   assert.deepEqual(storage.eventsAfter(runId, 0), events)
   assert.deepEqual(
     storage.runTelemetryRows.coverageTelemetry(runId).events.map(event => event.id),
@@ -142,7 +149,9 @@ test('a database of form 17 gains the index in the numbered step, with its event
 
 /** An execution over one live run, whose `wake()` returns the profiles that wake gave the run. */
 function wakeFixture(t: TestContext, storage: Store) {
-  storage.updateRun(createRun(storage), { phase: 'investigation', status: 'running' })
+  const runId = createRun(storage)
+  mountSourceRepo(storage.directory, storage.run(runId).projectId)
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   let given: readonly ResolvedModelProfile[] | null = null
   class RecordingExecution extends Execution {
     override startThreatModel(...[, profiles]: Parameters<Execution['startThreatModel']>): void {
@@ -183,7 +192,7 @@ test('wakes without a change reuse the profiles; each change of the settings is 
   )
   const reads = statementsOf(storage, () => {
     // An event of this store is a write too, but not one of the settings.
-    storage.updateRun(createRun(storage), { status: 'paused' })
+    placeRun(storage, createRun(storage), { status: 'paused' })
     assert.deepEqual(wake(), initial)
     assert.deepEqual(wake(), initial)
   })

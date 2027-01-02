@@ -1,66 +1,30 @@
 /**
- * The prove choreography spine (`layer: verify`; host steering only, never a verdict input): the one dispatch of a
- * declared call's resolved plan (`arm-plan.ts`) over the arm table, and the `HostGoal` tactic loop that re-settles a
- * round while a host broker can still send what its kernel verdict lacks. What goes on the wire lives beside it:
- * `dischargers.ts` (the lazy brokers), `refuters.ts` (the eager veto reads), `neg-controls.ts` and `anon-control.ts`
+ * The prove choreography spine (`layer: verify`; host steering only, never a verdict input): the `HostGoal` tactic loop that
+ * re-settles a round while a host broker can still send what its kernel verdict lacks. What goes on the wire lives
+ * beside it: `dischargers.ts` (the lazy brokers), `refuters.ts` (the eager veto reads), `neg-controls.ts` and `anon-control.ts`
  * (the controls), `stored-sink.ts` (the stored re-arm), `universal-set.ts` (the undeclared round) and one
  * `families/<name>.choreography.ts` per family that orders its own sends.
  */
 import { assertNever } from '../../../run-status.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
-import type { CookieOmissionRefusal } from './cookie-omission-plan.ts'
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../../../core/budgets/run-safety-budgets-workload.ts'
 import { type RoundState, subRoundOf, type RoundExecutionResult } from '../prove-round-state.ts'
-import type { ArmSettlementTable } from '../oracle-module-contract.ts'
 import type { MissingControlArm } from '../../../kernel/primitives/missing-control-unsat.ts'
-import type { FieldScopeRlsRejectCode } from '../../../kernel/oracles/field-scope-rls.ts'
 import { confirmedPairingOf } from '../oracle-spec-compile.ts'
 import type { PersonaPairing } from '../oracle-spec-persona-preamble.ts'
 import type { GuardWitnessRefusal } from '../prove-missing-auth-witness.ts'
 import type { AnonControlRefusal } from '../support/anon-control-custody.ts'
 import type { OwnerReadAnchor } from '../support/prove-armer-helpers.ts'
-import type {
-  ArmerCounterSink,
-  AutoArmerPlan,
-  ResolvedAutoArmerPlan,
-  SettlementArm,
-  UnroutedAutoArmerPlan,
-} from './arm-plan.ts'
+import type { ArmerCounterSink, AutoArmerPlan } from './arm-plan.ts'
 import type { ForeignPeerControlOutcome } from './neg-controls.ts'
 
 /*
- * Auto-armer engine (`layer: verify`): the one settlement dispatch of a resolved {@link AutoArmerPlan} over an
- * exhaustive arm table (a missing arm is a compile error; no inner canonical-name branch), the host-control
- * origin-down resend under its registered budget, and the post-verdict sub-round host automation runs on (Harness
- * Design Law #2 phase order: the settled transcript is never appended to after its verdict). A dispatched plan's
+ * Auto-armer engine (`layer: verify`): the host-control origin-down resend under its registered budget, and the
+ * post-verdict sub-round host automation runs on (Harness Design Law #2 phase order: the settled transcript is never
+ * appended to after its verdict). A dispatched plan's
  * `anonControl` gate is honored at the one send site: every settlement's host anonymous replay asks the
  * negative-control planner (`armPlannedAnonReplay`), which plans the arm only off the same armed gate.
  */
-
-/** One handler per settlement arm plus the unrouted fallback (exhaustive by construction). */
-export type ArmedSettlementTable<R> = {
-  readonly [K in SettlementArm]: (plan: ResolvedAutoArmerPlan) => R
-} & { readonly unrouted: (plan: UnroutedAutoArmerPlan) => R }
-
-/** Dispatch a resolved plan to its arm's handler; counted once per dispatch, tagged by arm. */
-export function dispatchArmedSettlement<R>(
-  plan: AutoArmerPlan,
-  table: ArmedSettlementTable<R>,
-  onCounter: ArmerCounterSink,
-): R {
-  switch (plan.kind) {
-    case 'resolved':
-      onCounter('coding_prove.auto_armer.settlement_dispatched')
-      onCounter(`coding_prove.auto_armer.settlement_dispatched.${plan.route.settlement}`)
-      return table[plan.route.settlement](plan)
-    case 'unrouted':
-      onCounter('coding_prove.auto_armer.settlement_dispatched')
-      onCounter('coding_prove.auto_armer.settlement_dispatched.unrouted')
-      return table.unrouted(plan)
-    default:
-      return assertNever(plan, 'AutoArmerPlan')
-  }
-}
 
 /**
  * One host-synthesized control send under the registered origin-down resend budget: a gateway flap is no control
@@ -89,27 +53,6 @@ export function postVerdictSubRound(state: RoundState, onCounter: ArmerCounterSi
   const { bindings, browserAttestations } = state
   const own = { exchanges: [...state.exchanges], canaries: [...state.canaries] }
   return subRoundOf(state, { ...own, bindings, browserAttestations }, onCounter)
-}
-
-/**
- * The exhaustive auto-armer table over the arm settlements: every arm settles through its generated module (counted
- * per arm); an unrouted plan through `unrouted`.
- */
-export function armRouteSettlements<R>(
-  index: ArmSettlementTable,
-  unrouted: (plan: UnroutedAutoArmerPlan) => R,
-  settleRoute: (plan: ResolvedAutoArmerPlan) => R,
-  onCounter: (name: string) => void,
-): ArmedSettlementTable<R> {
-  const routed = (Object.keys(index) as SettlementArm[]).map(arm => {
-    const handler = (plan: ResolvedAutoArmerPlan): R => {
-      onCounter(`coding_prove.route_settlement.dispatched.${arm}`)
-      return settleRoute(plan)
-    }
-    return [arm, handler] as const
-  })
-  // Sound: `ArmSettlementTable` holds a settlement for every `SettlementArm` (a missing module is a tsc error).
-  return Object.freeze({ ...Object.fromEntries(routed), unrouted }) as ArmedSettlementTable<R>
 }
 
 /*
@@ -142,7 +85,6 @@ export type DischargerTactic =
   | 'NeedSecondMetamorphicPair'
   | 'NeedFreshPersistenceRead'
   | 'NeedUnauthPrivateWitness'
-  | 'NeedCookieOmissionReplay'
   | 'NeedSiblingGuardWitness'
 
 /** One open goal: the host tactic that could discharge it and the arms the kernel asks to re-witness. */
@@ -153,8 +95,8 @@ export interface HostGoal {
   readonly source: GoalSource
 }
 
-/** What named the goal: the kernel's obligation UNSAT, its relayed primitive miss, the reject's typed host facts or its code. */
-export type GoalSource = 'unsat' | 'primitive_miss' | 'facts' | 'reject_code'
+/** What named the goal: the kernel's obligation UNSAT, its relayed primitive miss, or the reject's typed host facts. */
+export type GoalSource = 'unsat' | 'primitive_miss' | 'facts'
 
 /** Why the kernel's reject stands for the host (closed). */
 export type Refutation =
@@ -225,7 +167,6 @@ export type TacticRefusalCode =
   | `owner_anchor_${Extract<OwnerReadAnchor, { readonly kind: 'none' }>['reason']}`
   | Extract<ForeignPeerControlOutcome, { readonly ok: false }>['reason']
   | AnonControlRefusal
-  | CookieOmissionRefusal
   | 'mint_free_write_replay_idempotent'
   | 'delta_mint_ambiguous'
   | 'mint_not_in_raw_request'
@@ -258,8 +199,6 @@ export interface SettlementBrokers {
   readonly freshPersistenceRead: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** A served anonymous read's foreign-tenant denial and the owner create's credential-free denial. */
   readonly unauthPrivateWitness: () => (goal: HostGoal) => Promise<TacticDischarge>
-  /** The round's masked bracket (owner read, mask, probe, mask) re-sent without the cookie values both principals share. */
-  readonly cookieOmissionReplay: () => (goal: HostGoal) => Promise<TacticDischarge>
   /** A served anonymous create's guarded same-verb sibling, from the run's own observed creates. */
   readonly siblingGuard: () => (goal: HostGoal) => Promise<TacticDischarge>
 }
@@ -431,36 +370,6 @@ function goalOfFacts(result: RoundExecutionResult): HostGoal | null {
   }
 }
 
-/** The reads a masked claim declares: the owner's baseline, and the prober's own masked reads around its probe. */
-const MASK_BRACKET = ['baseline', 'beforeRead', 'probe', 'afterRead'] as const
-
-/**
- * The plan's claim is bracketed by the prober's own masked reads (its mode declares them all). Only such a claim may be
- * re-sent with fewer cookies: a maskless `cross_tenant_read` has no read that shows the prober is still refused, so state
- * that its first `GET` may have stored (a selected workspace) would pass for a leak.
- */
-const isMaskBracketed = (plan: AutoArmerPlan): boolean => {
-  if (plan.kind !== 'resolved') return false
-  const route = resolveOracleRoute(plan.route.canonical)
-  const mode = plan.mode ?? route?.defaultMode
-  const roles = route?.spec.modes.find(m => m.mode === mode)
-  return MASK_BRACKET.every(r => [roles?.requiredRoles, roles?.optionalRoles].flat().includes(r))
-}
-
-/** Whether `code` is a reject that two distinct personas also earn by sharing one harmless cookie value. */
-const saysSharedCredential = (code: string): boolean =>
-  code === ('principal_not_distinct' satisfies FieldScopeRlsRejectCode) ||
-  code === ('canary_owned_by_low' satisfies FieldScopeRlsRejectCode)
-
-/** The open goal of a masked claim whose principals share a credential value, else `null`. */
-function goalOfSharedCredential({ reasonCode: code }: RoundExecutionResult, plan: AutoArmerPlan) {
-  if (!saysSharedCredential(code) || !isMaskBracketed(plan)) return null
-  return {
-    ...{ tactic: 'NeedCookieOmissionReplay', code, source: 'reject_code' },
-    rewitness: MASK_BRACKET,
-  } as const satisfies HostGoal
-}
-
 /** The goal state of a settled candidate (pure): the kernel's own typed miss first, then the reject's host facts. */
 export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): GoalState {
   if (result.confirmed) return { kind: 'qed' }
@@ -468,7 +377,7 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
   const missed =
     result.primitiveMiss === undefined ? null : goalOfPrimitiveMiss(result.primitiveMiss, plan)
   if (missed?.kind === 'open_goals') return missed
-  const goal = goalOfFacts(result) ?? goalOfSharedCredential(result, plan)
+  const goal = goalOfFacts(result)
   if (goal !== null) return { kind: 'open_goals', goals: [goal] }
   return (
     missed ?? {
@@ -483,7 +392,7 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
  * cross-tenant row's `NeedThirdTenantControl`, an anonymous-probe
  * mode's `NeedUnauthPrivateWitness`, and `NeedSiblingGuardWitness` /
  * `NeedSecondMetamorphicPair` / `NeedFreshPersistenceRead` on every plan (each broker fails closed on the round's own
- * recorded facts), and `NeedCookieOmissionReplay` on a claim the prober's masked reads bracket. A declined anonymous gate is `gate_declined`; a principal control the route row's persona pairing
+ * recorded facts). A declined anonymous gate is `gate_declined`; a principal control the route row's persona pairing
  * does not name has no host broker on this arm.
  *
  * Each broker's phase is what it sends: the anonymous control replays the round's probe, so it only reads when the plan's
@@ -523,9 +432,6 @@ export function settlementTacticTableOf(
     NeedUnauthPrivateWitness: anonymousProbeMode(plan)
       ? { kind: 'broker', phase: 'mutates_target', discharge: brokers.unauthPrivateWitness() }
       : none,
-    NeedCookieOmissionReplay: isMaskBracketed(plan)
-      ? { kind: 'broker', phase: 'read_only_prep', discharge: brokers.cookieOmissionReplay() }
-      : none,
     NeedSiblingGuardWitness: {
       kind: 'broker',
       phase: 'mutates_target',
@@ -550,7 +456,6 @@ export function tacticsInView(
     NeedSecondMetamorphicPair: scoped(table.NeedSecondMetamorphicPair),
     NeedFreshPersistenceRead: scoped(table.NeedFreshPersistenceRead),
     NeedUnauthPrivateWitness: scoped(table.NeedUnauthPrivateWitness),
-    NeedCookieOmissionReplay: scoped(table.NeedCookieOmissionReplay),
     NeedSiblingGuardWitness: scoped(table.NeedSiblingGuardWitness),
   }
 }

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { openOpOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
@@ -47,7 +48,10 @@ function surface(t: TestContext) {
         round: 0,
       } as const
       if (universe !== 'untapped') adapter.recordHop(tappedHop({ ...spec, req }))
-      const body = { bytes: 2, preview: '{}', bodyDigest: `sha256:${seq}`, foreignCanaryHits: [] }
+      const body = {
+        ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${seq}`, foreignCanaryHits: [] },
+        universe: egressUniverseOf(req.forkDial),
+      }
       return { exchangeId, persona, method, path, status, ...body }
     })
     const roundId = `r${(round += 1)}`

@@ -59,6 +59,7 @@ import { Store } from '../src/server/store.ts'
 import { PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
 import { observedOnRefresh } from './helpers/refresh-observed-headers.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = requireCanonicalOrigin('https://app.northstar.example')
 const API = requireCanonicalOrigin('https://api.northstar.example')
@@ -88,7 +89,6 @@ function makeStore(t: { after: (fn: () => void) => void }, prefix: string) {
     requestId: randomUUID(),
     name: 'Session hardening',
     seeds: [APP],
-    environment: 'public',
   })
   return { storage, projectId }
 }
@@ -247,7 +247,7 @@ test('JSON login sends Origin/Referer and retains CSRF pre-fetch cookies unless 
   })
   t.after(() => manager.stopAll())
 
-  const res = await manager.authenticatePersona(storage, projectId, created.id)
+  const res = succeeded(await manager.authenticatePersona(storage, projectId, created.id))
   assert.equal(res.headerType, 'cookie')
   const login = seen.find(s => s.url.endsWith('/callback/credentials'))!
   assert.equal(login.origin, APP)
@@ -309,8 +309,8 @@ test('JSON refresh is a process-wide per-persona single-flight that never replay
   t.after(() => manager.stopAll())
 
   // Two independent authenticatePersona() closures (two runs) for the same persona credential.
-  const first = await manager.authenticatePersona(storage, projectId, created.id, undefined, 'run-flight-a')
-  const second = await manager.authenticatePersona(storage, projectId, created.id, undefined, 'run-flight-b')
+  const first = succeeded(await manager.authenticatePersona(storage, projectId, created.id, undefined, 'run-flight-a'))
+  const second = succeeded(await manager.authenticatePersona(storage, projectId, created.id, undefined, 'run-flight-b'))
   assert.ok(first.refresh && second.refresh)
 
   // Same-run callers coalesce; another run never joins (its own signal/scope) but queues behind the flight,
@@ -392,7 +392,6 @@ test('post-refresh session reload failure surfaces as persona.refresh_failed (no
     requestId: randomUUID(),
     projectId,
     goal: 'reload failure surfacing',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [created.id],
     budgetUsd: 5,

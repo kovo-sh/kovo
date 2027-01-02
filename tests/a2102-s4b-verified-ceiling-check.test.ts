@@ -219,6 +219,7 @@ test('the run timeline reads back every quote a check can report', () => {
   // `verifiedCeiling` is minted after the check is recorded, so no record carries it.
   const finding: Required<Omit<Consistent, 'verifiedCeiling'>> = {
     ...{ kind: 'consistent', sensitiveQuote: 's', citedDefectQuote: 'd' },
+    disclosedDataQuote: 'r',
     ...{ disclaimedBoundaryQuote: 'b', ceilingQuote: 'c' },
   }
   assert.deepEqual(factCheckSchema.parse(finding), finding)

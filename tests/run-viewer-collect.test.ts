@@ -69,7 +69,7 @@ function fixture(t: TestContext, options: { status?: string; secondRun?: boolean
   const data = join(source, 'data')
   const store = new Store(data)
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const persona = createProjectPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'owner_a', roleLabel: 'Owner' },
@@ -77,7 +77,7 @@ function fixture(t: TestContext, options: { status?: string; secondRun?: boolean
   })
   const createRun = () =>
     store.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+      ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
       ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 1, budgetRequests: 0 },
       ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
     }).id
@@ -1086,6 +1086,11 @@ test('a login that is JSON itself is replaced inside a saved text', () => {
   const login = '{"id":"planted-json","pin":"73915"}'
   const cleaner = { ...NO_LOGINS, secrets: [{ value: login, placeholder: '[login]' }] }
   assert.equal(cleanText(JSON.stringify({ said: login }), cleaner), '{"said":"[login]"}')
+  // The names inside a header pair's value are cleaned too, though everything they name is hidden.
+  assert.equal(
+    cleanText(JSON.stringify({ name: 'Cookie', value: { [login]: { a: 1 } } }), cleaner),
+    '{"name":"Cookie","value":{"[login]":{"a":"[redacted]"}}}',
+  )
 })
 
 const DEPTH = 50_000

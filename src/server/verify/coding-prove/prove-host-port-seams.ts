@@ -86,6 +86,8 @@ export type RoundCrossSiteOrigin = CrossSiteLiveOrigin & { readonly dial: HopDia
 export type RoundCrossSitePort =
   | {
       readonly kind: 'bound'
+      /** The dial an origin opened now would reach the target on. */
+      readonly dial: () => Promise<HopDial>
       readonly open: (
         req: Omit<
           CrossSiteLiveOriginRequest,

@@ -89,7 +89,10 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly requestJson: unknown
   /** The structured byte body the hop sent, sealed at record time (replays resend it exactly); absent = a text body. */
   readonly wireRequestBody?: RuntimeWireBody
+  /** `0`: the target gave no status. */
   readonly status: number
+  /** The code the send failed with: nothing was answered. Absent = the hop was answered. */
+  readonly sendFailure?: string
   readonly responseHeaders: ExchangeHeaderPlane<'recorded_response'>
   readonly responseBody: string
   readonly responseJson: unknown
@@ -612,6 +615,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     ...(r.failedStage ? { failedStage: r.failedStage } : {}),
     reasonCode: r.reasonCode,
     ...(r.errorClass ? { errorClass: r.errorClass } : {}),
+    ...(r.sendCode === undefined ? {} : { sendCode: r.sendCode }),
     ...(hint ? { hint } : {}),
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     timeline: rejecting.exchanges.map(ex => ({

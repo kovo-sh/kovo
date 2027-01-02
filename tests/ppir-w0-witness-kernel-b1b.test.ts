@@ -287,6 +287,7 @@ function xffRound(spoof: boolean): {
       rawResponseBody: null,
       actor: 'anon',
       timestampMs: t0 + offsetMs,
+      egressIp: '93.184.216.5',
     })
     const digest = computeHostExchangeContentDigest(log.getExchange(id)!)
     byId.set(id, {
@@ -297,7 +298,7 @@ function xffRound(spoof: boolean): {
       actor: 'anon',
       credentialFingerprint: 'a'.repeat(64),
       requestBodyHash: createHash('sha256').update('{"user":"a"}').digest('hex'),
-      egressIp: '203.0.113.5',
+      egressIp: '93.184.216.5',
       requestHeaders,
       responseHeaders,
     })

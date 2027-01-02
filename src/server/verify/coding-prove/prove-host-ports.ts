@@ -4,6 +4,7 @@
  * its transport recorded) or states why none exists, and a terminal round under an `unbound` binding settles as the
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { randomBytes } from 'node:crypto'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
@@ -180,9 +181,6 @@ export const NO_ROLE_DENIAL_WITNESSES: ProveRoleWitnessPort = {
   kind: 'unavailable',
   reason: 'no_live_role_denial_ledger',
 }
-
-/** Response header carrying the fact-log exchange id a recording transport assigned to the hop. */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 type ProveSend = CodingProveHostOptions['send']
 

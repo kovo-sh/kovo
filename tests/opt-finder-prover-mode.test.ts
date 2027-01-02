@@ -35,8 +35,9 @@ import {
 } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover')
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -117,7 +118,7 @@ async function runEngine(script: Script) {
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
@@ -220,13 +221,12 @@ describe('spawn arguments and framing', () => {
     kind: 'model_authored',
   }).event
   const parse = (args: Readonly<Record<string, unknown>>) =>
-    parseSpawnFocus({ duty: 'prover', ...args }, board, () => null, 'black_box')
+    parseSpawnFocus({ duty: 'prover', ...args }, board, () => null)
 
   it('spawns with or without a lead, and refuses any mode', () => {
     for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }])
       assert.deepEqual(parse(args), {
         duty: 'prover',
-        source: 'black_box',
         attempt: null,
         forkFrom: null,
         lead: null,
@@ -251,7 +251,7 @@ describe('spawn arguments and framing', () => {
     }
     assert.match(
       briefOf({}),
-      /^\[prover\] .*kovo-board lead <area> --route 'METHOD \/path'.*kovo-run.*kovo\.probe.*\nB$/,
+      /^\[prover\] .*`kovo-board claim <lead#>`.*kovo-run.*kovo\.probe.*`kovo-board lead`.*\nB$/,
     )
     assert.match(briefOf({ lead }), /^\[prover\] .*\n\[lead\] #\d+ lead .*\nB$/)
   })

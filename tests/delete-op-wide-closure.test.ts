@@ -1,6 +1,6 @@
 /**
  * One round never closes a whole operation (Rung 1, `$0`, no internal mocks): an `effect_policy_open` verdict speaks for
- * its own actor, object owner and oracle only, and a write answered `400` / `422` is a sent write, never an unsent one.
+ * its own actor and object owner, and closes access control alone on the open list, and a write answered `400` / `422` is a sent write, never an unsent one.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -72,7 +72,7 @@ function surface() {
                 [
                   `${i.row.method} ${i.row.pathTemplate}`,
                   i.row.personaCoverage,
-                  i.row.sibling2xxPersonas,
+                  i.row.siblingActedPersonas,
                 ],
               ]
             : [],
@@ -97,7 +97,7 @@ const policyOpen = (attestedOwners: readonly string[]): ProofScriptOutcome => ({
 })
 
 describe('an effect_policy_open settlement', () => {
-  const input = { oracle: RBAC, opId: OP }
+  const input = { oracle: RBAC }
 
   it('is scoped to its actor, the attested owner and its own oracle', () => {
     const outcome = policyOpen(['cy'])
@@ -126,7 +126,7 @@ describe('an effect_policy_open settlement', () => {
     assert.deepEqual(scope, { kind: 'claim', persona: null, attestedOwners: [] })
   })
 
-  it('settles access control for its own persona alone, and no browser-execution claim on the operation', () => {
+  it('settles access control on the operation, and no browser-execution claim there', () => {
     const s = surface()
     s.source('PUT /notes/:id')
     s.hop(OP, 'bob', 200)
@@ -151,24 +151,22 @@ describe('an effect_policy_open settlement', () => {
     const open = s.row('PUT /notes/:id').row
     assert.equal(open.proveAttempts, 1, 'the round itself is on the ledger')
     assert.deepEqual(open.proberOwnerPairs, [{ prober: 'bob', attestedOwner: 'cy' }])
-    // The policy review decides the sealed effect: bob owes no further access prove, until another persona is served.
+    // The policy review decides the sealed effect: no further access prove is owed, and cy, served later, is a fact.
     assert.deepEqual(open.outstandingProofFamilies, ['input_execution', 'header_contract'])
     s.hop(OP, 'cy', 200)
     const { row } = s.row('PUT /notes/:id')
-    assert.deepEqual(row.outstandingProofFamilies, ['authz', 'input_execution', 'header_contract'])
-    // A `browser_exec` proof there still settles as its own claim, and leaves cy's access claim owed.
+    assert.deepEqual(row.outstandingProofFamilies, ['input_execution', 'header_contract'])
+    assert.deepEqual(row.accessOpen, [{ persona: 'cy', reason: 'unjudged' }])
+    // A `browser_exec` proof there still settles as its own claim.
     const confirmed: ProofScriptOutcome = {
       ...{ confirmed: true, receiptId: 'rc', oracle: 'browser_exec', round: 2 },
       ...{ probeMethod: 'PUT', pathTemplate: '/notes/:id', probeDispatch: '', probeOrigin: A },
     }
-    const d = proveDispositionOf({ oracle: 'browser_exec', opId: OP }, confirmed)
+    const d = proveDispositionOf({ oracle: 'browser_exec' }, confirmed)
     assert.equal(settlesOperation(d), true)
     assert.equal(d.origin, canonicalA)
     record(confirmed)
-    assert.deepEqual(s.row('PUT /notes/:id').row.outstandingProofFamilies, [
-      'authz',
-      'header_contract',
-    ])
+    assert.deepEqual(s.row('PUT /notes/:id').row.outstandingProofFamilies, ['header_contract'])
   })
 })
 
@@ -205,13 +203,16 @@ describe('a write refused for its input', () => {
     s.hop('GET /notes/7', 'cy', 200)
     s.hop(OP, 'bob', 403)
     const { row } = s.row('PUT /notes/:id')
-    assert.deepEqual([row.personaCoverage, row.sibling2xxPersonas], ['unserved', ['cy']])
+    assert.deepEqual([row.personaCoverage, row.siblingActedPersonas], ['unserved', ['cy']])
   })
 })
 
 describe('a verdict answers its own family and scope', () => {
   const WRITE = 'POST /notes'
-  const SEALED = { kind: 'policy_sealed', outcome: 'open' } as const
+  const SEALED: ProofSettlementState = {
+    ...{ kind: 'policy_sealed', outcome: 'open' },
+    ...{ sealed: { kind: 'unnamed' }, rounds: [] },
+  }
   const REFUTED = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
   const CONFIRMED = { kind: 'confirmed', receiptId: 'r1' } as const
 
@@ -256,7 +257,7 @@ describe('a verdict answers its own family and scope', () => {
     )
   })
 
-  it('refuting xss_stored on one field leaves oob_custody on another owed; a sole field closes only under a schema', () => {
+  it('refuting xss_stored on one field leaves oob_custody on another owed, and so does one on a sole field, schema or not', () => {
     const two = served(['title', 'callback'])
     two.settle('xss_stored', REFUTED, 'public_operation_veto')
     const { row } = two.row(WRITE)
@@ -269,6 +270,8 @@ describe('a verdict answers its own family and scope', () => {
     const owed = ['authz', 'input_execution', 'header_contract']
     assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, owed, 'nothing bounds its fields')
     declareClosedSchema(one.ledger, A, WRITE)
+    assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, owed, 'nor its other sinks')
+    one.settle('oob_custody', CONFIRMED, 'confirmed')
     assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, ['authz', 'header_contract'])
   })
 

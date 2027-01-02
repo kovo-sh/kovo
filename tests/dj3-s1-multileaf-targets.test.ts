@@ -20,6 +20,7 @@
  *  - clean twins (0 FP): an uncalibrated string change, an uncalibrated (or post-create calibrated) boolean tie, and
  *    an unpersisted transition (the owner's re-read reverted) never confirm.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
@@ -709,7 +710,7 @@ describe('DJ-3 control_first_peer_missing (no post-probe replay of an unsafe pro
         personaMap,
         replayAsPersona: async (id, p) => {
           replays.push(id)
-          return { ...p, exchangeId: 'replayed', seq: 6, actorPersona: id, status: 403 }
+          return ok({ ...p, exchangeId: 'replayed', seq: 6, actorPersona: id, status: 403 })
         },
       },
       { ownerTenantId: 't-a', proberPersona: 'viewer', probe, anchorSeq: 1, recorded: [probe] },

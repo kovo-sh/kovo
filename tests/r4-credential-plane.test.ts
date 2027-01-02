@@ -55,9 +55,11 @@ import {
 } from '../src/server/runtime/llm/provider-stream.ts'
 import { redact } from '../src/server/redact.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
-import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
+import { insertWorker } from './helpers/place-worker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 function streamFromText(text: string, chunkSize = 11): ReadableStream<Uint8Array> {
   const buf = Buffer.from(text, 'utf8')
@@ -426,7 +428,6 @@ describe('R4-H-17: Inbound provider stream sanitizer preserves protocol structur
       requestId: randomUUID(),
       name: 'R4-H-17 Login Cookie Guard',
       seeds: ['https://app.northstar.example'],
-      environment: 'public',
     })
     const created = createProjectPersona(store, {
       requestId: randomUUID(),
@@ -457,7 +458,7 @@ describe('R4-H-17: Inbound provider stream sanitizer preserves protocol structur
     })
     t.after(() => authManager.stopAll())
 
-    await authManager.authenticatePersona(store, project.id, created.id)
+    succeeded(await authManager.authenticatePersona(store, project.id, created.id))
     const resolved = resolveRunPersonas(store, project.id, [created.id])
     const needles = personaSecrets(resolved).map(s => s.value)
     assert.ok(!needles.includes('response.output_text.delta'), 'target Set-Cookie protocol substring must not become a needle')
@@ -537,7 +538,6 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       requestId: randomUUID(),
       name: 'Northstar Scoped Project',
       seeds: ['https://app.northstar.example'],
-      environment: 'public',
     })
     const sampleState: PlaywrightStorageState = {
       cookies: [{
@@ -582,7 +582,6 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       requestId: randomUUID(),
       name: 'PSL Tenant Project',
       seeds: ['https://tenant-a.vercel.app'],
-      environment: 'public',
     })
     assert.throws(
       () => assertOriginsWithinProjectScope(store, pslProject.id, ['https://tenant-b.vercel.app']),
@@ -608,7 +607,6 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       requestId: randomUUID(),
       name: 'Northstar Refresher Contract',
       seeds: [targetOrigin],
-      environment: 'public',
     })
 
     const storageState: PlaywrightStorageState = {
@@ -635,7 +633,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       idpOrigins: [idpOrigin],
     })
 
-    // Start an active run with a routeDenylist on the target
+    // Start an active run on the target
     const createdRun = store.createRun(newRun.parse({
       requestId: randomUUID(),
       projectId: project.id,
@@ -643,10 +641,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       capabilityTier: 2,
       approvedPersonaIds: [persona.id],
     }))
-    const run = store.setRouteDenylist(
-      store.setEnvironmentMode(store.run(createdRun.id), 'staging_isolated'),
-      ['/admin/delete-all'],
-    )
+    const run = store.run(createdRun.id)
 
     const stubCapture = {
       launchCount: 0,
@@ -660,7 +655,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     t.after(() => authManager.stopAll())
 
     // 1. Initial authentication succeeds when /dashboard has not been mutated
-    const authRes = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const authRes = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(authRes.adapterUsed, 'browser_session')
     assert.equal(stubCapture.launchCount, 1)
     assert.deepEqual(stubCapture.visitedUrls, [`${targetOrigin}/dashboard`])
@@ -677,11 +672,11 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       return { aborted, continued }
     }
 
-    // ScopePolicy routeDenylist is enforced on the live production refresher route guard
+    // The run's ScopePolicy is enforced on the live production refresher route guard
     assert.deepEqual(
-      await evalRoute(`${targetOrigin}/admin/delete-all`, 'GET'),
+      await evalRoute('https://elsewhere.example/', 'GET'),
       { aborted: true, continued: false },
-      'Denylisted route MUST be aborted by forwarded ScopePolicy',
+      'An origin outside the run MUST be aborted by forwarded ScopePolicy',
     )
     // Non-GET/HEAD target mutation is aborted
     assert.deepEqual(
@@ -700,7 +695,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
 
     // 2. Simulate the active run recording a write exchange (POST /dashboard?tab=1) in broker_exchanges
     const assignmentId = randomUUID()
-    store.db.insert(assignments).values({
+    insertWorker(store, {
       id: assignmentId,
       runId: run.id,
       phase: 'investigation',
@@ -717,7 +712,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       title: 'Test write exchange',
       objective: 'Test',
       createdAt: Date.now(),
-    }).run()
+    })
 
     store.db.insert(brokerExchanges).values({
       id: randomUUID(),
@@ -746,11 +741,11 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     //    MUST raise BrowserSessionRefreshBlockedError WITHOUT launching Chromium!
     const launchesBeforeMutationBlock = stubCapture.launchCount
     await assert.rejects(
-      () => authRes.refresh!(),
+      () => authRes.refresh!().then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
     await assert.rejects(
-      () => authManager.authenticatePersona(store, project.id, persona.id),
+      () => authManager.authenticatePersona(store, project.id, persona.id).then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
     assert.equal(

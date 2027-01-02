@@ -15,7 +15,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
@@ -63,6 +63,11 @@ function attempt({
   const facts = [
     ...(granted
       ? [
+          // The same write, refused before the grant: the flip is proven.
+          hop('refused', {
+            ...{ ...json, method: 'PATCH', actorPersona: 'member', status: 403 },
+            ...{ requestBody: JSON.stringify({ title: TITLE }), responseBody: '{}' },
+          }),
           hop('grant', {
             ...{ ...json, method: 'PATCH', path: '/api/members/9' },
             ...{ requestBody: '{"user":"member","role":"admin"}', responseBody: '{"ok":true}' },

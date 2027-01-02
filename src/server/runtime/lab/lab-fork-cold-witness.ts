@@ -22,6 +22,7 @@ import { RUN_FS_BUDGETS } from '../../core/budgets/run-safety-budgets-run-fs.ts'
 import type { ForkWitnessPort, RawWitnessCapture } from '../../core/ports/guest-witness-ports.ts'
 import { snapshotFsSentinelTree } from './fs-sentinel-snapshot.ts'
 import type { FsSentinelTreeEntry } from './fs-sentinel-snapshot.ts'
+import { walkInRootlessUserns } from './fs-sentinel-userns.ts'
 import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import { labelArgs } from './lab-fork-cloned-server-s0.ts'
 import type { ForkLifetimeScope } from './lab-fork-pool-types.ts'
@@ -102,7 +103,10 @@ function textOfEntry({ content }: FsSentinelTreeEntry): string | null {
 
 function dropEntriesOf(dir: string): (Extract<Seen, { kind: 'drop' }> & { sha256: string })[] {
   const maxCanonicalExpectedBytes = RUN_FS_BUDGETS.defaultSliceBytes
-  const tree = snapshotFsSentinelTree(dir, { maxCanonicalExpectedBytes, nonce: '' })
+  const tree = snapshotFsSentinelTree(dir, {
+    ...{ maxCanonicalExpectedBytes, nonce: '' },
+    inUserns: walkInRootlessUserns,
+  })
   if (tree.kind === 'inconclusive') throw new Truncated('entry_ceiling')
   return tree.entries.flatMap(entry => {
     const bytesUtf8 = textOfEntry(entry)

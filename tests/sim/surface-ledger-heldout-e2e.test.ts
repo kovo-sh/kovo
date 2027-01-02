@@ -76,6 +76,7 @@ import {
 import { bashReply, finishReply } from '../helpers/engine-chaos-harness.ts'
 import { holdEnv } from '../helpers/env-hold.ts'
 import { rootCaller } from '../helpers/route-hops.ts'
+import { mountSourceRepo } from '../helpers/source-repo.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { factBoundBoard } from '../helpers/swarm-board-test-factory.ts'
 
@@ -250,9 +251,9 @@ before(async () => {
       requestId: randomUUID(),
       name: 'surface-e2e',
       seeds: [app.origin, side.origin],
-      environment: 'local-lab',
     }),
   )
+  mountSourceRepo(storage.directory, project.id) // declares no route: only the specs fill the ledger
   const approvedPersonaIds = (Object.keys(TOKENS) as User[]).map(
     handle =>
       createProjectPersona(

@@ -1,12 +1,17 @@
 /**
  * Runs repository, layer 9 of the class chain behind `RunsRepository` (`./runs.ts`): worker discovery,
- * scope revisions with transitive revocation of derived artifacts (workers, digests, approvals, board
+ * scope revisions with transitive revocation of derived artifacts (workers, digests, board
  * messages), and goal revisions.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { OnWorker } from '../assignment-machine.ts'
+import { On } from '../run-machine.ts'
+import { OnStep } from '../step-machine.ts'
+import { and, eq, inArray } from 'drizzle-orm'
 import {
-  assetOriginForEnvironment,
+  assetOriginForProject,
   canReviewScope,
+  isLabProject,
   type CapabilityTier,
   type RunCommand,
 } from '../../../domain.ts'
@@ -15,13 +20,9 @@ import { availableReviewChecks } from '../../review-plan.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { inventoryTitle, type Run } from '../store-session.ts'
-import { NON_TERMINAL_ASSIGNMENT_STATUSES, deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsArtifactsRepository } from './runs-artifacts.ts'
 
 /** Only live assignments are canceled; `failed` / `complete` / `canceled` rows keep their terminal outcome. */
-const activeAssignment = (status: string): boolean =>
-  (NON_TERMINAL_ASSIGNMENT_STATUSES as readonly string[]).includes(status)
-
 export abstract class RunsScopeRepository extends RunsArtifactsRepository {
   protected discover(run: Run) {
     if (run.phase !== 'consent' || run.status !== 'waiting')
@@ -39,9 +40,9 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     // The rows come in the order of their addresses, and the first approved one is the run's target (`runPrimaryOriginOf`). In a
     // lab that is the app, its seed: never the gateway or API beside it, whose name may sort first.
     const isApp = (asset: { origin: string }) =>
-      project.environment === 'local-lab' && project.seeds.includes(asset.origin)
+      isLabProject(project) && project.seeds.includes(asset.origin)
     const inventory = [...assets.filter(isApp), ...assets.filter(asset => !isApp(asset))]
-    this.updateRun(run.id, { phase: 'discovery', status: 'running' })
+    this.send(run.id, On.Approve({ phase: 'discovery' }))
     const worker = this.makeWorker(
       run,
       'discovery',
@@ -50,10 +51,12 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       'Review supplied project records and attribute the candidate origins.',
     )
     const initial = this.recordInventory(run, worker, inventoryTitle, inventory)
-    this.updateWorker(worker.id, {
-      status: 'complete',
-      outcome: 'Reviewed supplied project records.',
-    })
+    unwrapOrThrow(
+      this.sendWorker(worker.id, OnWorker.Finish(), {
+        outcome: 'Reviewed supplied project records.',
+      }),
+      no => new Error(no),
+    )
     this.session.message(
       run.id,
       worker.id,
@@ -62,9 +65,8 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       undefined,
       [initial.id],
     )
+    this.send(run.id, On.Ask({ phase: 'review' }))
     this.updateRun(run.id, {
-      phase: 'review',
-      status: 'waiting',
       candidates: inventory.map(asset => ({ ...asset, sourceEvidenceId: initial.id })),
     })
     this.session.event(
@@ -138,7 +140,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       const stepKey = `step:${step.id}`
       for (const fId of step.dependsOnFactIds) addLink(`fact:${fId}`, stepKey)
       for (const sId of step.dependsOnStepIds) addLink(`step:${sId}`, stepKey)
-      if (step.assignedWorkerId) addLink(stepKey, `assignment:${step.assignedWorkerId}`)
     }
     for (const worker of allAssignments) {
       const wKey = `assignment:${worker.id}`
@@ -211,66 +212,14 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         .run()
     }
 
-    if (taintedStepIds.length) {
-      this.session.db
-        .update(tables.chainSteps)
-        .set({ status: 'tainted', assignedWorkerId: null, updatedAt: Date.now() })
-        .where(
-          and(
-            eq(tables.chainSteps.runId, run.id),
-            inArray(tables.chainSteps.id, taintedStepIds),
-            sql`${tables.chainSteps.status} != 'canceled'`,
-          ),
-        )
-        .run()
-    }
+    for (const { id } of allSteps)
+      if (taintedStepIds.includes(id))
+        unwrapOrThrow(this.sendStep(id, OnStep.RevokeScope()), no => new Error(no))
 
-    if (canceledAssignmentIds.length) {
-      for (const worker of allAssignments) {
-        if (canceledAssignmentIds.includes(worker.id) && activeAssignment(worker.status)) {
-          this.updateWorker(worker.id, {
-            status: 'canceled',
-            outcome: 'Scope revoked.',
-            lease: null,
-            leaseExpiresAt: null,
-          })
-        }
-      }
-    }
-
-    // Cancel pending approvals referencing unapproved origins or canceled assignments
-    const pendingApprovals = this.listApprovalRequests(run.id, 'pending')
-    for (const req of pendingApprovals) {
-      if (!approvedOrigins.has(req.origin) || canceledAssignmentIds.includes(req.assignmentId)) {
-        this.session.db
-          .update(tables.approvalRequests)
-          .set({ status: 'canceled', decidedAt: Date.now() })
-          .where(eq(tables.approvalRequests.id, req.id))
-          .run()
-      }
-    }
-
-    // Durable leases are scoped to the current scope revision; revoke any lease on a revoked origin.
-    this.session.db
-      .update(tables.approvalLeases)
-      .set({ status: 'revoked', updatedAt: Date.now() })
-      .where(
-        and(
-          eq(tables.approvalLeases.runId, run.id),
-          eq(tables.approvalLeases.status, 'active'),
-          sql`${tables.approvalLeases.scopeRevision} != ${scopeRevision}`,
-        ),
-      )
-      .run()
-    for (const lease of this.listApprovalLeases(run.id, 'active')) {
-      if (!approvedOrigins.has(lease.origin)) {
-        this.session.db
-          .update(tables.approvalLeases)
-          .set({ status: 'revoked', updatedAt: Date.now() })
-          .where(eq(tables.approvalLeases.id, lease.id))
-          .run()
-      }
-    }
+    // Work that had already ended keeps its end.
+    for (const { id } of allAssignments)
+      if (canceledAssignmentIds.includes(id))
+        this.sendWorker(id, OnWorker.Cancel(), { outcome: 'Scope revoked.' })
 
     const boardTaint = this.taintBoardMessagesForRevokedOrigins(run.id, approvedOrigins)
 
@@ -297,7 +246,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       throw new Error('Select assets from this run’s inventory.')
     }
     const project = this.projects.project(run.projectId)
-    const originValidator = assetOriginForEnvironment(project.environment)
+    const originValidator = assetOriginForProject(project)
     for (const id of approved) {
       const asset = run.candidates.find(c => c.id === id)
       if (asset) originValidator.parse(asset.origin)
@@ -307,9 +256,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     }
 
     const capabilityTier: CapabilityTier = cmd.capabilityTier ?? run.capabilityTier
-    if (run.sourceMode === 'prepared' && capabilityTier > 0) {
-      throw new Error('Prepared runs are restricted to Tier 0 (offline prepared).')
-    }
 
     // Validate approved persona IDs belong to this project
     const approvedPersonaIds =
@@ -332,7 +278,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     const approvedOrigins = new Set(
       run.candidates.filter(a => approved.includes(a.id)).map(a => a.origin),
     )
-    const loweredTier = capabilityTier < run.capabilityTier
 
     const phase =
       run.phase === 'review'
@@ -340,18 +285,14 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         : added.length && run.phase === 'verification'
           ? 'investigation'
           : run.phase
-    const status = run.phase === 'review' ? 'running' : run.status
 
     const plan = run.reviewPlan
     let reviewPlan = plan
     if (plan?.status === 'ready' && added.length) {
       const priorAssets = run.candidates.filter(asset => run.approved.includes(asset.id))
-      const priorChecks = priorAssets.length
-        ? availableReviewChecks(priorAssets, run.sourceMode)
-        : []
+      const priorChecks = priorAssets.length ? availableReviewChecks(priorAssets) : []
       const currentChecks = availableReviewChecks(
         run.candidates.filter(asset => approved.includes(asset.id)),
-        run.sourceMode,
       )
       if (currentChecks.some(check => !priorChecks.includes(check))) {
         reviewPlan = {
@@ -362,23 +303,15 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       }
     }
 
-    const nextApprovalPolicy = cmd.approvalPolicy ?? run.approvalPolicy ?? 'auto_review'
-    const derivedEnvironmentMode =
-      !this.hasExplicitEnvironmentMode(run.id) &&
-      (cmd.capabilityTier !== undefined || cmd.approvalPolicy !== undefined)
-        ? deriveDefaultEnvironmentMode(project.environment, capabilityTier, nextApprovalPolicy)
-        : undefined
-
+    if (run.phase === 'review') this.send(run.id, On.Approve({ phase }))
+    else if (phase !== run.phase) this.send(run.id, On.Enter({ phase }))
     const updated = this.updateRun(run.id, {
       approved,
       scopeRevision,
-      phase,
-      status,
       reviewPlan,
       capabilityTier,
       approvedPersonaIds,
       ...(cmd.approvalPolicy !== undefined ? { approvalPolicy: cmd.approvalPolicy } : {}),
-      ...(derivedEnvironmentMode !== undefined ? { environmentMode: derivedEnvironmentMode } : {}),
       ...(cmd.budgetUsd !== undefined ? { budgetUsd: cmd.budgetUsd } : {}),
       ...(cmd.budgetRequests !== undefined ? { budgetRequests: cmd.budgetRequests } : {}),
       ...(cmd.maxRpsPerOrigin !== undefined ? { maxRpsPerOrigin: cmd.maxRpsPerOrigin } : {}),
@@ -413,19 +346,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
 
     if (removed.length) {
       this.applyTransitiveRevocation(updated, approved, approvedOrigins, scopeRevision)
-    }
-
-    if (loweredTier && capabilityTier < 3) {
-      this.session.db
-        .update(tables.approvalRequests)
-        .set({ status: 'canceled', decidedAt: Date.now() })
-        .where(
-          and(
-            eq(tables.approvalRequests.runId, run.id),
-            eq(tables.approvalRequests.status, 'pending'),
-          ),
-        )
-        .run()
     }
 
     this.session.event(
@@ -476,37 +396,21 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       'operator',
       `Revised goal: ${goal}`,
     )
+    if (phase !== run.phase) this.send(run.id, On.Enter({ phase }))
     this.updateRun(run.id, {
       goal,
       goalRevision: revision,
-      phase,
       reviewPlan: { status: 'pending', goalMessageId },
     })
     for (const assignment of this.workerList(run.id)) {
-      if (
-        assignment.goalRevision === run.goalRevision &&
-        assignment.phase !== 'discovery' &&
-        activeAssignment(assignment.status)
-      ) {
-        this.updateWorker(assignment.id, {
-          status: 'canceled',
+      if (assignment.goalRevision === run.goalRevision && assignment.phase !== 'discovery') {
+        // Work that had already ended keeps its end.
+        this.sendWorker(assignment.id, OnWorker.Cancel(), {
           outcome: 'Superseded by a goal revision.',
-          lease: null,
-          leaseExpiresAt: null,
         })
       }
     }
-    this.session.db
-      .update(tables.chainSteps)
-      .set({ status: 'canceled', assignedWorkerId: null, updatedAt: Date.now() })
-      .where(
-        and(
-          eq(tables.chainSteps.runId, run.id),
-          eq(tables.chainSteps.goalRevision, run.goalRevision),
-          inArray(tables.chainSteps.status, ['pending', 'ready', 'running', 'blocked']),
-        ),
-      )
-      .run()
+    this.sendOpenSteps(run.id, OnStep.ReviseGoal())
     this.session.event(run.id, 'goal.revised', `Goal revision ${revision} recorded.`, {
       actorId: this.session.workspace.actorId,
       revision,

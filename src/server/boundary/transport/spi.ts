@@ -26,6 +26,7 @@
  * module and `./pipeline.ts` / `./transports/*` never dial the network and never touch
  * `EgressGateway.egress*`. Wire calls go through the delegates `RequestBroker` injects.
  */
+import type { SlotRefusal } from './broker-errors.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type {
@@ -182,9 +183,18 @@ export type BoundStageName = Exclude<StageName, IntrinsicStageName>
 
 export type StageHook = (ctx: ExchangeCtx) => void | Promise<void>
 
+/** The stages that may end an exchange because a hop got no slot; `null`: it goes on. */
+type SlotStageName = 'rate-limit-lease' | 'session-refresh'
+type SlotStageHook = (ctx: ExchangeCtx) => Promise<SlotRefusal | null>
+
 /** Broker-supplied stage implementations for one exchange. */
 export interface ExchangeHooks {
-  readonly stages: Readonly<Partial<Record<BoundStageName, StageHook>>>
+  readonly stages: Readonly<
+    Partial<
+      Record<Exclude<BoundStageName, SlotStageName>, StageHook> &
+        Record<SlotStageName, SlotStageHook>
+    >
+  >
   /** Wire-failure accounting (circuit breaker); runs before the wire error propagates unchanged. */
   readonly onWireError: ((ctx: ExchangeCtx, error: unknown) => void) | null
   /** Hop-limit overflow handler; must throw (the broker raises `BrokerDenied`). */
@@ -226,7 +236,7 @@ interface StageDescriptor<N extends StageName> {
 }
 
 export interface HopInterceptor extends StageDescriptor<HopStageName> {
-  run(ctx: ExchangeCtx): Promise<void> | void
+  run(ctx: ExchangeCtx): Promise<SlotRefusal | null | void> | void
 }
 
 export interface ExchangeInterceptor extends StageDescriptor<ExchangeStageName> {
@@ -287,12 +297,17 @@ export function closeKillSwitchScope(ctx: ExchangeCtx): void {
 }
 
 /** Run a bound stage hook; `./pipeline.ts` has already verified that the hook exists. */
-function bound(name: BoundStageName): (ctx: ExchangeCtx) => void | Promise<void> {
-  return ctx => {
-    const hook = ctx.hooks.stages[name]
-    if (!hook) throw new Error(`transport pipeline: stage "${name}" has no hook for protocol ${ctx.protocol}`)
-    return hook(ctx)
-  }
+function bound(name: Exclude<BoundStageName, SlotStageName>): StageHook {
+  return ctx => hookOf(ctx, name)(ctx)
+}
+function boundSlot(name: SlotStageName): SlotStageHook {
+  return ctx => hookOf(ctx, name)(ctx)
+}
+
+function hookOf<N extends BoundStageName>(ctx: ExchangeCtx, name: N) {
+  const hook = ctx.hooks.stages[name]
+  if (!hook) throw new Error(`transport pipeline: stage "${name}" has no hook for protocol ${ctx.protocol}`)
+  return hook
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -393,7 +408,7 @@ export const HOP_PIPELINE: readonly HopInterceptor[] = Object.freeze([
     name: 'rate-limit-lease',
     appliesTo: PROTOCOL_TUPLES_ALL,
     summary: 'Acquire the per-origin / per-route / aggregate concurrency + RPS lease (circuit-breaker gated) and stage the wire request.',
-    run: bound('rate-limit-lease'),
+    run: boundSlot('rate-limit-lease'),
   }),
   Object.freeze<HopInterceptor>({
     name: 'wire',
@@ -434,7 +449,7 @@ export const HOP_PIPELINE: readonly HopInterceptor[] = Object.freeze([
     name: 'session-refresh',
     appliesTo: PROTOCOL_TUPLES_HTTP,
     summary: 'Session-expiry auto re-auth: re-mint persona credentials once and retry the exchange (short-circuits).',
-    run: bound('session-refresh'),
+    run: boundSlot('session-refresh'),
   }),
   Object.freeze<HopInterceptor>({
     name: 'cookie-jar-capture',

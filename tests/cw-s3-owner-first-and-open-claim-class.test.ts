@@ -23,6 +23,7 @@ import {
   readbackAdviceLines,
 } from '../src/server/verify/coding-prove/prove-rbac-next-witness.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
@@ -74,7 +75,7 @@ describe('A. a tenant-wide readback reads as the owner, then as a superior', () 
   const superiorRead = hop(2, 'root', 'GET', '/me', 200)
   const names = (text: string, relation: string, reader: string) => {
     assert.ok(text.startsWith(`\nmissing_${relation}_readback: `), text)
-    assert.ok(text.includes(`const reader = kovo.user("${reader}")`), text)
+    assert.ok(text.includes(`{ observe: () => kovo.user("${reader}").fetch(readUrl) }`), text)
   }
 
   it('TP: the owner of a single-tenant record reads it, though a superior was served in the round', () => {
@@ -105,7 +106,8 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/reports/rep_plan', { method:
     })
     assert.equal(out.confirmed, false, why)
     assert.ok(out.hint?.includes('missing_owner_readback'), why)
-    assert.ok(out.hint?.includes('kovo.user("olga"), prober = kovo.user("mia")'), why)
+    assert.ok(out.hint?.includes('no read by anyone but mia shows'), why)
+    assert.ok(out.hint?.includes('{ observe: () => kovo.user("olga").fetch(readUrl) }'), why)
   })
 })
 
@@ -219,46 +221,53 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.deepEqual(row?.untriedProofFamilies, ['authz', 'header_contract'], 'it was tried')
     judge('POST /uploads', 'alice', 'cors', 'public_operation_veto')
     // Nothing declares the upload's inputs, so one tested input does not close them.
-    assert.equal(await claims(), '1 [POST /uploads (authz,input_execution) untested=anonymous]')
+    const REACH = 'coverage=single_persona_2xx served=alice untested=anonymous,bob'
+    assert.equal(await claims(), `1 [POST /uploads (authz,input_execution) ${REACH} proves=2]`)
     judge('POST /uploads', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
-      '1 [POST /uploads (input_execution) untested=anonymous]',
+      `1 [POST /uploads (input_execution) ${REACH} proves=3]`,
       'an access verdict clears that claim alone',
     )
   })
 
-  it('TP: a served read is named until each persona served it is judged', async () => {
+  it('TP: a served read names its access claim until the first verdict, then whom none judged', async () => {
     const { ledger, answer, judge, claims } = run()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
     const FAMILIES = '(authz,input_execution,header_contract)'
-    const ALL = `${FAMILIES} untested=anonymous`
-    const OWNED = `${FAMILIES} servedOwners=(bob,alice) untested=anonymous`
+    const BOTH = 'coverage=cross_persona_2xx served=alice,bob untested=anonymous'
+    const BOB = 'coverage=single_persona_2xx served=bob untested=anonymous,alice'
+    const PROFILE = `GET /profile ${FAMILIES} coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0`
     assert.equal(
       await claims(),
-      `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${OWNED}; GET /profile ${ALL}]`,
+      `3 [GET /orders/:id ${FAMILIES} ${BOTH} proves=0; ` +
+        `GET /drafts/:id ${FAMILIES} servedOwners=(bob,alice) ${BOB} proves=0; ${PROFILE}]`,
     )
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.match(
       (await claims()) ?? '',
-      /GET \/orders\/:id \(authz,/,
-      'one persona settles nothing for the other',
+      /GET \/orders\/:id \(input_execution,header_contract\) [^;]* accessOpen=bob:unjudged;/,
+      'the other persona stays a fact',
     )
     judge('GET /orders/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
-    const LEFT = '(input_execution,header_contract) untested=anonymous'
+    const LEFT = '(input_execution,header_contract)'
     judge('GET /drafts/7', 'bob', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
-      `3 [GET /orders/:id ${LEFT}; GET /drafts/:id ${LEFT}; GET /profile ${ALL}]`,
+      `3 [GET /orders/:id ${LEFT} ${BOTH} proves=2; GET /drafts/:id ${LEFT} ${BOB} proves=1; ${PROFILE}]`,
     )
     judge('GET /orders/7', 'bob', 'cors', 'public_operation_veto')
     declareClosedSchema(ledger, ORIGIN, 'GET /orders/7')
-    judge('GET /orders/7', 'bob', 'xss_stored', 'public_operation_veto')
+    const input = ledger.recordProve({
+      ...{ origin: ORIGIN, method: 'GET', path: '/orders/7', oracle: 'xss_stored', persona: 'bob' },
+      ...{ attestedOwners: [], wireObservedServedIdParams: [], ...closingVerdictOf('xss_stored') },
+    })
+    assert.equal(input.kind, 'recorded')
     assert.equal(
       await claims(),
-      `2 [GET /drafts/:id ${LEFT}; GET /profile ${ALL}]`,
+      `2 [GET /drafts/:id ${LEFT} ${BOB} proves=1; ${PROFILE}]`,
       'its last verdict clears the row',
     )
   })
@@ -272,7 +281,8 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     assert.equal(read?.personaCoverage, 'single_persona_2xx')
     assert.equal(
       await claims(),
-      '1 [GET /orders/:id (authz,input_execution,header_contract) untested=anonymous]',
+      '1 [GET /orders/:id (authz,input_execution,header_contract) ' +
+        'coverage=single_persona_2xx served=alice untested=anonymous proves=0]',
       'the read is named for the persona it served, the refused write for none',
     )
   })

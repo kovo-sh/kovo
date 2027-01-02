@@ -33,21 +33,25 @@ import {
 } from '../../src/server/engine/worker-shell-pool.ts'
 import { openRunSession, type RunSession } from '../../src/server/orchestration/run-session.ts'
 import { sessionSeamRunFields } from '../../src/server/orchestration/run-session-turn-sources.ts'
+import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { holdEnv } from './env-hold.ts'
 import { realGrant, type RealGrantSetup } from './real-grant.ts'
 import { createTestSeamBridgeState } from './seam-test-factory.ts'
+import { mountSourceRepo } from './source-repo.ts'
 
 export interface RealScanSetup extends RealGrantSetup {
   /** The run's money in dollars; the store's default when absent. */
   readonly budgetUsd?: number
   /** The container program its workers' shells run in; absent: the run has none. */
   readonly containers?: WorkerShellBackendPort
+  /** The disposable copies of the app its lab hands out; absent: what the session itself finds. */
+  readonly forkUniverse?: ProveForkUniversePort
   /** Aborts when the operator stops the run; absent: it runs until the test ends. */
   readonly stop?: AbortSignal
 }
 
 export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup) {
-  const { budgetUsd, containers, stop, ...operator } = setup
+  const { budgetUsd, containers, forkUniverse, stop, ...operator } = setup
   const env = holdEnv({
     DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock',
     ...(setup.environment === 'public' ? {} : { KOVO_ALLOW_LOCAL_LAB: '1' }),
@@ -67,6 +71,7 @@ export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup
     }, options)
   const granted = realGrant({ after }, operator)
   const { stored } = granted
+  mountSourceRepo(stored.store.directory, stored.projectId) // no session opens without readable source
   const graph: typeof granted.graph = stop
     ? {
         ...granted.graph,
@@ -85,6 +90,7 @@ export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup
     ...sessionSeamRunFields(session, {
       ...{ approvedHosts: () => setup.origins.length, mountedRepos: () => 0 },
     }),
+    ...(forkUniverse ? { v9ForkUniverse: forkUniverse } : {}),
   }
   const pool =
     containers &&
@@ -120,7 +126,7 @@ export function realScanKernel({
   return { kernel: createSeamKernelPort(state, sends.proveSend, seam.allowedOrigins, prove) }
 }
 
-/** The runtime an engine gets for a scan (`buildCodingSwarmRuntimeFromSeam`). The run is stopped as the test ends. */
+/** The runtime an engine gets for a scan (`buildCodingSwarmRuntimeFromSeam`). `stop` is aborted as the test ends, or before. */
 export function realScanRuntime(t: Pick<TestContext, 'after'>, setup: Omit<RealScanSetup, 'stop'>) {
   const stop = new AbortController()
   const scan = realScanSeam(t, { ...setup, stop: stop.signal })
@@ -130,11 +136,11 @@ export function realScanRuntime(t: Pick<TestContext, 'after'>, setup: Omit<RealS
     return bridge.close()
   })
   const counters = () => bridge.snapshot().counters
-  return { ...scan, bridge, runtime: bridge.runtime, counters }
+  return { ...scan, bridge, runtime: bridge.runtime, counters, stop }
 }
 
 /**
- * The run's round ledger (`RunRoundLedger`) over `srt`, with the ledgers the engine gives it, in a black-box run that wrote no
+ * The run's round ledger (`RunRoundLedger`) over `srt`, with the ledgers the engine gives it, in a run whose checkout holds no file and that wrote no
  * wire index: nothing is spilled to its shared folder.
  */
 export function realRoundLedger(
@@ -145,20 +151,20 @@ export function realRoundLedger(
     ...{ target, ledger: srt.surfaceLedger, counter },
     ...{ personas: srt.personas ?? [], onAnomaly: () => {} },
   }),
-) {
-  const provesRun: RunRoundLedgerDeps['provesRun'] = { authz: 0, nonAuthz: 0, refusedUnsent: 0 }
-  const liveness = new OriginLivenessMonitor({
+  liveness = new OriginLivenessMonitor({
     ...{ target, counter },
     onLost: ({ origin }) => assert.fail(`${origin} is lost`),
     awaitRecovery: origin => assert.fail(`${origin} does not answer`),
-  })
+  }),
+) {
+  const provesRun: RunRoundLedgerDeps['provesRun'] = { authz: 0, nonAuthz: 0, refusedUnsent: 0 }
   const rounds = new RunRoundLedger({
     ...{ srt, liveness, routeLedger, provesRun, counter },
     receiptCapsules: new SharedReceiptCapsules({
       ...{ runId: srt.runId, secrets: srt.vaultSecrets, count: counter },
     }),
     refusedWrites: new RefusedWriteFrontier(),
-    ...{ anchoredDirs: () => [], liveSourceDirs: () => ({ kind: 'black_box' }) },
+    ...{ anchoredDirs: () => [], liveSourceDirs: () => ({ kind: 'untracked' }) },
     ...{ wireIndexFile: () => null, spillRouteCoverage: async () => {} },
   })
   return { rounds, provesRun }

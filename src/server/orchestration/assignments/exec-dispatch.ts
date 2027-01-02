@@ -1,6 +1,5 @@
 /**
- * Exec dispatch scheduler facade: types live in `exec-dispatch-types.ts`, pure helpers in
- * `exec-dispatch-helpers.ts`, and the per-run state shape in `exec-dispatch-runner.ts`; all are
+ * Exec dispatch scheduler facade: types live in `exec-dispatch-types.ts`, and the per-run state shape in `exec-dispatch-runner.ts`; both are
  * re-exported below. This module keeps the env-backed entry points and `RunOrchestrationStateStore`.
  */
 import { resolveTargetLoadPolicy } from '../../target-load-policy.ts'
@@ -16,7 +15,6 @@ import {
 } from './exec-dispatch-runner.ts'
 
 export type { PhaseRequestBudgets } from './exec-dispatch-types.ts'
-export { classifyWorkerErrorToStepStatus } from './exec-dispatch-helpers.ts'
 export {
   createRunOrchestrationState,
 } from './exec-dispatch-runner.ts'

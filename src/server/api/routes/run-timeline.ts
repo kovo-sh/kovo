@@ -13,6 +13,7 @@
  */
 import { z } from 'zod'
 import { id } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   readSurfaceCheckpoint,
   untestedIn,
@@ -205,13 +206,18 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
   const { runId } = query
   if (!id.safeParse(runId).success) return refuse(400, 'Invalid run ID.')
   const store = openStore()
-  let run: ReturnType<Store['run']>
-  try {
-    run = store.run(runId)
-    store.getRunTenant(runId)
-  } catch {
-    return refuse(404, 'Run not found.') // same answer for a missing run and another tenant's run
-  }
+  const found = store.findRun(runId) // a failed read is thrown: a page that hears "not found" stops asking
+  if (!found.ok) return refuse(404, 'Run not found.')
+  const run = found.value
+  const tenant = store.findRunTenant(runId)
+  if (!tenant.ok)
+    switch (tenant.error.kind) {
+      case 'run_not_found':
+      case 'run_of_other_tenant': // the same answer, so nobody learns that another tenant has this run
+        return refuse(404, 'Run not found.')
+      default:
+        return assertNever(tenant.error)
+    }
   const events = store.eventsOfKinds(runId, RUN_TIMELINE_EVENT_KINDS)
   const executing = run.status === 'running'
   const hasLoopRecords = events.some(({ kind }) => LOOP_EVENT_KINDS.includes(kind))

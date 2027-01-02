@@ -4,7 +4,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge-llm.ts'
 import {
   judgingAccount,
   runSpendMeter,
@@ -39,6 +38,8 @@ import {
   type Scan,
 } from './helpers/post-loop-close.ts'
 import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { granted } from './helpers/unlimited-spend.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const backend = backendOf(() => '')
 const pricesOf = (judge: ResolvedModelProfile) => {
@@ -124,9 +125,9 @@ describe('the budget ends in the main part', () => {
     /** The largest call the main part may still make, to a tenth of a cent. */
     const mostForMain = async (): Promise<number> => {
       for (let usd = leftOf(storage, runId); usd > 0; usd -= 0.001) {
-        const hold = await main.reserve(costing(usd), never).catch(() => null)
-        if (hold === null) continue
-        hold.release()
+        const hold = await main.reserve(costing(usd), never)
+        if (isErr(hold)) continue
+        hold.value.release()
         return usd
       }
       return 0
@@ -297,7 +298,7 @@ describe('a whole scan', () => {
       const bytes = judgingRequestBytes(brief)
       largest = Math.max(largest, bytes)
       const meter = runSpendMeter(s.storage, s.runId, { part: 'judging', turnsPerCall: 1 })
-      const hold = await meter.reserve(costing(needUsd(bytes)), never)
+      const hold = granted(await meter.reserve(costing(needUsd(bytes)), never))
       hold.sent()
       hold.settle({ kind: 'known', usd: COST_USD, tokens: 1, outputTokens: 0 })
       judged.push(s.leads().find(l => l.id === brief.leadId)!.method)
@@ -376,22 +377,6 @@ describe('a call is never served dearer than it was set aside at', () => {
     )
     const run = r.storage.run(r.runId)
     assert.ok(Math.abs(run.spentUsd - r.bill.usd) < DUST_USD && run.reservedUsd < DUST_USD)
-  })
-
-  test('a call through the provider pool (the safety judge) follows a risen price the same way', async t => {
-    const r = await router(t, 1)
-    assert.equal(await r.turn('a'), 'served')
-    r.at.factor = 3
-    const spend = runSpendMeter(r.storage, r.runId, { part: 'main', turnsPerCall: 0 })
-    const judge = createSafetyJudgeLlmCall([profile(ROUTED)], {
-      ...{ runId: r.runId, signal: undefined, spend, fetch: r.fetch },
-    })
-    assert.match(String(await judge({ systemPrompt: 'Judge.', userPrompt: 'A request.' })), /done/)
-    assert.deepEqual(
-      r.caps.map(c => c.completion),
-      [10, 10, 30],
-    )
-    assert.ok(Math.abs(r.storage.run(r.runId).spentUsd - r.bill.usd) < DUST_USD)
   })
 
   test('risen past what is left, the call ends like any that does not fit: nothing more is sent', async t => {

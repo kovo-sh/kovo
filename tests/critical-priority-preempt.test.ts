@@ -123,7 +123,6 @@ describe('lease fold behind the gate-core reservation (pool-headroom-cost)', () 
       gateCoresLaunch: 4,
       cpuFloorJobs: 0,
       mergeGates: 1,
-      trainChecks: 0,
     })
     assert.deepEqual([b?.cores, b?.leasedCores, b?.ramGb, b?.gates], [0, 6, 4, 1])
   })
@@ -186,7 +185,8 @@ describe('merge-train-pressure admits critical priority far over target', () => 
       `${JSON.stringify({ ...event, mergedAt })}\n`,
     )
     const env = { HOME: root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: join(root, 'gate') }
-    const req = { mode: 'implement', criticalReason: null, lease: [], repair: null } as const
+    const run = { mode: 'implement', criticalReason: null, lease: [], repair: null } as const
+    const req = { ...run, held: false }
     const p0 = await admit({ ...req, stream: 'p0-fix', priority: 'critical' }, env, process.pid)
     assert.deepEqual(p0, {
       kind: 'admit',

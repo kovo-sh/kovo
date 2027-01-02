@@ -28,7 +28,6 @@ function createRun(store: Store, projectId: string, goal: string): string {
     requestId: randomUUID(),
     projectId,
     goal,
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [],
     budgetUsd: 5,
@@ -73,7 +72,6 @@ export async function openRunTimelineViewer<Runs>(
     requestId: randomUUID(),
     name: 'app-a',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   mountSourceRepo(dataDir, projectId)
   const going: string[] = []

@@ -25,7 +25,7 @@ export function hostSystem(platform: string = process.platform): HostSystem {
 
 const MAC_SYSTEM_PATH = '/usr/sbin:/usr/bin:/sbin:/bin'
 /** Clock ticks a second in every CPU time here: what Linux `/proc` counts in (USER_HZ). */
-const TICKS_PER_SEC = 100
+export const TICKS_PER_SEC = 100
 
 /** Cumulative CPU ticks of all cores from `os.cpus()` (ms per core and state); macOS has no iowait or steal. */
 export function macCpuTimes(cores: ReturnType<typeof cpus> = cpus()): {

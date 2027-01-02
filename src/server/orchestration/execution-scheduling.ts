@@ -5,7 +5,7 @@ import type { ExecutionContext } from './execution-contract.ts'
 import { evictCapabilityVault, trackMaintenance } from './execution-run-lifecycle.ts'
 import { approvedOriginsSet, authorize } from './execution-grants.ts'
 import { assessmentAssignments, type Assignment, type Run } from '../store.ts'
-import { recordVerificationOrRetestFailure, rollbackRejectedWorkerSpawn } from '../run-actor.ts'
+import { recordVerificationOrRetestFailure } from '../run-actor.ts'
 import {
   drainPendingOob as drainRelayOob,
   scheduleFinalReport as scheduleOobFinalReport,
@@ -17,6 +17,9 @@ import { settleOrReport } from '../run-disposers.ts'
 import { defaultWorkerConcurrency, maxWorkerConcurrency } from '../../domain.ts'
 import { findings } from '../storage/schema.ts'
 import { and, eq } from 'drizzle-orm'
+import { demoteFindingAndRestoreDependents } from '../verify/inline/exec-verify-finding-store.ts'
+import { RETIRED_LEGACY_SPEC_REASON } from '../verify/replay/replay-verifier.ts'
+import { OnWorker } from '../storage/assignment-machine.ts'
 import { redact } from '../redact.ts'
 import type { ExecAdmittedJob } from './exec-exchange.ts'
 import { AddressRefusedError, requireOwnAddresses } from './run-own-addresses.ts'
@@ -54,20 +57,14 @@ export function scheduleFinalReport(ctx: ExecutionContext, run: Run): void {
       drain: (runId, signal) => ctx.drainPendingOob(runId, {}, signal),
       spawn: (label, fn) => ctx.spawnRunTask(run.id, label, fn),
       onFinalized: finalizedRunId => {
-        try {
-          const current = ctx.storage.run(finalizedRunId)
-          if (current.status === 'complete' || current.phase === 'complete') {
-            evictCapabilityVault(ctx, finalizedRunId)
-            queueMicrotask(() => {
-              ctx.scheduleRunDisposal(finalizedRunId, 'completed', 'final report written')
-            })
-          }
-        } catch {
-          evictCapabilityVault(ctx, finalizedRunId)
-          queueMicrotask(() => {
-            ctx.scheduleRunDisposal(finalizedRunId, 'completed', 'final report written')
-          })
-        }
+        // A failed read is thrown and reported: the run may go on, and the next wake disposes of one that is over.
+        const current = ctx.storage.findRun(finalizedRunId)
+        if (current.ok && current.value.status !== 'complete' && current.value.phase !== 'complete')
+          return
+        evictCapabilityVault(ctx, finalizedRunId)
+        queueMicrotask(() => {
+          ctx.scheduleRunDisposal(finalizedRunId, 'completed', 'final report written')
+        })
       },
     },
     run,
@@ -95,6 +92,49 @@ export function reapOrphanedAssignments(ctx: ExecutionContext, run: Run): number
   }).reapedIds.length
 }
 
+/**
+ * An older Kovo left findings that waited for the replay of a stored spec, and workers queued for it. Every such spec is
+ * retired, so the findings are dismissed and the workers canceled; nothing is sent. Returns whether a worker was canceled.
+ */
+function retireStoredReplays(
+  ctx: ExecutionContext,
+  run: Run,
+  workers: readonly Assignment[],
+): boolean {
+  const waiting = ctx.storage.db
+    .select()
+    .from(findings)
+    .where(
+      and(
+        eq(findings.runId, run.id),
+        eq(findings.goalRevision, run.goalRevision),
+        eq(findings.findingKind, 'multi_step_chain'),
+      ),
+    )
+    .all()
+    .filter(f => f.finding.status === 'pending' && f.replaySpecId !== null)
+  const replays = workers.filter(w => w.status === 'queued' && w.stepId !== null)
+  if (waiting.length === 0 && replays.length === 0) return false
+  ctx.storage.transaction(
+    () => {
+      for (const { id, finding } of waiting)
+        demoteFindingAndRestoreDependents(ctx.storage, run, id, {
+          verificationTier: null,
+          finding: {
+            ...{ ...finding, status: 'dismissed', confidence: 'medium' },
+            reason: RETIRED_LEGACY_SPEC_REASON,
+          },
+        })
+      for (const w of replays)
+        ctx.storage.sendWorker(w.id, OnWorker.Cancel(), {
+          outcome: 'Canceled: Kovo no longer replays stored specs.',
+        })
+    },
+    { behavior: 'immediate' },
+  )
+  return replays.length > 0
+}
+
 export function driveVerification(ctx: ExecutionContext, run: Run): void {
   settleOrReport(
     run.id,
@@ -109,48 +149,7 @@ export function driveVerification(ctx: ExecutionContext, run: Run): void {
     Math.min(maxWorkerConcurrency, run.workerConcurrency || defaultWorkerConcurrency),
   )
 
-  // 1. Ensure verification workers exist for every pending replay spec in current goalRevision
-  const pendingFindings = ctx.storage.db
-    .select()
-    .from(findings)
-    .where(
-      and(
-        eq(findings.runId, run.id),
-        eq(findings.goalRevision, run.goalRevision),
-        eq(findings.findingKind, 'multi_step_chain'),
-      ),
-    )
-    .all()
-    .filter(
-      f =>
-        f.finding.status === 'pending' &&
-        f.replaySpecId &&
-        run.approved.includes(f.assetId) &&
-        f.sourceOrigins.every(o => approvedOrigins.has(o)),
-    )
-
-  for (const row of pendingFindings) {
-    const existing = workers.find(
-      w => w.phase === 'verification' && w.stepId === row.replaySpecId && w.status !== 'canceled',
-    )
-    if (!existing) {
-      const asset = run.candidates.find(c => c.id === row.assetId)
-      ctx.storage.makeWorker(
-        run,
-        'verification',
-        asset,
-        // kovo-cap: render:worker-title-excerpt
-        `Replay verify · ${row.finding.title.slice(0, 80)}`,
-        `Zero-LLM deterministic replay verification of spec ${row.replaySpecId}.`,
-        {
-          stepId: row.replaySpecId,
-          sourceOrigins: row.sourceOrigins,
-        },
-      )
-    }
-  }
-
-  // 2. Ensure baseline verification workers exist for every approved asset
+  // Ensure baseline verification workers exist for every approved asset
   for (const asset of run.candidates.filter(c => run.approved.includes(c.id))) {
     const existing = workers.find(
       w =>
@@ -188,6 +187,7 @@ export function driveVerification(ctx: ExecutionContext, run: Run): void {
   let updatedWorkers = verificationWorkers()
   // R3-07 phase-agnostic reaper (replaces H-27 verification-only loop).
   if (reapOrphanedAssignments(ctx, run) > 0) updatedWorkers = verificationWorkers()
+  if (retireStoredReplays(ctx, run, updatedWorkers)) updatedWorkers = verificationWorkers()
 
   const queued = updatedWorkers.filter(w => w.status === 'queued')
   const activeCount = [...ctx.active.values()].filter(
@@ -261,12 +261,22 @@ function claimAndDispatchWorker(
           })
         return
       }
-      if (skipIfUnauthorized && !authorize(ctx, job)) return
       const refused = error instanceof AddressRefusedError
       // The run is paused, and nothing was tried: `claim.release()` below queues the verification again.
       if (refused && eventPrefix === 'worker') return
       const reason = error instanceof Error ? error.message : String(error)
       const msg = refused ? reason : redact(reason).slice(0, 400)
+      if (skipIfUnauthorized) {
+        // A storage fault here is no answer, so the failure is still recorded: the write below is the lease holder's only.
+        const allowed = settleOrReport(
+          run.id,
+          'worker.failure_authorize',
+          () => authorize(ctx, job),
+          (id, k, m, d) => ctx.safeEvent(id, k, m, d),
+          { assignmentId: claimed.id, failure: msg },
+        )
+        if (allowed.ok && !allowed.value) return
+      }
       recordVerificationOrRetestFailure(ctx.storage, run, claimed, eventPrefix, failureLabel, msg)
     } finally {
       scope.dispose()
@@ -276,8 +286,7 @@ function claimAndDispatchWorker(
   }
   const abandon = () => {
     scope.dispose()
-    ctx.claimRegistry.unregister(claimed.id, claimed.lease ?? undefined)
-    rollbackRejectedWorkerSpawn(ctx.storage, claimed)
+    claim.release()
   }
   let task: ReturnType<typeof ctx.spawnRunTask>
   try {
@@ -311,10 +320,7 @@ function startVerificationWorker(ctx: ExecutionContext, run: Run, worker: Assign
     worker,
     'worker',
     'Verification failed',
-    job =>
-      job.assignment.stepId
-        ? ctx.verifier.verifyReplaySpecJob(job, job.assignment.stepId)
-        : ctx.verifier.verifyBaselineJob(job),
+    job => ctx.verifier.verifyBaselineJob(job),
     true,
   )
 }

@@ -27,6 +27,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { confirmedOn } from './helpers/attested-operation.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
@@ -215,7 +216,7 @@ describe('gate 2: one session posts, claims and proves', () => {
       kernel: {
         runProofScript: async i => {
           proved.push(i.oracle)
-          return { confirmed: true, oracle: i.oracle, round: 1, receiptId: 'rcpt-1' }
+          return { ...confirmedOn(ROUTE, 'rcpt-1'), oracle: i.oracle, round: 1 }
         },
       },
       root: turn => reply(turn === 0 ? worker('src') : FINISH),
@@ -269,10 +270,9 @@ describe('gate 3: a closed lead stops nobody', () => {
       agents: 2,
       kernel: {
         runProofScript: async i => ({
-          confirmed: true,
+          ...confirmedOn(ROUTE, 'rcpt-1'),
           oracle: i.oracle,
           round: 1,
-          receiptId: 'rcpt-1',
         }),
       },
       root: async turn => {
@@ -344,6 +344,7 @@ describe('gate 6: a wire anomaly posts no lead and starts no worker', () => {
       Array.from({ length: 20 }, (_, i) => ({
         ...{ exchangeId: `e${i}`, persona: i % 2 === 0 ? 'alice' : 'bob', method: 'PUT' },
         ...{ path: `/api/w${i >> 1}`, status: 200, bytes: 2, preview: '{}' },
+        universe: { kind: 'canonical' as const },
         ...{ bodyDigest: `sha256:${i}`, foreignCanaryHits: [] },
       })),
     ),

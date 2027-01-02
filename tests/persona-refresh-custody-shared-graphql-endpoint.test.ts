@@ -59,8 +59,13 @@ interface Stored {
   readonly indexedDB?: readonly object[]
 }
 
-/** A persona whose recorded sign-in minted its bearer at `POST signInPath`. */
-function personaOf(t: TestContext, stored: Stored, signInPath = '/graphql'): ResolvedPersona {
+/** A persona whose recorded sign-in minted its bearer at `POST signInPath`; `refreshPath` is the operator's `refreshUrl`. */
+function personaOf(
+  t: TestContext,
+  stored: Stored,
+  signInPath = '/graphql',
+  refreshPath?: string,
+): ResolvedPersona {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-refresh-custody-'))
   const store = new Store(dir)
   t.after(() => {
@@ -85,11 +90,12 @@ function personaOf(t: TestContext, stored: Stored, signInPath = '/graphql'): Res
   })
   assert.deepEqual(custodyManifest.refreshTuples, [{ origin, method: 'POST', path: signInPath }])
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Custody', seeds: [origin] },
   })
   const { id } = createBrowserSessionPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'member' },
     originAllowlist: [origin],
+    ...(refreshPath === undefined ? {} : { refreshUrl: origin + refreshPath }),
     storageState: {
       ...{ v: 1, kind: 'browser_session', targetOrigin: origin, capturedAt: 1 },
       storageState: { cookies: [], origins: [{ origin, localStorage: [], ...stored }] },
@@ -196,4 +202,24 @@ test('a REST sign-in route stays refused whatever it carries, and leaves /graphq
   ] as const)
     assert.deepEqual(await post(persona, body, at), { denied: REFUSED, sent: [] })
   assert.deepEqual((await post(persona, WRITE)).denied, [])
+})
+
+test('a renewal route only the operator declared is refused, and everything beside it is sent', async t => {
+  const renew = { path: '/session/renew' }
+  const body = JSON.stringify({ refresh: REFRESH })
+  const declared = personaOf(t, { localStorage: TOKENS }, '/token', renew.path)
+  assert.deepEqual(await post(declared, body, renew), { denied: REFUSED, sent: [] })
+  // The sign-in route the capture did see stays refused too.
+  assert.deepEqual(await post(declared, body, { path: '/token' }), { denied: REFUSED, sent: [] })
+  for (const path of ['/session', '/session/renew/history', '/graphql'])
+    assert.deepEqual((await post(declared, WRITE, { path })).denied, [])
+  // The same route on a persona with no declaration is an ordinary app write.
+  const undeclared = personaOf(t, { localStorage: TOKENS }, '/token')
+  assert.deepEqual((await post(undeclared, WRITE, renew)).denied, [])
+})
+
+test('a declared renewal route the whole app shares refuses only the write that spends a token', async t => {
+  const persona = personaOf(t, { localStorage: TOKENS }, '/token', '/graphql')
+  assert.deepEqual(await post(persona, SPEND), { denied: REFUSED, sent: [] })
+  for (const body of [READ, WRITE]) assert.deepEqual((await post(persona, body)).denied, [])
 })

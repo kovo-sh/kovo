@@ -116,13 +116,7 @@ export function envLayoutPath(key: LayoutKey, env: Env = process.env): string {
 type Env = Record<string, string | undefined>
 
 /** Named host merge/review/gate state locations (resolved by scripts/lib/kovo-state-dir.mts). */
-export type KovoStateLocation =
-  | 'gate'
-  | 'ciHeal'
-  | 'reviewQueue'
-  | 'recallQueue'
-  | 'warmFarmState'
-  | 'labState'
+export type KovoStateLocation = 'gate' | 'ciHeal' | 'reviewQueue' | 'warmFarmState' | 'labState'
 
 export interface KovoStateLocationSpec {
   /** Historical per-location override env. */
@@ -148,11 +142,6 @@ export const KOVO_STATE_LOCATIONS: Readonly<Record<KovoStateLocation, KovoStateL
     reviewQueue: {
       env: 'KOVO_REVIEW_QUEUE_FILE',
       rel: 'review-queue.json',
-      followsStateRoot: true,
-    },
-    recallQueue: {
-      env: 'KOVO_RECALL_QUEUE_PATH',
-      rel: 'recall-queue.json',
       followsStateRoot: true,
     },
     warmFarmState: {

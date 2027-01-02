@@ -32,10 +32,11 @@ import {
   frontierItemNamed,
   renderFrontierItem,
   type FrontierItem,
+  type FrontierRowState,
 } from './board-frontier.ts'
 import { claimNameOf } from './board-claim-names.ts'
 import { factBasisTag, factFlagsOf } from './fact-evidence-basis.ts'
-import { leadStateLabel } from './lead-state-machine.ts'
+import { formatAcquittedLeadLabel, leadStateLabel } from './lead-state-machine.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import {
   APP_PRELUDE_FILE,
@@ -61,11 +62,13 @@ export const KOVO_BOARD_USAGE =
   '(--route, --at or both, each repeatable; ' +
   '--route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | ' +
   'kovo-board leads [--open] | kovo-board open | ' +
-  "kovo-board claim (<lead#> | 'METHOD /path' | '<opType> <field>') | kovo-board release <lead#> | " +
+  "kovo-board claim (<lead#> | 'METHOD /path' | '<opType> <field>') | " +
+  "kovo-board release (<lead#> | 'METHOD /path' | '<opType> <field>') | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> --basis wire --round (r<N> | p<N>) <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
-  '[--origin <origin>] [guard] (or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
+  '[--origin <origin>] [--param query|body|header:<name>]... [guard] ' +
+  '(or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
@@ -93,10 +96,10 @@ const LEAD_ROUTE_HINT =
  * (`GET,POST /path` is one operation per method).
  *
  * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
- * `open` lists the operations and unplaced GraphQL root fields nobody else holds,
- * `claim` takes a lead or one of those rows for
- * this worker until it stops, `release` gives a held lead back, and `acquit` rules a held lead out on a basis the host
- * checks, for the live board only.
+ * `open` lists the operations and unplaced GraphQL root fields with work left, each with who holds it,
+ * `claim` takes a lead for this worker until it stops, or puts it on one of those rows (the row it was on before is open
+ * again), `release` gives either back, and `acquit` rules a held lead out on a basis the host checks, for the live board
+ * only.
  * Every post is a team coordination note: only a sealed prove round enters Tier 1 confirmation or Tier 2 policy review.
  * A refused verb exits 2 and changes nothing.
  */
@@ -112,7 +115,7 @@ export function runKovoBoardCommand(
   if (kind === 'leads') return listBoardLeads(board, workerId, rest, host)
   if (kind === 'open') return listOpenWork(board, workerId, rest, sources)
   if (kind === 'claim') return claimBoardRow(board, workerId, rest, sources, host)
-  if (kind === 'release') return releaseBoardLead(board, workerId, rest)
+  if (kind === 'release') return releaseBoardRow(board, workerId, rest, sources)
   if (kind === 'attach') return attachLeadRoute(board, workerId, rest, sources)
   if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, host)
   if (kind === 'route') return registerSourceRoutes(sources, workerId, boardTextOf(rest, stdin))
@@ -367,13 +370,13 @@ function frontierStateOf(
   board: SwarmBoard,
   workerId: string,
   item: FrontierItem,
-): 'open' | 'held_by_you' | 'held_by_other' {
-  const holder = board.leads.frontierHolderOf(claimOf(item), workerId)
-  if (holder === null) return 'open'
-  return holder === workerId ? 'held_by_you' : 'held_by_other'
+): FrontierRowState {
+  const holder = board.leads.frontierHolderOf(claimOf(item))
+  if (holder === null) return { kind: 'open' }
+  return holder === workerId ? { kind: 'held_by_you' } : { kind: 'held_by_other', workerId: holder }
 }
 
-/** `kovo-board open`: one tab-separated `OP` / `GQL` row per piece of open work no other worker holds (`frontierItemsOf`). */
+/** `kovo-board open`: one tab-separated `OP` / `GQL` row per piece of open work, held ones included (`frontierItemsOf`). */
 function listOpenWork(
   board: SwarmBoard,
   workerId: string,
@@ -384,10 +387,9 @@ function listOpenWork(
     return boardUsageError('kovo-board open: takes no arguments; pipe its rows to rg')
   const frontier = sources.frontier()
   if (frontier.kind === 'refused') return boardUsageError(`kovo-board open: ${frontier.reason}`)
-  const lines = frontier.items.flatMap(item => {
-    const state = frontierStateOf(board, workerId, item)
-    return state === 'held_by_other' ? [] : [renderFrontierItem(item, state)]
-  })
+  const lines = frontier.items.map(item =>
+    renderFrontierItem(item, frontierStateOf(board, workerId, item)),
+  )
   return { exitCode: 0, text: lines.join('\n') || 'no open work' }
 }
 
@@ -411,9 +413,11 @@ function claimBoardRow(
   const out = board.leads.claimFrontier(claim, workerId, host)
   if (out.kind === 'refused') return boardUsageError(`kovo-board claim: ${out.reason}`)
   const observed = claim.kind === 'operation' ? ` observed_wire=${observedWireOf(out.wire)}` : ''
+  const gaveBack =
+    out.released === null ? '' : `\nreleased ${out.released}: you hold one row at a time`
   return {
     exitCode: 0,
-    text: `claimed ${claimNameOf(claim)}${observed}\n${renderFrontierItem(target.item, 'held_by_you')}`,
+    text: `claimed ${claimNameOf(claim)}${observed}\n${renderFrontierItem(target.item, { kind: 'held_by_you' })}${gaveBack}`,
   }
 }
 
@@ -436,6 +440,26 @@ function claimBoardLead(
   return claimedLeadOutput(claim, sources, host)
 }
 
+/** `kovo-board release`: the caller's own lead by its number, else the operation or GraphQL root field it is on. */
+function releaseBoardRow(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  sources: SourceRouteSink,
+): CodingSwarmToolOutput {
+  const refuse = (reason: string) => boardUsageError(`kovo-board release: ${reason}`)
+  const name = rest.join(' ').trim()
+  if (name === '' || leadSeqOf(rest[0]) !== null) return releaseBoardLead(board, workerId, rest)
+  const frontier = sources.frontier()
+  if (frontier.kind === 'refused') return refuse(frontier.reason)
+  const target = frontierItemNamed(frontier.items, name)
+  if (target.kind === 'refused') return refuse(target.reason)
+  const claim = claimOf(target.item)
+  const out = board.leads.releaseFrontier(claim, workerId)
+  if (out.kind === 'refused') return refuse(out.reason)
+  return { exitCode: 0, text: `released ${claimNameOf(claim)}: it is open again` }
+}
+
 /** `kovo-board release <lead#>`: the caller's own claim given back; the Root reads a line that says so. */
 function releaseBoardLead(
   board: SwarmBoard,
@@ -445,7 +469,7 @@ function releaseBoardLead(
   const seq = leadSeqOf(rest[0])
   if (seq === null || rest.length !== 1)
     return boardUsageError(
-      `kovo-board release: name the one lead number you claimed; ${COMPOUND_NUMBER_HINT}`,
+      `kovo-board release: name the one lead number or row of kovo-board open you claimed; ${COMPOUND_NUMBER_HINT}`,
     )
   const out = board.leads.release(seq, workerId, () =>
     board.postNote(workerId, `released lead #${seq}: it is open again`),
@@ -462,9 +486,8 @@ function claimedLeadOutput(
   host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const { seq } = claim.row.lead
-  const mode = host.repoRoot() === null ? 'blackbox' : 'whitebox'
   const lines = [
-    `claimed #${seq} target_mode=${mode} observed_wire=${observedWireOf(claim.wire)}`,
+    `claimed #${seq} observed_wire=${observedWireOf(claim.wire)}`,
     `${renderSwarmBoardEvent(claim.row.lead)}${besideOf(claim.row)}`,
   ]
   for (const source of sources.leadPackets(seq)) {
@@ -530,13 +553,14 @@ function acquitBoardLead(
       `kovo-board acquit: nothing was acquitted; #${seq} is now ${leadStateLabel(out.state)}. ` +
         'That answer is evidence for the lead, not against it: prove it with kovo-run --prove',
     )
-  const { route, oracle, scope } = out.acquittal
+  const { route, oracle, scope, basis } = out.acquittal
   const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,
     text:
       `acquitted #${seq} for [${pair}] on wire evidence (scope=${scope}: board posts are team ` +
-      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review)',
+      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review); ' +
+      `kovo-board leads shows [${formatAcquittedLeadLabel(workerId, basis.kind, basis.summary)}]`,
   }
 }
 

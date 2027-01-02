@@ -7,7 +7,7 @@
  *   - build progress names the image, the build step and the last output line, and masks build arg and env values
  */
 import assert from 'node:assert/strict'
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -125,6 +126,26 @@ test('a job two hours old whose process runs stays running, keeps its record and
   assert.equal(jobs.readJob(home, JOB), null)
 })
 
+test('a job at work is found while its record is being replaced, also where a listing of the folder lacks it then', t => {
+  const home = tempDir(t)
+  const record = running(process.pid, null, Date.now())
+  jobs.publishJob(home, JOB, record)
+  const { readdirSync: list } = fs
+  let looks = 0
+  // As btrfs does it: the file that is replaced during a listing is in it neither as the old one nor as the new one.
+  t.mock.method(fs, 'readdirSync', (...args) => {
+    const names = list(...args)
+    if (++looks > 1) return names
+    jobs.publishJob(home, JOB, record)
+    return names.filter(name => name !== `${JOB}.json`)
+  })
+  syncBuiltinESMExports()
+  const found = jobs.runningJobs(home, Date.now())
+  t.mock.restoreAll()
+  syncBuiltinESMExports()
+  assert.deepEqual([found, looks], [[JOB], 2])
+})
+
 test('a recycled pid reads crashed: the pid answers but names a process with another start', async t => {
   const home = tempDir(t)
   const now = Date.now()
@@ -138,7 +159,11 @@ test('a recycled pid reads crashed: the pid answers but names a process with ano
     { kill: p => signalled.push(p), isAlive: () => true },
     'by the test',
   )
-  assert.deepEqual([stopped, signalled], [[], []], 'the unrelated process is never signalled')
+  assert.deepEqual(
+    [stopped, signalled],
+    [{ stopped: [], unsure: [] }, []],
+    'the unrelated process is never signalled',
+  )
 })
 
 test('the end of a job of another version gives way to a new job, and its told mark hides no end of this one', async t => {
@@ -194,7 +219,7 @@ test('the end of a job of another version gives way to a new job, and its told m
     now: () => now,
     sleep: async () => {},
   }
-  assert.equal(await jobs.discardJob(home, JOB, port, 'by the test'), 'idle')
+  assert.deepEqual(await jobs.discardJob(home, JOB, port, 'by the test'), { kind: 'idle' })
   assert.equal(existsSync(file), false)
 })
 
@@ -291,7 +316,8 @@ test('a crash that was read stays one, also when its pid now names a program tha
   assert.deepEqual(jobs.peekJob(home, JOB, now), crash)
   const signalled = []
   const port = { kill: pid => signalled.push(pid), isAlive: () => true }
-  assert.deepEqual([jobs.stopAllJobs(home, port, 'by the test'), signalled], [[], []])
+  const none = { stopped: [], unsure: [] }
+  assert.deepEqual([jobs.stopAllJobs(home, port, 'by the test'), signalled], [none, []])
 })
 
 test('a started job is recorded with the identity of its process', async t => {
@@ -539,6 +565,24 @@ test('lab boot reports the image, step and last output line while it builds, wit
 
 const HEARTBEAT_SUBJECT = { image: 'shop-app', dockerfile: 'Dockerfile', services: ['seed', 'web'] }
 const HEARTBEAT_OUTPUT = 'Installing nokogiri 1.16.0 with [hidden value]'
+
+test('a record that was cut off while it was written does not make a call start the job over and over', async t => {
+  const home = tempDir(t)
+  mkdirSync(join(home, 'run'))
+  writeFileSync(join(home, 'run', `${JOB}.json`), '')
+  let now = 0
+  const ctx = { now: () => now, sleep: async ms => void (now += ms) }
+  const started = []
+  const spawnJob = async () => {
+    started.push(now)
+    if (started.length > 1) throw new Error('a second job')
+    return process.pid
+  }
+  const options = { spawnJob, deadline: 2_000, yieldOn: () => false, keep: () => false }
+  const poll = await jobs.awaitJob(ctx, home, JOB, TASK, { ...options, onRunning: 'report' })
+  assert.equal(poll.kind, 'running')
+  assert.deepEqual([started, jobs.runningJobs(home, now)], [[0], [JOB]])
+})
 
 /** The progress a heartbeat reports 36 min into a build whose last output line arrived `printedAt` ms in. */
 async function heartbeatAt36Min(printedAt) {

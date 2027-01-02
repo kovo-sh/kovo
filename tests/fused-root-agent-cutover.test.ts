@@ -48,6 +48,7 @@ import type {
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -140,6 +141,7 @@ function runtime(llm: SwarmLlmPort) {
               bytes: 2,
               preview: '{}',
               bodyDigest: 'sha256:0',
+              universe: { kind: 'canonical' as const },
               foreignCanaryHits: [],
             },
           ],
@@ -155,7 +157,7 @@ function runtime(llm: SwarmLlmPort) {
       roleDenialCount: () => 0,
     },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
@@ -249,7 +251,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
         'active_children=0 ' +
           'get_only_paths=1 ' +
           'idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
-          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ' +
+          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/1 ' +
           'route_ledger=0d/1s unsent_operations=0 live_routes=1 ' +
           'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0 ' +
           'open_work(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1) route_coverage=',
@@ -363,7 +365,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const openWork = (n: number) =>
       `open_work(unsent_source_reads=${n} unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1)`
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ` +
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/1 ` +
       `route_ledger=${n}d/1s unsent_operations=${n} live_routes=1 ` +
       `verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=${n} ` +
       `${openWork(n)} route_coverage=`
@@ -377,7 +379,9 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const [first, ...facts] = progressOf(1)
     assert.ok(first!.endsWith('/route-coverage.json'))
     assert.deepEqual(facts, [
-      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) untested=anonymous]',
+      '[host facts] unproved_served_claims=1 [GET /api/items/:id (authz,input_execution,header_contract) ' +
+        'coverage=single_persona_2xx served=alice untested=anonymous,bob proves=0]',
+      '[host facts] unvisited_source_dirs=1 [src/]',
       `${UNSENT}3 [GET /api/a; GET /api/b; GET /api/c]`,
     ])
     // After a session's first footer only the runway, the worker counts, the coverage file pointer and

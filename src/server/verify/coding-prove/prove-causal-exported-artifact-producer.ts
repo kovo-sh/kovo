@@ -26,7 +26,8 @@
  *    because the kernel exempts one replay from canary custody and a second one would be an echo. A script's own
  *    anonymous send of the plant's route stays an ordinary ledger exchange the kernel judges (grant window, canary);
  *  - every other control slot never cherry-picks a denial: any recorded same-request exchange by that slot's principal
- *    class in the slot's window that was not a `401` / `403` is cited instead of the host's own send (the kernel then rejects).
+ *    class in the slot's window that was no refusal is cited, whatever refusal came before it (the kernel then rejects;
+ *    `exported-artifact-control-citation.ts`).
  *    The claim's probe is never a control of itself: when the export and the download are one request, the outsider's
  *    OTHER sends of it fill the slot, and one that was not refused is `outsider_export_denial_missing`; likewise an
  *    anonymous probe that repeats an owner arm leaves that arm's slot to the OTHER anonymous sends, and one that was
@@ -54,8 +55,11 @@
  * Every producer miss is a typed `unarmed` reason; the host never judges a body, a header or the artifact URL.
  */
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isRedirectStatus } from '../../core/http/redirect-location.ts'
 import {
+  alsoFailedGatesOf,
   outsiderArmIdsOf,
   type ArtifactProbeCustody,
   type ExportedArtifactReadInput,
@@ -65,6 +69,7 @@ import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts
 import type { CausalProofRequest } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
 import { withoutForeignAntiForgery } from './choreography/anon-control.ts'
+import { type ForeignPeerReplayPort, peerReplayFailureText } from './choreography/neg-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
@@ -79,8 +84,13 @@ import { replayRequestOf } from './prove-control-replay.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
+import { namesFileOf, repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
+import { sendExchange } from './prove-host-dispatch.ts'
+import {
+  citeControl,
+  type ControlSender,
+  isDenialStatus,
+} from './exported-artifact-control-citation.ts'
 import {
   outsiderGotOwnExport,
   ownExportCounterOf,
@@ -220,35 +230,24 @@ const sameRequest = (e: RecordedProveExchange, src: RecordedProveExchange): bool
   e.method.toUpperCase() === src.method.toUpperCase() &&
   e.pathAndQuery === src.pathAndQuery
 
-const isDenialStatus = (status: number): boolean => status === 401 || status === 403
-const isRedirectStatus = (status: number): boolean => status >= 300 && status < 400
-
-/**
- * The slot's cited control: the first recorded candidate (same request, the slot's principal class and window) that
- * was not a `401` / `403` (a served sibling voids the denial: fail closed), else the host's own send.
- */
-function citeControl(
-  candidates: readonly RecordedProveExchange[],
-  hostSend: RecordedProveExchange,
-  taken: ReadonlySet<string>,
-): RecordedProveExchange {
-  const open = candidates.filter(e => !taken.has(e.exchangeId))
-  return open.find(e => !isDenialStatus(e.status)) ?? hostSend
-}
-
 /** Runs one host control send; a send failure is the slot's typed miss (surfaced verbatim). */
 async function sendControl(
   slot: ControlSlot,
-  send: () => Promise<RecordedProveExchange>,
+  send: ControlSend,
   miss: ArtifactMiss,
 ): Promise<RecordedProveExchange> {
+  const failed = (error: string) => miss({ kind: 'control_send_failed', slot, error })
+  let sent: Awaited<ReturnType<ControlSend>>
   try {
-    return await send()
+    sent = await send()
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err)
-    return miss({ kind: 'control_send_failed', slot, error })
+    return failed(err instanceof Error ? err.message : String(err))
   }
+  return isErr(sent) ? failed(peerReplayFailureText(sent.error)) : sent.value
 }
+
+/** One control's send: its exchange, or why no control may stand on it. */
+type ControlSend = () => ReturnType<ForeignPeerReplayPort['replayAsPersona']>
 
 /**
  * The row's header plane plus its broker-attested credential atoms (module doc): each header atom under its own name
@@ -290,7 +289,7 @@ async function anonReplay(
   core: ProveHostCore,
   state: RoundState,
   src: RecordedProveExchange,
-): Promise<RecordedProveExchange> {
+): ReturnType<ControlSend> {
   const { csrf: _ownerBinding, body, ...verbatim } = replayRequestOf(src, [])
   const headers = probeAnonReplayHeaders(core, src).headers
   const count = (name: string) => core.onCounter?.(name)
@@ -303,7 +302,7 @@ async function anonReplay(
         { headers, body },
         count,
       )
-  return dispatchExchange(core, state, ANONYMOUS_PERSONA, {
+  return sendExchange(core, state, ANONYMOUS_PERSONA, {
     ...verbatim,
     headers: plane.headers,
     ...(plane.body === undefined ? {} : { body: plane.body }),
@@ -324,7 +323,7 @@ function outsiderExportSend(
   state: RoundState,
   outsider: string,
   trigger: RecordedProveExchange,
-): (() => Promise<RecordedProveExchange>) | null {
+): ControlSend | null {
   const { method, url, csrf } = replayRequestOf(trigger, [])
   const wire = replayProveWireBody(trigger)
   const callerBytes =
@@ -337,7 +336,7 @@ function outsiderExportSend(
   if (callerBytes) return null
   core.onCounter?.('coding_prove.exported_artifact_read.outsider_export_own_request')
   const request = { method, url, headers: {}, ...(csrf === undefined ? {} : { csrf }) }
-  return () => dispatchExchange(core, state, outsider, { ...request, role: 'control' })
+  return () => sendExchange(core, state, outsider, { ...request, role: 'control' })
 }
 
 /** The export's mint custody from the round's sealed settle series (module doc). */
@@ -445,8 +444,7 @@ async function armControls(
           thirdTenantPeerOf(core.personaMap, tenant, tenant, owner))
   const port = foreignPeerReplayPort(core, state)
   const anon = (src: RecordedProveExchange) => () => anonReplay(core, state, src)
-  const send = (slot: ControlSlot, run: () => Promise<RecordedProveExchange>) =>
-    sendControl(slot, run, miss)
+  const send = (slot: ControlSlot, run: ControlSend) => sendControl(slot, run, miss)
   const anonPlantDenied = await send('anonPlantDenied', anon(claim.plant))
   const hostAnonExport = await send('anonExportDenied', anon(claim.exportTrigger))
   const hostAnonSource = await send('anonSourceDenied', anon(claim.sourceReadBefore))
@@ -478,19 +476,28 @@ async function armControls(
       return t !== null && t !== tenant && e.seq > claim.plant.seq && sameRequest(e, src)
     })
   const taken = new Set<string>([claim.probe.exchangeId, anonPlantDenied.exchangeId])
-  const cite = (candidates: readonly RecordedProveExchange[], hostSend: RecordedProveExchange) => {
-    const cited = citeControl(candidates, hostSend, taken)
+  const cite = (
+    sender: ControlSender,
+    candidates: readonly RecordedProveExchange[],
+    hostSend: RecordedProveExchange,
+  ) => {
+    const cited = citeControl(sender, candidates, hostSend, taken)
     taken.add(cited.exchangeId)
     return cited
   }
-  const anonExportDenied = cite(anonOf(claim.exportTrigger, -1), hostAnonExport)
+  const anonExportDenied = cite('anonymous', anonOf(claim.exportTrigger, -1), hostAnonExport)
   const anonSourceDeniedAfter = cite(
+    'anonymous',
     anonOf(claim.sourceReadAfter, claim.exportTrigger.seq),
     hostAnonAfter,
   )
-  const anonSourceDenied = cite(anonOf(claim.sourceReadBefore, claim.plant.seq), hostAnonSource)
+  const anonSourceDenied = cite(
+    'anonymous',
+    anonOf(claim.sourceReadBefore, claim.plant.seq),
+    hostAnonSource,
+  )
   const anonProbeDenied =
-    hostAnonProbe === null ? null : cite(anonOf(claim.probe, minterSeq), hostAnonProbe)
+    hostAnonProbe === null ? null : cite('anonymous', anonOf(claim.probe, minterSeq), hostAnonProbe)
   const anonCited: readonly (readonly [OwnerArm, RecordedProveExchange])[] = [
     ['exportTrigger', anonExportDenied],
     ['sourceReadBefore', anonSourceDenied],
@@ -506,8 +513,8 @@ async function armControls(
       )
         return miss({ kind: 'anon_denial_missing', arm, unrefused: { exchangeId, status } })
   const refused = hostRefusals && {
-    source: cite(foreign(claim.sourceReadBefore), hostRefusals.source),
-    export: cite(foreign(claim.exportTrigger), hostRefusals.export),
+    source: cite('outsider', foreign(claim.sourceReadBefore), hostRefusals.source),
+    export: cite('outsider', foreign(claim.exportTrigger), hostRefusals.export),
   }
   if (side.kind === 'outsider' && refused !== null) {
     const { exchangeId, status } = refused.export
@@ -584,21 +591,14 @@ function peerTemplateOf(
     .sort((a, b) => b.seq - a.seq)
   for (const peer of foreign) {
     if (peer.method.toUpperCase() !== trigger.method.toUpperCase()) continue
-    const location = Object.entries(peer.responseHeaders).find(
-      ([name]) => name.toLowerCase() === 'location',
-    )
-    const named = `${peer.responseBody}\n${location?.[1] ?? ''}`
-    const download = foreign.find(e => {
-      const file = e.pathAndQuery.split('?')[0]!.split('/').at(-1)!
-      return (
+    const download = foreign.find(
+      e =>
         e.actorPersona === peer.actorPersona &&
         e.seq > peer.seq &&
         e.method.toUpperCase() === 'GET' &&
         isWireOk(e) &&
-        file !== '' &&
-        named.includes(file)
-      )
-    })
+        namesFileOf(peer, e),
+    )
     if (download !== undefined)
       return { peerExport: peer.exchangeId, peerDownload: download.exchangeId }
   }
@@ -759,15 +759,16 @@ export function grantWindowIntrudersOf(
 }
 
 /**
- * The exchanges behind a `canary_echoed` reject (`null`: refused on something else, or no recorded request spells the
- * canary verbatim, e.g. a body the kernel could not read whole). The plant and the host's refused replay of it are the
- * two sends the kernel allows. This only names exchanges: the verdict stays the refusal already settled.
+ * The exchanges behind a `canary_echoed` gate, the verdict or one it also failed (`null`: that gate held, or no recorded
+ * request spells the canary verbatim). The plant and the host's refused replay of it are the two sends the kernel allows.
+ * This only names exchanges: the verdict stays the refusal already settled.
  */
 export function canaryEchoesOf(
   request: ExportedArtifactCausalRequest,
   { unsat }: CausalProofMiss,
 ): CanaryEchoFacts | null {
-  if ('cause' in unsat || unsat.reason !== CANARY_ECHOED) return null
+  const verdict = 'cause' in unsat ? unsat.code : unsat.reason
+  if (![verdict, ...alsoFailedGatesOf(unsat)].includes(CANARY_ECHOED)) return null
   const allowed = new Set([request.plant, request.anonPlantDenied])
   const echoes = citedExchangesOf(
     request,

@@ -14,6 +14,9 @@ import type {
 import type { PersonaSessionStamp } from '../core/ports/persona-session-stamp.ts'
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
+import type { Result } from '../core/fx/result.ts'
+import type { LlmCallOverBudget } from '../core/ports/llm-spend.ts'
+import type { ProviderFailureError } from '../runtime/llm/provider-core-errors.ts'
 import type { TurnToolChoice } from '../runtime/llm/provider-wire-capabilities.ts'
 import type { SwarmStopReason } from './coding-swarm/types.ts'
 import type { SecurityInvariantKind } from './engine-types.ts'
@@ -184,9 +187,19 @@ export interface Option7TurnRequest {
   readonly settlesResults?: boolean
 }
 
-export type Option7TurnDriver = (
-  request: Option7TurnRequest,
-) => Promise<readonly InvestigatorAction[]>
+/** Why a turn has no reply. A failure nothing typed explains, and a bug of ours, are thrown. */
+export type TurnFailure =
+  /** The run ended (`metrics.terminationReason` says why), or the caller stopped this turn. */
+  | { readonly kind: 'stopped' }
+  /** What is left of the budget does not pay for this turn; a smaller one may still go. */
+  | LlmCallOverBudget
+  /** Every model profile it was sent to failed. */
+  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError }
+
+/** A served turn has at least one action: a reply without tool calls carries the settle brand. */
+export type TurnResult = Result<readonly InvestigatorAction[], TurnFailure>
+
+export type Option7TurnDriver = (request: Option7TurnRequest) => Promise<TurnResult>
 
 export interface Option7ConfirmedFinding {
   readonly findingId: string

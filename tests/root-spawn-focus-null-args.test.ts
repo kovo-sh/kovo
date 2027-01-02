@@ -10,7 +10,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
 const board = () => new SwarmBoard()
 const GENERAL = {
-  ...{ duty: 'prover', source: 'black_box', attempt: null, forkFrom: null },
+  ...{ duty: 'prover', attempt: null, forkFrom: null },
   ...{ lead: null, packet: null },
 }
 
@@ -21,41 +21,28 @@ describe('parseSpawnFocus null optional args', () => {
         { duty: 'prover', mode: null, lead: null, attempt: null },
         board(),
         () => null,
-        'black_box',
       ),
       GENERAL,
     )
     assert.deepEqual(
-      parseSpawnFocus({ duty: 'prover' }, board(), () => null, 'black_box'),
+      parseSpawnFocus({ duty: 'prover' }, board(), () => null),
       GENERAL,
     )
   })
 
   it('still rejects genuinely invalid values', () => {
     const b = board()
-    assert.equal(
-      typeof parseSpawnFocus({ duty: 'prover', lead: 'x' }, b, () => null, 'black_box'),
-      'string',
-    )
-    assert.equal(
-      typeof parseSpawnFocus({ duty: 'prover', lead: 1.5 }, b, () => null, 'black_box'),
-      'string',
-    )
-    assert.equal(
-      typeof parseSpawnFocus({ duty: 'prover', lead: 1 }, b, () => null, 'black_box'),
-      'string',
-    )
+    assert.equal(typeof parseSpawnFocus({ duty: 'prover', lead: 'x' }, b, () => null), 'string')
+    assert.equal(typeof parseSpawnFocus({ duty: 'prover', lead: 1.5 }, b, () => null), 'string')
+    assert.equal(typeof parseSpawnFocus({ duty: 'prover', lead: 1 }, b, () => null), 'string')
     for (const mode of ['audit', '', 1])
-      assert.equal(
-        typeof parseSpawnFocus({ duty: 'prover', mode }, b, () => null, 'black_box'),
-        'string',
-      )
+      assert.equal(typeof parseSpawnFocus({ duty: 'prover', mode }, b, () => null), 'string')
   })
 
   it('treats an empty or single-attempt value as a plain spawn', () => {
     for (const attempt of [{}, { k: 1 }, { k: 0 }, { group: 'g', k: 1 }, { group: '', k: 1 }])
       assert.deepEqual(
-        parseSpawnFocus({ duty: 'prover', attempt }, board(), () => null, 'black_box'),
+        parseSpawnFocus({ duty: 'prover', attempt }, board(), () => null),
         GENERAL,
         JSON.stringify(attempt),
       )
@@ -74,7 +61,7 @@ describe('parseSpawnFocus null optional args', () => {
       { group: 7, k: 1 },
     ])
       assert.match(
-        String(parseSpawnFocus({ duty: 'prover', attempt }, board(), () => null, 'black_box')),
+        String(parseSpawnFocus({ duty: 'prover', attempt }, board(), () => null)),
         /omit both for an area spawn; .*there is no mode argument$/,
         JSON.stringify(attempt),
       )
@@ -85,11 +72,9 @@ describe('parseSpawnFocus null optional args', () => {
       { duty: 'prover', lead: null, attempt: { group: ' g ', k: 2 } },
       board(),
       () => null,
-      'black_box',
     )
     assert.deepEqual(f, {
       duty: 'prover',
-      source: 'black_box',
       attempt: { group: 'g', k: 2 },
       forkFrom: null,
       lead: null,

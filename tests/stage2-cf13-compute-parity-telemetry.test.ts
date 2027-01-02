@@ -48,6 +48,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NOTHING_READ } from './helpers/review-offer.ts'
 import { realScanRuntime } from './helpers/real-scan-seam.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -333,7 +334,7 @@ describe('runs end on operator budgets, never on a turn count', () => {
       storage,
       signal,
       run: storage.run(runId),
-      // No profile to serve: an ADMITTED turn fails typed, a refused one returns no actions.
+      // No profile to serve: an ADMITTED turn fails, a refused one is `stopped`.
       pool: [],
       secrets: [],
       metrics,
@@ -363,16 +364,16 @@ describe('runs end on operator budgets, never on a turn count', () => {
       })
     assert.equal(admitted, TURNS)
     spend(10)
-    assert.deepEqual(await turn(TURNS), [])
+    assert.deepEqual(await turn(TURNS), err({ kind: 'stopped' }))
     assert.equal(metrics.terminationReason, 'budget_exhausted')
   })
 
   it('the live turn driver refuses the first turn past the deadline or after an abort', async t => {
     const late = await driverOn(t, Date.now() - 1)
-    assert.deepEqual(await late.turn(0), [])
+    assert.deepEqual(await late.turn(0), err({ kind: 'stopped' }))
     assert.equal(late.metrics.terminationReason, 'timed_out')
     const cancelled = await driverOn(t, Date.now() + 60_000, AbortSignal.abort())
-    assert.deepEqual(await cancelled.turn(0), [])
+    assert.deepEqual(await cancelled.turn(0), err({ kind: 'stopped' }))
     assert.equal(cancelled.metrics.terminationReason, 'aborted')
   })
 

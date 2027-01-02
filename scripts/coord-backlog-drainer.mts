@@ -16,7 +16,6 @@ import {
 } from './lib/coord-backlog-drainer-capacity.mts'
 import type { ProbedNode } from './lib/coord-backlog-drainer-capacity.mts'
 import {
-  checkWave,
   isCodingLease,
   lockWave,
   planWave,
@@ -24,10 +23,13 @@ import {
   readDrainerFleet,
   reconcileMergedClaims,
   releaseUnstartedClaims,
-  unstartedWaveJobs,
+  WAVE_LOG,
 } from './lib/coord-backlog-drainer.mts'
 import type { StartingWave, WaveFeed } from './lib/coord-backlog-drainer.mts'
+import { releaseAbandonedClaims, startableJobs } from './lib/coord-backlog-drainer-claims.mts'
+import type { OwnersUnread } from './lib/coord-backlog-orphans.mts'
 import { planSkipReporter } from './lib/coord-backlog-drainer-brief.mts'
+import { refusedTickets } from './lib/coord-backlog-drainer-refused.mts'
 import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
 import { startDispatch } from './lib/coord-backlog-drainer-launch.mts'
@@ -39,7 +41,6 @@ import {
   readRequeueState,
   requeueStatePath,
   settleDispatchExit,
-  transientRetryIds,
 } from './lib/coord-backlog-drainer-requeue.mts'
 import { proofGtBufferStarved } from './lib/value-stream-dbr-cohort.mts'
 import {
@@ -103,6 +104,9 @@ const USAGE =
   "  scripts/lib/coord-backlog-drainer*.mts) with the main ref; once the checkout holds main's newer drainer code it\n" +
   '  hands the lock to a successor on that code (DRAINER_CODE_RELOADED <old> -> <new>). A successor that dies before\n' +
   '  taking the lock hands it back (DRAINER_RELOAD_FAILED) and that code is never retried.\n' +
+  '  Every tick opens the rows this drainer claimed, and starts the wave streams it started, that no process, DAG run,\n' +
+  '  branch or merge ticket works on any more. One whose job ran and ended without a branch waits for a person:\n' +
+  '  `coord-backlog.mts release` opens a row; a wave stream is dispatched by hand.\n' +
   '  Auto-requeue (no coordinator wake): a dispatch exit 75 (QUEUE_WAIT_TIMEOUT) with live upstream branches releases\n' +
   '  its unstarted claims after a 60s backoff (<= 4x per item); an exit 1 whose failed nodes are only still-queued on\n' +
   '  the merge train is delegated; one refused for an unattested head / PRECHECK_CONFLICT re-dispatches (<= 2x).\n'
@@ -210,13 +214,12 @@ function takeLock(path: string): number | null {
 }
 
 /**
- * Lane-1 feed: approved, unlaunched, unlanded wave-ledger streams whose dependency waves landed on the main ref. A
+ * Lane-1 feed: approved, unlanded wave-ledger streams whose dependency waves landed on the main ref, started or not. A
  * ledger with no approved unfinished wave never touches git. `recallWaves`: the recall-room waves Lane 0 plans first.
  */
 function readWaveFeed(
   env: NodeJS.ProcessEnv,
   trainQueue: string,
-  retrying: ReadonlySet<string>,
 ): {
   feed: WaveFeed
   held: WaveHold[]
@@ -236,10 +239,7 @@ function readWaveFeed(
       .filter(wave => isRecallRoom(wave.room))
       .map(wave => wave.wave),
   )
-  // A stream released for a transient retry launches again although its branch exists (the dispatch resumes it).
-  const unstarted = new Set(unstartedWaveJobs(ready, REPO_DIR).map(job => job.stream))
-  const launchable = ready.filter(job => unstarted.has(job.stream) || retrying.has(job.stream))
-  return { feed: { ledgerPath, ready: launchable }, held, recallWaves }
+  return { feed: { ledgerPath, ready }, held, recallWaves }
 }
 
 /** `--mode` / `--pause` / `--resume` / `--status`: the policy file only (no drainer lock, no tick). */
@@ -410,7 +410,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       if (!published) subsystem.release()
     }
     if (!published) return { reason: 'backlog-changed', detail: {} } as const
-    const stdoutPath = join(dirname(manifestPath), 'dispatch.stdout.log')
+    const stdoutPath = join(dirname(manifestPath), WAVE_LOG)
     const child = await startDispatch({
       command,
       stdoutPath,
@@ -418,7 +418,6 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       env,
       backlog,
       ids,
-      launches,
       releaseLocks: subsystem.release,
     })
     const closed = new Promise<void>(resolve => {
@@ -471,12 +470,13 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
           let releaseError: string | null = null
           if (code === DISPATCH_USAGE_EXIT && launchError === undefined) {
             try {
-              released = releaseUnstartedClaims(backlog, ids, REPO_DIR, launches)
+              released = releaseUnstartedClaims(backlog, ids, REPO_DIR)
             } catch (err) {
               releaseError = (err as Error).message
             }
           }
-          const retained = ids.filter(id => !released.includes(id))
+          const streams = launches?.claims.map(claim => claim.stream) ?? []
+          const retained = ids.filter(id => !released.includes(id) && !streams.includes(id))
           const message =
             `${failure}.` +
             (released.length ? ` Released unstarted claims ${released.join(', ')}.` : '') +
@@ -509,6 +509,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   let lastHeld = '[]'
   let lastDrum = ''
   const reportSkips = planSkipReporter(emit)
+  const refusals = refusedTickets(REPO_DIR, env, emit)
   const policyPath = drainerPolicyPath(env)
   // drainer.coding_wip_uninflated_ticks: ticks whose live non-coding leases stayed out of coding WIP (C89 E4).
   let codingWipUninflatedTicks = 0
@@ -527,8 +528,25 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     if (reconciled.length)
       emit(
         { status: 'reconciled', reconciled, dryRun: lock === null },
-        `reconciled merged claims to done: ${reconciled.map(r => `${r.id}@${r.sha.slice(0, 12)}`).join(', ')}`,
+        `reconciled landed tickets to done: ${reconciled.map(r => `${r.id}@${r.sha.slice(0, 12)}`).join(', ')}`,
       )
+    // Then the drainer's own claims that nothing works on any more are open again.
+    const running = new Set(childWaves().flatMap(wave => wave.jobs.map(job => job.stream)))
+    const asked = { env, backlog, repoDir: REPO_DIR, stateDir, running }
+    const unchecked = ({ source, why }: OwnersUnread) =>
+      emit(
+        { status: 'claims-unchecked', source, why },
+        `claims-unchecked: cannot read ${source} (${why}); what it could be about stays`,
+      )
+    if (lock !== null) {
+      const given = releaseAbandonedClaims(asked)
+      if (!given.ok) unchecked(given.error)
+      else if (given.value.length) {
+        const ids = given.value
+        emit({ status: 'reopened', ids }, `reopened abandoned claims: ${ids.join(', ')}`)
+        items = readBacklog(backlog)
+      }
+    }
     // Operator policy, reread every tick: paused plans nothing.
     const { policy } = readDrainerPolicy(policyPath)
     if (policy.mode === 'paused') return void blocked('policy-paused', { policyPath })
@@ -548,11 +566,13 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     let probed: Promise<readonly ProbedNode[]> | null = null
     const probe = () => (probed ??= probeFleetNodes(env))
     const now = Date.now()
-    // Requeued items wait out their backoff; transient-retry wave streams relaunch over their existing branch.
-    const requeue = readRequeueState(requeueStatePath(stateDir))
-    const backedOff = backedOffIds(requeue, now)
-    const retrying = transientRetryIds(requeue)
-    const { feed: waveFeed, held: waveHeld, recallWaves } = readWaveFeed(env, trainQueue, retrying)
+    const { feed, held: waveHeld, recallWaves } = readWaveFeed(env, trainQueue)
+    const startableStreams = startableJobs(feed.ready, asked)
+    for (const unread of startableStreams.unread) unchecked(unread)
+    refusals.refresh(startable, feed.ready)
+    const waveFeed = { ...feed, ready: startableStreams.jobs }
+    // Requeued items wait out their backoff. Read last: a dispatch seen to have ended may have just written its wait.
+    const backedOff = backedOffIds(readRequeueState(requeueStatePath(stateDir)), now)
     // Report a changed set of held approved waves (dependencies unknown / not landed) once, not every tick.
     if (JSON.stringify(waveHeld) !== lastHeld) {
       lastHeld = JSON.stringify(waveHeld)
@@ -578,13 +598,14 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     // Drum: open rows feeding the active value-stream-drum.json drum plan after war room / recall, before main.
     const drumLane = drainerDrumLane(startable, env)
     lastDrum = reportDrumLane(drumLane, lastDrum, emit)
+    const waits = (id: string) => backedOff.has(id) || refusals.holds(id)
     // War-room backfill plans last, only into gated spare capacity.
     const passes = [
       ...drainerPasses(warRoom, lane0, drumLane.ids),
       ...(warRoom?.backfill.size
         ? [{ lane: 'backfill' as const, keep: (id: string) => warRoom.backfill.has(id) }]
         : []),
-    ].map(pass => ({ ...pass, keep: (id: string) => !backedOff.has(id) && pass.keep(id) }))
+    ].map(pass => ({ ...pass, keep: (id: string) => !waits(id) && pass.keep(id) }))
     // A dry run dispatches nothing, so its planned Lane 0 streams are reserved for the later pass by hand.
     const dryRunReserved: StartingWave[] = []
     let started = false
@@ -605,11 +626,11 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
           )
       }
       // Each pass keeps its own streams in both feeds: backlog rows and the lane-1 wave jobs (`waveFeed`).
-      const plan = await planWave(
-        startable.filter(item => keep(item.id)),
-        passFleet,
-        { ...config, waveFeed: { ...waveFeed, ready: waveFeed.ready.filter(r => keep(r.stream)) } },
-      )
+      const plan = await refusals.admit(keep, kept => {
+        const ready = waveFeed.ready.filter(r => kept(r.stream))
+        const rows = startable.filter(item => kept(item.id))
+        return planWave(rows, passFleet, { ...config, waveFeed: { ...waveFeed, ready } })
+      })
       reportSkips(lane, plan)
       if (plan.status === 'blocked') {
         const { status: _, reason, ...detail } = plan
@@ -647,7 +668,6 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
 
       const { wave } = plan
       const { skippedBriefLint, repeatPatchSkipped } = wave
-      checkWave(wave, env, REPO_DIR)
       const ids = wave.items.map(item => item.id)
       const { command, manifestPath, manifest, briefs, launches } = wave
       const lanesById = Object.fromEntries(ids.map((id, i) => [id, wave.lanes[i]]))

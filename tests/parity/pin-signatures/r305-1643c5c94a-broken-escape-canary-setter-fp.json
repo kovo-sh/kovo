@@ -1,0 +1,4 @@
+{
+  "id": "r305-1643c5c94a-broken-escape-canary-setter-fp",
+  "signature": "protocol_state/csrf_bypass_intervening_mutation"
+}

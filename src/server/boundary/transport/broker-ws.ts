@@ -9,7 +9,6 @@ import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-tr
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
-import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import {
   hasDestructiveContent,
   isValidWebsocketSubprotocol,
@@ -19,6 +18,7 @@ import { boundSignal, requireWebsocketResult, websocketResponse } from './pipeli
 import type { ExchangeHooks, WebsocketWireResult } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
+import { loadSourceOf } from './broker-fork-admission.ts'
 import { quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { openPersonaChannel } from './broker-jar-incarnation.ts'
 import type {
@@ -46,6 +46,8 @@ import {
 } from './broker-ws-upgrade-credentials.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
+import { heldBackError } from './broker-errors.ts'
+import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import {
   type FrameLog,
@@ -435,9 +437,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
   ): Promise<BrokerWebsocketResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (single hop) -> ws Transport -> PROJECTORS.
     const hooks = this.wsExchangeHooks(req, grant)
-    return requireWebsocketResult(
-      await this.runPipeline({ protocol: 'ws', websocket: req, grant, signal }, hooks, 0),
-    )
+    const done = await this.runPipeline({ protocol: 'ws', websocket: req, grant, signal }, hooks, 0)
+    return requireWebsocketResult(unwrapOrThrow(done, heldBackError))
   }
 
   /**
@@ -470,13 +471,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
       maxBytes!: number,
       timeoutMs!: number,
       started!: number
-    let deadline!: AbortSignal,
-      secrets!: NamedSecret[],
-      targetClassOverride: TargetClass | undefined
-    let wsTargetClass!: TargetClass,
-      wsScopeRunKey!: string,
-      admissionLane!: string,
-      wsTelemetryRunId!: string | null
+    let deadline!: AbortSignal, secrets!: NamedSecret[]
+    let wsScopeRunKey!: string, admissionLane!: string, wsTelemetryRunId!: string | null
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
     let wsLive!: ReturnType<WsConversationCustody['begin']>
     const deny: (origin: string, reason: string, code?: string) => never = (
@@ -569,11 +565,6 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           grant,
         )
         secrets = wsRedactionSecrets(grant, req.secrets, this.getRegisteredSecrets(wsScopeRunKey))
-        targetClassOverride = this.resolveTargetClassOverride(grant)
-        wsTargetClass = classifyTargetClass(initialOrigin, {
-          allowLocalLab: localLab,
-          ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-        })
         wsTelemetryRunId = wsScopeRunKey === 'default' ? null : wsScopeRunKey
         const addresses = await this.resolveAndCheckAddresses(
           url.hostname,
@@ -639,7 +630,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             signal,
             event: {
               kind: 'broker.quiesce.ws_gated',
-              targetClass: () => wsTargetClass,
+              from: loadSourceOf(initialOrigin, lane),
               reason,
               storage: grant.storage,
             },
@@ -653,7 +644,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           origin: initialOrigin,
           forkDial,
         })
-        const releaseSlot = await this.admitWithinBudget(
+        const slot = await this.admitWithinBudget(
           initialOrigin,
           admissionLane,
           boundSignal(ctx),
@@ -665,11 +656,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
               deadline,
               false,
               undefined,
-              localLab,
               wsScopeRunKey,
               {
-                resolvedIp: chosen.address,
-                targetClassOverride,
                 storage: grant.storage,
                 admissionBudgetMs: timeoutMs,
                 lane: admissionLane,
@@ -679,6 +667,11 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           quiesce.release()
           throw err
         })
+        if (isErr(slot)) {
+          quiesce.release()
+          return slot.error
+        }
+        const releaseSlot = slot.value
         const channel = openPersonaChannel(this.lineageRegistry, wsScopeRunKey, personaHandle) // DJ-RCP S2 CE-16
         const sentFrames = sendMessages.length + gqlFrames.length > 0
         ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
@@ -739,6 +732,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           },
           graphqlWs: gqlPlan,
         }
+        return null
       },
       'response-capture': ctx => {
         raw = websocketResponse(ctx)
@@ -746,7 +740,6 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
         if (raw.upgradeStatus !== null) {
           this.recordStatus(initialOrigin, raw.upgradeStatus, grant.audit, {
             runId: wsTelemetryRunId,
-            targetClass: wsTargetClass,
             storage: grant.storage,
             lane: admissionLane,
           })

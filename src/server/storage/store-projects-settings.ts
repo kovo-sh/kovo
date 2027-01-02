@@ -2,16 +2,18 @@
  * `ProjectsRepository` layer: project create/update, lab configuration, and sandbox write allowlist.
  */
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
-  assetOriginForEnvironment,
-  isLocalLabEnvEnabled,
+  assetOriginForProject,
+  isLabProject,
   isSameSandboxWriteRule,
+  labAssetOrigin,
   LabSeedCommandRetiredError,
   legacyLabSeedCommandMigration,
   maxProjectSeeds,
   sandboxWriteAllowlistSchema,
+  seedOriginSchema,
   shortText,
 } from '../../domain.ts'
 import type {
@@ -81,7 +83,7 @@ function unmaskLabConfigEnv(next: LabConfig | null, stored: LabConfig | null): L
 function applySandboxWriteRuleChange(
   stored: readonly ApprovedEndpointPattern[],
   change: SandboxWriteRuleChange,
-  environment: Parameters<typeof assetOriginForEnvironment>[0],
+  originSchema: ReturnType<typeof assetOriginForProject>,
 ): ApprovedEndpointPattern[] {
   const normalize = (rule: SandboxWriteRuleKey): SandboxWriteRuleKey => {
     const pathPattern = rule.pathPattern.trim()
@@ -89,7 +91,7 @@ function applySandboxWriteRuleChange(
       throw new Error('Allowlist path pattern must start with "/".')
     }
     return {
-      origin: assetOriginForEnvironment(environment).parse(rule.origin),
+      origin: originSchema.parse(rule.origin),
       method: rule.method.trim().toUpperCase(),
       pathPattern,
     }
@@ -149,16 +151,11 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
   createProject(input: z.output<typeof newProject>) {
     return this.session.operate(input, () => {
       if (legacyLabSeedCommandMigration(input.labConfig)) throw new LabSeedCommandRetiredError()
-      const environment = input.environment ?? 'public'
-      const originValidator = assetOriginForEnvironment(environment)
+      const originValidator = seedOriginSchema(input.seeds)
       const validatedSeeds = [...new Set(input.seeds.map(seed => originValidator.parse(seed)))]
       const labConfig =
-        environment === 'local-lab' && input.labConfig
-          ? (input.labConfig.enabled || input.labConfig.iastEnabled) && !isLocalLabEnvEnabled()
-            ? (() => {
-                throw new Error('Enabling local-lab execution requires KOVO_ALLOW_LOCAL_LAB=1.')
-              })()
-            : input.labConfig
+        isLabProject({ seeds: validatedSeeds }) && input.labConfig
+          ? input.labConfig
           : input.labConfig?.enabled || input.labConfig?.iastEnabled
             ? (() => {
                 throw new Error(
@@ -173,7 +170,6 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           workspaceId: this.session.workspace.id,
           tenantId: this.session.tenantId ?? 'default',
           name: redact(input.name),
-          environment,
           seeds: validatedSeeds,
           defaultScope: validatedSeeds,
           labConfig,
@@ -189,7 +185,6 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         })
         .returning()
         .get()
-      const includeSubdomains = environment === 'public' && Boolean(input.includeSubdomains)
       this.session.db
         .insert(tables.projectAssets)
         .values(
@@ -199,34 +194,26 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
             origin,
             source: 'Project seed',
             thirdParty: false,
-            includeSubdomains,
           })),
         )
         .run()
       this.session.event(null, 'project.created', 'Project created.', {
         projectId: project.id,
-        environment: project.environment,
       })
       return { id: project.id }
     })
   }
 
-  updateProject(input: {
-    requestId: string
-    projectId: string
-    name?: string
-    environment?: 'public' | 'local-lab'
-    seeds?: string[]
-  }) {
+  updateProject(input: { requestId: string; projectId: string; name?: string; seeds?: string[] }) {
     return this.session.operate(input, () => {
       const project = this.project(input.projectId)
       const nextName = input.name !== undefined ? redact(shortText.parse(input.name)) : project.name
-      const nextEnvironment = input.environment ?? project.environment
       const rawSeeds = input.seeds ?? project.seeds
       if (rawSeeds.length === 0 || rawSeeds.length > maxProjectSeeds) {
         throw new Error(`Project must have between 1 and ${maxProjectSeeds} seed origins.`)
       }
-      const originValidator = assetOriginForEnvironment(nextEnvironment)
+      // A lab project never turns into one with public sites; an older project with public ones may become a lab.
+      const originValidator = isLabProject(project) ? labAssetOrigin : seedOriginSchema(rawSeeds)
       const nextSeeds = [...new Set(rawSeeds.map(seed => originValidator.parse(seed)))]
       const prevSeeds = new Set(project.seeds)
       const nextSeedSet = new Set(nextSeeds)
@@ -237,45 +224,16 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         ...project.defaultScope.filter(origin => !removedSeeds.has(origin)),
         ...addedSeeds.filter(origin => !project.defaultScope.includes(origin)),
       ]
-      const nextLabConfig = nextEnvironment === 'local-lab' ? project.labConfig : null
-      const environmentChanged = nextEnvironment !== project.environment
-      // Removed lab-only seeds are dropped from inventory with the switch; anything else blocks it.
-      const droppedLabSeeds =
-        environmentChanged && nextEnvironment === 'public'
-          ? this.assertScopeFitsPublic(project, nextDefaultScope, removedSeeds)
-          : []
 
       this.session.db
         .update(tables.projects)
         .set({
           name: nextName,
-          environment: nextEnvironment,
           seeds: nextSeeds,
           defaultScope: nextDefaultScope,
-          labConfig: nextLabConfig,
         })
         .where(eq(tables.projects.id, project.id))
         .run()
-      if (droppedLabSeeds.length > 0) {
-        this.session.db
-          .delete(tables.projectAssets)
-          .where(
-            and(
-              eq(tables.projectAssets.projectId, project.id),
-              inArray(tables.projectAssets.origin, droppedLabSeeds),
-            ),
-          )
-          .run()
-      }
-      // Wildcard subdomain scope is a public-only grant (createProject/addProjectAsset invariant).
-      if (environmentChanged && nextEnvironment !== 'public') {
-        this.session.db
-          .update(tables.projectAssets)
-          .set({ includeSubdomains: false })
-          .where(eq(tables.projectAssets.projectId, project.id))
-          .run()
-      }
-
       if (addedSeeds.length > 0) {
         this.session.db
           .insert(tables.projectAssets)
@@ -286,7 +244,6 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
               origin,
               source: 'Project seed',
               thirdParty: false,
-              includeSubdomains: false,
             })),
           )
           .onConflictDoNothing()
@@ -296,55 +253,15 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
       this.session.event(null, 'project.updated', `Updated project ${nextName}.`, {
         projectId: project.id,
         name: nextName,
-        environment: nextEnvironment,
         seedsCount: nextSeeds.length,
       })
       return {
         id: project.id,
         name: nextName,
-        environment: nextEnvironment,
         seeds: nextSeeds,
         defaultScope: nextDefaultScope,
       }
     })
-  }
-
-  /**
-   * local-lab -> public re-validation (fail closed): every carried-over default-scope origin,
-   * inventory host, and sandbox write-allowlist origin must parse as a public origin, so the
-   * switch never keeps loopback/private/port grants on a public project. Returns the removed
-   * seeds' non-public inventory origins, which the caller deletes with the switch.
-   */
-  private assertScopeFitsPublic(
-    project: { id: string; sandboxWriteAllowlist: readonly ApprovedEndpointPattern[] },
-    nextDefaultScope: readonly string[],
-    removedSeeds: ReadonlySet<string>,
-  ): string[] {
-    const assetOrigins = this.session.db
-      .select({ origin: tables.projectAssets.origin })
-      .from(tables.projectAssets)
-      .where(eq(tables.projectAssets.projectId, project.id))
-      .all()
-      .map(row => row.origin)
-    const notPublic = (origin: string) =>
-      !assetOriginForEnvironment('public').safeParse(origin).success
-    const droppedLabSeeds = assetOrigins.filter(
-      origin => removedSeeds.has(origin) && notPublic(origin),
-    )
-    const rejected = [
-      ...new Set([
-        ...nextDefaultScope,
-        ...assetOrigins.filter(origin => !removedSeeds.has(origin)),
-        ...project.sandboxWriteAllowlist.map(entry => entry.origin),
-      ]),
-    ].filter(notPublic)
-    if (rejected.length > 0) {
-      throw new Error(
-        `Cannot switch project to public: remove ${rejected.length} incompatible ` +
-          `scope/inventory/allowlist origin(s) first (${rejected.join(', ')}).`,
-      )
-    }
-    return droppedLabSeeds
   }
 
   updateProjectLabConfig(input: {
@@ -356,14 +273,9 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
       const project = this.project(input.projectId)
       if (legacyLabSeedCommandMigration(input.labConfig)) throw new LabSeedCommandRetiredError()
       if (input.labConfig?.enabled || input.labConfig?.iastEnabled) {
-        if (project.environment !== 'local-lab') {
+        if (!isLabProject(project)) {
           throw new Error(
             'Local-lab app execution and IAST telemetry are forbidden on public projects.',
-          )
-        }
-        if (!isLocalLabEnvEnabled()) {
-          throw new Error(
-            'Local-lab app execution and IAST telemetry require KOVO_ALLOW_LOCAL_LAB=1 on the server.',
           )
         }
       }
@@ -376,10 +288,9 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           code: retired.code,
         })
       }
-      const nextConfig =
-        project.environment === 'local-lab'
-          ? unmaskLabConfigEnv(input.labConfig, project.labConfig)
-          : null
+      const nextConfig = isLabProject(project)
+        ? unmaskLabConfigEnv(input.labConfig, project.labConfig)
+        : null
       this.session.db
         .update(tables.projects)
         .set({ labConfig: nextConfig })
@@ -404,7 +315,7 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
       const sandboxWriteAllowlist = applySandboxWriteRuleChange(
         project.sandboxWriteAllowlist,
         input.change,
-        project.environment,
+        assetOriginForProject(project),
       )
       this.session.db
         .update(tables.projects)

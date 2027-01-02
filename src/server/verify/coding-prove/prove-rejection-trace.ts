@@ -136,9 +136,10 @@ export function traceOf(
   return exchanges.map((ex, i) => {
     const sentKeys = sentKeysOf(ex)
     const host = ex.wireRequest ? `host:[${ex.wireRequest.hostAddedHeaders.join(',')}] ` : ''
+    const status = ex.sendFailure === undefined ? ex.status : `unanswered:${ex.sendFailure}`
     const line =
       `#${i + 1} ${ex.actorPersona} [${ex.roleTag ?? '-'}] ${ex.method} ${scriptPathOf(ex)} -> ` +
-      `${ex.status} ${mediaTypeOf(ex.responseHeaders)} | sent:[${sentKeys.join(',')}] ${host}` +
+      `${status} ${mediaTypeOf(ex.responseHeaders)} | sent:[${sentKeys.join(',')}] ${host}` +
       `seen:${keyShapeOf(ex.responseJson)}${wireTagsOf(ex, wire)}`
     return clip(line)
   })

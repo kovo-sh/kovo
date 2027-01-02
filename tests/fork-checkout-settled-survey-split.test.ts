@@ -210,7 +210,7 @@ function pooled(t: TestContext) {
     now: () => performance.now(),
     start: async () => ({ kind: 'ready' }),
     exec: io.live.exec,
-    survey: async () => ({ kind: 'forkable' }),
+    survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
     keyOf: () => ({ id: 'template-a' }),
     gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),

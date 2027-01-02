@@ -8,7 +8,6 @@
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import {
   ADA,
   kovoProject,
@@ -16,6 +15,7 @@ import {
   startFirebaseLab,
   WEB_KEY,
 } from '../helpers/firebase-sign-in-lab.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -237,7 +237,7 @@ test('a sign-in that has to change another document says which, and that the see
     () => assert.fail('it signed in'),
     (error: unknown) => error,
   )
-  assert.ok(failed instanceof PersonaAuthError, String(failed))
+  assert.ok(failed instanceof SignInFailed, String(failed))
   assert.ok(failed.message.includes(why), failed.message)
   assert.match(failed.message, /this is the likely reason why the sign-in did not finish/)
   assert.match(failed.message, /let the lab's seed make it\./)

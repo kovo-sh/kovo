@@ -202,7 +202,7 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
       rmSync(dir, { recursive: true, force: true })
     })
     const { id: projectId } = storage.createProject({
-      ...{ requestId: randomUUID(), name: 'Lab', seeds: [origin], environment: 'local-lab' },
+      ...{ requestId: randomUUID(), name: 'Lab', seeds: [origin] },
     })
     const persona = createProjectPersona(storage, {
       ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'User A' },
@@ -212,7 +212,7 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
       },
     })
     const { id: runId } = storage.createRun({
-      ...{ requestId: randomUUID(), projectId, goal: 'refresh', sourceMode: 'public' },
+      ...{ requestId: randomUUID(), projectId, goal: 'refresh' },
       ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 5, budgetRequests: 0 },
       ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
     })

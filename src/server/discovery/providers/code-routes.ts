@@ -12,14 +12,14 @@
  * other record to every approved readable origin (none: the unattributed count is truncation telemetry). Every monorepo
  * workspace unit stays in scope (the host never guesses which sub-app an origin deploys). Extraction ceilings are forwarded as structured truncation records.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { ParamLocation } from '../../../domain.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import { placeDeclaredRoute } from '../graph/world-graph-openapi.ts'
-import { RepoRootUnreadableError } from '../repo-topology.ts'
 import { extractDeclaredRouteIR, multiplexSuffixOf, routeTemplateOf } from '../route-ir/declared-spec-routes.ts'
 import { DECLARED_SPEC_ROUTE_IR_BUDGET } from '../route-ir/walker.ts'
-import { buildSurfaceTopology } from '../surface-topology.ts'
+import { readSurfaceTopology } from '../surface-topology.ts'
 import type {
   DeclaredTransportTemplate, RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile,
 } from '../route-ir/types.ts'
@@ -133,13 +133,16 @@ export function extractCodeRoutesDelta(
   source: CodeRoutesSource, origins: readonly string[], grant: Pick<Grant, 'canRead'>, signal: AbortSignal,
 ): SurfaceDelta {
   if (signal.aborted) throw signal.reason ?? new DOMException('discovery aborted', 'AbortError')
-  try {
-    return routeIRDelta(origins, grant, buildSurfaceTopology(source.root, signal).openapiRoutes, CODE_ROUTES_PROVIDER_ID)
-  } catch (err) {
-    if (!(err instanceof RepoRootUnreadableError)) throw err
-    const limit = DECLARED_SPEC_ROUTE_IR_BUDGET.maxFiles
-    const unreadable = { providerId: CODE_ROUTES_PROVIDER_ID, budget: 'maxFiles', limit, dropped: 1, reason: `unreadable:${err.code}` }
-    return { endpoints: [], params: [], truncations: [unreadable] }
+  const topology = readSurfaceTopology(source.root, signal)
+  if (topology.ok) return routeIRDelta(origins, grant, topology.value.openapiRoutes, CODE_ROUTES_PROVIDER_ID)
+  const { kind, code } = topology.error
+  switch (kind) {
+    case 'root_unreadable': {
+      const limit = DECLARED_SPEC_ROUTE_IR_BUDGET.maxFiles
+      const unreadable = { providerId: CODE_ROUTES_PROVIDER_ID, budget: 'maxFiles', limit, dropped: 1, reason: `unreadable:${code}` }
+      return { endpoints: [], params: [], truncations: [unreadable] }
+    }
+    default: return assertNever(kind, 'RepoRootUnreadable.kind')
   }
 }
 

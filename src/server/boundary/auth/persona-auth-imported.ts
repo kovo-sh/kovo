@@ -7,7 +7,9 @@
  * `auth.exp_refresh.scheduled`); each refresh re-reads custody, so an operator re-import is picked up, an expired
  * credential fails closed instead of being replayed, and one whose bytes did not change is `unchanged`, never renewed.
  */
+import { err, isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import type { FailedAttempt, FailedRenewal } from './sign-in-failure.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
@@ -27,8 +29,8 @@ type ImportedCredential =
       readonly pairs: ReadonlyArray<{ readonly name: string; readonly value: string }>
     }
 
-/** Parse a pasted credential; fails closed on anything that is neither cookie pairs nor a bearer/JWT. */
-function parseImportedCredential(raw: string): ImportedCredential {
+/** Parse a pasted credential; null for anything that is neither cookie pairs nor a bearer/JWT. */
+function parseImportedCredential(raw: string): ImportedCredential | null {
   const value = raw.trim()
   const bearer = bearerOf(value)
   if (bearer) return { headerType: 'bearer', token: bearer }
@@ -52,10 +54,21 @@ function parseImportedCredential(raw: string): ImportedCredential {
       pairs: cookies,
     }
   }
-  throw new PersonaAuthError(
-    'INVALID_CREDENTIALS',
+  return null
+}
+
+/** One reading of the credential: its session, the values that may name its end, and that end. */
+interface Minted {
+  readonly session: MintedPersonaSession
+  readonly values: readonly string[]
+  readonly expiresAt: number | null
+}
+
+const UNUSABLE: FailedRenewal & { kind: 'credentials_refused' } = {
+  kind: 'credentials_refused',
+  message:
     'Imported credential must be a Cookie header (name=value; …), "Bearer <token>", or a JWT.',
-  )
+  observation: null,
 }
 
 export async function importedLoginStrategy(
@@ -68,10 +81,10 @@ export async function importedLoginStrategy(
   signal?: AbortSignal,
   tenantId?: string | null,
   persist = true,
-): Promise<AuthenticateResult> {
+): Promise<Result<AuthenticateResult, FailedAttempt>> {
   /** The credential this strategy last minted (`null` before the login). */
   let served: string | null = null
-  const mint = (mintSignal?: AbortSignal) => {
+  const mint = (mintSignal?: AbortSignal): Result<Minted | 'unchanged', typeof UNUSABLE> => {
     deps.killSwitch.assertAllowed(tenantId ?? null)
     if (mintSignal?.aborted) {
       throw mintSignal.reason instanceof Error
@@ -80,6 +93,7 @@ export async function importedLoginStrategy(
     }
     const custody = readCustody()
     const credential = parseImportedCredential(custody.secret)
+    if (credential === null) return err(UNUSABLE)
     const values =
       credential.headerType === 'bearer'
         ? [credential.token]
@@ -93,7 +107,7 @@ export async function importedLoginStrategy(
       )
     }
     const bytes = credential.headerType === 'bearer' ? credential.token : credential.cookieHeader
-    if (bytes === served) return 'unchanged'
+    if (bytes === served) return ok('unchanged')
     let session: MintedPersonaSession
     if (credential.headerType === 'bearer') {
       session = {
@@ -131,10 +145,12 @@ export async function importedLoginStrategy(
     }
     deps.finishSession(custody.sessionPath, session, persist)
     served = bytes
-    return { session, values, expiresAt }
+    return ok({ session, values, expiresAt })
   }
 
-  const initial = mint(signal)
+  const first = mint(signal)
+  if (isErr(first)) return first
+  const initial = first.value
   if (initial === 'unchanged')
     throw new PersonaAuthError('AUTH_FAILED', 'Imported credential login minted no session.')
   const refreshIntervalSec = refreshIntervalSecOf(
@@ -145,7 +161,7 @@ export async function importedLoginStrategy(
       nowMs: Date.now(),
     }),
   )
-  return {
+  return ok({
     personaId: persona.id,
     handle: persona.handle,
     adapterUsed: 'imported',
@@ -155,11 +171,13 @@ export async function importedLoginStrategy(
     // Re-reading the imported credential is this adapter's login: no distinct re-login to fall back to.
     refresh: Object.assign(
       async (refreshSignal?: AbortSignal) => {
-        if (mint(refreshSignal) === 'unchanged') return 'unchanged' as const
+        return mapResult(mint(refreshSignal), minted =>
+          minted === 'unchanged' ? minted : ('renewed' as const),
+        )
       },
       { recovery: 'none' as const },
     ),
     ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session: initial.session,
-  }
+  })
 }

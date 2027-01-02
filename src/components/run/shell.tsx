@@ -5,18 +5,16 @@ import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 import type { ErrorInfo, ReactNode } from 'react'
 import { BoardPane, useBoardSeen } from './coordinator.tsx'
 import { RunDataProvider, useRun } from './data.tsx'
-import { ACTIONS, approvalCommand, DecisionsProvider, useDecisions } from './decisions.tsx'
-import { fmtN, fmtUsd, host, RUN_SUBMODE_PARAMS } from './format.ts'
+import { fmtN, fmtUsd, RUN_SUBMODE_PARAMS } from './format.ts'
 import { openBudgetPopover, RunHeader } from './header.tsx'
 import { Icon } from './icons.tsx'
 import { KeyboardProvider, useShortcuts } from './keyboard.tsx'
 import { VIEWS } from './meta.ts'
 import type { ViewId } from './meta.ts'
-import type { Approval, Detail } from './model.ts'
+import type { Detail } from './model.ts'
 import { activeAuthIssues } from './model.ts'
 import { NavProvider, selKey, useNav } from './nav.tsx'
 import type { Sel } from './nav.tsx'
-import { OverlaysProvider, useOverlays } from './overlays.tsx'
 import { FallbackInspector, PaneLayoutProvider } from './pane.tsx'
 import { PaletteProvider, usePalette } from './palette.tsx'
 import { PanelErrorBoundary } from './panel-error-boundary.tsx'
@@ -27,15 +25,7 @@ import { cn, runBtn, runIconBtn } from './tw.ts'
 import { isTerminalRunStatus } from '../../shared/run-status.ts'
 import { TelemetryConsentBanner } from '../shell/TelemetryConsentBanner.tsx'
 import { authIssuesCopy } from './turn-format.ts'
-import { ScopeOverlay } from './views/consent.tsx'
 import { CHAT_FIRST_VIEWS, INSPECTORS, VIEW_COMPONENTS } from './views/index.tsx'
-
-/** Landing view by run state: consent when waiting, the queue when decisions are pending, otherwise the overview. */
-export function landingView(d: Detail): ViewId {
-  if (d.run.status === 'waiting') return 'overview'
-  if (d.approvals.some(a => a.status === 'pending')) return 'queue'
-  return 'overview'
-}
 
 export function RunShell({ detail, view, sel }: { detail: Detail; view: ViewId; sel: Sel | null }) {
   const navigate = useNavigate()
@@ -73,13 +63,9 @@ export function RunShell({ detail, view, sel }: { detail: Detail; view: ViewId; 
         <RunErrorBoundary resetKey={detail} projectId={detail.run.projectId} runId={runId}>
           <DataWithToasts detail={detail}>
             <NavWithRun runId={runId} view={view} sel={sel} go={go} switchRun={switchRun}>
-              <DecisionsProvider>
-                <OverlaysProvider>
-                  <PaletteProvider>
-                    <Workspace />
-                  </PaletteProvider>
-                </OverlaysProvider>
-              </DecisionsProvider>
+              <PaletteProvider>
+                <Workspace />
+              </PaletteProvider>
             </NavWithRun>
           </DataWithToasts>
         </RunErrorBoundary>
@@ -164,9 +150,7 @@ function NavWithRun({ runId, view, sel, go, switchRun, children }: {
   switchRun: (runId: string, view?: ViewId) => void
   children: ReactNode
 }) {
-  const { detail } = useRun()
-  const hasPendingApprovals = detail.approvals.some(a => a.status === 'pending')
-  return <NavProvider runId={runId} view={view} sel={sel} go={go} switchRun={switchRun} hasPendingApprovals={hasPendingApprovals}>{children}</NavProvider>
+  return <NavProvider runId={runId} view={view} sel={sel} go={go} switchRun={switchRun}>{children}</NavProvider>
 }
 
 export const PANE_KEY = 'kovo-rw-pane'
@@ -244,7 +228,6 @@ export function isBoardHiddenBeforeApproval(phase: string): boolean {
 function Workspace() {
   const { detail } = useRun()
   const nav = useNav()
-  const overlays = useOverlays()
   const [paneW, setPaneW] = useState<number | null>(null)
   const [pinnedPref, setPinnedPref] = useState<boolean | null>(null)
   const [viewportW, setViewportW] = useState(1440)
@@ -427,7 +410,6 @@ function Workspace() {
         </PaneLayoutProvider>}
       </div>
     </aside>}
-    {overlays.scopeOpen && <ScopeOverlay />}
   </div>
 }
 
@@ -546,77 +528,6 @@ export function budgetPausedCopy(r: { spentUsd: number; budgetUsd: number; spent
   return `Paused at budget: ${fmtUsd(r.spentUsd)} / ${fmtUsd(r.budgetUsd)} · ${reqs}. Partial report saved.`
 }
 
-/** Show the pinned top approval banner outside Queue and consent/review screens when active approvals wait. */
-export function shouldShowApprovalBanner(input: {
-  activeApprovalCount: number
-  view: ViewId
-  phase: string
-}): boolean {
-  if (input.activeApprovalCount <= 0) return false
-  if (input.view === 'queue') return false
-  if (isBoardHiddenBeforeApproval(input.phase)) return false
-  return true
-}
-
-export function ApprovalBanner({
-  approvals,
-  submitting,
-  onApprove,
-  onDeny,
-  onInspect,
-  onReviewInQueue,
-  onApproveAll,
-}: {
-  approvals: readonly Approval[]
-  submitting: boolean
-  onApprove: (ap: Approval) => void
-  onDeny: (ap: Approval) => void
-  onInspect: (ap: Approval) => void
-  onReviewInQueue: () => void
-  onApproveAll: () => void
-}) {
-  const count = approvals.length
-  if (count <= 0) return null
-  const first = approvals[0]!
-  const target = `${first.method} ${host(first.origin)}${first.pathAndQuery}`
-  const targetNode = <span className="font-mono text-[12px] text-fg">
-    <span className="font-semibold text-warn">{first.method}</span> {host(first.origin)}
-    <span className="text-fg-subtle">{first.pathAndQuery}</span>
-  </span>
-  // Below 640px the summary takes its own line and the actions wrap underneath, so nothing overflows.
-  const summaryCls = 'min-w-0 flex-1 truncate max-[639px]:basis-[calc(100%-18px)]'
-  const actionsCls = 'flex flex-none flex-wrap items-center gap-1.5 max-[639px]:pl-[18px]'
-  return <div className="flex min-h-10 flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-accent-line bg-accent-soft py-2 pl-[18px] pr-3 text-[12.5px] text-fg-muted" role="status" aria-label="Pending approvals" data-testid="approval-banner">
-    <span className="relative inline-flex size-2 flex-none" aria-hidden="true">
-      <span className="absolute inset-0 animate-ping rounded-full bg-accent opacity-50 motion-reduce:animate-none" />
-      <span className="relative inline-block size-2 rounded-full bg-accent" />
-    </span>
-    {count === 1 ? <>
-      <span className={summaryCls} title={`1 approval waiting · ${target}`}>
-        <b className="font-medium text-fg">1 approval waiting</b> · {targetNode}
-      </span>
-      <span className={actionsCls}>
-      <button type="button" className={runBtn({ variant: 'primary', size: 'sm' })} data-testid="approval-banner-approve" onClick={() => onApprove(first)}>
-        <Icon name="check" />Approve
-      </button>
-      <button type="button" className={runBtn({ variant: 'ghost', size: 'sm' })} data-testid="approval-banner-deny" onClick={() => onDeny(first)}>Deny</button>
-      <button type="button" className={runBtn({ variant: 'default', size: 'sm' })} data-testid="approval-banner-inspect" onClick={() => onInspect(first)}>Inspect</button>
-      </span>
-    </> : <>
-      <span className={summaryCls} title={`${count} approvals waiting · ${target} (+${count - 1} more)`}>
-        <b className="font-medium text-fg">{count} approvals waiting</b> · {targetNode}
-        <span className="ml-1.5 text-fg-subtle">(+{count - 1} more)</span>
-      </span>
-      <span className={actionsCls}>
-      <button type="button" className={runBtn({ variant: 'default', size: 'sm' })} data-testid="approval-banner-review" onClick={onReviewInQueue}>Review in Queue</button>
-      <button type="button" className={runBtn({ variant: 'primary', size: 'sm' })} disabled={submitting} data-testid="approval-banner-approve-all" onClick={onApproveAll}>
-        <Icon name="check" />{submitting ? `Approving ${count}…` : `Approve all (${count})`}
-      </button>
-      </span>
-    </>}
-  </div>
-}
-
 export type LocalAuthProbeResult = 'ok' | 'expired' | 'unreachable'
 
 /**
@@ -641,14 +552,13 @@ export async function probeLocalAuthStatus(fetchImpl?: typeof fetch): Promise<Lo
 }
 
 /**
- * Pending approvals, budget-paused, auth-issue, model-missing, session-expired, reconnecting: crisp
+ * Budget-paused, auth-issue, model-missing, session-expired, reconnecting: crisp
  * one-line banners under the run line. On Overview the run hero owns the budget-paused state (and its
  * single "Raise budget" primary), so the budget banner only shows on the other views.
  */
 function RunBanners() {
-  const { detail, model, events, connection, pending } = useRun()
+  const { detail, model, events, connection } = useRun()
   const nav = useNav()
-  const q = useDecisions()
   const [sessionExpired, setSessionExpired] = useState(false)
   const [authDetailOpen, setAuthDetailOpen] = useState(false)
   const [dismissedAuthKey, setDismissedAuthKey] = useState<string | null>(null)
@@ -675,29 +585,9 @@ function RunBanners() {
     return () => { cancelled = true }
   }, [connection])
 
-  const showApprovalBanner = shouldShowApprovalBanner({
-    activeApprovalCount: q.activePendingApprovals.length,
-    view: nav.view,
-    phase: r.phase,
-  })
-  const decideApproval = (ap: Approval, act: 'approve' | 'deny') => {
-    q.decide('ap:' + ap.id, act, {
-      command: approvalCommand(ap.id, act),
-      message: `${ACTIONS[act].label} ${ap.method} ${host(ap.origin)}${ap.pathAndQuery}`,
-    })
-  }
   const bCls = 'flex min-h-10 flex-none items-center gap-2.5 border-b border-line py-2 pl-[18px] pr-3 text-[12.5px] text-fg-muted'
   const wCls = `${bCls} bg-warn-soft shadow-[inset_0_-1px_0_var(--warn-line)]`
   return <>
-    {showApprovalBanner && <ApprovalBanner
-      approvals={q.activePendingApprovals}
-      submitting={pending > 0 || q.approvingAll}
-      onApprove={ap => decideApproval(ap, 'approve')}
-      onDeny={ap => decideApproval(ap, 'deny')}
-      onInspect={ap => nav.open('queue', { kind: 'queue', id: 'ap:' + ap.id })}
-      onReviewInQueue={() => nav.setView('queue')}
-      onApproveAll={() => { void q.approveAllPending() }}
-    />}
     {r.status === 'budget_paused' && nav.view !== 'overview' && <div className={wCls} role="status" aria-label="Budget paused" data-testid="budget-paused-banner">
       <Icon name="budget" className="text-warn" />
       <span className="num line-clamp-2 min-w-0 flex-1 whitespace-normal" title={budgetPausedCopy(r)}>
@@ -767,7 +657,7 @@ function RunBanners() {
   </>
 }
 
-/** Global keyboard model: ⌘K, ?, g+letter, 1–8, [ ], ⇧T, C, Esc stack. */
+/** Global keyboard model: ⌘K, ?, g+letter, 1–7, [ ], ⇧T, C, Esc stack. */
 function useGlobalShortcuts(hideBoardBeforeApproval: boolean) {
   const nav = useNav()
   const pal = usePalette()

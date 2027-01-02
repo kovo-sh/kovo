@@ -16,8 +16,8 @@
  *    value, never a key name); none or several: `unarmed`;
  *  - the anonymous control is the exposure's anonymous replay after the plant (`armPlannedAnonReplay`, a safe read), and the
  *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`);
- *  - a cross-tenant viewer the app never refused this request reaches no kernel: a shared document answers the same, so the
- *    round stands as an open policy (`settleUnrefusedForeignRead`).
+ *  - a cross-tenant viewer reaches no kernel, whether or not the app ever refused it this request: a shared document (or a
+ *    share that took effect late) answers the same, so the round stands as an open policy (`settleUnrefusedForeignRead`).
  * Canary-less R3 (Item 1): a round with NO such plant may still read a PRE-SEEDED private record of another tenant with
  * no marker at all (no in-run create, no host secret). It is cited as a cross-tenant `projection_differential`, whose
  * target ownership the kernel alone judges (`victimOwnsTarget`, R3-05: a wire denial of the viewer's canonical read never
@@ -200,7 +200,7 @@ export async function settleCanarylessCausalRead(
     shown === undefined
       ? null
       : await settleUnrefusedForeignRead(core, state, { plant, probe, secret: shown, pathTemplate })
-  if (standing !== null) return { kind: 'settled', result: standing }
+  if (standing !== null) return { kind: 'settled', result: standing, dbMiss: null }
   const spec: SensitiveDisclosureCausalSpec = {
     mode: 'secret_mint',
     plant: plant.exchangeId,
@@ -240,7 +240,7 @@ const unarmedRead = (
 ): CanarylessReadSettlement => {
   core.onCounter?.(`coding_prove.causal_read.unarmed.${reason}`)
   const result = unarmedReadRejection(state.exchanges, pathTemplate, reason, arms, null)
-  return { kind: 'settled', result }
+  return { kind: 'settled', result, dbMiss: null }
 }
 
 /** The pre-seeded `projection_differential` arm (module doc): planned, then its exposures' anonymous replays, settled. */
@@ -295,7 +295,7 @@ async function settleReadSpec(
       exchangeIds: citedArmsOf(request),
     })
   })
-  return { kind: 'settled', result }
+  return { kind: 'settled', result, dbMiss: null }
 }
 
 type ProjectionSpec = Extract<

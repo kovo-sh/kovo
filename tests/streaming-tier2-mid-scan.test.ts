@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { runPhase2Replay } from '../scripts/replay-phase2-on-run.mts'
+import { runPhase2Replay } from '../scripts/lib/phase2-replay.mts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { runRunSession, type RunSession } from '../src/server/orchestration/run-session.ts'
 import {
@@ -344,7 +344,7 @@ describe('2. a late Tier 1 confirmation is the one verdict', () => {
   test('an advisory an earlier close recorded no longer stands', async t => {
     const s = await closeScan(t)
     s.seal(stripped())
-    await s.close(s.open(), 'complete', async () => CONVICTS)
+    await s.closePaused(s.open(), async () => CONVICTS)
     assert.deepEqual(
       rows(s).map(r => r.standing.kind),
       ['standing'],

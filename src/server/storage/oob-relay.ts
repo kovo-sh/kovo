@@ -26,6 +26,7 @@
  * This module never opens public listeners on its own. The listener wiring lives in
  * `canary-broker.ts` behind `startPublicProfile()`.
  */
+import { err, isErr, ok, type Result } from '../core/fx/result.ts'
 import { registerOobRelayModule } from '../core/ports/storage-boundary-ports.ts'
 import { resolveRunSafetyBudgets } from '../run-safety-budgets.ts'
 import { OobRelayCorrelator } from './oob-relay-correlate.ts'
@@ -111,17 +112,13 @@ function normalizeDomain(value: string | undefined): string | null {
   return trimmed || null
 }
 
-function normalizePublicBaseUrl(raw: string | undefined): string | null {
-  if (!raw) return null
-  const trimmed = raw.trim().replace(/\/+$/, '')
-  if (!trimmed) return null
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '')
-  } catch {
-    return null
-  }
+/** The configured public base URL, `null` when none is set. */
+function normalizePublicBaseUrl(raw: string | undefined): Result<string | null, 'invalid_url'> {
+  const trimmed = raw?.trim().replace(/\/+$/, '')
+  if (!trimmed) return ok(null)
+  const parsed = URL.parse(trimmed)
+  if (parsed?.protocol !== 'http:' && parsed?.protocol !== 'https:') return err('invalid_url')
+  return ok(`${parsed.origin}${parsed.pathname}`.replace(/\/+$/, ''))
 }
 
 /** `{port}` bind-time template as it survives `new URL()` (path percent-encoding; hex case varies). */
@@ -164,9 +161,10 @@ export function resolveOobRelayProfile(
     env.KOVO_OOB_DNS_TCP_PORT,
   )
 
-  const publicBaseUrl = normalizePublicBaseUrl(
+  const publicBase = normalizePublicBaseUrl(
     config.publicBaseUrl ?? env.KOVO_OOB_PUBLIC_URL ?? env.KOVO_CANARY_PUBLIC_URL,
   )
+  const publicBaseUrl = isErr(publicBase) ? null : publicBase.value
   const domain = normalizeDomain(config.dns?.domain ?? env.KOVO_OOB_DNS_DOMAIN ?? env.KOVO_CANARY_DNS_DOMAIN)
   const certPath = config.https?.certPath ?? env.KOVO_OOB_TLS_CERT ?? null
   const keyPath = config.https?.keyPath ?? env.KOVO_OOB_TLS_KEY ?? null
@@ -202,7 +200,8 @@ export function resolveOobRelayProfile(
   const certificate: OobRelayProfile['https']['certificate'] =
     certPath && keyPath ? 'files' : 'missing'
 
-  if (!publicBaseUrl) problems.push('public base URL is not configured (KOVO_OOB_PUBLIC_URL)')
+  if (isErr(publicBase)) problems.push('public base URL is not a valid http(s) URL (KOVO_OOB_PUBLIC_URL)')
+  else if (!publicBaseUrl) problems.push('public base URL is not configured (KOVO_OOB_PUBLIC_URL)')
   else if (!publicBaseUrl.startsWith('https://')) problems.push('public base URL must be https for external OOB callbacks')
   if (certificate === 'missing') problems.push('HTTPS certificate source is missing: provide cert/key files')
   if (!domain) problems.push('authoritative DNS domain is not configured (KOVO_OOB_DNS_DOMAIN)')

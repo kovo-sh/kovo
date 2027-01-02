@@ -108,7 +108,14 @@ type Primary =
 /** A started fanout: the plan it ran (shard 1's node selected it beside its checks) and its verdict. */
 type Fanned = { plan: ShardPlan; result: PreEnqueueResult }
 type FanoutResult = InfraVerdict<Fanned | null>
-type ShardHandle = ReturnType<typeof import('./remote-sharded-gate.mts').spawnShardProcess>
+type SpawnShard = typeof import('./remote-sharded-gate.mts').spawnShardProcess
+type ShardHandle = ReturnType<SpawnShard>
+/** What the CLI takes from its process: its stdin, the signals that cancel it, and the start of a shard's `remote-gate`. */
+export interface FanoutPorts {
+  readonly readStdin: () => string
+  readonly signalTarget: NodeJS.EventEmitter
+  readonly loadSpawn: () => Promise<SpawnShard>
+}
 
 /** The nodes a test-only shard may take beside the primary, tests-only machines included (`ordinaryNodes` drops them). */
 const shardNodes = (env: Env) =>
@@ -149,7 +156,11 @@ const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(i
  * run the affected tests its plan leaves to the gate, and, after a failing file, what that left in the queue
  * (pre-enqueue-extra-tests.mts).
  */
-async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<FanoutResult> {
+async function dispatchPreEnqueue(
+  req: UnplacedRequest,
+  from: Primary,
+  { loadSpawn, signalTarget }: FanoutPorts,
+): Promise<FanoutResult> {
   const nodes = shardNodes(process.env)
   let primary: Node | null = from.kind === 'placed' ? from.node : null
   const pool = () => beside(primary, nodes)
@@ -171,7 +182,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   const machine = (n: Node) => ({ node: n.node, os: configured.get(n.node)?.os ?? 'linux' })
   if (leasesDisabled() || !pool().length) return conclusive(null)
   const lib = await preEnqueuePoolLibs()
-  const { spawnShardProcess } = await import('./remote-sharded-gate.mts')
+  const spawnShardProcess = await loadSpawn()
   const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-pre-enqueue-shards-'))
   const stopped = new AbortController()
   const line = joinShardLine(shardLineBoard(process.env), process.env, say)
@@ -248,8 +259,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     say(formatPlanOverlapLine('fail', clock.planMs, fanMs, phasesMs))
     return settledWith(conclusive({ plan, result: { ...failure, sharded, phasesMs } }))
   }
-  process.on('SIGTERM', cancel)
-  process.on('SIGINT', cancel)
+  signalTarget.on('SIGTERM', cancel)
+  signalTarget.on('SIGINT', cancel)
   /** The primary; null: the check was cancelled before it came. */
   const arrived: Promise<Node | null> =
     from.kind === 'placed'
@@ -898,26 +909,37 @@ export function tryPreEnqueueFanout(
   return fanoutReply(r, stats)
 }
 
-const invokedAs = process.argv[1]
-if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI) {
-  /** Set: the check waits for its primary, and request and reply are files there. */
-  const dir = process.argv[3] ?? null
-  const text = dir === null ? readFileSync(0, 'utf8') : readUnplacedRequest(dir)
+/** The CLI on `argv`; resolves with its exit code, and throws on an invalid invocation. */
+export async function main(argv: readonly string[], ports: FanoutPorts): Promise<number> {
+  /** `dir` set: the check waits for its primary, and request and reply are files there. */
+  const [command, dir = null] = argv
+  const text = dir === null ? ports.readStdin() : readUnplacedRequest(dir)
   const req = JSON.parse(text) as Request
   const isSha = (sha: string) => /^[0-9a-f]{40}$/.test(sha)
   const gateFailures = parseSentGateFailures(req.gateFailures)
   const shas = [req.main, req.tip, req.merged].every(isSha)
-  if (process.argv[2] !== 'pre-enqueue-fanout' || !shas || !gateFailures)
+  if (command !== 'pre-enqueue-fanout' || !shas || !gateFailures)
     throw new Error('invalid pre-enqueue fanout invocation')
   const from: Primary = dir ? { kind: 'awaited', dir } : { kind: 'placed', node: req.primary }
-  dispatchPreEnqueue({ ...req, gateFailures }, from).then(
+  return dispatchPreEnqueue({ ...req, gateFailures }, from, ports).then(
     result => {
       if (dir !== null) replyToCoordinator(dir, JSON.stringify(result))
       else process.stdout.write(`${JSON.stringify(result)}\n`)
+      return 0
     },
     err => {
       say(`pre-enqueue fanout: ${String(err)}`)
-      process.exitCode = 1
+      return 1
     },
   )
 }
+
+const invokedAs = process.argv[1]
+if (invokedAs && existsSync(invokedAs) && realpathSync(invokedAs) === CLI)
+  void main(process.argv.slice(2), {
+    readStdin: () => readFileSync(0, 'utf8'),
+    signalTarget: process,
+    loadSpawn: async () => (await import('./remote-sharded-gate.mts')).spawnShardProcess,
+  }).then(code => {
+    process.exitCode = code
+  })

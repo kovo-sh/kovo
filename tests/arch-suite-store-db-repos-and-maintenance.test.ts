@@ -9,7 +9,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   copyFileSync,
@@ -78,6 +78,7 @@ import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { AppRuntime } from '../src/server/app-runtime.ts'
 import { FindingCodec, PROMOTED_FINDING_COLUMNS, type RawFindingRow } from '../src/server/core/dedup/finding-codec.ts'
 import { DEFAULT_OPERATIONS_RETENTION_MS, StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // Consolidated from tests/arch-p4-repo-mgr.test.ts.
 describe('P4 repository manager and source sync', () => {
@@ -263,7 +264,7 @@ describe('P4 repository manager and source sync', () => {
       projectId: project.id,
       goal: 'Verify repo re-sync and unlink succeed with active runs under immutable snapshots',
     }))
-    store.db.update(tables.runs).set({ status: 'running' }).where(eq(tables.runs.id, run.id)).run()
+    placeRun(store, run.id, { status: 'running' })
     assert.equal(store.isRunActive(run.id), true)
     // Because live workers mount immutable per-run staged snapshots (never the live checkout dir),
     // re-sync succeeds cleanly while the run is active and prunes stale repo-derived specs.
@@ -739,7 +740,6 @@ describe('S1+S2 store database contracts', () => {
     const proj = store.createProject(newProject.parse({
       requestId: randomUUID(),
       name,
-      environment: 'public',
       seeds: [origin],
     }))
     if (tenantId) {
@@ -772,7 +772,6 @@ describe('S1+S2 store database contracts', () => {
       const defaultProj = store.createProject(newProject.parse({
         requestId: randomUUID(),
         name: 'Default App',
-        environment: 'public',
         seeds: ['https://default.example.test'],
       }))
       const defaultRun = store.createRun(newRun.parse({
@@ -784,7 +783,6 @@ describe('S1+S2 store database contracts', () => {
       const alphaProj = store.createProject(newProject.parse({
         requestId: randomUUID(),
         name: 'Alpha App',
-        environment: 'public',
         seeds: ['https://alpha.example.test'],
       }))
       store.setProjectTenant(alphaProj.id, 'tenant-alpha')
@@ -821,8 +819,8 @@ describe('S1+S2 store database contracts', () => {
         'INSERT INTO workspaces (id, name, actor_id, created_at) VALUES (?, ?, ?, ?)',
       ).run(foreignWsId, 'Foreign WS', randomUUID(), Date.now())
       store.client.prepare(
-        `INSERT INTO projects (id, workspace_id, tenant_id, name, environment, seeds, default_scope, sandbox_write_allowlist, created_at)
-       VALUES (?, ?, ?, 'Foreign Proj', 'public', '["https://foreign.example.test"]', '["https://foreign.example.test"]', '[]', ?)`,
+        `INSERT INTO projects (id, workspace_id, tenant_id, name, seeds, default_scope, sandbox_write_allowlist, created_at)
+       VALUES (?, ?, ?, 'Foreign Proj', '["https://foreign.example.test"]', '["https://foreign.example.test"]', '[]', ?)`,
       ).run(foreignProjId, foreignWsId, 'tenant-beta', Date.now())
       assert.throws(() => store.getProjectTenant(foreignProjId), /Unknown project/)
       assert.deepEqual(store.listProjectsForTenant('tenant-beta').map(p => p.id), [alphaProj.id])
@@ -918,7 +916,7 @@ describe('S1+S2 store database contracts', () => {
       assert.equal(existsSync(sharedPathB), true, 'Tenant B blob must remain untouched')
       assert.equal(store.readBlob(exSharedB.bodyArtifactId!, undefined, 'tenant-b'), sharedBody)
       // Legacy flat path migration fallback still works for default tenant when not owned by another tenant.
-      const legacyId = 'blob-' + 'a'.repeat(64)
+      const legacyId = 'blob-' + createHash('sha256').update('legacy-flat-content').digest('hex')
       writeFileSync(join(dir, 'artifacts', `${legacyId}.txt`), 'legacy-flat-content', { mode: 0o600 })
       assert.equal(store.readBlob(legacyId), 'legacy-flat-content')
     }))
@@ -1068,18 +1066,7 @@ describe('S1+S2 store database contracts', () => {
       assert.equal(merged.counterevidence, 'Checked header variants')
       assert.equal(merged.confidenceRationale, 'Consistent differential behavior')
       assert.equal(merged.operatorTriage?.status, 'confirmed_by_operator', 'operatorTriage must survive updateProposedFinding')
-      // 5. SQL-atomic counters: leaseAuthorizes uses & boardMembers postsCount.
-      store.setEnvironmentMode(staleRun, 'staging_isolated')
-      store.grantApprovalLease(staleRun, {
-        origin: 'https://conc.example.test',
-        method: 'POST',
-        pathAndQuery: '/api/orders/1',
-      })
-      for (let i = 0; i < 5; i += 1) {
-        assert.equal(store.leaseAuthorizes(runId, 'https://conc.example.test', 'POST', `/api/orders/${i + 10}`), true)
-      }
-      const lease = store.listApprovalLeases(runId, 'active')[0]
-      assert.equal(lease?.uses, 5)
+      // 5. SQL-atomic counter: boardMembers postsCount.
       for (let i = 0; i < 4; i += 1) {
         store.postBoardMessage(staleRun, {
           authorHandle: 'coordinator',
@@ -1214,7 +1201,6 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     const proj = store.createProject(newProject.parse({
       requestId: randomUUID(),
       name,
-      environment: 'public',
       seeds: [origin],
     }))
     const createdRun = store.createRun(newRun.parse({
@@ -1281,6 +1267,27 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     const ts = new Date(now - ageMs)
     utimesSync(path, ts, ts)
   }
+  test('the scope of a stopped run is closed, whatever phase it stopped in', t => {
+    const { store } = makeTempStore(t)
+    for (const phase of ['threat_model', 'investigation', 'verification'] as const) {
+      const { runId, run } = setupRun(store, `Stopped ${phase}`)
+      const edit = () => store.command({
+        requestId: randomUUID(),
+        runId,
+        action: 'scope',
+        assetIds: run.approved,
+        expectedScopeRevision: store.run(runId).scopeRevision,
+        consent: true,
+      })
+      placeRun(store, runId, { phase, status: 'running' })
+      edit()
+      placeRun(store, runId, { phase, status: 'stopped' })
+      const before = store.run(runId)
+      assert.throws(edit, /Scope changes are unavailable in this phase/)
+      assert.deepEqual(store.run(runId), before)
+    }
+  })
+
   // ============================================================================
   // Move S3 — StorageMaintenanceController, AppRuntime lifecycle & afterCommit
   // ============================================================================
@@ -1338,7 +1345,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     assert.equal(activeCkpt.incrementalVacuumRan, false)
     // After disposing RunContext (and run not marked running in DB), checkpoint upgrades to TRUNCATE + incremental_vacuum.
     await runCtx.dispose()
-    st.updateRun(runId, { status: 'complete' })
+    placeRun(st, runId, { status: 'complete' })
     const idleCkpt = runtime.maintenance.runCheckpoint({ allowTruncate: true })
     assert.equal(idleCkpt.mode, 'truncate')
     assert.equal(idleCkpt.activeRuns, 0)
@@ -1355,8 +1362,8 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     const now = Date.now()
     const idle = setupRun(store, 'Idle Sweep App', 'https://idle.example.test')
     const active = setupRun(store, 'Active Sweep App', 'https://active.example.test')
-    store.updateRun(idle.runId, { status: 'complete' })
-    store.updateRun(active.runId, { status: 'running' })
+    placeRun(store, idle.runId, { status: 'complete' })
+    placeRun(store, active.runId, { status: 'running' })
     // 1. Seed aged unreferenced exchange + aged finding-cited exchange + aged evidence (one protected by confirmed finding, one unprotected).
     const agedEx = store.recordExchange({
       runId: idle.runId,
@@ -1599,7 +1606,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     assert.equal(existsSync(commitFile), false, 'committed outer transaction must execute afterCommit file deletion')
     // 3. purgeExpiredArtifacts respects enclosing transaction rollback via session.afterCommit.
     const { runId, run, worker } = setupRun(store, 'TTL Rollback App')
-    store.updateRun(runId, { status: 'complete' })
+    placeRun(store, runId, { status: 'complete' })
     const art = store.addArtifact(run, worker, 'observation', 'Rollback-safe artifact', 'preserve-me')
     store.client.prepare('UPDATE evidence SET created_at = ? WHERE id = ?').run(Date.now() - 10 * DAY_MS, art.id)
     assert.throws(() => {
@@ -1845,6 +1852,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
       fingerprint TEXT NOT NULL,
       result TEXT NOT NULL
     );
+    ALTER TABLE projects ADD COLUMN environment TEXT NOT NULL DEFAULT 'local-lab';
     PRAGMA user_version = 0;
   `)
     const wsId = (raw.prepare('SELECT id FROM workspaces LIMIT 1').get() as { id: string }).id

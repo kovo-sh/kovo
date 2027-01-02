@@ -11,7 +11,6 @@
     "src/server/boundary/egress/gateway.ts::collectAllowedPortsFromPolicy::scopePolicy",
     "src/server/boundary/egress/gateway.ts::resolveDynamicLoopbackPolicy::scopePolicy",
     "src/server/boundary/egress/gateway.ts::resolveEgressKillSwitch.param:policy::killSwitch",
-    "src/server/boundary/transport/approval-judge.ts::Tier3ApprovalInput::leaseAuthorizes",
     "src/server/boundary/transport/approval-judge.ts::authorizeStateChange.param:input::leaseAuthorizes",
     "src/server/boundary/transport/broker.ts::BrokerOptions::killSwitch",
     "src/server/boundary/transport/broker.ts::Grant::scopePolicy",

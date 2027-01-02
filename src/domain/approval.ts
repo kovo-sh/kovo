@@ -10,6 +10,21 @@ export type ApprovalPolicy = (typeof approvalPolicies)[number]
 export const approvalScopes = ['once', 'route', 'prefix', 'host_nondestructive'] as const
 export type ApprovalScope = (typeof approvalScopes)[number]
 
+/** A denial covers its one card, or with `route` also the duplicate pending cards of that route. It never leases. */
+export const denialScopes = ['once', 'route'] as const satisfies readonly ApprovalScope[]
+export type DenialScope = (typeof denialScopes)[number]
+
+/** The operator's answer to one card. An approval always names its scope, so no lease is ever implied. */
+export type ApprovalChoice =
+  | {
+      decision: 'approved'
+      scope: ApprovalScope
+      expiresInMs?: number | undefined
+      maxUses?: number | undefined
+      crossPersona?: boolean | undefined
+    }
+  | { decision: 'denied'; scope?: DenialScope | undefined }
+
 export const approvalLeaseScopes = ['route', 'prefix', 'host_nondestructive'] as const
 export type ApprovalLeaseScope = (typeof approvalLeaseScopes)[number]
 
@@ -270,7 +285,7 @@ function decodedPathname(pathAndQuery: string): string | null {
 }
 
 /**
- * Browser-safe normalization mirroring `normalizeApprovalPathPattern(..., { source: 'card_path' })`:
+ * Browser-safe normalization of a request path to its route:
  * collapses concrete ID segments to `*`, escapes worker `*`/`**` segments to `%2a`/`%2a%2a`, and
  * lowercases literal segments so Queue deduping and blast-radius previews match server leases 1:1.
  */
@@ -386,22 +401,29 @@ const PRIVILEGE_OR_CREDENTIAL_SUBJECTS: readonly string[] = [
   ...HIGH_RISK_SUBJECT_GROUPS.credentials,
 ]
 
-/**
- * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
- * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
- * `reset-password`, `userroles`), is a worker glob, or the path's encoding is malformed (fail closed). Account, role
- * and credential routes are never disposable local-lab writes.
- */
-export function isPrivilegeOrCredentialPath(pathAndQuery: string): boolean {
+function pathAnchorsSubject(pathAndQuery: string, subjects: readonly string[]): boolean {
   const pathname = decodedPathname(pathAndQuery)
   if (pathname === null) return true
   return pathname.split('/').some(seg => {
     if (!seg) return false
     if (seg.includes('*')) return true
     const { text, boundaries } = carrierKeyWords(seg)
-    return anchorsSubject(text, boundaries, PRIVILEGE_OR_CREDENTIAL_SUBJECTS)
+    return anchorsSubject(text, boundaries, subjects)
   })
 }
+
+/**
+ * True when any path segment anchors a privilege (`admin`, `roles`, `permissions`, ...) or credential (`password`,
+ * `apikeys`, `mfa`, ...) subject from {@link HIGH_RISK_SUBJECT_GROUPS} at a word boundary (`adminUsers`,
+ * `reset-password`, `userroles`), is a worker glob, or the path's encoding is malformed (fail closed). Account, role
+ * and credential routes are never disposable local-lab writes.
+ */
+export const isPrivilegeOrCredentialPath = (pathAndQuery: string): boolean =>
+  pathAnchorsSubject(pathAndQuery, PRIVILEGE_OR_CREDENTIAL_SUBJECTS)
+
+/** {@link isPrivilegeOrCredentialPath} for the privilege subjects alone: a minted `access-token` is none. */
+export const isPrivilegePath = (pathAndQuery: string): boolean =>
+  pathAnchorsSubject(pathAndQuery, HIGH_RISK_SUBJECT_GROUPS.privilege)
 
 /**
  * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) that names a destructive verb or an

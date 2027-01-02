@@ -50,6 +50,7 @@ import {
   type SymmetricSiblingSpanPool,
   type WithholdsPriorJudgment,
 } from './blindness.ts'
+import { gatedCredentialOf, type GatedCredentialRefs } from './gated-credential.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
@@ -146,6 +147,8 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   readonly credentialSignIn: CaseCredentialSignIn | 'none'
   /** `none`: the host attests no recorded mint of a token the probe carried. */
   readonly mintedCredential: CaseMintedCredential
+  /** `none`: no one value the probe presented is known to have let it in. */
+  readonly gatedCredential: CaseGatedCredential
   /** Present only where the effect under review is a read that a credential issued by the probe opened. */
   readonly mintedReach?: CaseMintedReach
   /** Route template of the parent collection the host chose not to read as the actor; absent: it skipped none. */
@@ -259,6 +262,17 @@ export type CaseMintedCredential =
       readonly mintActor: CaseParty
       /** The JSON payload the token itself states (its scope and audience, when it has them), unverified; or an opaque token. */
       readonly tokenClaims: string | 'opaque'
+    }
+
+/** The one value that let the probe in, in the case file's own tokens: what carried it, never the value. */
+export type CaseGatedCredential =
+  | 'none'
+  | {
+      readonly probe: string
+      readonly carrier: string
+      /** The same request without the value, and with another one in its place: both refused. */
+      readonly withoutValue: CaseReadAnswer
+      readonly withOtherValue: CaseReadAnswer
     }
 
 /** A request that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
@@ -401,13 +415,15 @@ export const defenseCaseDocOf = (
     authorityGain: 'none',
     presentedValueSources: [],
   },
-): DefenseCaseDoc =>
-  caseDocOf(
-    reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts),
+): DefenseCaseDoc => {
+  const refs = gatedCredentialOf(snapshot, context.secrets)?.refs ?? null
+  return caseDocOf(
+    reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts, refs),
     context,
     blindedSiblingsOf(snapshot, shown, vaultCredentialOwnersOf(snapshot, context.secrets)),
     delivery,
   )
+}
 
 /** The selected sibling facts, their recorded reads already under the reviewer's projection. */
 interface BlindedSiblings {
@@ -677,6 +693,15 @@ function caseDocOf(
       tokenClaims: minted.tokenClaims === null ? 'opaque' : redact(minted.tokenClaims, secrets),
     }
   }
+  const gatedCredentialRowOf = (gated: GatedCredentialRefs | null): CaseGatedCredential =>
+    gated === null
+      ? 'none'
+      : {
+          probe: readAnswerOf(gated.probe).exchangeId,
+          carrier: redact(gated.carrier, secrets),
+          withoutValue: answerOf(gated.withoutValue),
+          withOtherValue: answerOf(gated.withOtherValue),
+        }
   const mintedReachOf = ({
     probe: issuer,
     carrier,
@@ -780,6 +805,7 @@ function caseDocOf(
           },
     credentialSignIn: credentialSignInOf(),
     mintedCredential: mintedCredentialOf(),
+    gatedCredential: gatedCredentialRowOf(reviewed.gatedCredential),
     ...(reached === null ? {} : { mintedReach: mintedReachOf(reached) }),
     ...(reviewed.unfetchedListing === null
       ? {}

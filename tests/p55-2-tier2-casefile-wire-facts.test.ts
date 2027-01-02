@@ -220,6 +220,8 @@ describe('denial scopes', () => {
       ['/owners/41', 403, 'parent_object'],
       ['/tasks?user=1', 403, 'collection_or_role'],
       ['/admin/settings', 403, 'collection_or_role'],
+      // A query on a collection the probe's route does not name: the same credential, refused elsewhere.
+      ['/invoices?user=1', 403, 'collection_or_role'],
     ]
     for (const [path, status, scope] of cases) {
       const { denials, doc, span, text } = shownOf(refusedTo(ACTOR, path, status))
@@ -243,14 +245,14 @@ describe('denial scopes', () => {
       // `count: 5` and the task's own `id: 99` name no owner.
       ['/owners/5', 403],
       ['/owners/99', 403],
-      // A query on a collection the probe's route does not name.
-      ['/invoices?user=1', 403],
     ] as const)
       assert.deepEqual(shownOf(refusedTo(ACTOR, path, status)).denials, [], `${path} ${status}`)
   })
 
-  test('CLEAN: an object-free refusal counts only when another persona was served the same request', () => {
-    assert.deepEqual(shownOf([hit(ACTOR, '/admin/settings', 403)]).denials, [])
+  test('a lone refusal is shown only of a read naming nothing, and never as served to another persona', () => {
+    const lone = shownOf([hit(ACTOR, '/admin/settings', 403)])
+    assert.deepEqual(lone.denials, ['GET /admin/settings 403 self collection_or_role'])
+    assert.equal(lone.doc.observedDenials[0]!.served, 'none')
     const others = [hit(ACTOR, '/tasks?user=1', 403), hit(OWNER, '/tasks?user=1&all=1', 200)]
     assert.deepEqual(shownOf(others).denials, [])
   })
@@ -387,7 +389,7 @@ describe('a run closed for real', () => {
     const briefs: AttorneyBrief[] = []
     const closed = async (reads: number): Promise<number> => {
       const session = s.open()
-      const { argued } = await s.close(session, 'complete', async brief => {
+      const { argued } = await s.closePaused(session, async brief => {
         briefs.push(brief)
         return ACQUITS
       })

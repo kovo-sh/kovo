@@ -87,39 +87,6 @@ export const runDdItem = cva(
   },
 )
 
-/** Stamp / verdict badge used in queue rows and inspector action bar. */
-export const runStamp = cva(
-  'inline-flex items-center gap-1.5 rounded-[5px] border px-[9px] text-[12px] font-semibold',
-  {
-    variants: {
-      tone: {
-        ok: 'border-ok/35 bg-ok-soft text-ok',
-        no: 'border-line-strong bg-sunk text-fg-muted',
-        fp: 'border-danger/35 bg-danger-soft text-danger',
-        acc: 'border-accent-line bg-accent-soft text-accent',
-      },
-    },
-    defaultVariants: {
-      tone: 'no',
-    },
-  },
-)
-
-/** Decision inline label (`dec ok | fp | acc`). */
-export const runDec = cva('inline-flex items-center gap-[5px] text-[11.5px]', {
-  variants: {
-    tone: {
-      default: 'text-fg-subtle',
-      ok: 'text-ok',
-      fp: 'text-danger',
-      acc: 'text-accent',
-    },
-  },
-  defaultVariants: {
-    tone: 'default',
-  },
-})
-
 /** Standard Run workspace layout & surface classes. */
 export const RW = {
   toolbar: 'flex h-[42px] flex-none min-w-0 items-center gap-1.5 border-b border-line pl-[18px] pr-3',

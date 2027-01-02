@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
+import { isOk, tryResult } from '../../src/server/core/fx/result.ts'
 import { resolveFleetPaths } from '../fleet-snapshot.mts'
 import {
   claimItems,
@@ -23,6 +24,8 @@ import {
 } from './landed-on-main.mts'
 import { parseGateDemand } from './pool-gate-demand.mts'
 import { leasesDisabled, type LeaseSnapshot, type MemoryLeaseStore } from './pool-leases.mjs'
+import { escalatedBranch } from './merge-train-orphan-escalation-row.mts'
+import { KovoDispatchUsageError } from './kovo-dispatch-results.mjs'
 import { heldBranches } from './merge-train-operator.mts'
 import { planRingFence, ringFenceAdmitted, workLaneOfItem } from './proof-gt-ringfence.mts'
 import { collectTrainStall } from './merge-train-stall.mts'
@@ -58,7 +61,7 @@ import {
   type DrainerLocks,
   type WaveSubsystemLock,
 } from './coord-backlog-drainer-subsystem-lock.mts'
-import { markLaunched, releaseLaunched, updateLedger, WaveLedgerError } from '../wave-ledger.mts'
+import { loadLedger, plansStand } from '../wave-ledger.mts'
 import type { WaveReadyJob } from '../wave-ledger.mts'
 import { waveJobDagFields } from './wave-launch-job.mts'
 import { kernelLeaseOf, leaseEntryOverlaps as overlaps } from './coord-backlog-drainer-kernel.mts'
@@ -87,7 +90,14 @@ const { createMemoryLeaseStore, readLeaseSnapshot } = (await import(
 }
 
 const TRAIN_STATES = new Set(['queued', 'in_flight', 'landed', 'failed', 'superseded'])
-const CLAIMED_BY = 'coord-backlog-drainer'
+export const CLAIMED_BY = 'coord-backlog-drainer'
+/**
+ * `<state>/<WAVES_DIR>/<first row>/` holds a wave's manifest, its briefs and the log of its dispatch. The manifest is the
+ * only record that its streams have started.
+ */
+export const WAVES_DIR = 'coord-backlog-drainer'
+export const WAVE_MANIFEST = 'wave.dag.json'
+export const WAVE_LOG = 'dispatch.stdout.log'
 const CODING_JOB_KINDS = new Set([REMOTE_DEMAND.jobKind, LOCAL_DEMAND.jobKind])
 /** Coding WIP is only the drainer's two dispatch kinds: never merge-gate / pre-enqueue-check / kernel-review leases. */
 export const isCodingLease = (lease: { jobKind: string }) => CODING_JOB_KINDS.has(lease.jobKind)
@@ -115,12 +125,12 @@ type RoutedJob = Omit<DagJob, 'allowKernel' | 'kernelReview'> & { extraRef?: str
     | { model: 'opus' | 'sol-fast'; allowKernel: false; kernelReview: false }
     | ReturnType<typeof waveJobDagFields>
   )
-/** Approved wave-ledger jobs ready to launch, and the ledger their launch claims are recorded in. */
+/** Approved wave-ledger jobs ready to launch, and the ledger with their plans. */
 export interface WaveFeed {
   readonly ledgerPath: string
   readonly ready: readonly WaveReadyJob[]
 }
-/** The wave-ledger launch claims a planned wave records (null: the wave carries no wave-ledger job). */
+/** The wave-ledger jobs of a planned wave (null: it carries none). */
 type WaveLaunchClaims = { ledgerPath: string; claims: WaveReadyJob[] } | null
 interface Wave {
   items: BacklogItem[]
@@ -277,7 +287,7 @@ const leasesMeet = (a: readonly string[], b: readonly string[]) =>
   a.some(x => b.some(y => overlaps(x, y) || overlaps(y, x) || leaseGlobsOverlap(x, y)))
 
 /** An approved wave-ledger job as a dispatchable row (its own brief and lease; claimed in the ledger, not backlog). */
-function waveItem(ready: WaveReadyJob, repoDir: string): BacklogItem {
+export function waveItem(ready: WaveReadyJob, repoDir: string): BacklogItem {
   const { wave, stream, approvedAt, job } = ready
   return {
     id: stream,
@@ -314,6 +324,26 @@ function rankLanes(
           picked.push(item)
     }
   return picked
+}
+
+/** The streams of a wave, by its manifest. */
+export const listedStreams = (manifest: string): string[] =>
+  (JSON.parse(readFileSync(manifest, 'utf8')) as { jobs: { stream: string }[] }).jobs.map(
+    job => job.stream,
+  )
+
+/**
+ * The folder for a new wave. A folder says how each of its streams ended, so it is used again only when all of them are
+ * in the new wave; one that cannot be read is left alone.
+ */
+function waveFolder(root: string, streams: readonly string[]): string {
+  for (let n = 1; ; n++) {
+    const dir = join(root, n === 1 ? streams[0]! : `${streams[0]}.${n}`)
+    const manifest = join(dir, WAVE_MANIFEST)
+    if (!existsSync(manifest)) return dir
+    const listed = tryResult(() => listedStreams(manifest), String)
+    if (isOk(listed) && listed.value.every(stream => streams.includes(stream))) return dir
+  }
 }
 
 export async function planWave(
@@ -485,8 +515,11 @@ export async function planWave(
   if (!first) return { status: 'blocked', reason: 'no-headroom', waits, ...patchDetail }
   const claims = selected.flatMap(item => waves.get(item.id) ?? [])
 
-  const dir = join(stateDir, 'coord-backlog-drainer', first.id)
-  const manifestPath = join(dir, 'wave.dag.json')
+  const dir = waveFolder(
+    join(stateDir, WAVES_DIR),
+    selected.map(item => item.id),
+  )
+  const manifestPath = join(dir, WAVE_MANIFEST)
   const { manifest, briefs } = compileDag(selected.map(briefItem), {
     out: manifestPath,
     briefDir: dir,
@@ -569,7 +602,7 @@ export async function planWave(
 export const lockWave = (wave: Wave): WaveSubsystemLock =>
   lockWaveItems(wave.items, wave.subsystemLocks)
 
-/** Reuse the dispatcher's admission parser before the backlog transition. */
+/** The dispatcher's own parser over the planned wave, before any claim. A refusal throws `KovoDispatchUsageError`. */
 export function checkWave(wave: Wave, env: Env, repoDir: string): void {
   const { jobs } = parseDispatchArgs(wave.command.slice(2), {
     env,
@@ -581,68 +614,34 @@ export function checkWave(wave: Wave, env: Env, repoDir: string): void {
   })
   const generated = new Map(wave.briefs.map(brief => [brief.path, brief.text]))
   for (const job of jobs) {
-    if (!(generated.get(job.promptFile) ?? readFileSync(job.promptFile, 'utf8')).trim())
-      throw new Error(`${job.stream}: empty brief ${job.promptFile}`)
+    const text = tryResult(
+      () => generated.get(job.promptFile) ?? readFileSync(job.promptFile, 'utf8'),
+      String,
+    )
+    if (!isOk(text)) throw new KovoDispatchUsageError(`${job.stream}: ${text.error}`)
+    if (!text.value.trim())
+      throw new KovoDispatchUsageError(`${job.stream}: empty brief ${job.promptFile}`)
   }
 }
 
 /**
- * Use the backlog CLI's transaction and claim transition, with a compare before any mutation. Wave-ledger jobs are
- * claimed in their ledger (`markLaunched`, nested under the backlog lock: the ledger lock never takes the backlog's),
- * refused whole when any plan changed or any stream was launched meanwhile. A ledger launch recorded before a later
- * step throws (claim, brief / manifest / backlog write) is handed back before the error propagates: no exit path
- * leaves a launched-but-unpublished stream behind.
+ * Use the backlog CLI's transaction and claim transition, with a compare before any mutation: nothing is written when a
+ * row or the plan of a wave-ledger job changed meanwhile. The manifest comes first and starts nothing by itself.
  */
 export function publishAndClaim(file: string, wave: Wave): boolean {
-  const waveStreams = new Set(wave.launches?.claims.map(claim => claim.stream))
+  const { launches } = wave
+  const waveStreams = new Set(launches?.claims.map(claim => claim.stream))
   const rows = wave.items.filter(item => !waveStreams.has(item.id))
-  const recorded: { launches: WaveLaunchClaims } = { launches: null }
-  try {
-    return publishAndClaimLocked(file, wave, rows, launches => (recorded.launches = launches))
-  } catch (err) {
-    if (recorded.launches === null) throw err
-    const { ledgerPath, claims } = recorded.launches
-    try {
-      updateLedger(ledgerPath, fresh => releaseLaunched(fresh, claims))
-    } catch (releaseErr) {
-      throw new AggregateError(
-        [err, releaseErr],
-        'publishAndClaim failed and its wave launch release failed',
-      )
-    }
-    throw err
-  }
-}
-
-function publishAndClaimLocked(
-  file: string,
-  wave: Wave,
-  rows: readonly BacklogItem[],
-  onLaunched: (launches: NonNullable<WaveLaunchClaims>) => void,
-): boolean {
   return mutateBacklog(file, items => {
     const current = new Map(items.map(item => [item.id, item]))
-    if (rows.some(item => JSON.stringify(current.get(item.id)) !== JSON.stringify(item)))
+    if (
+      rows.some(item => JSON.stringify(current.get(item.id)) !== JSON.stringify(item)) ||
+      (launches !== null && !plansStand(loadLedger(launches.ledgerPath), launches.claims))
+    )
       return { items: null, result: false }
-    const at = new Date().toISOString()
-    if (wave.launches !== null) {
-      const { ledgerPath, claims } = wave.launches
-      try {
-        updateLedger(ledgerPath, fresh => markLaunched(fresh, claims, at))
-        onLaunched(wave.launches)
-      } catch (err) {
-        if (err instanceof WaveLedgerError && err.code === 'WAVE_LEDGER_LAUNCH_STALE')
-          return { items: null, result: false }
-        throw err
-      }
-    }
-    const claimed = rows.length
-      ? claimItems(
-          items,
-          rows.map(item => item.id),
-          CLAIMED_BY,
-          at,
-        ).items
+    const ids = rows.map(item => item.id)
+    const claimed = ids.length
+      ? claimItems(items, ids, CLAIMED_BY, new Date().toISOString()).items
       : null
     for (const brief of wave.briefs) writeGeneratedBrief(brief.path, brief.text)
     writeFileAtomic(wave.manifestPath, `${JSON.stringify(wave.manifest, null, 2)}\n`)
@@ -678,37 +677,27 @@ export function releaseUnstartedClaims(
   file: string,
   ids: readonly string[],
   repoDir: string,
-  launches: WaveLaunchClaims = null,
 ): string[] {
   return releaseClaims(
     file,
     ids.filter(id => !branchExists(repoDir, id)),
-    launches,
   )
 }
 
-/**
- * Hand these drainer claims (backlog rows + wave-ledger launches) back to `open`, started or not: the drainer's
- * transient-retry requeue (coord-backlog-drainer-requeue.mts) re-dispatches a stream whose branch it resumes.
- */
-export function releaseClaims(
-  file: string,
-  unstarted: readonly string[],
-  launches: WaveLaunchClaims = null,
-): string[] {
-  const waveReleased = (launches?.claims ?? []).filter(claim => unstarted.includes(claim.stream))
-  if (launches !== null && waveReleased.length)
-    updateLedger(launches.ledgerPath, fresh => releaseLaunched(fresh, waveReleased))
-  const backlogReleased = mutateBacklog(file, items => {
-    const release = items
-      .filter(i => unstarted.includes(i.id) && i.status === 'claimed' && i.claimedBy === CLAIMED_BY)
-      .map(i => i.id)
-    if (release.length === 0) return { items: null, result: [] }
-    const now = new Date().toISOString()
-    return { items: releaseItems(items, release, CLAIMED_BY, now).items, result: release }
-  })
-  return [...waveReleased.map(claim => claim.stream), ...backlogReleased]
+/** The rows with the drainer's own claims among `ids` open again, started or not (`items` is null when there is none). */
+export function releaseRows(
+  items: readonly BacklogItem[],
+  ids: readonly string[],
+): { items: BacklogItem[] | null; result: string[] } {
+  const release = items
+    .filter(i => ids.includes(i.id) && i.status === 'claimed' && i.claimedBy === CLAIMED_BY)
+    .map(i => i.id)
+  if (release.length === 0) return { items: null, result: [] }
+  const now = new Date().toISOString()
+  return { items: releaseItems(items, release, CLAIMED_BY, now).items, result: release }
 }
+export const releaseClaims = (file: string, ids: readonly string[]): string[] =>
+  mutateBacklog(file, items => releaseRows(items, ids))
 
 /**
  * Lane-1 feed: an approved wave job whose `agents/<stream>` branch already exists started outside this drainer
@@ -723,32 +712,36 @@ export function unstartedWaveJobs(ready: readonly WaveReadyJob[], repoDir: strin
  * or a merge-train MERGED record naming `agents/<id>` and its tip; a zero-commit branch never counts. An absent ref
  * falls back to the train's recorded tips for that branch (the merge daemon deletes landed branches): backlog ids are
  * single-use (`done` is terminal; a claim is released only while no branch exists), so such a record is this claim's.
- * The value is the landed tip.
+ *
+ * An open escalation row (merge-train-orphan-escalation-row.mts) is judged by the branch its `ref` names, which predates
+ * the row: only a tip committed after the row was written counts. Git is asked for no other open row.
+ * The value is the landed tip, and the status the row was judged in.
  */
 function mergedClaims(
   items: readonly BacklogItem[],
   repoDir: string,
   landingRecords: readonly LandingRecord[],
-): Map<string, string> {
-  const merged = new Map<string, string>()
+): Map<string, { sha: string; was: BacklogItem['status'] }> {
+  const merged = new Map<string, { sha: string; was: BacklogItem['status'] }>()
   const run = spawnGitRun(repoDir)
-  for (const { id, status, createdAt } of items) {
-    if (status !== 'claimed') continue
-    const branch = `agents/${id}`
+  for (const { id, status, createdAt, ref } of items) {
+    const escalated = status === 'open' ? escalatedBranch(ref) : null
+    const branch = status === 'claimed' ? `agents/${id}` : escalated
+    if (branch === null) continue
     const recorded = landingRecords.filter(r => r.branch === branch).map(r => r.sha)
     const v = landedOnMain(
       {
         branch,
-        tipRefs: [branchRef(id), ...recorded],
+        tipRefs: [`refs/heads/${branch}`, ...recorded],
         mainRefs: ['refs/heads/main'],
         landingRecords,
         witnessedTip: null,
-        // The item predates its `agents/<id>` branch: a tip committed before it is a reused name's old landing.
+        // A claimed item predates its `agents/<id>` branch: an older tip is a reused name's old landing.
         freshness: { kind: 'committed-since', since: createdAt },
       },
       run,
     )
-    if (v.kind === 'landed') merged.set(id, v.tip)
+    if (v.kind === 'landed') merged.set(id, { sha: v.tip, was: status })
     else if (v.kind === 'main_absent')
       throw new Error(`${repoDir}: refs/heads/main does not resolve`)
   }
@@ -757,21 +750,22 @@ function mergedClaims(
 
 /**
  * Mark every `claimed` item whose `agents/<id>` already landed on `main` as `done` (landedSha = the landed tip), so
- * landed work never keeps shadowing the file leases of open items. `write: false` (dry-run) applies it in memory only.
+ * landed work never keeps shadowing the file leases of open items, and every open escalation row whose branch landed.
+ * `write: false` (dry-run) applies it in memory only.
  */
 export function reconcileMergedClaims(
   file: string,
   repoDir: string,
   { write, trainQueue }: { write: boolean; trainQueue: string },
 ): { items: BacklogItem[]; reconciled: { id: string; sha: string }[] } {
-  // Git evidence is read before the backlog lock; only the transition (still-claimed rows) runs under it.
+  // Git evidence is read before the backlog lock; only the transition (rows whose status still stands) runs under it.
   const merged = mergedClaims(readBacklog(file), repoDir, readTrainLandingRecords(trainQueue))
   const apply = (items: BacklogItem[]) => {
     const now = new Date().toISOString()
     let next = items
     const reconciled: { id: string; sha: string }[] = []
-    for (const [id, sha] of merged) {
-      if (next.find(i => i.id === id)?.status !== 'claimed') continue
+    for (const [id, { sha, was }] of merged) {
+      if (next.find(i => i.id === id)?.status !== was) continue
       next = doneItems(next, [id], sha, now).items
       reconciled.push({ id, sha })
     }

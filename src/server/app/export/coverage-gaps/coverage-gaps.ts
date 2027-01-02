@@ -8,12 +8,14 @@
  * a proof left a page unjudged, hosts were skipped/quarantined, or discovered `(method, route, class)`
  * tuples went untested, the report states it plainly with exchange/event counts.
  */
+import type { ScopePolicy } from '../../../core/scope/policy.ts'
 import {
   categoryToOwaspCoverageCategory,
   extractCoverageEvidenceMetadata,
   normalizeOriginForCoverage,
 } from '../../../coverage-category.ts'
 import { type NamedSecret, redactExportText, type RedactionPolicy } from '../../../redact.ts'
+import { projectRedactedPath } from '../../../core/redact/redact-path-projection.ts'
 import { routePatternForPath } from '../../../core/scope/policy.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../../protocol/operation-key.ts'
 import { erasedRoute, kernelRoute, matchesTemplate } from '../../../core/url/route-shape.ts'
@@ -55,6 +57,8 @@ export interface CoverageGapReport {
   countsByKind: Record<CoverageGapKind, number>
   gaps: CoverageGapEntry[]
   honestSummary: string
+  /** Writes of a run event the store refused; non-zero only. */
+  unstoredEvents?: number
   /** Structured join / decode counters (`coverage.template_join.matched`, `coverage.operation_decode.*`); non-zero only. */
   counters?: Readonly<Record<string, number>>
 }
@@ -105,6 +109,14 @@ export function countGapsByKind(gaps: readonly CoverageGapEntry[]): Record<Cover
   return counts
 }
 
+/** `report`, saying so when events of its run were lost: each of them may have been a gap. */
+export function withUnstoredEvents(storage: Store, report: CoverageGapReport): CoverageGapReport {
+  const unstoredEvents = storage.unstoredEvents(report.runId)
+  if (unstoredEvents === 0) return report
+  const note = `${unstoredEvents} write(s) of a run event failed, so gaps may be missing from this report.`
+  return { ...report, unstoredEvents, honestSummary: `${report.honestSummary} ${note}` }
+}
+
 /** Origin label of a gap that belongs to the whole run (sign-in, session, relay), not to one target origin. */
 const RUN_WIDE_ORIGIN = 'run'
 
@@ -115,9 +127,9 @@ type RunEvent = RunCoverageTelemetry['events'][number]
  * `reasonCode` is `readonly_environment`, or a v9 state-change denial in a `prod_readonly` run (whose denial is always
  * the read-only refusal).
  */
-function isReadonlyRefusal(ev: RunEvent, environmentMode: string): boolean {
+function isReadonlyRefusal(ev: RunEvent, scopeMode: ScopePolicy['mode']): boolean {
   if (ev.kind === 'broker.denied' && ev.detail?.reasonCode === 'readonly_environment') return true
-  return ev.kind === 'v9.state_change_denied' && environmentMode === 'prod_readonly'
+  return ev.kind === 'v9.state_change_denied' && scopeMode === 'prod_readonly'
 }
 
 /** Trimmed non-empty string field of an event `detail`, else `undefined`. */
@@ -137,7 +149,10 @@ export function buildCoverageGapReport(
 ): CoverageGapReport {
   storage.flushNow()
   const run = storage.run(runId)
+  const scopeMode = storage.scopePolicy(run).mode
   const policy: RedactionPolicy = { zdr: options.zdr ?? false, secrets: options.secrets ?? [] }
+  /** Exchange paths, endpoint templates and coverage routes join on this one spelling, and every label shows it. */
+  const keyOf = (path: string): string => projectRedactedPath(path, policy.secrets)
   const approved = options.approvedOrigins
 
   const inScope = (origin: string | null | undefined): boolean => {
@@ -171,7 +186,7 @@ export function buildCoverageGapReport(
     const target = bucket === 'auth' ? auth
       : bucket === 'waf' ? waf
         : bucket === 'oob' ? oob
-          : isReadonlyRefusal(ev, run.environmentMode) ? readonly
+          : isReadonlyRefusal(ev, scopeMode) ? readonly
             : null
     const origin = target && eventOrigin(ev)
     if (!target || !origin) continue
@@ -206,8 +221,8 @@ export function buildCoverageGapReport(
       ? detail.classes.map(c => String(c).trim()).filter(Boolean)
       : [detailText(detail, 'vulnClass') ?? detailText(detail, 'class') ?? detailText(detail, 'category') ?? 'general']
     const routes = Array.isArray(detail.routes) && detail.routes.length > 0
-      ? detail.routes.map(r => normalizeMethodAndRoute(detail.method, r))
-      : [normalizeMethodAndRoute(detail.method, detail.route)]
+      ? detail.routes.map(r => normalizeMethodAndRoute(detail.method, r, keyOf))
+      : [normalizeMethodAndRoute(detail.method, detail.route, keyOf)]
     const skippedCount = typeof detail.skippedCount === 'number' && detail.skippedCount > 0 ? Math.floor(detail.skippedCount) : 1
     const required = typeof detail.required === 'string' ? detail.required : ''
     const observed = typeof detail.observed === 'string' ? detail.observed : ''
@@ -226,9 +241,10 @@ export function buildCoverageGapReport(
     `Precondition unmet (${b.scope.precondition}) skipped ${b.scope.vulnClass} on ${b.scope.route} (${b.count} item(s))${extra}.`))
 
   // 6. host_skipped: broker tarpit quarantines, keyed per origin (a quarantine refuses every route and class).
+  //    A quarantined lab fork (`forkLane`) skipped nothing on the live origin.
   const hostSkipped = createGapBuckets(policy)
   for (const ev of runEvents) {
-    if (ev.kind !== 'broker.origin_quarantined') continue
+    if (ev.kind !== 'broker.origin_quarantined' || detailText(ev.detail, 'forkLane') !== undefined) continue
     const origin = eventOrigin(ev)
     if (!origin) continue
     hostSkipped.note(origin, { origin, route: '*', vulnClass: 'all' }, { count: 1, eventId: ev.id, reason: ev.message })
@@ -261,10 +277,11 @@ export function buildCoverageGapReport(
   for (const ex of runExchanges) {
     const normOrigin = normalizeOriginForCoverage(ex.origin)
     const method = ex.method.toUpperCase()
-    const transport = routePatternForPath(ex.pathAndQuery)
+    const path = keyOf(ex.pathAndQuery)
+    const transport = routePatternForPath(path)
     exchangeOriginById.set(ex.id, normOrigin)
     testedMethodRouteKeys.add(`${normOrigin}\0${method}\0${transport}`)
-    addPath(testedKernelPaths, `${normOrigin}\0${method}`, ex.pathAndQuery, '')
+    addPath(testedKernelPaths, `${normOrigin}\0${method}`, path, '')
     if (!multiplexedMethodKeys.has(`${normOrigin}\0${method}`)) continue
     const op = exchangeOperationId(storage, run.id, ex)
     if (op.kind === 'request_body_unreadable') {
@@ -273,7 +290,7 @@ export function buildCoverageGapReport(
     }
     if (op.opId === '') continue
     testedMethodRouteKeys.add(`${normOrigin}\0${method}\0${withOperationSuffix(transport, op.opId)}`)
-    addPath(testedKernelPaths, `${normOrigin}\0${method}`, ex.pathAndQuery, op.opId)
+    addPath(testedKernelPaths, `${normOrigin}\0${method}`, path, op.opId)
   }
   let templateJoinMatched = 0
   const joinsTemplate = (index: Map<string, Set<string>>, key: string, template: string): boolean => {
@@ -296,7 +313,7 @@ export function buildCoverageGapReport(
         && meta.exchangeIds.some(id => exchangeOriginById.get(id) === normOrigin))
     if (!hasVerifiedEvidence) continue
     for (const r of meta.routes) {
-      const norm = normalizeMethodAndRoute(undefined, r)
+      const norm = normalizeMethodAndRoute(undefined, r, keyOf)
       verifiedRouteClassKeys.add(`${normOrigin}\0${norm.method}\0${norm.normalizedPath}\0${cov.category}`)
       if (norm.method === 'ANY') {
         verifiedRouteClassKeys.add(`${normOrigin}\0ANY\0${norm.normalizedPath}\0${cov.category}`)
@@ -311,12 +328,13 @@ export function buildCoverageGapReport(
   for (const ep of runEndpoints) {
     const method = ep.method.toUpperCase()
     const normOrigin = normalizeOriginForCoverage(ep.origin)
-    const normalized = operationRoutePattern(ep.pathTemplate)
+    const pathTemplate = keyOf(ep.pathTemplate)
+    const normalized = operationRoutePattern(pathTemplate)
     // Gap identity is placeholder-spelling-free (`/orgs/{orgId}` and `/orgs/:orgId` are one route) and keeps the
     // protocol opId, so distinct multiplexed operations on one transport stay distinct gaps.
     const split = splitOperationSuffix(normalized)
     const uncoveredKey = `${normOrigin}\0${method}\0${withOperationSuffix(erasedRoute(split.path), split.opId)}`
-    const routeLabel = `${method} ${ep.pathTemplate}`
+    const routeLabel = `${method} ${pathTemplate}`
     const sinkClasses = Array.isArray(ep.sinkKinds)
       ? [...new Set(ep.sinkKinds.map(c => c.trim()).filter(Boolean))]
       : []
@@ -343,7 +361,7 @@ export function buildCoverageGapReport(
         if (
           mappedOwasp
           && [method, 'ANY'].some(m =>
-            joinsTemplate(verifiedRouteClassPaths, `${normOrigin}\0${m}\0${mappedOwasp}`, ep.pathTemplate))
+            joinsTemplate(verifiedRouteClassPaths, `${normOrigin}\0${m}\0${mappedOwasp}`, pathTemplate))
         ) {
           templateJoinMatched += 1
           continue
@@ -371,7 +389,7 @@ export function buildCoverageGapReport(
 
     const methodRouteKey = `${normOrigin}\0${method}\0${normalized}`
     if (testedMethodRouteKeys.has(methodRouteKey) || seenUncovered.has(uncoveredKey)) continue
-    if (joinsTemplate(testedKernelPaths, `${normOrigin}\0${method}`, ep.pathTemplate)) {
+    if (joinsTemplate(testedKernelPaths, `${normOrigin}\0${method}`, pathTemplate)) {
       templateJoinMatched += 1
       continue
     }
@@ -399,7 +417,7 @@ export function buildCoverageGapReport(
     ? 'No operational coverage gaps (auth failures, WAF blocks, read-only skips, OOB unreachability, unmet preconditions, skipped hosts, pages not judged, or untested discovered routes) were recorded in run telemetry.'
     : `Recorded ${totalGaps} operational coverage gap(s) across ${activeKinds.map(k => `${k}=${countsByKind[k]}`).join(', ')}. Absent findings in these areas must not be interpreted as clean passes.`
 
-  return {
+  return withUnstoredEvents(storage, {
     runId: run.id,
     generatedAt: new Date(options.now ?? Date.now()).toISOString(),
     totalGaps,
@@ -414,7 +432,7 @@ export function buildCoverageGapReport(
           },
         }
       : {}),
-  }
+  })
 }
 
 export function formatCoverageGapMarkdown(report: CoverageGapReport): string {

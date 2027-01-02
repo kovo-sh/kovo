@@ -91,7 +91,6 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Sidecars',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const input = {
     projectId,

@@ -10,14 +10,11 @@ import {
   SEVERITY_RANK, findReplaySpec, findingEndpoint, findingProjection, isListedFinding, isReportableFinding, redactText,
 } from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
+import { isLabProject } from './lab-origin.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { asksForBudget, budgetAnswer } from './run-first.mjs'
 import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
 import { refusedCalls } from './model-in-use.mjs'
-import {
-  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget,
-  liveApprovalPolicy, unscannableLiveMessage,
-} from './live-target.mjs'
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified, sourceOnlySummary } from './live-verified.mjs'
 import { personaViews, planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
@@ -27,7 +24,7 @@ import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { goneScan, hadFiles, isScanAtWork, readScan, recordScan, scanEnd, scanFiles, stoppedScan } from './scan-record.mjs'
 import { coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
-import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, normalizeOrigin } from './scan-target.mjs'
+import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, gateScanTarget, normalizeOrigin } from './scan-target.mjs'
 import { orTellCutOff, stopText, tellCutOff } from './run-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { screenOf } from './terminal-progress.mjs'
@@ -39,16 +36,14 @@ export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'
 export const DEFAULT_GOAL = 'Find, verify, and report exploitable security vulnerabilities in the approved origins.'
 /** Named spend caps (USD); scan-target.mjs holds the table (setup's ready step reads it too). */
 export { BUDGET_PRESETS }
-const DEFAULT_BUDGET_PRESET = LAB_DEFAULT_BUDGET_PRESET
 
 /**
  * Resolve `--budget <preset>` / `--budget-usd <n>` (mutually exclusive; usage exit 8) to the run's cap.
- * Neither flag means `defaultPreset`: `standard` (the server default), or `quick` for a live target.
+ * Neither flag means `standard` (the server default).
  * @param {{ budget?: string, 'budget-usd'?: string }} flags
- * @param {'quick' | 'standard'} [defaultPreset]
  * @returns {{ kind: 'preset', preset: 'quick' | 'standard' | 'deep', usd: number } | { kind: 'custom', preset: null, usd: number }}
  */
-export function resolveScanBudget(flags, defaultPreset = DEFAULT_BUDGET_PRESET) {
+export function resolveScanBudget(flags) {
   const hint = 'kovo scan --budget standard'
   if (flags.budget !== undefined && flags['budget-usd'] !== undefined) {
     throw new CliError('Use either --budget <preset> or --budget-usd <n>, not both.', { exitCode: 8, hint })
@@ -56,7 +51,7 @@ export function resolveScanBudget(flags, defaultPreset = DEFAULT_BUDGET_PRESET) 
   if (flags['budget-usd'] !== undefined) {
     return { kind: 'custom', preset: null, usd: parseNumberOption('budget-usd', flags['budget-usd'], { min: 0.1, max: 500 }) }
   }
-  const preset = flags.budget ?? defaultPreset
+  const preset = flags.budget ?? LAB_DEFAULT_BUDGET_PRESET
   if (!Object.hasOwn(BUDGET_PRESETS, preset)) {
     throw new CliError(`--budget must be one of ${Object.keys(BUDGET_PRESETS).join('|')} (got "${preset}").`, { exitCode: 8, hint })
   }
@@ -298,7 +293,7 @@ async function firstScan(ctx, conn, flags) {
     throw error
   }
   const accounts = personaViews(detail).flatMap(({ handle }) => ['--persona', handle])
-  if (detail?.project?.environment !== 'local-lab' || accounts.length === 0) return anyAddress
+  if (!isLabProject(detail?.project) || accounts.length === 0) return anyAddress
   return kovoCommand(['scan', ...(flags.project ? ['--project', projectId] : []), ...accounts], ctx)
 }
 
@@ -487,35 +482,6 @@ async function exportOneReport(ctx, flags, emit, runId) {
   return 0
 }
 
-function hostLabel(origin) {
-  try {
-    return new URL(origin).host
-  } catch {
-    return origin
-  }
-}
-
-/**
- * Stop before the first scan of a live app: `needs_human` (exit 3) whose `data.question` the agent relays verbatim,
- * then records the user's own answer with `kovo target confirm`.
- */
-function needsConfirmation(ctx, emit, target, limits, provider) {
-  const question = confirmationQuestion(target.origin, limits, provider)
-  const remediation = confirmationRemediation(ctx, target.origin)
-  const message =
-    `${target.origin} is a live app, not Kovo's local lab. ` +
-    'Ask the user this question word for word and wait for their own answer to every part (never pick review or auto ' +
-    `yourself): ${question}`
-  if (emit) {
-    const gate = { kind: 'needs_confirmation', origin: target.origin, previousOrigin: target.previousOrigin }
-    const data = { target: gate, question, limits }
-    return emit('needs_human', message, data, remediation)
-  }
-  ctx.err(message)
-  for (const fix of remediation) ctx.err(fix.command ? `  ${fix.text} ${fix.command}` : `  ${fix.text}`)
-  return agentExitCode('scan', 'needs_human')
-}
-
 /** Scan status by gate exit code: 0 clean, 2 reportable findings >= --fail-on, 1 incomplete run. */
 const SCAN_STATUS = Object.freeze({ 0: 'ok', 1: 'error', 2: 'findings_or_reproduced' })
 
@@ -526,7 +492,7 @@ export const cmdScan = (ctx, flags) => agentCommand(ctx, flags, 'scan', emit => 
 
 async function scan(ctx, typed, emit) {
   let flags = typed
-  const example = 'kovo scan --origin https://staging.example.com --json'
+  const example = 'kovo scan --origin <url> --json'
   let origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) {
     const lab = labForCwd(resolveHome(ctx, flags.dir), ctx.cwd)
@@ -537,15 +503,16 @@ async function scan(ctx, typed, emit) {
   const failOn = flags['fail-on'] ?? 'high'
   if (!FAIL_ON_LEVELS.includes(failOn)) throw usage(`--fail-on must be one of ${FAIL_ON_LEVELS.join('|')} (got "${failOn}").`, example)
   const tierRaw = parseIntOption('tier', flags.tier, { min: 0, max: 3 })
-  resolveScanBudget(flags)
-  const maxRpsFlag = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 })
+  const budget = resolveScanBudget(flags)
+  const budgetUsd = budget.usd
+  const maxRps = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '3600', { min: 10, max: 7 * 24 * 3600 })
   const pollMs = ctx.pollMs ?? 5_000
   const log = flags.json ? () => {} : ctx.err
   const home = resolveHome(ctx, flags.dir)
   const conn = connect(ctx, flags)
 
-  // 0. Target: Kovo's own lab, or a live app that needs the user's recorded permission first (live-target.mjs).
+  // 0. Target: one of Kovo's own labs (scan-target.mjs).
   let given = flags.project ?? null
   let givenDetail = given ? await rpcCall(ctx, conn, 'projectData', { projectId: given }) : null
   const gate = () => {
@@ -554,49 +521,36 @@ async function scan(ctx, typed, emit) {
   }
   let target = gate()
   if (target.kind === 'local_lab' && given === null) {
-    // `--origin` said which lab. The scan covers that lab's whole project, so a live address in it needs the user's permission too.
+    // `--origin` said which lab. The scan covers that lab's whole project, so every address in it has to be the lab's too.
     ;({ projectId: given, origins } = target)
     givenDetail = await rpcCall(ctx, conn, 'projectData', { projectId: given })
     target = gate()
-  }
-  if (target.kind === 'too_many_live') {
-    throw usage(`Scan one live app at a time (got ${target.origins.join(', ')}).`,
-      kovoCommand(['scan', '--origin', target.origins[0], '--json'], ctx))
   }
   if (target.kind === 'too_many_labs') {
     throw usage(`Scan one lab at a time (got ${target.origins.join(', ')}): each has a project of its own.`,
       kovoCommand(['scan', '--origin', target.origins[0], '--json'], ctx))
   }
-  if (target.kind === 'unscannable_live') throw usage(unscannableLiveMessage(target.origin), 'kovo lab boot --json')
-  const live = target.kind !== 'local_lab'
-  const budget = resolveScanBudget(flags, live ? LIVE_DEFAULT_BUDGET_PRESET : DEFAULT_BUDGET_PRESET)
-  const budgetUsd = budget.usd
-  const maxRps = maxRpsFlag ?? (live ? LIVE_DEFAULT_MAX_RPS : undefined)
-  if (target.kind === 'needs_confirmation') {
-    return needsConfirmation(ctx, emit, target, { maxRps, budgetUsd }, paidProvider(ctx, home, conn))
+  if (target.kind === 'outside_labs') {
+    const outside = `Not in a lab that Kovo booted: ${target.origins.join(', ')}. Kovo scans nothing else.`
+    // The user named only the lab: a boot of it changes nothing about an address that an older Kovo saved in its project.
+    const isLabProject = bootedLabs(home).some(lab => lab.projectId === given)
+    if (isLabProject && !target.origins.some(origin => origins.includes(origin))) {
+      throw usage(`${outside} The project of this lab has it saved: ask the user to remove it on the page of the project in the ` +
+        'dashboard, then scan again.', 'kovo login --json')
+    }
+    throw usage(`${outside} Run the app in its lab with \`kovo lab boot --json\`, then scan the origin it returns.`, 'kovo lab boot --json')
   }
-  const production = target.kind === 'live' && target.confirmation.kind === 'production'
-  if (production && tierRaw === 3) {
-    throw usage('Production scans run read-only, so --tier 3 (which changes data) is refused. Drop --tier 3, or test staging.', example)
-  }
-  // A lab scan targets the lab's own project and origins (a forwarded `127.0.0.1:<port>` reads as the lab origin).
-  const scanOrigins = target.kind === 'local_lab' ? target.origins : origins
-  let projectId = target.kind === 'local_lab' ? target.projectId : given
+  // A forwarded `127.0.0.1:<port>` reads as the lab origin.
+  const { origins: scanOrigins, projectId } = target
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
-  if (target.kind === 'local_lab' && !flags.project) checkInProject(ctx, home, scanOrigins, detail)
+  if (!flags.project) checkInProject(ctx, home, scanOrigins, detail)
   // Personas (test accounts) to sign in as: handles/ids of this project's personas; they raise an unset tier to 2.
   const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw }, ctx)
   if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)
   const tier = personaPlan.tier
   const personas = personaPlan.summary
   const approvedPersonas = personaPlan.approvedIds.length ? { approvedPersonaIds: personaPlan.approvedIds } : {}
-  // A live app runs the approval policy the user picked at `kovo target confirm` (review -> strict, auto -> auto_review;
-  // never yolo). The server derives its read-only `prod_readonly` mode for a public project below tier 3 without `yolo`.
-  const policy = target.kind === 'live' ? { approvalPolicy: liveApprovalPolicy(target.confirmation) } : {}
-  const targetSummary = target.kind === 'live'
-    ? { kind: 'live', environment: target.confirmation.kind, origin: target.confirmation.origin, approvals: target.confirmation.approvals }
-    : { kind: 'local_lab' }
-  if (target.kind === 'live') log(`[kovo] Live target ${target.confirmation.origin} (${target.confirmation.kind}); ${maxRps} req/s max.`)
+  const targetSummary = { kind: 'local_lab' }
   await assertModelCredit(ctx, home, conn)
   // A known balance below this scan's cap: said once (envelope warning or one stderr line); the scan still starts.
   const capCredit = scanCreditBelowCap(ctx, home, conn, budgetUsd)
@@ -608,42 +562,31 @@ async function scan(ctx, typed, emit) {
   }
   if (capCredit.kind === 'below_cap') warnOnce(capCredit.warning)
 
-  if (asksForBudget(ctx, typed, { isLive: live, project: detail })) {
+  if (asksForBudget(ctx, typed, detail)) {
     const { message, data, fixes } = budgetAnswer(ctx, typed, paidProvider(ctx, home, conn))
     return emit('needs_human', message, data, fixes)
   }
 
-  // 1. Project: reuse --project or the lab's project (adding any new origin as a first-party asset), or create one.
-  if (projectId) {
-    const known = new Set((detail?.assets ?? []).map(a => a.origin))
-    for (const origin of scanOrigins.filter(o => !known.has(o))) {
-      await rpcCall(ctx, conn, 'addProjectAsset', { requestId: randomUUID(), projectId, origin, source: 'kovo CLI', thirdParty: false })
-    }
-  } else {
-    const name = (flags.name ?? `CLI scan · ${scanOrigins.map(hostLabel).join(', ')}`).slice(0, 160)
-    const project = await rpcCall(ctx, conn, 'createProject', { requestId: randomUUID(), name, seeds: scanOrigins, environment: 'public' })
-    projectId = project?.id
-    if (!projectId) throw new CliError('createProject returned no project id.')
-    log(`[kovo] Created project ${projectId} (${name})`)
+  // 1. Project: the lab's own, or --project, with any new origin of the lab as a first-party asset.
+  const known = new Set((detail?.assets ?? []).map(a => a.origin))
+  for (const origin of scanOrigins.filter(o => !known.has(o))) {
+    await rpcCall(ctx, conn, 'addProjectAsset', { requestId: randomUUID(), projectId, origin, source: 'kovo CLI', thirdParty: false })
   }
 
   // 2. Run (createRun auto-starts discovery and moves to scope review).
-  const goalParts = [flags.goal ?? DEFAULT_GOAL]
-  if (flags.repo) goalParts.push(`Source repository for context: ${flags.repo}`)
   const runInput = {
     requestId: randomUUID(),
     projectId,
-    goal: goalParts.join('\n\n').slice(0, 8000),
-    sourceMode: 'public',
+    goal: (flags.goal ?? DEFAULT_GOAL).slice(0, 8000),
     ...(tier !== undefined ? { capabilityTier: tier } : {}),
     ...approvedPersonas,
     budgetUsd,
     ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
-    ...policy,
   }
   const created = await rpcCall(ctx, conn, 'createRun', runInput)
   const runId = created?.id
   if (!runId) throw new CliError('createRun returned no run id.')
+  if (created.reviewError) throw new CliError(`Run ${runId} did not reach scope review: ${created.reviewError}`)
   // The server's own estimate, before the scan has spent anything; the scan starts all the same.
   if (created.budgetWarning) warnOnce({ code: 'budget_too_small', message: created.budgetWarning })
   const inCwd = path => (path === undefined ? null : resolve(ctx.cwd, path))
@@ -666,9 +609,7 @@ async function scan(ctx, typed, emit) {
     return answerRun(ctx, flags, emit, 'scan', conn, data, new Date(ctx.now()).toISOString())
   }
   if (turn.kind === 'scope_open') {
-    // Only where the user named the live app itself is the scan of nothing else: the name of a lab stands for its project.
-    const kind = target.kind === 'live' && scanOrigins.includes(target.confirmation.origin) ? 'live' : 'local_lab'
-    const assetIds = scopeAssetIds(home, { kind, projectId, named: scanOrigins }, data)
+    const assetIds = scopeAssetIds(home, { projectId, named: scanOrigins }, data)
     if (!assetIds.length) throw new CliError(`None of the requested origins are scannable candidates for run ${runId}.`)
     const approval = {
       requestId: randomUUID(),
@@ -681,7 +622,6 @@ async function scan(ctx, typed, emit) {
       ...approvedPersonas,
       budgetUsd,
       ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
-      ...policy,
     }
     try {
       await rpcCall(ctx, conn, 'commandRun', approval)

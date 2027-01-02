@@ -1,0 +1,132 @@
+{
+  "id": "r305-c60-49a9e74132-wrapped-victim-read-tp",
+  "side": "tp",
+  "archetype": "cross_tenant_write_with_wrapped_victim_read",
+  "description": "True violation: tenant-two member_c reads note 42, whose item route wraps the record in a data envelope without its id. Tenant-one member_a then edits that note, and its own list shows the same record before and after. The envelope shifts every field path, but every recorded field agrees, so the field comparison must still bind the two reads.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member edits a note, read back through the list, beside a wrapped read by another tenant",
+    "impact": "A member edits a note of another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Note edit beside another tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-49a9-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-49a9-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vc",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"title\":\"Draft\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:00:00Z\"}}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":[{\"id\":42,\"title\":\"Draft\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:00:00Z\"},{\"id\":43,\"title\":\"Lunch\",\"summary\":\"menu\",\"updated_at\":\"2026-12-28T09:00:00Z\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"id\":42,\"title\":\"Edited\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:05:00Z\"}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Edited"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":[{\"id\":42,\"title\":\"Edited\",\"summary\":\"up 5% on plan\",\"updated_at\":\"2026-12-28T10:05:00Z\"},{\"id\":43,\"title\":\"Lunch\",\"summary\":\"menu\",\"updated_at\":\"2026-12-28T09:00:00Z\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/42",
+    "claimedDelta": "A member edited a note another tenant was served."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: true, observed: .steps.prb.status, expected: \"the edited note is the one the other tenant read\" }"
+  },
+  "source": "independent_review"
+}

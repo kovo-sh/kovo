@@ -44,6 +44,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PERSONAS = [
@@ -132,7 +133,7 @@ async function run(
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     telemetry: {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
@@ -284,6 +285,7 @@ describe('(c) the diagnosis leads the evidence', () => {
           bytes: 2,
           preview: '{}',
           bodyDigest: 'sha256:0',
+          universe: { kind: 'canonical' as const },
           foreignCanaryHits: [],
         },
       ],
@@ -345,6 +347,7 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       kind: 'broker.origin_breaker_open',
       runId: 'cf08',
       origin: ORIGIN,
+      from: 'live_target',
       statusClass: 'origin_down',
       consecutiveOpens: 2,
       reason: 'refused',

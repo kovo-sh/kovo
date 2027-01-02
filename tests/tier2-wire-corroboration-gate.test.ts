@@ -9,6 +9,7 @@
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { settledBesideGrants, withProvenFlip } from './helpers/earlier-grants.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -16,8 +17,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { bothRoles, LIVE_EFFECT, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import {
+  QUOTES_RECORD,
+  SERVED_RECORD,
+  bothRoles,
+  LIVE_EFFECT,
+  WIRE_ONLY,
+  NO_SOURCE_FACTS,
+} from './helpers/review-offer.ts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   parseProveHeader,
@@ -227,17 +235,19 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       span,
       executableText: span.text,
     })),
-    spanClaim: { kind: 'consistent' as const },
+    spanClaim: QUOTES_RECORD,
   }
   const premise = {
     operation: { kind: 'decoded', effect: 'read' },
     effectPlane: 'state',
+    gatedCredential: 'none',
     acquittalObligation: 'operation_grant',
     conflictingDenials: [],
   } as const
   const base = {
     ...{ operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' },
     preWriteOwner: 'none' as const,
+    probeResponse: SERVED_RECORD,
   }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
     [
@@ -449,30 +459,33 @@ const earlyExit = (extra: readonly KisFact[], seqs: Readonly<Record<string, numb
 const share = (path: string): KisFact =>
   fact('g', 'POST', path, 'victim', 201, { id: 's-1' }, { requestBody: { role: 'editor' } })
 
-test('(6a) G4: a share grant sealed before the probe abstains though the kernel exited before its scan', () => {
+test('(6a) G4: a share grant sealed before the probe is shown though the kernel exited before its scan', () => {
   assert.equal(kindOf(earlyExit([])), 'source_only')
-  const polluted = (s: KernelInputSnapshotV1): void => assert.equal(kindOf(s), POLLUTED)
-  polluted(earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }))
-  polluted(earlyExit([share(`${DOC}/shares`)]))
+  const shown = (s: KernelInputSnapshotV1): void =>
+    assert.equal(settledBesideGrants(s), 'source_only+shown')
+  const onRecord = earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 })
+  shown(onRecord)
+  shown(earlyExit([share(`${DOC}/shares`)]))
+  assert.equal(kindOf(withProvenFlip(onRecord, 'g')), POLLUTED, 'it lifted a refusal')
   // In the window it may reach the probe whatever it names; before the window only when it names the object or actor.
-  polluted(earlyExit([share('/api/v1/teams/3/shares')], { a: 1, g: 2, p: 3 }))
+  shown(earlyExit([share('/api/v1/teams/3/shares')], { a: 1, g: 2, p: 3 }))
   for (const [path, seqs] of [
     ['/api/v1/teams/3/shares', { g: 1, a: 2, p: 3 }],
     [`${DOC}/shares`, { a: 1, p: 2, g: 3 }],
   ] as const)
-    assert.equal(kindOf(earlyExit([share(path)], seqs)), 'source_only')
+    assert.equal(settledBesideGrants(earlyExit([share(path)], seqs)), 'source_only')
   // A refused share granted nothing.
   const denied = { ...share(`${DOC}/shares`), status: 403 }
-  assert.equal(kindOf(earlyExit([denied])), 'source_only')
+  assert.equal(settledBesideGrants(earlyExit([denied])), 'source_only')
 })
 
-test('(6a) G4: early-exit share pollution is never argued by the production pass', async () => {
+test('(6a) G4: an early-exit share that lifted a refusal is never argued by the production pass', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const { summary, calls } = await passOf(
     control,
     () => conviction(control),
-    earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }),
+    withProvenFlip(earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }), 'g'),
   )
   assert.deepEqual(
     [calls, summary.judged, summary.outcomes],

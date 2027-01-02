@@ -59,6 +59,7 @@ const ex = (
   bytes: 2,
   preview: '{}',
   bodyDigest: `sha256:${seq}`,
+  universe: { kind: 'canonical' as const },
   foreignCanaryHits: [],
 })
 
@@ -147,10 +148,9 @@ describe('(b) every raw split posts a lead', () => {
 })
 
 describe('(c) live doctrine cues', () => {
-  const runtime = (repo: boolean): WorkerPromptRuntime => ({
+  const runtime = (): WorkerPromptRuntime => ({
     allowedOrigins: [TARGET],
     personas: [],
-    repo: (repo ? {} : undefined) as WorkerPromptRuntime['repo'],
     kernel: { listOracles: () => [] },
     telemetry: { recordCounter: () => {} },
   })
@@ -159,7 +159,7 @@ describe('(c) live doctrine cues', () => {
     for (const kind of ['root', 'child_prover'] as const) {
       for (const text of [
         SESSION_OPENING_TAIL[kind],
-        buildWorkerSystemPrompt(runtime(true), TARGET, kind),
+        buildWorkerSystemPrompt(runtime(), TARGET, kind),
       ]) {
         assert.ok(!text.includes('kovo.users.all.map(u => u.fetch(url))'), kind)
         assert.doesNotMatch(text, /redirect \/ returnTo \/ next sinks/, kind)
@@ -168,10 +168,9 @@ describe('(c) live doctrine cues', () => {
     }
   })
 
-  it('names the source mount only when a checkout is mounted, with no unscoped-twin coaching', () => {
+  it('names the source mount, with no unscoped-twin coaching', () => {
     const mount = /A read-only source checkout is mounted at \/repos\./
-    assert.match(buildWorkerSystemPrompt(runtime(true), TARGET, 'root'), mount)
-    assert.doesNotMatch(buildWorkerSystemPrompt(runtime(false), TARGET, 'root'), mount)
-    assert.doesNotMatch(buildWorkerSystemPrompt(runtime(true), TARGET, 'root'), /unscoped twins/)
+    assert.match(buildWorkerSystemPrompt(runtime(), TARGET, 'root'), mount)
+    assert.doesNotMatch(buildWorkerSystemPrompt(runtime(), TARGET, 'root'), /unscoped twins/)
   })
 })

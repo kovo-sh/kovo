@@ -54,6 +54,7 @@ import { brokerOver, NO_NETWORK } from './helpers/real-never-casts.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ROTATE_TEMPLATE = '/api/orgs/{id}/api-keys/rotate'
 const KEYS_JS = [
@@ -179,7 +180,7 @@ const countFindings = (storage: Store, runId: string): number =>
 function judgedSession(
   storage: Store,
   runId: string,
-  repo: string | null,
+  repo: string,
   events: string[] = [],
 ): JudgedPassSession {
   return {
@@ -219,7 +220,7 @@ describe('1. close ordering', () => {
       tier: 2,
       budgetRequests: 10,
     })
-    storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+    placeRun(storage, runId, { status: 'running', phase: 'threat_model' })
     t.after(() => {
       disposeRunScope(runId)
       storage.close()
@@ -531,11 +532,5 @@ describe('4. Judged persists only advisory corroboration', () => {
       [span, span],
     )
     assert.equal(countFindings(storage, runId), findingsBefore)
-    const skipped: string[] = []
-    assert.equal(
-      runJudgedPass(judgedSession(storage, runId, null, skipped), boundBinder(stubPort([]))),
-      null,
-    )
-    assert.deepEqual(skipped, ['policy.tier2_judged.skipped'])
   })
 })

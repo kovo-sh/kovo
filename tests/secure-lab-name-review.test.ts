@@ -11,7 +11,6 @@ import { forkLoginEgress } from '../src/server/boundary/auth/persona-auth.ts'
 import { isTrustworthyCookieOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import { assertOriginsWithinProjectScope } from '../src/server/boundary/custody/vault-scope-anchors.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
-import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
 import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
 import {
   isLocalLabAutoApprovalOrigin,
@@ -28,6 +27,7 @@ import {
   sendAs,
   WEB,
 } from './helpers/secure-lab-name-review-lab.ts'
+import { newRunPostDecision } from './helpers/state-change-decision.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -164,19 +164,10 @@ describe('a project that is no local lab', () => {
       ...{ origin, pathAndQuery: '/ws', persona: 'owner', timeoutMs: 5_000 },
       custody: { kind: 'grant' },
     } as const
-    const refusedAll = async (allowLocalLab: boolean) => {
-      const grant = grantFor([origin], { allowLocalLab })
-      await assert.rejects(sendAs(broker, grant, origin))
-      await assert.rejects(sendAs(broker, grant, origin, '/', { method: 'POST', body: 'a=1' }))
-      await assert.rejects(broker.probeWebsocket(ws, grant, AbortSignal.timeout(10_000)))
-    }
-    await refusedAll(false)
-    process.env.KOVO_ALLOW_LOCAL_LAB = '0'
-    try {
-      await refusedAll(true)
-    } finally {
-      process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-    }
+    const grant = grantFor([origin], { allowLocalLab: false })
+    await assert.rejects(sendAs(broker, grant, origin))
+    await assert.rejects(sendAs(broker, grant, origin, '/', { method: 'POST', body: 'a=1' }))
+    await assert.rejects(broker.probeWebsocket(ws, grant, AbortSignal.timeout(10_000)))
     assert.deepEqual(app.came, [])
 
     // The same three, in a local lab.
@@ -188,17 +179,12 @@ describe('a project that is no local lab', () => {
     for (const { cookie } of app.came) assert.equal(cookie, `sid=session_of_${WEB}`)
   })
 
-  test('gets no approval without a person', async () => {
-    const asked = {
-      ...{ policy: 'auto_review' as const, origin: requireCanonicalOrigin(`http://${WEB}:3000`) },
-      ...{ method: 'POST', pathAndQuery: '/orders', personaHandle: 'owner', bodyPreview: '{}' },
-      offline: true,
-    }
-    const by = async (environment: 'public' | 'local-lab' | undefined) =>
-      (await evaluateTier3Approval({ ...asked, ...(environment ? { environment } : {}) })).stage
-    assert.equal(await by('local-lab'), 'local_lab')
-    assert.notEqual(await by('public'), 'local_lab')
-    assert.notEqual(await by(undefined), 'local_lab')
+  test('gets no approval without a person', t => {
+    const origin = requireCanonicalOrigin(`http://${WEB}:3000`)
+    const beside = (site: { otherSite?: string }) =>
+      newRunPostDecision(t, { origin, approvalPolicy: 'auto_review', ...site })
+    assert.equal(beside({}), 'approved')
+    assert.equal(beside({ otherSite: 'https://app-a.example' }), 'tier3_approval_required')
   })
 })
 

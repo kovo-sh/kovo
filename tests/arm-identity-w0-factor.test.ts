@@ -51,6 +51,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { inFormField, type FakeField } from './helpers/auth-browser-driver-fake.ts'
 import { totpCodeAt } from './helpers/totp-code.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const SECRET = 'JBSWY3DPEHPK3PXP'
 const OTHER_SECRET = 'GEZDGNBVGY3TQOJQ'
@@ -169,7 +170,7 @@ function signInFixture(t: TestContext, totpSeed: string) {
   const storage = new Store(dir)
   t.after(() => (storage.close(), rmSync(dir, { recursive: true, force: true })))
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Factor sign-in', seeds: [origin], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'Factor sign-in', seeds: [origin] },
   })
   const { id } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'alice', roleLabel: 'member' },
@@ -187,7 +188,9 @@ function signInFixture(t: TestContext, totpSeed: string) {
   const persona = resolveRunPersonas(storage, projectId, [id]).get('alice')
   assert.ok(persona)
   const signIn = (runId: string | undefined) =>
-    manager.authenticatePersona(storage, projectId, id, undefined, runId, { persist: false })
+    manager
+      .authenticatePersona(storage, projectId, id, undefined, runId, { persist: false })
+      .then(succeeded)
   return { persona, codes, signIn }
 }
 

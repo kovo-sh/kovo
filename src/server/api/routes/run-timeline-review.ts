@@ -20,7 +20,7 @@ import {
 import type { LeadOrigin, TranscriptRow } from '../../observability/post-loop-verdict-records.ts'
 import type { NotRecorded, RunTimelineEvent } from '../../observability/step-record.ts'
 import { reviewTranscriptDir } from '../../orchestration/reviewer-conversation.ts'
-import { createSessionQuery, SessionDbUnreadableError } from '../../session-query/index.ts'
+import { createSessionQuery } from '../../session-query/index.ts'
 import type { Store } from '../../store.ts'
 import { readRejectCode } from '../../verify/leads/reject-lattice.ts'
 import type { AgentChat, ChatStep, ChatTurn, LoopStepPage } from './run-timeline.ts'
@@ -234,17 +234,14 @@ type ReviewFile = SavedTranscript<{
 function readReviewFile({ store, runId }: ReviewContext, name: string): ReviewFile {
   const file = parseSessionId(name)
   if (file === null) return unavailable('The record names no valid transcript.')
-  try {
-    const read = createSessionQuery(reviewTranscriptDir(store.directory, runId)).session(file)
-    return available(
-      read.kind === 'read'
-        ? { turns: read.turns.map(turn => ({ file, turn })), unreadable: read.unreadableRows }
-        : { turns: [], unreadable: 0 },
-    )
-  } catch (error) {
-    if (!(error instanceof SessionDbUnreadableError)) throw error
-    return unavailable('The saved transcript could not be read.')
-  }
+  const session = createSessionQuery(reviewTranscriptDir(store.directory, runId)).session(file)
+  if (!session.ok) return unavailable('The saved transcript could not be read.')
+  const read = session.value
+  return available(
+    read.kind === 'read'
+      ? { turns: read.turns.map(turn => ({ file, turn })), unreadable: read.unreadableRows }
+      : { turns: [], unreadable: 0 },
+  )
 }
 
 function turnIn(

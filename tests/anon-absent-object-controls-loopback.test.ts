@@ -5,6 +5,7 @@
  * Driven through the production spine (`createSeamScanRuntime` -> real broker -> `CodingProveHost` -> kernel): no
  * control is injected by hand.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -212,7 +213,7 @@ async function controlsOf(
       method: req.method ?? 'GET',
     }
     state.exchanges.push(e)
-    return e
+    return ok(e)
   }
   const settle = () =>
     runIsolatedAnonControl(core, state, probe, { placement, keepSecrets: [] }, send)

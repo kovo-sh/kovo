@@ -1,6 +1,6 @@
 /**
- * Bottom layer of the `ContainerSupervisor` class chain: owner identity labels, active/booting
- * run bookkeeping, the run artifact ledger, crash-record persistence, and best-effort `LabContainerStore` row sync.
+ * Bottom layer of the `ContainerSupervisor` class chain: owner identity labels, the state of each
+ * lab, the run artifact ledger, crash-record persistence, and best-effort `LabContainerStore` row sync.
  * No Docker calls happen in this layer.
  *
  * Run artifact ledger: `claimArtifact` names a resource in memory and in the run's crash record before it is created,
@@ -10,9 +10,12 @@
 import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
-import { isOk } from '../../core/fx/result.ts'
+import { isErr, isOk } from '../../core/fx/result.ts'
 import { removeLabTempDirs, validateLabRunId } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import { keep } from '../../interlock/memory.ts'
+import { Lab, lab, isBootingIn, isStoppingIn, On, servingIn, stackIn } from '../lab/lab-machine.ts'
+import type { LabTools } from '../lab/lab-machine.ts'
 import {
   emptyResources,
   isDisowned,
@@ -77,8 +80,23 @@ export abstract class ContainerSupervisorRegistry {
   readonly ownerPidNs: string | null
   readonly ownerStartTime: string | null
   protected readonly vmProcesses: VmProcessTable
-  protected readonly active = new Map<string, SupervisedTargetState>()
-  protected readonly inFlightBootIds = new Set<string>()
+  /** The one state of each run's lab. */
+  readonly labs = keep(lab, {
+    born: Lab.NotRunning(),
+    together: (runId, from, to) => {
+      if (to.kind === 'Booting' && from.kind !== 'Booting') this.writeAheadBoot(runId)
+    },
+    tools: {
+      settleBoot: runId => {
+        this.settleBoot(runId)
+      },
+      removeContainers: (runId, left) =>
+        this.removeContainers(runId, left.kind === 'lab' ? left.stack : undefined),
+    } satisfies LabTools,
+    crashed: (runId, error) => {
+      console.error(`[lab] run ${runId}: a bug in the work of its lab: ${errorText(error)}`)
+    },
+  })
   /** Claimed artifacts per run (no entry = none); a run's entry goes with its last release. */
   private readonly ledger = new Map<string, readonly LedgerClaim[]>()
 
@@ -101,6 +119,12 @@ export abstract class ContainerSupervisorRegistry {
     }
   }
 
+  /** Removes what the run still has in Docker and on disk: a whole lab, or only a record that names nothing. */
+  protected abstract removeContainers(
+    runId: string,
+    stack: SupervisedTargetState | undefined,
+  ): Promise<void>
+
   /** Called after every claim; the reaper layer arms the process-exit reaper (an attach-only run registers no lab). */
   protected abstract onArtifactClaimed(): void
 
@@ -121,7 +145,7 @@ export abstract class ContainerSupervisorRegistry {
     const base = prior ? resourcesOf(prior) : emptyResources()
     if (artifact.kind === 'proxy_dir') {
       const live = [
-        this.active.get(runId)?.proxyDir,
+        stackIn(this.labs.read(runId))?.proxyDir,
         ...held.map(h => (h.kind === 'proxy_dir' ? h.path : undefined)),
       ]
       if (live.some(path => path && path !== artifact.path))
@@ -156,7 +180,7 @@ export abstract class ContainerSupervisorRegistry {
     if (!record) return
     const rest = withoutArtifact(resourcesOf(record), artifact)
     if (resourcesEmpty(rest) && !this.ownsRun(runId)) removeLabRunRecord(this.stateDir, runId)
-    else this.writeSettledRecord(runId, rest)
+    else this.writeSettledRecord(runId, rest, this.ownsRun(runId))
   }
 
   /** Whether the run's ledger holds a claim (an attach-only run is live exactly while it does). */
@@ -186,8 +210,13 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   /** Whether this process still holds the run, so its record must carry this owner's identity. */
-  private ownsRun(runId: string): boolean {
-    return this.active.has(runId) || this.inFlightBootIds.has(runId) || this.ledger.has(runId)
+  protected ownsRun(runId: string): boolean {
+    return this.keepsRun(runId) || isStoppingIn(this.labs.read(runId))
+  }
+  /** Whether it still will once the stop that is under way has ended. */
+  private keepsRun(runId: string): boolean {
+    const { kind } = this.labs.read(runId)
+    return this.ledger.has(runId) || kind === 'Booting' || kind === 'Running'
   }
 
   /** Same pid in the same pid namespace (a record without a namespace is matched on pid alone). */
@@ -231,30 +260,26 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   hasActiveRun(runId: string): boolean {
-    return this.active.has(runId)
+    return this.getActiveRun(runId) !== undefined
   }
 
   /**
-   * Claim a boot AND write ahead its crash-recovery record BEFORE any staging, network, or image
-   * build side effect, so a crash mid-boot always leaves a record naming the run (recovery then reaps
-   * the union of that record, SQLite rows, and `dev.kovo.run` labels). A prior record's resources are
-   * carried forward (folded into the live state by `absorbBootRecord`); an existing but unreadable
-   * record refuses the boot rather than being clobbered.
+   * Write ahead the crash-recovery record of a boot BEFORE any staging, network, or image build side effect, so a crash
+   * mid-boot always leaves a record naming the run (recovery then reaps the union of that record, SQLite rows, and
+   * `dev.kovo.run` labels). A prior record's resources are carried forward (folded into the live state by
+   * `absorbBootRecord`); an existing but unreadable record refuses the boot rather than being clobbered.
    */
-  markBooting(runId: string): void {
+  private writeAheadBoot(runId: string): void {
     const prior = this.readClaimableRecord(runId)
     this.writeOwnedRecord(runId, prior ? resourcesOf(prior) : emptyResources())
-    this.inFlightBootIds.add(runId)
   }
 
   /**
-   * Release the boot claim. A failed boot's still-empty write-ahead record is dropped; one still
-   * naming resources (carried-forward or a cleanup residual) is disowned (pid 0) so `recoverAll()`
-   * reclaims it instead of skipping it as live-owned.
+   * Let go of a boot that is over. Its still-empty write-ahead record is dropped; one still naming resources
+   * (carried-forward or a cleanup residual) is disowned (pid 0) so `recoverAll()` reclaims it instead of skipping it
+   * as live-owned.
    */
-  clearBooting(runId: string): void {
-    this.inFlightBootIds.delete(runId)
-    if (this.active.has(runId)) return
+  private settleBoot(runId: string): void {
     this.dropClaims(
       runId,
       this.ownedArtifacts(runId).filter(a => a.scope === 'base'),
@@ -262,7 +287,7 @@ export abstract class ContainerSupervisorRegistry {
     const record = this.readOwnRecord(runId)
     if (!record) return
     if (resourcesEmpty(record)) removeLabRunRecord(this.stateDir, runId)
-    else this.writeSettledRecord(runId, resourcesOf(record))
+    else this.writeSettledRecord(runId, resourcesOf(record), this.keepsRun(runId))
   }
 
   /**
@@ -273,11 +298,11 @@ export abstract class ContainerSupervisorRegistry {
   retainArtifactResidual(runId: string, residual: LabArtifactResidual): void {
     const { volumes, images, networkName } = residual
     if (volumes.length === 0 && images.length === 0 && networkName === '') return
-    const state = this.active.get(runId)
+    const state = stackIn(this.labs.read(runId))
     if (state) {
       state.volumes = [...new Set([...state.volumes, ...volumes])]
       state.builtImages = [...new Set([...state.builtImages, ...images])]
-      this.persistState(runId)
+      this.persistStack(runId, state)
       return
     }
     const prior = readLabRunRecord(this.stateDir, runId)
@@ -297,7 +322,7 @@ export abstract class ContainerSupervisorRegistry {
       images: [...new Set([...(base.images ?? []), ...images])],
     }
     try {
-      this.writeSettledRecord(runId, merged)
+      this.writeSettledRecord(runId, merged, this.ownsRun(runId))
     } catch (err) {
       console.warn(
         `[container-supervisor] could not persist artifact residual for lab run ${runId}: ${errorText(err)}`,
@@ -306,33 +331,35 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   isBooting(runId: string): boolean {
-    return this.inFlightBootIds.has(runId)
+    return isBootingIn(this.labs.read(runId))
   }
 
   getActiveRun(runId: string): SupervisedTargetState | undefined {
-    return this.active.get(runId)
+    return servingIn(this.labs.read(runId))
   }
 
   listActiveRuns(): SupervisedTargetState[] {
-    return [...this.active.values()]
+    return this.labs.known().flatMap(runId => this.getActiveRun(runId) ?? [])
   }
 
-  deleteActiveRun(runId: string): SupervisedTargetState | undefined {
-    const state = this.active.get(runId)
-    this.active.delete(runId)
-    return state
+  /** The booted lab answers: from here on it is listed, and only a stop ends it. */
+  registerActiveRun(runId: string, state: SupervisedTargetState): void {
+    this.absorbBootRecord(runId, state)
+    const up = this.labs.send(runId, On.Up({ stack: state }))
+    if (isErr(up)) throw new Error(`Lab run ${runId} ${up.error}`)
+    this.persistState(runId)
   }
 
   /**
    * Fold the run's write-ahead record into the state about to go live, BEFORE `persistState` rewrites
    * that record from the state alone. A relaunch's stop of the previous stack (or a prior record
-   * carried by `markBooting`) may have left residual images/volumes there; once folded into the state,
+   * carried by `writeAheadBoot`) may have left residual images/volumes there; once folded into the state,
    * every later path (record, `stopRun`, exit reap) keeps draining them. Images carry no
    * `dev.kovo.run` label, so the record is their only recovery handle. Fork bridges, paused containers and VM
    * custody stay claimed, so the exit reaper sees them (the state has no slot for them; the last two carry no run label). Containers and the run network are not folded: they stay label-discoverable, and
    * `containerNames`/`containerIds` are index-paired. An unreadable record throws: going live would overwrite it.
    */
-  protected absorbBootRecord(runId: string, state: SupervisedTargetState): void {
+  private absorbBootRecord(runId: string, state: SupervisedTargetState): void {
     const record = this.readClaimableRecord(runId)
     if (!record) return
     // A volume or image a fork claimed stays the fork's: only unclaimed residuals move into the state.
@@ -386,8 +413,11 @@ export abstract class ContainerSupervisorRegistry {
    * (rows never name networks, volumes, images, or scratch dirs). A claim the state now names is the state's.
    */
   persistState(runId: string): void {
-    const state = this.active.get(runId)
-    if (!state) return
+    const state = this.getActiveRun(runId)
+    if (state) this.persistStack(runId, state)
+  }
+
+  private persistStack(runId: string, state: SupervisedTargetState): void {
     this.dropClaims(
       runId,
       this.ownedArtifacts(runId).filter(a => stateNames(state, a)),
@@ -417,8 +447,8 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   /** `writeOwnedRecord` while this process holds the run, else a disowned (pid 0) record `recoverAll()` reclaims. */
-  private writeSettledRecord(runId: string, resources: LabRunResources): void {
-    if (this.ownsRun(runId)) return this.writeOwnedRecord(runId, resources)
+  private writeSettledRecord(runId: string, resources: LabRunResources, owned: boolean): void {
+    if (owned) return this.writeOwnedRecord(runId, resources)
     writeLabRunRecord(this.stateDir, {
       ...resources,
       version: 1,
@@ -518,12 +548,13 @@ export abstract class ContainerSupervisorRegistry {
       vmClones.length === 0 &&
       leftDirs.length === 0 &&
       !residual.listingIncomplete
-    if (complete && !this.ownsRun(runId)) {
+    const kept = this.keepsRun(runId)
+    if (complete && !kept) {
       removeLabRunRecord(this.stateDir, runId)
       return null
     }
     try {
-      this.writeSettledRecord(runId, complete ? emptyResources() : resources)
+      this.writeSettledRecord(runId, complete ? emptyResources() : resources, kept)
     } catch (err) {
       console.warn(
         `[container-supervisor] could not persist residual record for lab run ${runId}: ${errorText(err)}`,

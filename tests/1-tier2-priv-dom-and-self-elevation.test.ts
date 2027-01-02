@@ -110,6 +110,7 @@ function settledOf({
   const settled = settleTier2Assessment({
     ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise, thinWire },
     preWriteOwner: { exchangeId: 'x1', references: [], actor: owner },
+    probeResponse: { kind: 'none' },
     outcome: {
       kind: 'replied',
       reply: parse.reply,

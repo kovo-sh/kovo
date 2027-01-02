@@ -51,6 +51,7 @@ import { nextReports } from './helpers/worker-events.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const DRAIN_MS = 8_000
 const T0 = 1_700_000_000_000
@@ -288,7 +289,7 @@ function settlementPool(deadlineMs: () => number | null) {
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: { execBash: async () => inlineSandboxExecResult() },
     telemetry: {
       recordEvent: () => undefined,

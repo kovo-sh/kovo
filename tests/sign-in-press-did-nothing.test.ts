@@ -8,11 +8,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { mailSignInApp, StubCatcher } from './helpers/mail-sign-in-app.ts'
 import { chromiumGap, SESSION_COOKIE, signedInAs } from './helpers/real-sign-in-browser.ts'
 import { formPostIdp, signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -85,9 +85,9 @@ function assertSignedIn({ ended, writes, presses }: Went, pressed = 2): void {
 }
 
 /** Nothing was sent: the message says it, and has no advice on the account. */
-function notSent({ ended, writes }: Went): PersonaAuthError {
-  assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+function notSent({ ended, writes }: Went): SignInFailed {
+  assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+  assert.equal(ended.kind, 'not_completed', ended.message)
   assert.equal(ended.observation?.cause.kind, 'form_not_sent', ended.message)
   assert.match(ended.message, /the app refused nobody: the page sent nothing when Kovo pressed/)
   assert.match(ended.message, /What helps: /)
@@ -211,7 +211,7 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
         routes,
         timeoutMs: 4_000,
       })
-      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
       assert.deepEqual([presses, writes], [1, ['POST /digest']])
     }
   })
@@ -222,8 +222,8 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
       "hear(() => { document.getElementById('says').textContent = 'Wrong password' })",
     )
     const { ended, presses, writes } = await signIn(t, FORM + refuses, { timeoutMs: 4_000 })
-    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-    assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+    assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+    assert.equal(ended.kind, 'not_completed', ended.message)
     assert.match(ended.message, /refused nobody/)
     assert.deepEqual([presses, writes], [1, []])
   })
@@ -337,7 +337,7 @@ describe('a press that opens a page which comes slowly', { concurrency: 4 }, () 
       routes: { 'GET /about': { body: '<p>About us</p>', afterMs: SLOW_MS } },
       timeoutMs: 15_000,
     })
-    assert.ok(ended instanceof PersonaAuthError, String(ended))
+    assert.ok(ended instanceof SignInFailed, String(ended))
     assert.match(ended.message, /Kovo pressed 1 of its controls/)
     const said = info.mock.calls.map(call => String(call.arguments[0]))
     assert.deepEqual(

@@ -3,7 +3,6 @@ import type { AccessPolicySnapshot } from '../access-policy.ts'
 import type { RunCoverageSummary } from '../shared/coverage-summary.ts'
 import type { CvssV31Components } from '../shared/cvss-v31.ts'
 import type { CapabilityTier } from './approval.ts'
-import type { PreparedObservation } from './project-inputs.ts'
 import type {
   CallerCompatibility,
   CodeLocation,
@@ -20,17 +19,8 @@ export interface Candidate {
   origin: string
   source: string
   thirdParty: boolean
-  includeSubdomains?: boolean
   sourceEvidenceId?: string
-  prepared?: PreparedObservation | null
-  dnsSource?: DnsSource | null
   accessPolicy?: AccessPolicySnapshot | null
-}
-
-export interface DnsSource {
-  zone: string
-  recordTypes: ('A' | 'AAAA' | 'CNAME')[]
-  externalAliases: string[]
 }
 
 export interface EvidenceSummary {

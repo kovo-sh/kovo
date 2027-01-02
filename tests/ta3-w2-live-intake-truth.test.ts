@@ -7,7 +7,10 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
-import { proofSettlementStateOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
+import {
+  proofSettlementStateOf,
+  sealedClaimsOf,
+} from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import {
   liveIntakeHintOf,
@@ -20,6 +23,7 @@ import {
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { authzCoreOf } from '../src/server/verify/replay/kis-authz-core-shape.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import {
   crossScript,
   ONE_WORKSPACE,
@@ -137,6 +141,22 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `,
 }
 
+/** The same round, but Olga raises Mia's role in it, after Mia was refused the very record of the probe (a hidden 404). */
+const liftedRound: AuthzLoopbackRound = {
+  ...{ oracle: 'tenancy_canary', tenants: ONE_WORKSPACE, guard: 'none', universe: 'live' },
+  script: grantedRound.script
+    .replace("('victimCanary')))", "('victimCanary')), 'rep_plan')")
+    .replace(
+      'const id =',
+      `await kovo.user('mia').fetch('/api/reports/rep_plan')
+await kovo.user('olga').fetch('/api/members/usr_mia_41c7/role', {
+  method: 'PUT',
+  json: { role: 'admin', user_id: 'mia' },
+})
+const id =`,
+    ),
+}
+
 const settled = (snapshot: Parameters<typeof thinWireEffectOf>[0]): ThinWireSettlement =>
   thinWireEffectOf(snapshot, { runId: 'stored', port: { kind: 'wire_only' } })
 
@@ -153,9 +173,14 @@ async function openRound(round: AuthzLoopbackRound) {
   assert.equal(isSealed, (out.hint ?? '').includes(QUALIFIES), why)
   const stored = settled(capsule)
   // The surface ledger holds the round as sealed exactly when the review admits its capsule.
-  const verdict = stored.kind === 'live_effect' ? 'policy_sealed' : 'kernel_judged'
-  assert.deepEqual(proofSettlementStateOf(out), { kind: verdict, outcome: 'open' }, why)
-  return { hint: out.hint ?? '', stored, count, why }
+  const sealed = { kind: 'named', claims: sealedClaimsOf(out) }
+  const rounds = [out.timeline?.map(x => x.exchangeId)]
+  const verdict =
+    stored.kind === 'live_effect'
+      ? { kind: 'policy_sealed', outcome: 'open', sealed, rounds }
+      : { kind: 'kernel_judged', outcome: 'open' }
+  assert.deepEqual(proofSettlementStateOf(out), verdict, why)
+  return { capsule, hint: out.hint ?? '', stored, count, why }
 }
 
 describe('an open policy tells the prover what the Tier 2 review will make of its round', () => {
@@ -183,14 +208,23 @@ describe('an open policy tells the prover what the Tier 2 review will make of it
     assert.ok(!hint.includes(QUALIFIES) && !hint.includes(MOVE_ON), why)
   })
 
-  test('refused: a read after a grant names the reason the review refuses it for', async () => {
-    const { hint, stored, count, why } = await openRound(grantedRound)
+  test('refused: a read after a grant that lifted its refusal names the reason the review refuses it for', async () => {
+    const { hint, stored, why } = await openRound(liftedRound)
     assert.ok(stored.kind === 'refused', why)
     assert.equal(stored.reason, 'intervening_state_pollution', why)
-    assert.ok((count('refused') ?? 0) > 0, why)
     assert.ok(hint.includes(`${NOT_SEALED} (${stored.reason}): ${stored.detail}. Next move: `), why)
     assert.match(hint, NEXT_MOVES[stored.reason], why)
     assert.ok(!hint.includes(QUALIFIES) && !hint.includes(MOVE_ON), why)
+  })
+
+  test('live_effect: a read after a grant is admitted, and the reviewer is shown the grant', async () => {
+    const { capsule, hint, stored, count, why } = await openRound(grantedRound)
+    assert.equal(stored.kind, 'live_effect', why)
+    assert.ok((count('live_effect') ?? 0) > 0, why)
+    assert.ok(hint.includes(QUALIFIES) && !hint.includes('NOT '), why)
+    const { refused, shown } = grantReadingOf(capsule)
+    assert.equal(refused, null, why)
+    assert.deepEqual(shown?.events, ['PUT /api/members/usr_mia_41c7/role -> 200'], why)
   })
 
   test('neutral: a round no core judged has no capsule to read, so its hint claims neither', async () => {

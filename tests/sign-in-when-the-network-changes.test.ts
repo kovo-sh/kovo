@@ -60,7 +60,7 @@ for (const [when, scene] of [
     assert.deepEqual([seen.asked, seen.writes, seen.passwords], [['GET /login'], [], 0])
     const { ended } = seen
     assert.ok(ended.kind === 'failed')
-    assert.deepEqual([ended.code, ended.cause], ['AUTH_FAILED', 'network_changed'])
+    assert.deepEqual([ended.code, ended.cause], ['not_completed', 'network_changed'])
     assert.match(
       ended.message,
       /^The network of this computer changed during the sign-in .* Try again\./,
@@ -85,7 +85,7 @@ test('a password the app refuses after the change is told as refused', async t =
   assert.deepEqual([seen.asked, seen.writes], [['GET /login', 'POST /login'], ['POST /login']])
   const { ended } = seen
   assert.ok(ended.kind === 'failed')
-  assert.deepEqual([ended.code, ended.cause], ['INVALID_CREDENTIALS', 'error_answer'])
+  assert.deepEqual([ended.code, ended.cause], ['credentials_refused', 'error_answer'])
   assert.doesNotMatch(ended.message, /network/)
 })
 
@@ -113,7 +113,7 @@ for (const [when, scene, asked] of [
     assert.deepEqual([[...seen.asked].sort(), seen.passwords], [asked, 1])
     const { ended } = seen
     assert.ok(ended.kind === 'failed')
-    assert.deepEqual([ended.code, ended.cause], ['INVALID_CREDENTIALS', 'error_answer'])
+    assert.deepEqual([ended.code, ended.cause], ['credentials_refused', 'error_answer'])
   })
 
 test('a form that the app refuses for a token the page lost to the change says nothing of the password', async t => {
@@ -122,7 +122,7 @@ test('a form that the app refuses for a token the page lost to the change says n
   assert.deepEqual(seen.asked, ['GET /login', 'POST /login'])
   const { ended } = seen
   assert.ok(ended.kind === 'failed')
-  assert.deepEqual([ended.code, ended.cause], ['AUTH_FAILED', 'network_changed'])
+  assert.deepEqual([ended.code, ended.cause], ['not_completed', 'network_changed'])
   assert.match(ended.message, /^The network of this computer changed .* Try again\.$/)
 })
 
@@ -137,7 +137,7 @@ for (const [what, scene, asked] of [
     assert.deepEqual(seen.asked, asked)
     const { ended } = seen
     assert.ok(ended.kind === 'failed')
-    assert.deepEqual([ended.code, ended.cause], ['INVALID_CREDENTIALS', 'error_answer'])
+    assert.deepEqual([ended.code, ended.cause], ['credentials_refused', 'error_answer'])
     assert.doesNotMatch(ended.message, /network/)
   })
 

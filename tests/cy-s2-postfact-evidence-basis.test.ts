@@ -54,7 +54,7 @@ function harness(t: TestContext) {
   })
   const sources = new SourceRouteSink()
   sources.bind({ repoRoot: dir, plane, routeLedger, spillRouteCoverage: () => {} })
-  const host = boardLeadHost({ repoRoot: () => dir })
+  const host = boardLeadHost({})
   const run = (workerId: string, ...argv: string[]) =>
     runKovoBoardCommand(board, workerId, argv, undefined, sources, host)
   const factsFile = join(plane.hostDir, SHARED_FACTS_FILE)
@@ -78,6 +78,7 @@ function harness(t: TestContext) {
       const [method = '', path = ''] = op.split(' ')
       const exchange: ExploreScriptExchange = {
         ...{ exchangeId, persona: 'mia', method, path, status },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: 'sha256:0', foreignCanaryHits: [] },
       }
       routeLedger.foldExplore({

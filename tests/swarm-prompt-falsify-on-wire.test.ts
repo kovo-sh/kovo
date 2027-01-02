@@ -24,7 +24,7 @@ import {
 import { KOVO_BOARD_USAGE } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover')
 
 const WIRE_ONLY_SENTENCE =
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
@@ -33,7 +33,6 @@ const WIRE_ONLY_SENTENCE =
 const rt: WorkerPromptRuntime = {
   allowedOrigins: ['http://127.0.0.1:9'],
   personas: [],
-  repo: null,
   kernel: { listOracles: () => ['cross_tenant_read'] },
   telemetry: { recordCounter: () => {} },
 }
@@ -42,14 +41,13 @@ const prompt = (kind: SwarmSessionKind): string =>
 const staticHead = (text: string): string => text.slice(0, text.indexOf('\nRun facts:\n'))
 const rootBrief = renderRootBrief({
   target: 'http://127.0.0.1:9/',
-  targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
   maxChildren: 4,
   wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
 })
 
 /** The brief a `spawn_worker` call really opens on. */
 const spawnedBrief = (args: Readonly<Record<string, unknown>>, board: SwarmBoard): string => {
-  const focus = parseSpawnFocus({ duty: 'prover', ...args }, board, () => null, 'black_box')
+  const focus = parseSpawnFocus({ duty: 'prover', ...args }, board, () => null)
   return typeof focus === 'string' ? assert.fail(focus) : focusedWorkerBrief(focus, null, 'B')
 }
 
@@ -69,12 +67,15 @@ test('the anti-source-triage doctrine is gone from every prompt surface', () => 
   }
 })
 
-test('a plain spawn opens on the black-box prover brief: explore, post, then prove in the same session', () => {
+test('a plain spawn opens on the prover brief: settle a lead, or post the flaw it describes, then prove it here', () => {
   const brief = spawnedBrief({}, new SwarmBoard())
   assert.equal(brief, `${PROVER_LINE}\nB`)
-  assert.match(PROVER_LINE, /^\[prover\] Black-box run: explore the live surface of your area/)
-  assert.match(PROVER_LINE, /`kovo-board lead <area> --route 'METHOD \/path'/)
-  assert.match(PROVER_LINE, /prove that lead right away in this same session/)
+  assert.match(
+    PROVER_LINE,
+    /^\[prover\] Settle the lead this brief names; without one, take the gravest/,
+  )
+  assert.match(PROVER_LINE, /or post the flaw your brief describes/)
+  assert.match(PROVER_LINE, /post it with `kovo-board lead`, claim it and prove it here too/)
   assert.doesNotMatch(PROVER_LINE, /you owe no proof|\[finder\]|\[source auditor\]/)
 })
 

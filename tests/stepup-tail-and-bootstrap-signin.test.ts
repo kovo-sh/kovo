@@ -53,7 +53,6 @@ function summariesOf(...personas: ResolvedPersona[]): SwarmFloorPersona[] {
 
 function render(personas: readonly SwarmFloorPersona[], kind: (typeof KINDS)[number]) {
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: [ORIGIN],
     personas,
     kernel: { listOracles: () => ['cross_tenant_read'] },
@@ -89,13 +88,13 @@ for (const kind of KINDS) {
     assert.equal(on.prompt.includes(SEED), false)
   })
 
-  test(`${kind}: the persona line allows bootstrap accounts declared in /repos, never invented sign-ins`, () => {
+  test(`${kind}: the persona line allows bootstrap accounts and default tokens declared in /repos, never invented sign-ins`, () => {
     const line = render(unenrolled, kind)
       .tail.split('\n')
       .find(l => l.startsWith('Configured personas ('))
     assert.match(
       line ?? '',
-      /never invent sign-in values; bootstrap accounts declared in \/repos initialization code may be checked\): /,
+      /never invent sign-in values; bootstrap accounts and default tokens declared in \/repos initialization code or config may be checked\): /,
     )
   })
 }

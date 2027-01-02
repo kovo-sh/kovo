@@ -8,7 +8,7 @@ import { after, describe, test } from 'node:test'
 import {
   labAssetOrigin,
   parseSeedOrigin,
-  supportOriginForEnvironment,
+  supportOriginForProject,
 } from '../src/domain/project-inputs.ts'
 import {
   createLoopbackProxy,
@@ -66,10 +66,16 @@ describe('lab target origins', () => {
 
   test('a real sign-in provider is accepted for sign-in only', () => {
     const provider = 'https://app-a.accounts.example.com'
-    assert.equal(supportOriginForEnvironment('local-lab').parse(provider), provider)
+    assert.equal(
+      supportOriginForProject({ seeds: ['http://127.0.0.1:3000'] }).parse(provider),
+      provider,
+    )
     assert.equal(labAssetOrigin.safeParse(provider).success, false)
     for (const refused of ['http://app-a.accounts.example.com', 'http://10.0.0.5'])
-      assert.equal(supportOriginForEnvironment('local-lab').safeParse(refused).success, false)
+      assert.equal(
+        supportOriginForProject({ seeds: ['http://127.0.0.1:3000'] }).safeParse(refused).success,
+        false,
+      )
   })
 })
 

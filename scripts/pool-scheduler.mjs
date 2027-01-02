@@ -137,7 +137,7 @@ export {
   GATE_PRIORITY_JOB_KINDS, admissionFloor, inflightLoad, resolveProfile, roleAdmittedNodes, selectNode,
 } from './lib/pool-node-select.mts'
 export {
-  DEFAULT_GATE_CMD, DEFAULT_REMOTE_REPO_DIR, PRELUDE_POOL_ENV, REMOTE_COMPILE_CACHE, REMOTE_RESCUE_KIT,
+  DEFAULT_GATE_CMD, DEFAULT_REMOTE_REPO_DIR, PRELUDE_POOL_ENV, REMOTE_RESCUE_KIT,
 } from './lib/pool-remote-script.mts'
 export { buildRemoteGateScript, buildRemoteJobScript, buildRemotePreflightScript, parseRemotePreflight } from './lib/pool-remote-script.mts'
 export { normalizeExtraRefs, remoteGateSlotLines, remotePathExpr, validateBranchName, validateSha } from './lib/pool-remote-script.mts'
@@ -372,7 +372,7 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,
       `${pct(h.effectiveFreeRatio)} (cpu ${pct(h.freeCpuRatio)} ram ${pct(h.freeRamRatio)})`,
       `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}`
-        + (n.scanLocks > 0 ? ` +${n.scanLocks}scan` : ''),
+        + (n.scanLocks > 0 ? ` +${n.scanLocks}quiet` : ''),
       `cpu ${psi(n.pressure?.cpu?.peak)} mem ${psi(n.pressure?.memory?.peak)} io ${psi(n.pressure?.io?.peak)}`,
       Number.isFinite(n.diskAvailGb) ? `${Math.round(n.diskAvailGb)}G` : '-',
       ctrs(n),
@@ -537,8 +537,9 @@ function pickLane(raw, env) {
 }
 
 /** The CLI: `node scripts/pool-scheduler.mjs <argv>` resolves to this exit code; output goes to `io`. */
+/** `signalTarget`: whose SIGTERM / SIGINT cancels a remote run. */
 export async function main(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
-  const { stdout, stderr } = io
+  const { stdout, stderr, signalTarget = process } = io
   let opts
   let nodes
   try {
@@ -576,7 +577,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       stdout: opts.json ? stderr : stdout,
       stderr,
       testOnlyShard: opts.testOnlyShard,
-      deps: { signalTarget: process },
+      deps: { signalTarget },
     }).then((r) => {
       // Circuit breaker evidence (lib/gate-worker-health.mts): a passing verdict or a host-faulting no-verdict exit,
       // for every gate role (merge-batch, pre-enqueue, post-job); a throw is ours.
@@ -615,7 +616,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       sshTimeoutMs: opts.sshTimeoutMs,
       stdout: opts.json ? stderr : stdout,
       stderr,
-      deps: { signalTarget: process }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
+      deps: { signalTarget }, // SIGTERM -> remote rescue grace + pull-back (C29 S1)
     })
     if (opts.json) stdout.write(`${JSON.stringify(res)}\n`)
     return res.exitCode

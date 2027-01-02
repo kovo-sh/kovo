@@ -19,6 +19,7 @@ import {
   Store,
 } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -31,7 +32,6 @@ function reopenAfterCrash(t: TestContext, crashPoint: 'retest_queued' | 'retest_
     requestId: randomUUID(),
     name: 'Crash during Verify Fix',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const { id: runId } = before.createRun(
     newRun.parse({
@@ -41,7 +41,7 @@ function reopenAfterCrash(t: TestContext, crashPoint: 'retest_queued' | 'retest_
       capabilityTier: 1,
     }),
   )
-  before.updateRun(runId, { phase: 'complete', status: 'complete' })
+  placeRun(before, runId, { phase: 'complete', status: 'complete' })
   const run = before.run(runId)
   const findingId = randomUUID()
   // The same row `retest_finding` queues: phase `retest`, with the finding id as its step id.

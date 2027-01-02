@@ -5,30 +5,49 @@
  */
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
-import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
-import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
+import { NO_LOSSES, type AttemptEnd } from '../../../shared/unfinished-checks.ts'
+import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
+import { err, isErr, ok, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
-import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
+import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
+import { own } from '../../interlock/owner.ts'
+import {
+  Job,
+  loadWorker,
+  type NoWorker,
+  type OnWorker,
+  saveWorker,
+  worker,
+  Worker,
+  workerStatusOf,
+} from '../assignment-machine.ts'
 import * as tables from '../schema.ts'
-import { provenanceOriginsFor, tenantTagForRun, type ScopePolicy } from '../../core/scope/policy.ts'
+import { provenanceOriginsFor, type ScopePolicy } from '../../core/scope/policy.ts'
 import {
   TenantIsolationError,
   normalizeTenantId,
   type Assignment,
   type Run,
+  type RunMissing,
 } from '../store-session.ts'
-import { settleTerminalRunEntitiesSql } from './lifecycle-persistence.ts'
-import {
-  RunsLifecycleRepository,
-  deriveDefaultEnvironmentMode,
-  terminalAssignmentOutcome,
-} from './runs-lifecycle.ts'
+import type { WorkerChanges } from './lifecycle-persistence.ts'
+import { RunsLifecycleRepository, runScopeMode } from './runs-lifecycle.ts'
+
+/** The run belongs to `owner`, and the session serves `tenantId` alone. */
+interface RunOfOtherTenant {
+  readonly kind: 'run_of_other_tenant'
+  readonly tenantId: string
+  readonly owner: string
+}
 
 /** In-transaction delete precondition: throws to abort (roll back) the delete. */
 export type RunDeletePrecondition = (live: {
   readonly status: Run['status']
   readonly runningAssignments: number
 }) => void
+
+/** Everything of a worker but its state. */
+export type WorkerNotes = Omit<Partial<Assignment>, 'phase' | 'status' | 'lease' | 'leaseExpiresAt'>
 
 export abstract class RunsStateRepository extends RunsLifecycleRepository {
   protected approvedOriginsFor(run: Run): Set<string> {
@@ -40,23 +59,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     )
   }
 
-  /** True when the operator explicitly locked `environmentMode` via `setEnvironmentMode()`. */
-  hasExplicitEnvironmentMode(runId: string): boolean {
-    const row = this.session.db
-      .select({ id: tables.events.id })
-      .from(tables.events)
-      .where(
-        and(
-          eq(tables.events.workspaceId, this.session.workspace.id),
-          eq(tables.events.runId, runId),
-          eq(tables.events.kind, 'scope.environment_mode'),
-        ),
-      )
-      .limit(1)
-      .get()
-    return Boolean(row)
-  }
-
   /**
    * v6 three-tier scope for a run. `targetOrigins` remains the legacy approved-candidate allowlist
    * (so every pre-v6 database upgrades without data loss); `authOrigins`/`assetOrigins` are
@@ -65,18 +67,10 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
   scopePolicy(runOrId: Run | string): ScopePolicy {
     const run = typeof runOrId === 'string' ? this.run(runOrId) : runOrId
     return {
-      mode:
-        run.environmentMode ??
-        deriveDefaultEnvironmentMode(
-          this.projects.project(run.projectId).environment,
-          run.capabilityTier,
-          run.approvalPolicy,
-        ),
+      mode: runScopeMode(this.projects.project(run.projectId), run),
       targetOrigins: [...this.approvedOriginsFor(run)],
       authOrigins: [...(run.authOrigins ?? [])],
       assetOrigins: [...(run.assetOrigins ?? [])],
-      routeDenylist: [...(run.routeDenylist ?? [])],
-      tenantTag: tenantTagForRun(run.id),
       runId: run.id,
     }
   }
@@ -144,14 +138,12 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       SELECT
         (SELECT count(*) FROM assignments WHERE run_id = ? AND status = 'running') AS runningAssignments,
         (SELECT count(*) FROM assignments WHERE run_id = ? AND status = 'waiting_approval') AS parkedApprovals,
-        (SELECT count(*) FROM approval_requests WHERE run_id = ? AND status = 'pending') AS pendingApprovals,
         (SELECT count(*) FROM lab_containers WHERE run_id = ? AND status = 'running') AS runningLabContainers
     `)
-      .get(runId, runId, runId, runId) as
+      .get(runId, runId, runId) as
       | {
           runningAssignments?: number
           parkedApprovals?: number
-          pendingApprovals?: number
           runningLabContainers?: number
         }
       | undefined
@@ -159,7 +151,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       status: run.status,
       runningAssignments: Number(row?.runningAssignments ?? 0),
       parkedApprovalAssignments: Number(row?.parkedApprovals ?? 0),
-      pendingApprovals: Number(row?.pendingApprovals ?? 0),
       runningLabContainers: Number(row?.runningLabContainers ?? 0),
     })
   }
@@ -265,15 +256,27 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     )
   }
 
-  worker(workerId: string) {
+  /** The assignment, for a caller that has an answer for a missing one. */
+  findWorker(
+    workerId: string,
+  ): Result<Assignment, { readonly kind: 'assignment_not_found' } | RunMissing> {
     const assignment = this.session.db
       .select()
       .from(tables.assignments)
       .where(eq(tables.assignments.id, workerId))
       .get()
-    if (!assignment) throw new AssignmentNotFoundError()
-    this.run(assignment.runId)
-    return assignment
+    if (!assignment) return err({ kind: 'assignment_not_found' })
+    const run = this.session.findRun(assignment.runId)
+    return isErr(run) ? run : ok(assignment)
+  }
+
+  /** The assignment, for a caller that needs it: a missing one is thrown. */
+  worker(workerId: string): Assignment {
+    return unwrapOrThrow(this.findWorker(workerId), missing =>
+      missing.kind === 'run_not_found'
+        ? new RunNotFoundError()
+        : new Error('Assignment not found.'),
+    )
   }
 
   // --- Budget & Spend Tracking ---
@@ -354,73 +357,111 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get()
   }
 
-  updateRun(runId: string, state: Partial<Run>) {
-    this.assertTenantRun(runId)
-    const terminalStatus: 'complete' | 'stopped' | 'failed' | null =
-      state.status === 'complete' || state.status === 'stopped' || state.status === 'failed'
-        ? state.status
-        : state.phase === 'complete'
-          ? 'complete'
-          : null
-    const apply = () => {
-      const updated = this.session.db
-        .update(tables.runs)
-        .set(state)
-        .where(
-          and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.session.workspace.id)),
-        )
-        .returning()
-        .get()
-      if (!updated) throw new RunNotFoundError()
-      if (terminalStatus) {
-        const outcome = terminalAssignmentOutcome(terminalStatus)
-        settleTerminalRunEntitiesSql(
-          this.session.client,
-          runId,
-          terminalStatus,
-          Date.now(),
-          outcome,
-        )
-        // Once anybody can read that the run is over, a power cut must not take back the end, its report or what was found before.
-        this.session.dbContext.forceAtCommit()
-      }
-      return updated
-    }
-    return terminalStatus ? this.session.transaction(apply, { behavior: 'immediate' }) : apply()
+  /** Adds one proof attempt that ended to the run's count; a fair try ends the row of losses. A run of an older version is not counted: its start is unknown. */
+  recordProofAttempt(runId: string, end: AttemptEnd): void {
+    const column = tables.runs.proofAttempts
+    const plus = (name: string) => sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + 1`
+    const ended =
+      end === 'fairTry'
+        ? [sql`'$.atEnd', json(${JSON.stringify(NO_LOSSES)})`]
+        : [plus(end), plus(`atEnd.${end}`)]
+    const counts = sql.join([plus('checks'), ...ended], sql`, `)
+    this.session.db
+      .update(tables.runs)
+      .set({ proofAttempts: sql`json_set(${column}, ${counts})` })
+      .where(and(eq(tables.runs.id, runId), sql`json_extract(${column}, '$.kind') = 'counted'`))
+      .run()
   }
 
-  updateWorker(assignmentId: string, state: Partial<Assignment>) {
-    const existing = this.session.db
-      .select({
-        id: tables.assignments.id,
-        runId: tables.assignments.runId,
-        status: tables.assignments.status,
-      })
-      .from(tables.assignments)
-      .where(eq(tables.assignments.id, assignmentId))
-      .get()
-    if (!existing) return undefined
-    this.session.requireRun(existing.runId)
-    if (state.status && state.status !== existing.status) {
-      validateLifecycleTransition('worker', existing.status, state.status, {
-        context: 'updateWorker',
-        runId: existing.runId,
-        entityId: assignmentId,
-        onWarning: w =>
-          this.session.event(
-            existing.runId,
-            'lifecycle.transition_warning',
-            `Illegal worker transition ${w.from} -> ${w.to}.`,
-            { entity: w.entity, from: w.from, to: w.to, entityId: assignmentId },
-          ),
-      })
-    }
-    return this.session.db
-      .update(tables.assignments)
+  /** Everything of a run but its state: `status`, `phase` and what it lost change through `send` only. */
+  updateRun(runId: string, state: Omit<Partial<Run>, 'status' | 'phase' | 'unfinishedChecks'>) {
+    this.assertTenantRun(runId)
+    const updated = this.session.db
+      .update(tables.runs)
       .set(state)
-      .where(eq(tables.assignments.id, assignmentId))
+      .where(and(eq(tables.runs.id, runId), eq(tables.runs.workspaceId, this.session.workspace.id)))
       .returning()
       .get()
+    if (!updated) throw new RunNotFoundError()
+    return updated
+  }
+
+  /** The one writer of a worker's job, status and lease. */
+  private readonly workers = own(worker, {
+    store: this.session,
+    table: 'assignments',
+    columns: ['phase', 'status', 'lease', 'lease_expires_at'],
+    save: saveWorker,
+    load: loadWorker,
+    born: [
+      Worker.Queued({ job: Job.discovery }),
+      Worker.Queued({ job: Job.threat_model }),
+      Worker.Queued({ job: Job.investigation }),
+      Worker.Queued({ job: Job.verification }),
+      Worker.Queued({ job: Job.retest }),
+      Worker.Queued({ job: Job.patch_trial }),
+    ],
+    deletable: ['Queued', 'Running', 'Paused', 'Waiting', 'Complete', 'Failed', 'Canceled'],
+    together: () => {},
+  })
+
+  /** Tells a worker what happened. `notes` are stored with it, and only if that was possible. */
+  sendWorker(
+    assignmentId: string,
+    event: OnWorker,
+    notes: WorkerNotes = {},
+  ): Result<Assignment, NoWorker> {
+    return this.session.transaction(
+      () => {
+        this.worker(assignmentId)
+        const answer = this.workers.send(assignmentId, event)
+        if (!answer.ok) return answer
+        if (Object.keys(notes).length > 0) this.updateWorker(assignmentId, notes)
+        return ok(this.worker(assignmentId))
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  /** Tells every worker of the run that is not over; one that ends by it gets `outcome`, unless it has its own. */
+  protected sendWorkers(runId: string, event: OnWorker, outcome: string): WorkerChanges {
+    // A worker parked for an approval waits through a pause and a restart.
+    const parkedToo = event.kind !== 'RunPaused' && event.kind !== 'KovoRestarted'
+    const live = this.session.client
+      .prepare(
+        `SELECT id, status FROM assignments
+         WHERE run_id = ? AND status IN ('queued', 'running', 'paused', 'waiting_approval')
+           AND (? OR status != 'waiting_approval' OR approval_parked_at IS NULL)`,
+      )
+      .all(runId, Number(parkedToo))
+    const end = this.session.client.prepare(
+      `UPDATE assignments SET outcome = coalesce(nullif(outcome, ''), ?), approval_parked_at = NULL
+       WHERE id = ?`,
+    )
+    const changes = { queued: 0, canceled: 0 }
+    for (const row of live) {
+      const id = String(row['id'])
+      const answer = this.workers.send(id, event)
+      if (!answer.ok) throw new Error(answer.error)
+      const status = workerStatusOf(answer.value)
+      if (status === row['status']) continue
+      if (status === 'queued') changes.queued += 1
+      if (status !== 'canceled') continue
+      changes.canceled += 1
+      end.run(outcome, id)
+    }
+    return changes
+  }
+
+  /** Everything of a worker but its state, which changes through `sendWorker` only. */
+  updateWorker(assignmentId: string, notes: WorkerNotes): Assignment {
+    this.worker(assignmentId)
+    return this.session.db
+      .update(tables.assignments)
+      .set(notes)
+      .where(eq(tables.assignments.id, assignmentId))
+      .returning()
+      .all()[0]!
   }
 
   protected recordInventory(
@@ -429,12 +470,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     title: string,
     assets: readonly Candidate[],
   ) {
-    const records = assets.map(({ origin, thirdParty, source, dnsSource }) => ({
-      origin,
-      thirdParty,
-      source,
-      ...(dnsSource ? { dnsSource } : {}),
-    }))
+    const records = assets.map(({ origin, thirdParty, source }) => ({ origin, thirdParty, source }))
     return this.findings.addArtifact(
       run,
       worker,
@@ -476,8 +512,8 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     )
   }
 
-  /** Resolve a run's effective tenant (inheriting its parent project tenant if unset). */
-  getRunTenant(runId: string): string {
+  /** A run's effective tenant (its parent project's if unset), or why this session may not have it. */
+  findRunTenant(runId: string): Result<string, RunMissing | RunOfOtherTenant> {
     const row = this.session.client
       .prepare(
         `SELECT r.tenant_id AS run_tenant, p.tenant_id AS project_tenant
@@ -488,17 +524,30 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get(runId, this.session.workspace.id) as
       | { run_tenant: string | null; project_tenant: string | null }
       | undefined
-    if (!row) throw new Error(`Unknown run ${runId}`)
+    if (!row) return err({ kind: 'run_not_found' })
     const owner =
       row.run_tenant && row.run_tenant !== 'default'
         ? row.run_tenant
         : row.project_tenant && row.project_tenant !== 'default'
           ? row.project_tenant
           : row.run_tenant || 'default'
-    if (this.session.tenantId && owner !== this.session.tenantId) {
-      throw new TenantIsolationError(this.session.tenantId, owner, runId)
-    }
-    return owner
+    const { tenantId } = this.session
+    return tenantId && owner !== tenantId
+      ? err({ kind: 'run_of_other_tenant', tenantId, owner })
+      : ok(owner)
+  }
+
+  getRunTenant(runId: string): string {
+    return unwrapOrThrow(this.findRunTenant(runId), missing => {
+      switch (missing.kind) {
+        case 'run_not_found':
+          return new Error(`Unknown run ${runId}`)
+        case 'run_of_other_tenant':
+          return new TenantIsolationError(missing.tenantId, missing.owner, runId)
+        default:
+          return assertNever(missing)
+      }
+    })
   }
 
   /** List runs strictly belonging to `tenantId` (zero cross-tenant visibility). */

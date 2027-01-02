@@ -35,6 +35,7 @@ import { openOpOf } from '../src/server/engine/coding-swarm/unproved-operations.
 import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
@@ -206,6 +207,16 @@ function surface(t: TestContext) {
     ledger,
     register: (...rows: string[]) =>
       sink.registerRoutes('w1', rows.map(r => `${r} routes.ts:1`).join('\n')),
+    /** Rows an earlier session's checkpoint may still hold: the sink no longer splits a route by parameter name. */
+    declareBranches: (...ops: string[]) => {
+      const rows = ops.map(op => ({ method: op.split(' ')[0]!, pathTemplate: op.split(' ')[1]! }))
+      assert.equal(adapter.declareSource(rows).size, rows.length)
+    },
+    inputs: (path: string) => {
+      const named = ledger.identityOf({ origin: A, method: 'GET', path })
+      assert.ok(named.kind === 'identified')
+      return ledger.paramsAt(named.identity.key).declaredParams.map(p => `${p.plane}:${p.name}`)
+    },
     send: (path: string, method = 'GET') =>
       adapter.recordHop(
         tappedHop({
@@ -274,7 +285,7 @@ const [BY_SOURCE, BY_TEMPLATE] = ['GET /items/new?source_id', 'GET /items/new?te
 describe('source-declared query-parameter branches', () => {
   it('judging ?source_id retires only ?source_id', t => {
     const s = surface(t)
-    assert.equal(s.register(BY_SOURCE, BY_TEMPLATE).kind, 'registered')
+    s.declareBranches(BY_SOURCE, BY_TEMPLATE)
     assert.deepEqual(s.ops(), [`${BY_SOURCE} unsent`, `${BY_TEMPLATE} unsent`])
     s.send('/items/new?source_id=41&page=2')
     assert.deepEqual(s.ops(), [`${BY_SOURCE} acted`, `${BY_TEMPLATE} unsent`])
@@ -286,15 +297,16 @@ describe('source-declared query-parameter branches', () => {
     assert.deepEqual(s.openSource(), [])
   })
 
-  it('one row naming both parameters declares both branches', t => {
+  it('one source row naming both parameters declares two inputs of one operation, never two branches', t => {
     const s = surface(t)
     s.register('GET /items/new?template_id&source_id')
-    assert.deepEqual(s.ops(), [`${BY_SOURCE} unsent`, `${BY_TEMPLATE} unsent`])
+    assert.deepEqual(s.ops(), ['GET /items/new unsent'])
+    assert.deepEqual(s.inputs('/items/new'), ['query:template_id', 'query:source_id'])
   })
 
   it('a request naming neither branch, or both, is the bare path and retires neither', t => {
     const s = surface(t)
-    s.register(BY_SOURCE, BY_TEMPLATE)
+    s.declareBranches(BY_SOURCE, BY_TEMPLATE)
     for (const query of ['', '?page=2', '?source_id=1&template_id=2']) {
       s.send(`/items/new${query}`)
       s.reject(`/items/new${query}`)
@@ -325,7 +337,7 @@ describe('source-declared query-parameter branches', () => {
     ])
   })
 
-  it('a branch the anchored file never spells is refused by name, beside the valid row', t => {
+  it('an input the anchored file never spells is refused by name, beside the valid row', t => {
     const s = surface(t)
     const out = s.register(BY_SOURCE, 'GET /items/new?invented')
     assert.ok(out.kind === 'registered')
@@ -333,13 +345,14 @@ describe('source-declared query-parameter branches', () => {
       out.refusedRows.join(),
       /^row 2: routes\.ts never spells the query parameter 'invented'/,
     )
-    assert.deepEqual(s.ops(), [`${BY_SOURCE} unsent`])
+    assert.deepEqual(s.ops(), ['GET /items/new unsent'])
+    assert.deepEqual(s.inputs('/items/new'), ['query:source_id'])
     assert.equal(s.register('GET /items/new?invented').kind, 'refused')
   })
 
   it('a branch keeps its row under the mount the app serves it at, and across a checkpoint', t => {
     const s = surface(t)
-    s.register(BY_SOURCE, BY_TEMPLATE)
+    s.declareBranches(BY_SOURCE, BY_TEMPLATE)
     s.ledger.recordMount({ kind: 'served_spec', origin: A, path: '/api' })
     s.send('/api/items/new?source_id=1')
     assert.ok(s.ops().includes('GET /api/items/new?source_id acted'), s.ops().join())
@@ -391,6 +404,16 @@ describe('a verdict retires its own proof family only', () => {
     declareClosedSchema(s.ledger, A, 'GET /items/7')
     assert.deepEqual(s.outstanding(), [[OP, ['authz', 'input_execution', 'header_contract']]])
     s.reject('/items/7', 'xss_stored')
+    assert.deepEqual(
+      s.outstanding(),
+      [[OP, ['authz', 'input_execution', 'header_contract']]],
+      'another input sink is still untried',
+    )
+    const confirmed = s.ledger.recordProve({
+      ...{ origin: A, method: 'GET', path: '/items/7', oracle: 'xss_stored', persona: 'anonymous' },
+      ...{ attestedOwners: [], wireObservedServedIdParams: [], ...closingVerdictOf('xss_stored') },
+    })
+    assert.equal(confirmed.kind, 'recorded')
     assert.deepEqual(s.openSource(), [OP], 'a script-execution verdict says nothing about access')
     assert.deepEqual(s.outstanding(), [[OP, ['authz', 'header_contract']]])
     s.reject('/items/7')

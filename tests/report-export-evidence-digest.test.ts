@@ -33,13 +33,11 @@ function seedReport(t: After, exchange: { pathAndQuery: string; body: string }) 
     requestId: randomUUID(),
     name: 'Evidence digest',
     seeds: [ORIGIN],
-    environment: 'local-lab',
   })
   const created = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Evidence digest contract',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,

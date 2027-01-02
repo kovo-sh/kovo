@@ -11,6 +11,7 @@
  */
 import { loginTargetsOf } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
+import { isScanTargetOrigin, scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
 import {
@@ -57,9 +58,10 @@ import {
   PersonaAuthError,
   PersonaAuthManager,
 } from './persona-auth.ts'
-import { PersonaRateLimitedError } from './persona-auth-types.ts'
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { stillGoodAt } from './persona-role-refusal.ts'
-import { SignInTurnTimeoutError } from './sign-in-turns.ts'
+import type { NoTurn } from './sign-in-failure.ts'
+import { checkedSignInOf } from './sign-in-failure-outcome.ts'
 import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, ownWords, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import type { RateLimitAnswer } from './sign-in-rate-limit.ts'
@@ -67,9 +69,8 @@ import { calibrationForRequest, detectSessionExpiry } from './session-liveness.t
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { HeldBackRequest, SignInObservation, UnopenedPage } from './sign-in-seen.ts'
 import { witnessPagesOn } from './signed-in-page-gets.ts'
-import { accountReadOf } from './account-answers.ts'
+import { accountReadOf, type AccountAnswer } from './account-answers.ts'
 import { notAtGateway } from './gateway-account-note.ts'
-import type { AccountAnswer } from './account-answers.ts'
 import type { AccountRead } from './account-read.ts'
 import type { AppSays } from './app-fact.ts'
 import { appSays } from './what-the-app-says.ts'
@@ -161,6 +162,7 @@ type FreshSignIn =
       readonly accountAnswers: readonly AccountAnswer[]
     })
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
+  | NoTurn
 
 /** What the answer of the check page says by itself; `answered`: it takes the session, which only the comparisons can prove. */
 type PageVerdict =
@@ -228,39 +230,45 @@ export async function testPersonaAuth(
       accountKeys: outcome === 'ok' ? check.accountKeys : [],
       ...(undecided === null ? {} : { undecided }),
     })
+  let noTurn: NoTurn
   try {
-    const result = await checksUnderWay.track(input.personaId, () =>
+    const ended = await checksUnderWay.track(input.personaId, () =>
       withCheckSessions(broker, name =>
         probePersonaAuth(storage, broker, input, named, check, personaAuth, name),
       ),
     )
-    const undecided = stillUndecided(result, check)
-    if (result.outcome === 'inconclusive' && check.origin !== null) {
-      const good = lastGoodCheckOf(storage, input.projectId, input.personaId, check.origin)
-      if (good !== null) {
-        rememberUndecided(storage, input.projectId, input.personaId, undecided)
-        return { ...result, lastGoodAt: placeOf(good, check.origin) }
+    if (!isErr(ended)) {
+      const result = ended.value
+      const undecided = stillUndecided(result, check)
+      if (result.outcome === 'inconclusive' && check.origin !== null) {
+        const good = lastGoodCheckOf(storage, input.projectId, input.personaId, check.origin)
+        if (good !== null) {
+          rememberUndecided(storage, input.projectId, input.personaId, undecided)
+          return { ...result, lastGoodAt: placeOf(good, check.origin) }
+        }
       }
+      if (result.stillGoodAt === null) record(result.outcome, result.path, result.status, undecided)
+      if (result.outcome === 'ok' && check.save !== null)
+        saveCheckRequest(storage, input.projectId, input.personaId, check.save)
+      return result
     }
-    if (result.stillGoodAt === null) record(result.outcome, result.path, result.status, undecided)
-    if (result.outcome === 'ok' && check.save !== null)
-      saveCheckRequest(storage, input.projectId, input.personaId, check.save)
-    return result
-  } catch (err) {
+    noTurn = ended.error
+  } catch (error) {
     // Kovo stopping itself says nothing about the account; any other error is a sign-in that did not work.
-    if (!stoppedByKovo(err)) record('failed', check.request.path, null, null)
-    // The code tells the CLI that the account's sign-in address and password are not in question.
-    if (isJarBudgetExhausted(err) || err instanceof SignInTurnTimeoutError)
-      throw new Error(`SESSION_LIMIT: ${err.message}`, { cause: err })
-    throw err
+    if (!stoppedByKovo(error)) record('failed', check.request.path, null, null)
+    if (isJarBudgetExhausted(error)) throw sessionLimit(error)
+    throw error
   }
+  throw sessionLimit(noTurn)
 }
 
-/** A tripped kill switch, Kovo's own limit on sessions, or a turn to sign in that never came: no verdict. */
+/** The code tells the CLI that the account's sign-in address and password are not in question. */
+const sessionLimit = (cause: Pick<Error, 'message'>): Error =>
+  new Error(`SESSION_LIMIT: ${cause.message}`, { cause })
+
+/** A tripped kill switch, or Kovo's own limit on sessions: no verdict. */
 const stoppedByKovo = (err: unknown): boolean =>
-  err instanceof KillSwitchTrippedError ||
-  err instanceof SignInTurnTimeoutError ||
-  isJarBudgetExhausted(err)
+  err instanceof KillSwitchTrippedError || isJarBudgetExhausted(err)
 
 /**
  * The key of a check its own sign-in left undecided; a throttled look at that same session changes nothing. A check that an
@@ -285,7 +293,7 @@ async function probePersonaAuth(
   check: PendingCheck,
   personaAuth: PersonaAuthManager | undefined,
   name: string,
-): Promise<PersonaAuthTestResult> {
+): Promise<Result<PersonaAuthTestResult, NoTurn>> {
   const project = storage.project(input.projectId)
   const tenantId = project.tenantId ?? null
   // The broker's injected kill switch (`BrokerOptions.killSwitch`, else the process-wide one) gates every probe request.
@@ -308,12 +316,18 @@ async function probePersonaAuth(
   check.undecidedBefore =
     storage.boundaryRows.findProjectPersona(project.id, persona.id)?.signInCheck?.undecided ===
     check.key
-  if (request.method === 'POST' && !allowsLocalLab(project))
-    return {
+  // Before any sign-in: it has no `checkGrant` and goes to the first origin; a provider outside is in `idpOrigins`.
+  const signInAt = persona.authKind === 'login' ? (persona.originAllowlist[0] ?? origin) : origin
+  const refusal =
+    request.method === 'POST' && !allowsLocalLab(project)
+      ? 'Kovo sends a POST sign-in check only to an app in a local lab: name a page here'
+      : scanTargetRefusal([signInAt, origin])
+  if (refusal !== null)
+    return ok({
       ...{ ok: false, outcome: 'refused', origin, path: request.path, method: request.method },
       ...{ status: null, durationMs: 0, signIn: null, retryAfterSec: null, ...NOTHING_CHECKED },
-      authHint: 'Kovo sends a POST sign-in check only to an app in a local lab: name a page here',
-    }
+      authHint: refusal,
+    })
 
   // Each answer of the app has its own limit (`sendCheck`), and so has a sign-in: nothing limits the check as a whole.
   const ksBound = ks.bindSignal(new AbortController().signal, tenantId)
@@ -333,25 +347,26 @@ async function probePersonaAuth(
     }
     if (persona.authKind !== 'login') {
       const stored = { kind: 'stored' } as const
-      return await judged(await checkSession(scope, stored), stored)
+      return ok(await judged(await checkSession(scope, stored), stored))
     }
     const held = input.fresh === true ? null : await checkHeldSession(scope)
-    if (held !== null) return held
+    if (held !== null) return ok(held)
     const signIn = await signInAgain(
       scope,
       personaAuth ?? new PersonaAuthManager({ killSwitch: ks }),
     )
-    if (signIn.kind === 'verdict') return signIn.result
+    if (signIn.kind === 'no_turn') return err(signIn)
+    if (signIn.kind === 'verdict') return ok(signIn.result)
     const result = await checkSession(scope, signIn)
-    if (result.outcome !== 'inconclusive') return await judged(result, signIn)
+    if (result.outcome !== 'inconclusive') return ok(await judged(result, signIn))
     const triedGets = scope.checkPage === 'default'
     const onPageGet = triedGets ? await checkOnPageGet(scope, signIn, result) : null
-    if (onPageGet !== null) return onPageGet
+    if (onPageGet !== null) return ok(onPageGet)
     const { secrets } = checkGrant(scope)
     const asked = { checked: { origin, path: request.path }, triedGets }
     const isSecretFree = (text: string) => redact(text, secrets) === text
     const accountRead = accountReadOf(signIn.accountAnswers, scope.origins, asked, isSecretFree)
-    return { ...result, accountRead }
+    return ok({ ...result, accountRead })
   } finally {
     ksBound.release()
   }
@@ -408,27 +423,29 @@ async function signInAgain(
   const { storage, broker, project, resolved, persona, origin, request, signal } = scope
   const tenantId = project.tenantId ?? null
   const ks = broker.getKillSwitch()
-  const verdict = (
-    outcome: PersonaAuthTestOutcome,
-    authHint: string,
-    signIn: SignInObservation | null,
-    retryAfterSec: number | null = null,
-  ): FreshSignIn => ({
-    kind: 'verdict',
-    result: {
-      ...{ ok: false, outcome, origin, path: request.path, method: request.method, status: null },
-      ...{ durationMs: 0, authHint, signIn, retryAfterSec, ...NOTHING_CHECKED },
-    },
-  })
+  const scrub = (message: string) => redact(message, personaSecrets(resolved))
+  const unopened = {
+    ...{ ok: false, origin, path: request.path, method: request.method, status: null },
+    ...{ durationMs: 0, ...NOTHING_CHECKED },
+  }
   try {
     ks.assertAllowed(tenantId)
     const custodyBefore = authManager.custodyTelemetry()
     checksUnderWay.signingIn(persona.id)
-    const authRes = await underDeadline(broker.runtime, SIGN_IN_TIMEOUT_MS, limit =>
+    const signedIn = await underDeadline(broker.runtime, SIGN_IN_TIMEOUT_MS, limit =>
       authManager.authenticatePersona(
         ...([storage, project.id, persona.id, AbortSignal.any([signal, limit])] as const),
       ),
     )
+    if (isErr(signedIn)) {
+      ks.assertAllowed(tenantId)
+      if (signedIn.error.kind === 'no_turn') return signedIn.error
+      return {
+        kind: 'verdict',
+        result: { ...unopened, ...checkedSignInOf(signedIn.error, scrub) },
+      }
+    }
+    const authRes = signedIn.value
     refreshPersonaSession(persona)
     const hint = describeLoginAdapter(
       authRes.adapterUsed,
@@ -449,24 +466,10 @@ async function signInAgain(
   } catch (err) {
     if (err instanceof KillSwitchTrippedError) throw err
     if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
-    if (err instanceof SignInTurnTimeoutError) throw err
-    const safeSecrets = personaSecrets(resolved)
-    const scrub = (message: string) => redact(message, safeSecrets)
     // An origin-policy refusal is a typed verdict (the secret never left the host), not a sign-in failure.
-    if (err instanceof PersonaAuthError && err.code === 'ORIGIN_REFUSED')
-      return verdict('refused', scrub(err.message), null)
-    // A throttled sign-in never judged the credentials: its verdict is the wait the server asked for.
-    if (err instanceof PersonaRateLimitedError)
-      return verdict('rate_limited', scrub(err.message), err.observation, err.retryAfterSec)
-    // The sign-in adapter's own structural refusal of the credentials (the form stayed on sign-in, no session was
-    // minted, or the login API answered 401/403) is a typed `rejected` verdict, not an untyped sign-in failure.
-    if (err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS')
-      return verdict('rejected', scrub(err.message), err.observation)
-    // A browser sign-in that failed on a step reports what it saw there: a one-time-code or CAPTCHA step it may
-    // not answer is the app blocking the sign-in, anything else a failed sign-in.
-    if (err instanceof PersonaAuthError && err.observation !== null) {
-      const blocked = err.code === 'MFA_REQUIRED' || err.code === 'CAPTCHA_DETECTED'
-      return verdict(blocked ? 'blocked' : 'failed', scrub(err.message), err.observation)
+    if (err instanceof PersonaAuthError && err.code === 'ORIGIN_REFUSED') {
+      const refused = { signIn: null, retryAfterSec: null, authHint: scrub(err.message) }
+      return { kind: 'verdict', result: { ...unopened, outcome: 'refused', ...refused } }
     }
     // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
     throw personaSignInFailureError(err, scrub)
@@ -490,7 +493,7 @@ async function checkOnPageGet(
   const { secrets } = checkGrant(scope)
   const pages = witnessPagesOn(
     signIn.pageGets,
-    scope.origins,
+    scope.origins.filter(isScanTargetOrigin),
     { origin, path: initialPath },
     path => redact(path, secrets) === path,
   )

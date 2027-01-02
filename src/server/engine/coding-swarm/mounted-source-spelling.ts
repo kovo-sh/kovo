@@ -22,6 +22,7 @@ import type {
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isRedirectStatus } from '../../core/http/redirect-location.ts'
 import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
@@ -82,8 +83,7 @@ export const placeOf = (origin: CanonicalOrigin, spelling: string): string =>
   `${origin} ${spelling}`
 
 /** A `3xx` that sends the client elsewhere (`304` revalidates a cached answer instead). */
-export const isRedirect = (status: number): boolean =>
-  status >= 300 && status < 400 && status !== 304
+export const isRedirect = isRedirectStatus
 
 /** Whether a client follows this redirect with the method it sent (RFC 9110 §15.4: a write keeps it on `307` / `308`). */
 const keepsMethod = (status: number, method: string): boolean =>
@@ -115,14 +115,14 @@ export const hasLiteral = (template: string): boolean =>
   template.split('/').some(s => s !== '' && s !== ':id' && s !== '*')
 
 /**
- * Each origin's live paths: the templates that answered and the concrete paths kept for them. A path that only redirects to
+ * Each origin's live paths: the templates that answered and the concrete paths kept for them, a lab fork's included. A path that only redirects to
  * itself under a prefix is not served where it is spelled.
  */
 function livePathsOf(
   operations: readonly SurfaceOperationRecord[],
 ): ReadonlyMap<CanonicalOrigin, readonly string[]> {
   const livePaths = new Map<CanonicalOrigin, string[]>()
-  for (const { identity, answers, liveExemplar } of operations) {
+  for (const { identity, answers, liveExemplar, mountPaths } of operations) {
     const { template } = identity.operation
     const isServed = answers.some(
       a => isLive(a) && !(isRedirect(a.status) && a.locationTemplate?.endsWith(template)),
@@ -130,7 +130,7 @@ function livePathsOf(
     if (!isServed) continue
     const known = livePaths.get(identity.origin) ?? []
     livePaths.set(identity.origin, known)
-    known.push(template, ...(liveExemplar === null ? [] : [liveExemplar]))
+    known.push(template, ...(liveExemplar === null ? [] : [liveExemplar]), ...mountPaths)
   }
   return livePaths
 }
@@ -192,7 +192,7 @@ const servesAsSpelled = (
   )
 
 /** Whether one file registers both operations, as far as the files of each are known. */
-function sharesHandlerFile(a: SurfaceOperationRecord, b: SurfaceOperationRecord): boolean {
+export function sharesHandlerFile(a: SurfaceOperationRecord, b: SurfaceOperationRecord): boolean {
   const [own, other] = [filesOf(a), filesOf(b)]
   return own.length === 0 || other.length === 0 || other.some(f => own.includes(f))
 }

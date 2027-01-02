@@ -7,8 +7,8 @@
  * refutation is not absence over an open stream: every hop's capture reached its end (`complete_eof`: a `kovo.ws`
  * conversation the server closed or completed, an untruncated `kovo.http` body) OR the unpatched baseline's differential
  * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
- * The refutation also needs same-persona liveness: every credentialed persona the target answered `401` also got a
- * `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
+ * The refutation also needs same-persona liveness: every credentialed persona the target answered `401`, or redirected
+ * to its login page, also got a `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
  * / `retest_rate_limited` (a dead session or a rate limiter is never a fix).
  * A universal proof's finding is judged on the claims it holds (`settledClaims`): a sibling claim's confirmation never
  * reproduces it, and a finding that holds several is `fixed` only when the round refuted every one of them.
@@ -53,6 +53,7 @@ import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
@@ -157,9 +158,9 @@ const UNAUTHENTICATED_STATUS = 401
 
 /**
  * Same-persona liveness of one retest (`live` = a refutation may be `fixed`): every credentialed persona the target
- * answered `401` also got at least one `2xx` answer (a WebSocket: an accepted upgrade) of its own, and no hop was
- * throttled. A credentialed `401` with no same-persona `2xx` may be a dead session on the patched lab, and a `429` is
- * the target's rate limiter: absence observed through either is not a fix. A `403` / `404` is an authenticated
+ * answered `401`, or redirected to a login page, also got at least one `2xx` answer (a WebSocket: an accepted upgrade)
+ * of its own, and no hop was throttled. Either answer with no same-persona `2xx` may be a dead session on the patched
+ * lab, and a `429` is the target's rate limiter: absence observed through either is not a fix. A `403` / `404` is an authenticated
  * refusal (the patched target recognized the session and denied it), the very answer a fix gives.
  */
 type RetestPersonaLiveness =
@@ -167,13 +168,23 @@ type RetestPersonaLiveness =
   | { readonly kind: 'rate_limited'; readonly persona: string }
   | { readonly kind: 'persona_unanswered'; readonly persona: string }
 
-/** One retest hop's liveness facts: who rode it, and its `2xx` / `401` / `429` answer class. */
+/** One retest hop's liveness facts: who rode it, and its `2xx` / signed-out (`401`, login redirect) / `429` class. */
 interface RetestHopAnswer {
   readonly persona: string
   readonly credentialed: boolean
   readonly ok: boolean
   readonly unauthenticated: boolean
   readonly rateLimited: boolean
+}
+
+type WireRequest = Parameters<typeof decodeProtocolResponse>[0]
+type WireAnswer = Parameters<typeof decodeProtocolResponse>[1]
+
+/** The target did not recognize the hop's session: a `401`, or a redirect (any `3xx`) to its login page. */
+function isSignedOutAnswer(req: WireRequest, res: WireAnswer): boolean {
+  if (res.status === UNAUTHENTICATED_STATUS) return true
+  const decoded = decodeProtocolResponse(req, res)
+  return decoded.outcome === 'denied' && decoded.denial.basis === 'auth_redirect'
 }
 
 const isCredentialedPersona = (persona: string | null): persona is string =>
@@ -195,21 +206,34 @@ function personaLivenessOf(hops: readonly RetestHopAnswer[]): RetestPersonaLiven
 function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsocketPort) {
   const open: CutExtent[] = []
   const hops: RetestHopAnswer[] = []
-  const answered = (persona: string | null, status: number | null, ok: boolean): void => {
+  const answered = (
+    persona: string | null,
+    req: WireRequest,
+    res: WireAnswer | null,
+    ok: boolean,
+  ): void => {
     const credentialed = isCredentialedPersona(persona)
     const who = credentialed ? canonicalPersonaId(persona) : ANONYMOUS_PERSONA
     hops.push({
       persona: who,
       credentialed,
       ok,
-      unauthenticated: status === UNAUTHENTICATED_STATUS,
-      rateLimited: status === RATE_LIMITED_STATUS,
+      unauthenticated: res !== null && isSignedOutAnswer(req, res),
+      rateLimited: res?.status === RATE_LIMITED_STATUS,
     })
   }
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
     if (carriesBrokerCutMark(res.headers)) open.push(cutBy('broker_cut_mark'))
-    answered(persona, res.status, res.status >= 200 && res.status <= 299)
+    const { origin, pathname, search } = new URL(req.url)
+    const { method, headers = {} } = req
+    const { status } = res
+    answered(
+      persona,
+      { origin, method, path: `${pathname}${search}`, headers },
+      { status, headers: res.headers },
+      status >= 200 && status <= 299,
+    )
     return res
   }
   const websocket = ((): ProveWebsocketPort => {
@@ -228,7 +252,13 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
           const res = await inner(persona, req, quiesce, eventId, round, forkDial, caller)
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
-          answered(persona, res.upgradeStatus, res.connected)
+          const { origin, pathAndQuery: path, requestHeaders, upgradeStatus: status } = res
+          answered(
+            persona,
+            { origin, method: 'GET', path, headers: requestHeaders },
+            status === null ? null : { status, headers: res.upgradeHeaders },
+            res.connected,
+          )
           return res
         }
         return { kind: 'bound', send: tap }

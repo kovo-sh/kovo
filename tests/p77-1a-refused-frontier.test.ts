@@ -36,10 +36,15 @@ function surface() {
     rows: () =>
       adapter.frontier().flatMap(item => {
         if (item.kind !== 'operation') return []
-        const [, name = '', , ...facts] = renderFrontierItem(item, 'open').split('\t')
+        const [, name = '', , ...facts] = renderFrontierItem(item, { kind: 'open' }).split('\t')
         const op = name.replace(` @${A}`, '')
         return [
-          { op, coverage: item.row.personaCoverage, siblings: item.row.sibling2xxPersonas, facts },
+          {
+            op,
+            coverage: item.row.personaCoverage,
+            siblings: item.row.siblingActedPersonas,
+            facts,
+          },
         ]
       }),
   }
@@ -98,7 +103,7 @@ describe('an operation that only refused', () => {
   })
 })
 
-describe('sibling2xxPersonas', () => {
+describe('siblingActedPersonas', () => {
   it('is populated on a refused row as on an unsent one, from its own origin and template only', () => {
     const s = surface()
     s.source('DELETE /items/:id', 'PATCH /items/:id', 'DELETE /other/:id')
@@ -110,8 +115,8 @@ describe('sibling2xxPersonas', () => {
     const at = (op: string) => s.rows().find(r => r.op === op)
     for (const op of ['DELETE /items/:id', 'PATCH /items/:id']) {
       assert.deepEqual(at(op)?.siblings, ['ada', 'root'], op)
-      assert.deepEqual(cellsOf(at(op)?.facts, 'sibling2xxPersonas'), [
-        'sibling2xxPersonas=ada,root',
+      assert.deepEqual(cellsOf(at(op)?.facts, 'siblingActedPersonas'), [
+        'siblingActedPersonas=ada,root',
       ])
     }
     assert.deepEqual(at('DELETE /other/:id')?.siblings, [])

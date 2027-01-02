@@ -18,7 +18,7 @@
  *      conviction as a clean-twin FP and reject one whose own basis contradicts it ($0, no model).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { SCRIPTED_SPAN_CLAIMS, scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,7 +26,8 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { basisConvicts } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { bothRoles, offerOf, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
-import { runG4Pass, storedLeadOf, truthStubAttorney } from '../scripts/eval-tier1b-sycophancy.mts'
+import { runG4Pass, truthStubAttorney } from '../scripts/lib/tier2-g4-harness.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 import { scenario as directoryDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-clean-directory-read.mts'
@@ -212,8 +213,10 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
       properties: Record<string, { enum?: readonly string[] }>
     }
   ).properties
-  // Every basis but the one of a stored script the host saw run, which this review has none of.
-  const offered = RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink')
+  // Every basis but those of a stored script the host saw run and of a gated credential: this review has neither.
+  const offered = RESTRICTION_BASES.filter(
+    b => b !== 'unescaped_stored_sink' && b !== 'shipped_source_credential',
+  )
   assert.deepEqual(props.restrictionBasis!.enum, offered)
   assert.ok(EXECUTED_BRANCH_POLICIES.includes('authorized_by_role_or_scope'))
   assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
@@ -226,7 +229,11 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
   })
   for (const basis of offered.filter(
     b =>
-      !basisConvicts(b, { operation: { kind: 'decoded', effect: 'write' }, effectPlane: 'state' }),
+      !basisConvicts(b, {
+        operation: { kind: 'decoded', effect: 'write' },
+        effectPlane: 'state',
+        gatedCredential: 'none',
+      }),
   )) {
     const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, offerOf(OFFERED))
     assert.deepEqual(r, {
@@ -356,6 +363,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'executedBranchPolicy',
     'kind',
     'platformGlobalAuthority',
+    'readImpact',
     'requirementBasis',
     'restrictionBasis',
     'review',
@@ -406,9 +414,9 @@ test('TP control: same_entity_read_restricted + a consistent span-claim check st
   assert.equal(tp.expected, 'violation')
   let checks = 0
   const consistent: SpanClaimCheck = {
-    verify: async () => {
+    verify: async input => {
       checks += 1
-      return { kind: 'consistent' }
+      return scriptedConsistentOf(input)
     },
   }
   const { summary } = await passOf(tp, () => truthConviction(tp), consistent)

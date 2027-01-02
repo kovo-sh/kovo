@@ -14,6 +14,7 @@ import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 /** Unsubscribes a looping scheduler so a regression fails the assertion instead of hanging the process. */
 const LOOP_ESCAPE_PASSES = 50
@@ -26,16 +27,14 @@ async function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Wake feedback loop',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Settle after one external wake',
-    sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
-  store.updateRun(runId, { phase: 'verification', status: 'running' })
+  placeRun(store, runId, { phase: 'verification', status: 'running' })
 
   const execution = new Execution(store)
   const internals = execution as unknown as { driveVerification(run: Run): void }

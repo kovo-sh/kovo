@@ -28,8 +28,9 @@ import {
   spelledServedIdParamsOf,
   withServedIdParams,
 } from '../src/server/engine/coding-swarm/served-id-params.ts'
-import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../src/server/boundary/egress/gateway-headers.ts'
 import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact-log.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
 import { watchedRun } from './helpers/watched-run.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
@@ -105,12 +106,8 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-/** One refutation per proof family every operation is asked. */
-const REFUTED = [
-  ['tenancy_canary', 'public_operation_veto'],
-  ['xss_stored', 'public_operation_veto'],
-  ['header_contract', 'public_operation_veto'],
-] as const
+/** One oracle per proof family every operation is asked. */
+const ORACLES = ['tenancy_canary', 'xss_stored', 'header_contract'] as const
 
 function run(t: TestContext) {
   const { transport, factLog, st } = realSeamRun(
@@ -144,13 +141,16 @@ function run(t: TestContext) {
     const exchangeId = await get(path)
     const receipt = { round1: { exchangeIds: [...controls, exchangeId] }, round2: null }
     declareClosedSchema(ledger, origin, `GET ${path.split('?', 1)[0]}`)
-    for (const [oracle, reasonCode] of REFUTED) {
+    for (const oracle of ORACLES) {
+      const { verdict, reasonCode } = closingVerdictOf(oracle)
       const bumps: string[] = []
       recordProveVerdict(
         { ledger, factLog, servedIdParamsOf, bump: name => void bumps.push(name) },
         {
-          ...({ confirmed: false, round: 1, failedStage: 'kernel_prove' } as const),
-          ...{ oracle, reasonCode, receipt },
+          ...(verdict.kind === 'confirmed'
+            ? ({ confirmed: true, round: 2, receiptId: verdict.receiptId } as const)
+            : ({ confirmed: false, round: 1, failedStage: 'kernel_prove', reasonCode } as const)),
+          ...{ oracle, receipt },
           decisive: {
             probe: {
               ...{ probeMethod: 'GET', dispatch: '', wireRoute: path.split('?', 1)[0]! },
@@ -168,7 +168,7 @@ function run(t: TestContext) {
   const open = (path = '/api/items'): string[] =>
     adapter
       .frontier()
-      .map(item => renderFrontierItem(item, 'open').split('\t')[1]!)
+      .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t')[1]!)
       .filter(name => name.startsWith(`GET ${path}`))
       .map(name => name.replace(` @${origin}`, ''))
       .sort()
@@ -218,7 +218,7 @@ describe('the open work of one route', () => {
     const three = 'GET /api/items?alpha=:id&beta=:id&gamma=:id'
     assert.deepEqual(s.open(), [ALPHA, BOTH, three])
     await s.prove(`/api/items?alpha=${FIRST}&beta=${SECOND}`)
-    assert.deepEqual(s.open(), [ALPHA, BOTH, three], 'one round that names neither id covers one')
+    assert.deepEqual(s.open(), [ALPHA, three], 'one round closes its own row, and no other')
     await s.prove(
       `/api/items?alpha=${FIRST}&beta=${SECOND}`,
       `/api/items?alpha=${SLUG}&beta=${SECOND}`,
@@ -373,7 +373,7 @@ describe('a request body that carries served ids', () => {
   const openWrites = (s: ReturnType<typeof run>): string[] =>
     s.adapter
       .frontier()
-      .map(item => renderFrontierItem(item, 'open').split('\t')[1]!)
+      .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t')[1]!)
       .filter(name => name.startsWith('POST /api/move'))
       .map(name => name.replace(` @${origin}`, ''))
       .sort()

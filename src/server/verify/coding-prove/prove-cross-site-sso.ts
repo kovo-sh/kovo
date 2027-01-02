@@ -31,7 +31,6 @@ import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-si
 import type {
   CrossSiteHostSpan,
   CrossSiteRecordedHeaders,
-  CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
 import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
@@ -236,30 +235,22 @@ export function hostCanariesOf(core: ProveHostCore, state: RoundState): readonly
 }
 
 /**
- * Find a prior sealed 3xx hop on a foreign origin whose `Location` resolves to `dest` on `receiverOrigin`: the resolved
- * `Location` and the hop's origin (the callback's sender).
+ * The redirect that caused `dest`: `hop`, the hop just before it in its own chain, when that hop is a sealed 3xx of a
+ * foreign origin whose `Location` resolves to `dest` on `receiverOrigin`. Yields the resolved `Location` and the hop's
+ * origin (the callback's sender). A self-origin hop (a page route that redirects) authored its own query: never a callback.
  */
-function foreignRedirectLocationFor(
-  entries: readonly CrossSiteRecordedWireExchange[],
-  index: number,
+function foreignRedirectLocationOf(
+  hop: CrossSiteWireExchange | undefined,
   receiverOrigin: string,
   dest: URL,
 ): { readonly location: URL; readonly senderOrigin: string } | null {
-  for (let j = index - 1; j >= 0; j--) {
-    const hop = entries[j]!.exchange
-    if (!hop.sealed || hop.status < 300 || hop.status >= 400) continue
-    const hopUrl = URL.parse(hop.url)
-    if (hopUrl === null || hopUrl.origin === receiverOrigin) continue
-    for (const rawLoc of headerValuesCI(hop.responseHeaders, 'location')) {
-      const resolved = URL.parse(rawLoc, hopUrl.href)
-      if (
-        resolved !== null &&
-        resolved.origin === receiverOrigin &&
-        resolved.pathname === dest.pathname
-      ) {
-        return { location: resolved, senderOrigin: hopUrl.origin }
-      }
-    }
+  if (hop === undefined || !hop.sealed || hop.status < 300 || hop.status >= 400) return null
+  const hopUrl = URL.parse(hop.url)
+  if (hopUrl === null || hopUrl.origin === receiverOrigin) return null
+  for (const rawLoc of headerValuesCI(hop.responseHeaders, 'location')) {
+    const location = URL.parse(rawLoc, hopUrl.href)
+    if (location?.origin === receiverOrigin && location.pathname === dest.pathname)
+      return { location, senderOrigin: hopUrl.origin }
   }
   return null
 }
@@ -297,10 +288,11 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
       push(msg.isTrusted, receiverOrigin, msg.origin, artifacts, msg.receivedAt)
     }
 
-    const entries = witnessedExchangesOf(page.session.wireLog())
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i]!
+    const lastHopOf = new Map<string, CrossSiteWireExchange>()
+    for (const entry of witnessedExchangesOf(page.session.wireLog())) {
       const ex = entry.exchange
+      const priorHop = lastHopOf.get(entry.requestId)
+      lastHopOf.set(entry.requestId, ex)
       if (!ex.sealed) continue
       const exUrl = URL.parse(ex.url)
       if (exUrl === null || exUrl.origin !== page.origin) continue
@@ -308,7 +300,7 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
       const artifacts = new Set<string>()
       let senderOrigin: string
       if (entry.redirectFollowUp) {
-        const hop = foreignRedirectLocationFor(entries, i, page.origin, exUrl)
+        const hop = foreignRedirectLocationOf(priorHop, page.origin, exUrl)
         if (hop === null) continue
         senderOrigin = hop.senderOrigin
         collectUrlArtifacts(hop.location, artifacts)
@@ -360,6 +352,7 @@ function exchangeCarriesArtifact(ex: SsoExchange, artifact: string): boolean {
 interface AnonymousPair {
   readonly recorded: RecordedProveExchange
   readonly sso: SsoExchange
+  readonly url: URL | null
 }
 
 /** One way a redemption may have disclosed the private data, and the further exchanges it cites. */
@@ -420,8 +413,10 @@ export function judgeCrossSiteSso3A(
   const receipts = collect3ACallbackReceipts(pages)
   const anonPairs = state.exchanges
     .filter(e => e.actorPersona === ANONYMOUS_PERSONA)
-    .map(e => ({ recorded: e, sso: proveExchangeToSso(e, spanOf) }))
-    .filter((x): x is AnonymousPair => x.sso !== null)
+    .flatMap((recorded): readonly AnonymousPair[] => {
+      const sso = proveExchangeToSso(recorded, spanOf)
+      return sso === null ? [] : [{ recorded, sso, url: URL.parse(sso.url) }]
+    })
   if (receipts.length === 0 || anonPairs.length === 0) return null
 
   const canaries = hostCanariesOf(core, state)
@@ -430,24 +425,30 @@ export function judgeCrossSiteSso3A(
   let leakVeto: SsoJudgedOutcome | null = null
   let firstRejection: SsoJudgedOutcome | null = null
   const rejectCodes = new Set<string>()
+  const judgedReceipts = new Set<string>()
 
   for (const receipt of receipts) {
+    const beforeReceipt = anonPairs.filter(a => a.sso.hostSpan.done < receipt.hostSpan.sent)
     const afterReceipt = anonPairs.filter(a => a.sso.hostSpan.sent > receipt.hostSpan.done)
+    // The kernel reads a receipt's time only against these exchanges, and each count names one exact set of them: a
+    // repeated callback with the same key can only repeat its verdicts.
+    const { artifact, isTrusted, receiverOrigin, senderOrigin } = receipt
+    const window = [beforeReceipt.length, afterReceipt.length]
+    const key = JSON.stringify([artifact, isTrusted, receiverOrigin, senderOrigin, ...window])
+    if (judgedReceipts.has(key)) continue
+    judgedReceipts.add(key)
     const carrying = afterReceipt.filter(a => exchangeCarriesArtifact(a.sso, receipt.artifact))
     const redeemList = carrying.length > 0 ? carrying : afterReceipt
-    for (const redeem of redeemList) {
-      const redeemUrl = URL.parse(redeem.sso.url)
-      const beforeReceipt = anonPairs.filter(a => a.sso.hostSpan.done < receipt.hostSpan.sent)
-      const sameEndpoint = beforeReceipt.filter(a => {
-        const baseUrl = URL.parse(a.sso.url)
-        return (
-          baseUrl !== null &&
+    nextRedemption: for (const redeem of redeemList) {
+      const redeemUrl = redeem.url
+      const sameEndpoint = beforeReceipt.filter(
+        ({ url, sso }) =>
+          url !== null &&
           redeemUrl !== null &&
-          baseUrl.origin === redeemUrl.origin &&
-          baseUrl.pathname === redeemUrl.pathname &&
-          a.sso.method === redeem.sso.method
-        )
-      })
+          url.origin === redeemUrl.origin &&
+          url.pathname === redeemUrl.pathname &&
+          sso.method === redeem.sso.method,
+      )
       const baseList = sameEndpoint.length > 0 ? sameEndpoint : beforeReceipt
       for (const canary of canaryCandidates) {
         // One anonymous read of the endpoint already disclosing the canary vetoes every sibling control: the artifact
@@ -497,6 +498,14 @@ export function judgeCrossSiteSso3A(
             }
             rejectCodes.add(v.reasonCode)
             firstRejection ??= outcome
+            // On the direct arm these are decided by the receipt and this redemption alone: no baseline, canary or later
+            // read changes them. On a derived arm the kernel also returns `unbound` for that one follow-up read.
+            if (
+              disclosure.kind === 'direct' &&
+              (v.reasonCode === 'sso_redemption_unbound' ||
+                v.reasonCode === 'sso_callback_untrusted')
+            )
+              continue nextRedemption
           }
         }
         if (confirmed !== null && !leaked) return confirmed

@@ -19,6 +19,8 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { startScriptedPatchLab } from './helpers/scripted-patch-lab.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 const GUARD = 'src/guard.ts'
 const UNPATCHED = 'export const allow = (a: string, b: string) => true\n'
@@ -102,7 +104,6 @@ async function completedRunWithLab(t: TestContext) {
     requestId: randomUUID(),
     name: 'Patch in flight',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const mounted = join(projectReposDir(dir, project.id), 'acme', 'api')
   mkdirSync(join(mounted, 'src'), { recursive: true })
@@ -111,7 +112,6 @@ async function completedRunWithLab(t: TestContext) {
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Patch in flight',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,
@@ -130,10 +130,10 @@ async function completedRunWithLab(t: TestContext) {
     consent: true,
     capabilityTier: 2,
   })
-  store.updateRun(runId, { status: 'complete', phase: 'complete' })
+  placeRun(store, runId, { status: 'complete', phase: 'complete' })
   const run = store.run(runId)
   const author = store.makeWorker(run, 'investigation', asset, 'Author', 'Author the spec')
-  store.updateWorker(author.id, { status: 'canceled' })
+  placeWorker(store, author.id, { status: 'canceled' })
   const findingId = randomUUID()
   const finding = {
     origin,
@@ -212,7 +212,7 @@ async function patchWhile(t: TestContext, opts: { safetyWake: boolean }) {
     (error: unknown) => ({ patch: null, error }),
   )
   await Promise.race([model.asked, outcome])
-  const retest = store.workerList(runId).find(w => w.phase === 'retest')
+  const retest = store.workerList(runId).find(w => w.phase === 'patch_trial')
   assert.equal(retest?.status, 'running', 'the Gate-6 retest assignment is claimed and in flight')
   if (opts.safetyWake) {
     execution.wake()

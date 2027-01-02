@@ -12,6 +12,7 @@
  *   6. Hostile loopback target (prompt injection, 302 loops, gzip bomb, slowloris, NUL / invalid UTF-8, metadata /
  *      loopback redirects) through RequestBroker + the production seam's CodingProveHost + policy-corroboration.
  */
+import { OnStep } from '../../src/server/storage/step-machine.ts'
 import { custodyHeaderMap } from '../../src/server/boundary/custody/vault-bundle.ts'
 import { livePhase2Signal } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -70,6 +71,7 @@ import {
 import type { SeamScanRuntime, SeamScanSharedHost } from '../helpers/seam-scan-runtime.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 import { mulberry32 } from '../../scripts/lib/seeded-rng.mts'
+import { placeWorker } from '../helpers/place-worker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -864,7 +866,8 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
 
     const runWorker = async ({ w, step, assignment }: (typeof workers)[number]): Promise<void> => {
       const rng = mulberry32(0xbeef ^ (w * 104729))
-      const stepPath = ['ready', 'running'] as const
+      // A late event after the answer must change nothing.
+      const stepEvents = [OnStep.Answer(), OnStep.Cancel()] as const
       const guard = async (op: string, fn: () => unknown): Promise<void> => {
         try {
           fn()
@@ -938,15 +941,12 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
               source: 'surface_probe',
             }),
         ])
-        if (round < stepPath.length)
-          ops.push([
-            'updateChainStep',
-            () => storage.updateChainStep(step.id, { status: stepPath[round]! }),
-          ])
+        if (round < stepEvents.length)
+          ops.push(['sendStep', () => assert.ok(storage.sendStep(step.id, stepEvents[round]!).ok)])
         if (round === 0)
           ops.push([
             'updateWorker:running',
-            () => storage.updateWorker(assignment.id, { status: 'running' }),
+            () => placeWorker(storage, assignment.id, { status: 'running' }),
           ])
         // Seeded shuffle so each worker interleaves its ops in a different order every round.
         for (let i = ops.length - 1; i > 0; i -= 1) {
@@ -955,11 +955,8 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
         }
         for (const [op, fn] of ops) await guard(op, fn)
       }
-      await guard('updateChainStep:complete', () =>
-        storage.updateChainStep(step.id, { status: 'complete' }),
-      )
       await guard('updateWorker:complete', () =>
-        storage.updateWorker(assignment.id, { status: 'complete' }),
+        placeWorker(storage, assignment.id, { status: 'complete' }),
       )
     }
 
@@ -1429,6 +1426,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       )
       const settled = settleTier2Assessment({
         preWriteOwner: 'none',
+        probeResponse: { kind: 'none' },
         operation: 'GET /v1/notes/:id',
         packetSha256: '0'.repeat(64),
         outcome: {

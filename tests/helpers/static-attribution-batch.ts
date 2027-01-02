@@ -14,7 +14,9 @@ import {
   BATCH_DECISION_LEDGER_FILE,
   type BatchDecisionRow,
 } from '../../scripts/lib/merge-batch-decision-ledger.mts'
+import type { RerunOnBase } from '../../scripts/lib/merge-batch-main-red.mts'
 import type { RerunChecksAtCommits } from '../../scripts/lib/merge-batch-main-red-checks.mts'
+import type { TriageModel } from '../../scripts/lib/merge-batch-smart-triage.mts'
 import { conclusive, inconclusive } from '../../scripts/lib/merge-infra-verdict.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -113,7 +115,9 @@ export const tscLog = (name: string) =>
   phaseLog(TYPECHECK, `${name}.ts(1,14): error TS2322: Type 'number' is not assignable.`)
 export const pinLog = phaseLog(PIN, '[pins] stale pin: <file>:<name> is no longer a WeakMap')
 
-/** The gate's log for the gated members, or null when they pass. */
+/** In place of a gate's log: the gate lost its machine, so it has no verdict. */
+export const LOST = 'no machine'
+/** The gate's log for the gated members (or `LOST`), or null when they pass. */
 export type Verdict = (members: readonly string[]) => string | null
 
 export async function run(
@@ -123,6 +127,7 @@ export async function run(
   checks: ChecksFake,
   drumLeads: readonly string[] = [],
   priorities: Readonly<Record<string, string>> = {},
+  ports: { readonly smartTriageModel?: TriageModel; readonly rerunOnBase?: RerunOnBase } = {},
 ) {
   const gated: string[][] = []
   const asked: Array<{ commits: (readonly string[])[]; phases: readonly string[] }> = []
@@ -130,6 +135,7 @@ export async function run(
     gated.push([...branches].sort()) // the tip also holds whatever landed before
     const log = verdict(env.members(tipSha))
     if (log === null) return { ok: true }
+    if (log === LOST) return { ok: false, unavailable: true, fault: LOST }
     const logPath = join(env.stateDir, `gate-${gated.length}.log`)
     writeFileSync(logPath, log)
     return { ok: false, logPath }
@@ -167,6 +173,8 @@ export async function run(
         skipSync: true,
         rerunOnBase: async () => conclusive({}),
         rerunChecksOnBase: async () => conclusive({ failing: new Map() }),
+        flakyDispatch: { env: { KOVO_FLAKY_AUTODISPATCH: '0' } },
+        ...ports,
       },
     )
     const file = join(env.stateDir, BATCH_DECISION_LEDGER_FILE)

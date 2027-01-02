@@ -490,7 +490,7 @@ r310_json="$(node -e '
 # Autonomous lease (room-manager SKILL §6 "Autonomous Lease & Non-Parking Invariant"):
 # an active timed/goal-boxed lease with 0 live workers/jobs is an idle-parking violation.
 # Liveness (registry workers, job markers, live pool leases, local job procs incl. remote-only
-# kovo-dispatch / recall-feeder / remote-exec) + the CLUSTER-LB cluster bar: scripts/lib/pulse-cluster.mjs.
+# kovo-dispatch / remote-exec) + the CLUSTER-LB cluster bar: scripts/lib/pulse-cluster.mjs.
 PULSE_CLUSTER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/pulse-cluster.mjs"
 pulse_skip_proc=(); [[ "${KOVO_PULSE_SKIP_PROC_SCAN:-0}" == "1" ]] && pulse_skip_proc=(--skip-proc-scan)
 pulse_cluster_json="$(node "$PULSE_CLUSTER" pulse --state-dir "$LEASE_STATE_DIR" --now-epoch "$now_epoch" "${pulse_skip_proc[@]}" 2>/dev/null \
@@ -718,21 +718,6 @@ printf '%s' "$rows" | while IFS='|' read -r b a s age w; do
   files="$(git -C "$w" diff --name-only main...HEAD 2>/dev/null | head -6 | tr '\n' ' ')"
   printf '  %-30s %s\n' "$b" "${files:-<no committed files yet>}"
 done
-
-stamp="${HOME}/.config/guardian/last-consult"
-if [[ -f "$stamp" ]]; then
-  last="$(cat "$stamp" 2>/dev/null || echo 0)"
-  case "$last" in ''|*[!0-9]*) last=0;; esac
-  age_h=$(( (now_epoch - last) / 3600 ))
-  age_m=$(( ((now_epoch - last) % 3600) / 60 ))
-  if (( now_epoch - last > 3600 )); then
-    printf 'GEMINI CHECK-IN OVERDUE: last consult %sh%sm ago — run the hillclimb-consult skill now\n' "$age_h" "$age_m"
-  else
-    printf 'last Gemini check-in: %sh%sm ago\n' "$age_h" "$age_m"
-  fi
-else
-  printf 'GEMINI CHECK-IN OVERDUE: no recorded consult — run the hillclimb-consult skill now\n'
-fi
 
 printf 'stale benchmark processes (>25 min; a 600 s cell should never run this long):\n'
 stale="$(ps -eo pid,etimes,args 2>/dev/null | grep -E 'benchmark-realistic' | grep -v grep | awk '$2>1500 {print "  pid " $1 " age " int($2/60) "m"}')"

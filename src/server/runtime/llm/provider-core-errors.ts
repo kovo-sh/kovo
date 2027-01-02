@@ -4,6 +4,7 @@
  * `provider-failure-classifier.ts`.
  */
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
+import type { LlmCallOverBudget } from '../../core/ports/llm-spend.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -77,7 +78,8 @@ export class ProviderFailureError extends Error {
 
   constructor(message: string, opts: ProviderFailureOptions) {
     super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined)
-    this.name = 'ProviderFailureError'
+    // An empty account keeps the name it has in run reports.
+    this.name = opts.kind === 'quota' ? 'QuotaExhaustedError' : 'ProviderFailureError'
     this.kind = opts.kind
     this.status = opts.status
     this.retryAfterMs = opts.retryAfterMs
@@ -93,17 +95,6 @@ export class ProviderFailureError extends Error {
   }
 }
 
-export class QuotaExhaustedError extends ProviderFailureError {
-  override readonly status = 402
-  constructor(
-    message: string,
-    opts: Omit<ProviderFailureOptions, 'kind' | 'status' | 'hard' | 'retryable'> = {},
-  ) {
-    super(message, { ...opts, kind: 'quota', status: 402, hard: true, retryable: false })
-    this.name = 'QuotaExhaustedError'
-  }
-}
-
 export class BudgetExceededError extends Error {
   constructor(message: string) {
     super(message)
@@ -111,14 +102,29 @@ export class BudgetExceededError extends Error {
   }
 }
 
-/** What is left of the run's budget cannot pay for the most this one call may cost; a smaller call may still fit. */
+/** `LlmCallOverBudget`, thrown where a model call is made through a signature that throws. */
 export class LlmCallOverBudgetError extends BudgetExceededError {}
 
-export class ProviderRequestMutationError extends Error {
-  readonly status = 400
-  constructor(message: string) {
-    super(message)
-    this.name = 'ProviderRequestMutationError'
+/** Why a model call got no answer. A reply that broke off midway is no such failure: it ends as an error result. */
+export type ModelCallFailure =
+  /** A provider, the connection, or the request's size; its `kind` says whether the same call may work again. */
+  | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError }
+  /** The money of the run does not pay for it. */
+  | LlmCallOverBudget
+  /** The operation may make no further call (`maxCalls`). */
+  | { readonly kind: 'call_limit' }
+
+/** What a signature that throws throws for `failure`. */
+export function modelCallErrorOf(failure: ModelCallFailure): Error {
+  switch (failure.kind) {
+    case 'provider_failed':
+      return failure.failure
+    case 'over_budget':
+      return new LlmCallOverBudgetError(failure.message)
+    case 'call_limit':
+      return new BudgetExceededError('The model call budget for this operation was reached.')
+    default:
+      return assertNever(failure, 'ModelCallFailure')
   }
 }
 
@@ -412,7 +418,7 @@ export type FailureContext = ErrorFrameProvenance & {
   retryAfterMs?: number
 }
 
-/** Typed failure for an HTTP status rule from `FAILURE_POLICY` (quota always surfaces as `QuotaExhaustedError`). */
+/** Typed failure for an HTTP status rule from `FAILURE_POLICY` (quota is always 402). */
 export function failureFromStatusRule(
   rule: FailureStatusRule,
   status: number,
@@ -420,13 +426,6 @@ export function failureFromStatusRule(
   ctx: FailureContext,
 ): ProviderFailureError {
   const message = msg || (rule.message ?? `The model provider returned HTTP ${status}.`)
-  if (rule.kind === 'quota')
-    return new QuotaExhaustedError(message, {
-      ...errorFrameProvenanceOf(ctx),
-      emitted: ctx.emitted,
-      profileId: ctx.profileId,
-      cause: ctx.cause,
-    })
   return new ProviderFailureError(message, {
     ...errorFrameProvenanceOf(ctx),
     kind: rule.kind,
@@ -468,15 +467,6 @@ export function withProviderFailureContext(
   const nextEmitted = opts.emitted ?? failure.emitted
   const nextProfileId = opts.profileId ?? failure.profileId
   if (nextEmitted === failure.emitted && nextProfileId === failure.profileId) return failure
-  if (failure instanceof QuotaExhaustedError || failure.kind === 'quota') {
-    return new QuotaExhaustedError(failure.message, {
-      ...errorFrameProvenanceOf(failure),
-      retryAfterMs: failure.retryAfterMs,
-      emitted: nextEmitted,
-      profileId: nextProfileId,
-      cause: failure.cause,
-    })
-  }
   return new ProviderFailureError(failure.message, {
     ...errorFrameProvenanceOf(failure),
     kind: failure.kind,

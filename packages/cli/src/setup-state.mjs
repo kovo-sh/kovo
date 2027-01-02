@@ -1,10 +1,12 @@
 // `kovo setup` resumable step machine: Kovo (not the coding agent) owns progress in `<kovoHome>/setup-state.json`.
 // Pure transitions (`applyOutcome`, `nextStep`, `statusData`) plus atomic owner-only persistence (`load`, `advance`,
 // `reset`, `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { validChat } from './agent-chat.mjs'
 import { writeFileDurable } from './durable-write.mjs'
+import { isLabOrigin } from './lab-origin.mjs'
 import { isOpenRouter, isPlace, MODEL_PROVIDERS, placeInUse } from './model-providers.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { CliError } from './util.mjs'
@@ -21,6 +23,8 @@ export const SETUP_STEPS = Object.freeze([
 ])
 export const SETUP_STATE_FILE = 'setup-state.json'
 export const SETUP_STATE_VERSION = 1
+/** An older Kovo kept here which live app the user let it scan. Kovo scans only labs now. */
+const LIVE_TARGET_FILE = 'live-target.json'
 
 /** Exact command that performs (or resumes) each step. */
 export const STEP_COMMANDS = Object.freeze({
@@ -69,7 +73,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
- *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace,
+ *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, usedModels?:import('./model-providers.mjs').UsedModels, setupId?:string,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -77,12 +81,14 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
  *   step has run again; `declinedKeyPlace` says whose that key was, once the user has said no to it, until a key is saved;
+ *   `usedModels` are the profile ids of the models that were in use at the providers Kovo has left, for the way back;
  *   `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
  *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
  *   `askedKey` is the found key of the last question, the only one a later `--found-key yes` is about, until a key is saved;
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
- *   `namedApp` is the app an option named, until the app step has run
+ *   `namedApp` is the app an option named, until the app step has run;
+ *   `setupId` names this setup together with the server it has ({@link withNewId}); absent for the first one
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
@@ -239,10 +245,12 @@ export function validateSetupState(value) {
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
   if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
+  if (value.usedModels !== undefined && !(isObj(value.usedModels) && Object.values(value.usedModels).every(isStr))) return 'invalid usedModels'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
   if (value.askedKey !== undefined && !validAskedKey(value.askedKey)) return 'invalid askedKey'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
   if (value.modelProvider !== undefined && !isPlace(value.modelProvider)) return 'invalid modelProvider'
+  if (value.setupId !== undefined && !isStr(value.setupId)) return 'invalid setupId'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
     if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
@@ -340,13 +348,32 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
 
+const isRemote = (/** @type {string} */ url) => !isLabOrigin(url)
+
 /**
- * Load the state file; a missing file is a fresh state. A corrupt or unreadable file fails closed with a reset hint
+ * Pure migration: an app that an older Kovo took by its remote URL is not one that Kovo can scan, so setup asks for the app again.
+ * @param {SetupState} state @returns {SetupState} `state` itself when it names none
+ */
+function withoutRemoteUrl(state) {
+  let next = state
+  if (next.namedApp?.kind === 'running_url' && isRemote(next.namedApp.url)) {
+    const { namedApp: _, ...rest } = next
+    next = rest
+  }
+  if (next.app?.kind !== 'url' || !isRemote(next.app.url)) return next
+  const steps = { ...next.steps }
+  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('app'))) steps[step] = { status: 'pending' }
+  return { ...next, app: null, steps }
+}
+
+/**
+ * Load the state file, and clear what an older Kovo kept about a live app there and beside it. A missing file is a fresh state. A corrupt or unreadable file fails closed with a reset hint
  * rather than silently restarting setup.
  * @param {string} kovoHome @param {number} nowMs @returns {SetupState}
  */
 export function loadSetupState(kovoHome, nowMs) {
   const path = setupStatePath(kovoHome)
+  rmSync(join(kovoHome, LIVE_TARGET_FILE), { force: true })
   let raw
   try {
     raw = readPrivateFile(path)
@@ -365,8 +392,36 @@ export function loadSetupState(kovoHome, nowMs) {
   const invalid = validateSetupState(parsed)
   if (invalid)
     throw new CliError(`${path} is invalid (${invalid}).`, { hint: 'kovo setup --reset --json' })
-  return parsed
+  const state = withoutRemoteUrl(parsed)
+  if (state !== parsed) saveSetupState(kovoHome, state)
+  return state
 }
+
+/**
+ * From here on what a job or a sign-in has reported is about another setup, or about another server (`reports.mjs`): the user begins anew,
+ * or Kovo leaves its sandbox or has lost it. @param {SetupState} state @returns {SetupState}
+ */
+export const withNewId = state => ({ ...state, setupId: randomUUID() })
+
+/**
+ * For a report that is written now: what it is about. Empty for the first setup; null when the state cannot be read, so that nobody knows.
+ * @param {string} home @returns {{ setupId?: string } | null}
+ */
+export function aboutNow(home) {
+  try {
+    const { setupId } = loadSetupState(home, 0)
+    return setupId === undefined ? {} : { setupId }
+  } catch (error) {
+    if (error instanceof CliError) return null
+    throw error
+  }
+}
+
+/**
+ * Is this report about another setup, or server, than `now`? Not while nobody knows which one is here.
+ * @param {{ setupId?: string }} report @param {{ setupId?: string } | null} now
+ */
+export const isOfOther = (report, now) => now !== null && report.setupId !== now.setupId
 
 /** Durable owner-only write (tmp file mode 600, fsync, rename, directory fsync): a crash never loses progress. */
 export function saveSetupState(kovoHome, state) {
@@ -420,6 +475,7 @@ export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
   const answers = {
     ...(before.modelKeyChoice === 'skip' ? { modelKeyChoice: before.modelKeyChoice } : {}),
     ...(keptKey === undefined ? {} : { keptKey }),
+    ...(before.usedModels === undefined ? {} : { usedModels: before.usedModels }),
     ...(sandboxKept && (before.runtime !== undefined || isPassed(before.steps.runtime)) ? { runtime: { setting: engine, engine } } : {}),
   }
   if (Object.keys(answers).length > 0) saveSetupState(kovoHome, { ...next, ...answers })
@@ -526,20 +582,30 @@ export function selectRuntime(state, setting, kvm) {
         ? { setting: 'vm', engine: 'vm' }
         : { setting: 'vm', engine: 'native', fallback: kvm.reason }
   const reopen = isPassed(state.steps.runtime) && linuxEngine(state) !== runtime.engine
-  return { ...(reopen ? reopenFromRuntime(state) : state), runtime }
+  return { ...(reopen ? reopenFrom(state, 'runtime') : state), runtime }
 }
 
 /**
- * The runtime step and every later one are open again; the app, the "later" for the key and its provider stay.
- * @param {SetupState} state
+ * `first` and every later step are open again; the app, the "later" for the key and its provider stay.
+ * @param {SetupState} state @param {SetupStep} first @returns {SetupState}
  */
-function reopenFromRuntime(state) {
+function reopenFrom(state, first) {
   const steps = { ...state.steps }
-  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }
+  for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf(first))) steps[step] = { status: 'pending' }
   const { restart, ...rest } = state
   const place = state.steps.model_key.status === 'done' ? placeInUse(state) : null
   const choice = place === null || isOpenRouter(place) ? {} : { modelProvider: place }
   return { ...choice, ...rest, steps, restartPending: false }
+}
+
+/**
+ * {@link reopenFrom} that keeps when the lab last booted, so a lab whose files are unchanged since is booted again without asking
+ * ({@link lastLabBoot}). @param {SetupState} state @param {SetupStep} first @returns {SetupState}
+ */
+function reopenWithLab(state, first) {
+  const { lab_boot: boot } = state.steps
+  const labBootedAt = boot.status === 'done' ? boot.at : state.labBootedAt
+  return { ...reopenFrom(state, first), ...(labBootedAt === undefined ? {} : { labBootedAt }) }
 }
 
 /**
@@ -579,19 +645,39 @@ export function withoutLeftLab(state, path) {
 
 /**
  * Pure transition: the sandbox and everything in it are gone (the server, its saved key, the lab), so setup goes through the
- * normal steps again from `runtime` on, with the same choice of sandbox. When the lab last booted is kept, so a lab
- * whose files are unchanged since is booted again without asking ({@link lastLabBoot}).
+ * normal steps again from `runtime` on, with the same choice of sandbox.
  * @param {SetupState} state @param {string} platform @returns {SetupState}
  */
 export function reopenLostSandbox(state, platform) {
-  const { lab_boot: boot } = state.steps
-  const labBootedAt = boot.status === 'done' ? boot.at : state.labBootedAt
   return {
-    ...reopenFromRuntime(state),
+    ...reopenWithLab(state, 'runtime'),
     // A sandbox from before Kovo had its VM is native Docker, without a recorded choice.
     ...(platform === 'linux' && state.runtime === undefined ? { runtime: { setting: 'native', engine: 'native' } } : {}),
-    ...(labBootedAt === undefined ? {} : { labBootedAt }),
   }
+}
+
+/**
+ * Leave setup's notes to the version before an update. With `isKeyGone` its server has no model key, so the key step is open again: it
+ * would else say that Kovo is ready, and not save the key it is given. A failed sign-in goes when it names its provider, because a version
+ * from before that field refuses the whole file. Everything else that is new it reads over. Once more does nothing.
+ * @param {string} home @param {boolean} isKeyGone @returns {boolean} does setup ask for the key, from this call or from one before it?
+ */
+export function leaveNotesToEarlier(home, isKeyGone) {
+  let state
+  try {
+    state = loadSetupState(home, 0)
+  } catch (error) {
+    // Notes that cannot be read: each version says that itself.
+    if (error instanceof CliError) return false
+    throw error
+  }
+  const { signInFailure, ...rest } = state
+  const readable = signInFailure?.provider === undefined ? state : rest
+  const isReopened = isKeyGone && state.steps.model_key.status === 'done'
+  const next = isReopened ? { ...reopenWithLab(readable, 'model_key'), modelKeyChoice: /** @type {const} */ ('ask') } : readable
+  if (next !== state) saveSetupState(home, next)
+  const { start, model_key: key } = next.steps
+  return isKeyGone && isPassed(start) && !isPassed(key) && next.modelKeyChoice !== 'skip'
 }
 
 /**

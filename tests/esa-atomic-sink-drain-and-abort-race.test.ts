@@ -263,6 +263,7 @@ async function fileBoundarySeam(
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture_web_root' },
         storage: {
           event: (_runId, kind) => void events.push(kind),
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {

@@ -78,7 +78,6 @@ describe('persona-file import keeps the declared editor tier', () => {
       requestId: randomUUID(),
       name: 'editor import',
       seeds: [FILE_ORIGIN],
-      environment: 'public',
     })
     const input = cliPersonaCreateInput(parsed!, projectId)
     assert.equal(input.privilege, 'editor')
@@ -114,7 +113,7 @@ test('real cli.ts: an undeclared persona-file privilege exits 1 before any scan'
       'scripts/cli.ts',
       'scan',
       '--origin',
-      FILE_ORIGIN,
+      ORIGIN,
       '--persona',
       `t:${file}`,
     ],

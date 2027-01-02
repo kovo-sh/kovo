@@ -13,11 +13,9 @@ import { AppRuntime, Store } from '../src/server/app-runtime.ts'
 import type { AppRuntimeOptions } from '../src/server/app-runtime.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { OobRelay } from '../src/server/storage/oob-relay.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const DISPOSED = /AppRuntime has been disposed/
-const launchScan = async (): Promise<never> => {
-  throw new Error('no scan is started here')
-}
 
 function setup(t: test.TestContext, options: AppRuntimeOptions = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-app-runtime-'))
@@ -45,12 +43,11 @@ function addRunningRun(store: Store): void {
     requestId: randomUUID(),
     name: 'Crashed scan',
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const { id } = store.createRun(
     newRun.parse({ requestId: randomUUID(), projectId, goal: 'Crashed scan', capabilityTier: 1 }),
   )
-  store.updateRun(id, { status: 'running' })
+  placeRun(store, id, { status: 'running' })
 }
 
 /** A lab recovery that ends when the test says so. */
@@ -99,7 +96,6 @@ test('until dispose() has finished the runtime still answers, and afterwards it 
     () => runtime.oob,
     () => runtime.canaryBroker,
     () => runtime.attachStore(store),
-    () => runtime.startProjectScheduler(launchScan),
     () => runtime.startupRecover(),
     () => runtime.createRunContext('run-refused'),
   ]
@@ -161,34 +157,6 @@ test('a relay built while the broker is closing is left open by dispose()', asyn
   assert.deepEqual([isOpen(broker.oob), isOpen(relay)], [false, true])
   assert.deepEqual([runtime.isDisposed, runtime.hasOobRelay()], [true, true])
   assert.equal(runtime.hasCanaryBroker(), false)
-})
-
-test('a scheduler that was started first is returned again while closing', async t => {
-  const { runtime } = setup(t)
-  const scheduler = runtime.startProjectScheduler(launchScan)
-  assert.equal(runtime.startProjectScheduler(launchScan), scheduler)
-  let whileClosing: unknown
-  runtime.registerDisposer('asks', () => {
-    whileClosing = runtime.startProjectScheduler(launchScan)
-  })
-  await runtime.dispose()
-  assert.equal(whileClosing, scheduler)
-  await assert.rejects(scheduler.runNow('any'), /are paused/)
-})
-
-test('a scheduler first started while closing is not stopped by dispose()', async t => {
-  const { runtime } = setup(t)
-  const started: ReturnType<AppRuntime['startProjectScheduler']>[] = []
-  runtime.registerDisposer('starts', () => {
-    started.push(runtime.startProjectScheduler(launchScan))
-  })
-  await runtime.dispose()
-  const [scheduler] = started
-  assert.ok(scheduler)
-  // A stopped scheduler says that it is paused; this one still asks the closed runtime for its license.
-  await assert.rejects(scheduler.runNow('any'), DISPOSED)
-  await scheduler.stop()
-  await assert.rejects(scheduler.runNow('any'), /are paused/)
 })
 
 test('asking for maintenance before the Store makes two controllers, and dispose() stops the second', async t => {

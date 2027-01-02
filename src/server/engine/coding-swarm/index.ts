@@ -192,7 +192,7 @@ function emitCompleted(
       stopReason: stopReasonOf(snapshot.counters),
       turnsExecuted: projected.turnsExecuted,
       engineTurnsUsed: result.turnsUsed,
-      repoDirResolved: Boolean(seam.v9RepoDir),
+      repoDirResolved: true,
       brokerRefusals: snapshot.brokerRefusals,
       engineCounters: snapshot.counters,
       transcriptDurability: snapshot.transcriptDurability,

@@ -61,7 +61,6 @@ function render(
   kind: 'root' | 'child_prover' = 'child_prover',
 ): string {
   const rt: WorkerPromptRuntime = {
-    repo: null,
     allowedOrigins: ['http://app.test'],
     personas,
     kernel: { listOracles: () => oracleNames },

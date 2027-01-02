@@ -23,6 +23,7 @@ import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-vi
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../src/server/run-safety-budgets.ts'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
@@ -204,7 +205,7 @@ function windowOf(log: HostFactLog, origin: string, ids: readonly string[]) {
   })
   const w = roundQuiesceWindowOf(
     core,
-    { exchanges, session: 'r1' },
+    { choreography: newRoundChoreographyState(), exchanges, session: 'r1' },
     exchanges,
     'write',
     'tenancy',

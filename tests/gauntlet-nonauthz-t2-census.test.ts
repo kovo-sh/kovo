@@ -1,5 +1,5 @@
 /**
- * The non-AuthZ Tier 2 census (`scripts/eval-unified-3tier-census.mts --nonauthz-t2-census`), `$0` and offline:
+ * The non-AuthZ Tier 2 census (`scripts/flash-gauntlet.mts --census-nonauthz`), `$0` and offline:
  *   1. the spawned script reads a REAL recorded gauntlet run (stores, capsules, `report.json`), lists every baseline cell
  *      exactly once, places each capsule on the planted route, and diagnoses the `fg-dom-302` miss;
  *   2. the pair classification: which oracle speaks, when it separates the twins, and what is never claimed.
@@ -24,12 +24,12 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ROOT = join(import.meta.dirname, '..')
-const CENSUS = join(ROOT, 'scripts/eval-unified-3tier-census.mts')
+const CENSUS = join(ROOT, 'scripts/flash-gauntlet.mts')
 const ORIGIN = 'http://127.0.0.1:4411'
 const DOM = 'fg-dom-302-prg-form-script-sink'
 
 const census = (t: TestContext, ...args: string[]) =>
-  spawnAsync(t, process.execPath, [CENSUS, '--nonauthz-t2-census', ...args], {
+  spawnAsync(t, process.execPath, [CENSUS, '--census-nonauthz', ...args], {
     cwd: ROOT,
     env: process.env,
     signal: t.signal,

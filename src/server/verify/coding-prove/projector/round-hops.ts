@@ -1,4 +1,5 @@
 /** The hop readings the AuthZ projectors share (`layer: verify`, pure): who sent a hop, what it asked, how it ended. */
+import { isRedirectStatus } from '../../../core/http/redirect-location.ts'
 import type { SealedSighting } from '../prove-auto-infer.ts'
 import { isHttp2xx } from '../prove-request-targets.ts'
 
@@ -18,15 +19,17 @@ function plainAddress(pathAndQuery: string): string {
   return JSON.stringify([segments.filter(s => s !== '' && s !== '.'), query])
 }
 /** One method on one address, whatever the spelling and the body. */
-export const sameAddress = (a: Requested, b: Requested): boolean =>
-  a.method === b.method && plainAddress(a.pathAndQuery) === plainAddress(b.pathAndQuery)
+export const sameAddress = (
+  a: Pick<Requested, 'method' | 'pathAndQuery'>,
+  b: Pick<Requested, 'method' | 'pathAndQuery'>,
+): boolean => a.method === b.method && plainAddress(a.pathAndQuery) === plainAddress(b.pathAndQuery)
 export const sameWire = (a: Requested, b: Requested): boolean =>
   a.method === b.method &&
   a.pathAndQuery === b.pathAndQuery &&
   (a.requestBody ?? null) === (b.requestBody ?? null)
 
 export const served = ({ ex }: SealedSighting): boolean => isHttp2xx(ex.status)
-export const isRedirect = ({ ex }: SealedSighting): boolean => ex.status >= 300 && ex.status < 400
+export const isRedirect = ({ ex }: SealedSighting): boolean => isRedirectStatus(ex.status)
 export const isAnon = ({ at }: SealedSighting): boolean => at.principal === null
 export const sameActor = (a: SealedSighting, b: SealedSighting): boolean =>
   a.at.principal !== null && a.at.principal === b.at.principal

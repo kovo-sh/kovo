@@ -5,6 +5,8 @@
  * to a 127.0.0.1 target; each is judged by the request the prove host handed the broker and by the raw header lines the
  * target received. `$0`, <5s.
  */
+import { noAnswerError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
@@ -173,17 +175,20 @@ test('kovo.http call and handle resolution keep prototype-named headers', () => 
   assert.deepEqual(ownProtoFields(call.req.headers), EXPECTED)
   const clean = normalizeProveHttpCall('member', { url: '/x', headers: { 'x-a': '1' } })
   assert.deepEqual(Object.entries(clean.req.headers ?? {}), [['x-a', '1']])
-  const wire = resolveProveWire(
-    'http://127.0.0.1:1',
-    new Map(),
-    { kind: 'anonymous' },
-    {
-      method: 'GET',
-      url: '/x',
-      headers: asRawCallerHeaders(protoHeaders()),
-      wireBody: undefined,
-      body: undefined,
-    },
+  const wire = unwrapOrThrow(
+    resolveProveWire(
+      'http://127.0.0.1:1',
+      new Map(),
+      { kind: 'anonymous' },
+      {
+        method: 'GET',
+        url: '/x',
+        headers: asRawCallerHeaders(protoHeaders()),
+        wireBody: undefined,
+        body: undefined,
+      },
+    ),
+    noAnswerError,
   )
   assert.deepEqual(ownProtoFields(wire.resolvedHeaders), EXPECTED)
 })

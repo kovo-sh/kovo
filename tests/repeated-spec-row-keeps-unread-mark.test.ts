@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import {
   createSeamSurface,
   type OpenapiRouteRow,
@@ -45,13 +46,13 @@ const adapterOf = (ledger: RunSurfaceLedger) =>
     personas: [{ id: 'member', authenticated: true }],
   })
 
-for (const [first, second, open] of [
-  ['whole', 'partial', true],
-  ['partial', 'whole', true],
-  ['whole', 'whole', false],
+for (const [first, second, read] of [
+  ['whole', 'partial', 'partly_unread'],
+  ['partial', 'whole', 'partly_unread'],
+  ['whole', 'whole', 'whole'],
 ] as const)
   for (const from of ['the repo', 'another stored document'] as const)
-    it(`${first} in ${from}, then ${second}: the input check ${open ? 'stays open' : 'closes'}`, async t => {
+    it(`${first} in ${from}, then ${second}: its parameter list is ${read}`, async t => {
       const root = tempDir(t)
       const [repo, shared] = [join(root, 'repo'), join(root, 'shared')]
       mkdirSync(repo)
@@ -60,7 +61,7 @@ for (const [first, second, open] of [
       if (inRepo) writeFileSync(join(repo, 'openapi.json'), SPEC[first])
       const seam = createSeamSurface({
         ...{ timeline: UNRECORDED_TURN0, runtime: liveHostRuntime, origins: [A] },
-        ...{ repoRoot: inRepo ? repo : null, externalReport: null },
+        ...{ repoRoot: repo, externalReport: null },
         runtimeSpecRows: [...(inRepo ? [] : rowsOf(SPEC[first])), ...rowsOf(SPEC[second])],
         ...{ listTemplates: () => [], rolePairs: () => [], bump: () => {} },
       })
@@ -69,16 +70,12 @@ for (const [first, second, open] of [
       const ledger = new RunSurfaceLedger()
       const adapter = adapterOf(ledger)
       adapter.seedDeclaredRoutes(planeOpenapiRoutesOf(shared))
-      const out = ledger.recordProve({
-        ...{ origin: A, method: 'POST', path: NOTES, oracle: 'xss_stored', persona: 'member' },
-        ...{ attestedOwners: [], wireObservedServedIdParams: [] },
-        probedInput: { kind: 'params', params: [{ plane: 'body', name: 'p' }] },
-        verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
-        reasonCode: 'public_operation_veto',
-      })
-      assert.equal(out.kind, 'recorded')
-      const row = adapter.coverage().open_operations.find(r => r.pathTemplate === NOTES)
-      assert.equal(row?.outstandingProofFamilies.includes('input_execution') === true, open)
+      const named = ledger.identityOf({ origin: A, method: 'POST', path: NOTES })
+      assert.ok(named.kind === 'identified')
+      const record = ledger.operation(named.identity.key)
+      assert.ok(record)
+      const contract = new ParamFrontier(ledger).contractOf([record])
+      assert.deepEqual(contract, { kind: 'authoritative_schema', read })
     })
 
 it('a served document adds the row that names the unread input, once', t => {
@@ -100,6 +97,7 @@ it('a served document adds the row that names the unread input, once', t => {
     }
     const exchange = {
       ...{ exchangeId, persona: 'member', method: 'GET', path: '/openapi.json', status: 200 },
+      universe: { kind: 'canonical' as const },
       ...{ bytes: spec.length, preview: '', bodyDigest, foreignCanaryHits: [], archive },
     }
     adapter.foldServedSpecs({ exchanges: [exchange], exchangesDir, plane })

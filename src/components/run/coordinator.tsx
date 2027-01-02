@@ -2,10 +2,8 @@
 // selected, on chat-first views, or after C / "Board".
 //
 // - Compact filter bar + Agents dropdown: the agents that posted, each a timeline filter.
-// - Pending approvals pinned on top (shared decision store: Approve/Deny
-//   executes `decide_approval` immediately).
 // - Timeline: board posts (kind label, mentions, reply, fact / exchange /
-//   finding / step chips with inline detail + cross-link, inline approval cards)
+//   finding / step chips with inline detail + cross-link)
 //   merged with the coordinator thread.
 // - Composer: a question about the run (`message`). The engine reads neither it nor @names.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -15,15 +13,13 @@ import { boardAgents, matchesBoardFilter, readBoardPost } from './board-post.ts'
 import type { BoardFilter as Filter } from './board-post.ts'
 import { Dropdown } from './controls.tsx'
 import { iterativeMin, useRun, useRunModel } from './data.tsx'
-import { ACTIONS, approvalCommand, useDecisions } from './decisions.tsx'
 import { Kbd } from './display.tsx'
-import { approvalDecisionCopy, cap, capF, fmtDay, fmtTime, host, plural, words } from './format.ts'
+import { cap, fmtDay, fmtTime, host, plural } from './format.ts'
 import { StatusGlyph } from './glyphs.tsx'
 import { Icon } from './icons.tsx'
 import { useShortcuts } from './keyboard.tsx'
 import { PHASE_LABEL, runStatusLabel } from './meta.ts'
-import { isApprovalExpired } from './model.ts'
-import type { Approval, Detail, Message } from './model.ts'
+import type { Detail, Message } from './model.ts'
 import { MessageBody, RefDetail, type RefKind } from './board-refs.tsx'
 import { useLinks, useNav } from './nav.tsx'
 import { useToast } from './toast.tsx'
@@ -85,92 +81,6 @@ export function useBoardSeen() {
   const { detail } = useRun()
   const latest = detail.boardMessages.reduce((n, m) => Math.max(n, m.seq), 0)
   useEffect(() => { if (!seen.has(detail.run.id)) markSeen(detail.run.id, latest) }, [detail.run.id, latest])
-}
-
-// ---------------------------------------------------------------- approvals
-
-function useApprovalDecide() {
-  const model = useRunModel()
-  const q = useDecisions()
-  return (id: string, act: 'approve' | 'deny') => {
-    const message = approvalDecisionCopy(ACTIONS[act].label, model.approvalById.get(id))
-    q.decide('ap:' + id, act, { command: approvalCommand(id, act), message })
-  }
-}
-
-/** One approval row: method · host/path, then ✓ / ✕ (or the decision with Undo / Expired). */
-function ApprovalRow({ a, inset = false, now }: { a: Approval; inset?: boolean; now: number }) {
-  const q = useDecisions()
-  const links = useLinks()
-  const decide = useApprovalDecide()
-  const d = q.get('ap:' + a.id)
-  const expired = isApprovalExpired(a, now)
-  const done = Boolean(d || a.status !== 'pending' || expired)
-  return <div
-    className={cn(
-      'flex h-[34px] items-center gap-2 border-t border-line first:border-t-0 text-[12px] transition-[opacity,background-color] duration-[var(--d1)] hover:bg-hover',
-      inset ? 'px-0' : 'pl-4 pr-2.5',
-    )}
-    data-approval-id={a.id}
-  >
-    <span className="w-[34px] flex-none font-mono text-[11px] font-semibold text-warn">{a.method}</span>
-    <span
-      className={cn('min-w-0 flex-1 cursor-pointer truncate font-mono text-[12px]', done ? 'text-fg-subtle' : 'text-fg')}
-      title={`${a.origin}${a.pathAndQuery} · open in the queue`}
-      onClick={() => links.queueItem('ap:' + a.id)}
-    >
-      {host(a.origin)}<span className="text-fg-subtle">{a.pathAndQuery}</span>
-    </span>
-    {d ? <span className="flex flex-none items-center gap-[5px] text-[11.5px] text-fg-subtle">
-      <Icon name={ACTIONS[d.act].icon} />{ACTIONS[d.act].label}
-    </span> : expired
-      ? <span className="flex flex-none items-center gap-[5px] text-[11.5px] text-fg-subtle"><StatusGlyph status="expired" />Expired</span>
-      : a.status !== 'pending'
-        ? <span className="flex flex-none items-center gap-[5px] text-[11.5px] text-fg-subtle"><StatusGlyph status={a.status} />{cap(a.status)}</span>
-        : <span className="flex flex-none gap-0.5">
-          <button type="button" className={runIconBtn({ size: 'sm', tone: 'danger' })} title={approvalDecisionCopy('Deny', a)}
-            aria-label="Deny" onClick={() => decide(a.id, 'deny')}><Icon name="x" /></button>
-          <button type="button" className={runIconBtn({ size: 'sm', tone: 'ok' })} title={approvalDecisionCopy('Approve', a)}
-            aria-label="Approve" onClick={() => decide(a.id, 'approve')}><Icon name="check" /></button>
-        </span>}
-  </div>
-}
-
-function ApprovalsCard({ now }: { now: number }) {
-  const model = useRunModel()
-  const q = useDecisions()
-  const nav = useNav()
-  const pending = model.detail.approvals.filter(a => a.status === 'pending').sort((a, b) => a.createdAt - b.createdAt)
-  if (!pending.length) return null
-  const open = pending.filter(a => !q.get('ap:' + a.id) && !isApprovalExpired(a, now))
-  const settled = (id: string) => q.get('ap:' + id)?.state === 'sent'
-  const shown = pending.slice().sort((a, b) => Number(settled(a.id)) - Number(settled(b.id))).slice(0, 3)
-  return <div className="relative z-[2] flex-none border-b border-line bg-panel" data-testid="board-approvals" aria-label="Pending state-change approvals">
-    <div className="overflow-hidden">
-      <div className="flex h-8 items-center gap-2 border-b border-line bg-[color-mix(in_srgb,var(--sunk)_60%,transparent)] pl-4 pr-2.5 text-[12px] font-medium text-fg">
-        <StatusGlyph status={open.length ? 'paused' : 'complete'} />
-        <span title="State-changing requests requiring operator approval">{open.length ? 'Pending approvals' : 'Approvals decided'}</span>
-        <span className="num font-normal text-fg-subtle">{open.length} of {pending.length} open</span>
-        <button
-          type="button"
-          className={cn(runBtn({ variant: 'ghost', size: 'sm' }), 'ml-auto')}
-          onClick={() => {
-            const first = q.sections.decide[0]
-            if (first) nav.open('queue', { kind: 'queue', id: first.key }, { push: false })
-            else nav.setView('queue')
-          }}
-        >
-          Review in queue<Icon name="arrowR" />
-        </button>
-      </div>
-      <div>
-        {shown.map(a => <ApprovalRow key={a.id} a={a} now={now} />)}
-        {pending.length > 3 && <div className="flex h-[34px] items-center justify-center border-t border-line pl-4 pr-2.5 text-[12px] text-fg-subtle">
-          <button type="button" className={runBtn({ variant: 'link', size: 'none' })} onClick={() => nav.setView('queue')}>+{pending.length - 3} more in the queue</button>
-        </div>}
-      </div>
-    </div>
-  </div>
 }
 
 // ---------------------------------------------------------------- agents dropdown (merged into compact filter bar)
@@ -323,7 +233,6 @@ export function BoardPane() {
   const { detail, send, pending: inFlight } = useRun()
   const model = useRunModel()
   const nav = useNav()
-  const q = useDecisions()
   const toast = useToast()
   const r = detail.run
   const [filter, setFilter] = useState<Filter>('all')
@@ -332,11 +241,7 @@ export function BoardPane() {
   const [editingGoal, setEditingGoal] = useState(false)
   const [goalDraft, setGoalDraft] = useState(r.goal)
   const [outbox, setOutbox] = useState<{ id: string; content: string; at: number; ctx?: string }[]>([])
-  // Seed from the run's last-seen timestamp (identical on server and client) so SSR never
-  // disagrees with hydration about which approvals have expired; the real clock takes over after mount.
-  const [now, setNow] = useState(() => model.end)
   const hydrated = useHydrated()
-  useEffect(() => { setNow(Date.now()) }, [])
   const scroller = useRef<HTMLDivElement>(null)
   // Follow-the-tail only while the reader is pinned near the bottom; otherwise count
   // arrivals into a "N new" pill so live ticks never yank the timeline out from under them.
@@ -350,14 +255,6 @@ export function BoardPane() {
   useEffect(() => { markSeen(r.id, latestSeq) }, [r.id, latestSeq])
   // Live ticks must never clobber an in-progress goal edit.
   useEffect(() => { if (!editingGoal) setGoalDraft(r.goal) }, [r.goal, editingGoal])
-  const hasPendingApprovals = detail.approvals.some(a => a.status === 'pending')
-  useEffect(() => {
-    if (!hasPendingApprovals) return
-    setNow(Date.now())
-    const id = window.setInterval(() => setNow(Date.now()), 15_000)
-    return () => window.clearInterval(id)
-  }, [hasPendingApprovals])
-
   const agents = useMemo(() => boardAgents(board), [board])
 
   // A truncated board is a newest-N window: the real board start precedes it, so no operator post is pre-board.
@@ -365,7 +262,6 @@ export function BoardPane() {
   const items = useMemo(() => {
     const thread: Message[] = (workerMsgs ? model.coordinatorMessages.concat(model.workerMessages) : model.coordinatorMessages)
       .filter(m => !(m.role === 'operator' && m.createdAt >= boardStart - 1000))
-      .filter(m => !(m.role === 'kovo' && m.content.startsWith('Tier 3 approval required:')))
     const showThread = (m: Message) => filter === 'all' || (filter === '@coordinator' && m.role === 'coordinator')
     const out: ({ t: number; s: number; board: BoardMessage } | { t: number; s: number; thread: Message })[] = [
       ...board.filter(m => matchesBoardFilter(m, filter)).map(m => ({ t: m.createdAt, s: m.seq, board: m })),
@@ -408,7 +304,6 @@ export function BoardPane() {
   }, [total, workerMsgs, filter])
   useEffect(() => { if (nav.chat) composer.current?.focus() }, [nav.chat, nav.chatContext])
 
-  const openApprovals = detail.approvals.filter(a => a.status === 'pending' && !q.get('ap:' + a.id) && !isApprovalExpired(a, now))
   const ctx = nav.chatContext
 
   const submit = () => {
@@ -455,9 +350,6 @@ export function BoardPane() {
     ? `Waiting for ${r.phase === 'review' ? 'scope approval' : 'consent'} before testing. Review the ${plural(model.surface.origins.length, 'proposed host')} in the main view.`
     : r.status === 'paused' || r.status === 'budget_paused'
       ? `Run paused in ${(PHASE_LABEL[r.phase] ?? r.phase).toLowerCase()}.`
-        + (openApprovals.length
-          ? ` ${capF(words(openApprovals.length))} approval request${openApprovals.length > 1 ? 's are' : ' is'} waiting on you.`
-          : '')
       : null
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="board-pane">
     <div className="flex h-11 flex-none items-center gap-1.5 border-b border-line pl-4 pr-2.5">
@@ -485,7 +377,6 @@ export function BoardPane() {
         <span>{runStatusLabel(r.status)}</span>
       </span>
     </div>
-    <ApprovalsCard now={now} />
     <div className="flex flex-none items-center gap-1 border-b border-line py-1.5 pl-3 pr-2.5" role="group" aria-label="Board filters">
       <div className="inline-flex min-w-0 items-center gap-0.5">
         {FILTERS.filter(([k]) => k === 'all' || k === filter || board.some(m => matchesBoardFilter(m, k))).map(([k, l]) => {

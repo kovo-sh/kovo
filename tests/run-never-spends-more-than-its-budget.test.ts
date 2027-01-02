@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { resolveRunWallClockBudget } from '../src/server/run-safety-budgets.ts'
-import { createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge-llm.ts'
 import { disposeRunSpendHolds, runSpendMeter } from '../src/server/engine/llm-spend-ledger.ts'
 import { makeFreshProviderCall } from '../src/server/remediation/patch-workflow-generate.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -143,15 +142,11 @@ test('a restart in the middle of calls: what they may still be charged stays set
   assert.ok(billed <= 0.25 + DUST_USD, `billed $${billed} over both processes`)
 })
 
-test('the safety judge and the patch author ask the same meter before they send', async t => {
+test('the patch author asks the meter before it sends', async t => {
   const { storage, runId } = await runWith(t, 0.01)
   const spend = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 })
   const { bill, seams } = billingProvider(() => ({ kind: 'served' }))
-  const judge = createSafetyJudgeLlmCall([profile()], {
-    ...{ runId, signal: undefined, spend, fetch: seams.fetch },
-  })
-  const prompts = { systemPrompt: 'Judge.', userPrompt: 'A request.' }
-  await assert.rejects(judge(prompts), LlmCallOverBudgetError)
+  const prompts = { systemPrompt: 'Patch.', userPrompt: 'A request.' }
   const patch = makeFreshProviderCall([profile()], 'patch-author', { runId, spend })
   await assert.rejects(patch(prompts), LlmCallOverBudgetError)
   assert.equal(bill.calls, 0)
@@ -169,7 +164,7 @@ test('every file that opens a model call hands over the meter of its run', () =>
     'src/server/runtime/agent/agent-session.ts', // the coordinator chat
     'src/server/runtime/llm/provider-core-pool.ts', // the pool itself, and the connection test (no run)
     'src/server/runtime/llm/provider-core-stream.ts', // where the money is set aside
-    'src/server/runtime/llm/provider.ts', // the safety judge
+    'src/server/runtime/llm/provider.ts', // opens the pool for its callers
   ])
   const charges = globSync('src/server/**/*.ts').filter(file =>
     /\.recordLlmSpend\((?!\.\.\.args)/.test(readFileSync(file, 'utf8')),

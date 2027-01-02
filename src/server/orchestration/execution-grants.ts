@@ -2,11 +2,14 @@
  * `Execution` grant helpers: origin admission, per-worker broker grant hooks (tier-3 state-change approval, broker
  * audit + circuit handling), and capability vaults.
  */
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { scanTargetRefusal } from '../../domain/project-inputs.ts'
+import { isFixTrial } from '../../domain.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
-import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
-import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
-import type { Assignment, Run, Store } from '../store.ts'
+import type { Run, Store } from '../store.ts'
+import { resolveV9RepoDir } from '../engine/multirepo-layout.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { BrokerDenied, type Grant } from '../boundary/transport/broker.ts'
 import { redact, type NamedSecret } from '../redact.ts'
@@ -19,7 +22,6 @@ import {
   authorizeStateChange,
   isLocalLabAutoApprovalOrigin,
 } from '../boundary/transport/approval-judge.ts'
-import { consumeBurstInstance } from '../tier3-approval.ts'
 import type { DerivedCapabilityVault } from '../boundary/custody/derived.ts'
 import { getOrCreatePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import type { ExecActiveJob, ExecCoordinatorTask } from './exec-exchange.ts'
@@ -89,25 +91,102 @@ export function projectReposMount(
   )
 }
 
-/** Only a typed missing-row lookup proves the run or assignment is gone; any other read fault says nothing about it. */
-function isMissingRow(error: unknown): boolean {
-  return error instanceof RunNotFoundError || error instanceof AssignmentNotFoundError
+/** Why a run may not start. The message is for the user, whole. */
+export class RunIntakeRefusedError extends Error {
+  override readonly name = 'RunIntakeRefusedError'
+  readonly code: 'target_missing' | 'target_not_local_lab' | 'source_missing' | 'source_unreadable'
+
+  constructor(code: RunIntakeRefusedError['code'], message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+const sourceUnreadable = (what: string, errorName: string) =>
+  new RunIntakeRefusedError(
+    'source_unreadable',
+    `Not started: Kovo could not read ${what} (${errorName}). Link or mount the repository again, then start a new scan.`,
+  )
+
+/**
+ * The project's source checkout: the repo itself, or the parent of several. Throws a {@link RunIntakeRefusedError} unless
+ * every mounted repo can be listed and holds a file: a run never goes on without source. A project without any stays a
+ * draft.
+ */
+export function requireRunSource(storage: Store, projectId: string): string {
+  const source = resolveV9RepoDir(storage, projectId)
+  if (source.kind === 'unreadable')
+    throw sourceUnreadable("the project's source code", source.errorName)
+  if (source.kind === 'none_mounted')
+    throw new RunIntakeRefusedError(
+      'source_missing',
+      "Not started: this project has no source code. Add the app's repository to the project, then start a new scan.",
+    )
+  const reposDir = projectReposDir(storage.directory, projectId)
+  for (const mountPath of listMountedRepos(reposDir)) {
+    const name = mountPath.slice('/repos/'.length)
+    let entries: string[]
+    try {
+      entries = readdirSync(join(reposDir, name))
+    } catch (error) {
+      throw sourceUnreadable(name, (error as NodeJS.ErrnoException).code ?? 'unknown error')
+    }
+    if (entries.every(entry => entry === '.git'))
+      throw new RunIntakeRefusedError(
+        'source_missing',
+        `Not started: the checkout of ${name} has no files. Link or mount the repository again, then start a new scan.`,
+      )
+  }
+  return source.dir
+}
+
+function requireScanTargets(origins: Iterable<string>): void {
+  const refusal = scanTargetRefusal(origins)
+  if (refusal !== null) throw new RunIntakeRefusedError('target_not_local_lab', refusal)
+}
+
+/**
+ * What a project needs before a run of it is created, so a refused one leaves no run behind: at least one seed, readable
+ * source, and only lab addresses among its seeds and the hosts its default scope approves for every run.
+ */
+export function requireProjectIntake(storage: Store, projectId: string): void {
+  const { seeds, defaultScope } = storage.project(projectId)
+  if (seeds.length === 0)
+    throw new RunIntakeRefusedError(
+      'target_missing',
+      'Not started: this project has no address to scan. Start the app with `kovo lab boot`, add its address to the ' +
+        'project, then start a new scan.',
+    )
+  requireScanTargets([...seeds, ...defaultScope])
+  requireRunSource(storage, projectId)
+}
+
+/** What a run needs before it sends any request at all: approved targets that are all on this computer or in its labs. */
+export function requireRunTargets(run: Run): void {
+  requireScanTargets(approvedOriginsSet(run))
+}
+
+/**
+ * What a scan needs before it sends a request: {@link requireRunTargets}, and readable source. Asked at the wake that starts
+ * the run, before any sign-in, and again before Phase 0.
+ */
+export function requireRunIntake(storage: Store, run: Run): void {
+  requireRunTargets(run)
+  requireRunSource(storage, run.projectId)
 }
 
 /** Whether the job may still act. A storage read fault (e.g. `SQLITE_BUSY`) is thrown, never read as a revocation. */
 export function authorize(ctx: ExecutionContext, job: Active): boolean {
-  let current: Assignment
-  let run: Run
-  try {
-    current = ctx.storage.worker(job.assignment.id)
-    run = ctx.storage.run(current.runId)
-  } catch (error) {
-    if (isMissingRow(error)) return false
-    throw error
-  }
+  // Gone with its run or alone: either way nothing is left to act for.
+  const worker = ctx.storage.findWorker(job.assignment.id)
+  if (!worker.ok) return false
+  const current = worker.value
+  const found = ctx.storage.findRun(current.runId)
+  if (!found.ok) return false
+  const run = found.value
   if (current.lease !== job.assignment.lease) return false
   if (!['running', 'waiting_approval'].includes(current.status)) return false
-  if (current.phase === 'retest') {
+  if (isFixTrial(current.phase)) {
     return [...job.origins].every(origin => permitted(run, origin))
   }
   return (
@@ -131,20 +210,16 @@ export function currentCoordinator(
   task: CoordinatorTask,
 ): boolean {
   if (task.controller.signal.aborted) return false
-  try {
-    const run = ctx.storage.run(runId)
-    return (
-      run.status === 'running' &&
-      run.goalRevision === task.goalRevision &&
-      (task.scopeRevision === undefined || run.scopeRevision === task.scopeRevision)
-    )
-  } catch (error) {
-    if (isMissingRow(error)) return false
-    throw error
-  }
+  const run = ctx.storage.findRun(runId)
+  return (
+    run.ok &&
+    run.value.status === 'running' &&
+    run.value.goalRevision === task.goalRevision &&
+    (task.scopeRevision === undefined || run.value.scopeRevision === task.scopeRevision)
+  )
 }
 
-/** Tier-3 state-change approver bound into a worker grant (`R3-03` lease / single-use fingerprint / local-lab). */
+/** Tier-3 state-change approver bound into a worker grant (`R3-03` single-use fingerprint / local-lab). */
 export function grantStateChangeApprover(
   ctx: ExecutionContext,
   job: Active,
@@ -159,16 +234,11 @@ export function grantStateChangeApprover(
     // so a single-use Tier-3 grant scoped to one assignment can never be spent by another worker.
     const context = rawContext ? { ...rawContext, assignmentId: job.assignment.id } : rawContext
     const localLabAutoApproval =
-      project.environment === 'local-lab' &&
       allowLocalLab &&
-      defaultRuntimeEnv().env.KOVO_ALLOW_LOCAL_LAB === '1' &&
       fresh.capabilityTier >= 3 &&
       (fresh.approvalPolicy ?? 'auto_review') !== 'strict' &&
       isLocalLabAutoApprovalOrigin(origin)
-    // Skip the safety judge only for an active bounded durable lease or an exact single-use
-    // fingerprint (`R3-03`). Durable authorization is owned exclusively by `approval_leases`
-    // (enforcing TTL, maxUses, persona binding, and strict scopeRevision equality — never
-    // unbounded legacy run-level patterns or `scopeRevision === undefined`).
+    // Approved only by the local-lab rule or an exact single-use fingerprint (`R3-03`).
     const verdict = authorizeStateChange({
       runId: run.id,
       origin,
@@ -176,10 +246,6 @@ export function grantStateChangeApprover(
       pathAndQuery,
       scopeRevision: fresh.scopeRevision,
       context,
-      leaseAuthorizes:
-        project.environment === 'local-lab'
-          ? undefined
-          : ctx.storage.approvalLeaseAuthorizer(run.id),
       ledger: ctx.stateChangeApprovals,
       localLabAutoApproval,
     })
@@ -190,8 +256,8 @@ export function grantStateChangeApprover(
         origin,
         method,
         pathAndQuery,
+        personaHandle: context?.personaHandle ?? null,
         rationale: `Local-lab Tier-3 state change during step "${job.assignment.stepId ?? 'step'}"`,
-        requestPreview: `${method.toUpperCase()} ${origin}${pathAndQuery}`,
         decision: 'approved',
         decidedBy: 'auto-review:local-lab',
         riskLevel: 'medium',
@@ -205,31 +271,6 @@ export function grantStateChangeApprover(
     // `Execution` worker grants bind no lab fork universe, so the refusal never recommends `kovo.fork()`.
     if (verdict.refusal)
       return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal, 'prove_only')
-    // A synchronized burst of identical requests registers one single-use instance per request
-    // under the same exact fingerprint; each retry consumes exactly one, never more.
-    if (
-      context &&
-      consumeBurstInstance(ctx.burstApprovalInstances, {
-        runId: run.id,
-        origin,
-        method,
-        pathAndQuery,
-        scopeRevision: fresh.scopeRevision,
-        personaHandle: context.personaHandle ?? null,
-        bodyHash: context.bodyHash,
-        body: context.body,
-        headers: context.headers,
-        headersDigest: context.headersDigest,
-        hasMultipart: context.hasMultipart,
-        multipartKind: context.multipartKind,
-        hasCompressedBody: context.hasCompressedBody,
-        hasMethodOverride: context.hasMethodOverride,
-        isRaceBurst: context.isRaceBurst,
-        isRceProof: context.isRceProof,
-        assignmentId: context.assignmentId,
-      })
-    )
-      return STATE_CHANGE_APPROVED
     return tier3ApprovalRequired(origin, method, pathAndQuery, context)
   }
 }
@@ -308,19 +349,7 @@ export function grantAuditHook(
         return
       }
       if (fresh.status === 'running' && (action === 'pause_run' || action === 'block_origin')) {
-        if (action === 'pause_run') {
-          ctx.storage.setStatus(fresh, 'paused')
-        } else {
-          for (const st of ctx.storage.listChainSteps(run.id, fresh.goalRevision)) {
-            if (
-              (st.status === 'pending' || st.status === 'ready') &&
-              st.sourceOrigins.length > 0 &&
-              st.sourceOrigins.every(o => o === origin || ctx.broker.isCircuitOpen(o))
-            ) {
-              ctx.storage.updateChainStep(st.id, { status: 'blocked' })
-            }
-          }
-        }
+        if (action === 'pause_run') ctx.storage.setStatus(fresh, 'paused')
         const notifyKey = `${run.id}:${origin}`
         if (!ctx.circuitNotified.has(notifyKey)) {
           ctx.circuitNotified.add(notifyKey)

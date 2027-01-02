@@ -2,6 +2,8 @@
  * Request-broker exchange hop-custody layer: the mutable per-exchange hop state plus the hop steps
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
+import { isErr, mapResult, type Result } from '../../core/fx/result.ts'
+import type { SlotRefusal } from './broker-errors.ts'
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { PersonaHopStanding } from './persona-session-window.ts'
@@ -22,7 +24,6 @@ import {
   type ProofCookie,
 } from './broker-renewal-proof.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
-import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type {
@@ -79,11 +80,12 @@ import {
 } from './broker-jar-incarnation.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
 import { carriedJarCookies, type LoginRide } from './broker-token-alone.ts'
-import { cookieValueOmissionOf, type CookieValueOmission } from './broker-host-cookie-custody.ts'
 import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { forgedSessionBindingOf, forgedSessionDigestOf } from './broker-host-cookie-custody.ts'
 import { vaultAtomBindingOf } from './broker-vault-atom.ts'
 import { cloneDrawnOn, forkCookieGapOf } from './broker-fork-session.ts'
 import {
@@ -150,7 +152,6 @@ export interface ExchangeHopState {
   wireCredentialProvenance: WireCredentialProvenance
   hopRouteTemplate: RouteScope
   telemetryRunId: string | null
-  hopTargetClass: TargetClass
   /** Whose pacing and breaker state this hop feeds: its fork's own lane, else its origin (`ForkAdmissionLanes`). */
   admissionLane: string
   response: RawHttpResponse
@@ -190,8 +191,6 @@ export interface ExchangeHopState {
   } | null
   /** The one credential the host left out of the hop (`broker-omit-atom.ts`); `null`: none, or several. */
   livenessAblatedAtomHmac: WireBindingHmac | null
-  /** The cookies the hop leaves out by value (`hostOmitCookieValues`; `null`: it leaves out none). */
-  cookieOmission: CookieValueOmission | null
   /** The jar entries a single-hop persona read presented (`captureJarSnapshot`; `null`: none, or a followed redirect). */
   jarSnapshot: RuntimeJarSnapshotHandle | null
   /** Why the cookies of some hop so far are not its fork's own (`forkCookieGapOf`; a live exchange never reads it). */
@@ -222,6 +221,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   protected abstract setOutboundHeader(
     ...args: Parameters<RequestBroker['setOutboundHeader']>
   ): ReturnType<RequestBroker['setOutboundHeader']>
+  protected abstract executePreparedHttpOrThrow(
+    ...args: Parameters<RequestBroker['executePreparedHttpOrThrow']>
+  ): ReturnType<RequestBroker['executePreparedHttpOrThrow']>
   protected abstract executePreparedHttp(
     ...args: Parameters<RequestBroker['executePreparedHttp']>
   ): ReturnType<RequestBroker['executePreparedHttp']>
@@ -450,7 +452,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
    * The ONE lazy `GET <selfReadParent>/<id>` (`PersonaSelfPrincipalLedger.selfReadBackPath`) as the persona's shared
    * session before its own-principal veto judges `write`: it rides the full broker pipeline, so a read-back
    * attesting the identity record scopes the id (the custody observes every persona `GET`). A failed read is reported
-   * and the veto stands (fail closed).
+   * and the veto stands (fail closed); one that was held back got no answer, so the next write asks again.
    */
   private async selfPrincipalReadBack(
     req: BrokerHttpRequest,
@@ -460,15 +462,15 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     { method, url }: PlainWrite,
     signal: AbortSignal,
   ): Promise<void> {
-    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(
+    const own = this.authCustody.selfPrincipals.selfReadBackPath(
       runKey,
       handle,
       method,
       url.pathname,
     )
-    if (pathAndQuery === null) return
+    if (own === null) return
     const readBack: BrokerHttpRequest = {
-      ...{ origin: url.origin, method: 'GET', pathAndQuery, personaHandle: handle },
+      ...{ origin: url.origin, method: 'GET', pathAndQuery: own.path, personaHandle: handle },
       ...{ followRedirects: false, hopCustody: req.hopCustody },
       egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
       ...(req.runId !== undefined ? { runId: req.runId } : {}),
@@ -479,7 +481,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
     }
     try {
-      await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
+      const options = { bypassConcurrency: true }
+      const read = await this.executePreparedHttp(null, readBack, grant, signal, options)
+      if (isErr(read)) own.untry()
     } catch (err) {
       this.brokerCustodyHost(req, grant, handle, signal, signal).event(
         'broker.persona_self_read_back_failed',
@@ -492,14 +496,15 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   /**
    * Asks for a page's write that leaves by another way than this broker (one at the lab's Firestore) what is asked before each write
    * leaves (`askBeforeWire`). `req` is the call that it is, and `changes` are the plain writes that would change the same. Nothing is
-   * sent or recorded; a refusal throws. Resolves with `takesSlot`, to be called once the write has its turn (`enterPageWrite`).
+   * sent or recorded; a refusal throws. Resolves with `takesSlot`, to be called once the write has its turn (`enterPageWrite`): an `Err`
+   * when the origin takes no more requests for now.
    */
   async admitPageWrite(
     req: BrokerHttpRequest,
     changes: readonly PlainWrite[],
     grant: Grant,
     signal: AbortSignal,
-  ): Promise<{ readonly takesSlot: () => Promise<void> }> {
+  ): Promise<{ readonly takesSlot: () => Promise<Result<void, SlotRefusal>> }> {
     const { url, initialOrigin: origin, ...prepared } = this.prepareHttpRequest(req, grant)
     const port = Number(url.port || (url.protocol === 'https:' ? '443' : '80'))
     const leaving = {
@@ -527,20 +532,19 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     { maxRps, localLab, timeoutMs }: Pick<ExchangeHopState, 'maxRps' | 'localLab' | 'timeoutMs'>,
     route: RouteScope,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<Result<void, SlotRefusal>> {
     const { origin } = call.url
     const admission = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     // Such a write goes to no fork's address, as `enterPageWrite` says too.
     const lane = this.forkAdmission.laneOf(runKey, { origin, forkDial: null })
     const slot = {
-      targetClassOverride: this.resolveTargetClassOverride(grant),
       ...{ storage: grant.storage, admissionBudgetMs: timeoutMs, lane },
     }
     const rps = () => resolveGrantMaxRps(grant, maxRps)
-    const release = await this.admitWithinBudget(origin, lane, signal, admission, () =>
-      this.acquireSlot(origin, rps, admission, false, route, localLab, runKey, slot),
+    const taken = await this.admitWithinBudget(origin, lane, signal, admission, () =>
+      this.acquireSlot(origin, rps, admission, false, route, runKey, slot),
     )
-    release()
+    return mapResult(taken, release => release())
   }
 
   /**
@@ -631,15 +635,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     })
     const { vaultCookies, vaultCookieScopes, personaUpdatedAtMs } = merged
     const hmac = (value: string) => this.wireAuthCustody.bind(snapshotHop.runKey, value)
-    const whole =
+    const binding =
       hop.onlyCookies === null
         ? merged.binding
         : keepOnlyProofCookies(merged.binding, hop.onlyCookies, hmac)
-    const omission = (s.cookieOmission =
-      req.hostOmitCookieValues === undefined
-        ? null
-        : cookieValueOmissionOf(req.hostOmitCookieValues, whole, hmac))
-    const binding = omission?.binding ?? whole
     const vaultHeader = headerCI(s.personaHeaders ?? {}, 'cookie')
     s.heldCookieNames = new Set([
       ...cookieHeaderPairs(vaultHeader).map(([name]) => name),
@@ -685,14 +684,38 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       s.hopCookieLineage = { binding: lone.binding, eligibleJarEntries: new Map() }
       return lone.binding
     }
-    if (omission !== null) {
-      const sendsHeader = Object.keys(s.personaHeaders ?? {}).some(
-        k => k.toLowerCase() !== 'cookie',
-      )
-      if (binding.mergedCookies.size === 0 && !sendsHeader)
-        return hop.deny('Cookie omission refused: no credential is left; no request was sent.')
-      // Each of the persona's own cookies left out is no part of this hop: what remains is what it signs in by.
-      s.vaultCookies = new Map([...vaultCookies].filter(([name]) => !omission.names.has(name)))
+    if (req.hostForgedSession !== undefined) {
+      const runKey = this.resolveScopeRunKey(req, grant)
+      const { jws } = req.hostForgedSession
+      const jwsDigest = forgedSessionDigestOf(jws)
+      const seenBefore =
+        this.wireAuthCustody.observedBefore(
+          runKey,
+          this.wireAuthCustody.bind(runKey, jws),
+          Number.MAX_SAFE_INTEGER,
+        ) ||
+        this.wireAuthCustody.observedBefore(
+          runKey,
+          this.wireAuthCustody.bind(runKey, `Bearer ${jws}`),
+          Number.MAX_SAFE_INTEGER,
+        )
+      const forged = forgedSessionBindingOf(req, req.hostForgedSession, {
+        ...{ method: hop.activeMethod, includePersona: s.includePersona, grant },
+        jarCookies: jarCookies.length,
+        credentialHeaders: Object.keys(s.outboundHeaders).filter(k =>
+          CREDENTIAL_HEADERS.has(k.toLowerCase()),
+        ),
+        seenNonForgedAuthAtom: seenBefore && !this.wireAuthCustody.isDerivedJws(runKey, jwsDigest),
+        servedEphemeral: this.ephemeralTokenDigestsByRun.get(runKey)?.has(jwsDigest) === true,
+      })
+      if (forged.kind === 'refused')
+        return hop.deny(`Forged session refused: ${forged.why}; no request was sent.`)
+      this.wireAuthCustody.registerDerivedJws(runKey, jws, '__host_forged_session__')
+      s.extraSecrets.push({ placeholder: '[redacted:forged_session]', value: jws })
+      this.setOutboundHeader(s.outboundHeaders, forged.header.name, forged.header.value)
+      s.jarSnapshot = null
+      s.hopCookieLineage = { binding: forged.binding, eligibleJarEntries: new Map() }
+      return forged.binding
     }
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jarCookies) {
@@ -704,8 +727,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       }
       if (selectEligibleJarCookies(one).size === 0) continue
       const { name } = entry.cookie
-      const isPartial = hop.onlyCookies !== null || omission !== null
-      if (isPartial && !binding.mergedCookies.has(name)) continue
+      if (hop.onlyCookies !== null && !binding.mergedCookies.has(name)) continue
       eligibleJarEntries.set(name, [...(eligibleJarEntries.get(name) ?? []), entry])
     }
     if (req.hostCookieSlotSwap !== undefined) {
@@ -728,10 +750,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     // A followed redirect presents a jar per hop: no one snapshot reproduces the exchange. Nor does one of a hop that
     // left cookies out: the replay sends the whole login beside it.
     s.jarSnapshot =
-      s.hopCookieLineage === null &&
-      hop.onlyCookies === null &&
-      omission === null &&
-      s.loginRide === 'whole'
+      s.hopCookieLineage === null && hop.onlyCookies === null && s.loginRide === 'whole'
         ? captureJarSnapshot(snapshotHop, eligibleJarEntries)
         : null
     s.hopCookieLineage = { binding, eligibleJarEntries }
@@ -767,7 +786,6 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
               req.hostCookieSlotSwap !== undefined ||
               req.pinnedJarSnapshot !== undefined ||
               req.hostOmitCredentialAtoms !== undefined ||
-              s.cookieOmission !== null ||
               s.loginRide !== 'whole'
                 ? { kind: 'gap', reason: 'foreign_cookie' }
                 : computeSentCookieSources({

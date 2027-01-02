@@ -21,6 +21,7 @@ import {
   type LabContainerRuntime,
 } from './lab-db-plant-startup.ts'
 import { LAB_LABELS, LAB_SQLITE_HELPER_ROLE } from './lab-labels.ts'
+import { LAB_BOOT_TMPFS_TARGET } from './lab-proxy-container-args.ts'
 import { SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from './target-log-reader.ts'
@@ -94,7 +95,7 @@ export async function discoverKovoLabDbConnections(
         [...new Set(ids)].map(async (id): Promise<KovoLabDbDiscovery> => {
           const read = await inspectContainerMeta(exec, id, signal)
           return read.kind === 'inspected'
-            ? candidateConnections(read.meta, exec, signal, runId)
+            ? candidateConnections(read.meta, exec, signal, runId, [LAB_BOOT_TMPFS_TARGET])
             : { conns: [], gaps: [dbUnreachable(read.detail)] }
         }),
       )

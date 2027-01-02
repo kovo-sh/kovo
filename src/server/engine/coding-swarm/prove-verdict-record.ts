@@ -13,8 +13,8 @@ import { sentSpellingOf } from '../../core/url/lead-operation-key.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { sentFormFieldsOf } from '../../protocol/sent-form-fields.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
-import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
-import { probedInputOf } from './prove-probed-input.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { anonymousCarriersOf, probedInputOf } from './prove-probed-input.ts'
 import { attestedOperationOf } from './prove-rejection-disposition.ts'
 import { navigatedTargetOf } from './seam-verdict-target-route.ts'
 import type { ServedIdParamsOf } from './served-id-params.ts'
@@ -71,16 +71,25 @@ export function recordProveVerdict(
   outcome: ProofScriptOutcome,
   probeExchangeId: string | null,
 ): void {
-  if (reachedNoProveRound(outcome)) return bump('surface.prove_outcomes_no_round')
+  // An outage that cut the round short leaves only its relabel, and no verdict either.
+  const isCutShort =
+    outcome.errorClass === 'http_error' && outcome.reasonCode === 'infra_unavailable'
+  if (reachedNoProveRound(outcome) || isCutShort) return bump('surface.prove_outcomes_no_round')
   const sent = sentRequestOf(outcome, probeExchangeId, factLog)
   const operation = attestedOperationOf(outcome)
   if (sent === null || operation === null) return bump('surface.prove_outcomes_unkeyed')
   const verdict = proofSettlementStateOf(outcome)
+  const persona = sent.actor ?? ANONYMOUS_PERSONA
+  const anonymousCarriers =
+    sent.exchangeId === null || canonicalPersonaId(persona) !== ANONYMOUS_PERSONA
+      ? null
+      : anonymousCarriersOf(factLog.getExchange(sent.exchangeId))
   const settled = {
     ...sentSpellingOf(operation, sent.pathAndQuery),
     origin: sent.origin,
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
-    persona: sent.actor ?? ANONYMOUS_PERSONA,
+    persona,
+    ...(anonymousCarriers === null ? {} : { anonymousCarriers }),
     attestedOwners: outcome.attestedOwners ?? [],
     wireObservedServedIdParams: sent.exchangeId === null ? [] : servedIdParamsOf(sent.exchangeId),
     verdict,

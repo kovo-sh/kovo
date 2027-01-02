@@ -11,15 +11,14 @@ import {
 } from '../src/server/runtime/llm/provider-attempt-charge.ts'
 import {
   BudgetExceededError,
+  LlmCallOverBudgetError,
   ProviderFailureError,
-  ProviderRequestMutationError,
 } from '../src/server/runtime/llm/provider-core-errors.ts'
 import {
   noProviderTestSeams,
   type AttemptUsageSettlement,
 } from '../src/server/runtime/llm/provider-core-options.ts'
 import { classifyProviderFailure } from '../src/server/runtime/llm/provider-failure-classifier.ts'
-import { StreamFault } from '../src/server/runtime/llm/provider-stream-inbound.ts'
 import { providerWireFetch } from '../src/server/runtime/llm/provider-wire-fetch.ts'
 import * as facade from '../src/server/runtime/llm/provider.ts'
 
@@ -41,12 +40,7 @@ test('a typed failure keeps its type and takes the context of the caller', () =>
 })
 
 test('a refusal of our own is never a provider failure, whatever status came with it', () => {
-  const refusals = [
-    new BudgetExceededError('over'),
-    denied(),
-    new ProviderRequestMutationError('mutated'),
-    new StreamFault('response_limit', 'fault'),
-  ]
+  const refusals = [new BudgetExceededError('over'), denied(), new LlmCallOverBudgetError('over')]
   for (const error of refusals) assert.equal(classifyProviderFailure(error, { status: 503 }), null)
   assert.equal(classifyProviderFailure(new Error('busy'), { status: 503 })?.status, 503)
 })

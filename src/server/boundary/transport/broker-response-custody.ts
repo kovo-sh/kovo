@@ -289,7 +289,7 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 /**
  * M1 lossless binary custody. Text bytes (well-formed UTF-8 with no binary data byte) keep the redacted-text digest and
  * no base64. A binary resource ({@link isBinaryResource}) is checked for secrets over its raw bytes AND every (nested)
- * ZIP / gzip / tar member the shared codecs inflate (`archive-member-bytes.ts`). A hit in an uncompressed body is
+ * ZIP / gzip / tar / PDF / zlib / brotli member the shared codecs open (`archive-member-bytes.ts`). A hit in an uncompressed body is
  * overwritten in place (`masked`). It fails closed (`secret_scrubbed`: no base64; digest over the redacted text, never
  * over plaintext secret bytes) for a hit in an archive, whose checksums an overwrite would break; for an archive that
  * cannot be read whole; for a `rawBody` that is not the bytes' decoding; and for a hit the text redaction saw but the

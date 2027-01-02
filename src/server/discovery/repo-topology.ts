@@ -35,6 +35,7 @@ import {
   REPO_TOPOLOGY_TEXT_SNIFF_BYTES,
   REPO_TOPOLOGY_TREE_MAX_BYTES,
 } from '../core/budgets/run-safety-budgets-repo-topology.ts'
+import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
 import {
   bumpWithheld,
@@ -90,16 +91,16 @@ export function isTextFile(abs: string): boolean {
   }
 }
 
-/** The repository root itself cannot be listed (`code`: the fs error code). */
-export class RepoRootUnreadableError extends Error {
+/** The repository root itself cannot be listed (`code`: the fs error code; `ENOENT`: it is not there). */
+export interface RepoRootUnreadable {
+  readonly kind: 'root_unreadable'
   readonly code: string
-  constructor(cause: unknown) {
-    const code = (cause as NodeJS.ErrnoException | null)?.code ?? 'error'
-    super(`repo topology: repository root is not readable (${code})`, { cause })
-    this.name = 'RepoRootUnreadableError'
-    this.code = code
-  }
+  readonly cause: unknown
 }
+
+/** For a caller that cannot go on without the repository. */
+export const repoRootError = ({ code, cause }: RepoRootUnreadable): Error =>
+  new Error(`repo topology: repository root is not readable (${code})`, { cause })
 
 /**
  * Inode identity of everything one walk's result depends on: each listed directory, each `.gitignore` it applied and
@@ -147,12 +148,12 @@ export function repoWalkSealHolds(repoRoot: string, seal: RepoWalkSeal): boolean
   return now.seal().sha256 === seal.sha256
 }
 
-/** Walk `repoRoot` and build the topology digest (pure: writes nothing). */
+/** Walk `repoRoot` and build the topology digest (pure: writes nothing); an unreadable root is thrown. */
 export function buildRepoTopologyDigest(
   repoRoot: string,
   budget: Pick<RouteIRBudget, 'maxFiles' | 'maxDepth'> = DEFAULT_ROUTE_IR_BUDGET,
 ): RepoTopologyDigest {
-  return walkRepoTopology(repoRoot, budget).digest
+  return unwrapOrThrow(walkRepoTopology(repoRoot, budget), repoRootError).digest
 }
 
 /** One walk: the digest, what the digest withholds, and the seal over both. */
@@ -173,15 +174,16 @@ export interface RepoTopologyWalk {
   readonly seal: RepoWalkSeal
 }
 
-/** {@link buildRepoTopologyDigest} plus its withheld spec / SDL candidates and seal. */
+/** The digest plus its withheld spec / SDL candidates and seal, for a caller that has an answer for an unreadable root. */
 export function walkRepoTopology(
   repoRoot: string,
   budget: Pick<RouteIRBudget, 'maxFiles' | 'maxDepth'> = DEFAULT_ROUTE_IR_BUDGET,
-): RepoTopologyWalk {
+): Result<RepoTopologyWalk, RepoRootUnreadable> {
   try {
     readdirSync(repoRoot)
-  } catch (err) {
-    throw new RepoRootUnreadableError(err)
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code ?? 'error'
+    return err({ kind: 'root_unreadable', code, cause })
   }
   const stamper = new WalkStamper(repoRoot)
   const files: string[] = []
@@ -255,7 +257,7 @@ export function walkRepoTopology(
     repoTree: renderRepoTree(files, telemetry, prunedDirs),
     telemetry,
   }
-  return { digest, withheldSpecPaths, withheldSdlPaths, seal: stamper.seal() }
+  return ok({ digest, withheldSpecPaths, withheldSdlPaths, seal: stamper.seal() })
 }
 
 const histogram = (exts: readonly string[]): string =>

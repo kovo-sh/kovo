@@ -8,6 +8,12 @@
  * worker reported; the Phase 2 reviewer
  * reads the guard line from `/repos` with its own shell and submits what that line says, so both twins run one script.
  */
+import {
+  promptText,
+  type PolicyContext,
+  type SynthPolicy,
+} from '../../scripts/lib/synth-llm/policies.ts'
+import { consistentReportOn } from './consistent-report.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
@@ -24,6 +30,7 @@ import { Store } from '../../src/server/store.ts'
 import { bashReply, lastResult, textReply, toolReply } from './engine-chaos-harness.ts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 import { startProcessContainerEngine, type ContainerEngine } from './process-container-engine.ts'
+import { admitTestRepos } from './repo-admission.ts'
 import { spawnTetheredAsync } from './spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -203,15 +210,7 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
     KOVO_ALLOW_LOCAL_MODEL: '1',
     PLAYWRIGHT_BROWSERS_PATH: join(lab.dir, 'no-browsers'),
   })
-  const admission = {
-    'frozen-blind-targets.json': { targets: ['example/sealed-app'] },
-    'oss-corpus-manifest.json': { schema: 'kovo.oss-corpus-manifest/v1', repos: {} },
-  }
-  for (const d of [join(env['HOME']!, '.config', 'kovo'), env['KOVO_STATE_DIR']!]) {
-    mkdirSync(d, { recursive: true, mode: 0o700 })
-    for (const [name, doc] of Object.entries(admission))
-      writeFileSync(join(d, name), JSON.stringify(doc), { mode: 0o600 })
-  }
+  admitTestRepos(env)
   const personas = join(lab.dir, 'personas.json')
   const entries = family.cast.map(p => ({
     ...{ handle: p.handle, privilege: p.privilege, roleLabel: p.privilege, tenantRef: p.org },
@@ -273,7 +272,7 @@ function root(
   const givenBack = Number(openLeadsOf(progress).at(-1)) > 0
   if (family.rootSettles && givenBack)
     return bashReply('claim', `kovo-board claim ${/^open_lead \{.*"seq":(\d+)/m.exec(pushed)?.[1]}`)
-  if (family.rootSettles && /\bclaimed #\d+ target_mode=/.test(lastResult(view)))
+  if (family.rootSettles && /\bclaimed #\d+ observed_wire=/.test(lastResult(view)))
     return bashReply('prove', 'kovo-run', family.prove)
   return finish('lead settled')
 }
@@ -334,10 +333,8 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
 }
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites. */
-const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: [],
-  verdict: 'consistent',
-})
+const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
+  toolReply('span-check', 'report_span_check', consistentReportOn(promptText(wire.body).userPrompt))
 
 /**
  * The tool results each scripted session read (its newest request's view). The one worker's are split at the claim it
@@ -360,12 +357,12 @@ function castOf(family: Family) {
     progress: [],
     events: [],
   }
-  const plan = (view: SynthRequestView): PlannedSynthReply => {
+  const plan: SynthPolicy['plan'] = (view, _tape, ctx) => {
     if (view.toolNames.includes('submit_verdict')) {
       outputs.reviewer = view.results.map(r => r.output)
       return reviewer(view, family)
     }
-    if (view.toolNames.includes('report_span_check')) return SPAN_CHECK
+    if (view.toolNames.includes('report_span_check')) return spanCheckOn(ctx)
     const seen = view.results.map(r => r.output)
     if (view.toolNames.includes('spawn_worker')) {
       outputs.root = seen
@@ -517,7 +514,7 @@ export async function scanFamily(
   const modelUrl = await startModelRelay(t, model.baseUrlFor('default'), outputs)
   const { env, personas } = await writeOperatorFiles(lab, family, out, modelUrl)
   const args = [
-    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['scan', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '120'],
     ...['--worker-concurrency', '2', '--max-rps', '20'],
     ...moreArgs,

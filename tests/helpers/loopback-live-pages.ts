@@ -18,6 +18,7 @@ import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
+import type { HopCustody } from '../../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from '../v4-tier-helpers.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
@@ -84,7 +85,7 @@ export async function loopbackLivePages(
   const scoping =
     runId === null
       ? {}
-      : { scopePolicy: { runId, mode: 'staging_isolated' as const, targetOrigins: [origin] } }
+      : { scopePolicy: { runId, mode: 'ephemeral_lab' as const, targetOrigins: [origin] } }
   const grant = makeLabGrant(origin, { tier: 3, personas, ...scoping }) as unknown as Grant
   // A page of a named run is only sent once that run's live target is sealed.
   const broker = new (runId === null ? RequestBroker : SealedRunBroker)({
@@ -98,11 +99,15 @@ export async function loopbackLivePages(
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
-  const open = (jar: LiveJarBinding = { jar: 'lease' }) =>
+  /** `hopCustody`: `shared_explore` looks around on the shared lab, `isolated_prove` owns a lab copy. */
+  const open = (
+    jar: LiveJarBinding = { jar: 'lease' },
+    hopCustody: HopCustody = 'shared_explore',
+  ) =>
     runtime.openLivePage('viewer', {
       signal: new AbortController().signal,
       universe: CANONICAL_LOGIN,
-      quiesceOf: HOP_LEASE_ONLY,
+      quiesceOf: async at => ({ ...(await HOP_LEASE_ONLY(at)), hopCustody }),
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: () => ['loopbackLiveNonce0123456789abcdefABCDEF'],
       entry: { kind: 'navigate' },

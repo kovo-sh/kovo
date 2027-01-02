@@ -175,6 +175,17 @@ describe('effective cross-site cookies', () => {
     assert.deepEqual(h.pairs(), ['sid=fresh_login_value_0123456789'])
   })
 
+  test('a cookie cleared on the login before hides nothing of a new one; cleared again, it is gone', async () => {
+    const h = await harness()
+    const clear = [`sid=; Max-Age=0; ${ATTRS}`]
+    await h.hop(clear)
+    assert.deepEqual(h.pairs(), [])
+    h.signsInAgain('fresh_login_value_0123456789')
+    assert.deepEqual(h.pairs(), ['sid=fresh_login_value_0123456789'])
+    await h.hop(clear)
+    assert.deepEqual(h.pairs(), [])
+  })
+
   test('a rotation at a narrower path keeps the vault cookie of the wider one', async () => {
     const h = await harness()
     await h.hop([`sid=${ROTATED}; Path=/api; HttpOnly; Secure; SameSite=None`])
@@ -242,7 +253,7 @@ test('a rotation of a host-only cookie keeps its `Domain` twin', () => {
   const entry = { ...write.entry, vaultWrite }
   const held = overlaidPersonaCookies(
     persona as unknown as Parameters<typeof overlaidPersonaCookies>[0],
-    { cookies: new Map([[entry.key, entry]]), cleared: new Map() },
+    { cookies: new Map([[entry.key, entry]]), cleared: new Map(), vaultRefreshedAt: 0 },
     target,
   )
   assert.deepEqual(

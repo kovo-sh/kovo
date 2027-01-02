@@ -16,6 +16,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { composeExecutionServices } from '../src/server/app/compose/compose-app.ts'
 import { forkLoginEgress, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
@@ -44,7 +46,10 @@ import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prov
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
-const LIVE_ROUND = { fork: newSharedRoundForkLedger() }
+const LIVE_ROUND = {
+  fork: newSharedRoundForkLedger(),
+  clock: new ProveRoundClock(liveHostRuntime),
+}
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -245,7 +250,6 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'CF-11', seeds: [live.origin] },
-    environment: 'local-lab',
   })
   const personaIds = HANDLES.map(
     handle =>
@@ -260,7 +264,7 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
       }).id,
   )
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'fork sessions', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'fork sessions' },
     ...{ capabilityTier: 3, approvedPersonaIds: personaIds, budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 1_000, workerConcurrency: 1, workerMaxTurns: 1 },
   })

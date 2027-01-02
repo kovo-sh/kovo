@@ -8,6 +8,7 @@ import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.
 import { LAB_ORIGIN } from './helpers/persona-broker-lab.ts'
 import { PERIODIC } from './helpers/refresh-trigger.ts'
 import { signedInRunLab } from './helpers/signed-in-run-lab.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const HEALED = 'broker.persona_auth.healed'
 const FENCED = 'refused persona_degraded'
@@ -69,7 +70,7 @@ test('twin: a stored session past its end signs nobody in, and its renewal does'
   const session: MintedPersonaSession = {
     ...{ headerType: 'bearer', value: 'opaque-alice-old', adapterUsed: 'json', expiresAt: 1_000 },
   }
-  const refresh = async () => renewed
+  const refresh = async () => ok(renewed)
   lab.pool.register('alice', { session, allowlist: [LAB_ORIGIN], refresh }, lab.runId)
   assert.equal(await lab.pool.refresh('alice', PERIODIC, lab.runId), 'failed')
   assert.equal(lab.count(HEALED), 0)

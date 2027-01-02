@@ -13,12 +13,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
+import { err } from '../src/server/core/fx/result.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
 import type { ExecCoordinatorTask } from '../src/server/orchestration/exec-exchange.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
 
 interface WakeInternals {
   active: ActiveJobs
@@ -60,16 +62,14 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Wake transient read',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Transient read fault keeps live job',
-    sourceMode: 'public',
     capabilityTier: 1,
   } as Parameters<Store['createRun']>[0])
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   store.runsWithPendingRetests = () => []
   store.runnable = () => []
   const run = store.run(runId)
@@ -80,7 +80,7 @@ function setup(t: TestContext) {
     'Inspect',
     'Verify controls',
   )
-  store.updateWorker(made.id, { status: 'running', lease: 'lease-1' })
+  placeWorker(store, made.id, { status: 'running', lease: 'lease-1' })
 
   const events: Array<{
     runId: string | null
@@ -210,7 +210,8 @@ test('a transient SQLITE_BUSY on the authorize read never revokes the live worke
 
 test('clean twin: a real lease change still revokes the job in the same wake', t => {
   const { store, execution, internals, workerId, job, coordinatorTask } = setup(t)
-  store.updateWorker(workerId, { lease: 'lease-2' })
+  placeWorker(store, workerId, { status: 'waiting_approval' })
+  placeWorker(store, workerId, { status: 'running', lease: 'lease-2' })
 
   execution.wake()
 
@@ -233,11 +234,11 @@ test('clean twin: a deleted assignment row still revokes the job', t => {
 test('clean twin: a deleted run still aborts its job, coordinator and session', t => {
   const { store, execution, internals, runId, workerId, job, coordinatorTask, threatModelTask } =
     setup(t)
-  const originalRun = store.run.bind(store)
-  store.run = ((id: string) => {
-    if (id === runId) throw new RunNotFoundError()
+  const originalRun = store.findRun.bind(store)
+  store.findRun = ((id: string) => {
+    if (id === runId) return err({ kind: 'run_not_found' })
     return originalRun(id)
-  }) as Store['run']
+  }) as Store['findRun']
 
   execution.wake()
 

@@ -39,8 +39,8 @@ export async function probeRunningApp(ctx, origin) {
 }
 
 /**
- * Register the running app as a project seeded with its origin (the same project shape `kovo scan --origin` creates),
- * so the dashboard opens on it instead of an empty workspace.
+ * Register the running app as a project seeded with its origin, so the dashboard opens on it instead of an empty workspace.
+ * `resolveChoice` takes only an app on this computer, so the project is a lab.
  * @param {object} ctx @param {object} conn local stack connection @param {string} origin
  * @returns {Promise<{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }>}
  */
@@ -51,7 +51,8 @@ export async function registerRunningApp(ctx, conn, origin) {
       requestId: randomUUID(),
       name,
       seeds: [origin],
-      environment: 'public',
+      // For a server from before a project was a lab by its addresses; a newer one ignores it.
+      environment: 'local-lab',
     })
     if (typeof project?.id !== 'string' || project.id === '')
       return { kind: 'failed', reason: 'The Kovo server returned no project id.' }

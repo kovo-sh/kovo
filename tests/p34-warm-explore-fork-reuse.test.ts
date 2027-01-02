@@ -22,15 +22,35 @@ import {
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
+/**
+ * The clock of the shell timeout, moved only by `pass`: on a busy machine the start of `kovo-run` alone can take longer
+ * than the timeout, and that says nothing about who is billed for the time spent host-side.
+ */
+function shellClock(t: TestContext) {
+  const STEP_MS = 100
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  return {
+    pass: (ms: number) => {
+      for (const end = now + ms; now < end;) {
+        now += STEP_MS
+        t.mock.timers.tick(STEP_MS)
+      }
+    },
+  }
+}
+
 /** The relay + the worker's real `shell_exec` runner on one scratch; every `kovo-run` takes `servedMs` host-side. */
 async function relayedShell(t: TestContext, servedMs: number) {
+  const clock = shellClock(t)
   const scratchDir = mkdtempSync(join(tmpdir(), 'kovo-p34-'))
   t.after(() => rmSync(scratchDir, { recursive: true, force: true }))
   const relay = await openBuiltinSandboxRelay({
     scratchDir,
     mountedAt: scratchDir,
     dispatch: async () => {
-      await new Promise(resolve => setTimeout(resolve, servedMs))
+      clock.pass(servedMs)
       return { outcome: 'relay_builtin', exitCode: 0, text: 'served' }
     },
     bump: () => {},
@@ -41,7 +61,7 @@ async function relayedShell(t: TestContext, servedMs: number) {
   const env = { PATH: `${relay.shellPath}:${dirname(process.execPath)}` }
   const exec = (command: string, maxMs: number) =>
     run({ command, env, timeoutMs: 1_000, hostWait: { markerPath: relay.waitMarkerPath, maxMs } })
-  return { relay, exec }
+  return { relay, exec, clock }
 }
 
 describe('P34: host-served time is not billed to the shell timeout', () => {
@@ -54,8 +74,10 @@ describe('P34: host-served time is not billed to the shell timeout', () => {
   })
 
   it("the shell's own time stays bounded, and so does the unbilled wait", async t => {
-    const { exec } = await relayedShell(t, 2_000)
-    const own = await exec('sleep 3', 60_000)
+    const { exec, clock } = await relayedShell(t, 2_000)
+    const sleeping = exec('sleep 30', 60_000)
+    clock.pass(1_000)
+    const own = await sleeping
     assert.equal(own.exitCode, 124)
     const waited = await exec(`kovo-run -e 'x' | cat`, 200)
     assert.equal(waited.exitCode, 124)

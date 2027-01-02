@@ -1,17 +1,20 @@
 /**
- * `kovo retest --artifact <path> --origin <url> [--personas <bundle>] [--finding-id <id>] [--local-lab] [--yes] [--json]`:
+ * `kovo retest --artifact <path> --origin <url> --repo <path> [--personas <bundle>] [--finding-id <id>] [--yes] [--json]`:
  * a `$0` (zero LLM calls) CI gate re-executing one persisted Tier-1 proof artifact (`PersistedProveArtifact`) against a
- * (patched) target through the ONE Verify-Fix retest path (`retestReplaySpec` -> `retestPersistedProveArtifact` ->
- * `retestProveScript`): fresh host mints every round, a real `RequestBroker`, and the untouched confirmation kernel.
+ * (patched) target through the ONE Verify-Fix retest path (`retestPersistedProveArtifact` -> `retestProveScript`): fresh
+ * host mints every round, a real `RequestBroker`, and the untouched confirmation kernel.
+ *
+ * Like a scan, it asks only an app on this computer or in a local lab, and only with the readable source of that app
+ * (`--repo`, copied read-only into the throwaway store). Without either it ends as `2` before any request.
  *
  * The CLI only adapts custody: the artifact is rebased onto `--origin` and staged in a throwaway `Store` (the retest's
  * one artifact source), and `--personas` (a 0600 persona bundle) is registered through the vault so the grant's
  * personas resolve exactly as a scan run's do. Exit codes are deterministic and fail closed: `0` = fixed (the kernel
  * refuted the proof over a target that answered), `1` = reproduced, `2` = inconclusive or any setup / transport error.
  *
- * A proof may change what the app stores (a `DELETE`, an upload). In a lab on the user's own computer the retest repeats that
- * by itself; anywhere else, a private network and `host.docker.internal` included, only with `--yes`, and without it the
- * retest ends as `2`, never with a verdict.
+ * A proof may change what the app stores (a `DELETE`, an upload). At an address of this computer the retest repeats that by
+ * itself; at a name that has to be looked up (`http://app:3000`), only with `--yes`, and without it the retest ends as `2`,
+ * never with a verdict.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -32,16 +35,18 @@ import {
 } from '../../src/server/boundary/custody/vault.ts'
 import { classifyHostLiteral } from '../../src/server/boundary/egress/gateway-address.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import { STATE_CHANGE_APPROVED } from '../../src/server/boundary/transport/request-admission.ts'
 import {
-  STATE_CHANGE_APPROVED,
-  tier3ApprovalRequired,
-} from '../../src/server/boundary/transport/request-admission.ts'
+  requireRunSource,
+  RunIntakeRefusedError,
+} from '../../src/server/orchestration/execution-grants.ts'
 import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
 import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
 import { Store } from '../../src/server/store.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import {
@@ -49,12 +54,11 @@ import {
   proveArtifactStorageRow,
   type ArtifactVersionCheck,
 } from '../../src/server/verify/coding-prove/prove-artifact.ts'
-import {
-  retestReplaySpec,
-  type RetestVerdict,
-} from '../../src/server/verify/replay/replay-verifier.ts'
+import { retestPersistedProveArtifact } from '../../src/server/verify/replay/replay-prove-retest.ts'
+import type { RetestVerdict } from '../../src/server/verify/replay/replay-verifier.ts'
 import { validateOriginForCli } from './cli-args.ts'
 import { cliPersonaCreateInput, loadPersonaSpecs } from './cli-persona-file.ts'
+import { mountLocalReposReadOnlyCopy } from './cli-repo-mount.ts'
 import { stateChangeKindOf, stateChangesWrittenIn } from './cli-retest-state-changes.ts'
 
 /** CI exit code per retest verdict: only a kernel refutation over an answering target is `0`. */
@@ -77,16 +81,18 @@ interface RetestCliOptions {
   readonly origin: string
   readonly personasPath: string | null
   readonly findingId: string
-  readonly localLab: boolean
-  /** Whether this retest may send state-changing requests to `origin`: in a lab on this computer, or with `--yes`. */
+  /** The source checkout of the app at `origin`. */
+  readonly repoPath: string
+  /** Whether this retest may send state-changing requests to `origin`: at an address of this computer, or with `--yes`. */
   readonly mayChangeState: boolean
 }
 
 const USAGE =
-  'Usage: kovo retest --artifact <path> --origin <url> [--personas <bundle.json>] [--finding-id <id>] [--local-lab] [--yes] [--json]\n' +
+  'Usage: kovo retest --artifact <path> --origin <url> --repo <path> [--personas <bundle.json>] [--finding-id <id>] [--yes] [--json]\n' +
+  '  --repo Source code of the app at --origin (required; copied, never changed).\n' +
   '  --yes  Let the proof repeat requests that change data in the app at --origin, such as deletes and uploads. It counts for\n' +
-  '         this run only. Without it, a proof that needs them ends as inconclusive (exit code 2). A lab on this computer\n' +
-  '         (--local-lab) does not need it.'
+  '         this run only. Without it, a proof that needs them ends as inconclusive (exit code 2). An address of this\n' +
+  '         computer, such as http://localhost:3000, does not need it.'
 
 /** The proof needs a state-changing request, and nobody has allowed it. */
 const NEEDS_YES = 'retest_needs_yes'
@@ -120,7 +126,7 @@ function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly
       origin: { type: 'string' },
       personas: { type: 'string' },
       'finding-id': { type: 'string' },
-      'local-lab': { type: 'boolean', default: false },
+      repo: { type: 'string' },
       yes: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
     },
@@ -128,16 +134,20 @@ function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly
   if (positionals.length > 0)
     throw new RetestSetupError('cli_usage', `unexpected argument ${positionals[0]}. ${USAGE}`)
   if (!values.artifact || !values.origin) throw new RetestSetupError('cli_usage', USAGE)
+  if (!values.repo)
+    throw new RetestSetupError(
+      'source_missing',
+      `A retest needs the source code of the app: pass --repo <path>. ${USAGE}`,
+    )
   const artifactPath = resolve(values.artifact)
-  const localLab = values['local-lab'] === true
-  const origin = validateOriginForCli(values.origin, localLab)
+  const origin = validateOriginForCli(values.origin, true)
   return {
     artifactPath,
     origin,
     personasPath: values.personas ? resolve(values.personas) : null,
     findingId: values['finding-id'] ?? basename(artifactPath, extname(artifactPath)),
-    localLab,
-    mayChangeState: values.yes === true || (localLab && isThisComputer(origin)),
+    repoPath: resolve(values.repo),
+    mayChangeState: values.yes === true || isThisComputer(origin),
     json: values.json === true,
   }
 }
@@ -173,6 +183,20 @@ function loadRebasedArtifact(
     default:
       return assertNever(checked, 'ArtifactVersionCheck')
   }
+}
+
+/** Copies the app's source into the project of the throwaway store; a source that is missing, empty or unreadable ends the retest. */
+function mountSource(storage: Store, projectId: string, repoPath: string): string {
+  const reposDir = projectReposDir(storage.directory, projectId)
+  try {
+    mountLocalReposReadOnlyCopy([repoPath], reposDir)
+    requireRunSource(storage, projectId)
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    const code = err instanceof RunIntakeRefusedError ? err.code : 'source_unreadable'
+    throw new RetestSetupError(code, `--repo ${repoPath}: ${why}`)
+  }
+  return reposDir
 }
 
 /** Says on stderr which requests need the user's word. */
@@ -212,7 +236,7 @@ async function retestInScratchStore(
     }
   }
   const parsedPersonas = opts.personasPath
-    ? loadPersonaSpecs(`@${opts.personasPath}`, [opts.origin], opts.localLab)
+    ? loadPersonaSpecs(`@${opts.personasPath}`, [opts.origin], true)
     : []
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-retest-'))
   const storage = new Store(join(scratch, 'data'), { autoRecover: false })
@@ -221,8 +245,8 @@ async function retestInScratchStore(
       requestId: randomUUID(),
       name: `CLI Retest (${opts.findingId})`,
       seeds: [opts.origin],
-      environment: opts.localLab ? 'local-lab' : 'public',
     })
+    const reposDir = mountSource(storage, projectId, opts.repoPath)
     const personaIds = parsedPersonas.map(
       p =>
         createProjectPersona(
@@ -237,7 +261,6 @@ async function retestInScratchStore(
       requestId: randomUUID(),
       projectId,
       goal: `Zero-LLM retest of persisted proof ${opts.findingId} against ${opts.origin}`,
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: personaIds,
       // The retest makes zero LLM calls and runs no workers: the run row only anchors the artifact + persona custody.
@@ -263,9 +286,12 @@ async function retestInScratchStore(
         if (opts.mayChangeState) return STATE_CHANGE_APPROVED
         const isUpload = context?.hasMultipart === true
         heldBack.add(stateChangeKindOf(context?.effectiveMethod ?? method, isUpload))
-        return tier3ApprovalRequired(origin, method, pathAndQuery, context)
+        return {
+          ...{ kind: 'denied', reason: 'tier3_approval_required' },
+          message: `${method} ${origin}${pathAndQuery} can change data there, and this retest runs without --yes.`,
+        }
       },
-      allowLocalLab: opts.localLab,
+      allowLocalLab: true,
       personas,
       secrets: personaSecrets(personas),
       canRead: o => o === opts.origin,
@@ -275,7 +301,7 @@ async function retestInScratchStore(
     }
     const broker = new RequestBroker()
     // One retest is all this process sends: no other round shares its personas. This process opens the run bound to no
-    // lab (no runner, no fork source), even for a loopback `--local-lab` origin, so the run's standing `S_0` fact is
+    // lab (no runner, no fork source), even for a loopback origin, so the run's standing `S_0` fact is
     // `run_has_no_lab`: an attach scope would read a fork universe that can never settle and refuse every WS message.
     sealRunEgress(broker, runId, {
       authority: 'grant',
@@ -283,15 +309,15 @@ async function retestInScratchStore(
       forkUniverse: () =>
         runForkUniverseBinding(null, runId, CLI_RETEST_FORK_SCOPE, labForkDbSnapshots),
     })
-    const retest = await retestReplaySpec({
-      spec: null,
-      broker,
-      grant,
-      signal,
-      storage,
-      runId,
+    const retest = await retestPersistedProveArtifact({
+      ...{ spec: null, broker, grant, signal, storage, runId, reposDir },
       findingId: opts.findingId,
     })
+    if (retest === null)
+      throw new RetestSetupError(
+        'prove_artifact_missing',
+        'the staged proof artifact was not found',
+      )
     const summary = {
       ...{ findingId: opts.findingId, oracle: artifact.oracle },
       exchangeCount: retest.replay.exchanges.length,

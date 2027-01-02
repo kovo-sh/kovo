@@ -21,35 +21,19 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import {
   collectRecipeRefs,
   parseSeedRecipe,
+  seedDrift,
   type SeedRecipe,
-  type SeedRecipeDriftStage,
-  type SeedRef,
   type SeedRecipeStep,
-  SeedRecipeDriftError,
+  type SeedRef,
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { createSecretNeedleBuilder } from '../../boundary/custody/vault-secret-needles.ts'
 import { SEED_NEED_EXCERPT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import { type NamedSecret, redact, redactExactValues } from '../../redact.ts'
-import { SeedApplyDriftError, type SeedCookie } from './seed-apply.ts'
-
-// ------------------------------------------------------------------------------------------------ drift sites
-
-/** Typed drift site fed back to the model as a raw host fact (path + reason, never a secret or body). */
-export interface SeedDriftSite {
-  readonly stage: SeedRecipeDriftStage
-  readonly reason: string
-  readonly path: string
-  readonly detail: string
-}
-
-/** Drift site of a typed recipe / apply / verify drift; `null` for any other error (callers rethrow those). */
-export function driftSiteOf(err: unknown): SeedDriftSite | null {
-  if (err instanceof SeedApplyDriftError || err instanceof SeedRecipeDriftError)
-    return { stage: err.stage, reason: err.reason, path: err.path, detail: err.message }
-  return null
-}
+import type { SeedCookie } from './seed-apply.ts'
+import { everyOk, type SeedDrift } from './seed-apply-drift.ts'
 
 // ------------------------------------------------------------------------------------------------ observations
 
@@ -80,7 +64,8 @@ export type SeedExploreObservation =
     })
   | (SeedExploreSecrets & {
       readonly kind: 'drift'
-      readonly site: SeedDriftSite
+      /** Fed back to the model as a raw host fact. */
+      readonly site: SeedDrift
       readonly body: string
     })
 
@@ -243,7 +228,7 @@ export interface SeedSymbolicRecorder {
     pin: SeedRecipe['pin'],
     draft: SeedRecipeDraft,
     stepIds: readonly string[],
-  ): CompiledSeedRecipe
+  ): Result<CompiledSeedRecipe, SeedDrift>
   needleCount(): number
 }
 
@@ -406,28 +391,31 @@ export function createSeedSymbolicRecorder(): SeedSymbolicRecorder {
     },
     needs: () => declaredNeeds,
     compile(pin, draft, stepIds) {
-      const selected = stepIds.map((id, i) => {
+      const selected = everyOk(stepIds, (id, i) => {
         const step = steps.get(id)
         if (!step)
-          throw new SeedRecipeDriftError(
+          return seedDrift(
             'step',
             'RECIPE_SCHEMA_INVALID',
             `$.stepIds[${i}]`,
             'unknown recorded step id',
           )
-        return step
+        return ok(step)
       })
-      const recipe = parseSeedRecipe({ version: 1, pin, ...draft, steps: selected })
+      if (isErr(selected)) return selected
+      const parsed = parseSeedRecipe({ version: 1, pin, ...draft, steps: selected.value })
+      if (isErr(parsed)) return parsed
+      const recipe = parsed.value
       const recipeText = `${JSON.stringify(recipe, null, 2)}\n`
       const leakPath = firstStringPath(recipe, '$', leaks)
       if (leakPath !== null)
-        throw new SeedRecipeDriftError(
+        return seedDrift(
           'secret_leak',
           'RECIPE_PLAINTEXT_SECRET_FORBIDDEN',
           leakPath,
           'a host-minted or app-issued value appears literally; use its $ref slot',
         )
-      return { recipe, recipeText }
+      return ok({ recipe, recipeText })
     },
     needleCount: () => needles.length,
   }

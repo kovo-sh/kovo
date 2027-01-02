@@ -32,6 +32,7 @@ import {
   placeRecord,
   providerAt,
 } from './model-providers.mjs'
+import { keptLimits } from './model-region.mjs'
 import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
@@ -653,16 +654,29 @@ async function checkOtherKey(ctx, { key, source, answer }, place) {
 }
 
 /**
- * Save a validated key through the authenticated Kovo server.
+ * Save a validated key through the authenticated Kovo server. Where the server has the model of an earlier key, region, prompt storage and
+ * choice of hosts stay as the user set them there.
  * @param {object} ctx @param {{url:string, origin:string, token?:string}} conn
  * @param {{key:string, source:KeySource, credit:CreditStatus, place?:ModelPlace}} prepared
+ * @param {{ state: import('./setup-state.mjs').SetupState, say: (text: string) => void }} before `state`: which model is of the key
+ *   before; `say`: takes what the user has to know of it
  * @returns {Promise<ConnectReady | SaveBlocked>}
  */
-export async function saveOpenRouter(ctx, conn, { key, source, credit, place = OPENROUTER_PLACE }) {
-  const profile = modelProfile(place)
+export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
+  const { key, source, credit, place = OPENROUTER_PLACE } = prepared
   const { name } = providerAt(place)
+  /** @type {(ReturnType<typeof modelProfile> & ReturnType<typeof keptLimits>['limits']) | undefined} */
+  let profile
+  /** @type {string | null} */
+  let lifted = null
   let saved
   try {
+    const models = await rpcCall(ctx, conn, 'listModels', undefined)
+    if (!Array.isArray(models)) throw new CliError('The server does not say which AI models it has.')
+    const next = keptLimits(models, place, state)
+    profile = { ...modelProfile(place), ...next.limits }
+    next.said.forEach(say)
+    lifted = next.lifted
     saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, key, enabled: true })
   } catch (error) {
     const failure = error instanceof RpcError ? error.failure : null
@@ -677,7 +691,8 @@ export async function saveOpenRouter(ctx, conn, { key, source, credit, place = O
           : { title: 'Check the Kovo stack', command: 'kovo status' },
       ],
     )
-    return { ...failed, answered: error instanceof RpcServerError }
+    // Without a profile, the server was only asked for its models, and has not seen the key.
+    return { ...failed, answered: profile !== undefined && error instanceof RpcServerError }
   }
   if (typeof saved?.id !== 'string') {
     const fixes = [{ title: 'Check the Kovo stack', command: 'kovo status' }]
@@ -686,6 +701,7 @@ export async function saveOpenRouter(ctx, conn, { key, source, credit, place = O
       answered: true,
     }
   }
+  if (lifted !== null) say(lifted)
   return {
     kind: 'ready',
     source,
@@ -693,6 +709,6 @@ export async function saveOpenRouter(ctx, conn, { key, source, credit, place = O
     profileName: profile.name,
     model: profile.model,
     credit,
-    ...placeRecord(place),
+    ...placeRecord({ provider: place.provider, region: profile.region === 'us' ? 'us' : 'any' }),
   }
 }

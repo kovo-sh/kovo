@@ -33,6 +33,7 @@ import {
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { SOURCE_REPO_DIR, sourceRepoPort } from './helpers/source-repo.ts'
 
 const DIR = join(fileURLToPath(new URL('..', import.meta.url)), 'scripts', 'org-in-a-box')
 
@@ -116,7 +117,7 @@ const freshState = (): LlmState => ({
 const promptRt = {
   allowedOrigins: ['http://portal.acme.test:8080', 'http://upload.acme.test:8080'],
   personas: [],
-  repo: null,
+  repo: sourceRepoPort(),
   kernel: { listOracles: () => ['tenancy_canary'] },
   telemetry: { recordCounter: () => {} },
 }
@@ -572,7 +573,7 @@ test('worker attribution counts the session ids a real worker-shell-pool opens (
     },
     assignmentId: 'asg-root',
     runId: 'run-1',
-    reposDir: null,
+    reposDir: SOURCE_REPO_DIR,
     capacity: 1,
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => undefined,

@@ -1,5 +1,5 @@
 /**
- * DJ-SSM S1 (<30s, $0): the stored principal-A -> principal-B sink auto-armer (`auto-armer/families/stored-sink.ts`)
+ * DJ-SSM S1 (<30s, $0): the stored principal-A -> principal-B sink auto-armer (`choreography/stored-sink.ts`)
  * against a 127.0.0.1 app, through the real render sweep and the untouched `browser_exec` kernel, plus the OOB
  * `retrigger_as` wiring (`attestOobRoundWithHostArms`) over a fake host-arm port.
  *
@@ -31,7 +31,7 @@ import {
   settleSealedBrowserExec,
   type SealedBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
-import { adoptStoredSink } from '../src/server/verify/coding-prove/auto-armer/families/stored-sink.ts'
+import { adoptStoredSink } from '../src/server/verify/coding-prove/projector/stored-sink-adopt.ts'
 import {
   armStoredSink,
   hasCallerAuthHeaders,

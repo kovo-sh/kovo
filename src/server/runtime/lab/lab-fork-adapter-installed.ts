@@ -7,8 +7,8 @@
  *     copy ready, serves the checkouts in order and gives every copy back when its proof ends, fails or is cut off.
  *   - Start: read the original, freeze, read it again, make the first copy and compare its answers
  *     (`lab-copy-answers.ts`). Only then is the lab forkable. Whatever fails on the way leaves the run without copies, as
- *     it would be without a gate, and its report says why ({@link LAB_COPIES_REFUSED}). Only a lab whose app held a table
- *     back at that moment is asked again, at the next proof that needs a copy.
+ *     without a gate, and its report says why ({@link LAB_COPIES_REFUSED}). The next proof asks again after what is of the moment:
+ *     the app held a table back, or the gate took a request and gave no answer Kovo can read.
  *   - Every later copy is compared too, before anyone gets it.
  *   - A gate that restarted knows none of its copies any more. The next checkout freezes the lab again: another `S_0`,
  *     attested anew.
@@ -31,14 +31,22 @@ import type {
   LabCopyRequest,
   LabName,
 } from '../../../domain/lab-copies.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { err, isErr, isOk, ok, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import { labCopyForkId } from '../../core/ports/universe-dial.ts'
 import { resolveAndValidateHost } from '../../boundary/egress/gateway-address.ts'
+import { keep } from '../../interlock/memory.ts'
 import { closeForwarderBounded } from '../sandbox/container-supervisor-reaper.ts'
+import { Copies, CopiesFailure, copiesOfRun, No, On } from './lab-copies-machine.ts'
+import type { CopiesTools, RunCopies } from './lab-copies-machine.ts'
+import { giveAllBack } from './lab-machine.ts'
 import { differingRead, isComingUp, readAnswers } from './lab-copy-answers.ts'
 import type { AppAddress, AppAnswers } from './lab-copy-answers.ts'
-import { askLabCopyGate, LabCopyGateAway } from './lab-copy-gate-client.ts'
+import { askLabCopyGate, labCopyGateError } from './lab-copy-gate-client.ts'
+import type { LabCopyAnswerTo, LabCopyAsked, LabCopyGateFault } from './lab-copy-gate-client.ts'
 import { LabCopyLedger } from './lab-copy-ledger.ts'
 import { LabStandstill } from './lab-copy-standstill.ts'
 import type { LabCopyReading } from './lab-copy-rows.ts'
@@ -87,28 +95,17 @@ type CopyLease = ForkLease<LaunchedForkUniverse>
 type MadeCopy =
   | { readonly kind: 'made'; readonly lease: CopyLease }
   | { readonly kind: 'refused'; readonly reason: string }
-  /** The app held a table back at the moment of the freeze: it is no fact about the lab, and the next one may find it free. */
-  | { readonly kind: 'locked'; readonly reason: string }
+  /** Of the moment, and no fact about the lab: the next try may get a copy. */
+  | { readonly kind: 'not_now'; readonly reason: string }
+/** The gate went away and did not come back in the time a copy has to start. */
+type GateGone = Omit<LabCopyGateFault, 'kind'> & { readonly kind: 'gone' }
+type Worked<A> = Promise<Result<A | LabCopyRefusal, LabCopyGateFault | GateGone>>
 
 const NEVER = new AbortController().signal
 /** Between two looks at an app that is not up yet. */
 const ASK_AGAIN_MS = 100
 const COPY_FAILED = 'fork_volume_clone_failed'
 const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-/** Why an answer is not the one that was asked for: a refusal says it in one sentence. */
-const refusalIn = (answer: LabCopyAnswer): string =>
-  'reason' in answer
-    ? answer.reason
-    : `The gate answered ${answer.kind}, which is no answer to this.`
-
-/** The gate went away over a lab and does not come back: nothing lets the lab go on that it had paused. */
-function endedOver(standstill: LabStandstill, cause: unknown): Error {
-  const ended =
-    'The helper that makes private copies of a lab ended while it worked on this lab, and did not start again.'
-  const still = ' The lab stands still since then: `kovo setup` lets it go on.'
-  return new Error(standstill.isStill ? `${ended}${still}` : ended, { cause })
-}
 
 /** One freeze of the lab for one run, and every copy made from it. */
 class FrozenLab {
@@ -168,7 +165,8 @@ class FrozenLab {
       originOf: () => at.origin,
       keyOf: () => key,
       start: (_runId, signal) => this.#start(signal),
-      survey: async () => ({ kind: 'forkable' }),
+      // The gate copies the lab's disks and names no container of it.
+      survey: async () => ({ kind: 'forkable', volatileSiblings: [] }),
       gradeOf: () => 'independent_boot',
       // The gate makes one copy at a time and knows what memory is left. One copy is kept ready beside those in use.
       sizing: (_runId, _started, _key, _grade, { armed }) => ({
@@ -181,47 +179,59 @@ class FrozenLab {
   }
 
   /** `interim`: called when the gate has come to this request, and at what else it says before its answer. */
-  #ask(
-    request: LabCopyRequest,
+  #ask<K extends LabCopyRequest['kind']>(
+    request: LabCopyRequest & { readonly kind: K },
     signal: AbortSignal,
     interim: () => void = () => {},
-  ): Promise<LabCopyAnswer> {
-    return askLabCopyGate(this.#at.gate, request, signal, interim)
+  ): LabCopyAsked<K> {
+    return askLabCopyGate<K>(this.#at.gate, request, signal, interim)
   }
 
   /**
    * The answer to a request that has the gate work on the lab, sent by `ask`, which calls `begun` when the gate has come to it. When
-   * the gate was lost over it, or has lost what an earlier one held, the gate that runs now is asked why. A run that has copies also
-   * asks a gate that did not answer at all: one that starts again within the time of every fork has the next answer.
+   * the gate was lost over it, or has lost what an earlier one held, the gate that runs now is asked why. Once
+   * the lab is frozen, so is one that did not answer at all: if it starts again within the time of every fork, it has the next answer.
    * `standstill` is the freeze's own; no other request pauses the lab.
    */
-  async #worked(
+  async #worked<A extends LabCopyAnswer>(
     signal: AbortSignal,
-    ask: (begun: () => void) => Promise<LabCopyAnswer>,
+    ask: (begun: () => void) => Promise<Result<A | LabCopyRefusal, LabCopyGateFault>>,
     standstill = new LabStandstill(this.#runId),
-  ): Promise<LabCopyAnswer> {
-    if (this.#ranOut !== null) return this.#ranOut
+  ): Worked<A> {
+    if (this.#ranOut !== null) return ok(this.#ranOut)
     let begun = false
-    const asked = ask(() => void (begun = true))
-    const [settled] = await Promise.allSettled([asked])
-    const isLost =
-      settled.status === 'fulfilled'
-        ? settled.value.kind === 'unknown_frozen' || settled.value.kind === 'unknown_copy'
-        : (begun || this.#hasCopies) && settled.reason instanceof LabCopyGateAway
-    if (settled.status === 'rejected' && settled.reason instanceof LabCopyGateAway)
-      standstill.gateAway()
-    if (!isLost || this.over !== null) return asked
+    const asked = await ask(() => void (begun = true))
+    if (isOk(asked)) {
+      const { kind } = asked.value
+      if (kind !== 'unknown_frozen' && kind !== 'unknown_copy') return asked
+    } else
+      switch (asked.error.kind) {
+        case 'unreachable':
+        case 'no_answer':
+          standstill.gateAway()
+          if (!begun && this.#frozen === null && !this.#hasCopies) return asked
+          break
+        case 'unreadable':
+        case 'not_kept':
+          return asked
+        default:
+          return assertNever(asked.error.kind)
+      }
+    if (this.over !== null) return asked
     const why = await this.#whyLost(signal)
-    if (why !== null) standstill.gateBack()
-    if (why === null && settled.status === 'rejected') {
-      const gone = begun ? endedOver(standstill, settled.reason) : settled.reason
-      this.#losesAll(errDetail(gone))
-      throw gone
+    if (why === null) {
+      if (isOk(asked)) return asked
+      const over = { reason: standstill.endedOver, cause: labCopyGateError(asked.error) }
+      const { reason, cause } = begun ? over : asked.error
+      this.#losesAll(reason)
+      return err({ kind: 'gone', reason, cause })
     }
-    if (why?.kind !== 'out_of_memory') return asked
-    this.#ranOut = why
-    this.#losesAll(why.reason)
-    return why
+    if (isErr(why)) return why
+    standstill.gateBack()
+    if (why.value.kind !== 'out_of_memory') return asked
+    this.#ranOut = why.value
+    this.#losesAll(why.value.reason)
+    return ok(why.value)
   }
 
   get #hasCopies(): boolean {
@@ -237,17 +247,29 @@ class FrozenLab {
   }
 
   /** What the gate says once it runs again, null when it does not in the time every fork has to come up. */
-  async #whyLost(signal: AbortSignal): Promise<LabCopyAnswer | null> {
+  async #whyLost(signal: AbortSignal): Promise<Awaited<LabCopyAsked<'lost'>> | null> {
     const bound = AbortSignal.any([signal, AbortSignal.timeout(this.#appWaitMs)])
-    for (;;)
-      try {
-        return await this.#ask({ kind: 'lost', lab: this.#at.lab }, bound)
-      } catch (err) {
-        signal.throwIfAborted()
-        if (bound.aborted) return null
-        if (!(err instanceof LabCopyGateAway)) throw err
-        await delay(ASK_AGAIN_MS)
+    try {
+      for (;;) {
+        const answer = await this.#ask({ kind: 'lost', lab: this.#at.lab }, bound)
+        if (isOk(answer)) return answer
+        switch (answer.error.kind) {
+          case 'unreachable':
+          case 'no_answer':
+            await delay(ASK_AGAIN_MS)
+            break
+          case 'unreadable':
+          case 'not_kept':
+            return answer
+          default:
+            return assertNever(answer.error.kind)
+        }
       }
+    } catch (err) {
+      signal.throwIfAborted()
+      if (bound.aborted) return null
+      throw err
+    }
   }
 
   #refuse(reason: string): string {
@@ -261,6 +283,23 @@ class FrozenLab {
     if (err instanceof Error && err.cause !== undefined)
       console.warn(`[lab] no copy of ${this.#at.lab}: ${reason} Cause:`, err.cause)
     return { kind: 'refused', reason }
+  }
+
+  /** What a request without an answer says of the next try. A gate that froze the lab and is not reached has restarted since. */
+  #unanswered(fault: LabCopyGateFault | GateGone): MadeCopy {
+    const made = this.#failed(labCopyGateError(fault))
+    switch (fault.kind) {
+      case 'unreachable':
+        return this.#frozen === null ? made : { kind: 'not_now', reason: fault.reason }
+      case 'gone':
+        return made
+      case 'no_answer':
+      case 'unreadable':
+      case 'not_kept':
+        return { kind: 'not_now', reason: fault.reason }
+      default:
+        return assertNever(fault)
+    }
   }
 
   async #readOriginal(signal: AbortSignal): Promise<AppAnswers> {
@@ -321,16 +360,18 @@ class FrozenLab {
       return { kind: 'ready' }
     }
     this.refusal = this.#refuse(made.reason)
-    if (this.#hadCopies || made.kind === 'locked') return unsettled(COPY_FAILED, this.refusal)
+    if (this.#hadCopies || made.kind === 'not_now') return unsettled(COPY_FAILED, this.refusal)
     this.lost = false // attested for good: no later freeze may say otherwise
     return NO_LAB
   }
 
   async #freeze(signal: AbortSignal): Promise<MadeCopy> {
     const before = await this.#readOriginal(signal)
-    const answer = await this.#frozenBy(signal)
-    if (answer.kind === 'data_locked') return { kind: 'locked', reason: answer.reason }
-    if (answer.kind !== 'frozen') return { kind: 'refused', reason: refusalIn(answer) }
+    const asked = await this.#frozenBy(signal)
+    if (isErr(asked)) return this.#unanswered(asked.error)
+    const answer = asked.value
+    if (answer.kind === 'data_locked') return { kind: 'not_now', reason: answer.reason }
+    if (answer.kind !== 'frozen') return { kind: 'refused', reason: answer.reason }
     this.#frozen = answer.frozen
     this.#ledger.holds(this.#at.gate, answer.frozen)
     const { pausedMs, copiedBytes } = answer
@@ -360,9 +401,9 @@ class FrozenLab {
   }
 
   /** The gate's answer to `freeze`, with what the run hears of the lab standing still. */
-  async #frozenBy(signal: AbortSignal): Promise<LabCopyAnswer> {
+  async #frozenBy(signal: AbortSignal): Worked<LabCopyAnswerTo<'freeze'>> {
     const standstill = new LabStandstill(this.#runId)
-    const ask = (begun: () => void): Promise<LabCopyAnswer> =>
+    const ask = (begun: () => void) =>
       this.#ask({ kind: 'freeze', lab: this.#at.lab }, signal, () => {
         begun()
         standstill.interim()
@@ -396,7 +437,7 @@ class FrozenLab {
    * The gate's answer to one `copy`. While memory or disk is short, a copy that is given back is another try. The gate may
    * be at work for somebody else first: that is not the app's time.
    */
-  async #copied(frozen: FrozenId, signal: AbortSignal): Promise<LabCopyAnswer> {
+  async #copied(frozen: FrozenId, signal: AbortSignal): Worked<LabCopyAnswerTo<'copy'>> {
     for (;;) {
       const [given, givenBack] = [this.#given, this.#givenBack.promise]
       const answer = await this.#worked(signal, begun =>
@@ -407,7 +448,9 @@ class FrozenLab {
           }),
         ),
       )
-      if (answer.kind !== 'too_little_memory' && answer.kind !== 'too_little_disk') return answer
+      if (isErr(answer)) return answer
+      const { kind } = answer.value
+      if (kind !== 'too_little_memory' && kind !== 'too_little_disk') return answer
       if (given === this.#given) {
         if (this.#running.size === 0) return answer
         await untilAborted(givenBack, signal)
@@ -417,9 +460,11 @@ class FrozenLab {
 
   /** One copy whose app answers as the original's. One that is refused is given back first. */
   async #make(frozen: FrozenId, signal: AbortSignal): Promise<MadeCopy> {
-    const answer = await this.#copied(frozen, signal)
+    const asked = await this.#copied(frozen, signal)
+    if (isErr(asked)) return this.#unanswered(asked.error)
+    const answer = asked.value
     if (answer.kind === 'unknown_frozen') this.lost = true
-    if (answer.kind !== 'copied') return { kind: 'refused', reason: refusalIn(answer) }
+    if (answer.kind !== 'copied') return { kind: 'refused', reason: answer.reason }
     const { copy, reach } = answer
     this.#running.add(copy)
     const lifetime = openForkLifetime(labCopyForkId(copy), () => this.#giveBack(copy))
@@ -460,11 +505,11 @@ class FrozenLab {
   ): Promise<LabCopyReading> {
     const rows = await LabCopySpool.in(this.#stateDir)
     try {
-      const answer = await this.#worked(signal, begun =>
-        askLabCopyGate(this.#at.gate, { kind: 'read', copy }, signal, begun, rows),
-      )
+      const ask = (begun: () => void) =>
+        askLabCopyGate(this.#at.gate, { kind: 'read', copy }, signal, begun, rows)
+      const answer = unwrapOrThrow(await this.#worked(signal, ask), labCopyGateError)
       if (answer.kind === 'unknown_copy') this.lost = true
-      if (answer.kind !== 'rows') throw new Error(refusalIn(answer))
+      if (answer.kind !== 'rows') throw new Error(answer.reason)
       const close = (): Promise<void> => rows.close()
       lifetime.onBeforeTeardown(close)
       return { databases: rows.databases, everyDatabase: answer.everyDatabase, close }
@@ -516,34 +561,39 @@ class FrozenLab {
   /** The gate's answer to a `remove`. One that does not run removes everything it made when it starts. */
   async #removed(
     what: Extract<LabCopyRequest, { kind: 'remove' }>['what'],
-  ): Promise<string | null> {
-    let answer: LabCopyAnswer
-    try {
-      answer = await this.#ask({ kind: 'remove', what }, NEVER)
-    } catch (err) {
-      if (!(err instanceof LabCopyGateAway)) throw err
-      console.warn(
-        `[lab] copies of ${this.#at.lab} are left to the next start of their gate. Cause:`,
-        err.cause,
-      )
-      return null
-    }
-    switch (answer.kind) {
+  ): Promise<Result<void, Error>> {
+    const answer = await this.#ask({ kind: 'remove', what }, NEVER)
+    if (isErr(answer))
+      switch (answer.error.kind) {
+        case 'unreachable':
+        case 'no_answer':
+          console.warn(
+            `[lab] copies of ${this.#at.lab} are left to the next start of their gate. Cause:`,
+            answer.error.cause,
+          )
+          return ok(undefined)
+        case 'unreadable':
+        case 'not_kept':
+          return err(labCopyGateError(answer.error))
+        default:
+          return assertNever(answer.error.kind)
+      }
+    switch (answer.value.kind) {
       case 'removed':
       case 'unknown_copy':
       case 'unknown_frozen':
-        return null
+        return ok(undefined)
       default:
-        return refusalIn(answer)
+        return err(new Error(answer.value.reason))
     }
   }
 
   /** Whoever waits for this copy to go is heard either way: one that could not be removed is nothing to wait for. */
   async #giveBack(copy: CopyId): Promise<ForkReapOutcome> {
     try {
-      const failure = await this.#removed({ kind: 'copy', copy })
-      if (failure === null) return { kind: 'gone', faults: [] }
-      return { kind: 'retained', remaining: [labCopyForkId(copy)], errors: [new Error(failure)] }
+      const removed = await this.#removed({ kind: 'copy', copy })
+      if (isOk(removed)) return { kind: 'gone', faults: [] }
+      return { kind: 'retained', remaining: [labCopyForkId(copy)], errors: [removed.error] }
     } finally {
       this.#running.delete(copy)
       this.#given += 1
@@ -557,16 +607,14 @@ class FrozenLab {
     this.#first = null
     if (first !== null) await first.lifetime.close()
     if (this.#frozen === null) return
-    const failure = await this.#removed({ kind: 'frozen', frozen: this.#frozen })
-    if (failure !== null) throw new Error(failure)
+    unwrapOrThrow(await this.#removed({ kind: 'frozen', frozen: this.#frozen }), error => error)
     this.#ledger.gone(this.#frozen)
     this.#frozen = null
   }
 
   /** Whatever requests of this lab without an answer left at the gate. */
   async sweep(): Promise<void> {
-    const failure = await this.#removed({ kind: 'lab', lab: this.#at.lab })
-    if (failure !== null) throw new Error(failure)
+    unwrapOrThrow(await this.#removed({ kind: 'lab', lab: this.#at.lab }), error => error)
   }
 }
 
@@ -574,7 +622,7 @@ class FrozenLab {
 const WITHOUT_COPIES = noLabForkPort()
 
 /** The copies of one run's lab: the freeze in use, and the teardown of those before it. */
-class RunLabCopies {
+class RunLabCopies implements RunCopies {
   readonly #runId: string
   readonly #at: InstalledLab
   readonly #appWaitMs: number
@@ -584,8 +632,6 @@ class RunLabCopies {
   readonly #faults: unknown[] = []
   #now: FrozenLab
   #hadCopies = false
-  /** The run holds nothing at the gate any more. */
-  leaving = false
   /** What a prewarm keeps a copy ready for. */
   #standby: AbortSignal = AbortSignal.abort()
 
@@ -618,7 +664,6 @@ class RunLabCopies {
 
   /** The freeze to ask now: a new one once the gate forgot the last. */
   #current(): FrozenLab {
-    this.leaving = false
     const last = this.#now
     if (!last.lost || last.over !== null) return last
     const ended = last.pool.disposeRun(this.#runId)
@@ -669,18 +714,14 @@ class RunLabCopies {
     return forkRefusal(refusal.reason, at.refusal)
   }
 
-  /** `othersOnLab`: whether another run uses the lab. Else nothing of it may be left at the gate. */
-  async dispose(othersOnLab: () => boolean): Promise<void> {
-    const settled = await Promise.allSettled([this.#now.pool.disposeRun(this.#runId)])
+  async giveBack(): Promise<readonly unknown[]> {
+    const [end] = await Promise.allSettled([this.#now.pool.disposeRun(this.#runId)])
     while (this.#ending.size > 0) await Promise.all([...this.#ending])
-    this.leaving = true
-    if (!othersOnLab()) settled.push(...(await Promise.allSettled([this.#now.sweep()])))
-    const failures = [
-      ...this.#faults.splice(0),
-      ...settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : [])),
-    ]
-    if (failures.length > 0)
-      throw new AggregateError(failures, `lab copies of run ${this.#runId} were not all given back`)
+    return [...this.#faults.splice(0), ...(end.status === 'rejected' ? [end.reason] : [])]
+  }
+
+  sweep(): Promise<void> {
+    return this.#now.sweep()
   }
 }
 
@@ -690,7 +731,14 @@ export class InstalledLabCopies {
   readonly #appWaitMs: number
   readonly #ledger: LabCopyLedger
   readonly #stateDir: string
-  readonly #runs = new Map<string, RunLabCopies>()
+  readonly #runs = keep(copiesOfRun, {
+    born: Copies.None(),
+    together: () => {},
+    tools: { leave: (...left) => this.#leave(...left) } satisfies CopiesTools,
+    crashed: (runId, error) => {
+      console.error(`[lab] run ${runId}: a bug in giving back its private copies`, error)
+    },
+  })
 
   /** `stateDir`: where the server writes down what it holds at a gate, and has the rows of a copy while a proof asks for them. */
   constructor(appWaitMs: number, stateDir: string) {
@@ -699,33 +747,53 @@ export class InstalledLabCopies {
     this.#ledger = new LabCopyLedger(stateDir)
   }
 
-  /** The run's port on `at`. Nothing is asked of the gate before the port is used. */
+  /** The run's port on `at`. Nothing is asked of the gate before the port is used, and nothing while the copies are removed. */
   portFor(runId: string, at: InstalledLab): LabForkPort {
-    const run = (): RunLabCopies => {
-      const known =
-        this.#runs.get(runId) ??
-        new RunLabCopies(runId, at, this.#appWaitMs, this.#ledger, this.#stateDir)
-      this.#runs.set(runId, known)
-      return known
-    }
+    const refused = forkRefusal('run_disposed', No.Ending)
     return {
-      forkability: async signal => run().forkability(signal),
-      fork: async (signal, need) => run().fork(signal, need),
-      prewarm: async signal => run().prewarm(signal),
+      forkability: async signal =>
+        this.#use(runId, at)?.forkability(signal) ?? unsettled(refused.reason, No.Ending),
+      fork: async (signal, need) => this.#use(runId, at)?.fork(signal, need) ?? refused,
+      prewarm: async signal => this.#use(runId, at)?.prewarm(signal) ?? refused,
     }
+  }
+
+  /** The run's copies, which it has from its first use on; none while they are removed. */
+  #use(runId: string, at: InstalledLab): RunCopies | undefined {
+    const now = this.#runs.read(runId)
+    if (now.kind === 'Serving') return now.copies
+    const copies = new RunLabCopies(runId, at, this.#appWaitMs, this.#ledger, this.#stateDir)
+    const used = this.#runs.send(runId, On.Use({ copies }))
+    return isOk(used) && used.value.kind === 'Serving' ? used.value.copies : undefined
+  }
+
+  /** Nothing of the lab may be left at the gate, unless another run has copies of it. */
+  async #leave(
+    runId: string,
+    copies: RunCopies,
+    faults: readonly unknown[],
+  ): ReturnType<CopiesTools['leave']> {
+    const isShared = this.#runs.known().some(id => {
+      const other = this.#runs.read(id)
+      const hasCopies = other.kind === 'Serving' || other.kind === 'Ending'
+      return id !== runId && hasCopies && other.copies.lab === copies.lab
+    })
+    const swept = await giveAllBack(isShared ? [] : [() => copies.sweep()])
+    const errors = isErr(swept) ? [...faults, swept.error.error] : faults
+    if (errors.length === 0) return ok(undefined)
+    const text = `lab copies of run ${runId} were not all given back`
+    return err(CopiesFailure.NotGivenBack({ error: new AggregateError(errors, text) }))
   }
 
   async disposeRun(runId: string): Promise<void> {
-    const run = this.#runs.get(runId)
-    if (run === undefined) return
-    await run.dispose(() =>
-      [...this.#runs.values()].some(one => one !== run && !one.leaving && one.lab === run.lab),
-    )
-    if (this.#runs.get(runId) === run) this.#runs.delete(runId)
+    unwrapOrThrow(this.#runs.send(runId, On.End()), no => new Error(no))
+    const end = await this.#runs.until(runId, s => s.kind !== 'Ending' && s.kind !== 'Leaving')
+    if (end.kind === 'Left') throw end.failure.error
   }
 
   async disposeAll(): Promise<void> {
-    const settled = await Promise.allSettled([...this.#runs.keys()].map(id => this.disposeRun(id)))
+    const runs = this.#runs.known()
+    const settled = await Promise.allSettled(runs.map(id => this.disposeRun(id)))
     const failures = settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : []))
     if (failures.length > 0) throw new AggregateError(failures, 'lab copies: disposeAll failed')
   }

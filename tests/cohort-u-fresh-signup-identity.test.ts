@@ -1,7 +1,7 @@
 /**
  * The account a `kovo.jar()` signs in as (`prove-auth-jar-account.ts`), over a live loopback app and the real
  * `RequestBroker`: once the target refused a read without the jar's new credential and serves it with that credential,
- * the jar's later hops are recorded as a persona of their own. Before that, after a logout, on a failed sign-up and for
+ * that read and the jar's later hops are recorded as a persona of their own. Before that, after a logout, on a failed sign-up and for
  * every other sender they stay `anonymous`, and on the wire a jar hop always travels as `anonymous`.
  */
 import assert from 'node:assert/strict'
@@ -194,10 +194,12 @@ async function openRound(t: Pick<TestContext, 'after'>) {
 const isAnonymous = (e: RecordedProveExchange): boolean => e.actorPersona === ANONYMOUS_PERSONA
 
 describe('a jar the target proves signed in', () => {
-  it('is anonymous up to the proving read, then an account of its own', async t => {
+  it('is anonymous up to the sign-up, then an account of its own from the proving read on', async t => {
     const r = await openRound(t)
     const own = await r.signedIn()
-    assert.ok([own.before, own.signup, own.proof].every(isAnonymous))
+    assert.ok([own.before, own.signup].every(isAnonymous))
+    assert.equal(own.proof.actorPersona, own.persona, 'the proving read is the account already')
+    assert.equal(own.proof.credentialFingerprint, own.next.credentialFingerprint)
     assert.notEqual(canonicalPersonaId(own.persona), ANONYMOUS_PERSONA)
     const info = personaInfoOf(r.core, own.persona)
     assert.deepEqual([info.authenticated, info.tenant, info.role], [true, null, null])
@@ -208,7 +210,7 @@ describe('a jar the target proves signed in', () => {
     const write = await own.post('/orders')
     assert.equal(write.actorPersona, own.persona, 'a write is the account too')
     assert.equal(r.counters.get(JAR_ACCOUNT_ATTESTED_COUNTER), 1)
-    assert.equal(r.counters.get(JAR_ACCOUNT_HOP_COUNTER), 2)
+    assert.equal(r.counters.get(JAR_ACCOUNT_HOP_COUNTER), 3)
   })
 
   it('reaches the transport as anonymous on every hop', async t => {
@@ -305,13 +307,28 @@ describe('clean twins: the jar stays anonymous', () => {
     assert.equal(r.core.hostPersonaSessions.get(own.persona)?.kind, 'tombstone')
   })
 
-  it('from the first 401 on, when the target ends the session without touching the cookie', async t => {
+  it('after a 401 of its own credentials, from the request after the first new one on', async t => {
     const r = await openRound(t)
     const own = await r.signedIn()
     r.expire()
-    const refused = await own.get('/me')
-    assert.deepEqual([refused.status, isAnonymous(refused)], [401, true])
-    assert.ok(isAnonymous(await own.get('/public')))
+    for (const path of ['/me', '/orders', '/me']) {
+      const refused = await own.get(path)
+      assert.deepEqual([refused.status, refused.actorPersona], [401, own.persona], path)
+    }
+    // A request the account never sent may sign somebody else in on the same cookie value.
+    await own.get('/public')
+    assert.ok(isAnonymous(await own.get('/me')))
+    assert.equal(r.counters.get(JAR_ACCOUNT_ENDED_COUNTER), 1)
+    assert.equal(r.core.hostPersonaSessions.get(own.persona)?.kind, 'tombstone')
+  })
+
+  it('after a 401, from the request after a write on', async t => {
+    const r = await openRound(t)
+    const own = await r.signedIn()
+    r.expire()
+    await own.get('/me')
+    await own.post('/public')
+    assert.ok(isAnonymous(await own.get('/me')))
   })
 
   it("on a jar that sent a persona's vault value", async t => {

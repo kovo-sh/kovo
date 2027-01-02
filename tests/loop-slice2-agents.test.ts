@@ -23,6 +23,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { startWorkerTimeline } from '../src/server/engine/coding-swarm/worker-timeline.ts'
+import { WorkerStopRequest } from '../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { LoopReader } from '../src/server/observability/loop-timeline-reader.ts'
 import {
@@ -40,6 +41,7 @@ import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { codeGraphSettled, withoutCodeGraphState } from './helpers/code-graph-settled.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const SECRET = 'planted-session-token-9b77aa10'
@@ -86,7 +88,7 @@ async function runAgents(
   const { seam, run } = cell.cell
   const store = seam.storage as Store
   const pool = createWorkerShellPool({
-    ...{ assignmentId: 'a1', runId: run.id, reposDir: null, capacity: 6 },
+    ...{ assignmentId: 'a1', runId: run.id, reposDir: SOURCE_REPO_DIR, capacity: 6 },
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => undefined,
     backend: {
@@ -514,10 +516,12 @@ test('a resumed run starts another w1, and a call ID the Root used twice links t
   assert.deepEqual(linked, ['w1', undefined, undefined])
 })
 
-test('what ended the run is read from its typed abort reason, and the Root’s stop from its absence', () => {
-  const reasonAfter = (reason: unknown) => {
+test('what ended the run is read from its typed abort reason, and its own stop from who asked for it', async () => {
+  const byRoot = new WorkerStopRequest('stopped_by_root', 'covered')
+  const startedLife = () => {
     const { events, session } = recorder()
     const run = new AbortController()
+    const child = new AbortController()
     const board = new SwarmBoard()
     const life = startWorkerTimeline(
       {
@@ -531,12 +535,17 @@ test('what ended the run is read from its typed abort reason, and the Root’s s
         context: { kind: 'fresh' },
       },
       'run-1:w1',
-      run.signal,
+      AbortSignal.any([run.signal, child.signal]),
     )
-    if (reason !== null) run.abort(reason)
+    return { events, run, child, life }
+  }
+  const reasonAfter = (reason: unknown, own = byRoot) => {
+    const { events, run, child, life } = startedLife()
+    if (reason === null) child.abort(own)
+    else run.abort(reason)
     const status = 'aborted' as const
     life.stopped(
-      reason === null ? { kind: 'stopped_by_root' } : { kind: 'run_stopped', status },
+      reason === null ? { kind: own.kind } : { kind: 'run_stopped', status },
       '',
       life.heldLeads(),
     )
@@ -547,4 +556,14 @@ test('what ended the run is read from its typed abort reason, and the Root’s s
   assert.equal(reasonAfter(new RunStoppedError('upstream_aborted')), 'run_stopped')
   assert.equal(reasonAfter(new Error('another')), 'run_stopped')
   assert.equal(reasonAfter(null), 'stopped_by_root')
+  const bySibling = new WorkerStopRequest('sibling_confirmed', 'proved by w2')
+  assert.equal(reasonAfter(null, bySibling), 'sibling_confirmed')
+  for (const own of [byRoot, bySibling]) {
+    const { events, child, life } = startedLife()
+    child.abort(own)
+    await assert.rejects(life.openWorkspace(() => Promise.reject(own)))
+    await new Promise(resolve => setImmediate(resolve))
+    const cut = JSON.stringify({ kind: 'stopped', reason: own.kind })
+    assert.ok(JSON.stringify(events).includes(cut), 'the step the stop cut names the same asker')
+  }
 })

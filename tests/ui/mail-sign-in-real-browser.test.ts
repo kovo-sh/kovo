@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict'
 import { before, describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { signInAt } from '../helpers/form-login-driver.ts'
 import { mailSignInApp } from '../helpers/mail-sign-in-app.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 
 before(async () => {
   const browser = await chromium.launch({ headless: true })
@@ -109,7 +109,7 @@ describe('the page behind a mailed link', { concurrency: 3 }, () => {
   ] as const)
     test(`is left alone and told when it shows ${what}`, async t => {
       const { app, ended } = await behindLink(t, page)
-      assert.ok(ended instanceof PersonaAuthError, String(ended))
+      assert.ok(ended instanceof SignInFailed, String(ended))
       assert.match(ended.message, says)
       assert.match(ended.message, /so it pressed nothing/)
       assert.ok(!ended.message.includes(app.issued[0]!), ended.message)
@@ -119,7 +119,7 @@ describe('the page behind a mailed link', { concurrency: 3 }, () => {
 
   test('is pressed once, and a button that does nothing is no sign-in', async t => {
     const { app, ended } = await behindLink(t, () => '<button>Weiter</button>')
-    assert.ok(ended instanceof PersonaAuthError, String(ended))
+    assert.ok(ended instanceof SignInFailed, String(ended))
     assert.match(ended.message, /pressed the one button of its page, "Weiter", but the app did not/)
     assert.deepEqual(app.writes, ['POST /request'])
   })

@@ -34,6 +34,8 @@ import { runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 import { contextStandIn, standInEvents } from './helpers/sign-in-browser-stand-in.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PASSWORD = 'planted-Passw0rd-7f3a91'
@@ -77,7 +79,7 @@ async function openRun(t: TestContext, repoDir: string | null) {
   /** One session up to the Root's first turn, where the run is stopped. */
   const session = async (): Promise<SwarmLlmRequest['messages']> => {
     const pool = createWorkerShellPool({
-      ...{ assignmentId: 'a1', runId: run.id, reposDir: null, capacity: 1 },
+      ...{ assignmentId: 'a1', runId: run.id, reposDir: SOURCE_REPO_DIR, capacity: 1 },
       onCloseFailed: error => assert.fail(String(error)),
       onSlowStart: () => undefined,
       backend: { openSession: async () => assert.fail('Turn-0 opens no container') },
@@ -85,8 +87,6 @@ async function openRun(t: TestContext, repoDir: string | null) {
     const bridge = buildCodingSwarmRuntimeFromSeam(
       {
         ...seam,
-        // The timeline still names a session that read no source; the cell itself always mounts a checkout.
-        ...(repoDir === null ? { v9RepoDir: null } : {}),
         swarmRuntime: { ...seam.swarmRuntime!, workerShellPool: pool, runScratchDir: scratch },
       },
       { id: run.id },
@@ -98,7 +98,7 @@ async function openRun(t: TestContext, repoDir: string | null) {
       complete: async (request: SwarmLlmRequest) => {
         opening = structuredClone(request.messages)
         // The Root opens beside the build; the timeline under test is the finished one.
-        if (repoDir !== null) await codeGraphSettled(join(scratch, 'shared'))
+        await codeGraphSettled(join(scratch, 'shared'))
         stop.abort(new Error('the test saw the first turn'))
         throw stop.signal.reason
       },
@@ -250,6 +250,7 @@ test('a failed sign-in keeps the request that failed; a resumed run adds its own
   for (const [key, attempts] of [
     ['persona_auth', 2],
     ['workspace', 2],
+    ['code_graph', 2],
     ['surface', 2],
     ['root_brief', 2],
   ] as const) {
@@ -257,10 +258,6 @@ test('a failed sign-in keeps the request that failed; a resumed run adds its own
     assert.equal(new Set(steps.map(row => row.attemptId)).size, attempts, key)
     assert.equal(new Set(steps.map(row => row.stepId)).size, steps.length, key)
   }
-  assert.deepEqual(resumed.step('code_graph').state, {
-    kind: 'not_run',
-    label: 'not run: no repository',
-  })
   const everything = JSON.stringify(store.eventsAfter(run.id, 0, 10_000))
   for (const secret of [PASSWORD, TOKEN, QUERY_SECRET]) assert.ok(!everything.includes(secret))
 })
@@ -412,25 +409,27 @@ test('each replay of issued headers records its purpose, and every negative cont
       return new Response(null, { status: signedIn ? 200 : 401 })
     },
   })
-  const proof = await proveSessionHeaders({
-    deps,
-    candidates: {
-      headers: new Map([...Object.entries(live), ['x-build', '7']]),
-      witnesses: [`${ORIGIN}/api/me`],
-      issuedBySignIn: true,
-      issuers: new Set(),
-    },
-    compared: {
-      kind: 'pair',
-      values: new Map([
-        ...[['x-session', `${TOKEN}-1`] as const, ['x-key', 'planted-second-part-1'] as const],
-        ...[['x-user', email] as const, ['x-build', '7'] as const],
-      ]),
-    },
-    ...{ identifier: email, verifyUrl: null, pages: [], cookieFor: () => 'theme=dark' },
-    ...{ scope: { allowlist: [ORIGIN], plaintext: 'local_lab' as const }, signal: undefined },
-    tenantId: null,
-  })
+  const proof = succeeded(
+    await proveSessionHeaders({
+      deps,
+      candidates: {
+        headers: new Map([...Object.entries(live), ['x-build', '7']]),
+        witnesses: [`${ORIGIN}/api/me`],
+        issuedBySignIn: true,
+        issuers: new Set(),
+      },
+      compared: {
+        kind: 'pair',
+        values: new Map([
+          ...[['x-session', `${TOKEN}-1`] as const, ['x-key', 'planted-second-part-1'] as const],
+          ...[['x-user', email] as const, ['x-build', '7'] as const],
+        ]),
+      },
+      ...{ identifier: email, verifyUrl: null, pages: [], cookieFor: () => 'theme=dark' },
+      ...{ scope: { allowlist: [ORIGIN], plaintext: 'local_lab' as const }, signal: undefined },
+      tenantId: null,
+    }),
+  )
   assert.equal(proof.kind, 'proven')
   const sent = log.close()
   assert.deepEqual(

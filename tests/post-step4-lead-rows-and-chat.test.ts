@@ -59,6 +59,7 @@ import {
   type Scan,
   type Session,
 } from './helpers/post-loop-close.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -317,21 +318,21 @@ test('the time limit reads "time ran out", and every other result has its own wo
   )
 })
 
-test('without source code the whole review is not run, and says why', async t => {
+test('without readable source code the whole review is not run, and says why', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
-  const session: Session = Object.create(s.open(), { repoDir: { value: null } })
+  const session: Session = Object.create(s.open(), { repoDir: { value: '/gone/checkout' } })
   await close(s, () => assert.fail('no reviewer is bound'), { session })
   const { phases } = await get<RunTimeline>(s)
-  const why = 'skipped: no mounted repo'
+  const why = 'skipped: repo unpinned'
   assert.deepEqual(says(phases).slice(2, 4), [
-    ['Prepare the review', 'not run', why],
+    ['Prepare the review', 'some steps failed', why],
     ['Review the leads', 'not run', why],
   ])
-  assert.deepEqual(
-    new Set(leadsIn(phases, 'prepare').map(row => row.status.label)),
-    new Set(['not run']),
-  )
+  const [pinned, ...after] = leadsIn(phases, 'prepare').map(row => row.status.label)
+  assert.equal(pinned, 'failed')
+  assert.ok(after.length > 0)
+  assert.deepEqual(new Set(after), new Set(['not run']))
 })
 
 test('a resumed run shows each pass apart, and what a stopped one never reached', async t => {
@@ -339,10 +340,13 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
   s.seal(stripped())
   await close(
     s,
-    scripted(async () => ACQUITS),
+    scripted(async () => {
+      s.pause()
+      return ACQUITS
+    }),
   )
   const session = s.open()
-  s.storage.updateRun(s.runId, { status: 'stopped' })
+  placeRun(s.storage, s.runId, { status: 'stopped' })
   await close(s, () => assert.fail('a stopped run is not reviewed'), { session })
   await new Promise(setImmediate) // this close was synchronous; its fork teardown ends just after it
   const { phases } = await get<RunTimeline>(s)
@@ -365,7 +369,7 @@ test('a resumed run shows each pass apart, and what a stopped one never reached'
 
 test('a review under way is running, not failed, until the run stops', async t => {
   const s = await closeScan(t)
-  s.storage.updateRun(s.runId, { status: 'running' })
+  placeRun(s.storage, s.runId, { status: 'running' })
   const { review, plan } = recorded(s)
   const [a] = plan(['a', 'b'])
   review.opened(a!)
@@ -377,7 +381,7 @@ test('a review under way is running, not failed, until the run stops', async t =
   assert.equal(says(live).find(([name]) => name === 'Review the leads')![1], 'running')
   assert.equal(says(live, 1)[0]![1], 'running')
   assert.equal(hasRunningRow(live), true)
-  s.storage.updateRun(s.runId, { status: 'stopped' })
+  placeRun(s.storage, s.runId, { status: 'stopped' })
   const stopped = (await get<RunTimeline>(s)).phases
   assert.equal(leadsIn(stopped)[0]!.status.label, 'did not finish')
   assert.equal(says(stopped, 1)[0]![1], 'some steps failed')

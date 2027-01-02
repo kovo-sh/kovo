@@ -61,6 +61,8 @@ export interface WebhookTranscriptEntry extends HostClockedEntry {
   readonly wireCredentialProvenance?: SignedUrlMintExchange['wireCredentialProvenance']
   /** The header the broker's CSRF binder filled on this hop (names only). */
   readonly csrfWireBinding?: { readonly headerName: string | null }
+  /** The cookies the broker attested on this hop (run-scoped HMACs). */
+  readonly wireAuthCustody?: RecordedStep['wireAuthCustody']
 }
 
 /** Whether the host drew the inline key one exchange sent (the caller verifies the stamp; an unverified one is unminted). */
@@ -579,6 +581,22 @@ function mayHaveRegisteredKey(
   )
 }
 
+/** `e` is the request of `probe` sent again: operation, origin, query, headers and every body byte are equal. */
+function repeatsDelivery(
+  e: WebhookTranscriptEntry,
+  probe: WebhookTranscriptEntry,
+  fallbackOrigin: string,
+): boolean {
+  const body = SC.stepBodyText(e.step)
+  return (
+    body !== null &&
+    body === SC.stepBodyText(probe.step) &&
+    operationKey(e) === operationKey(probe) &&
+    evaluateOriginParity(e, probe).ok &&
+    !requestPlaneParityGap(planeExchange(e, fallbackOrigin), planeExchange(probe, fallbackOrigin))
+  )
+}
+
 /**
  * The recorded steps as the effect check reads them. A cited read may show that the delivery id was absent only inside the
  * window `control < read < probe` (sealed host order), after every other recorded request to the hook that may have run
@@ -586,7 +604,7 @@ function mayHaveRegisteredKey(
  * about the probe. Uncited steps stay in the list, because any earlier read that held the id still vetoes.
  */
 function recordedSteps(
-  { entries, citedExchangeIds }: WebhookCausalInput,
+  { entries, citedExchangeIds, target }: WebhookCausalInput,
   control: WebhookTranscriptEntry,
   probe: WebhookTranscriptEntry,
 ): RecordedStep[] {
@@ -600,7 +618,11 @@ function recordedSteps(
     const cited = citedExchangeIds.includes(e.exchangeId)
     const followsEveryDelivery =
       cited && strictlyBefore(e, probe) && [control, ...deliveries].every(d => strictlyBefore(d, e))
-    return { step: e.step, cited, followsEveryDelivery }
+    return {
+      ...{ step: e.step, cited, followsEveryDelivery },
+      isProbeDelivery: e === probe || repeatsDelivery(e, probe, target.origin),
+      wireAuthCustody: e.wireAuthCustody ?? null,
+    }
   })
 }
 
@@ -757,7 +779,7 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
   if (!webhookReadbackBound(steps, controlIndex, probeIndex, SC.stepBodyFields(probe.step)))
     return reject(
       'webhook_effect_unbound',
-      "No identifier-bound readback shows that the accepted delivery took effect; the receiver's own answer (`received: true`) proves nothing, because it may acknowledge a delivery it dropped. Record the same GET on the hook's origin strictly after the refused control completes and before the probe is sent, with no other delivery to the hook in between, and again after the probe: `await kovo.control(() => deliver(altered)); await kovo.probe(() => deliver(signed), { observe: () => user.fetch(list) })`. The baseline is a 2xx JSON answer that lacks the delivery id (new in every run, 8+ characters, in an `id` field), because a log may already list the refused control; the readback is a 2xx JSON answer that returns that id in one record with another field value of the delivery.",
+      "No identifier-bound readback shows that the accepted delivery took effect; the receiver's own answer (`received: true`) proves nothing, because it may acknowledge a delivery it dropped. Record the same GET on the hook's origin strictly after the refused control completes and before the probe is sent, with no other delivery to the hook in between, and again after the probe for the same list (same tenant header, credential and session): `await kovo.control(() => deliver(altered)); await kovo.probe(() => deliver(signed), { observe: () => user.fetch(list) })`. The baseline is a 2xx JSON answer that lacks the delivery id (new in every run, 8+ characters, in an `id` field), because a log may already list the refused control; the readback is a 2xx JSON answer that returns that id in one record with another field value of the delivery.",
     )
   if (minted === null)
     return reject(

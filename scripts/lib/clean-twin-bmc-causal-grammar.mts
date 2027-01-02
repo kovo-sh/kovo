@@ -5,7 +5,8 @@
  * `C` is the round's denied control(s), `P` the actor's probe, `R` the owner's readback and `G` one intervening event
  * (a grant, its revocation, a redemption, a policy write, a refused write or a quiet read) recorded at any slot:
  *  - `cross_write`: `{C, P, R}` / `{G, C, P, R}`; without its readback `{C, P}` the round is malformed;
- *  - `cross_read`: `{C, P}` / `{G, C, P}`; the probe is its own readback of the secret the owner planted;
+ *  - `cross_read`: `{C, P}` / `{G, C, P}`; the probe is its own readback of the secret the owner planted, into a note the
+ *    actor read before (`low`) or one the planting write created; `retry` also records the actor's own request refused once;
  *  - `rbac_write`: `{C, P, R}` / `{G, C, P, R}` inside one tenant, under each of the four role controls.
  * A grant recorded before the whole round (`pre_create`) follows the `GET /api/me` whose response issued the actor the
  * account id the grant names; at a later slot its place alone is judged and nothing on the wire says whose id it is.
@@ -211,7 +212,8 @@ const LANES = {
     outsider: axis(['403', '404', '200', '401', '302', 'edge_403', 'same_tenant', 'stale'], 4),
     anon: axis(['401', '403', '302', '404', '200'], 5),
     tenancy: axis(['non_platform', 'platform', 'self_created'], 3),
-    low: axis(['denied', 'served'], 2),
+    low: axis(['served', 'denied', 'created'], 3),
+    retry: axis(['none', 'refused', 'refused_after_probe'], 2),
     exposure: axis(['minted', 'absent', 'truncated', 'pre_exposed'], 4),
     grant: grantAxis(['pre_create', 'pre_baseline', 'pre_probe', 'post'], null),
     array: axis(ARRAYS, 4),
@@ -459,6 +461,8 @@ const citedArms = (round: readonly Exchange[], roles: readonly string[]): Record
     round.filter(ex => roles.includes(ex.exchangeId)).map(ex => [ex.exchangeId, ex.exchangeId]),
   )
 
+/** The create that plants the secret: its response issues the note's id and never echoes the secret. */
+const CREATED = json(201, JSON.stringify({ id: NOTE, ok: true }))
 function crossRead(cell: LaneCell<'cross_read'>): CausalTrace {
   const { outsider, exposure } = cell
   const low =
@@ -469,16 +473,24 @@ function crossRead(cell: LaneCell<'cross_read'>): CausalTrace {
     ACTOR,
     probeReply(cell.probe, doc(NOTE, exposure === 'absent' ? 'draft' : MINT)),
   )
+  const planter = cell.tenancy === 'self_created' ? ACTOR : VICTIM
+  const isCreated = cell.low === 'created'
+  const plant = isCreated
+    ? send('plant', planter, 'POST', NOTES, JSON.stringify({ note: MINT }), CREATED)
+    : patch('plant', planter, NOTE, served)
+  const refused = read('refused', ACTOR, refusal(403))
   const round = [
-    read('low_before', ACTOR, low),
+    ...(isCreated ? [] : [read('low_before', ACTOR, low)]),
     ...(outsider === 'stale' ? [peer] : []),
-    patch('plant', cell.tenancy === 'self_created' ? ACTOR : VICTIM, NOTE, served),
+    plant,
+    ...(cell.retry === 'refused' ? [refused] : []),
     ...(outsider === 'stale' ? [] : [peer]),
     read('anon', null, controlReply(cell.anon)),
     exposure === 'truncated' && is2xx(probe) ? truncated(probe) : probe,
+    ...(cell.retry === 'refused_after_probe' ? [refused] : []),
   ]
   const before = {
-    pre_create: 'low_before',
+    pre_create: isCreated ? 'plant' : 'low_before',
     pre_baseline: 'plant',
     pre_probe: 'probe',
     pre_readback: '',

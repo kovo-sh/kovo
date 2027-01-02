@@ -14,6 +14,7 @@ import { join, posix } from 'node:path'
  * @typedef {{ kind: 'git', files: string[] } | { kind: 'folder', files: string[] } | GitFailed}
  *   CommittableFiles `git`: what git would commit (tracked plus untracked-but-not-ignored); `folder`: a plain folder
  *   (no git), every file walked
+ * @typedef {{ prefix: string, uid: number, gid: number }} TarOptions
  */
 
 /** The lab's secrets file (repo-relative POSIX): passed to compose as an env file, never copied or committed. */
@@ -134,20 +135,20 @@ function walk(root, rel) {
 /**
  * A tar archive of `files` under `prefix/`, every entry owned by `uid:gid`: directories 0755, files 0644 (0755 when
  * executable on the host). Parent directories are explicit entries so extraction never creates root-owned ones. A file that is gone
- * since it was listed, or no longer a regular one, is left out as if it had been so then.
+ * since it was listed, or no longer a regular one, is left out as if it had been so then. Each file is read when its turn comes: an
+ * app can be larger than the memory, so only one file of it is held at a time.
  * @param {string} repo host path @param {string[]} files repo-relative POSIX paths
- * @param {{ prefix: string, uid: number, gid: number }} opts
- * @returns {Buffer}
+ * @param {TarOptions} opts
+ * @returns {Generator<Buffer, void, undefined>}
  */
-export function repoTar(repo, files, { prefix, uid, gid }) {
+function* tarPieces(repo, files, { prefix, uid, gid }) {
   const dirs = new Set([prefix])
   for (const file of files) {
     for (let dir = posix.dirname(file); dir !== '.'; dir = posix.dirname(dir))
       dirs.add(`${prefix}/${dir}`)
   }
-  const chunks = []
   for (const dir of [...dirs].sort())
-    chunks.push(...entry(`${dir}/`, { type: '5', mode: 0o755, uid, gid, size: 0, mtime: 0 }))
+    yield* entry(`${dir}/`, { type: '5', mode: 0o755, uid, gid, size: 0, mtime: 0 })
   for (const file of files) {
     const path = join(repo, ...file.split('/'))
     const st = lstatSync(path, { throwIfNoEntry: false })
@@ -157,21 +158,43 @@ export function repoTar(repo, files, { prefix, uid, gid }) {
     const data = unlessGone(() => readInPieces(path, file, st.size))
     if (data === null) continue
     const mode = st.mode & 0o111 ? 0o755 : 0o644
-    chunks.push(
-      ...entry(`${prefix}/${file}`, {
-        type: '0',
-        mode,
-        uid,
-        gid,
-        size: data.length,
-        mtime: Math.floor(st.mtimeMs / 1000),
-      }),
-      data,
-      pad(data.length),
-    )
+    const mtime = Math.floor(st.mtimeMs / 1000)
+    yield* entry(`${prefix}/${file}`, { type: '0', mode, uid, gid, size: data.length, mtime })
+    yield data
+    yield pad(data.length)
   }
-  chunks.push(Buffer.alloc(BLOCK * 2))
-  return Buffer.concat(chunks)
+  yield Buffer.alloc(BLOCK * 2)
+}
+
+/**
+ * {@link tarPieces} in one piece, for a few small files.
+ * @param {string} repo @param {string[]} files @param {TarOptions} opts @returns {Buffer}
+ */
+export const repoTar = (repo, files, opts) => Buffer.concat([...tarPieces(repo, files, opts)])
+
+/**
+ * `docker cp` the files of an app into the container folder `to`, while they are read. Throws when one cannot be read: what Docker
+ * says about an archive that was cut off does not name the file.
+ * Without `-a`: the archive names the owner already. With it Docker gives every file to the container's user instead, and an older
+ * Docker (seen on 26.1.5) looks that user up in the user list of the computer it runs on, and fails when it is not there.
+ * @template R
+ * @param {(args: string[], options: { feed: import('./feed-input.mjs').Feed }) => Promise<R>} docker
+ * @param {string} to `<container>:<folder>` @param {string} repo @param {string[]} files @param {TarOptions} opts @returns {Promise<R>}
+ */
+export async function copyFilesIn(docker, to, repo, files, opts) {
+  /** @type {{ error: unknown } | null} */
+  let unread = null
+  const pieces = function* () {
+    try {
+      yield* tarPieces(repo, files, opts)
+    } catch (error) {
+      unread = { error }
+      throw error
+    }
+  }
+  const copied = await docker(['cp', '-', to], { feed: { kind: 'pieces', pieces: pieces() } })
+  if (unread !== null) throw /** @type {{ error: unknown }} */ (unread).error
+  return copied
 }
 
 /**

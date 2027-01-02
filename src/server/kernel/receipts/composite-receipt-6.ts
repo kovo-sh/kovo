@@ -48,11 +48,13 @@ import {
   evaluateOwnScopeTerminalGuard,
   holdsOwnTenantOnlyVeto,
   isCapabilityMintReadback,
+  isJobOrHandleStub,
   readbackStateFingerprint,
   scanTenantMarkers,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { jsonReadingsOf, wireBodyOf } from '../../protocol/wire-payload.ts'
 import { declaredBodyBytes } from '../evidence-view/wire-completeness.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from '../../v8-oracle-hydrate.ts'
 import {
@@ -88,6 +90,7 @@ import {
   verifyEmbeddedProofs,
   selectTerminalControl,
   dispatchDefaultV8Oracle,
+  hostSpanFollows,
 } from './composite-receipt-5.ts'
 
 /**
@@ -128,12 +131,7 @@ function refusedSinceEveryWrite(
   attackerTenants: ReadonlySet<string>,
   read: Ex,
 ): boolean {
-  const follows = (later: Ex, earlier: Ex): boolean =>
-      HO.strictlyBeforeByHostOrder(
-        { e: earlier, span: HO.clockSpanOf(earlier) },
-        { e: later, span: HO.clockSpanOf(later) },
-        (a, b) => c.idx.after(b.e, a.e),
-      ),
+  const follows = hostSpanFollows(c),
     ctx = {
       hasExplicitVerifiedTermEdge: false,
       entriesById: c.exMap,
@@ -162,6 +160,24 @@ function refusedSinceEveryWrite(
     e => e !== read && !follows(e, read) && mayHaveWritten(e),
   )
   return refusals.some(ctl => writes.every(w => follows(ctl, w)))
+}
+
+/**
+ * Veto only: whether the answer is a job / handle stub in every reading it has. A text that repeats a key has two
+ * (first-wins, last-wins) and `isStubResp` types neither, so each is tested on its own. When they disagree the veto is
+ * silent: a deleted record that writes an empty placeholder before the real value (`"title":"","title":"Plan"`) is a
+ * stub only in its first-wins reading.
+ */
+function isStubAnswer(e: Ex, payload: unknown, strict?: boolean): boolean {
+  if (isStubResp(e, payload, strict)) return true
+  const wire = wireBodyOf(e.step.body),
+    { status, method } = e.step
+  return (
+    wire.kind === 'json_duplicate_key' &&
+    jsonReadingsOf(wire).every(json =>
+      isJobOrHandleStub(json, undefined, status, method, exRoute(e), undefined, strict),
+    )
+  )
 }
 
 export function verifyTerminalImpactGate(
@@ -240,7 +256,7 @@ export function verifyTerminalImpactGate(
   const stubPayloadOf = (e: Ex): unknown =>
     e.step.json ?? extractNextActionFlightData(e.step.responseHeaders, e.step.body, e.origin)
   const isStubEntry = (e: Ex): boolean =>
-    hasEntryBody(e) && (isStubResp(e, stubPayloadOf(e)) || isMintReadback(e))
+    hasEntryBody(e) && (isStubAnswer(e, stubPayloadOf(e)) || isMintReadback(e))
   const { kt: termKnownTenants, target: tgtTenant } = c.targetFor(c.opt.personaRoleLabels)
   const isOwnTenantOnly = (e: Ex): boolean =>
     attackerTenants.size > 0 &&
@@ -375,6 +391,11 @@ export function verifyTerminalImpactGate(
   const hasTermCrypto = c.ves.some(
     e => e.toHopId === termHop.hopId && e.kind === 'derived_crypto_binding' && e.verified,
   )
+  const recordedReads = {
+    entries: [...c.exMap.values()],
+    sameCred: c.sameCredAl,
+    follows: hostSpanFollows(c),
+  }
   const disclose = (stub: boolean, cleanDeniedCtrl = false, up = c.upExs) =>
     evaluateBaselineDisclosureInvariant({
       termEx,
@@ -387,6 +408,7 @@ export function verifyTerminalImpactGate(
       ...(c.alias.tenantAliases ? { tenantAliases: c.alias.tenantAliases } : {}),
       hasCleanDeniedTerminalControl: cleanDeniedCtrl,
       textExportCorroborationEntries: c.corrobExs,
+      recordedReads,
     })
   let {
     ownTenantOnly,
@@ -470,7 +492,7 @@ export function verifyTerminalImpactGate(
     termEx &&
     matchesBoundTerminalControl(effCtrlView, termEx, ctrlCtx) &&
     !c.ti.proofReceipt &&
-    !isStubResp(termEx, stubPayloadOf(termEx), true) &&
+    !isStubAnswer(termEx, stubPayloadOf(termEx), true) &&
     !isMintReadback(termEx)
   ) {
     isStub = false
@@ -586,13 +608,11 @@ export function verifyTerminalImpactGate(
           'economic_conservation requires verified host-derived conservation oracle input.',
         )
   }
-  const hasDerivedProof =
-    contract === 'auth_or_logic' && hasTermCrypto && (effPostMut || foreignData)
   const ctrlHint =
     contract === 'auth_or_logic' || (!isEntryReadOperation(termEx) && !stepReadsState(termEx.step))
       ? MUT_CTRL_HINT
       : UNPROVEN_HINT
-  if (!shProofOk && !customOk && !effCleanCtrl && !hasDerivedProof) {
+  if (!shProofOk && !customOk && !effCleanCtrl) {
     const rejTxt =
       ctrlRejectReasons.length > 0 ? ` (${summarizeCtrlRejectReasons(ctrlRejectReasons)})` : ''
     return failUnproven(

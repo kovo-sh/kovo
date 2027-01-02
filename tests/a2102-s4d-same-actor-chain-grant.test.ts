@@ -1,26 +1,18 @@
 /**
- * Rung-1 (<5s, $0, no network): a write that reads as a grant before the probe explains the probe only when it may have
- * helped the probe's own actor.
+ * Rung-1 (<5s, $0, no network): a write that reads as a grant before the probe is shown to the reviewer, whomever it helped.
+ * The host never decides from its words, its sender or the record it names that it explains the probe:
  *
- *   TP     a manager strips a peer's role and then resets that peer's password: the first step is shown to the reviewer beside
- *          the second, and so is somebody else's edit of what the probed user may do;
- *   CLEAN  a grant to the actor, a write that may have opened the object to an audience, one that lifted a refusal or handed
- *          the actor a token, and one the host cannot place keep the lead out of review.
+ *   - a manager strips a peer's role and then resets that peer's password: the first step is shown beside the second;
+ *   - so is somebody else's edit of what the probed user may do, and a grant to the actor itself;
+ *   - only a write across which the actor's very request was refused, then served, keeps the lead out of review.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { NO_OWN_STATE } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
-import {
-  grantCandidatesOf,
-  type GrantEvidenceTie,
-} from '../src/server/verify/policy-corroboration/grant-candidates.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   isGrantOnWire,
   NO_RUN_AUTHORITY,
-  SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {
@@ -103,11 +95,6 @@ function round(
   } as unknown as KernelInputSnapshotV1
 }
 
-const tieOf = (s: KernelInputSnapshotV1, id = 'g'): GrantEvidenceTie | undefined =>
-  grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false, NO_OWN_STATE).find(
-    c => c.grant.exchangeId === id,
-  )?.tie
-
 /** `review:` and the suspected grants the case file shows, or why the lead never opens. */
 function decide(s: KernelInputSnapshotV1): string {
   const [probe] = s.facts.filter(f => f.exchangeId === 'p')
@@ -143,24 +130,21 @@ describe('TP: the first step of a chain the actor ran itself is shown, not dropp
     assert.ok(isGrantOnWire(strip()), 'the kernel reads the first step as a grant')
     for (const code of [OPEN, CITED]) {
       const s = round([strip()], { code })
-      assert.equal(tieOf(s), 'same_actor_chain_write', code)
       assert.equal(decide(s), 'review:/users/4/permission-edit', code)
-      // With no reviewer to weigh it, the same write pollutes as ever.
-      assert.ok(statePollutionOf(s, NO_RUN_AUTHORITY), code)
     }
   })
 
   test('the target is named in the body, or by the record that holds the probed one', () => {
     const inBody = fact('g', 10, ACTOR!, 'POST /permissions/revoke', { userId: 4 })
-    assert.equal(tieOf(round([inBody])), 'same_actor_chain_write')
+    assert.equal(decide(round([inBody])), 'review:/permissions/revoke')
     const onRecord = fact('g', 10, ACTOR!, 'PATCH /users/4', { role: 'none' })
     assert.ok(isGrantOnWire(onRecord))
-    assert.equal(tieOf(round([onRecord])), 'same_actor_chain_write')
+    assert.equal(decide(round([onRecord])), 'review:/users/4')
   })
 
   test('its receipt may give the id of the user', () => {
     const receipt = { responseBody: '{"user_id":4,"level":0}' }
-    assert.equal(tieOf(round([strip(receipt)])), 'same_actor_chain_write')
+    assert.equal(decide(round([strip(receipt)])), 'review:/users/4/permission-edit')
   })
 })
 
@@ -171,12 +155,12 @@ describe('TP: an edit of what the probed user may do is shown, whoever sent it',
   const at = { target, identities: IDENTITIES }
 
   test('an admin demotes the user before the actor resets its password', () => {
-    assert.equal(tieOf(round([demote()], at)), 'target_principal_write')
     assert.equal(decide(round([demote()], at)), `review:/users/${USER}/permission-edit`)
-    assert.equal(tieOf(round([demote(ACTOR)], at)), 'same_actor_chain_write', 'by the actor')
+    const own = decide(round([demote(ACTOR)], at))
+    assert.equal(own, `review:/users/${USER}/permission-edit`, 'by the actor')
   })
 
-  test('CLEAN twins: it is no edit of another attested user alone', () => {
+  test('whomever else it may have helped', () => {
     const { [ACTOR!]: _actor, ...withoutActor } = IDENTITIES
     const { [TARGET!]: _target, ...withoutTarget } = IDENTITIES
     const shareDoc = fact('g', 10, ADMIN!, `POST /users/${USER}/docs/road-map/share`, {})
@@ -208,13 +192,13 @@ describe('TP: an edit of what the probed user may do is shown, whoever sent it',
       ],
     ]
     for (const [name, s] of cases) {
-      assert.equal(tieOf(s), 'tied', name)
-      assert.equal(decide(s), 'state_pollution', name)
+      const grant = s.facts.find(f => f.exchangeId === 'g')
+      assert.equal(decide(s), `review:${grant?.path}`, name)
     }
   })
 })
 
-describe('CLEAN: a write that may have helped the actor still pollutes', () => {
+describe('a write that may have helped the actor is the reviewer’s to weigh as well', () => {
   const refused = fact(
     'r',
     5,
@@ -236,7 +220,6 @@ describe('CLEAN: a write that may have helped the actor still pollutes', () => {
       round([strip({ actorPersona: ADMIN! })]),
     ],
     ['the actor grants itself', round([strip({}, { level: 9, manager: ACTOR })])],
-    ['it lifted a refusal', round([refused, strip()])],
     [
       'it handed the actor a token',
       round([strip({ responseBody: JSON.stringify({ token: TOKEN }) })], {
@@ -261,14 +244,17 @@ describe('CLEAN: a write that may have helped the actor still pollutes', () => {
   ]
   for (const [name, s] of cases)
     test(name, () => {
-      assert.equal(tieOf(s), 'tied')
-      assert.equal(decide(s), 'state_pollution')
+      const write = s.facts.find(f => f.exchangeId === 'g')
+      assert.equal(decide(s), `review:${write?.path}`)
     })
+
+  test('CLEAN: one that lifted a refusal keeps the lead out of review', () => {
+    assert.equal(decide(round([refused, strip()])), 'state_pollution')
+  })
 
   test('a grant to the actor beside the chain write', () => {
     const beside = { ...grant({ member: ACTOR }), exchangeId: 'g2' }
     const s = round([strip(), beside])
-    assert.equal(statePollutionOf(s, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE)
-    assert.equal(decide(s), 'state_pollution')
+    assert.equal(decide(s), 'review:/users/4/permission-edit,/roles/grant')
   })
 })

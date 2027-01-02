@@ -6,5 +6,6 @@ export const NO_SOURCE_FACTS: Tier2JudgedPass['source'] = {
   boardLeads: [],
   acquitted: new Set(),
   convicted: new Set(),
+  rootCauses: [],
   routes: [],
 }

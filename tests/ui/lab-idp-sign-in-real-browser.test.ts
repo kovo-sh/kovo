@@ -31,6 +31,7 @@ import { postForm, selfPostedForm, startIdpLab, verifiedClaims } from '../helper
 import type { IdpLab } from '../helpers/lab-idp-lab.ts'
 import { formPostIdp, signInFlowApp } from '../helpers/sign-in-flow-app.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 const ADA = { email: 'ada@app-a.test', password: 'real-idp-pass-ada-7c1' }
 const MALLORY = { email: 'mallory@app-b.test', password: 'real-idp-pass-mal-9d2' }
@@ -243,7 +244,6 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
     requestId: randomUUID(),
     name: 'Lab sign-in UI',
     seeds: [app.origin],
-    environment: 'local-lab',
   })
   registerLabVendorRoutes(
     store,
@@ -276,7 +276,7 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
       secret: account.password,
       canaryMarkers: [],
     })
-    return manager.authenticatePersona(store, projectId, personaId)
+    return manager.authenticatePersona(store, projectId, personaId).then(succeeded)
   }
 
   // A sign-in URL that redirects straight to the provider, and a page with one "continue" button.

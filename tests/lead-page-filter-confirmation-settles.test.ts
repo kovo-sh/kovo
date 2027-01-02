@@ -70,7 +70,7 @@ function harness(t: TestContext) {
     const probe = { pathTemplate, probeMethod, probeDispatch, probeProtocolOp: null }
     const confirmed = board.markConfirmed({
       ...{ kind: 'floor', workerId: 'w1', oracle: 'bola', receiptId: `rc${++seq}` },
-      ...{ operationKey: confirmedSubjectOf(probe, undefined), origin: toCanonicalOrigin(A) },
+      ...{ operationKey: confirmedSubjectOf(probe), origin: toCanonicalOrigin(A) },
     })
     return confirmed?.kind === 'confirmed' ? confirmed.operationKey : null
   }
@@ -83,6 +83,7 @@ function harness(t: TestContext) {
       const [method, path] = split(op)
       const exchange = {
         ...{ exchangeId: `x${++seq}`, persona: 'mia', method, path, status: 403 },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${seq}`, foreignCanaryHits: [] },
       }
       adapter.foldExplore({

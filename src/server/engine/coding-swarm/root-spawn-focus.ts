@@ -13,25 +13,27 @@ import { renderWorkerFocusLines } from './coordinator-prompts.ts'
 import {
   attemptSlotLabel,
   renderSwarmBoardEvent,
+  type AttemptClaim,
   type AttemptGroup,
   type AttemptLease,
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
 import { boardLeadRows } from './root-finish-telemetry.ts'
+import type { LiveWorkerSlots } from './root-worker-slots.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
+import { assertNever } from './seam-contracts.ts'
 import {
   FORKED_PROVER_LINE,
   SUB_WORKER_DUTIES,
   workerDutyLine,
   type SubWorkerDuty,
-  type WorkerSource,
 } from './worker-mode.ts'
+import { forkBranchFactor } from './worker-prefix-fork.ts'
 
 /** One worker's focus (`attempt`, `lead` and `packet` all `null` = a plain spawn). */
 export interface SpawnFocus {
   readonly duty: SubWorkerDuty
-  readonly source: WorkerSource
   readonly attempt: AttemptGroup | null
   /** The worker whose context the prover was asked to open on (`null`: the auditor that posted its lead, if one did). */
   readonly forkFrom: string | null
@@ -54,7 +56,6 @@ export function parseSpawnFocus(
   args: Readonly<Record<string, unknown>>,
   board: SwarmBoard,
   leadPacket: LeadPacketReader,
-  source: WorkerSource,
 ): SpawnFocus | string {
   const { lead, attempt, mode } = args
   // A model that asks for a mode must read that there is none, never have the argument dropped.
@@ -73,7 +74,6 @@ export function parseSpawnFocus(
   const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
   return {
     duty,
-    source,
     attempt: parsedAttempt,
     forkFrom,
     lead: leadEvent,
@@ -108,7 +108,7 @@ export const focusedWorkerBrief = (
   f: SpawnFocus,
   lease: AttemptLease | null,
   brief: string,
-): string => briefOn(workerDutyLine(f.duty, f.source), f, lease, brief)
+): string => briefOn(workerDutyLine(f.duty), f, lease, brief)
 
 /** The same for a prover whose history already holds the source reading of the worker it forks: no step of it reads that again. */
 export const forkedProverBrief = (
@@ -129,6 +129,32 @@ function briefOn(
   })
   const source = f.packet === null ? [] : [renderAnchorPacket(f.packet)]
   return [dutyLine, ...lines, ...source, brief].join('\n')
+}
+
+/** ` attempt_fork_room=<n>`: how many forks of the attempt group the live slots still hold (empty: no attempt). */
+export const attemptForkRoom = (
+  { attempt }: SpawnFocus,
+  { provers, activeProvers }: LiveWorkerSlots,
+): string =>
+  attempt === null
+    ? ''
+    : ` attempt_fork_room=${forkBranchFactor(attempt.k, provers, activeProvers)}`
+
+/** Why a spawn got no pass@k slot of its attempt group. */
+export function attemptRefusal(
+  claim: Exclude<AttemptClaim, { readonly kind: 'claimed' }>,
+  { group, k }: AttemptGroup,
+  area: string,
+): string {
+  const refused = `[host facts] spawn_worker refused: attempt group '${group}'`
+  switch (claim.kind) {
+    case 'attempt_k_mismatch':
+      return `${refused} was declared with k=${claim.k}`
+    case 'slots_held':
+      return `${refused} has all k=${k} slots running on area '${area}'`
+    default:
+      return assertNever(claim, 'AttemptClaim')
+  }
 }
 
 /** ` attempt=<group>#<slot>/<k> lead=#<seq>` suffix of the spawn result (empty for a plain spawn). */

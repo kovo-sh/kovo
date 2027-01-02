@@ -2,6 +2,8 @@
  * Foreign-tenant peer arm + persona tenancy derivation (`choreography/neg-controls.ts`): host persona custody only,
  * a third-tenant `peer_denied` control reused or replayed once, and every miss failing closed.
  */
+import { err, ok } from '../src/server/core/fx/result.ts'
+import { noAnswer } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { dischargeNegControl } from '../src/server/kernel/causal/neg-control.ts'
@@ -82,7 +84,7 @@ function port(reply: (personaId: string) => RecordedProveExchange): {
       personaMap: PERSONAS,
       replayAsPersona: async id => {
         calls.push(id)
-        return reply(id)
+        return ok(reply(id))
       },
     },
   }
@@ -200,6 +202,21 @@ describe('armForeignTenantPeerControl', () => {
       baseInput([CREATE, PROBE]),
     )
     assert.deepEqual(boom, { ok: false, reason: 'replay_failed', error: 'econnreset' })
+    const failures = [
+      [noAnswer('socket hang up', 'ECONNRESET'), 'socket hang up'],
+      [
+        { kind: 'forgery_plane_unattested', reason: 'peer_self_success_unobserved' },
+        'forgery_plane_unattested:peer_self_success_unobserved',
+      ],
+    ] as const
+    for (const [failure, error] of failures)
+      assert.deepEqual(
+        await armForeignTenantPeerControl(
+          { personaMap: PERSONAS, replayAsPersona: async () => err(failure) },
+          baseInput([CREATE, PROBE]),
+        ),
+        { ok: false, reason: 'replay_failed', error },
+      )
     const unattested = await armForeignTenantPeerControl(port(() => assert.fail()).deps, {
       ...baseInput([CREATE, PROBE]),
       proberPersona: 'unassigned',

@@ -17,6 +17,7 @@ import {
   locatorStandIn,
   pageStandIn,
 } from './helpers/sign-in-browser-stand-in.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const [APP, OTHER] = ['https://app-a.example', 'https://app-b.example']
@@ -38,11 +39,11 @@ test('what the run may read follows its stored origins and status', t => {
   assert.deepEqual(reads(), [true, true, false])
   run.withdraw(OTHER)
   assert.deepEqual(reads(), [true, false, false])
-  run.stored.store.updateRun(run.run.id, { status: 'paused' })
+  placeRun(run.stored.store, run.run.id, { status: 'paused' })
   assert.deepEqual(reads(), [false, false, false])
 })
 
-test('what it may write follows its environment, tier, approval policy and leases', t => {
+test('what it may write follows its environment, tier and approval policy', t => {
   const lab = realGrant(t, { origins: ['http://127.0.0.1:9'] })
   assert.equal(mayWrite(lab, 'http://127.0.0.1:9', 'DELETE'), true)
   assert.equal(mayWrite(lab, 'http://127.0.0.1:9', 'DELETE', 'shared_explore'), false)
@@ -57,11 +58,6 @@ test('what it may write follows its environment, tier, approval policy and lease
     )
   const site = realGrant(t, { environment: 'public', origins: [APP] })
   assert.equal(mayWrite(site, APP, 'POST'), false)
-  const { store } = site.stored
-  store.grantApprovalLease(store.run(site.run.id), {
-    ...{ origin: APP, method: 'POST', pathAndQuery: '/api/notes/1' },
-  })
-  assert.equal(mayWrite(site, APP, 'POST'), true)
 })
 
 test('a request through the egress context is sent as the account and recorded by the product', async t => {

@@ -47,6 +47,7 @@ import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { closedSurvey, surveyStack } from './helpers/stack-survey.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const flagValues = (argv: readonly string[], flag: string): string[] =>
   argv.flatMap((word, at) => (argv[at - 1] === flag ? [word] : []))
@@ -159,7 +160,7 @@ const frozen = (
     ...{ env: {}, entrypoint: { kind: 'none' }, cmd: [], workdir: '', tmpfs: [] },
     quotas: { memoryBytes: UNLIMITED, cpus: UNLIMITED, pids: UNLIMITED },
   },
-  ...{ netnsOwner, readiness },
+  ...{ netnsOwner, readiness, volatility: { kind: 'on_disk' } },
 })
 const NET = 'net-app-a' as LiveNetworkId
 const own = (alias: string): SiblingNetnsOwner => ({
@@ -240,7 +241,7 @@ test('a clone that joins a sibling starts after it, with no name of its own; one
     frozen('backend', { kind: 'primary' }, serves(8000)),
     frozen('store', own('store'), serves(7001)),
   ]
-  const isolation = await startForkIsolation(io, { ...input, siblings }, ledger)
+  const isolation = clonedOrThrow(await startForkIsolation(io, { ...input, siblings }, ledger))
   const [store, helper] = [runOf('store:1'), runOf('helper:1')]
   assert.deepEqual(flagValues(store.argv, '--network'), [isolation.network])
   assert.deepEqual(flagValues(store.argv, '--network-alias'), ['store'])
@@ -442,14 +443,16 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
 
   const ledger: ForkLedger = { runId, created: [] }
   cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
-  const isolation = await startForkIsolation(
-    hostForkIo(io),
-    {
-      ...{ runId, servers: [], ...noSiblings(...survey.stack.networks), peers: [], signal },
-      ...{ siblings, helperImage: IMAGE },
-      ...{ resolver: { kind: 'engine_internal' } as const, readyTimeoutMs: 30_000 },
-    },
-    ledger,
+  const isolation = clonedOrThrow(
+    await startForkIsolation(
+      hostForkIo(io),
+      {
+        ...{ runId, servers: [], ...noSiblings(...survey.stack.networks), peers: [], signal },
+        ...{ siblings, helperImage: IMAGE },
+        ...{ resolver: { kind: 'engine_internal' } as const, readyTimeoutMs: 30_000 },
+      },
+      ledger,
+    ),
   )
   assert.deepEqual(isolation.siblings, [])
   const app = `kovo-lab-fork-${randomBytes(6).toString('hex')}`

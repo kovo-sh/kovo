@@ -4,12 +4,12 @@
  */
 import { DEFAULT_PROVIDER, isLocalModelEnvEnabled } from '../../../domain.ts'
 import { EgressGateway } from '../../boundary/egress/gateway.ts'
-import { registerLlmJudgePort } from '../../core/ports/llm-judge.ts'
 import {
   providerOptionsFor,
   resolveProfileContextWindow,
   resolveProfilePricing,
 } from '../../provider-runtime-policy.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
 import {
   noProviderTestSeams,
@@ -19,6 +19,7 @@ import {
   type ProviderTestSeams,
 } from './provider-core-options.ts'
 import {
+  type ConnectionFailure,
   openProviderPool,
   testProviderConnection,
   withTypedPoolFailures,
@@ -35,7 +36,6 @@ export {
   BudgetExceededError,
   LlmCallOverBudgetError,
   ProviderFailureError,
-  QuotaExhaustedError,
 } from './provider-core-errors.ts'
 export {
   defaultFirstEventTimeoutMs,
@@ -116,28 +116,6 @@ export async function testProvider(
   settings: ProviderConfig,
   record?: CallRecorder,
   testSeams: ProviderTestSeams = noProviderTestSeams,
-): Promise<{ ok: true }> {
+): Promise<Result<void, ConnectionFailure>> {
   return testProviderConnection(soloProfile(settings), record, testSeams)
 }
-
-// Boundary -> runtime inversion: the Tier-3 Safety Judge opens its single tool-less `fast` stream through this port.
-registerLlmJudgePort({
-  classifyFailure: classifyProviderFailure,
-  openFastStream: async (profiles, purpose, request, { runId, fetch, ...callbacks }) => {
-    const { resolveProfilePoolForRole } = await import('./model-settings.ts') // lazy: model-settings value-imports this module
-    const routed = resolveProfilePoolForRole('fast', profiles as readonly ResolvedModelProfile[])
-    const options = providerOptionsFor(runId, 'fast', purpose, {
-      ...callbacks,
-      maxCalls: 1,
-      maxTransportRetries: 0,
-      thinkingLevel: 'off',
-    })
-    const { models, model } = providerPool(
-      routed,
-      purpose,
-      options,
-      fetch ? { fetch } : noProviderTestSeams,
-    )
-    return models.stream(model, request)
-  },
-})

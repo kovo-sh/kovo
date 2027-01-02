@@ -99,11 +99,11 @@ function run(ledger = new RunSurfaceLedger()) {
       const paramSlots = slots.map(([location, name]) => ({ name, location }))
       adapter.seedDeclaredRoutes([{ method, pathTemplate, paramSlots } as never])
     },
-    /** The `unsentParams=` and `explored_only=` cells of a row. */
+    /** The `unsentParams=`, `explored_only=` and `testedBy=` cells of a row. */
     cells: (op: string) =>
-      renderFrontierItem(item(op), 'open')
+      renderFrontierItem(item(op), { kind: 'open' })
         .split('\t')
-        .filter(c => c.startsWith('unsentParams=') || c.startsWith('explored_only=')),
+        .filter(c => /^(unsentParams|explored_only|testedBy)=/.test(c)),
     row: (op: string) => item(op).row,
     owes: (op: string) => item(op).row.outstandingProofFamilies.includes('input_execution'),
   }
@@ -152,7 +152,7 @@ describe('a declared parameter', () => {
 })
 
 describe('input_execution', () => {
-  it('stays open on a sole declared parameter no verdict tested, and closes once one did', () => {
+  it('stays open on a sole declared parameter, and names the oracle once a verdict tested it', () => {
     const s = run()
     s.declare(OP, ['body', 'q'])
     s.explore(post('/search', { q: 'a' }))
@@ -161,22 +161,22 @@ describe('input_execution', () => {
     assert.equal(s.owes(OP), true)
     assert.deepEqual(s.cells(OP), ['explored_only=body:q'])
     s.prove({ probe: post('/search', { q: 'payload' }) })
-    assert.equal(s.owes(OP), false)
-    assert.deepEqual(s.cells(OP), [])
+    assert.equal(s.owes(OP), true, 'another input sink is still untried')
+    assert.deepEqual(s.cells(OP), ['testedBy=xss_stored(body:q)'])
   })
 
-  it('closes on several parameters once each was tested, whatever the order', () => {
+  it('stays open on several parameters once each was tested, whatever the order', () => {
     const s = run()
     s.declare(OP, ['body', 'q'], ['query', 'sort'])
     const base = post('/search?sort=asc', { q: 'a', note: 'n' })
     s.explore(base)
     s.prove({ probe: post('/search?sort=asc', { q: 'payload', note: 'n' }), controls: [base] })
-    assert.deepEqual(s.cells(OP), ['explored_only=query:sort'])
+    assert.deepEqual(s.cells(OP), ['explored_only=query:sort', 'testedBy=xss_stored(body:q)'])
     s.prove({ probe: post('/search?sort=payload', { q: 'a', note: 'n' }), controls: [base] })
-    assert.deepEqual(s.cells(OP), [])
+    assert.deepEqual(s.cells(OP), ['testedBy=xss_stored(body:q,query:sort)'])
     assert.equal(s.owes(OP), true, 'the undeclared `note` was sent and never tested')
     s.prove({ probe: post('/search?sort=asc', { q: 'a', note: 'payload' }), controls: [base] })
-    assert.equal(s.owes(OP), false)
+    assert.equal(s.owes(OP), true)
   })
 
   it('a proof of another family leaves the parameter explored only', () => {
@@ -200,7 +200,8 @@ describe('input_execution', () => {
     s.prove({ probe, controls: [control] })
     assert.deepEqual(s.cells(op), ['explored_only=query:inline'])
     s.prove({ probe: { path: '/files/7?inline=x' }, controls: [control] })
-    assert.equal(s.owes(op), false, 'one verdict tested the path, the other the query')
+    assert.deepEqual(s.cells(op), ['testedBy=xss_stored(query:inline)'])
+    assert.equal(s.owes(op), true)
   })
 
   it('survives a checkpoint, which names no undeclared parameter', () => {
@@ -218,7 +219,7 @@ describe('input_execution', () => {
     ledger.restore(read.surface)
     const resumed = run(ledger)
     resumed.declare(OP, ['body', 'q'], ['body', 'sort'])
-    assert.deepEqual(resumed.cells(OP), ['explored_only=body:sort'])
+    assert.deepEqual(resumed.cells(OP), ['explored_only=body:sort', 'testedBy=xss_stored(body:q)'])
     assert.equal(resumed.owes(OP), true)
   })
 

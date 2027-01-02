@@ -4,7 +4,7 @@
  *   - an operation a spec or schema declares without a parameter, and one with a single id in its path, leave the open work
  *     once their verdicts settle, confirmed or refuted alike; nothing closes where no spec speaks, the spec declares an input
  *     the host could not read, several path ids share rounds that name none, or the attempt was at fault;
- *   - a row, its lease and the lead on it share one name (`board-claim-names.ts`), which imports neither of its readers;
+ *   - a row and its lease share one name (`board-claim-names.ts`), which imports neither of its readers;
  *   - rows stand in first-seen order, and the footer states an unchanged count once;
  *   - the run still has one surface ledger, and the deleted modules stay deleted.
  */
@@ -21,10 +21,7 @@ import type { SurfaceProof } from '../src/server/core/coverage/surface-ledger-ty
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { parseCanonicalOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import {
-  claimNameOf,
-  leadNamesOperation,
-} from '../src/server/engine/coding-swarm/board-claim-names.ts'
+import { claimNameOf } from '../src/server/engine/coding-swarm/board-claim-names.ts'
 import { claimOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { ROOT_FOOTER_KEYS } from '../src/server/engine/coding-swarm/host-facts.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
@@ -114,6 +111,7 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
           },
         },
         [],
+        adapter.tally(),
       ),
     )
   return {
@@ -160,6 +158,12 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
       assert.match(bumps.join(), /^surface\.prove_outcome\./)
       return ledger.snapshot().operations.flatMap(o => o.proofs)
     },
+    /** The declared parameters of `GET template` an input verdict tested, each with the oracles of those verdicts. */
+    testedBy: (template: string): Readonly<Record<string, readonly string[]>> => {
+      const row = open().find(r => r.method === 'GET' && r.pathTemplate === template)
+      assert.ok(row?.params.kind === 'declared', template)
+      return Object.fromEntries(row.params.tested.map(p => [p.name, p.testedBy]))
+    },
     /** The families still open on `GET template`; `null` once it left the open work. */
     owed: (template: string): readonly string[] | null =>
       open().find(r => r.method === 'GET' && r.pathTemplate === template)
@@ -178,7 +182,7 @@ describe('an operation its spec declares without a parameter', () => {
   const PATH = '/api/status'
 
   for (const ending of ['confirmed', 'refuted'] as const)
-    it(`leaves the open work once every family is ${ending}`, t => {
+    it(`leaves the open work once every family is ${ending}, its input once confirmed`, t => {
       const s = surface(t)
       declare(s, PATH)
       s.answer('GET', PATH)
@@ -186,8 +190,12 @@ describe('an operation its spec declares without a parameter', () => {
       const [proof] = s.prove(PATH, 'xss_stored', ending)
       assert.equal(proof?.verdict.kind, ending === 'confirmed' ? 'confirmed' : 'kernel_judged')
       if (ending === 'refuted') assert.equal(proof?.reasonCode, 'public_operation_veto')
-      assert.deepEqual(s.owed(PATH), ['authz', 'header_contract'])
+      // A refutation rules out one sink, so the input stays owed until a confirmation.
+      const left = ending === 'confirmed' ? [] : ['input_execution']
+      assert.deepEqual(s.owed(PATH), ['authz', ...left, 'header_contract'])
       for (const oracle of ['intra_tenant_rbac', 'header_contract']) s.prove(PATH, oracle, ending)
+      assert.deepEqual(s.owed(PATH), left.length === 0 ? null : left)
+      if (ending === 'refuted') s.prove(PATH, 'query_differential', 'confirmed')
       assert.equal(s.owed(PATH), null)
       assert.equal(s.run('open').text, 'no open work')
     })
@@ -231,10 +239,10 @@ describe('an operation its spec declares without a parameter', () => {
     assert.ok(s.owed(PATH)?.includes('input_execution'))
   })
 
-  it('stays open in a resumed run until that run reads the spec again', t => {
+  it('a confirmation closes its input, and still does in a resumed run that has read no spec', t => {
     const first = surface(t)
     declare(first, PATH)
-    first.prove(PATH, 'xss_stored', 'refuted')
+    first.prove(PATH, 'xss_stored', 'confirmed')
     assert.deepEqual(first.owed(PATH), ['authz', 'header_contract'])
     const saved: unknown = JSON.parse(JSON.stringify(surfaceCheckpointOf(first.ledger.snapshot())))
     const read = parseSurfaceCheckpoint(saved)
@@ -242,7 +250,7 @@ describe('an operation its spec declares without a parameter', () => {
     const ledger = new RunSurfaceLedger()
     ledger.restore(read.surface)
     const resumed = surface(t, ledger)
-    assert.ok(resumed.owed(PATH)?.includes('input_execution'))
+    assert.deepEqual(resumed.owed(PATH), ['authz', 'header_contract'])
     declare(resumed, PATH)
     assert.deepEqual(resumed.owed(PATH), ['authz', 'header_contract'])
   })
@@ -332,7 +340,7 @@ describe('an operation whose served spec declares an input the host could not re
       assert.ok(s.owed(PATH)?.includes('input_execution'))
     })
 
-  it('clean twin: closes where every nested field was read, each kind of schema included', t => {
+  it('clean twin: every nested field was read, each kind of schema included, and the verdict names its oracle', t => {
     const node = { ...TIER, allOf: [{ $ref: '#/paths/~1api~1status/x-node' }] }
     for (const profile of [
       TIER,
@@ -344,18 +352,25 @@ describe('an operation whose served spec declares an input the host could not re
       const row = serve(s, { ...bodyOf({ profile }), 'x-node': node })
       assert.equal(row.paramRead, 'whole')
       proveTier(s)
-      assert.deepEqual(s.owed(PATH), ['authz', 'header_contract'])
+      assert.deepEqual(s.testedBy(PATH), { 'profile.tier': ['xss_stored'] })
+      assert.ok(s.owed(PATH)?.includes('input_execution'), 'its other sinks are untried')
     }
   })
 
-  it('clean twin: closes where every declaration was read', t => {
+  it('clean twin: every declaration was read, and only a confirmation closes the input', t => {
     const none = surface(t)
     assert.equal(serve(none, { get: { parameters: [] } }).paramRead, 'whole')
     none.prove(PATH, 'xss_stored', 'refuted')
+    assert.deepEqual(none.testedBy(PATH), {})
+    assert.ok(none.owed(PATH)?.includes('input_execution'))
+    none.prove(PATH, 'xss_stored', 'confirmed')
     assert.deepEqual(none.owed(PATH), ['authz', 'header_contract'])
     const one = surface(t)
     assert.equal(serve(one, { get: { parameters: [Q] } }).paramRead, 'whole')
     one.prove(`${PATH}?q=1`, 'xss_stored', 'refuted')
+    assert.deepEqual(one.testedBy(PATH), { q: ['xss_stored'] })
+    assert.ok(one.owed(PATH)?.includes('input_execution'))
+    one.prove(`${PATH}?q=1`, 'query_differential', 'confirmed')
     assert.deepEqual(one.owed(PATH), ['authz', 'header_contract'])
   })
 })
@@ -364,29 +379,31 @@ describe('an operation with ids in its path', () => {
   const [PATH, TEMPLATE] = ['/api/orgs/7/notes/9', '/api/orgs/:id/notes/:id']
   const IDS = [param('org', 'path'), param('note', 'path')]
 
-  for (const ending of ['confirmed', 'refuted'] as const) {
-    it(`closes its input once one round on its only id is ${ending}, then leaves the open work`, t => {
-      const s = surface(t)
-      declare(s, '/api/notes/{note}', param('note', 'path'))
-      s.answer('GET', '/api/notes/9')
-      s.prove('/api/notes/9', 'xss_stored', ending)
-      assert.deepEqual(s.owed('/api/notes/:id'), ['authz', 'header_contract'])
-      for (const oracle of ['intra_tenant_rbac', 'header_contract'])
-        s.prove('/api/notes/9', oracle, ending)
-      assert.equal(s.owed('/api/notes/:id'), null)
-    })
+  it('closes its input once a round on its only id is confirmed, never refuted, then leaves the open work', t => {
+    const s = surface(t)
+    declare(s, '/api/notes/{note}', param('note', 'path'))
+    s.answer('GET', '/api/notes/9')
+    s.prove('/api/notes/9', 'xss_stored', 'refuted')
+    assert.deepEqual(s.owed('/api/notes/:id'), ['authz', 'input_execution', 'header_contract'])
+    s.prove('/api/notes/9', 'file_boundary', 'confirmed')
+    assert.deepEqual(s.owed('/api/notes/:id'), ['authz', 'header_contract'])
+    for (const oracle of ['intra_tenant_rbac', 'header_contract'])
+      s.prove('/api/notes/9', oracle, 'refuted')
+    assert.equal(s.owed('/api/notes/:id'), null)
+  })
 
-    it(`stays open with two ids however many rounds are ${ending}: all may have tested one id`, t => {
-      const s = surface(t)
-      declare(s, '/api/orgs/{org}/notes/{note}', ...IDS)
-      s.answer('GET', PATH)
-      for (let round = 0; round < 3; round += 1) {
-        const proofs = s.prove(PATH, 'xss_stored', ending)
-        assert.ok(proofs.every(p => p.probedInput?.kind === 'unattributed'))
-        assert.ok(s.owed(TEMPLATE)?.includes('input_execution'), `round ${round + 1}`)
-      }
-    })
-  }
+  it('stays open with two ids however many rounds are refuted, and closes on a confirmation', t => {
+    const s = surface(t)
+    declare(s, '/api/orgs/{org}/notes/{note}', ...IDS)
+    s.answer('GET', PATH)
+    for (let round = 0; round < 3; round += 1) {
+      const proofs = s.prove(PATH, 'xss_stored', 'refuted')
+      assert.ok(proofs.every(p => p.probedInput?.kind === 'unattributed'))
+      assert.ok(s.owed(TEMPLATE)?.includes('input_execution'), `round ${round + 1}`)
+    }
+    s.prove(PATH, 'xss_stored', 'confirmed')
+    assert.deepEqual(s.owed(TEMPLATE), ['authz', 'header_contract'])
+  })
 
   it('stays open while a declared parameter beside the ids has no verdict of its own', t => {
     const s = surface(t)
@@ -410,20 +427,6 @@ describe('board claim names', () => {
       s.board.leads.frontierLeases().map(l => claimNameOf(l.claim)),
       [name],
     )
-  })
-
-  it('tell a lead on an operation from one on its literal sibling or another origin', () => {
-    const key = parseCanonicalOperationKey('GET /orders/:id')!
-    const lead = (routePath: string, origin = ORIGIN) =>
-      leadNamesOperation(
-        { origin, route: parseCanonicalOperationKey(`GET ${routePath}`), routePath },
-        { origin: ORIGIN, key },
-      )
-    assert.equal(lead('/orders/42'), true)
-    assert.equal(lead('/orders/export'), false)
-    assert.equal(lead('/orders/42', toCanonicalOrigin('http://app-b.test')!), false)
-    const unrouted = { origin: null, route: null, routePath: null }
-    assert.equal(leadNamesOperation(unrouted, { origin: ORIGIN, key }), false)
   })
 
   it('import neither the open list nor the board, at any depth', () => {
@@ -452,13 +455,17 @@ describe('raw facts, stated once', () => {
     assert.deepEqual(names, ['GET /plain', 'DELETE /items/:id', 'POST /drafts'])
   })
 
-  it('the footer repeats no unchanged count but the worker ones, and has no key for a deleted list', t => {
+  it('the footer repeats no unchanged count but the worker and open work ones, and has no key for a deleted list', t => {
     const s = surface(t)
     s.answer('POST', '/drafts', 201)
     const first = renderRootFooterDelta(s.footerSegments(), FRESH_ROOT_FOOTER)
-    assert.match(first.text, / open_work\(untried_2xx_writes=1 /)
+    const work = / (open_work\(untried_2xx_writes=1 .*\))$/.exec(first.text)?.[1]
+    assert.ok(work !== undefined, first.text)
     const again = renderRootFooterDelta(s.footerSegments(), first.state)
-    assert.equal(again.text, 'left=$10.00 (100%) / none active_children=0 idle_worker_slots=1')
+    assert.equal(
+      again.text,
+      `left=$10.00 (100%) / none active_children=0 idle_worker_slots=1 ${work}`,
+    )
     for (const key of ROOT_FOOTER_KEYS) assert.doesNotMatch(key, /^(unproved_|unvisited_graph_)/)
   })
 

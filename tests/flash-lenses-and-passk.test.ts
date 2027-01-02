@@ -107,7 +107,6 @@ describe('static prompt text', () => {
       {
         allowedOrigins: ['http://127.0.0.1:9'],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => [] },
         telemetry: { recordCounter: () => {} },
       },

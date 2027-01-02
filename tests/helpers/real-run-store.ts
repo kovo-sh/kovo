@@ -11,8 +11,10 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { asc } from 'drizzle-orm'
 import { events, projects, runs, secondOrderCanaries } from '../../src/server/storage/schema.ts'
+import { NO_ATTEMPTS } from '../../src/shared/unfinished-checks.ts'
 import type { Store } from '../../src/server/store.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
+import { placeRun } from './place-run.ts'
 import { openPrimedStore } from './store-template.ts'
 
 /** A stored run: its id, and any column the test cares about. */
@@ -72,17 +74,25 @@ export function realRunStore(
       ...{ id: projectId, workspaceId },
     })
     .run()
-  const addRun = (run: string | SeededRun): void => {
+  /** A new run waits for consent, as in the product; its own events then bring it into the state the test names. */
+  const addRun = (seed: string | SeededRun): void => {
+    const {
+      status = 'running',
+      phase = 'investigation',
+      ...run
+    } = typeof seed === 'string' ? { id: seed } : seed
     store.db
       .insert(runs)
       .values({
         ...{ originalGoal: 'seeded', goal: 'seeded', goalRevision: 0, scopeRevision: 0 },
-        ...{ coordinatorId: randomUUID(), phase: 'investigation', status: 'running' },
+        ...{ coordinatorId: randomUUID(), phase: 'consent', status: 'waiting' },
         ...{ approvedPersonaIds: [], candidates: [], approved: [], createdAt: Date.now() },
-        ...(typeof run === 'string' ? { id: run } : run),
+        proofAttempts: NO_ATTEMPTS,
+        ...run,
         ...{ projectId, workspaceId },
       })
       .run()
+    placeRun(store, run.id, { status, phase })
   }
   for (const run of seeded) addRun(run)
   return {

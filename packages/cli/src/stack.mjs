@@ -9,11 +9,11 @@ import { assertKnownRun, linkTerms, mintDashboardLink } from './dashboard-link.m
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
-  resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
+  onlyLooking, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError, whyNotStarted,
 } from './stack-engine.mjs'
 import { beforeNewServer, newServerWorks, orLabsAsBefore, unhealthyError } from './stack-back.mjs'
 import {
-  COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
+  COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 import { followWork, refusedError, watchRefusal } from './server-refusal.mjs'
 import { onlyOtherKovo, readEngine } from './stack-owner.mjs'
@@ -24,13 +24,15 @@ import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
 import { hasCopyGate } from './lab-copy-gate.mjs'
-import { labEngine } from './lab-engine.mjs'
+import { labEngine, labProjectName } from './lab-engine.mjs'
+import { hasNoStartRecord } from './lab-folders.mjs'
 import { emitWithNews } from './lab-news.mjs'
+import { isStartedByUp, planOf } from './lab-now.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
+import { capital, CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   assertImagePin, assertServerPin, nearestImageWarning, errorFixes,
 } from './server-pin.mjs'
@@ -47,15 +49,15 @@ import {
 export { STATE_FILE, readState }
 export {
   BUNDLED_COMPOSE, BUNDLED_COPIES, BUNDLED_SECCOMP, COMPOSE_FILE, COPIES_NETWORKS, COPIES_VOLUMES, COPY_GATE_SERVICE, DEFAULT_BIND,
-  DEFAULT_PORT, DEFAULT_PROJECT, LOCAL_LAB_FILE, PIN_FILE,
-  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, composeFiles, dataVolumeName, localLabConsent, materializeStack, pulledImages, readDotEnv,
-  recordPulledImage, renderLocalLabFile, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
+  DEFAULT_PORT, DEFAULT_PROJECT, PIN_FILE, RETIRED_LAB_FILE,
+  SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, composeFiles, dataVolumeName, materializeStack, pulledImages, readDotEnv,
+  recordPulledImage, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 export {
-  ManagedEngineError, UsersDockerDownError, compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, dockerTime, engineHome, isOwnEngine,
-  managedEngineError, nameStack, noUserSessionError, readContainerSessionToken, requireStack, resolveStackConfig, runCompose,
+  ManagedEngineError, UsersDockerDownError, compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, engineHome, isOwnEngine,
+  managedEngineError, nameStack, noUserSessionError, onlyLooking, readContainerSessionToken, requireStack, resolveStackConfig, runCompose,
   runStackDocker, stackDockerSocket, stackRuntime,
-  stoppedDistroError,
+  stoppedDistroError, whyNotStarted,
 } from './stack-engine.mjs'
 export {
   MIN_DOCKER_API_VERSION, assertChromiumSandbox, assertDockerPreflights, checkChromiumSandbox, checkDockerApiVersion,
@@ -64,22 +66,21 @@ export {
 export { pullProxyImage, pullStackImages }
 
 /**
- * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (the image this CLI
- * pins, same port and bind), waiting for /health. Callers invoke it only when the running server lacks the opt-in, so it
- * runs once. A tag an older CLI saved is not passed on: after a reinstall it would name a server this CLI refuses. Nobody asked for
- * this restart, so it turns private copies neither on nor off, whatever switch the command that needs it was given.
- * @returns {ReturnType<import('./lab-network.mjs').EnableLocalLab>}
+ * Start the `kovo` service for a lab boot through the normal `kovo up` path (the image this CLI pins, same port and bind), waiting
+ * for /health: it is off, or runs the image of an older CLI. A tag an older CLI saved is not passed on: after a reinstall it would
+ * name a server this CLI refuses. Nobody asked for this restart, so it turns private copies neither on nor off, whatever switch the
+ * command that needs it was given.
+ * @returns {Promise<{ kind: 'started' } | { kind: 'failed', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }>}
  */
-export async function enableLocalLab(ctx, home) {
-  writeAtomic(stackPaths(home).localLab, renderLocalLabFile())
+export async function restartServer(ctx, home) {
   try {
     await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home })
-    return { kind: 'enabled' }
+    return { kind: 'started' }
   } catch (error) {
     if (isQuestion(error)) throw error
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
     const message = String(error?.message ?? error).replace(/\.$/, '')
-    const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
+    const reason = redactText(`Kovo could not restart: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
     return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
 }
@@ -168,7 +169,7 @@ async function startServer(ctx, flags) {
     throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
   }
   // A stack with a name of its own has nothing of the user's under it.
-  const note = renamed ?? up.leftAlone ?? null
+  const leftAlone = renamed === null ? up.leftAlone ?? null : null
   const server = await recordServerPin(ctx, config, flags)
   const warning = nearestImageWarning(config.pin)
   if (warning) log(`[kovo] ${warning}`)
@@ -176,11 +177,14 @@ async function startServer(ctx, flags) {
   const summary = {
     dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files, server,
     warnings: [
-      ...(note === null ? [] : [{ code: renamed === null ? 'docker_left_alone' : 'docker_name_taken', message: note }]),
+      ...(renamed === null ? [] : [{ code: 'docker_name_taken', message: renamed }]),
+      ...(leftAlone === null ? [] : [{ code: 'docker_left_alone', message: leftAlone }]),
       ...(warning === null ? [] : [{ code: 'server_image_nearest', message: warning }]),
     ],
   }
-  if (flags.wait === false) return { config, note, summary: { ...summary, healthy: null } }
+  // `note`: done once, so no later start says it; `leftAlone`: each start looks for that.
+  const said = { note: renamed, leftAlone }
+  if (flags.wait === false) return { config, ...said, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
   const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused, followWork(ctx, config, flags))
   if (health.degraded) {
@@ -201,7 +205,7 @@ async function startServer(ctx, flags) {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
     summary.warnings.push({ code: 'chromium_sandbox_unchecked', message: `Chromium sandbox ${sandbox.detail}` })
   }
-  return { config, note, summary: { ...summary, healthy: true } }
+  return { config, ...said, summary: { ...summary, healthy: true } }
 }
 
 /**
@@ -285,23 +289,43 @@ export async function cmdDown(ctx, flags, emit = null) {
   return emit('error', `${failure} ${said.join(' ')}`, data, [{ text: hint, command: null }])
 }
 
+/** What starts a lab again after `kovo down`. @param {string} home @param {string | null} repo its app folder, when Kovo knows it */
+function nextStartText(ctx, home, repo) {
+  const plan = repo === null ? null : planOf(ctx, home, repo)
+  if (plan !== null && isStartedByUp(plan)) return 'The next `kovo up` or `kovo setup --json` starts it again.'
+  // `kovo lab boot` asks itself about a lab without a start record.
+  const isSaid = plan?.kind === 'held' && (plan.why === 'unreadable' || !hasNoStartRecord(home, labProjectName(repo)))
+  return isSaid ? plan.reason : 'To start it again, run `kovo lab boot --json` for its app.'
+}
+
 /**
  * Stop the labs, which use most of the memory, and say so. @returns {Promise<string[]>} those that still run, and why
  */
 async function stopLabsToo(ctx, config) {
   const stopped = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
-  if (stopped.kind === 'failed') return [`the labs, because Docker did not list them (${redactText(stopped.reason)})`]
   const failures = []
-  for (const { name, stop, returns } of stopped.labs) {
+  if (stopped.unsure !== null) {
+    failures.push('the background job that starts the labs')
+    ctx.err(`[kovo] ${capital(redactText(stopped.unsure))}.`)
+  }
+  if (stopped.kind === 'failed') return [...failures, `the labs, because Docker did not list them (${redactText(stopped.reason)})`]
+  for (const { name, repo, stop } of stopped.labs) {
+    if (stop.kind === 'failed' && 'isUnsure' in stop) {
+      failures.push(`the lab of ${name}`)
+      ctx.err(`[kovo] ${capital(redactText(stop.reason))}.`)
+      continue
+    }
     if (stop.kind === 'failed') {
       failures.push(`the lab of ${name} (${redactText(stop.reason)})`)
       // Said here too: a problem with the volumes ends the command with that instead.
       ctx.err(`[kovo] The lab of ${name} still runs: ${redactText(stop.reason)}`)
       continue
     }
-    const next = returns
-      ? 'The next `kovo up` or `kovo setup --json` starts it again.'
-      : 'To start it again, run `kovo lab boot --json` for its app.'
+    const next = nextStartText(ctx, config.home, repo)
+    if (stop.kind === 'had_waited') {
+      ctx.err(`[kovo] The lab of ${name} had not started again yet. ${next}`)
+      continue
+    }
     ctx.err(`[kovo] Stopped the lab of ${name}. Its containers and data were kept. ${next}`)
   }
   return failures
@@ -358,18 +382,22 @@ export function parseComposePs(text) {
   }))
 }
 
-/** `kovo status --url <url>`: the stack and its health. @param {Emit | null} [emit] */
-export async function cmdStatus(ctx, flags, emit = null) {
+/** `kovo status --url <url>`: the stack and its health. It starts nothing. @param {Emit | null} [emit] */
+export async function cmdStatus(caller, flags, emit = null) {
+  const ctx = onlyLooking(caller)
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   let services = []
   let composeError = null
-  const off = await offSinceDown(ctx, home)
-  if (off) {
-    composeError = offText(ctx)
-  } else if (existsSync(stackPaths(home).compose)) {
-    const ps = await compose(ctx, config, ['ps', '--all', '--format', 'json'])
-    if (ps.code === 0) {
+  /** Why Docker was not asked, as a sentence. @type {string | null} */
+  let off = (await offSinceDown(ctx, home)) ? offText(ctx) : null
+  if (off === null && existsSync(stackPaths(home).compose)) {
+    const ps = await compose(ctx, config, ['ps', '--all', '--format', 'json']).catch(error => {
+      off = `${whyNotStarted(error)}.`
+      return null
+    })
+    if (ps === null) composeError = off
+    else if (ps.code === 0) {
       try {
         services = parseComposePs(ps.stdout)
       } catch {
@@ -379,14 +407,16 @@ export async function cmdStatus(ctx, flags, emit = null) {
       composeError = String(ps.stderr || '').trim().split('\n').at(-1) || `exit ${ps.code}`
     }
   } else {
-    composeError = `no stack in ${home} (run \`kovo up\`)`
+    composeError = off ?? `no stack in ${home} (run \`kovo up\`)`
   }
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
   const health = await checkHealth(ctx, conn)
   const result = { dir: home, project: config.project, url: conn.origin, tag: config.tag, services, composeError, health }
   if (emit !== null) {
-    const why = off ? { text: 'Start Kovo again', command: 'kovo up --json' } : { text: 'Find out why', command: 'kovo doctor --json' }
-    const message = `Health of ${conn.origin}: ${describeHealth(health)}.${off && !health.ok ? ` ${offText(ctx)}` : ''}`
+    const why = off === null
+      ? { text: 'Find out why', command: 'kovo doctor --json' }
+      : { text: 'Start Kovo again', command: 'kovo up --json' }
+    const message = `Health of ${conn.origin}: ${describeHealth(health)}.${off !== null && !health.ok ? ` ${off}` : ''}`
     return emit(health.ok ? 'ok' : 'error', message, result, health.ok ? [] : [why])
   }
   ctx.out(`Stack dir : ${home}`)

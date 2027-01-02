@@ -109,7 +109,6 @@ test('a multi-tool turn ending in finish_scan commits its whole fan-out before t
 test('Root prompts own the full loop over the shared plane pointers, with a condition-gated spawn opening', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
-    targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
     maxChildren: 14,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -128,7 +127,6 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
     {
       allowedOrigins: ['http://127.0.0.1:9'],
       personas: [],
-      repo: null,
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     },

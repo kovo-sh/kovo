@@ -17,14 +17,17 @@ import {
   evaluateSignatureProvenanceGuard,
   hasBracketingBaselineDelta,
   isBoundReadbackDelta,
+  sha256Hex,
   verifyDerivedCryptoBindingWitness,
   type DerivedCryptoSource,
 } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { main } from '../scripts/check-host-order-window.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { compactJws } from './helpers/compact-jws.ts'
 
 const ORIGIN = 'https://api.example.test'
-const DIGEST = 'c'.repeat(64)
+const JWS = compactJws({ sub: 'service' })
+const DIGEST = sha256Hex(JWS)
 
 type Clock = { readonly startedAt: number; readonly endedAt: number } | null
 
@@ -52,7 +55,7 @@ function entry(
       pathAndQuery,
       status: 200,
       actor: { handle: actor, role: null, tenant: null, auth: 'bearer', sameSite: null },
-      requestHeaders: { 'content-type': 'application/json' },
+      requestHeaders: { 'content-type': 'application/json', 'x-service-token': JWS },
       json,
     },
   } as unknown as HostTranscriptEntry

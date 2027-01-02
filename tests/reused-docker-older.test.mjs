@@ -14,6 +14,7 @@ import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { copyRepo } from '../packages/cli/src/lab-server-copy.mjs'
 import * as tools from '../packages/cli/src/runtime/docker-tools.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { givenInput } from './helpers/given-input.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -100,7 +101,7 @@ test("the app's code is copied although the computer has no user with the server
         return bad(
           'Error response from daemon: getent unable to find entry "10001:10001" in passwd database\n',
         )
-      tar = options.input
+      tar = givenInput(options)
       return ok()
     },
   }

@@ -1,6 +1,6 @@
 /**
  * Actor-scoped open work (Rung 1, hermetic, `$0`, < 5s) over the real surface ledger and adapter:
- *   - an access verdict answers for the persona its probe was sent as, never for another one served there;
+ *   - one access verdict closes access control on its operation, and whoever it did not judge stays a raw fact there;
  *   - the prompts say what is never scored, when to fan out and to try unauthenticated, and gate nothing.
  */
 import assert from 'node:assert/strict'
@@ -17,7 +17,12 @@ import {
   type SwarmSessionKind,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
-import { accessOpenOps, servedOpenOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
+import {
+  accessFactsOn,
+  accessOpenOps,
+  servedOpenOps,
+  unjudgedPersonasOn,
+} from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
@@ -85,42 +90,41 @@ function surface() {
     /** Every operation here is one the source declares. */
     openSource: () => accessOpenOps(adapter.coverage().open_operations),
     unjudged: (op: string) => unjudgedPersonasOn(adapter.coverage().open_operations, op),
+    facts: (op: string) => accessFactsOn(adapter.coverage().open_operations, op),
     outstanding: () => adapter.tally().open.map(r => r.outstandingProofFamilies),
   }
 }
 
-describe('an access verdict answers for its own persona', () => {
+describe('one access verdict closes its operation', () => {
   const OP = 'GET /reports/:id'
 
-  it("persona B's 403 round never hides persona A's 200, until A is judged too", () => {
+  it("persona B's 403 round closes the row, and persona A's unjudged 200 stays a fact", () => {
     const s = surface()
     s.source(OP)
     s.answer('GET /reports/7', 'ada', 200)
     s.answer('GET /reports/7', 'mia', 403)
     s.judge('GET /reports/7', 'mia')
-    assert.deepEqual([s.openServed(), s.openSource()], [[OP], [OP]])
-    assert.deepEqual(s.unjudged(OP), ['ada'])
+    assert.deepEqual([s.openServed(), s.openSource(), s.unjudged(OP)], [[], [], []])
+    assert.deepEqual(s.facts(OP), ['ada:unjudged'])
     s.judge('GET /reports/7', 'ada')
-    assert.deepEqual([s.openServed(), s.openSource()], [[], []])
+    assert.deepEqual([s.openServed(), s.openSource(), s.facts(OP)], [[], [], []])
   })
 
-  it('every persona served 2xx is judged or confirmed before the row retires', () => {
+  it('no verdict on another family retires the row; the first one on access does', () => {
     const s = surface()
     for (const persona of ['mia', 'max']) s.answer('PATCH /orders/7', persona, 204)
     declareClosedSchema(s.ledger, A, 'PATCH /orders/7')
-    s.judge('PATCH /orders/7', 'mia', CONFIRMED)
-    assert.deepEqual(s.openServed(), ['PATCH /orders/:id'])
     s.judge('PATCH /orders/7', 'max', UNARMED)
-    s.judge('PATCH /orders/7', 'max', REJECTED, 'xss_stored')
+    s.judge('PATCH /orders/7', 'max', CONFIRMED, 'xss_stored')
     s.judge('PATCH /orders/7', 'max', REJECTED, 'open_redirect')
-    assert.deepEqual(s.openServed(), ['PATCH /orders/:id'], 'no kernel judged access as max')
-    assert.deepEqual(s.unjudged('PATCH /orders/:id'), ['max'])
+    assert.deepEqual(s.openServed(), ['PATCH /orders/:id'], 'no kernel judged access')
+    assert.deepEqual(s.unjudged('PATCH /orders/:id'), ['mia', 'max'])
     assert.deepEqual(
       s.outstanding(),
       [['authz']],
       'every asked family has a verdict and the operation is still listed',
     )
-    s.judge('PATCH /orders/7', 'max')
+    s.judge('PATCH /orders/7', 'mia', CONFIRMED)
     assert.deepEqual(s.openServed(), [])
     assert.deepEqual(s.adapter.coverage().open_operations, [])
   })
@@ -142,16 +146,19 @@ describe('an access verdict answers for its own persona', () => {
     s.answer('GET /reports/7', 'ada', 200)
     const resumed = surface()
     resumed.ledger.restore(s.ledger.snapshot())
-    assert.deepEqual(resumed.openSource(), [OP])
+    assert.deepEqual([resumed.openSource(), resumed.facts(OP)], [[], ['ada:unjudged']])
     resumed.judge('GET /reports/7', 'ada')
-    assert.deepEqual(resumed.openSource(), [])
+    assert.deepEqual([resumed.openSource(), resumed.facts(OP)], [[], []])
   })
 })
 
 describe('only a confirmation, a refutation or a sealed effect settles', () => {
   const OP = 'GET /reports/:id'
   const JUDGED_OPEN: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
-  const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
+  const SEALED: ProofSettlementState = {
+    ...{ kind: 'policy_sealed', outcome: 'open' },
+    ...{ sealed: { kind: 'unnamed' }, rounds: [] },
+  }
   const ALL = ['authz', 'input_execution', 'header_contract']
   for (const [reasonCode, verdict] of [
     ['baseline_already_authorized', JUDGED_OPEN], // a refuted-table code that faults the attempt
@@ -177,7 +184,7 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
       assert.equal(s.adapter.tally().open[0]?.proveAttempts, 3)
     })
 
-  it('a sealed effect retires access control for its own persona, and no other family', () => {
+  it('a sealed effect retires access control, and no other family', () => {
     const s = surface()
     s.source(OP)
     for (const persona of ['ada', 'mia']) s.answer('GET /reports/7', persona, 200)
@@ -185,12 +192,15 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
       for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
         s.judge('GET /reports/7', persona, SEALED, oracle, 'effect_policy_open')
     }
-    seal('ada')
-    assert.deepEqual([s.openServed(), s.openSource(), s.outstanding()], [[OP], [OP], [ALL]])
-    assert.deepEqual(s.unjudged(OP), ['mia'])
-    seal('mia')
-    assert.deepEqual([s.openServed(), s.openSource()], [[], []])
-    assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract']])
+    for (const [persona, facts] of [
+      ['ada', ['mia:unjudged']],
+      ['mia', []],
+    ] as const) {
+      seal(persona)
+      assert.deepEqual([s.openServed(), s.openSource(), s.unjudged(OP)], [[], [], []])
+      assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract']])
+      assert.deepEqual(s.facts(OP), facts)
+    }
     const proofs = s.adapter.coverage().operations.flatMap(o => o.proofs)
     assert.equal(proofs.length, 6, 'route-coverage.json keeps every raw round')
   })
@@ -200,16 +210,19 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
     ['actor_role_not_below_required', { kind: 'kernel_judged', outcome: 'not_applicable' }],
     [null, CONFIRMED],
   ] as const)
-    it(`${verdict.kind} ${reasonCode} retires its own family and persona only`, () => {
+    it(`${verdict.kind} ${reasonCode} retires its own family only`, () => {
       const s = surface()
       s.source(OP)
       for (const persona of ['ada', 'mia']) s.answer('GET /reports/7', persona, 200)
-      s.judge('GET /reports/7', 'ada', verdict, 'intra_tenant_rbac', reasonCode)
-      assert.deepEqual([s.openServed(), s.openSource(), s.outstanding()], [[OP], [OP], [ALL]])
-      assert.deepEqual(s.unjudged(OP), ['mia'])
-      s.judge('GET /reports/7', 'mia', verdict, 'intra_tenant_rbac', reasonCode)
-      assert.deepEqual([s.openServed(), s.openSource()], [[], []])
-      assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract']])
+      for (const [persona, facts] of [
+        ['ada', ['mia:unjudged']],
+        ['mia', []],
+      ] as const) {
+        s.judge('GET /reports/7', persona, verdict, 'intra_tenant_rbac', reasonCode)
+        assert.deepEqual([s.openServed(), s.openSource(), s.unjudged(OP)], [[], [], []])
+        assert.deepEqual(s.outstanding(), [['input_execution', 'header_contract']])
+        assert.deepEqual(s.facts(OP), facts)
+      }
     })
 
   it("another run's refutation settles nothing here", () => {
@@ -231,7 +244,6 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
 describe('prompt facts, never gates', () => {
   const brief = renderRootBrief({
     target: A,
-    targetMode: { kind: 'blackbox', liveBaseUrl: A },
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -240,7 +252,6 @@ describe('prompt facts, never gates', () => {
       {
         allowedOrigins: [A],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => [] },
         telemetry: { recordCounter: () => {} },
       },
@@ -265,8 +276,14 @@ describe('prompt facts, never gates', () => {
     const lines = brief.split('\n')
     const [open, ...others] = lines.filter(l => l.startsWith('Open work: '))
     assert.ok(open !== undefined && others.length === 0)
-    assert.match(open, /kovo-board open lists every row nobody else holds/)
-    assert.match(open, /kovo-board claim 'METHOD \/path' takes a row for one session/)
+    assert.match(
+      open,
+      /kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/,
+    )
+    assert.match(
+      open,
+      /kovo-board claim 'METHOD \/path' takes a row for one session, one at a time: claiming the next gives the last back/,
+    )
     const pull = lines.find(l => l.startsWith('Warm workers pull their own next row')) ?? ''
     assert.match(pull, /Spawn into an idle slot for an independent area/)
     assert.doesNotMatch(brief, /unownedOperations|do not brief it twice|spawn replacements/)

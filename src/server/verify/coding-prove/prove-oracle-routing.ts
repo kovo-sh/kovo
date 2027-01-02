@@ -11,6 +11,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
+import type { BoundKernel } from '../../kernel/index.ts'
 import {
   isOobLabel,
   labelToOracle,
@@ -404,6 +405,15 @@ export function resolveKernelVulnClass(
   return fallback !== undefined && settles(fallback) ? fallback : null
 }
 
+/** {@link resolveKernelVulnClass} over the specs `core`'s own kernel resolves. */
+export function kernelVulnClassOf(
+  core: { readonly kernel: Pick<BoundKernel, 'terminalOracles'> },
+  oracle: string,
+): string | null {
+  const specs = core.kernel.terminalOracles
+  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
+}
+
 /**
  * The kernel class a route settlement evaluates: the first of the script `mode`, the oracle name, then the route's
  * registry modes (declaration order) that the settlement's kernel class `domain` admits; `null` (fail closed) when
@@ -488,6 +498,12 @@ export function routesOfLabel(label: string): readonly ProveOracleDescriptor[] {
 /** The distinct questions a verdict of an oracle or sealed label answers (`[]`: no route speaks for it, so it answers none). */
 export function proofFamiliesOf(label: string): readonly ProofFamily[] {
   return [...new Set(routesOfLabel(label).map(r => r.proofFamily))]
+}
+
+/** Whether every route the sealed claim speaks for proves an access-control defect (a claim no route names does not). */
+export function isAuthzClaim(claim: string): boolean {
+  const families = proofFamiliesOf(claim)
+  return families.length > 0 && families.every(f => f === 'authz')
 }
 
 /**

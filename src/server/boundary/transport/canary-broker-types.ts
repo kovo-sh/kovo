@@ -311,11 +311,17 @@ export interface MintedCanary {
 export type CanaryResponseBodyMode = 'secret_readback' | 'imds_json' | 'declared_reply' | 'default'
 /**
  * The body a live readback token serves: its per-token secret document, or a host-validated declared reply
- * (`kovo.mint('oobCanary', { reply })`: exact bytes + content type, fixed at mint, never computed per request).
+ * (`kovo.mint('oobCanary', { reply })`: exact bytes, content type and optional content disposition, fixed at mint, never computed per request).
  */
 export type ReadbackReplyBody =
   | { readonly kind: 'secret' }
-  | { readonly kind: 'declared'; readonly bodyBytes: Uint8Array; readonly contentType: string }
+  | {
+      readonly kind: 'declared'
+      readonly bodyBytes: Uint8Array
+      readonly contentType: string
+      /** The reply's `content-disposition`, served verbatim; absent: the script declared none. */
+      readonly contentDisposition?: string
+    }
 /**
  * `internal_hit`: the internal sentinel served its readback secret on the dedicated internal listener. `imds_hit`
  * stays the simulated-IMDS receipt until the OOB custody kernel consumes `internal_hit` for both. `redirect_served`:

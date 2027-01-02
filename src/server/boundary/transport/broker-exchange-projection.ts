@@ -10,9 +10,9 @@ import {
   VaultCookieReissueLedger,
 } from './broker-vault-cookie-samesite.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
+import { projectRedactedPath } from '../../core/redact/redact-path-projection.ts'
 import { freezeHostArmIdentity, type HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { splitResponseCookies } from './broker-token-alone.ts'
-import { splitOmittedSetCookies } from './broker-host-cookie-custody.ts'
 import {
   companionRequestOf,
   isUnnamedAnswer,
@@ -92,9 +92,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     body: string | Buffer | undefined,
   ): void {
     // Asked with some of its cookies left out, the app may answer as to a new visitor: the jar keeps the session it has.
-    // A `401` to a hop that left cookies out by value is such an answer too.
-    const isUnkept = s.cookieOmission !== null && s.response.status === 401
-    if (isUnkept || isUnnamedAnswer(s.companionProof, s.response)) {
+    if (isUnnamedAnswer(s.companionProof, s.response)) {
       s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
       return
     }
@@ -139,11 +137,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       const { jar, url, vaultCookies } = s
       const { headers, status } = s.response
       const { stored, refused } =
-        only !== null
-          ? splitRenewalProofSetCookies(only, status, headers, url)
-          : s.cookieOmission !== null
-            ? splitOmittedSetCookies(s.cookieOmission, headers, url)
-            : splitResponseCookies(s.crossSite, headers, url)
+        only === null
+          ? splitResponseCookies(s.crossSite, headers, url)
+          : splitRenewalProofSetCookies(only, status, headers, url)
       s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
       const response = { ...s.response, headers: stored }
       const writes = vaultWritesOf(s)
@@ -357,7 +353,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     const sseOpen = {
       log: this.wireEventLogs.logFor(runKey),
       exchangeId: randomUUID(),
-      url: redact(`${url.origin}${url.pathname}`, effectiveSecrets),
+      url: projectRedactedPath(`${url.origin}${url.pathname}`, effectiveSecrets),
       status: response.status,
     }
     sseOpen.log.recordHttpExchangeEvent({
@@ -375,6 +371,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       personaHandle: personaHandle ?? null,
       provenance: s.wireCredentialProvenance,
     })
+    // The paths below are evidence: `redact()` keeps a signature the kernel compares. Readers that show or join them project
+    // them (`projectRedactedPath`), which gives the key the wire event above carries.
     const result: BrokerExchangeResult = {
       origin: s.initialOrigin,
       finalOrigin: url.origin,

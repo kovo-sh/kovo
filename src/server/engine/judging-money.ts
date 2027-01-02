@@ -37,6 +37,9 @@ interface AskingCase {
 
 const sum = (values: Iterable<number>): number => [...values].reduce((n, v) => n + v, 0)
 
+/** Where a found case is in the account, with the bytes of its first request. */
+type Place = { readonly kind: 'waiting' | 'open'; readonly requestBytes: number }
+
 /** What one judging, its check, and the checks per judging are taken to use. */
 interface Uses {
   readonly prices: JudgingPrices
@@ -75,9 +78,8 @@ export class JudgingMoney {
   isOpening = false
   /** `null`: the run judges nothing, so nothing is kept. */
   private prices: JudgingPrices | null = null
-  /** Request bytes per case. */
-  private readonly waiting = new Map<string, number>()
-  private readonly open = new Map<string, number>()
+  /** The found cases money is kept for. */
+  private readonly places = new Map<string, Place>()
   /** Cases whose judging is over. */
   private readonly judged = new Set<string>()
   /** Request bytes of the case opened last: the next one found is taken to be as large. */
@@ -105,25 +107,25 @@ export class JudgingMoney {
   stop(): void {
     this.prices = null
     this.isOpening = false
-    this.waiting.clear()
-    this.open.clear()
+    this.places.clear()
     for (const { answer } of this.asking.splice(0)) answer('not_paid')
   }
 
   /** The cases found and not yet opened, replacing those named before. */
   setWaiting(cases: ReadonlyMap<string, number>): void {
-    this.waiting.clear()
-    for (const [caseId, bytes] of cases) if (!this.open.has(caseId)) this.waiting.set(caseId, bytes)
+    for (const [caseId] of this.at('waiting')) this.places.delete(caseId)
+    for (const [caseId, requestBytes] of cases)
+      if (!this.places.has(caseId)) this.places.set(caseId, { kind: 'waiting', requestBytes })
   }
 
   /** Whether judgings are under way, or about to be: each gives back what it did not need once it ends. */
   get canGiveBack(): boolean {
-    return this.open.size > 0 || this.isOpening
+    return this.at('open').length > 0 || this.isOpening
   }
 
   /** Whether the run has found anything to judge so far. */
   get hasCases(): boolean {
-    return this.waiting.size + this.open.size + this.judged.size > 0
+    return this.places.size + this.judged.size > 0
   }
 
   /** One call of a judging was charged. */
@@ -151,16 +153,15 @@ export class JudgingMoney {
   keptUsd(): number {
     const uses = this.uses()
     if (uses === null) return 0
-    const waiting = sum([...this.waiting.values()].map(bytes => this.caseUsd(uses, bytes)))
+    const waiting = sum(this.at('waiting').map(([, bytes]) => this.caseUsd(uses, bytes)))
     return this.nextUsd(uses) + waiting + Math.max(0, this.openUsd(uses) - this.underWayUsd)
   }
 
   /** Open the case now if `freeUsd` pays for it beside the open ones. */
   tryOpen(caseId: string, requestBytes: number, freeUsd: number): boolean {
     if (!this.fits(requestBytes, freeUsd)) return false
-    this.waiting.delete(caseId)
     this.judged.delete(caseId)
-    this.open.set(caseId, requestBytes)
+    this.places.set(caseId, { kind: 'open', requestBytes })
     this.lastOpenedBytes = requestBytes
     return true
   }
@@ -185,17 +186,22 @@ export class JudgingMoney {
   answerAsking(freeUsd: number, callsUnderWay: number): void {
     for (let next = this.asking[0]; next !== undefined; next = this.asking[0]) {
       const paid = this.tryOpen(next.caseId, next.requestBytes, freeUsd)
-      if (!paid && (this.open.size > 0 || callsUnderWay > 0)) return
+      if (!paid && (this.at('open').length > 0 || callsUnderWay > 0)) return
       this.asking.shift()
-      if (!paid) this.waiting.delete(next.caseId)
+      if (!paid) this.places.delete(next.caseId)
       next.answer(paid ? 'paid' : 'not_paid')
     }
   }
 
   /** The case needs no money any more: its judging is over, or it will not be judged. */
   ended(caseId: string): void {
-    if (this.open.delete(caseId)) this.judged.add(caseId)
-    this.waiting.delete(caseId)
+    if (this.places.get(caseId)?.kind === 'open') this.judged.add(caseId)
+    this.places.delete(caseId)
+  }
+
+  /** The cases at one place, with their request bytes. */
+  private at(kind: Place['kind']): readonly (readonly [caseId: string, requestBytes: number])[] {
+    return [...this.places].flatMap(([id, p]) => (p.kind === kind ? [[id, p.requestBytes]] : []))
   }
 
   private fits(requestBytes: number, freeUsd: number): boolean {
@@ -217,7 +223,7 @@ export class JudgingMoney {
       checkUsd: check.count > 0 ? check.usd : prices.recordedUsd.check,
       checksPerJudging:
         judge.count > 0
-          ? check.count / (judge.count + this.open.size)
+          ? check.count / (judge.count + this.at('open').length)
           : RECORDED_JUDGING_USE.checksPerJudging,
     }
   }
@@ -230,7 +236,7 @@ export class JudgingMoney {
   /** What the open cases still need. */
   private openUsd(uses: Uses): number {
     return sum(
-      [...this.open].map(([id, bytes]) => this.caseUsd(uses, bytes, this.charges.judge.of(id))),
+      this.at('open').map(([id, bytes]) => this.caseUsd(uses, bytes, this.charges.judge.of(id))),
     )
   }
 

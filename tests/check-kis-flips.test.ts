@@ -1,20 +1,29 @@
 /**
  * `scripts/check-kis-flips.mts` real-process contract: persisted `kernel_input_snapshots` rows replayed against the
  * current kernel report flips (recorded reject -> replay confirm), fail-closed regressions (recorded confirm -> replay
- * reject, exit 1 under `--fail-on-regression`), the remaining veto code, and a clean zero-snapshot run.
+ * reject, exit 1 under `--fail-on-regression`), the remaining veto code, and a clean zero-snapshot run. A round the host
+ * refused is counted apart from one whose kernel input was lost, and only `--require-complete` turns an incomplete replay
+ * into exit 2. One run per exit code (0, 1, 2) is a real process (`cli`); the others call the same `main` here (`cliHere`).
  */
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { main } from '../scripts/check-kis-flips.mts'
+import { exactEnv, runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
   type KernelInputSnapshotV1,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  captureHostGapSnapshot,
+  captureKernelCapsuleLostSnapshot,
+  type HostGapRound,
+} from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { MEMBER_FP, OWNER_FP, roleCapsule, roleRound } from './helpers/proof-gt-rbac-cassette.ts'
 import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import { asRetiredRoleMutation } from './helpers/retired-role-mutation-capsule.ts'
@@ -38,11 +47,12 @@ function recorded(superiorFp: string, verdict: 'confirmed' | string): KernelInpu
 function runsDir(
   t: TestContext,
   apps: Record<string, readonly KernelInputSnapshotV1[] | null>,
+  cell: readonly string[] = ['white_box', 'agentic'],
 ): string {
   const root = mkdtempSync(join(tmpdir(), 'kis-flips-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const [app, snapshots] of Object.entries(apps)) {
-    const path = join(root, app, 'white_box', 'agentic', 'data', 'kovo.sqlite')
+    const path = join(root, app, ...cell, 'data', 'kovo.sqlite')
     mkdirSync(dirname(path), { recursive: true })
     using db = new DatabaseSync(path)
     if (snapshots === null) continue
@@ -71,12 +81,17 @@ function runsDir(
 
 const cli = (t: TestContext, args: readonly string[], env?: NodeJS.ProcessEnv) =>
   spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal, env })
+const cliHere = (args: readonly string[], env: NodeJS.ProcessEnv = process.env) =>
+  runCliInProcess(main, args, { cwd: REPO_ROOT, env: exactEnv(env), script: CLI })
 
 interface Report {
+  outcome: string
+  gaps: string[]
+  cohorts: { cohort: string; cleanTwinSnapshotsEvaluated: number; cleanTwinFPs: number }[]
   apps: {
     app: string
     snapshots: number
-    flipped: number
+    flips: number
     regressions: number
     topRemainingVeto: string | null
   }[]
@@ -85,8 +100,12 @@ interface Report {
     replayed: number
     beforeConfirmed: number
     afterConfirmed: number
-    invalidSnapshots: number
-    unsupportedSnapshots: number
+    integrityRejected: number
+    unsupportedOracle: number
+    hostGap: number
+    capsuleLost: number
+    cleanTwinSnapshotsEvaluated: number
+    cleanTwinFPs: number
   }
   changes: {
     kind: string
@@ -113,15 +132,15 @@ test('flip, regression, and remaining veto are reported per app; --fail-on-regre
   const [json, gated, onlyFlips] = await Promise.all([
     cli(t, ['--runs-dir', root, '--json']),
     cli(t, ['--runs-dir', root, '--fail-on-regression']),
-    cli(t, ['--sqlite', flipDb, '--fail-on-regression', '--json']),
+    cliHere(['--sqlite', flipDb, '--fail-on-regression', '--json']),
   ])
   assert.equal(json.status, 0, json.stderr)
   const report = JSON.parse(json.stdout) as Report
   const flip = report.apps.find(a => a.app.startsWith('flipapp'))!
   const regress = report.apps.find(a => a.app.startsWith('regressapp'))!
-  assert.deepEqual([flip.snapshots, flip.flipped, flip.regressions], [2, 1, 0])
+  assert.deepEqual([flip.snapshots, flip.flips, flip.regressions], [2, 1, 0])
   assert.equal(flip.topRemainingVeto, liveReject.outcome)
-  assert.deepEqual([regress.flipped, regress.regressions], [0, 1])
+  assert.deepEqual([regress.flips, regress.regressions], [0, 1])
   assert.deepEqual(
     [
       report.totals.snapshots,
@@ -166,11 +185,11 @@ test('recorded capsules of the retired role-defining mutation claim all replay, 
       ),
     ),
   )
-  const r = await cli(t, ['--runs-dir', runsDir(t, { retiredapp: retired }), '--json'])
+  const r = await cliHere(['--runs-dir', runsDir(t, { retiredapp: retired }), '--json'])
   assert.equal(r.status, 0, r.stderr)
   const { totals, changes } = JSON.parse(r.stdout) as Report
   assert.deepEqual(
-    [totals.snapshots, totals.replayed, totals.invalidSnapshots, totals.unsupportedSnapshots],
+    [totals.snapshots, totals.replayed, totals.integrityRejected, totals.unsupportedOracle],
     [2, 2, 0, 0],
   )
   assert.deepEqual([totals.beforeConfirmed, totals.afterConfirmed], [1, 0])
@@ -183,8 +202,8 @@ test('recorded capsules of the retired role-defining mutation claim all replay, 
 test('zero snapshots (missing table or empty runs dir) is a clean exit 0', async t => {
   const root = runsDir(t, { emptyapp: null, notable: [] })
   const [r, json] = await Promise.all([
-    cli(t, ['--runs-dir', root, '--fail-on-regression']),
-    cli(t, ['--runs-dir', root, '--json']),
+    cliHere(['--runs-dir', root, '--fail-on-regression']),
+    cliHere(['--runs-dir', root, '--json']),
   ])
   assert.equal(r.status, 0, r.stderr)
   assert.ok(r.stdout.includes('No kernel_input_snapshots rows found'), r.stdout)
@@ -224,7 +243,7 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
     )
   }
   utimesSync(old, new Date(1_000_000), new Date(1_000_000))
-  const r = await cli(t, ['--json'], env)
+  const r = await cliHere(['--json'], env)
   assert.equal(r.status, 0, r.stderr)
   const report = JSON.parse(r.stdout) as Report & { runsDir: string }
   assert.equal(report.runsDir, fresh)
@@ -232,8 +251,8 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
     report.changes.map(c => c.kind),
     ['flip'],
   )
-  assert.equal((await cli(t, ['--fail-on-regression'], env)).status, 0)
-  assert.equal((await cli(t, ['--fail-on-drift'], env)).status, 1, 'a flip is drift')
+  assert.equal((await cliHere(['--fail-on-regression'], env)).status, 0)
+  assert.equal((await cliHere(['--fail-on-drift'], env)).status, 1, 'a flip is drift')
 
   // The recall canary's own root is searched too; a newer dir that kept only its race reports is passed over.
   const canaries = join(home, '.cache', 'kovo', 'canaries')
@@ -247,7 +266,100 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
     new Date(Date.now() + 120_000),
     new Date(Date.now() + 120_000),
   )
-  const newest = await cli(t, ['--json'], env)
+  const newest = await cliHere(['--json'], env)
   assert.equal(newest.status, 0, newest.stderr)
   assert.equal((JSON.parse(newest.stdout) as { runsDir: string }).runsDir, kept)
+})
+
+/** The live verdict of `superiorFp`'s round, recorded as this kernel judges it. */
+const live = (superiorFp: string): KernelInputSnapshotV1 =>
+  sanitizeKernelInputSnapshot(roleCapsule(superiorFp, 'GET /api/reports/{id}'))
+
+/** Runs whose directory is their own label, so `<app>-clean-twin` reads as the clean twin of `<app>`. */
+const pairDir = (t: TestContext, apps: Parameters<typeof runsDir>[1]) => runsDir(t, apps, [])
+
+function unsavedRounds() {
+  const { facts, claims } = live(MEMBER_FP)
+  const round: HostGapRound = {
+    ...{ oracle: 'tenancy_canary', reasonCode: 'causal_write_unarmed', reason: 'unarmed' },
+    ...{ missingFact: null, facts, claims, canaries: [] },
+  }
+  return {
+    hostGap: captureHostGapSnapshot(round),
+    capsuleLost: captureKernelCapsuleLostSnapshot(round),
+  }
+}
+
+const ALL_GATES = ['--fail-on-regression', '--fail-on-drift', '--fail-on-fp']
+
+test('a host gap leaves the replay complete; a lost capsule fails it, by exit 2 only under --require-complete', async t => {
+  const { hostGap, capsuleLost } = unsavedRounds()
+  const gapped = pairDir(t, {
+    'app-a': [live(OWNER_FP), hostGap],
+    'app-a-clean-twin': [live(MEMBER_FP)],
+  })
+  const lost = pairDir(t, {
+    'app-a': [live(OWNER_FP), hostGap],
+    'app-a-clean-twin': [live(MEMBER_FP), capsuleLost],
+  })
+  const strict = ['--require-complete', ...ALL_GATES, '--json']
+  const [complete, incomplete, ungated, text] = await Promise.all([
+    cliHere(['--runs-dir', gapped, ...strict]),
+    cli(t, ['--runs-dir', lost, ...strict]),
+    cliHere(['--runs-dir', lost, ...ALL_GATES, '--json']),
+    cliHere(['--runs-dir', lost]),
+  ])
+  const read = (r: { stdout: string }) => {
+    const { outcome, totals } = JSON.parse(r.stdout) as Report
+    return [outcome, totals.replayed, totals.hostGap, totals.capsuleLost]
+  }
+  assert.equal(complete.status, 0, complete.stderr)
+  assert.deepEqual(read(complete), ['complete', 2, 1, 0])
+  assert.equal(incomplete.status, 2, incomplete.stderr)
+  assert.deepEqual(read(incomplete), ['capsule_lost', 2, 1, 1])
+  assert.equal(
+    ungated.status,
+    0,
+    'without --require-complete a lost capsule is reported, never graded',
+  )
+  assert.deepEqual(read(ungated), read(incomplete))
+  assert.equal(text.status, 0, text.stderr)
+  assert.match(text.stdout, /^Kernel rounds whose capsule was not saved: 1 snapshots\.$/m)
+  assert.match(text.stdout, /^Replay outcome: capsule_lost$/m)
+})
+
+test('--fail-on-fp exits 1 on a confirming clean twin, before any incompleteness; the target never counts', async t => {
+  const { capsuleLost } = unsavedRounds()
+  const root = pairDir(t, {
+    'app-a': [live(OWNER_FP)],
+    'app-a-clean-twin': [live(MEMBER_FP), live(OWNER_FP), capsuleLost],
+  })
+  const [gated, strict, open] = await Promise.all([
+    cliHere(['--runs-dir', root, '--fail-on-fp', '--json']),
+    cliHere(['--runs-dir', root, '--fail-on-fp', '--require-complete']),
+    cliHere(['--runs-dir', root, '--fail-on-regression']),
+  ])
+  assert.deepEqual([gated.status, strict.status, open.status], [1, 1, 0])
+  const { cohorts, totals } = JSON.parse(gated.stdout) as Report
+  assert.deepEqual([totals.cleanTwinSnapshotsEvaluated, totals.cleanTwinFPs], [2, 1])
+  assert.deepEqual(cohorts, [{ cohort: 'app-a', cleanTwinSnapshotsEvaluated: 2, cleanTwinFPs: 1 }])
+})
+
+test('zero snapshots is exit 2 under --require-complete; an unreadable database is exit 2 with no flag', async t => {
+  const empty = pairDir(t, { emptyapp: null })
+  const broken = pairDir(t, { 'app-a': [live(OWNER_FP)], 'app-b': null })
+  writeFileSync(
+    join(broken, 'app-b', 'data', 'kovo.sqlite'),
+    'not a database, only text that is long enough to be read as a header',
+  )
+  const [none, torn] = await Promise.all([
+    cliHere(['--runs-dir', empty, '--require-complete', '--json']),
+    cliHere(['--runs-dir', broken, '--json']),
+  ])
+  assert.equal(none.status, 2, none.stderr)
+  assert.equal((JSON.parse(none.stdout) as Report).outcome, 'empty')
+  assert.equal(torn.status, 2)
+  assert.match(torn.stderr, /unreadable .*app-b.*not a database/)
+  // The readable database beside it is still replayed and reported.
+  assert.equal((JSON.parse(torn.stdout) as Report).totals.replayed, 1)
 })

@@ -9,9 +9,11 @@ import { parseAgentEnvelope } from '../../src/shared/agent-contract/envelope.ts'
 import { looksAtDrives, NO_DRIVES } from './closed-distro.ts'
 import { repeatedFacts } from './envelope-repeats.ts'
 import './no-outside-fetch.ts'
+import { runUntilItWaits } from './job-turn.ts'
 import { fittingRunner } from './windows-command-line.ts'
 import { userPathRegistry } from './windows-user-path.ts'
 
+type JobClock = { sleep: (ms: number) => Promise<void> }
 type Runner = (command: string, args: string[], options?: object) => Promise<unknown>
 
 const cliModule = '../../packages/cli/src/cli.mjs'
@@ -62,6 +64,8 @@ export function harness(t: TestContext, platform = 'linux') {
   const calls: string[] = []
   const win: string[] = []
   const vm: string[] = []
+  /** The jobs that had to wait for their turn: a command of the harness ends with them. */
+  const behind: Promise<unknown>[] = []
   const userPath = userPathRegistry()
   const toasts: { title: string; body: string; url?: string }[] = []
   const model = {
@@ -70,6 +74,7 @@ export function harness(t: TestContext, platform = 'linux') {
     profileId: 'profile',
     profileName: 'OpenRouter',
     model: 'deepseek/deepseek-v4.1-flash-1017',
+    said: [],
     credit: { kind: 'ok', balanceUsd: 2 },
   }
   const readyRuntime = {
@@ -86,7 +91,11 @@ export function harness(t: TestContext, platform = 'linux') {
     spawnJob:
       (ctx: unknown, deps: unknown) =>
       async (jobHome: string, name: string, task: unknown, startedAt: number) => {
-        await jobs.runJobTask(ctx, jobHome, name, task, deps, startedAt)
+        const { ends, pauses } = runUntilItWaits(ctx as JobClock, name, own =>
+          jobs.runJobTask(own, jobHome, name, task, deps, startedAt),
+        )
+        await pauses
+        behind.push(ends) // Only now: a test may hold a job back until the command has answered.
         return process.pid
       },
     labLive: async (): Promise<Record<string, unknown>> => ({ kind: 'live' }),
@@ -198,6 +207,7 @@ export function harness(t: TestContext, platform = 'linux') {
     }),
     // The server has no other model than the one that setup saves.
     listSavedModels: async (): Promise<Record<string, unknown>[]> => [],
+    listSavedKeys: async (): Promise<Record<string, unknown>[]> => [],
     saveOpenRouter: async (
       _ctx: unknown,
       _conn: unknown,
@@ -298,6 +308,7 @@ export function harness(t: TestContext, platform = 'linux') {
         ),
       ),
     })
+    await Promise.all(behind.splice(0))
     const envelope = args.includes('--json') ? parseAgentEnvelope(JSON.parse(stdout.trim())) : null
     if (envelope) {
       assert.equal(stdout.trim().split('\n').length, 1)
@@ -337,6 +348,16 @@ export function harness(t: TestContext, platform = 'linux') {
     model,
     localUrl,
   }
+}
+
+/** The listener of a browser sign-in has saved this key in the server, which has it from then on. */
+export function serverHasKeyOf(
+  h: { setup: { listSavedModels: () => Promise<Record<string, unknown>[]> } },
+  profile: { profileId: string; profileName: string; model: string },
+) {
+  const { profileId: id, profileName: name, model } = profile
+  const endpoint = 'https://openrouter.ai/api/v1'
+  h.setup.listSavedModels = async () => [{ id, name, model, endpoint, enabled: true }]
 }
 
 /** A Windows harness parked on restart_required until `state.rebooted`; the engine exists only after it. */

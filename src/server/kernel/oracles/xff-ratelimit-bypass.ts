@@ -16,6 +16,7 @@ import {
   readUniqueIntHeaders,
   type RateLimitHeadersLike,
 } from './anti-abuse-parity.ts'
+import { canonicalizeIp, isPrivateOrLocalIp, type CanonicalIp } from '../support/client-ip.ts'
 import {
   CONTROL_OR_SPACE_RE,
   isHostVerifiedExchangeWitness,
@@ -106,6 +107,7 @@ export type XffRatelimitRejectCode =
   | 'throttle_streak_too_short'
   | 'trace_id_partition'
   | 'unverified_exchange'
+  | 'private_egress_untrusted_proxy_chain'
   | 'xff_malformed_input'
   | 'xff_missing_reset_evidence'
 
@@ -149,6 +151,10 @@ type ClientIdentityFormat = 'ip_chain' | 'forwarded'
 interface ParsedXff {
   format: ClientIdentityFormat
   canonicalChain: string
+  /** Canonical IP of each hop, leftmost (client) first. */
+  readonly hops: readonly CanonicalIp[]
+  /** Each hop's exact wire text, letter case and spaces included: an app may key or match on this text, not on the IP. */
+  readonly rawHops: readonly string[]
   clientIp: string
   /** Canonical non-`for` RFC 7239 parameters across all hops (empty for bare IP chains or `for`-only headers). */
   nonForParams: string
@@ -177,8 +183,6 @@ const MAX_EPOCH_MS = 9_999_999_999_999
 const EPOCH_SECONDS_THRESHOLD = 1_000_000_000
 const CREDENTIAL_FP_RE = /^[0-9a-f]{64}$/i
 const NON_NEG_INT_RE = /^\d+$/
-const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/
-const IPV6_HEX_GROUP_RE = /^[0-9a-f]{1,4}$/i
 const STRUCTURED_HEADER_CHAR_BOUND = 1024
 const STRUCTURED_SEGMENT_BOUND = 16
 const HEADER_CTL_RE = /[\u0000-\u0008\u000a-\u001f\u007f]/
@@ -213,63 +217,6 @@ const rej = (
   reason: string,
   ev: Record<string, unknown> = {},
 ) => rejectModernSaasVerdict('xff_ratelimit_bypass', `xff_${suffix}`, [need], reason, ev)
-
-function parseIpv4Bytes(raw: string): readonly [number, number, number, number] | null {
-  const parts = raw.split('.')
-  if (parts.length !== 4) return null
-  const nums: number[] = []
-  for (const part of parts) {
-    if (!IPV4_OCTET_RE.test(part)) return null
-    const n = Number(part)
-    if (n < 0 || n > 255) return null
-    nums.push(n)
-  }
-  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!]
-}
-
-function canonicalizeIp(raw: unknown): string | null {
-  const s = cleanStr(raw)
-  if (!s || CONTROL_OR_SPACE_RE.test(s) || /[\[\]%/]/.test(s)) return null
-  const v4 = parseIpv4Bytes(s)
-  if (v4) return v4.join('.')
-  if (!s.includes(':')) return null
-  const halves = s.split('::')
-  if (halves.length > 2) return null
-  const parseHalf = (half: string, allowV4Tail: boolean): number[] | null => {
-    if (!half) return []
-    const groups = half.split(':'),
-      out: number[] = []
-    for (let i = 0; i < groups.length; i += 1) {
-      const g = groups[i]!
-      if (allowV4Tail && i === groups.length - 1 && g.includes('.')) {
-        const tail = parseIpv4Bytes(g)
-        if (!tail) return null
-        out.push((tail[0] << 8) | tail[1], (tail[2] << 8) | tail[3])
-      } else {
-        if (!IPV6_HEX_GROUP_RE.test(g)) return null
-        out.push(Number.parseInt(g, 16))
-      }
-    }
-    return out
-  }
-  let words: number[]
-  if (halves.length === 2) {
-    const left = parseHalf(halves[0]!, false),
-      right = parseHalf(halves[1]!, true)
-    if (!left || !right) return null
-    const fill = 8 - (left.length + right.length)
-    if (fill < 1) return null
-    words = [...left, ...new Array<number>(fill).fill(0), ...right]
-  } else {
-    const full = parseHalf(s, true)
-    if (!full || full.length !== 8) return null
-    words = full
-  }
-  if (words.slice(0, 5).every(w => w === 0) && words[5] === 0xffff) {
-    return `${(words[6]! >> 8) & 0xff}.${words[6]! & 0xff}.${(words[7]! >> 8) & 0xff}.${words[7]! & 0xff}`
-  }
-  return words.map(w => w.toString(16).padStart(4, '0')).join(':')
-}
 
 function collectNonAxisHeaders(
   headers: HeadersLike,
@@ -309,7 +256,7 @@ const isPortToken = (raw: string): boolean => {
 }
 
 /** ORACLE-SHAPE-11: RFC 7239 node (`ip`, `ip:port`, `"[v6]:port"`); obfuscated/`unknown` nodes fail closed. */
-function forwardedNodeIp(raw: string): string | null {
+function forwardedNodeIp(raw: string): CanonicalIp | null {
   const node = raw.startsWith('"') ? parseSfString(raw) : raw
   if (!node) return null
   if (node.startsWith('[')) {
@@ -336,22 +283,26 @@ function parseForwardedParamValue(raw: string): string | null {
 /** One client-identity hop list: a bare IP chain, or RFC 7239 elements each carrying exactly one `for=` node. */
 function parseClientIdentityChain(value: string): ParsedXff | null {
   const isForwarded = value.includes('=')
-  const elements = isForwarded ? splitOutsideQuotes(value, ',') : value.split(',')
+  const elements = isForwarded ? splitRawOutsideQuotes(value, ',') : value.split(',')
   if (!elements) return null
-  const chain: string[] = []
+  const chain: CanonicalIp[] = []
+  const rawHops: string[] = []
   const hopParams: string[] = []
   let hasNonFor = false
-  for (const el of elements.map(e => e.trim())) {
+  for (const rawEl of elements) {
+    const el = rawEl.trim()
     if (!el) return null
     if (!isForwarded) {
       const ip = canonicalizeIp(el)
       if (!ip) return null
       chain.push(ip)
+      rawHops.push(rawEl)
       continue
     }
-    const pairs = splitOutsideQuotes(el, ';')
+    const pairs = splitRawOutsideQuotes(rawEl, ';')
     if (!pairs) return null
-    let forIp: string | null = null
+    let forIp: CanonicalIp | null = null
+    let rawFor = ''
     const seenKeys = new Set<string>()
     const extras: Array<[string, string]> = []
     for (const pair of pairs) {
@@ -364,6 +315,7 @@ function parseClientIdentityChain(value: string): ParsedXff | null {
       if (key === 'for') {
         forIp = forwardedNodeIp(rawVal)
         if (!forIp) return null
+        rawFor = pair.slice(eq + 1)
         continue
       }
       const val = parseForwardedParamValue(rawVal)
@@ -373,6 +325,7 @@ function parseClientIdentityChain(value: string): ParsedXff | null {
     }
     if (forIp === null) return null
     chain.push(forIp)
+    rawHops.push(rawFor)
     extras.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     hopParams.push(extras.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(';'))
   }
@@ -380,6 +333,8 @@ function parseClientIdentityChain(value: string): ParsedXff | null {
   return {
     format: isForwarded ? 'forwarded' : 'ip_chain',
     canonicalChain: chain.join(', '),
+    hops: chain,
+    rawHops,
     clientIp: chain[0]!,
     nonForParams: hasNonFor ? hopParams.map((p, i) => `${i}:${p}`).join('|') : '',
   }
@@ -419,7 +374,8 @@ function parseClientIdentityHeader(
   }
 }
 
-function splitOutsideQuotes(raw: string, delimiter: ',' | ';'): string[] | null {
+/** The exact text between delimiters that sit outside quoted strings, spaces included. */
+function splitRawOutsideQuotes(raw: string, delimiter: ',' | ';'): string[] | null {
   const parts: string[] = []
   let inQuotes = false,
     escaped = false,
@@ -434,15 +390,18 @@ function splitOutsideQuotes(raw: string, delimiter: ',' | ';'): string[] | null 
       else if (ch === '"') inQuotes = false
     } else if (ch === '"') inQuotes = true
     else if (ch === delimiter) {
-      parts.push(raw.slice(start, i).trim())
+      parts.push(raw.slice(start, i))
       if (parts.length >= STRUCTURED_SEGMENT_BOUND) return null
       start = i + 1
     }
   }
   if (inQuotes || escaped) return null
-  parts.push(raw.slice(start).trim())
+  parts.push(raw.slice(start))
   return parts
 }
+
+const splitOutsideQuotes = (raw: string, delimiter: ',' | ';'): string[] | null =>
+  splitRawOutsideQuotes(raw, delimiter)?.map(part => part.trim()) ?? null
 
 function parseSfString(raw: string): string | null {
   if (raw.length < 2 || raw[0] !== '"' || raw[raw.length - 1] !== '"') return null
@@ -807,13 +766,54 @@ function baselineIdentityAt(
   return { kind: 'identity', parsed: first }
 }
 
+/**
+ * An IPv4 hop written as IPv4-mapped IPv6. `::ffff:0:0/96` is itself a special-purpose block, so a standard library may
+ * call the hop private whatever IPv4 address it holds. (`ip:port` has one colon, any IPv6 text at least two.)
+ */
+const isIpv4MappedSpelling = (hop: CanonicalIp, raw: string): boolean =>
+  !hop.includes(':') && raw.split(':').length > 2
+
+/** Fixed public hops a private-peer proof keeps at the right of every chain. */
+const FIXED_TRAILING_HOPS = 3
+
+/**
+ * From a private or loopback socket the host looks like the app's own reverse proxy, so an app that trusts private peers
+ * (or its nearest 1..3 hops) correctly reads the client address we wrote. Only a rotation to the left of three identical
+ * public hops shows that the app reads an address no such setting trusts. Identical means the same text too: a limiter
+ * keyed on the header text gives `8.8.8.1` and `::ffff:8.8.8.1` separate buckets, whoever wrote the client address.
+ */
+function rotatesLeftOfFixedPublicHops(
+  axis: SpoofAxis,
+  baselineArms: readonly XffRateLimitExchange[],
+  spoofArms: readonly XffRateLimitExchange[],
+): boolean {
+  const name = axisName(axis)
+  if (name !== 'x-forwarded-for' && name !== 'forwarded') return false
+  const chainOf = (ex: XffRateLimitExchange) =>
+    parseClientIdentityHeader(ex.requestHeaders, axis).parsed
+  const spoofs = spoofArms.map(chainOf)
+  const chains = [...baselineArms.map(chainOf), ...spoofs]
+  const first = chains[0]
+  if (!first || first.hops.length < FIXED_TRAILING_HOPS) return false
+  if (!spoofs.every(c => c !== null && c.hops.length > FIXED_TRAILING_HOPS)) return false
+  const hops = first.hops.slice(-FIXED_TRAILING_HOPS)
+  const rawHops = first.rawHops.slice(-FIXED_TRAILING_HOPS)
+  if (hops.some((hop, i) => isPrivateOrLocalIp(hop) || isIpv4MappedSpelling(hop, rawHops[i]!)))
+    return false
+  const sameTail = (tail: readonly string[], expected: readonly string[]): boolean =>
+    expected.every((hop, i) => hop === tail.at(i - FIXED_TRAILING_HOPS))
+  return chains.every(c => c !== null && sameTail(c.hops, hops) && sameTail(c.rawHops, rawHops))
+}
+
 /** Step 4: spoofed + spoofedFollowUp carry the same valid client identity, distinct from the baseline's. */
 function spoofIdentityOf(
   spoofed: XffRateLimitExchange,
   follow: XffRateLimitExchange,
   axis: SpoofAxis,
   baseXff: ParsedXff | null,
-  egressIp: string,
+  egressIp: CanonicalIp,
+  /** Every arm on the baseline identity: the baseline and the post-spoof control. */
+  baselineArms: readonly XffRateLimitExchange[],
 ): IdentityCheck<{ readonly spoof: ParsedXff }> {
   const reject = (verdict: ModernSaasOracleVerdict) => ({ kind: 'reject', verdict }) as const
   const spoofXff = parseClientIdentityHeader(spoofed.requestHeaders, axis),
@@ -879,6 +879,22 @@ function spoofIdentityOf(
       ),
     )
   }
+  if (
+    isPrivateOrLocalIp(egressIp) &&
+    !rotatesLeftOfFixedPublicHops(axis, baselineArms, [spoofed, follow])
+  ) {
+    return reject(
+      rej(
+        'private_egress_untrusted_proxy_chain',
+        'three_identical_public_trailing_hops',
+        `The host connects from ${egressIp}, which the app may trust as its own proxy. Send X-Forwarded-For (or ` +
+          'Forwarded) on every arm, ending in the same three public addresses; change only the address before them. ' +
+          'Write those three identically each time, as ordinary public addresses: private, documentation (such as ' +
+          '198.51.100.0/24) and IPv4-mapped IPv6 addresses do not count.',
+        { egressIp, spoofHeader: axisName(axis) },
+      ),
+    )
+  }
   return { kind: 'identity', spoof }
 }
 
@@ -924,7 +940,7 @@ interface ThrottleWitnessInput {
     readonly origin: string
     readonly method: string
     readonly path: string
-    readonly egressIp: string
+    readonly egressIp: CanonicalIp
   }
   readonly spoofArm: ClockArm
   readonly spoofDeltaMs: number
@@ -979,7 +995,10 @@ function evaluateThrottleWitness(w: ThrottleWitnessInput): ModernSaasOracleVerdi
       'followup_answers_like_unthrottled_baseline',
       `FollowUp status ${statusOf(follow)} != unthrottled baseline ${String(passStatus)}.`,
     )
-  const spoofId = spoofIdentityOf(spoofed, follow, axis, baseXff, w.sig.egressIp)
+  const spoofId = spoofIdentityOf(spoofed, follow, axis, baseXff, w.sig.egressIp, [
+    ...baseline,
+    ctrl,
+  ])
   if (spoofId.kind === 'reject') return spoofId.verdict
   if (!isThrottled(ctrl.status))
     return rej(
@@ -1117,7 +1136,7 @@ export function evaluateXffRateLimitBypass(
     actor: string
     credFp: string
     bodyHash: string
-    egressIp: string
+    egressIp: CanonicalIp
     headersKey: string
     limit: string | null
   } | null = null
@@ -1415,7 +1434,10 @@ export function evaluateXffRateLimitBypass(
       `FollowUp status ${String(follow.status ?? 'null')}.`,
     )
   }
-  const spoofId = spoofIdentityOf(spoofed, follow, axis, baseXff, baseSig.egressIp)
+  const spoofId = spoofIdentityOf(spoofed, follow, axis, baseXff, baseSig.egressIp, [
+    ...baseline,
+    ctrl,
+  ])
   if (spoofId.kind === 'reject') return spoofId.verdict
   const spoofXff = spoofId.spoof
   const spoofRem = extractRemaining(spoofed.responseHeaders),

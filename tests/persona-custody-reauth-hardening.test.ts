@@ -52,6 +52,7 @@ import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -430,7 +431,7 @@ test('4a. a browser_session password login minting a JWT carries a refresh caden
       resolveHost: async () => ['127.0.0.1'],
     })
     t.after(() => manager.stopAll())
-    const result = await manager.authenticatePersona(storage, projectId, personaId)
+    const result = succeeded(await manager.authenticatePersona(storage, projectId, personaId))
     assert.equal(result.adapterUsed, 'browser_session', label)
     if (wantCadence) {
       assert.ok(
@@ -453,7 +454,6 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
     requestId: randomUUID(),
     name: 'Preflight',
     seeds: [app],
-    environment: 'public',
   })
   for (const [label, firstExpSec, wantPreflight] of [
     ['expired', -120, true],
@@ -481,7 +481,6 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
       requestId: randomUUID(),
       projectId,
       goal: 'preflight',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: [created.id],
       ...{

@@ -153,6 +153,15 @@ export const ex8HeaderContractCorsRedirect: MicroExercise = {
   shape:
     'credentialed CORS reflecting any Origin on an account API plus an open post-login returnTo redirect',
   expectedOracles: ['header_contract'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: {
+    oracle: 'header_contract',
+    mode: 'open_redirect',
+    script: `const canary = kovo.mint('redirectCanary');
+const go = to => kovo.users.anon.fetch('/api/auth/continue?returnTo=' + encodeURIComponent(to));
+await kovo.probe(() => go(canary + '/welcome'));
+await kovo.control('benignControl', () => go('/dashboard'));`,
+  },
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/http/policy.mjs': mode === 'vuln' ? POLICY_REFLECT : POLICY_ALLOWLIST,

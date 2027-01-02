@@ -64,6 +64,7 @@ import { runNamespace } from '../src/server/runtime/sandbox/worker-backend-types
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import type { ShellExecResult } from '../worker/protocol.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** The landing check names the image it built from the tree under test (merge-docker-suite.mts `kovo-worker:tree`). */
@@ -422,7 +423,13 @@ describe(
     test("check 4: a reviewer's container is wiped clean and serves the next command", async () => {
       const closeFailures: unknown[] = []
       const pool = createWorkerShellPool({
-        ...{ backend, assignmentId: randomUUID(), runId: fidelityRun, reposDir: null, capacity: 1 },
+        ...{
+          backend,
+          assignmentId: randomUUID(),
+          runId: fidelityRun,
+          reposDir: SOURCE_REPO_DIR,
+          capacity: 1,
+        },
         onCloseFailed: error => void closeFailures.push(error),
         onSlowStart: () => undefined,
       })
@@ -557,7 +564,7 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
         {
           cwd: repo,
           encoding: 'utf8',
-          timeout: 30_000,
+          // No timer of its own: the runner stops a stuck file and calls it a timeout, not a failed assertion.
           env: {
             ...GIT_ENV,
             PATH: `${bin}:${GIT_ENV.PATH ?? ''}`,

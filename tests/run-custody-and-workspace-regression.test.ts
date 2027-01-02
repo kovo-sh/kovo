@@ -64,6 +64,9 @@ import * as tables from '../src/server/storage/schema.ts'
 import { cleanupRunFilesOnDisk } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 // Consolidated from tests/fix-m16-runid-vault.test.ts.
 describe('run-id vault threading and batched flush', () => {
@@ -114,7 +117,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       projectId,
       goal: opts.goal ?? 'Verify run-scoped lifecycle invariants',
-      sourceMode: 'public',
       capabilityTier: opts.tier ?? 2,
     } as Parameters<Store['createRun']>[0])
 
@@ -129,7 +131,7 @@ describe('run-id vault threading and batched flush', () => {
       consent: true,
       ...(opts.approvedPersonaIds ? { approvedPersonaIds: opts.approvedPersonaIds } : {}),
     }))
-    store.updateRun(runId, { phase: 'investigation', status: 'running' })
+    placeRun(store, runId, { phase: 'investigation', status: 'running' })
     return store.run(runId)
   }
 
@@ -148,7 +150,7 @@ describe('run-id vault threading and batched flush', () => {
     const created = store.makeWorker(run, 'investigation', asset, label, 'Verify runId isolation', {
       sourceOrigins: [origin],
     })
-    const assignment = store.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+    const assignment = placeWorker(store, created.id, { status: 'running', lease: randomUUID() })!
     const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
     const priv = execution as unknown as {
       buildGrant: (
@@ -229,19 +231,16 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'H22 Project A',
       seeds: [origin],
-      environment: 'local-lab',
     })
     const projectB = store.createProject({
       requestId: randomUUID(),
       name: 'H22 Project B',
       seeds: [origin],
-      environment: 'local-lab',
     })
     const projectC = store.createProject({
       requestId: randomUUID(),
       name: 'H22 Project C',
       seeds: [origin],
-      environment: 'local-lab',
     })
 
     const personaA = createProjectPersona(store, {
@@ -311,7 +310,7 @@ describe('run-id vault threading and batched flush', () => {
       refresh: async () => {
         refreshCallsA += 1
         commitPersonaSessionSnapshot(resolvedA.sessionPath!, sessionAFresh)
-        return sessionAFresh
+        return ok(sessionAFresh)
       },
     }, runA.id)
 
@@ -322,7 +321,7 @@ describe('run-id vault threading and batched flush', () => {
       refresh: async () => {
         refreshCallsB += 1
         commitPersonaSessionSnapshot(resolvedB.sessionPath!, sessionBFresh)
-        return sessionBFresh
+        return ok(sessionBFresh)
       },
     }, runB.id)
 
@@ -424,7 +423,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'M16 Queue Isolation',
       seeds: ['http://127.0.0.1:9999'],
-      environment: 'local-lab',
     })
     const runA = createLocalLabRun(store, project.id, { goal: 'Run A (will be deleted mid-batch)' })
     const runB = createLocalLabRun(store, project.id, { goal: 'Run B (stays alive)' })
@@ -451,7 +449,8 @@ describe('run-id vault threading and batched flush', () => {
       durationMs: 4,
     })
 
-    // Delete runA via Store.deleteRun while late exchanges for runA arrive alongside live runB writes
+    // Stop and delete runA via Store.deleteRun while late exchanges for runA arrive alongside live runB writes
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     store.deleteRun(runA.id)
 
     // Queue interleaved exchanges for deleted runA and live runB into the SAME pending batch (synchronously, before microtask flush)
@@ -504,7 +503,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'M16 Non-FK Error',
       seeds: ['http://127.0.0.1:9999'],
-      environment: 'local-lab',
     })
     const run = createLocalLabRun(store, project.id)
     const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'worker-io', 'Work')
@@ -560,7 +558,6 @@ describe('run-id vault threading and batched flush', () => {
       requestId: randomUUID(),
       name: 'M28 Vault Cleanup',
       seeds: ['http://127.0.0.1:9999'],
-      environment: 'local-lab',
     })
     const runA = createLocalLabRun(store, project.id, { goal: 'Vault run A' })
     const runB = createLocalLabRun(store, project.id, { goal: 'Vault run B' })
@@ -598,11 +595,12 @@ describe('run-id vault threading and batched flush', () => {
     mkdirSync(join(dir, 'capability-vaults'), { recursive: true })
     writeFileSync(vaultFileA, '{"runId":"a"}', { mode: 0o600 })
     assert.equal(existsSync(vaultFileA), true)
+    store.command(runCommand.parse({ requestId: randomUUID(), runId: runA.id, action: 'stop' }))
     store.deleteRun(runA.id)
     assert.equal(existsSync(vaultFileA), false, 'Store.deleteRun must remove capability-vaults/<runA>.json')
 
     // Finalizing runB via scheduleFinalReport evicts runB from RAM capabilityVaults
-    store.updateRun(runB.id, { phase: 'verification', status: 'running' })
+    placeRun(store, runB.id, { phase: 'verification', status: 'running' })
     const runBVerifying = store.run(runB.id)
     ;(execution as unknown as { scheduleFinalReport: (r: typeof runBVerifying) => void }).scheduleFinalReport(runBVerifying)
     assert.equal(store.run(runB.id).status, 'complete')
@@ -1066,9 +1064,9 @@ describe('immutable repo snapshots', () => {
     const pausedRun = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Paused run' }))
     const completeRun = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'Complete run' }))
 
-    store.db.update(tables.runs).set({ status: 'running' }).where(eq(tables.runs.id, runningRun.id)).run()
-    store.db.update(tables.runs).set({ status: 'paused' }).where(eq(tables.runs.id, pausedRun.id)).run()
-    store.db.update(tables.runs).set({ status: 'complete' }).where(eq(tables.runs.id, completeRun.id)).run()
+    placeRun(store, runningRun.id, { status: 'running' })
+    placeRun(store, pausedRun.id, { status: 'paused' })
+    placeRun(store, completeRun.id, { status: 'complete' })
 
     assert.equal(store.run(runningRun.id).status, 'running')
     assert.equal(store.run(pausedRun.id).status, 'paused')

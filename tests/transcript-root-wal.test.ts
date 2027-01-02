@@ -48,10 +48,9 @@ async function makeRun(dataDir: string) {
   const store = new Store(dataDir)
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example.test'] },
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -101,7 +100,9 @@ test('a reviewer transcript is read the same with and without side files', async
     {
       using run = new RunRecords(dataDir, runId, workRoot)
       const store = run.asStore()
-      const transcript = readSessionDb(reviewTranscriptDir(store.directory, runId), file)
+      const session = readSessionDb(reviewTranscriptDir(store.directory, runId), file)
+      assert.ok(session.ok)
+      const transcript = session.value
       assert.equal(transcript.kind, 'read')
       const response = runTimelineResponse(() => store, { kind: 'timeline', runId })
       assert.equal(response.status, 200)
@@ -145,5 +146,9 @@ test('a damaged reviewer transcript is still reported as damaged, not as missing
   using run = new RunRecords(dataDir, runId, tempDir(t))
   const { directory } = run.asStore()
   assert.notEqual(directory, dataDir)
-  assert.throws(() => readSessionDb(reviewTranscriptDir(directory, runId), file), /unreadable/)
+  const damaged = readSessionDb(reviewTranscriptDir(directory, runId), file)
+  assert.ok(!damaged.ok)
+  assert.equal(damaged.error.kind, 'session_db_unreadable')
+  assert.equal(damaged.error.turnsRead, 0)
+  assert.match(damaged.error.cause.message, /not a database/)
 })

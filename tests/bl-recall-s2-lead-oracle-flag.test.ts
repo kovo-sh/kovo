@@ -21,7 +21,7 @@ import {
 import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { proofRegistryContractOf } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'black_box')
+const PROVER_LINE = workerDutyLine('prover')
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ORACLES = [
@@ -75,7 +75,6 @@ test('a lead naming no oracle gets no flag', () => {
 test('the Root and area worker briefs point at the lead oracle instead of denying the flag', () => {
   const rootBrief = renderRootBrief({
     target: `${ORIGIN}/`,
-    targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: ORIGIN },
     maxChildren: 4,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
@@ -91,7 +90,7 @@ test('a spawn with and without a lead keeps a byte-identical messages[0..1]; the
   const posted = postedLead('browser_cswsh')
   const messagesOf = (lead: typeof posted | null): readonly string[] => {
     const brief = focusedWorkerBrief(
-      { duty: 'prover', source: 'black_box', attempt: null, forkFrom: null, lead, packet: null },
+      { duty: 'prover', attempt: null, forkFrom: null, lead, packet: null },
       null,
       'B',
     )
@@ -99,7 +98,6 @@ test('a spawn with and without a lead keeps a byte-identical messages[0..1]; the
       {
         allowedOrigins: [ORIGIN],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => ['cross_tenant_read'] },
         telemetry: { recordCounter: () => {} },
       },

@@ -16,6 +16,7 @@ import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-t
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { claimOf, type FrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import {
@@ -45,12 +46,12 @@ function surface() {
     return { origin: ORIGIN, method, path }
   }
   const open = () => adapter.tally().open
-  /** The operation rows no other worker holds, as `kovo-board open` lists them to `w1`. */
+  /** The operation rows no worker holds, as `kovo-board open` lists them. */
   const queue = () =>
     adapter
       .frontier()
       .filter((i): i is Extract<FrontierItem, { kind: 'operation' }> => i.kind === 'operation')
-      .filter(i => board.leads.frontierHolderOf(claimOf(i), 'w1') === null)
+      .filter(i => board.leads.frontierHolderOf(claimOf(i)) === null)
       .map(i => i.row)
   return {
     ...{ board, ledger, open, queue },
@@ -79,8 +80,7 @@ function surface() {
       assert.equal(ledger.recordExchange({ ...spelled(op), ...by, ...round }).kind, 'recorded')
     },
     judge: (op: string, persona: string, oracle: string) => {
-      const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
+      const proof = { oracle, persona, ...closingVerdictOf(oracle) }
       assert.equal(
         ledger.recordProve({
           attestedOwners: [],
@@ -123,7 +123,6 @@ describe('the single_persona_2xx hint of the Root brief', () => {
   it('asks for the served persona on a foreign object, and reads no refusal as its authorization', () => {
     const brief = renderRootBrief({
       target: ORIGIN,
-      targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
       maxChildren: 1,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
@@ -187,14 +186,14 @@ describe('the open work keeps one row per operation', () => {
     assert.deepEqual(names(s.queue()), [CANCEL])
   })
 
-  it('a claimed lead on the bare path takes its variants out', () => {
+  it('a claimed lead on the bare path leaves its variants open', () => {
     const s = surface()
     s.source(APPROVE, CANCEL, 'GET /other')
     const anchor = { origin: null, route: operationKey('POST /orders/:id'), oracle: null }
     const { event } = s.board.postLead('w1', 'src', 'x', { kind: 'model_authored' }, anchor)
     const noWire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
     assert.equal(s.board.leads.claim(event.seq, 'w2', noWire).kind, 'claimed')
-    assert.deepEqual(names(s.queue()), ['GET /other'])
+    assert.deepEqual(names(s.queue()), [APPROVE, CANCEL, 'GET /other'])
   })
 
   it('keeps a lone variant, script entries, protocol operations and other methods as they are', () => {

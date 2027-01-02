@@ -1,9 +1,9 @@
 /**
  * Project tabs say only what Kovo does, checked on the built bundle with a real store:
- * - Guardrails: which scan modes read the write rules, POST-only rules, no runtime telemetry controls, and a note that
- *   starting the lab does not create test accounts;
+ * - Local Lab: no runtime telemetry controls, and a note that starting the lab does not create test accounts;
+ * - the retired environment, inventory and write-rule controls stay gone;
  * - Sources: manual upload takes OpenAPI documents only;
- * - Inventory and Test Accounts: no access-record import and no "Crawl" badge.
+ * - Test Accounts: no "Crawl" badge.
  *
  * Set `KOVO_CAPTURE_PROJECT_TABS_DIR=<dir>` to capture 1280×720 / 1440×900 light + dark screenshots.
  */
@@ -16,11 +16,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { isLabProject } from '../../src/domain/project-inputs.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
+import { mountSourceRepo } from '../helpers/source-repo.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
@@ -34,9 +36,9 @@ const VIEWPORTS = [
 ] as const
 
 interface Projects {
-  /** Public project with a POST rule, an old PUT rule, one test account and one stored GraphQL spec. */
+  /** Older public project with one test account and one stored GraphQL spec. */
   full: string
-  /** Public project without rules or specs. */
+  /** Older public project without specs. */
   empty: string
   /** Local Lab project whose stored config still has the retired telemetry fields. */
   lab: string
@@ -57,11 +59,6 @@ function seed(dataDir: string): Projects {
       requestId: randomUUID(),
       name: 'app-a',
       seeds: [ORIGIN],
-      environment: 'public',
-      sandboxWriteAllowlist: [
-        { origin: ORIGIN, method: 'POST', pathPattern: '/api/search' },
-        { origin: ORIGIN, method: 'PUT', pathPattern: '/api/old' },
-      ],
     })
     createProjectPersona(store, {
       requestId: randomUUID(),
@@ -86,13 +83,11 @@ function seed(dataDir: string): Projects {
       requestId: randomUUID(),
       name: 'app-b',
       seeds: [ORIGIN],
-      environment: 'public',
     })
     const { id: lab } = store.createProject({
       requestId: randomUUID(),
       name: 'app-a lab',
       seeds: [LAB_ORIGIN],
-      environment: 'local-lab',
       labConfig: { enabled: true, healthPath: '/', iastEnabled: true, iastRuntime: 'python' },
     })
     return { full, empty, lab }
@@ -192,65 +187,105 @@ describe('Project tabs match what Kovo does', { timeout: 120_000 }, () => {
     }
   }
 
-  it('write rules name the scan modes they apply to and offer POST only', async t => {
+  it('retired tabs, write rules, schedules and environment badges are gone', async t => {
     if (skipReason) return t.skip(skipReason)
-    const page = await openTab('full', 'guardrails')
-    const region = page.getByRole('region', { name: 'Approved write rules' })
-    const scope = await region.locator('[data-slot=write-rule-scope]').innerText()
-    assert.match(scope, /only to Passive runs with test accounts/)
-    assert.match(scope, /Supervised and Autonomous runs ignore them/)
-
-    const oldRule = region.locator('div.border-b').filter({ hasText: '/api/old' })
-    await oldRule.getByText('No effect: only POST rules are used').waitFor()
-    assert.equal(await oldRule.getByRole('button', { name: /^Edit rule/ }).count(), 0)
-    assert.equal(await oldRule.getByRole('button', { name: 'Remove' }).count(), 1)
-    const postRule = region.locator('div.border-b').filter({ hasText: '/api/search' })
-    assert.equal(await postRule.getByText('No effect').count(), 0)
-
-    await region.getByRole('button', { name: 'Add rule' }).click()
-    const methods = region.locator('select option')
-    assert.deepEqual(await methods.allInnerTexts(), ['POST'])
-    await postRule.getByRole('button', { name: /^Edit rule/ }).click()
-    assert.deepEqual(await methods.allInnerTexts(), ['POST'])
-    await checkLayout(page, 'guardrails-rules')
-
-    await region.locator('input[name="allowPathPattern"]').fill('/api/new')
-    await region.getByRole('button', { name: 'Save rule' }).click()
-    await region.getByText('Approved write rules updated.').waitFor()
-    const { rules } = readRow<{ rules: string }>(
-      booted!.dataDir,
-      'SELECT sandbox_write_allowlist AS rules FROM projects WHERE id = ?',
-      booted!.projects.full,
-    )
-    const added = (JSON.parse(rules) as { method: string; pathPattern: string }[]).find(
-      rule => rule.pathPattern === '/api/new',
-    )
-    assert.equal(added?.method, 'POST')
-    await page.close()
+    for (const project of ['full', 'lab'] as const) {
+      // A link to a retired tab opens the overview.
+      const page = await openTab(project, 'inventory')
+      assert.deepEqual(
+        (await page.getByRole('tab').allInnerTexts()).map(text => text.split('\n')[0]),
+        ['Overview', 'Runs', 'Test Accounts', 'Source & Specs', 'Local Lab'],
+      )
+      assert.equal(
+        await page.locator('#project-tab-overview').getAttribute('aria-selected'),
+        'true',
+      )
+      const overview = await page.getByRole('tabpanel').innerText()
+      assert.doesNotMatch(overview, /schedule|write rule|inventory|local lab/i)
+      assert.equal(await page.locator('main > header').getByText('Local Lab').count(), 0)
+      await checkLayout(page, `overview-${project}`)
+      await page.close()
+    }
   })
 
-  it('the empty write-rule list does not claim that every scan is blocked', async t => {
+  it('a project without source code cannot start a run, and says where to link it', async t => {
     if (skipReason) return t.skip(skipReason)
-    const page = await openTab('empty', 'guardrails')
-    await page.getByText('No write rules yet').waitFor()
-    await page.getByText(/Autonomous runs do not need a rule/).waitFor()
-    assert.equal(await page.getByText(/blocked by default/).count(), 0)
-    await checkLayout(page, 'guardrails-empty')
+    const page = await openTab('lab', 'overview')
+    await page.getByText('Link the app’s source code to start a scan').waitFor()
+    await page.locator('main header').getByRole('button', { name: 'New run' }).click()
+    const dialog = page.getByRole('dialog')
+    const notice = dialog.locator('[data-slot=source-required]')
+    await notice.waitFor()
+    assert.equal(await dialog.getByRole('button', { name: 'Start run' }).isDisabled(), true)
+    await checkLayout(page, 'new-run-no-source')
+
+    await notice.getByRole('link', { name: 'Link source code' }).click()
+    await page.waitForURL(url => url.searchParams.get('tab') === 'sources')
+    await page.close()
+
+    const runs = await openTab('lab', 'runs')
+    await runs
+      .getByRole('region', { name: 'Project runs' })
+      .getByRole('link', { name: 'Link source code' })
+      .waitFor()
+    await checkLayout(runs, 'runs-no-source')
+
+    mountSourceRepo(booted!.dataDir, booted!.projects.lab)
+    await runs.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await runs
+      .getByRole('region', { name: 'Project runs' })
+      .getByRole('button', { name: 'New run' })
+      .waitFor()
+    await runs.close()
+  })
+
+  it('an older public project becomes a lab project when its sites change, and a rename leaves it alone', async t => {
+    if (skipReason) return t.skip(skipReason)
+    const page = await openTab('empty', 'overview')
+    const stored = () => {
+      const { name, seeds } = readRow<{ name: string; seeds: string }>(
+        booted!.dataDir,
+        'SELECT name, seeds FROM projects WHERE id = ?',
+        booted!.projects.empty,
+      )
+      return { name, seeds, isLab: isLabProject({ seeds: JSON.parse(seeds) as string[] }) }
+    }
+    const edit = async () => {
+      await page.getByRole('button', { name: 'Project actions' }).click()
+      await page.getByRole('menuitem', { name: 'Edit project' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.waitFor()
+      return dialog
+    }
+    const rename = await edit()
+    assert.equal(await rename.locator('select').count(), 0)
+    await rename.locator('input[name=name]').fill('app-b renamed')
+    await rename.getByRole('button', { name: 'Save changes' }).click()
+    await rename.waitFor({ state: 'hidden' })
+    assert.deepEqual(stored(), {
+      ...{ name: 'app-b renamed', seeds: JSON.stringify([ORIGIN]), isLab: false },
+    })
+
+    const move = await edit()
+    await move.getByRole('button', { name: 'Edit as text' }).click()
+    await move.locator('textarea[name=seeds]').fill(LAB_ORIGIN)
+    await move.getByRole('button', { name: 'Save changes' }).click()
+    await move.waitFor({ state: 'hidden' })
+    assert.deepEqual(stored(), {
+      ...{ name: 'app-b renamed', seeds: JSON.stringify([LAB_ORIGIN]), isLab: true },
+    })
     await page.close()
   })
 
   it('lab settings drop runtime telemetry and explain account seeding', async t => {
     if (skipReason) return t.skip(skipReason)
-    const page = await openTab('lab', 'guardrails')
-    await page
-      .getByText(/Without a rule, Passive runs with test accounts can send POST writes/)
-      .waitFor()
+    const page = await openTab('lab', 'lab')
     const lab = page.getByRole('region', { name: 'Local lab runner' })
     await lab.getByText(/Starting the lab does not create test accounts/).waitFor()
     assert.equal(await lab.locator('code', { hasText: 'kovo seed apply' }).count(), 1)
     assert.equal(await lab.getByText(/telemetry|Target runtime/i).count(), 0)
     await lab.scrollIntoViewIfNeeded()
-    await checkLayout(page, 'guardrails-lab')
+    await checkLayout(page, 'lab')
 
     await lab.getByRole('button', { name: 'Save lab settings' }).click()
     await lab.getByText('Lab runner settings saved.').waitFor()
@@ -306,15 +341,8 @@ describe('Project tabs match what Kovo does', { timeout: 120_000 }, () => {
     await page.close()
   })
 
-  it('inventory has no access-record import and test accounts have no Crawl badge', async t => {
+  it('test accounts have no Crawl badge', async t => {
     if (skipReason) return t.skip(skipReason)
-    const inventory = await openTab('full', 'inventory')
-    await inventory.locator('[data-slot="inventory-add-host"]').waitFor()
-    assert.equal(await inventory.getByRole('button', { name: /import/i }).count(), 0)
-    assert.equal(await inventory.getByText(/access records|access policy/i).count(), 0)
-    await checkLayout(inventory, 'inventory')
-    await inventory.close()
-
     const personas = await openTab('full', 'personas')
     await personas.locator('[data-persona-tenant="tenant-a"]').waitFor()
     assert.equal(await personas.getByText('Crawl', { exact: true }).count(), 0)

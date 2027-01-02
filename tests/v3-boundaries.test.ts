@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Finding } from '../src/domain.ts'
-import { assetOriginForEnvironment, labAssetOrigin, publicAssetOrigin, scopedAssetOrigin } from '../src/domain.ts'
+import { assetOriginForProject, labAssetOrigin, publicAssetOrigin, scopedAssetOrigin } from '../src/domain.ts'
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -64,15 +64,16 @@ function baseFinding(overrides: Partial<Finding> = {}): Finding {
 // A2. local-lab gating + live --internal lab isolation (Invariant #7)
 // ============================================================================
 
-test('A2 local-lab origin gating: public projects never relax; lab origins need local-lab + KOVO_ALLOW_LOCAL_LAB=1', async () => {
+test('A2 local-lab origin gating: public projects never relax; lab origins need a local-lab project', async () => {
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
     for (const bad of ['http://127.0.0.1:8080', 'https://example.com:8443', 'https://10.0.0.5', 'http://example.com']) {
       assert.equal(publicAssetOrigin.safeParse(bad).success, false, `public must reject ${bad}`)
-      assert.equal(scopedAssetOrigin.safeParse(bad).success, false, `scoped must reject ${bad} without env`)
     }
-    assert.equal(labAssetOrigin.safeParse('http://127.0.0.1:8080').success, false)
-    assert.equal(assetOriginForEnvironment('local-lab').safeParse('http://127.0.0.1:8080').success, false)
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+    for (const bad of ['https://example.com:8443', 'https://10.0.0.5', 'http://example.com'])
+      assert.equal(scopedAssetOrigin.safeParse(bad).success, false, `scoped must reject ${bad}`)
+    assert.equal(scopedAssetOrigin.parse('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
+    assert.equal(assetOriginForProject({ seeds: ['http://localhost:3000'] }).parse('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
+    assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
     assert.equal(publicAssetOrigin.parse('example.com'), 'https://example.com')
   })
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
@@ -82,7 +83,7 @@ test('A2 local-lab origin gating: public projects never relax; lab origins need 
     assert.equal(labAssetOrigin.safeParse('http://metadata.google.internal').success, false)
     assert.equal(labAssetOrigin.safeParse('http://8.8.8.8:80').success, false, 'public IP literals are not lab origins')
     assert.equal(publicAssetOrigin.safeParse('http://127.0.0.1:8080').success, false, 'public schema unchanged even with env')
-    assert.equal(assetOriginForEnvironment('public').safeParse('http://127.0.0.1:8080').success, false)
+    assert.equal(assetOriginForProject({ seeds: ['https://app.example.com'] }).safeParse('http://127.0.0.1:8080').success, false)
     assert.throws(() => assertLocalLabAllowed('public'), /forbidden/)
   })
 })
@@ -149,9 +150,7 @@ test('M5-1 compose & service sanitizer rejects unsafe directives, >6 services, a
     }
   })
 
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
-  })
+  assert.throws(() => assertLocalLabAllowed('public'), /forbidden/)
 })
 
 // ============================================================================
@@ -331,10 +330,12 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   assert.equal((await run(['scan', '--bogus-flag'])).code, 1)
   assert.equal((await run(['scan', '--tier', '7', '--origin', 'example.com'])).code, 1)
   assert.equal((await run(['scan'])).code, 1, 'no target is a usage error')
-  const labBlocked = await run(['scan', '--local-lab', '--origin', 'http://127.0.0.1:8080'], { KOVO_ALLOW_LOCAL_LAB: undefined })
-  assert.equal(labBlocked.code, 1)
-  assert.match(labBlocked.stderr, /KOVO_ALLOW_LOCAL_LAB/)
-  assert.equal((await run(['scan', '--origin', 'http://127.0.0.1:8080'], { KOVO_ALLOW_LOCAL_LAB: undefined })).code, 1, 'public scans reject lab origins')
+  // Only a lab on this computer is a target.
+  for (const origin of ['https://example.com', 'http://192.168.1.20:8080']) {
+    const refused = await run(['scan', '--origin', origin])
+    assert.equal(refused.code, 1)
+    assert.match(refused.stderr, /Enter an allowed local-lab HTTP\/HTTPS origin/)
+  }
 
   const dir = mkdtempSync(join(tmpdir(), 'kovo-v3-cli-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -342,8 +343,9 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   writeFileSync(loose, JSON.stringify({ secret: 'cli-persona-secret-9911', authKind: 'bearer' }))
   chmodSync(loose, 0o644)
   assert.throws(() => loadPersonaFile(`tenant_a:${loose}`, ['https://staging.example.com']), /0600/)
-  const looseRun = await run(['scan', '--origin', 'staging.example.com', '--persona', `tenant_a:${loose}`, '--output-dir', join(dir, 'out')])
+  const looseRun = await run(['scan', '--origin', 'http://127.0.0.1:8080', '--persona', `tenant_a:${loose}`, '--output-dir', join(dir, 'out')])
   assert.equal(looseRun.code, 1)
+  assert.match(looseRun.stderr, /0600/)
   assert.ok(!looseRun.stderr.includes('cli-persona-secret-9911') && !looseRun.stdout.includes('cli-persona-secret-9911'))
   chmodSync(loose, 0o600)
   assert.equal(loadPersonaFile(`tenant_a:${loose}`, ['https://staging.example.com']).originAllowlist[0], 'https://staging.example.com')
@@ -352,7 +354,7 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   assert.equal(opts.tier, 0)
   assert.equal(opts.failOn, 'medium')
   assert.equal(opts.diffBase, 'origin/main')
-  assert.throws(() => parseCliArgs(['scan', '--local-lab', '--no-llm', '--origin', 'http://127.0.0.1:3000']), /--no-llm was retired/)
+  assert.throws(() => parseCliArgs(['scan', '--no-llm', '--origin', 'http://127.0.0.1:3000']), /--no-llm was retired/)
 
   const f = (status: string, severity: Finding['severity'], verificationTier?: string) => ({ status, severity, verificationTier })
   assert.equal(determineExitCode([], 'high', 'complete'), 0)
@@ -367,13 +369,12 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   }
 })
 
-test('M5-5 cli.ts parses v4 local-lab flags cleanly', () => {
+test('M5-5 cli.ts parses v4 lab flags cleanly', () => {
   const opts = parseCliArgs([
-    'scan', '--local-lab', '--repo', '/tmp/demo', '--compose', 'docker-compose.yml',
+    'scan', '--repo', '/tmp/demo', '--compose', 'docker-compose.yml',
     '--lab-port', '3000', '--lab-health', '/healthz', '--iast',
     '--sarif', '/tmp/out.sarif', '--tier', '2',
   ])
-  assert.equal(opts.localLab, true)
   assert.equal(opts.composeFile, 'docker-compose.yml')
   assert.equal(opts.labPort, 3000)
   assert.equal(opts.labHealthPath, '/healthz')
@@ -618,9 +619,9 @@ test('B6 v2->v3 SQLite auto-migration & Store 3-state closure persistence', asyn
   mkdirSync(freshDir)
   const store = new Store(freshDir)
   t.after(() => store.close())
-  const { id: projectId } = store.createProject({ requestId: randomUUID(), name: 'Closure Test', seeds: ['https://closure.example'], environment: 'public' })
+  const { id: projectId } = store.createProject({ requestId: randomUUID(), name: 'Closure Test', seeds: ['https://closure.example'] })
   const { id: runId } = store.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify closure ledger', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify closure ledger', 
     capabilityTier: 1, budgetUsd: 1, budgetRequests: 50, maxRpsPerOrigin: 5, workerConcurrency: 2, workerMaxTurns: 10,
   })
   const run = store.run(runId)
@@ -643,7 +644,6 @@ test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist c
     requestId: randomUUID(),
     name: 'Public Project',
     seeds: ['https://northstar.example'],
-    environment: 'public',
   })
   assert.throws(
     () => storage.updateProjectLabConfig({

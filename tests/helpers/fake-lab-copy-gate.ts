@@ -49,10 +49,14 @@ export interface FakeGate {
   copiesAnswer(answer: Answer): void
   /** It ends over the next request of `kind`, before it answers, and runs again: every copy is gone and forgotten. */
   dies(kind: LabCopyRequest['kind'], why: 'out_of_memory' | 'not_known'): void
+  /** It hangs up on the next request before that has its turn, as one that ends over the work of somebody else. */
+  hangsUp(): void
   /** It restarts: every copy is gone and forgotten. */
   restart(): Promise<void>
   /** It does not answer any more. */
   stop(): Promise<void>
+  /** After a stop: another one answers at the same address, and knows nothing of what this one held. */
+  runsAgain(): Promise<void>
   /** Settles when a request of `kind` arrived; it is answered once `go` is called. */
   hold(kind: LabCopyRequest['kind']): { readonly arrived: Promise<void>; readonly go: () => void }
 }
@@ -84,6 +88,7 @@ export async function fakeLabCopyGate(
     []
   const garbled: { kind: LabCopyRequest['kind']; text: string }[] = []
   const deaths: { kind: LabCopyRequest['kind']; why: 'out_of_memory' | 'not_known' }[] = []
+  let hangUps = 0
   let lastEnd: 'out_of_memory' | 'not_known' = 'not_known'
   const holds: { kind: string; arrived: () => void; go: Promise<void> }[] = []
   const app = await listenDisposable(t, (req, res) => original(req, res, data, null))
@@ -148,7 +153,7 @@ export async function fakeLabCopyGate(
   }
 
   let turn: Promise<unknown> = Promise.resolve()
-  const gate = await listenDisposable(t, (req, res) => {
+  const serve = (req: IncomingMessage, res: ServerResponse): void => {
     let body = ''
     let gone = false
     res.on('close', () => (gone = !res.writableFinished))
@@ -156,6 +161,10 @@ export async function fakeLabCopyGate(
     req.on('end', () => {
       turn = turn.then(async () => {
         if (gone) return
+        if (hangUps > 0) {
+          hangUps -= 1
+          return void res.destroy()
+        }
         res.writeProcessing()
         const read = readLabCopyRequest(body)
         if (read.kind !== 'request') return void res.end(JSON.stringify(read))
@@ -192,9 +201,11 @@ export async function fakeLabCopyGate(
         if (answer.kind === 'copied') await dropCopies(copy => copy === answer.copy)
       })
     })
-  })
+  }
+  let gate = await listenDisposable(t, serve)
+  const { origin: address, port } = gate
   return {
-    at: { origin: app.origin, lab: LAB, gate: gate.origin, reads: ['/'] },
+    at: { origin: app.origin, lab: LAB, gate: address, reads: ['/'] },
     asked,
     held: () => [...frozen.keys(), ...copies.keys()],
     refuse: (kind, refusal, once = true) => void refusals.push({ kind, refusal, once }),
@@ -203,11 +214,17 @@ export async function fakeLabCopyGate(
     write: now => void (data = now),
     copiesAnswer: answer => void (copyAnswer = answer),
     dies: (kind, why) => void deaths.push({ kind, why }),
+    hangsUp: () => void (hangUps += 1),
     restart: async () => {
       frozen.clear()
       await dropCopies(() => true)
     },
     stop: () => gate.close(),
+    runsAgain: async () => {
+      frozen.clear()
+      await dropCopies(() => true)
+      gate = await listenDisposable(t, serve, { port })
+    },
     hold: kind => {
       const arrived = Promise.withResolvers<void>()
       const go = Promise.withResolvers<void>()

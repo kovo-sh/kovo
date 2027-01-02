@@ -144,15 +144,19 @@ describe('one lease table', () => {
       assert.equal(h.run('w3', 'claim', REFUND).exitCode, 2)
     })
 
-  it('a claimed lead holds its operation, in the same table', t => {
+  it('a claimed lead leaves its operation claimable, in the same table', t => {
     const h = harness(t)
     h.declare(OP)
     const posted = h.run('w1', 'lead', 'src', '--route', OP, 'no owner check')
     assert.equal(posted.exitCode, 0, posted.text)
     assert.equal(h.run('w1', 'claim', '1').exitCode, 0)
-    assert.match(h.run('w2', 'claim', OP).text, / is claimed by w1$/)
-    assert.ok(!h.rows('w2').some(([, name]) => name?.startsWith(OP)))
-    assert.equal(h.run('w1', 'claim', OP).exitCode, 0)
+    assert.equal(h.run('w2', 'claim', OP).exitCode, 0)
+    const held = h.rows('w1').filter(([, name]) => name?.startsWith(OP))
+    assert.deepEqual(
+      held.map(([, , state]) => state),
+      ['held_by:w2'],
+    )
+    assert.match(h.run('w1', 'claim', OP).text, / is claimed by w2$/)
   })
 
   it('claims only a row the list holds: no bare text, unknown route or directory', t => {

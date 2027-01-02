@@ -1,6 +1,6 @@
 /**
  * The Mac of one group of Docker suites (mac-docker-group.mts): a free one at once, else the next that is given back,
- * within MAC_GROUP_WAIT_MS.
+ * within MAC_GROUP_WAIT_MS of its lane.
  *
  * It waits as every other job does that wants a tests-only machine, and has no queue of its own:
  *   - tests-only-wake.mts ends a pause when the lease ledger shows a free Mac; the pool's poll interval covers what the
@@ -21,11 +21,15 @@ import { type AlonePick, pickAlone, withCriticalWaitScope } from './pre-enqueue-
 import type { MachineWake } from './tests-only-wake.mts'
 
 /**
- * Measured 2026-12-31: the next Mac is given back after 25 s (median), 77 s (p90). One Mac runs all the suites in about
- * 250 s; the Linux workers took 819 s and 1,274 s in two checks. A minute catches most of them, and costs little beside
- * the Linux run when it does not.
+ * One Mac runs all the suites in about 250 s; the Linux workers took 819 s and 1,274 s in two checks (2026-12-31).
+ * A landing holds the merge lock, so it waits a minute: that catches most Macs, given back after 25 s (median), 77 s (p90).
+ * A pre-queue check holds nothing. Measured 2027-01-01 with both Macs busy: the third one given back, so with two groups
+ * ahead, came after 146 s (p90), 233 s at most. Two checks that gave up after a minute put 40 suites each on the workers.
  */
-export const MAC_GROUP_WAIT_MS = 60_000
+export const MAC_GROUP_WAIT_MS: Readonly<Record<DockerLane, number>> = {
+  landing: 60_000,
+  'pre-queue': 300_000,
+}
 
 export interface WaitClock {
   /** Milliseconds, never set back. */
@@ -77,7 +81,7 @@ export async function macForGroup(o: {
       since ??= clock.now()
       if (pick === 'none')
         return { kind: 'none', why: 'none of them can take it soon', waitedSec: waitedSec() }
-      const left = MAC_GROUP_WAIT_MS - waitedMs()
+      const left = MAC_GROUP_WAIT_MS[o.lane] - waitedMs()
       if (left <= 0)
         return { kind: 'none', why: 'none was given back in time', waitedSec: waitedSec() }
       line.wait(rows.map(n => n.name))

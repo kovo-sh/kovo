@@ -34,6 +34,8 @@ import {
   effectiveRoundSignal,
   inAfterEachCleanup,
   runAfterEachCleanup,
+  scriptCleanupOf,
+  type CleanupProgress,
 } from './prove-round-lifecycle.ts'
 import { roundSettleApi } from './prove-round-settle-api.ts'
 import { postVerdictSubRound } from './choreography/spine.ts'
@@ -43,7 +45,6 @@ import { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { createRoundTimers, type RoundTimers } from './prove-realm-timers.ts'
 import { kovoFetchPageBundles } from './prove-page-bundles.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
-import { scriptCleanupOf } from './prove-race-pass-sign-ins.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import { roundStateApi, type ExploreRoundIo } from './prove-explore.ts'
@@ -151,6 +152,8 @@ import { coldRestartRound } from './prove-cold-restart.ts'
 import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
+import { maskForgedSessionSecrets } from './prove-forge-session-ledger.ts'
+import { openHostForgedSession, resolveParentOutOfRootReadbacks } from './prove-forge-session.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
@@ -254,7 +257,7 @@ export function openRoundSandbox(
   sessionSeq: number,
   round: 0 | 1 | 2,
   /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller'> &
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller' | 'parentReceiptIds'> &
     Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
@@ -303,7 +306,10 @@ export function openRoundSandbox(
     signal: cancel ? AbortSignal.any([roundAbort.signal, cancel]) : roundAbort.signal,
     clock: new ProveRoundClock(core.runtime),
     notes,
-    console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),
+    console: new ProveConsoleBuffer(
+      t => maskForgedSessionSecrets(scrubMintedSecretsFromBody(t, state), state.forgedSessions),
+      core.onCounter,
+    ),
     session: plan.session,
     personaSessionOf: personaSessions.sessionOf,
     caller: input.caller ?? RUN_SESSION_CALLER,
@@ -503,7 +509,9 @@ export function openRoundSandbox(
           cleanupWarnings.push({ ...w, round, message })
         },
       )
-    state.deferred.push(scriptCleanupOf(run))
+    const abandoned = (progress: CleanupProgress) =>
+      cleanupWarnings.push({ kind: 'abandoned', round, progress })
+    state.deferred.push(scriptCleanupOf(run, abandoned))
   }
   const browser = roundBrowserOf(core, state)
   const browserCustody = roundBrowserCustody(
@@ -514,6 +522,8 @@ export function openRoundSandbox(
   )
   // `user.newPage()` live pages: every page this round opened closes on round exit (host cleanup, beside sockets).
   const toldHeldBack = new Set<string>()
+  // Every root page of the round, a `kovo.crossSite` one included, is counted here at its first `goto`.
+  const liveEntry = roundLiveEntry(state)
   const userPages = roundUserPages({
     browser,
     custody: browserCustody,
@@ -540,7 +550,7 @@ export function openRoundSandbox(
     emitCounter: (name, delta) => core.onCounter?.(name, delta),
     readRenderedDom: renderedDomReaderOf(core, state),
     // Every root script page binds to the round's C-8 live witness ledger at its first `goto`.
-    liveEntry: withLiveWitnessEntry(state, roundLiveEntry(state)),
+    liveEntry: withLiveWitnessEntry(state, liveEntry),
   })
   state.deferred.push(() => userPages.closeAll())
   const crossSiteClosers: Array<() => Promise<void>> = []
@@ -669,6 +679,14 @@ export function openRoundSandbox(
     // One roster: `kovo.personas === kovo.users.all` (an entry's methods stay out of its keys and JSON).
     personas: users.all,
     jar,
+    forgeSession: (opts: unknown) =>
+      openHostForgedSession(
+        {
+          ...{ core, state, scriptFile, frameAt, gate: op => callGate(op) },
+          parentReadbacks: resolveParentOutOfRootReadbacks(core, input.parentReceiptIds ?? []),
+        },
+        opts,
+      ),
     // Live page + same-origin script assets over the round's brokered GET: the method is pinned, so a
     // `'METHOD /path'` pagePath (or asset url) naming any other method fails closed as `method given twice`.
     fetchPageBundles: kovoFetchPageBundles(
@@ -699,6 +717,7 @@ export function openRoundSandbox(
         const nonce = state.browserExecNonces.at(-1)?.nonce
         return nonce === undefined ? { kind: 'unarmed' } : { kind: 'armed', nonce }
       },
+      liveEntry,
     }),
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,

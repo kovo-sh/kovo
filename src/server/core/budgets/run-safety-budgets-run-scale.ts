@@ -218,7 +218,6 @@ export type AssignmentLeaseKind =
   | 'verification'
   | 'retest'
   | 'patch_retest'
-  | 'resume_parked'
 
 export type AssignmentLeaseBudgetInput = {
   requestedMs?: number

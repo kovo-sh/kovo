@@ -48,18 +48,16 @@ function v9Grant(environment: 'local-lab' | 'production', origin: string) {
     approved: ['c1'],
     capabilityTier: 3,
     approvalPolicy: 'auto_review',
-    environmentMode: 'staging_isolated',
     status: 'running',
     scopeRevision: 1,
     maxRpsPerOrigin: 10,
   } as unknown as Run
   const host = {
     storage: {
-      project: () => ({ environment, tenantId: 't1' }),
-      scopePolicy: () => undefined,
+      project: () => ({ seeds: [origin], tenantId: 't1' }),
+      scopePolicy: () => ({ mode: 'staging_isolated', targetOrigins: [origin] }),
       run: () => run,
       worker: () => undefined,
-      approvalLeaseAuthorizer: () => () => false,
       event: (_runId: string, kind: string, _msg: string, meta: Record<string, unknown>) =>
         events.push({ kind, meta }),
     },
@@ -77,6 +75,8 @@ function v9Grant(environment: 'local-lab' | 'production', origin: string) {
     UNTRACKED_DISPOSABLE_OBJECTS,
   )
   assert.ok(grant.isStateChangeApproved)
+  // Admission is asked without a scope policy, so the answer is the approver's own and not that of a read-only scope.
+  Object.assign(grant, { scopePolicy: undefined })
   return { grant, approve: grant.isStateChangeApproved, events }
 }
 
@@ -179,7 +179,6 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
         recordAutoApprovalDecision: (...args: unknown[]) => recorded.push(args),
       },
       stateChangeApprovals: undefined,
-      burstApprovalInstances: new Map(),
     } as unknown as ExecutionContext
     const job = { assignment: { id: 'asg-exec', stepId: 'step-1' } } as unknown as Parameters<
       typeof grantStateChangeApprover

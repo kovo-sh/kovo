@@ -125,6 +125,7 @@ function kisPort(insertOf: (nth: number) => 'keep' | 'throw' | 'clip') {
       return { ...insert, id: `kis-${kept.length}`, attemptIndex: kept.length, createdAt: '' }
     },
     event: () => {},
+    recordProofAttempt: () => {},
     run: (id: string) => ({ id, approvedPersonaIds: [] }),
   })
   const seam = createTestExecutionSeam({
@@ -149,6 +150,7 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
     await s.captureHostGap({
       ...round(),
       openClaims: [],
+      rejection: 'own_capsule',
       scopedVetoes: [],
       custody: NO_CUSTODY,
       deliveries: [],
@@ -173,6 +175,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   await saved.captureHostGap({
     ...round(),
     openClaims: [],
+    rejection: 'own_capsule',
     scopedVetoes: [],
     custody: NO_CUSTODY,
     deliveries: [],
@@ -195,6 +198,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   await direct.captureHostGap({
     ...round(),
     openClaims: [],
+    rejection: 'own_capsule',
     scopedVetoes: [],
     custody: NO_CUSTODY,
     deliveries: [],
@@ -209,6 +213,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   await gap.captureHostGap({
     ...round(),
     openClaims: [],
+    rejection: 'own_capsule',
     scopedVetoes: [],
     custody: NO_CUSTODY,
     deliveries: [],
@@ -216,6 +221,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   await gap.captureHostGap({
     ...round(),
     openClaims: [],
+    rejection: 'own_capsule',
     scopedVetoes: [],
     custody: NO_CUSTODY,
     deliveries: [],

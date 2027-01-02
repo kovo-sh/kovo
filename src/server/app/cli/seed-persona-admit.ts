@@ -19,13 +19,15 @@ import {
   personaPlantedRow,
   personaPlatformScopeSchema,
 } from '../../../domain/persona.ts'
-import { assetOriginForEnvironment } from '../../../domain/project-inputs.ts'
+import { labAssetOrigin, publicAssetOrigin } from '../../../domain/project-inputs.ts'
 import { createProjectPersona } from '../../boundary/custody/vault.ts'
 import { projectSeedManifestIntake } from '../../engine/coding-swarm/seed-manifest-intake.ts'
 import type { SeedManifest } from '../../engine/coding-swarm/shared-plane-surface.ts'
 import { assertLocalLabAllowed } from '../../runtime/lab/lab-runner-base.ts'
 import type { SeededPersonaSummary } from '../../runtime/lab/lab-runner-types.ts'
 import { readSeedManifest } from '../../runtime/lab/lab-seed-orchestrator.ts'
+import { SeedApplyDriftError } from '../../runtime/lab/seed-apply-drift.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import type { Store } from '../../store.ts'
 
 /** The live session the vault replays for a seeded persona: its seeded cookie jar, else one resolved header. */
@@ -58,7 +60,7 @@ type SeededPersonaConfig = SeededSessionCredential & {
 /** A seed origin admitted under the scan environment (the local-lab consent gate runs first for a local lab). */
 function seededOrigin(raw: string, localLab: boolean): string {
   if (localLab) assertLocalLabAllowed('local-lab')
-  return assetOriginForEnvironment(localLab ? 'local-lab' : 'public').parse(raw)
+  return (localLab ? labAssetOrigin : publicAssetOrigin).parse(raw)
 }
 
 /**
@@ -204,7 +206,8 @@ export async function loadCliSeedGeneration(input: {
   const [labOrigin, ...otherOrigins] = [...new Set(originOf.values())]
   if (labOrigin === undefined || otherOrigins.length > 0)
     throw new Error('--seed-manifest: a generation must be seeded against exactly one lab origin.')
-  const manifest = await readSeedManifest(input.dir, await input.observeBoot(labOrigin))
+  const read = await readSeedManifest(input.dir, await input.observeBoot(labOrigin))
+  const manifest = unwrapOrThrow(read, drift => new SeedApplyDriftError(drift))
   if (
     manifest.recipeSha256 !== custody.recipeSha256 ||
     manifest.bootGenerationId !== custody.bootGenerationId

@@ -167,7 +167,7 @@ function harness(t: TestContext, target = TARGET) {
   sources.bind({ repoRoot: dir, plane, routeLedger, spillRouteCoverage: () => {} })
   const readWire = (cursor: number) =>
     readLedgerRows(plane.hostDir, cursor, () => assert.fail('an unparsable ledger row'))
-  const host = boardLeadHost({ repoRoot: () => dir, readWire })
+  const host = boardLeadHost({ readWire })
   const run = (workerId: string, ...argv: string[]) =>
     runKovoBoardCommand(board, workerId, argv, undefined, sources, host)
   let sent = 0
@@ -220,6 +220,7 @@ function harness(t: TestContext, target = TARGET) {
         const [method = '', path = ''] = op.split(' ')
         return {
           ...{ exchangeId: `e${++sent}`, persona, method, path, status },
+          universe: { kind: 'canonical' as const },
           ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${sent}`, foreignCanaryHits: [] },
         }
       })
@@ -401,7 +402,7 @@ describe('(b) the claims a sealed proof settles', () => {
       script: readScript(true),
     })
     assert.equal(out.confirmed, true, why)
-    const subject = confirmedSubjectOf(out, undefined)
+    const subject = confirmedSubjectOf(out)
     const origin = attestedOriginOf(out)
     const { receiptId } = out
     assert.ok(subject !== null && origin !== null && receiptId, why)
@@ -583,7 +584,7 @@ describe('(c) a lead spelled without the mount of its app', () => {
     const { receiptId } = out
     assert.ok(receiptId, why)
     const settles = settledOracleRefsOf('cross_tenant_read', null, out)
-    const subject = confirmedSubjectOf(out, undefined)
+    const subject = confirmedSubjectOf(out)
     const input = agenticConfirmationOf(
       ...([h.board, 'w2'] as const),
       { oracle: 'cross_tenant_read', settles, subject, origin, receiptId },

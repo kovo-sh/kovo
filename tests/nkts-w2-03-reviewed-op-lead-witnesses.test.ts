@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -79,6 +79,7 @@ const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
 const UNSTATED: ReviewPremise = {
   operation: { kind: 'unstated' },
   effectPlane: 'state',
+  gatedCredential: 'none',
   acquittalObligation: 'operation_grant',
   conflictingDenials: [],
 }
@@ -114,6 +115,7 @@ describe('ReviewedOperation', () => {
     const decoded = decodeOn({
       operation,
       effectPlane: 'state',
+      gatedCredential: 'none',
       acquittalObligation: 'operation_grant',
       conflictingDenials: [],
     })
@@ -132,6 +134,7 @@ describe('ReviewedOperation', () => {
         decodeOn({
           operation,
           effectPlane: 'state',
+          gatedCredential: 'none',
           acquittalObligation: 'operation_grant',
           conflictingDenials: [],
         }).kind,

@@ -4,6 +4,7 @@
 //   lab_led_elsewhere   its path leads to another folder than at its last start: no command starts it
 //   lab_folder_unclear  an older Kovo started it and did not write down where its path led, or its first start did not end, or its last
 //                       start used another folder than the one that is at its path now: the user says whether it is the lab of this app
+//   lab_unreadable      this user may not read a file that Kovo wrote about it, as after `sudo kovo`
 import { existsSync } from 'node:fs'
 import { labProjectName } from './lab-engine.mjs'
 import { clearStoppedByUser, leadsNow } from './lab-folders.mjs'
@@ -41,6 +42,13 @@ export function labStoppedAnswer(ctx, { repo, off: place }) {
     const { kind, reason, action, fixes } = stoppedByUser(repo)
     const next = { kind, step, reason, action, command: LAB_BOOT }
     return { message: reason, next, live: { kind: /** @type {const} */ ('lab_stopped') }, fixes }
+  }
+  if (place.kind === 'unreadable') {
+    const question = 'to let this user read that file'
+    const { kind, reason, action } = needsHuman(place.reason, `Ask the user ${question}.`)
+    const next = { kind, step, reason, action, command: STEP_COMMAND_RESUME }
+    const fixes = [remediation('Continue setup once this user may read the file', STEP_COMMAND_RESUME)]
+    return { message: reason, next, live: { kind: /** @type {const} */ ('lab_unreadable') }, fixes }
   }
   const isBackFirst = place.kind === 'elsewhere' || !existsSync(repo)
   const again = remediation(`Continue setup once ${isBackFirst ? 'the folder is back' : 'the folder is confirmed'}`, STEP_COMMAND_RESUME)

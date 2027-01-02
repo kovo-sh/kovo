@@ -1,4 +1,5 @@
 // Every live scan parses proof scripts: load the compiler (`verify/coding-prove/ts-compiler.ts`) before the first round.
+import { isLabProject } from '../domain/project-inputs.ts'
 import 'typescript-v6'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
@@ -39,6 +40,7 @@ import type { LabRunner } from './lab-runner.ts'
 import type { ServerPlace } from './runtime/lab/lab-shared-names.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
 import { runRunSession } from './orchestration/run-session.ts'
+import { recordLostAnswers } from './storage/repos/lost-answers.ts'
 import { closeUnsettledRun } from './orchestration/run-session-close.ts'
 import { createLlmTurnSource, createNullTurnSource } from './orchestration/run-session-turn-sources.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
@@ -111,6 +113,7 @@ import {
   permitted,
   projectReposMount,
   readReposMount,
+  requireRunIntake,
 } from './orchestration/execution-grants.ts'
 import { drainPendingOob, driveVerification, scheduleFinalReport } from './orchestration/execution-scheduling.ts'
 import { wakeExecution } from './orchestration/execution-wake.ts'
@@ -223,10 +226,8 @@ export class Execution {
   readonly circuitNotified = this.runState.prefixedSetView('circuitNotified', ':')
   readonly runAuthStarted = this.runState.mapView('runAuthStarted')
   readonly runAuthInFlight = this.runState.mapView('runAuthInFlight')
-  private readonly pendingTier3ApprovalKeys = new Set<string>()
   /** Exact, single-use Tier-3 approvals consumed by the broker fast path (see authorizeStateChange). */
   readonly stateChangeApprovals = new StateChangeApprovalLedger()
-  readonly burstApprovalInstances = new Map<string, { remaining: number; expiresAt: number }>()
   readonly deterministicOnly: boolean
   /** C2-B: per-run workload-scaled wall-clock budget, resolved + persisted once (`run.wall_clock_budget`). */
   readonly wallClock: RunWallClockBudgets
@@ -335,7 +336,6 @@ export class Execution {
       check: job => check(this, job),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
-      waitForTier3Approval: (job, input, signal) => this.tier3Approvals.waitForTier3Approval(job, input, signal),
       postVerificationVerdict: (run, opts) => this.board.postVerificationVerdict(run, opts),
       recordSpecVerification: (runId, specId, feedback, summary) =>
         this.storage.recordReplaySpecVerification(runId, specId, feedback, summary),
@@ -350,16 +350,7 @@ export class Execution {
     this.workerRunner = new ExecWorkerRunner({ ...core, workerSessionClones: this.workerSessionClones })
     this.tier3Approvals = new RunTier3ApprovalCoordinator({
       storage: this.storage,
-      broker: this.broker,
       active: this.active,
-      pendingTier3ApprovalKeys: this.pendingTier3ApprovalKeys,
-      stateChangeApprovals: this.stateChangeApprovals,
-      burstApprovalInstances: this.burstApprovalInstances,
-      authorize: job => authorize(this, job),
-      check: job => check(this, job),
-      postApprovalCard: (run, input, secrets) => this.board.postApprovalCard(run, input, secrets),
-      postApprovalResolution: (run, input, secrets) => this.board.postApprovalResolution(run, input, secrets),
-      registerTimer: (runId, name, timer) => this.ensureRunActor(runId).registerTimer(name, timer),
       scheduleWake: () => this.scheduleWake(),
     })
   }
@@ -481,7 +472,7 @@ export class Execution {
     )
     const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
     const currentSecrets = () => mergeRunSecretsWithCustody(secrets, personaSecrets(personas), custody)
-    const allowLocalLab = project.environment === 'local-lab', storage = this.storage
+    const allowLocalLab = isLabProject(project), storage = this.storage
     const readLiveMaxRpsPerOrigin = (): number => {
       try {
         return this.storage.run(run.id)?.maxRpsPerOrigin ?? run.maxRpsPerOrigin
@@ -514,17 +505,9 @@ export class Execution {
       storage: this.storage,
       canaryBroker: this.canaryBroker,
       scopeRevision: run.scopeRevision,
-      // v6 Layer-1: every request is evaluated against the run's 3-tier origin policy, and an
-      // explicit operator lease (never a body-hash token) authorizes an otherwise-refused route.
+      // v6 Layer-1: every request is evaluated against the run's 3-tier origin policy.
       scopePolicy: this.storage.scopePolicy(run),
       approvalPolicy: run.approvalPolicy,
-      // Explicit operator leases authorize otherwise-refused routes for long-lived engagements.
-      // Ephemeral local labs keep the exact single-use fingerprint ledger authoritative, so a
-      // consumed instance can never be replayed.
-      approvalLeases: (origin, method, pathAndQuery, personaHandle) => {
-        if (project.environment === 'local-lab') return false
-        return this.storage.approvalLeaseAuthorizer(run.id)(origin, method, pathAndQuery, personaHandle)
-      },
       mintCanary: (purpose, origin) => {
         const minted = this.canaryBroker.mintCanary(run.id, purpose, origin, {
           storage: this.storage,
@@ -583,7 +566,9 @@ export class Execution {
       const worldState = openV9RunWorldState(run.id) // run's WireTemplateCatalog registered BEFORE Phase-0 (prepareRunForV9) and adopted by the v9 seam; released on every exit path below
       try { if (useV9) assertV9ModelConfigured(this.storage, run, profiles)
         await requireOwnAddresses(this, run.id, signal)
+        await recordLostAnswers(this.storage.session, run.id) // what a power cut took is known before anything reads the record
         await joinScanStartRepoSync(this.storage, run, signal) // fail fast without a model on live runs; REPO-SYNC-DESIGN(a): refresh linked repos + pin scanned HEAD SHAs before discovery
+        requireRunIntake(this.storage, this.storage.run(run.id)) // the sync above can change the checkout
         const prepared = await this.reconPlanner.prepareRunForV9(run, task)
         const concurrency = {
           approvedHosts: () => approvedOriginsSet(run).size,
@@ -600,12 +585,13 @@ export class Execution {
       } catch (error) {
         if (!currentCoordinator(this, run.id, task)) return
         const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 300)
-        this.storage.transaction(() => {
+        // First no more requests, then the disk: the wake below forces what the run stored.
+        this.storage.lostAnswers.endBeforeForcing(run.id, () => this.storage.transaction(() => {
           const current = this.storage.run(run.id)
           this.storage.setStatus(current, 'failed')
           this.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${msg}`)
           this.storage.writeReport(this.storage.run(run.id), true)
-        })
+        }))
       } finally {
         // owner-checked: never evict a resumed successor's task slot or its armed hard stop (run-scoped disposal)
         if (releaseOwnedTaskSlot(this.threatModeling, run.id, task)) this.runHardStops.delete(run.id)

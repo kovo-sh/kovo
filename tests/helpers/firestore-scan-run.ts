@@ -46,6 +46,7 @@ import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
 import { tenancyInput } from './tenancy-kis-fixture.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 import { mountSourceRepo } from './source-repo.ts'
+import { placeRun } from './place-run.ts'
 
 /** A page of a round of its own, which holds nothing. */
 const OF_A_ROUND: BrowserQuiesceOf = async () => ({
@@ -64,7 +65,7 @@ export async function startScanRun(
   const personaIds = [...kovo.ids.values()]
   mountSourceRepo(store.directory, projectId)
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Check the app', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Check the app' },
     ...{ capabilityTier: 3, approvalPolicy: 'auto_review', approvedPersonaIds: personaIds },
     ...{ budgetUsd: 25, budgetRequests: 1000, maxRpsPerOrigin: 1000 },
     ...{ workerConcurrency: 1, workerMaxTurns: 40, multiTrialEnabled: false },
@@ -75,7 +76,7 @@ export async function startScanRun(
     assetIds: store.runDetail(runId).run.candidates.map(c => c.id),
     approvedPersonaIds: personaIds,
   })
-  store.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(store, runId, { phase: 'investigation', status: 'running' })
   const run = store.run(runId)
   const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'Scan', 'Check')
   const ended = new AbortController()
@@ -101,7 +102,7 @@ export async function startScanRun(
     ...{ authority: 'run_session', approvedOrigins, personas, forkUniverse: remoteForkUniverse },
   })
   const disposableObjects = openRunDisposableObjects({
-    ...{ environment: 'local-lab', approvedOrigins, personas },
+    ...{ localLab: true, approvedOrigins, personas },
     phase0Frames: graph.capturedWireVault.listReplayable(),
   })
   const grant = buildV9Grant(

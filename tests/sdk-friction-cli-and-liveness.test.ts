@@ -49,6 +49,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -135,7 +136,7 @@ function fakeRuntime(
       },
     }),
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-    repo: null,
+    repo: sourceRepoPort(),
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordEvent: () => undefined,
@@ -439,6 +440,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
       ({
         ...base,
         origin: TARGET,
+        from: 'live_target',
         reason: 'x',
         timestamp: 0,
         statusClass: 'origin_down',
@@ -479,7 +481,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
       kind: 'broker.origin_breaker_open',
       runId: 'r',
       origin: TARGET,
-      targetClass: 'local_lab',
+      from: 'live_target',
       statusClass: 'origin_down',
       status: 502,
       consecutiveOpens: 2,
@@ -518,7 +520,7 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
       kind: 'broker.origin_breaker_open',
       runId,
       origin: TARGET,
-      targetClass: 'local_lab',
+      from: 'live_target',
       statusClass: 'origin_down',
       consecutiveOpens: n,
       reason: 'Observed 5 connection resets/timeouts within 30s.',

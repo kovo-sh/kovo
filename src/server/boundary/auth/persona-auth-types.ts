@@ -24,10 +24,24 @@ import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { PersonaLoginAdapter, PersonaLoginConfig } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { AccountAnswer } from './account-answers.ts'
-import type { HeldBackRequest, SignInObservation, UnopenedPage } from './sign-in-seen.ts'
+import type { FailedRenewal, SignInFailure } from './sign-in-failure.ts'
+import type { HeldBackRequest, UnopenedPage } from './sign-in-seen.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import type { Result } from '../../core/fx/result.ts'
+
+/** Whether a sign-in browser may connect to a host, and the addresses the host has now. */
+export interface HostSafety {
+  readonly safe: boolean
+  readonly addresses: readonly string[]
+}
+
+/** The lookup of the host failed, so its addresses are not known. */
+export interface HostLookupFailure {
+  readonly kind: 'dns_failed'
+  readonly reason: string
+}
 
 export type PersonaAuthErrorCode =
   | 'CAPTCHA_DETECTED'
@@ -36,13 +50,13 @@ export type PersonaAuthErrorCode =
   | 'UNSUPPORTED_ADAPTER'
   /** Kovo's credential origin policy refused the destination before any credential left the host. */
   | 'ORIGIN_REFUSED'
-  /** The app or its identity provider throttled the sign-in ({@link PersonaRateLimitedError}). */
+  /** The app or its identity provider throttled the sign-in. */
   | 'RATE_LIMITED'
   | 'AUTH_FAILED'
 
 /**
- * A typed sign-in failure. The auth manager that throws it and the RPC handler that reads it live in different module
- * copies of one server process, so `instanceof` answers from a process-wide tag (`module-copy-brand.ts`).
+ * A sign-in failure that has no name in `SignInFailure`. The auth manager that throws it and the RPC handler that reads it live
+ * in different module copies of one server process, so `instanceof` answers from a process-wide tag (`module-copy-brand.ts`).
  */
 export class PersonaAuthError extends Error {
   static {
@@ -50,65 +64,28 @@ export class PersonaAuthError extends Error {
   }
 
   readonly code: PersonaAuthErrorCode
-  /** What a browser sign-in saw when it failed (`sign-in-observation.ts`); null for every other sign-in. */
-  readonly observation: SignInObservation | null
 
-  constructor(
-    code: PersonaAuthErrorCode,
-    message: string,
-    observation: SignInObservation | null = null,
-  ) {
+  constructor(code: PersonaAuthErrorCode, message: string) {
     super(message)
     this.name = 'PersonaAuthError'
     this.code = code
-    this.observation = observation
   }
 }
 
-/** A throttled sign-in: nothing was learned about the credentials; `retryAfterSec` is the wait the server asked for. */
-export class PersonaRateLimitedError extends PersonaAuthError {
-  static {
-    brandAcrossModuleCopies(this, 'PersonaRateLimitedError')
-  }
-
-  /** Seconds the server asked to wait; null when it named no wait. */
-  readonly retryAfterSec: number | null
-
-  constructor(
-    message: string,
-    retryAfterSec: number | null,
-    observation: SignInObservation | null = null,
-  ) {
-    super('RATE_LIMITED', message, observation)
-    this.retryAfterSec = retryAfterSec
-  }
-}
-
-/**
- * The app or its sign-in provider could not be reached when the session had to be renewed. Nobody judged the account, and a new
- * sign-in needs the same address: the renewal is tried again, and the password stays where it is.
- */
-export class PersonaUnreachableError extends PersonaAuthError {
-  static {
-    brandAcrossModuleCopies(this, 'PersonaUnreachableError')
-  }
-
-  constructor(message: string) {
-    super('AUTH_FAILED', message)
-  }
-}
+/** `unchanged`: a local credential re-read found the bytes already served, so nothing was renewed upstream. */
+export type Renewal = 'renewed' | 'unchanged'
 
 /**
  * Adapter session renewer. `recovery` tells the run refresher what a rejection leaves: `credential_login` — the
  * renewer is a distinct grant (e.g. a refresh-token POST), so a full credential login can still recover; `none` — the
  * renewer already repeats the adapter's own login/re-mint, so the rejection is surfaced without a duplicate attempt.
- * `'unchanged'` = a local credential re-read found the bytes already served: nothing was renewed upstream.
+ * A rejection it can name is a {@link FailedRenewal}: signing in again helps against none of these.
  */
 export type PersonaSessionRenewer = ((
   signal?: AbortSignal,
   /** Why the session is renewed; without a word the credential in use counts as refused. */
   trigger?: RefreshTrigger,
-) => Promise<void | 'unchanged'>) & {
+) => Promise<Result<Renewal, FailedRenewal>>) & {
   readonly recovery: 'credential_login' | 'none'
   /**
    * When the session has to be renewed next, asked anew after each renewal; absent: at `refreshIntervalSec`. `lookNow` is called
@@ -168,8 +145,8 @@ export interface ValidatedCredentialTarget {
 }
 
 /**
- * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab` on a
- * lab-enabled server (`KOVO_ALLOW_LOCAL_LAB=1`); even then plaintext reaches only exactly allowlisted lab origins
+ * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab`;
+ * even then plaintext reaches only exactly allowlisted lab origins
  * (`isLabCredentialOrigin`). Every other project is `https_only`.
  */
 export type CredentialPlaintextGrant = 'https_only' | 'local_lab'
@@ -273,17 +250,20 @@ export interface PersonaSessionRegistration {
   session: MintedPersonaSession
   allowlist: readonly string[]
   /** Upstream renewer (adapter refresh closure or full re-authentication), bound to its run's own cancellation. */
-  refresh?: (
-    trigger: RefreshTrigger,
-    requestAsks: RequestAsks,
-  ) => Promise<MintedPersonaSession | 'unchanged' | null>
+  refresh?: (trigger: RefreshTrigger, requestAsks: RequestAsks) => Promise<RenewedSession>
   /** Optional run namespace so concurrent runs sharing a handle never overwrite each other. */
   runId?: string
   /** Optional tenant scope for kill-switch enforcement on background/on-demand refreshes. */
   tenantId?: string | null
   /** Optional callback invoked when an upstream refresh fails. */
-  onRefreshError?: (error: unknown) => void
+  onRefreshError?: (why: RenewalError) => void
 }
+
+/** What the upstream renewer of a pool entry ends with; null: it stored no session. */
+export type RenewedSession = Result<MintedPersonaSession | 'unchanged' | null, SignInFailure>
+
+/** Why a renewal failed: a failure with a name, or what was thrown. */
+export type RenewalError = SignInFailure | { readonly kind: 'threw'; readonly error: unknown }
 
 export interface PersonaSessionClone {
   readonly id: string
@@ -379,7 +359,7 @@ export interface PersonaAuthStrategyDeps {
   browserHostSafety(
     origin: string,
     policy: AuthOriginPolicy,
-  ): Promise<{ safe: boolean; addresses: string[] }>
+  ): Promise<Result<HostSafety, HostLookupFailure>>
   createFormLoopbackProxy(params: {
     /** The project's tenant: a trip of its kill switch severs the proxy. */
     tenantId: string | null
@@ -406,7 +386,7 @@ export interface CredentialAuthRequest {
   readonly email: string
   readonly password: string
   readonly targetOrigin: string
-  /** `local_lab` only for a local-lab project on a lab-enabled server (see `CredentialPlaintextGrant`). */
+  /** `local_lab` only for a local-lab project (see `CredentialPlaintextGrant`). */
   readonly plaintext: CredentialPlaintextGrant
   /** The lab's registered sign-in identity providers for this persona (`lab-sign-in-providers.ts`). */
   readonly signIn: PersonaSignIn

@@ -114,7 +114,7 @@ export function seedJarClone(
     copySlot(`cookie:${k}`, `cookie:${k}`)
   }
   writeJarCookies(registry, into, copies, 'bump')
-  for (const [k, slot] of source.cleared) into.cleared.set(k, slot)
+  for (const [k, cleared] of source.cleared) into.cleared.set(k, cleared)
   for (const [k, { worker, token }] of cloneSeedCsrfTokens(source)) {
     into.csrfTokens.set(k, { ...token })
     copySlot(`csrf:${csrfSlotKey(worker, k)}`, `csrf:${k}`)

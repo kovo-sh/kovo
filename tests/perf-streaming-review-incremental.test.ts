@@ -149,7 +149,7 @@ function readingOf(session: RunSession, s: Scan, evidence: RunEvidence) {
 describe('1. a reading over the history equals a whole one', () => {
   test('after every step of a scan', async t => {
     const { s, session } = await openScan(t)
-    const history = createRunEvidenceHistory()
+    const history = createRunEvidenceHistory([])
     const read = (over?: () => typeof history) => {
       const evidence = readRunEvidence(
         session.graph,
@@ -221,7 +221,7 @@ describe('2. nothing is read twice', () => {
   test('attempt N reads its own capsule and its own rows alone', async t => {
     const { s, session } = await openScan(t)
     const { trace } = session.graph
-    const history = createRunEvidenceHistory()
+    const history = createRunEvidenceHistory([])
     for (let n = 1; n <= 5; n += 1) {
       const ids = s.record([
         hit('member_a', 'GET', `${LIST}/${n}`, 200),
@@ -279,7 +279,7 @@ describe('2. nothing is read twice', () => {
     const { s, session } = await openScan(t)
     s.seal(stripped())
     s.seal(onPath(stripped(), REVOKE))
-    const history = createRunEvidenceHistory()
+    const history = createRunEvidenceHistory([])
     const read = (over?: () => typeof history) =>
       readRunEvidence(session.graph, s.runId, session.confirmedOperations, () => [], over)
     let isDown = true
@@ -332,7 +332,7 @@ const besideGrant = (
 describe('4. one object per distinct fact', () => {
   test('a repeated fact is parsed once across capsules and passes; a differing one is not conflated', async t => {
     const { s, session } = await openScan(t)
-    const history = createRunEvidenceHistory()
+    const history = createRunEvidenceHistory([])
     const parsed: KisFact[] = []
     const parse = perFact(f => parsed.push(f))
     const pass = (ids: readonly string[]) => {
@@ -384,7 +384,7 @@ describe('4. one object per distinct fact', () => {
 
   test('a fact names the universe its broker row states now', async t => {
     const { s, session } = await openScan(t)
-    const history = createRunEvidenceHistory()
+    const history = createRunEvidenceHistory([])
     const [id] = s.record([hit('owner_a', 'GET', LIST, 200)])
     const read = () => {
       const evidence = readRunEvidence(

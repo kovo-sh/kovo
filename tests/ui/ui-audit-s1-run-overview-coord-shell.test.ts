@@ -1,6 +1,5 @@
 /**
- * The run page says what current Kovo does: agent names on the board, Mapping / Testing / Review phases, requests the
- * policy allowed and denied apart, no rounds, no planner, and no error box for a long but healthy event history.
+ * The run page says what current Kovo does: agent names on the board, Mapping / Testing / Review phases, no rounds, no planner, and no error box for a long but healthy event history.
  * Pure helpers and the real board store first, then the rendered pages (harness: tests/helpers/run-workbench-harness.ts).
  */
 import assert from 'node:assert/strict'
@@ -19,8 +18,6 @@ import {
 } from '../../src/components/run/board-post.ts'
 import { historyBackfillNotice } from '../../src/components/run/history-backfill.ts'
 import { PHASE_LABEL } from '../../src/components/run/meta.ts'
-import type { QueueItem } from '../../src/components/run/model.ts'
-import { policyDecisionOf } from '../../src/components/run/policy-decision.ts'
 import { phaseNames, RUN_PHASES, runPhaseOf } from '../../src/components/run-state.ts'
 import { kovoInstallKind } from '../../src/server/app/update-check.ts'
 import type { RuntimeSourceLead } from '../../src/server/core/ports/kovo-scan-runtime.ts'
@@ -43,10 +40,10 @@ function storedPosts(t: TestContext, leads: readonly RuntimeSourceLead[]) {
   const store = new Store(dir)
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Read board posts.', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Read board posts.' },
     ...{ capabilityTier: 2, budgetUsd: 5, budgetRequests: 200, maxRpsPerOrigin: 30 },
     ...{ workerConcurrency: 2, workerMaxTurns: 20 },
   })
@@ -168,16 +165,6 @@ describe('run vocabulary', () => {
     )
   })
 
-  it('splits what the policy allowed from what it denied', () => {
-    const of = (status: string, decidedBy: string | null) =>
-      policyDecisionOf({ kind: 'approval', ap: { status, decidedBy } } as unknown as QueueItem)
-    assert.equal(of('approved', 'auto-yolo'), 'allowed')
-    assert.equal(of('denied', 'auto-review:local-lab'), 'denied')
-    assert.equal(of('expired', 'auto-review:rule'), null)
-    assert.equal(of('denied', 'operator'), null)
-    assert.equal(of('pending', null), null)
-  })
-
   it('a long history is no error, but a history that did not load is', () => {
     const end = { targetCursor: 2764, reachedId: 2764, delivered: 2000, truncated: 764 }
     assert.equal(historyBackfillNotice({ ...end, status: 'complete' }), null)
@@ -215,19 +202,6 @@ describe('rendered run page', () => {
         '[final_reply w2 (child) @ src/users]\nNothing found.',
       ]
       bodies.forEach((body, i) => post.run(`audit-post-${i}`, runId, 1000 + i, body, at + i * 1000))
-      const approval = db.prepare(
-        `INSERT INTO approval_requests (id, run_id, assignment_id, scope_revision, origin, method, path_and_query,
-           rationale, request_preview, status, decided_by, decided_at, expires_at, created_at)
-         VALUES (?, ?, 'w-0', 1, 'https://app.acme-cloud.example', 'POST', ?, 'r', 'p', ?, ?, ?, ?, ?)`,
-      )
-      const rows = [
-        ['approved', 'auto-yolo'],
-        ['denied', 'auto-review:local-lab'],
-        ['denied', 'auto-review:local-lab'],
-      ] as const
-      rows.forEach(([status, by], i) =>
-        approval.run(`audit-ap-${i}`, runId, `/api/items/${i}`, status, by, at, at + 60_000, at),
-      )
       const { workspace_id } = db
         .prepare('SELECT workspace_id FROM runs WHERE id = ?')
         .get(runId) as { workspace_id: string }
@@ -249,7 +223,7 @@ describe('rendered run page', () => {
 
   for (const combo of COMBOS.filter(c => c.width >= 1280 && !c.reduced)) {
     it(
-      `overview, queue, activity and board at ${comboName(combo)}`,
+      `overview, activity and board at ${comboName(combo)}`,
       { timeout: 240_000 * CI_MULT },
       async t => {
         const { seeded } = h
@@ -291,16 +265,6 @@ describe('rendered run page', () => {
           await board.getByRole('button', { name: 'Agents (3)' }).click()
           await page.locator('[data-agent="w1"]').click()
           assert.deepEqual(await board.locator('[data-board-author]').allInnerTexts(), ['w1'])
-        })
-
-        await visit('queue', async page => {
-          const done = page.locator('[data-policy-group]')
-          if (!(await done.count())) await page.getByText('Done', { exact: true }).first().click()
-          await done.first().waitFor({ state: 'visible' })
-          const group = (d: string) => page.locator(`[data-policy-group="${d}"]`)
-          assert.match(await group('allowed').innerText(), /^Allowed by policy\s*1/)
-          assert.match(await group('denied').innerText(), /^Denied by policy\s*2/)
-          assert.equal(await group('denied').locator('[data-id]').count(), 2)
         })
 
         await visit('activity', async page => {

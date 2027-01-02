@@ -31,6 +31,8 @@ import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
+import { mapResult, unwrapOrThrow } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { spawnEngineArgv } from './container-engine-runner.ts'
 import { SQLITE_HELPER_IMAGE } from './db-plant-sqlite-client.ts'
@@ -62,9 +64,11 @@ import {
   createLabVolumeClone,
   labVolumeCloneLabels,
   removeCloneHelper,
+  settleCloneSteps,
   settleForkSteps,
+  volumeCloneError,
 } from './lab-fork-volume-clone.ts'
-import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
+import type { LabDataCloneLayout, VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName, releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import {
@@ -239,7 +243,8 @@ class PodTransfer {
     const { docker } = this.#engine
     const signal = this.#signal
     const labels = labVolumeCloneLabels(runId, { [LAB_LABELS.role]: 'fork' })
-    await createLabVolumeClone(docker, { volumeName: copy.into, labels }, signal)
+    const made = await createLabVolumeClone(docker, { volumeName: copy.into, labels }, signal)
+    unwrapOrThrow(made, volumeCloneError)
     const into = `type=volume,source=${copy.into},target=${seed.dir}`
     const seeding = [
       ...[...STREAM_HELPER, '--user', user, '--mount', into],
@@ -332,14 +337,14 @@ async function startPod(
     siblings: s0.siblings.map(s => ({ ...s, image: guestImageOf(images, s.image) })),
     ...{ helperImage, env: candidate.env, readyTimeoutMs: target.healthTimeoutMs },
   } as const
-  const copySources = async (): Promise<ForkSources> => {
+  const copySources = async (): Promise<Result<ForkSources, VolumeCloneFault>> => {
     const { copied, perUser } = await importSources(transfer, candidate)
     const held = { runId, sources: copied, helperImage }
     // A slice is mounted as it is: only its own user's containers do, `readonly`.
-    return new Map<SourceKey, StackMountSource | PerUserCopies>([
-      ...(await cloneStackSources(forkVolumeIo(guest), held, [], signal)),
-      ...perUser,
-    ])
+    return mapResult(
+      await cloneStackSources(forkVolumeIo(guest), held, [], signal),
+      own => new Map<SourceKey, StackMountSource | PerUserCopies>([...own, ...perUser]),
+    )
   }
   const sources = copySources()
   const isolate = async () => {
@@ -351,7 +356,9 @@ async function startPod(
     )
     return startForkIsolation(guest, { ...isolated, servers, sources }, ledger)
   }
-  const [isolation, copies] = await settleForkSteps([isolate(), sources], step, signal)
+  // Whatever ends a capture, its one reader (`RunForkTemplate`) boots the run's forks cold.
+  const made = await settleCloneSteps([isolate(), sources], step, signal)
+  const [isolation, copies] = unwrapOrThrow(made, volumeCloneError)
   const { mounts, droppedMounts } = podMountsOf(candidate)
   const ownMounts = appOwnMounts(mounts, s0.app, copies)
   const witnessMounts = witnessMountsOn(engine.endpoint, mounts)

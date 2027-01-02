@@ -13,7 +13,7 @@
 # worker-image handshake THROUGH docker-proxy, scans `/settings` + every client JS bundle for
 # internal provider strings, drives a real `chromiumSandbox: true` "Sign in with browser" capture
 # (0 leftover Chromium / zombie processes), seeds the OpenRouter DeepSeek V4.1 Flash model profile,
-# runs one bounded live defensive scan against `--target`, inspects `kovo.sqlite` +
+# runs one bounded live defensive scan of that same sign-in app with its source mounted, inspects `kovo.sqlite` +
 # `agent-sessions/*.sqlite` ON DISK (turnsUsed > 0 => durableTranscriptTurns > 0, transcriptsMissing == 0,
 # phase0Completed or endpointsCount >= 1), checks the authenticated SSR run page `GET /runs/<runId>`, prints a structured
 # scorecard with a per-invariant breakdown, and destroys the VM on every exit path.
@@ -38,7 +38,7 @@
 #   * Only structured counters are printed from the VM — never raw HTTP bodies, CLI logs, or keys.
 #
 # Usage:
-#   bash scripts/release-smoke-vm.sh --version v0.0.3 [--target https://will.dyad.sh/]
+#   bash scripts/release-smoke-vm.sh --version v0.0.3
 #        [--budget-usd 0.50] [--duration-min 5] [--image-owner kovo-sh] [--source-repo kovo-sh/kovo]
 #        [--key-file <path>]
 #        [--rebuild-base | --no-docker-cache] [--dry-run] [--check-prereqs]
@@ -70,9 +70,11 @@ readonly DOCKER_BASE_PREFIX="ubuntu-24.04-docker-ready"
 readonly DOCKER_BASE_BAKE_SCHEMA="2"
 readonly BAKE_DISK_SIZE="8G"
 readonly BAKE_TIMEOUT_SEC=1200
+# Every QEMU launch goes through this prefix. Guest traffic leaves QEMU as host-user traffic, so worker hosts filter it
+# by cgroup: their nftables rules match this slice. `--scope` execs QEMU in place, so `$!` stays the QEMU pid.
+readonly VM_SLICE_LAUNCH=(systemd-run --user --scope --slice=kovo-vm-isolated.slice --)
 
 VERSION=""
-TARGET="https://will.dyad.sh/"
 BUDGET_USD="0.50"
 DURATION_MIN="5"
 BUDGET_REQUESTS="500"
@@ -109,7 +111,6 @@ Clean-room KVM/QEMU smoke test for a published Kovo release (ephemeral Ubuntu 24
 
 Options:
   --version <vX.Y.Z>     Release tag to smoke (required; strict semver with leading 'v')
-  --target <url>         Live scan target (default: https://will.dyad.sh/)
   --budget-usd <n>       Max LLM spend for the bounded scan (default: 0.50)
   --duration-min <n>     Max scan duration in minutes, 1-60 (default: 5)
   --budget-requests <n>  Max brokered requests for the bounded scan (default: 500)
@@ -145,7 +146,6 @@ parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --version) need_value "$1" "${2-}"; VERSION="$2"; shift 2 ;;
-      --target) need_value "$1" "${2-}"; TARGET="$2"; shift 2 ;;
       --budget-usd) need_value "$1" "${2-}"; BUDGET_USD="$2"; shift 2 ;;
       --duration-min) need_value "$1" "${2-}"; DURATION_MIN="$2"; shift 2 ;;
       --budget-requests) need_value "$1" "${2-}"; BUDGET_REQUESTS="$2"; shift 2 ;;
@@ -174,8 +174,6 @@ validate_args() {
   [[ -n "$VERSION" ]] || usage_error "--version is required (e.g. --version v0.0.3)."
   [[ "$VERSION" =~ $SEMVER_RE ]] \
     || usage_error "Invalid --version '$VERSION'. Expected strict semver with leading 'v' (e.g. v0.8.0 or v0.8.0-rc.1)."
-  [[ "$TARGET" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] \
-    || usage_error "Invalid --target '$TARGET'. Expected an http(s) URL without query/fragment."
   [[ "$BUDGET_USD" =~ ^[0-9]+(\.[0-9]{1,4})?$ ]] || usage_error "Invalid --budget-usd '$BUDGET_USD'."
   awk -v b="$BUDGET_USD" 'BEGIN { exit !(b > 0 && b <= 5) }' \
     || usage_error "--budget-usd must be > 0 and <= 5 for a release smoke."
@@ -253,22 +251,35 @@ check_prereqs() {
   fi
 
   local tool pkg
-  for tool in qemu-system-x86_64 qemu-img ssh ssh-keygen curl sha256sum; do
+  for tool in systemd-run qemu-system-x86_64 qemu-img ssh ssh-keygen curl sha256sum node; do
     if command -v "$tool" >/dev/null 2>&1; then
       printf '  [ok]      %s\n' "$tool"
     else
       printf '  [MISSING] %s\n' "$tool"
       case "$tool" in
+        systemd-run) pkg="systemd" ;;
         qemu-system-x86_64) pkg="qemu-base" ;;
         qemu-img) pkg="qemu-img" ;;
         ssh|ssh-keygen) pkg="openssh" ;;
         curl) pkg="curl" ;;
         sha256sum) pkg="coreutils" ;;
+        node) pkg="nodejs" ;;
       esac
       add_missing_pkg "$pkg"
       ok=0
     fi
   done
+
+  # The launch sites discard stderr, so an unreachable user manager is reported here instead.
+  if command -v systemd-run >/dev/null 2>&1; then
+    if "${VM_SLICE_LAUNCH[@]}" true </dev/null >/dev/null 2>&1; then
+      printf '  [ok]      systemd user scope in kovo-vm-isolated.slice\n'
+    else
+      printf '  [MISSING] systemd user scope in kovo-vm-isolated.slice (user manager unreachable)\n'
+      PREREQ_PROBLEMS+=("Run from a login session with a systemd user manager (sudo loginctl enable-linger \"\$USER\", then re-login)")
+      ok=0
+    fi
+  fi
 
   if detect_iso_builder; then
     printf '  [ok]      seed ISO builder: %s\n' "$ISO_BUILDER"
@@ -383,7 +394,7 @@ Release smoke plan (redacted):
   server image:     $KOVO_IMAGE
   worker image:     $WORKER_IMAGE
   compose source:   $COMPOSE_BASE_URL/{docker-compose.yml,docker/chromium-seccomp.json} (README topology at the release tag)
-  target:           $TARGET
+  target:           the login fixture of step 15, on the VM's own Docker network
   budget:           \$$BUDGET_USD USD, $BUDGET_REQUESTS requests, ${DURATION_MIN} min
   model:            $MODEL_NAME ($MODEL_ID, $MODEL_PROTOCOL @ $MODEL_ENDPOINT)
   openrouter key:   $key_desc
@@ -397,14 +408,15 @@ Steps:
      Docker images, /data, SSH keys.
   3. mktemp workdir under $(vm_tmp_root) (honours \$TMPDIR); qemu-img create -f qcow2 -F qcow2 -b <$boot_desc> overlay.qcow2 $VM_DISK_SIZE (disposable CoW).
   4. Generate ephemeral Ed25519 SSH keypair + $seed_desc.
-  5. Boot qemu-system-x86_64 -enable-kvm -m $VM_MEMORY_MB -smp $VM_CPUS with hostfwd 127.0.0.1:<free port> -> :22.
+  5. Boot qemu-system-x86_64 -enable-kvm -m $VM_MEMORY_MB -smp $VM_CPUS with hostfwd 127.0.0.1:<free port> -> :22,
+     inside the systemd user slice kovo-vm-isolated.slice (the bake VM too).
   6. trap cleanup EXIT/INT/TERM: SIGTERM -> SIGKILL QEMU, rm -rf workdir (overlay, seed ISO, SSH key) + any bake workdir.
   7. Wait for SSH, cloud-init completion, and Docker readiness inside the VM.
   8. Stream the OpenRouter key over SSH stdin into a 0600 temp file in the VM (never argv, never logged).
   9. Ubuntu 24.04 userns: sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (as docs/DOCKER.md + CI); require
      Docker Engine >= 26 + docker compose.
- 10. Fetch docker-compose.yml + docker/chromium-seccomp.json at $VERSION; override ONLY services.kovo.image=$KOVO_IMAGE
-     and KOVO_WORKER_IMAGE=$WORKER_IMAGE; docker pull both images + docker-proxy; docker compose up -d --no-build.
+ 10. Fetch docker-compose.yml + docker/chromium-seccomp.json at $VERSION; override ONLY services.kovo.image=$KOVO_IMAGE,
+     KOVO_WORKER_IMAGE=$WORKER_IMAGE and a mount with the login fixture's source; docker pull both images + docker-proxy; docker compose up -d --no-build.
  11. composeTopologyOk: kovo has no docker.sock, DOCKER_HOST=tcp://docker-proxy:2375, cap_drop ALL, no-new-privileges,
      Chromium seccomp profile, init; docker-proxy has EXEC=0 and a read-only socket. dockerProxyExecBlocked: a live
      docker exec from kovo through docker-proxy must be denied (403).
@@ -417,7 +429,7 @@ Steps:
      hermetic login fixture: chrome-headless-shell with chromiumSandbox: true (no --no-sandbox, nested PID namespaces),
      HttpOnly cookie captured, then 0 leftover Chromium and 0 zombie processes.
  16. Seed '$MODEL_NAME' via docker exec -i stdin (live connection check), shred the VM key file.
- 17. kovo scan --origin $TARGET --budget-usd $BUDGET_USD --budget-requests $BUDGET_REQUESTS --timeout-sec $((DURATION_MIN * 60)) --fail-on critical.
+ 17. kovo scan of the login fixture of step 15, its source as --repo: --budget-usd $BUDGET_USD --budget-requests $BUDGET_REQUESTS --timeout-sec $((DURATION_MIN * 60)) --fail-on critical.
  18. On-disk transcript audit of the scan data dir: turnsUsed = SUM(assignments.turns_used) from kovo.sqlite; for each
      assignment with turns_used > 0, agent-sessions/<session_id>.sqlite must exist and its entries rows are counted
      (durableTranscriptTurns); phase0Completed = runs.phase0_completed_at != null; endpointsCount from endpoints.
@@ -664,7 +676,7 @@ bake_docker_base_image() {
   printf 'instance-id: kovo-release-bake-%s\nlocal-hostname: kovo-release-bake\n' "$(date +%s)" > "$BAKE_DIR/seed/meta-data"
   make_seed_iso "$BAKE_DIR/seed" "$BAKE_DIR/seed.iso"
   qemu-img create -q -f qcow2 -F qcow2 -b "$CACHE_DIR/$UBUNTU_IMAGE_NAME" "$BAKE_DIR/bake.qcow2" "$BAKE_DISK_SIZE"
-  qemu-system-x86_64 \
+  "${VM_SLICE_LAUNCH[@]}" qemu-system-x86_64 \
     -name kovo-release-bake \
     -enable-kvm -cpu host -m "$VM_MEMORY_MB" -smp "$VM_CPUS" -no-reboot \
     -display none -monitor none -serial "file:$BAKE_DIR/serial.log" \
@@ -795,7 +807,7 @@ boot_vm() {
   )
   VM_BOOT_STARTED=$SECONDS
   log "booting VM: -enable-kvm -m $VM_MEMORY_MB -smp $VM_CPUS, ssh on 127.0.0.1:$SSH_PORT"
-  qemu-system-x86_64 \
+  "${VM_SLICE_LAUNCH[@]}" qemu-system-x86_64 \
     -name kovo-release-smoke \
     -enable-kvm -cpu host -m "$VM_MEMORY_MB" -smp "$VM_CPUS" \
     -display none -monitor none -serial "file:$WORKDIR/serial.log" \
@@ -995,6 +1007,7 @@ const loginPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><t
 <input id="p" name="password" type="password" style="${field};top:100px"><button id="s" type="submit" style="${field};top:160px">Sign in</button></form></body></html>`
 const send = (res, code, body, extra = {}) => { res.writeHead(code, { ...headers, ...extra }); res.end(body) }
 http.createServer((req, res) => {
+  if (!URL.canParse(req.url, "http://fixture")) return send(res, 400, "bad request", { "content-type": "text/plain" })
   const path = new URL(req.url, "http://fixture").pathname
   if (path === "/health") return send(res, 200, "ok", { "content-type": "text/plain" })
   if (path === "/__smoke/state") return send(res, 200, JSON.stringify(state), { "content-type": "application/json" })
@@ -1164,13 +1177,34 @@ ui_session_check() {
 # `DOCKER_HOST=tcp://docker-proxy:2375`, cap_drop ALL, Chromium seccomp profile, tini init). A tiny
 # `compose.release-smoke.yml` override pins ONLY `services.kovo.image` and `KOVO_WORKER_IMAGE` to the
 # released images under test.
+# Everything the bounded scan reads besides its target, in one folder that is mounted into the kovo container: the source of
+# the target ($2) and the two admission manifests, without which `kovo scan --repo` refuses every repo. A clean VM holds no
+# sealed or held-out app, so the manifests only have to be valid. SCAN_STATE: where Kovo keeps its state under any $HOME.
+write_scan_home() {
+  local dir="$1" fixture="$2"
+  mkdir -p "$dir/login-app" "$dir$SCAN_STATE"
+  cat "$fixture" > "$dir/login-app/server.cjs"
+  printf '%s\n' '{"targets":["example/sealed-app"]}' > "$dir$SCAN_STATE/frozen-blind-targets.json"
+  printf '%s\n' '{"schema":"kovo.oss-corpus-manifest/v1","repos":{}}' > "$dir$SCAN_STATE/oss-corpus-manifest.json"
+}
+
+# The one bounded live scan. A scan takes only a lab target, and only with its source: the login fixture is both.
+bounded_scan() {
+  docker exec -e HOME="$SCAN_HOME" -e KOVO_STATE_DIR="$SCAN_HOME$SCAN_STATE" -w /app "$CONTAINER" \
+    node "${NODE_FLAGS[@]}" scripts/cli.ts scan --origin "$TARGET" --repo "$SCAN_HOME/login-app" \
+    --budget-usd "$BUDGET_USD" --budget-requests "$BUDGET_REQUESTS" --timeout-sec "$(( DURATION_MIN * 60 ))" \
+    --fail-on critical --output-dir "$OUT_DIR"
+}
+
 vm_driver_sh() {
-  printf '#!/usr/bin/env bash\n'
-  declare -f sanitize_boot_log to_code ui_session_check print_invariants invariants_hold
+  local state
+  state="$(env -u KOVO_STATE_DIR HOME=/ node "$(dirname "${BASH_SOURCE[0]}")/lib/kovo-state-dir.mts" root)" || return 1
+  printf '#!/usr/bin/env bash\nSCAN_STATE=%q\n' "$state"
+  declare -f sanitize_boot_log to_code ui_session_check write_scan_home bounded_scan print_invariants invariants_hold
   cat <<'EOF'
 set -euo pipefail
 umask 077
-KOVO_IMAGE="$1"; WORKER_IMAGE="$2"; TARGET="$3"; BUDGET_USD="$4"; DURATION_MIN="$5"; BUDGET_REQUESTS="$6"; COMPOSE_BASE_URL="$7"
+KOVO_IMAGE="$1"; WORKER_IMAGE="$2"; BUDGET_USD="$3"; DURATION_MIN="$4"; BUDGET_REQUESTS="$5"; COMPOSE_BASE_URL="$6"
 # JSON-safe budget number for the scorecard (host-validated decimal; e.g. "00.5" -> 0.5000).
 BUDGET_JSON="$(awk -v b="$BUDGET_USD" 'BEGIN { printf "%.4f", b }')"
 SMOKE_DIR=/tmp/kovo-smoke
@@ -1187,6 +1221,8 @@ LOGIN_FIXTURE=kovo-release-smoke-login
 LOGIN_ALIAS=kovo-smoke-login
 LOGIN_PORT=8081
 LOGIN_USER=kovo-smoke
+TARGET="http://${LOGIN_ALIAS}:${LOGIN_PORT}"
+SCAN_HOME=/scan-home
 DATA_DIR=/data/release-smoke/data
 OUT_DIR=/data/release-smoke
 NODE_FLAGS=(--disable-proto=delete --enable-experimental-regexp-engine-on-excessive-backtracks --regexp-backtracks-before-fallback=10000)
@@ -1338,13 +1374,17 @@ curl -fsSL --proto '=https' --retry 3 --max-time 60 -o "$COMPOSE_DIR/docker/chro
 jq -e 'type == "object" and (.syscalls | type == "array")' "$COMPOSE_DIR/docker/chromium-seccomp.json" >/dev/null
 compose_sha="$(sha256sum "$COMPOSE_DIR/docker-compose.yml" | cut -d' ' -f1)"
 seccomp_sha="$(sha256sum "$COMPOSE_DIR/docker/chromium-seccomp.json" | cut -d' ' -f1)"
-# Pin only the images under test; every other service setting comes from the released compose file.
+# Pin the images under test and mount what the scan reads; every other setting comes from the released compose file.
+write_scan_home "$COMPOSE_DIR/scan-home" "$SMOKE_DIR/login-fixture.cjs"
+chown -R 10001:10001 "$COMPOSE_DIR/scan-home"
 cat > "$COMPOSE_DIR/compose.release-smoke.yml" <<YAML
 services:
   kovo:
     image: ${KOVO_IMAGE}
     environment:
       KOVO_WORKER_IMAGE: ${WORKER_IMAGE}
+    volumes:
+      - ./scan-home:${SCAN_HOME}
 YAML
 export KOVO_VERSION="${KOVO_IMAGE##*:}"
 "${COMPOSE[@]}" config -q
@@ -1445,18 +1485,17 @@ login_ready=0
 for _ in $(seq 1 40); do
   if docker exec "$CONTAINER" node -e '
     fetch(process.argv[1], { signal: AbortSignal.timeout(2000) }).then(r => process.exit(r.status === 200 ? 0 : 1), () => process.exit(1))
-  ' "http://${LOGIN_ALIAS}:${LOGIN_PORT}/health" >/dev/null 2>&1; then login_ready=1; break; fi
+  ' "$TARGET/health" >/dev/null 2>&1; then login_ready=1; break; fi
   sleep 0.5
 done
 browser_out=""; procs_out=""
 if [[ "$login_ready" -eq 1 ]]; then
   browser_out="$(timeout 150 docker exec -u 10001:10001 -w /app "$CONTAINER" env -u KOVO_INSECURE_NO_SANDBOX \
     node "${NODE_FLAGS[@]}" --input-type=module -e "$(cat "$SMOKE_DIR/browser-sandbox.mjs")" \
-    "http://${LOGIN_ALIAS}:${LOGIN_PORT}" "$LOGIN_USER" "$LOGIN_PASS" 2>&1 || true)"
+    "$TARGET" "$LOGIN_USER" "$LOGIN_PASS" 2>&1 || true)"
   procs_out="$(docker exec "$CONTAINER" node -e "$(cat "$SMOKE_DIR/procs-check.cjs")" 2>/dev/null | tail -n 1 || true)"
 fi
 LOGIN_PASS=""
-docker rm -f "$LOGIN_FIXTURE" >/dev/null 2>&1 || true
 browser_line="$(grep -m1 '^KOVO_BROWSER_SANDBOX_OK chromiumSandbox=true ' <<<"$browser_out" || true)"
 if [[ -n "$browser_line" ]] && ! grep -qiE 'No usable sandbox|--no-sandbox' <<<"$browser_out" \
   && jq -e '.chromium == 0 and .zombies == 0' >/dev/null 2>&1 <<<"$procs_out"; then
@@ -1477,10 +1516,7 @@ start_ts="$(date +%s)"
 if [[ "$seed_ok" == "true" && "$health_code" == "200" ]]; then
   say "running bounded scan: budget \$$BUDGET_USD / $BUDGET_REQUESTS requests / ${DURATION_MIN}m"
   set +e
-  docker exec -w /app "$CONTAINER" node "${NODE_FLAGS[@]}" \
-    scripts/cli.ts scan --origin "$TARGET" --budget-usd "$BUDGET_USD" --budget-requests "$BUDGET_REQUESTS" \
-    --timeout-sec "$(( DURATION_MIN * 60 ))" --fail-on critical --output-dir "$OUT_DIR" \
-    > "$SMOKE_DIR/cli.log" 2>&1
+  bounded_scan > "$SMOKE_DIR/cli.log" 2>&1
   cli_exit=$?
   set -e
   run_id="$(docker exec "$CONTAINER" cat "$OUT_DIR/summary.json" 2>/dev/null | jq -r '.runId // empty' 2>/dev/null || true)"
@@ -1497,6 +1533,7 @@ if [[ "$seed_ok" == "true" && "$health_code" == "200" ]]; then
   fi
 fi
 end_ts="$(date +%s)"
+docker rm -f "$LOGIN_FIXTURE" >/dev/null 2>&1 || true
 
 step=run-ui-check
 # `kovo scan` keeps its run in its own data dir ($DATA_DIR = <output-dir>/data), held under an
@@ -1590,9 +1627,9 @@ run_vm_smoke() {
   transfer_key
 
   local remote_cmd output rc=0
-  remote_cmd="$(printf 'sudo env SMOKE_MODEL_NAME=%q SMOKE_MODEL_ENDPOINT=%q SMOKE_MODEL_ID=%q SMOKE_MODEL_PROTOCOL=%q bash /tmp/kovo-smoke/driver.sh %q %q %q %q %q %q %q' \
+  remote_cmd="$(printf 'sudo env SMOKE_MODEL_NAME=%q SMOKE_MODEL_ENDPOINT=%q SMOKE_MODEL_ID=%q SMOKE_MODEL_PROTOCOL=%q bash /tmp/kovo-smoke/driver.sh %q %q %q %q %q %q' \
     "$MODEL_NAME" "$MODEL_ENDPOINT" "$MODEL_ID" "$MODEL_PROTOCOL" \
-    "$KOVO_IMAGE" "$WORKER_IMAGE" "$TARGET" "$BUDGET_USD" "$DURATION_MIN" "$BUDGET_REQUESTS" "$COMPOSE_BASE_URL")"
+    "$KOVO_IMAGE" "$WORKER_IMAGE" "$BUDGET_USD" "$DURATION_MIN" "$BUDGET_REQUESTS" "$COMPOSE_BASE_URL")"
   local overall_timeout=$(( DURATION_MIN * 60 + 1500 ))
   output="$(timeout --kill-after=30 "$overall_timeout" ssh "${SSH_OPTS[@]}" "$VM_USER@127.0.0.1" "$remote_cmd")" || rc=$?
 

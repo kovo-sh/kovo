@@ -126,12 +126,15 @@
         "settlementRequestId": "stlreq_4a7d10",
         "amountCents": 25000
       },
+      "requestHeaders": {
+        "x-service-token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzZXJ2aWNlIiwic2NvcGUiOiJzZXR0bGVtZW50In0.ImZpeHR1cmUtc2lnbmF0dXJlOntcInN1YlwiOlwic2VydmljZVwiLFwic2NvcGVcIjpcInNldHRsZW1lbnRcIn0i"
+      },
       "cryptoAttestations": [
         {
           "derivedFromCapabilityId": "cap:hop_1:signing_salt",
           "derivedCapabilityId": "cap:hop_2:derived_service_jwt",
           "alg": "HS256",
-          "artifactDigest": "5f2b7c3c9d1e0a4b8c6d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b",
+          "artifactDigest": "945783cf77975c1c6dbea5ffb4b39f350883e9dbf4ab5528aa7fe55980f04e50",
           "timestampMs": 1700000000400
         }
       ]

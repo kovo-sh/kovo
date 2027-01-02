@@ -9,10 +9,10 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { mailSignInApp } from './helpers/mail-sign-in-app.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 const cli: any = await import(
@@ -81,7 +81,7 @@ test('two tabs with different forms for a mail are named, and nothing is typed',
   const other = LINK_FORM.replace('Mail me a link', 'Send me the news')
   const app = await mailSignInApp(t, 'link', undefined, TABS({ A: LINK_FORM, B: other }))
   const ended = await signInAt(app.origin, { mail: app.mail(), timeoutMs: 15_000 })
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   assert.match(
     ended.message,
     /asks for a password too\. 2 of its controls open different .*"A", "B"/,
@@ -98,7 +98,7 @@ test('tabs without a form for a mail end in what is said of a page without one',
 
 /** How a sign-in that asked for no mail ended: the message, and what `kovo persona test` advises. */
 function unasked(ended: unknown) {
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   assert.equal(ended.observation?.cause.kind, 'mail_not_requested', ended.message)
   const seen = cli.parseSignInObservation(JSON.parse(JSON.stringify(ended.observation)))
   const fixes: { text: string; command: string }[] = cli.signInObservationFix(
@@ -140,7 +140,7 @@ test('a form that was sent and brought no mail still points at the mail of the a
   if (SKIP !== null) return t.skip(SKIP)
   const app = await mailSignInApp(t, 'link', () => [], PASSWORD_FORM + LINK_FORM)
   const ended = await signInAt(app.origin, { mail: app.mail(), timeoutMs: 2_000 })
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   assert.equal(ended.observation?.cause.kind, 'mail_not_used')
   assert.match(ended.message, /The app sent no message to ada after/)
 })
@@ -162,7 +162,7 @@ test('an address the page sends in lower case was sent', async t => {
   const options = { mail: app.mail(), timeoutMs: 2_000, email: 'Alice.Lovelace@Lab.test' }
   const ended = await signInAt(app.origin, options)
   assert.deepEqual(app.writes, ['POST /request'])
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   assert.equal(ended.observation?.cause.kind, 'mail_not_used', ended.message)
   assert.match(ended.message, /The app sent no message to ada after/)
 })

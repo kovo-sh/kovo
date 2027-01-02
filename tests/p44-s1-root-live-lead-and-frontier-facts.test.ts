@@ -32,9 +32,9 @@ import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
 const SCORING_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
-  'can seal the live effect (`effect_policy_open`) for policy review: ' +
-  'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+  'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+  'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: object]
@@ -147,12 +147,14 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   )
   assert.doesNotMatch(next, /max_children/, 'any other unchanged count is not')
   assert.match(next, / live_routes=2 /)
-  const OPEN = '(authz,input_execution,header_contract) untested=anonymous'
+  const OPEN =
+    '(authz,input_execution,header_contract) ' +
+    'coverage=single_persona_2xx served=bob untested=anonymous proves=0'
   assert.deepEqual(
     next.split('\n').slice(1),
     [
       `[host facts] unproved_served_claims=2 [GET /openapi.json ${OPEN}; GET /api/items/:id ${OPEN}]`,
-      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_2xx=bob)]',
+      '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_acted=bob)]',
     ],
     'the footer keeps counts, each served read has a row, and no lead has one',
   )
@@ -210,12 +212,12 @@ function harness(leadPacket: LeadPacketReader = () => null) {
   const role = { kind: 'root', orchestrator, brief: '' } as const
   let state = FRESH_ROLE_PROGRESS
   const progress = (): string => {
-    const facts = roleProgressFacts(role, () => {}, state)
+    const facts = roleProgressFacts(role, () => {}, state, null)
     state = facts.state
     return facts.text
   }
   /** The full footer, as a fresh session reads it. */
-  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS).text
+  const footer = (): string => roleProgressFacts(role, () => {}, FRESH_ROLE_PROGRESS, null).text
   const spawn = (args: object) =>
     orchestrator.dispatch({
       id: 'c',

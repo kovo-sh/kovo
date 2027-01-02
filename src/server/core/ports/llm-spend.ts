@@ -2,6 +2,7 @@
  * The run's money meter as the provider transport sees it. Every model call of a run sets aside the most it can cost
  * before it is sent (`reserve`), and gives back only what is known not to be charged once it ended (`settle`).
  */
+import type { Result } from '../fx/result.ts'
 
 /** Run event: the main part of the scan ended because only the money kept back for judging was left. */
 export const MAIN_PART_STOPPED_AT_BUDGET_EVENT = 'run.main_part_stopped_at_budget'
@@ -46,12 +47,19 @@ export interface LlmCallAsk {
   readonly usdPerOutputToken: number
 }
 
+/** What is left of the run's budget cannot pay for the most one call may cost; a smaller call may still fit. */
+export interface LlmCallOverBudget {
+  readonly kind: 'over_budget'
+  /** The sums, in words for people. */
+  readonly message: string
+}
+
 /** The money set aside for one call. */
 export interface LlmCallHold {
   /** The output ceiling the money pays for: the one asked for, or less when the budget is nearly spent. */
   readonly outputTokens: number
-  /** Set the hold to the exact request's most; throws `LlmCallOverBudgetError` when it grew past what is left. */
-  resize(maxUsd: number): void
+  /** Set the hold to the exact request's most; refused, and left as it was, when that grew past what is left. */
+  resize(maxUsd: number): Result<void, LlmCallOverBudget>
   /** The request is about to leave: from here on only `settle` ends the hold. */
   sent(): void
   /** The first settlement counts; later ones do nothing. */
@@ -124,10 +132,13 @@ export interface LlmSpendMeter {
   /**
    * Set the most the call can cost aside. While calls under way may still give enough back, it waits for them (`signal`
    * ends the wait). A call that cannot fit any more gets the output ceiling that what is left pays for, unless that is less
-   * than calls like it needed: then it throws `LlmCallOverBudgetError`. A call of the main part leaves the money kept
+   * than calls like it needed: then it is refused. A call of the main part leaves the money kept
    * back for judging, and also waits for judgings under way, which give back what they did not need.
    */
-  reserve(ask: LlmCallAsk, signal: AbortSignal | undefined): Promise<LlmCallHold>
+  reserve(
+    ask: LlmCallAsk,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<LlmCallHold, LlmCallOverBudget>>
   readonly prices: LlmPriceList
   /** What providers counted of the run's requests, shared by all its calls. */
   readonly counted: Map<string, CountedInput>

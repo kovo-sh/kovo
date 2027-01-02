@@ -22,7 +22,7 @@ import {
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, sandboxOf } from './lab-engine.mjs'
-import { rememberedLabFolders } from './lab-folders.mjs'
+import { rememberedLabs } from './lab-folders.mjs'
 import { lastLine } from './lab-network.mjs'
 import { recordedLabs } from './lab-record.mjs'
 import { ALL_LABS, inScope, keptLabsNote, labProjectOf, labScope, labsDown } from './lab-scope.mjs'
@@ -264,7 +264,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   const lookFor = () => [{
     kind: 'look_for',
     volumes: [volume, config.scratchVolume],
-    labs: [...new Set([...rememberedLabFolders(home).map(({ project }) => project), ...recordedLabs(home)])],
+    labs: [...new Set([...rememberedLabs(home), ...recordedLabs(home)])],
   }]
 
   /**

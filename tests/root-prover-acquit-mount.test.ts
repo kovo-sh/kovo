@@ -176,6 +176,7 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
               bytes: 2,
               preview: '[]',
               bodyDigest: 'sha256:empty',
+              universe: { kind: 'canonical' as const },
               foreignCanaryHits: [],
             },
           ],
@@ -216,7 +217,6 @@ describe('board acquittals', () => {
     sources.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
     const rows: LeadWireRow[] = []
     const host = boardLeadHost({
-      repoRoot: () => repoRoot,
       readWire: cursor => ({ rows: rows.slice(cursor), cursor: rows.length }),
     })
     const run = (workerId: string, ...argv: string[]) =>
@@ -345,6 +345,7 @@ describe('declareSource beside a served base path', () => {
         exchanges: [
           {
             ...{ exchangeId: stem, persona: 'alice', method: 'GET', path: '/openapi.json' },
+            universe: { kind: 'canonical' as const },
             ...{ status: 200, bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
             archive: {
               ...{

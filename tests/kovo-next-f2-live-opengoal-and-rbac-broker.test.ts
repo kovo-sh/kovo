@@ -9,6 +9,7 @@
  *   (4) `NeedFreshRebracket` over the live broker: the fresh bracket is re-judged by the untouched kernel, and its clean
  *       twins never confirm.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import { runDeclaredLoop } from './helpers/opengoal-loop.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -195,7 +196,6 @@ describe('(2) OpenGoal goals of typed reject facts', () => {
       secondMetamorphicPair: () => async () => assert.fail('not this goal'),
       freshPersistenceRead: () => async () => assert.fail('not this goal'),
       unauthPrivateWitness: () => async () => assert.fail('not this goal'),
-      cookieOmissionReplay: () => async () => assert.fail('not this goal'),
       siblingGuard: () => async () => assert.fail('not this goal'),
     }
     for (const [initial, p, tactic] of [
@@ -288,7 +288,7 @@ describe('(3) CONTROL_FIRST on an owner-canary round', () => {
         url.pathname,
       )
       exchanges.push(recorded)
-      return recorded
+      return ok(recorded)
     }
     const url = new URL(`${ORIGIN}${ITEM}`)
     const hop: PreProbeHop = {
@@ -507,7 +507,8 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
   const armSend = async (arm: CausalArm) => {
     const url = new URL(arm.request.url)
     const body = arm.request.body === undefined ? undefined : JSON.parse(String(arm.request.body))
-    return send(arm.persona, arm.request.method ?? 'GET', url.pathname, body, arm.role ?? undefined)
+    const method = arm.request.method ?? 'GET'
+    return ok(await send(arm.persona, method, url.pathname, body, arm.role ?? undefined))
   }
   const ports: SettlementBrokerPorts = {
     sendHop: async (persona, req) => {
@@ -535,8 +536,6 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     anonControl: async () => assert.fail('not this goal'),
     peerReplay: foreignPeerReplayPort(core, state),
     replayAs: async () => assert.fail('not this goal'),
-    sendWithoutCookies: async () => assert.fail('not this goal'),
-    cookieOmissionFacts: () => assert.fail('not this goal'),
     onCounter: name => void counters.push(name),
   }
   const p = {

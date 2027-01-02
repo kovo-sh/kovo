@@ -3,7 +3,7 @@
  */
 import type { ApprovalPolicy, CapabilityTier } from '../../../domain.ts'
 import type { AuthMutation } from '../../../replay-spec.ts'
-import type { EnvironmentMode, ScopeHook, ScopeSurface } from '../../core/scope/policy.ts'
+import type { ScopePolicy, ScopeSurface } from '../../core/scope/policy.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AdmissionGrant } from './request-admission.ts'
@@ -32,7 +32,6 @@ export type AdmissionReasonCode =
   | 'allowed_read_only'
   | 'allowed_graphql_readonly'
   | 'allowed_environment_contract'
-  | 'allowed_approval_lease'
   | 'allowed_sandbox_allowlist'
   | 'allowed_state_change_approved'
   | 'allowed_local_lab'
@@ -52,7 +51,6 @@ export type AdmissionReasonCode =
   | 'asset_origin_active_probe'
   | 'readonly_environment'
   | 'staging_denylist'
-  | 'staging_untagged_mutation'
   | 'explicit_denylist'
   | 'destructive_payload'
   | 'webshell_signature'
@@ -118,7 +116,6 @@ export interface AdmissionRequest {
   execMints?: readonly RuntimeHostExecMint[] | undefined
   personaHandle?: string | null | undefined
   authMutation?: BrokerAuthMutation | undefined
-  scopeHook?: ScopeHook | null | undefined
   surface?: ScopeSurface | undefined
   redirectHop?: boolean | undefined
   isRaceBurst?: boolean | undefined
@@ -162,9 +159,9 @@ export interface AdmissionRequest {
   runId?: string | undefined
   assignmentId?: string | undefined
   /**
-   * Host-only hop custody forwarded into the Tier-3 approval context (local-lab recon guard): every broker HTTP
-   * admission (`toAdmissionRequest`, the h1 redirect target) carries its required `BrokerHttpRequest.hopCustody`;
-   * absent only on scope-hop and WebSocket admissions.
+   * Host-only hop custody read by the local-lab recon guard (Tier-2 POST default and Tier-3 approval context): every
+   * broker HTTP admission, h1 redirect targets included, is built by `toAdmissionRequest` and carries its required
+   * `BrokerHttpRequest.hopCustody`; absent only on scope-hop and WebSocket admissions.
    */
   hopCustody?: BrokerHopCustody | undefined
 }
@@ -248,7 +245,7 @@ export interface GrantApprovalDegradation {
 
 export interface GrantApprovalContext {
   effectivePolicy: ApprovalPolicy | undefined
-  liveEnvironmentMode: EnvironmentMode | undefined
+  liveEnvironmentMode: ScopePolicy['mode'] | undefined
   explicitEnvironmentMode: boolean
   degradation?: GrantApprovalDegradation
 }

@@ -194,7 +194,7 @@ describe('a new REST witness of a lead an earlier close reviewed', () => {
   type Scan = Awaited<ReturnType<typeof closeScan>>
   const review = async (s: Scan, reply: typeof ACQUITS) => {
     const session = Object.assign(s.open(), { routes: ROUTES, personas: PERSONAS })
-    return (await s.close(session, 'complete', async () => reply)).argued
+    return (await s.closePaused(session, async () => reply)).argued
   }
   const witnessCounts = (s: Scan) =>
     s.leads().map(l => 1 + (alternateWitnessRefsOf(l)?.length ?? Number.NaN))

@@ -37,7 +37,7 @@ function app() {
       const spelling = { origin: APP, method, path }
       const out = ledger.recordDiscovery({ source: 'source_attested', ...spelling })
       assert.equal(out.kind, 'recorded')
-      assert.equal(ledger.recordSourceHandler(spelling, handler).kind, 'recorded')
+      assert.equal(ledger.recordSourceHandler(spelling, handler, '').kind, 'recorded')
     },
     send: (op: string, status: number) => {
       const [method = '', path = ''] = op.split(' ')
@@ -72,7 +72,7 @@ describe('a source route sent under the mount two routes of its file show', () =
     const shown = a.openWork()
     assert.match(
       renderRootOpenWork(shown, FRESH_OPEN_WORK),
-      /\n\[host facts\] unsent_source_reads=1 \[GET \/reports\]/,
+      /\n\[host facts\] unsent_source_reads=1 \[GET \/reports handler_file_acted=GET \/api\/items,GET \/api\/tags\]/,
     )
     a.send('POST /api/items', 201)
     a.send('GET /api/reports', 403)

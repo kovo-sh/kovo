@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { REVIEW_EVENT } from '../../src/server/observability/post-loop-review.ts'
 import { Store } from '../../src/server/store.ts'
+import { placeRun } from './place-run.ts'
 import { mountSourceRepo } from './source-repo.ts'
 
 export const ORIGIN = 'https://app-a.example.test'
@@ -58,7 +59,7 @@ export function makeRun(t: TestContext, app = 'app-a') {
   const store = new Store(dataDir)
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: app, seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: app, seeds: [ORIGIN] },
   })
   mountSourceRepo(dataDir, projectId)
   const persona = createProjectPersona(store, {
@@ -66,7 +67,7 @@ export function makeRun(t: TestContext, app = 'app-a') {
     ...{ originAllowlist: [ORIGIN], authKind: 'bearer', secret: LOGIN, canaryMarkers: [] },
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: `Check ${app}`, sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: `Check ${app}` },
     ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -78,7 +79,8 @@ export function makeRun(t: TestContext, app = 'app-a') {
     'x',
   )
   const db = store.client
-  db.prepare("UPDATE runs SET status = 'complete', created_at = ?").run(STARTED_AT)
+  placeRun(store, runId, { status: 'complete', phase: 'complete' })
+  db.prepare('UPDATE runs SET created_at = ?').run(STARTED_AT)
   const event = (kind: string, detail: Record<string, unknown> = {}) =>
     void store.event(runId, kind, kind, detail)
   const insert = (table: string, row: Readonly<Record<string, string | number | null>>) => {

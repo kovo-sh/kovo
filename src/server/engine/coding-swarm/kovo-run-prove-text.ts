@@ -5,7 +5,8 @@
  * One structured model, two serializations: {@link buildProveJsonV2} is the `--json` v2 document and
  * {@link renderProveRunPlainText} is a pure projection of that same document, so the two never drift.
  *   - line 1 is the single-line header grammar ({@link formatProveHeader} / {@link parseProveHeader}, exact round trip):
- *     `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>` or `CONFIRMED <oracle>[/<mode>] r<round>`;
+ *     `CONFIRMED <oracle>[/<mode>] r<round>`, `SEALED [policy_sealed] <reasonCode> <oracle>[/<mode>] r<round>` (handed to the
+ *     Tier 2 policy review, no failure) or `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>`;
  *     the bracketed kind is the `proveDispositionOf` kind verbatim (never a second classifier);
  *   - `why:` the stage / reason line, then the rejection's typed `RoundRejectFacts` projected verbatim as one
  *     `fact <kind> key=value ...` line (no per-family prose); `fix:` only the preflight's own compile fix lines; both
@@ -78,6 +79,7 @@ export const proveReasonTokenOf = (reasonCode: string | null): string => reasonC
 /** Every `ProveDispositionKind` the header grammar parses (a kind missing here fails the round trip closed). */
 const DISPOSITION_KINDS = [
   'confirmed',
+  'policy_sealed',
   'not_applicable',
   'no_round',
   'host_unarmed',
@@ -109,11 +111,15 @@ const routeOf = (h: ProveHeader): string => (h.mode === null ? h.oracle : `${h.o
 export const isProveHeaderToken = (s: string): boolean =>
   s !== '' && [...s].every(c => c.trim() !== '')
 
+/** The verdict word of an unconfirmed header: a sealed round is handed to the policy review, never a failed prove. */
+const unconfirmedWordOf = (kind: Exclude<ProveDispositionKind, 'confirmed'>) =>
+  kind === 'policy_sealed' ? 'SEALED' : 'REJECTED'
+
 /** The header line, a pure function of the header grammar (total: callers validate with the round trip). */
 function headerLineOf(h: ProveHeader): string {
   const tail = `${routeOf(h)} r${h.round}`
   if (h.kind === 'confirmed') return `CONFIRMED ${tail}`
-  return `REJECTED [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
+  return `${unconfirmedWordOf(h.kind)} [${h.kind}] ${proveReasonTokenOf(h.reasonCode)} ${tail}`
 }
 
 /** Parse one header line; `null` for anything outside the grammar (fail closed, never a guessed field). */
@@ -134,7 +140,8 @@ export function parseProveHeader(line: string): ProveHeader | null {
   const kind = bracket.startsWith('[') && bracket.endsWith(']') ? bracket.slice(1, -1) : ''
   if (!isProveHeaderToken(reason)) return null
   const reasonCode = reason === NO_REASON ? null : reason
-  if (verdict !== 'REJECTED' || !isDispositionKind(kind) || kind === 'confirmed') return null
+  if (!isDispositionKind(kind) || kind === 'confirmed') return null
+  if (verdict !== unconfirmedWordOf(kind)) return null
   return { kind, reasonCode, oracle, mode, round }
 }
 
@@ -241,6 +248,8 @@ export interface ProveJsonV2 {
   readonly disposition: ProveDispositionKind
   /** Whom the verdict settles its operation for (`actor`, `claim`: the route stays open for the rest). */
   readonly scope: ProveDispositionScope
+  /** Why no Tier 1 claim accepts this shape (`null`: none ruled out); the plain text says it in `diagnosis:`. */
+  readonly tier1Reach: ProveDisposition['tier1Reach']
   readonly reasonCode: string | null
   readonly operationKey: string | null
   readonly receiptId: string | null
@@ -416,6 +425,7 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     header: formatProveHeader(header),
     disposition: d.kind,
     scope: d.scope,
+    tier1Reach: d.tier1Reach,
     reasonCode: d.reasonCode,
     operationKey: dispositionKeyOf(d),
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,

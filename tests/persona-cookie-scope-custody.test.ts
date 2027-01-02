@@ -23,6 +23,7 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = requireCanonicalOrigin('https://app.cookie-scope.example')
 const API = requireCanonicalOrigin('https://api.cookie-scope.example')
@@ -101,7 +102,6 @@ test('cookie-only JSON login returns the scoped bundle and never widens the cook
     requestId: randomUUID(),
     name: 'Cookie scope custody',
     seeds: [APP],
-    environment: 'public',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -143,7 +143,7 @@ test('cookie-only JSON login returns the scoped bundle and never widens the cook
   })
   t.after(() => manager.stopAll())
 
-  const res = await manager.authenticatePersona(storage, projectId, created.id)
+  const res = succeeded(await manager.authenticatePersona(storage, projectId, created.id))
   assert.equal(res.headerType, 'cookie')
   const session = resolveRunPersonas(storage, projectId, [created.id]).get(
     'scoped_member',

@@ -31,11 +31,11 @@ import type { SshExec } from './pool-node-probe.mts'
 import { PoolConfigError, loadPoolConfig } from './pool-registry.mts'
 import { copyIndex } from './worktree-snapshot.mts'
 import {
-  REMOTE_GATE_SLOT_RELEASE_LINES,
+  remoteGateSlotReleaseLines,
   REMOTE_WORKTREE_CLEANUP_FAILED,
   REMOTE_WORKTREE_DEPS_LINES,
+  commandMemory,
   execFilePromise,
-  remoteGateCacheLines,
   remoteProcessGroupRunLines,
   remoteWorktreeCleanupLines,
   remoteWorktreeLifecycle,
@@ -49,7 +49,6 @@ import type { ExecCmd, StreamOpts } from './pool-remote-run.mts'
 import {
   DEFAULT_REMOTE_REPO_DIR,
   PRELUDE_POOL_ENV,
-  REMOTE_COMPILE_CACHE,
   REMOTE_RESCUE_KIT,
   buildRemotePreflightScript,
   parseRemotePreflight,
@@ -196,7 +195,7 @@ export function buildRemoteExecScript(
     'cleanup() {',
     '  rc=$?',
     ...remoteWorktreeCleanupLines(INFRA_FAULT_EXIT),
-    ...(gate ? REMOTE_GATE_SLOT_RELEASE_LINES : []),
+    ...(gate ? remoteGateSlotReleaseLines() : []),
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
     // Staged artifacts outlive the worktree; pool-exec removes $REMOTE_TMP after verifying their SHA-256.
     ...(artifacts.length
@@ -228,10 +227,13 @@ export function buildRemoteExecScript(
   lines.push(
     'export KOVO_REMOTE_TMP="$REMOTE_TMP"',
     ...envExports,
-    ...(gate ? remoteGateCacheLines() : [REMOTE_COMPILE_CACHE]),
     'cd "$WT"',
     // Own process group + CMD_PID file: a cancelled pool-exec SIGTERMs this group over ssh (REMOTE_RESCUE_KIT).
-    ...remoteProcessGroupRunLines(commandShell, REMOTE_RESCUE_KIT.cmdPidLine),
+    ...remoteProcessGroupRunLines(
+      commandShell,
+      REMOTE_RESCUE_KIT.cmdPidLine,
+      commandMemory(poolEnv.KOVO_POOL_JOB_KIND),
+    ),
     POOL_EXEC_CMD_RC_LINE, // the ssh exit is a verdict only when it matches this read-back rc (pool-exec-exit.mts)
     ...buildArtifactStageScript(artifacts),
     'exit "$cmd_rc"',

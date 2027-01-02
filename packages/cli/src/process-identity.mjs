@@ -78,6 +78,15 @@ function procIdentity(pid) {
   return startTime ? { bootId, startTime } : null
 }
 
+/**
+ * Linux only: was the process of this `identity` of an earlier boot of this computer? False too where the identity does not say.
+ * @param {string | null} identity
+ */
+export function isOfEarlierBoot(identity) {
+  const bootId = readBootId()
+  return bootId !== null && identity !== null && !identity.startsWith(`${bootId}:`)
+}
+
 /** @param {number} pid @returns {IdentityReading} */
 function readLinux(pid) {
   if (readBootId() === null) return { kind: 'unknown' }

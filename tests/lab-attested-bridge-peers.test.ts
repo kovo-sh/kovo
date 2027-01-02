@@ -49,6 +49,7 @@ import { closedSurvey } from './helpers/stack-survey.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-abp-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -130,12 +131,14 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
     fronts: () => [],
     signal: signal(),
   })
-  const s0 = await freezeServerS0(PG_ADAPTER, io, {
-    runId: RUN_ID,
-    spec,
-    identities: [LIVE],
-    signal: signal(),
-  })
+  const s0 = clonedOrThrow(
+    await freezeServerS0(PG_ADAPTER, io, {
+      runId: RUN_ID,
+      spec,
+      identities: [LIVE],
+      signal: signal(),
+    }),
+  )
   const attest = (externalBridgePeerIds: ReadonlySet<string>) =>
     closedSurvey(exec, {
       ...{ runId: RUN_ID, primary: PRIMARY, servers: [s0], externalBridgePeerIds },
@@ -234,18 +237,20 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   })
   if (admission.kind !== 'admitted') return
   const ledger: ForkLedger = { runId: RUN_ID, created: [] }
-  const iso = await startForkIsolation(
-    stack.io,
-    {
-      runId: RUN_ID,
-      servers: [stack.s0],
-      peers: admission.peers,
-      resolver: { kind: 'engine_internal' },
-      ...noSiblings(networkIdOf(LIVE_NET)),
-      readyTimeoutMs: 2_000,
-      signal: signal(),
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      stack.io,
+      {
+        runId: RUN_ID,
+        servers: [stack.s0],
+        peers: admission.peers,
+        resolver: { kind: 'engine_internal' },
+        ...noSiblings(networkIdOf(LIVE_NET)),
+        readyTimeoutMs: 2_000,
+        signal: signal(),
+      },
+      ledger,
+    ),
   )
   assert.match(iso.network, /^kovo-lab-forknet-[0-9a-f]{12}$/)
   const create = stack.calls.find(a => a[0] === 'network' && a[1] === 'create')

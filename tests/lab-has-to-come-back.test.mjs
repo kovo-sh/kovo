@@ -16,7 +16,7 @@ import { markStoppedByDown, recordStart, yesTo } from '../packages/cli/src/lab-f
 import { labContainers } from '../packages/cli/src/lab-stop.mjs'
 import { leaveDocker } from '../packages/cli/src/lab-without-record.mjs'
 import { labBootTask, labJobName } from '../packages/cli/src/setup-jobs.mjs'
-import { labsComingBack } from '../packages/cli/src/nested-labs.mjs'
+import { labsComingBack } from '../packages/cli/src/lab-now.mjs'
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { runtimeChoiceDeps, stopSandboxBeforeReset } from '../packages/cli/src/setup-runtime.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -151,10 +151,10 @@ test('a boot is killed together with the command that waits for it: kovo up name
   for (const _ of [1, 2]) {
     const { envelope } = await up(pc)
     const command = `\`kovo lab boot --repo ${pc.shop} --json\``
-    assert.ok(envelope.warnings.some(({ message }) => message.includes(command)))
+    const named = envelope.warnings.find(({ message }) => message.includes(command))
+    assert.match(named.message, /last boot failed\. The background job stopped before it finished/)
   }
-  // The first call says what became of the boot before.
-  for (const _ of [1, 2]) await pc.cli('lab', 'boot', '--repo', pc.shop, '--json')
+  await pc.cli('lab', 'boot', '--repo', pc.shop, '--json')
   assert.deepEqual([jobs.map(({ kind }) => kind), labOf(pc)], [['lab_boot'], BACK])
 })
 
@@ -497,7 +497,7 @@ test(
       assert.match(note, /Labs in the Kovo VM stay there with their data/)
       assert.equal(isMarked(pc), false)
       await pc.world.settled()
-      assert.deepEqual(labsComingBack(contextOf(pc), pc.home), { starting: [], off: [] })
+      assert.deepEqual(labsComingBack(contextOf(pc), pc.home), [])
       assert.equal(pc.labs.look(pc.shopProject).length, 4)
     }
   },
@@ -559,8 +559,12 @@ test("the boot of another app's lab is killed: kovo setup names the lab and its 
   assert.equal(code, 'lab_stays_off')
   assert.ok(message.includes(`\`kovo lab boot --repo ${pc.shop} --json\``), message)
   assert.equal(pc.labs.runs(pc.shopProject), false)
-  // The job that started Kovo has said it, and its note is in the answer.
-  const result = { kind: 'ready', origin: 'http://127.0.0.1:8000', warnings: [], note: message }
+  assert.ok(message.includes('The background job stopped before it finished'), message)
+  // The job that started Kovo leaves it to the command that reads its end: the user may have started the lab by then.
+  const result = { kind: 'ready', origin: 'http://127.0.0.1:8000', warnings: [], note: null }
   publishJob(pc.home, 'start', jobOf({ kind: 'start' }, { kind: 'finished', result }))
-  assert.equal(await warned(), undefined)
+  assert.equal((await warned()).message, message)
+  await pc.cli('lab', 'boot', '--repo', pc.shop, '--json')
+  const { envelope } = await NEXT['kovo setup'](pc)
+  assert.ok(!JSON.stringify(envelope).includes(told))
 })

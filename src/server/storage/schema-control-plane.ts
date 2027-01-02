@@ -15,9 +15,13 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
+import {
+  NOT_RECORDED,
+  type ProofAttempts,
+  type UnfinishedChecks,
+} from '../../shared/unfinished-checks.ts'
 import type { AccessPolicySnapshot } from '../../access-policy.ts'
 import type {
-  ApprovalLeaseScope,
   ApprovalPolicy,
   ApprovedEndpointPattern,
   BenchmarkFunnel,
@@ -28,7 +32,6 @@ import type {
   Candidate,
   CapabilityTier,
   CheckCoverage,
-  DnsSource,
   FailureTaxonomyBucket,
   HostRegion,
   LabConfig,
@@ -43,7 +46,6 @@ import type {
   PersonaSignInCheck,
   PersonaSavedRequest,
   Phase,
-  PreparedObservation,
   PromptRetention,
   ProviderProtocol,
   ReviewPlan,
@@ -54,7 +56,6 @@ import type {
   WorkerPhase,
   WorkerStatus,
 } from '../../domain.ts'
-import type { EnvironmentMode } from '../core/scope/policy.ts'
 import type { ChainStepStatus } from '../../step-status.ts'
 
 export const workspaces = sqliteTable('workspaces', {
@@ -147,7 +148,6 @@ export const projects = sqliteTable(
       .references(() => workspaces.id),
     tenantId: text('tenant_id').default('default').notNull(),
     name: text('name').notNull(),
-    environment: text('environment').$type<'public' | 'local-lab'>().default('public').notNull(),
     seeds: text('seeds', { mode: 'json' }).$type<string[]>().notNull(),
     defaultScope: text('default_scope', { mode: 'json' }).$type<string[]>().notNull(),
     labConfig: text('lab_config', { mode: 'json' }).$type<LabConfig | null>(),
@@ -195,9 +195,6 @@ export const projectAssets = sqliteTable(
     origin: text('origin').notNull(),
     source: text('source').notNull(),
     thirdParty: integer('third_party', { mode: 'boolean' }).notNull(),
-    includeSubdomains: integer('include_subdomains', { mode: 'boolean' }).default(false).notNull(),
-    prepared: text('prepared', { mode: 'json' }).$type<PreparedObservation>(),
-    dnsSource: text('dns_source', { mode: 'json' }).$type<DnsSource>(),
     accessPolicy: text('access_policy', { mode: 'json' }).$type<AccessPolicySnapshot>(),
   },
   table => [uniqueIndex('project_assets_origin').on(table.projectId, table.origin)],
@@ -270,15 +267,10 @@ export const runs = sqliteTable(
     coordinatorId: text('coordinator_id').notNull(),
     phase: text('phase').$type<Phase>().notNull(),
     status: text('status').$type<RunStatus>().notNull(),
-    sourceMode: text('source_mode').$type<'prepared' | 'public'>().default('public').notNull(),
     capabilityTier: integer('capability_tier').$type<CapabilityTier>().default(1).notNull(),
     approvalPolicy: text('approval_policy')
       .$type<ApprovalPolicy>()
       .default('auto_review')
-      .notNull(),
-    approvedEndpointPatterns: text('approved_endpoint_patterns', { mode: 'json' })
-      .$type<ApprovedEndpointPattern[]>()
-      .default([])
       .notNull(),
     approvedPersonaIds: text('approved_persona_ids', { mode: 'json' }).$type<string[]>().notNull(),
     roundNo: integer('round_no').default(0).notNull(),
@@ -292,6 +284,16 @@ export const runs = sqliteTable(
     spentTokens: integer('spent_tokens').default(0).notNull(),
     spentRequests: integer('spent_requests').default(0).notNull(),
     turnsUsed: integer('turns_used').default(0).notNull(),
+    /** Every proof attempt of the run that ended, all sessions together (`recordProofAttempt`). */
+    proofAttempts: text('proof_attempts', { mode: 'json' })
+      .$type<ProofAttempts>()
+      .default(NOT_RECORDED)
+      .notNull(),
+    /** What a complete run lost. Part of its state (`run-machine.ts`). */
+    unfinishedChecks: text('unfinished_checks', { mode: 'json' })
+      .$type<UnfinishedChecks>()
+      .default(NOT_RECORDED)
+      .notNull(),
     maxRpsPerOrigin: integer('max_rps_per_origin').default(5).notNull(),
     workerConcurrency: integer('worker_concurrency').default(6).notNull(),
     workerMaxTurns: integer('worker_max_turns').default(150).notNull(),
@@ -306,11 +308,6 @@ export const runs = sqliteTable(
     // these additive role lists carry the two benign-infrastructure tiers.
     authOrigins: text('auth_origins', { mode: 'json' }).$type<string[]>().default([]).notNull(),
     assetOrigins: text('asset_origins', { mode: 'json' }).$type<string[]>().default([]).notNull(),
-    environmentMode: text('environment_mode')
-      .$type<EnvironmentMode>()
-      .default('prod_readonly')
-      .notNull(),
-    routeDenylist: text('route_denylist', { mode: 'json' }).$type<string[]>().default([]).notNull(),
     createdAt: integer('created_at').notNull(),
   },
   table => [index('runs_project').on(table.projectId), index('runs_tenant').on(table.tenantId)],
@@ -352,7 +349,6 @@ export const chainSteps = sqliteTable(
     dependsOnFactIds: text('depends_on_fact_ids', { mode: 'json' }).$type<string[]>().notNull(),
     dependsOnStepIds: text('depends_on_step_ids', { mode: 'json' }).$type<string[]>().notNull(),
     status: text('status').$type<ChainStepStatus>().notNull(),
-    assignedWorkerId: text('assigned_worker_id'),
     specialistProfile: text('specialist_profile').$type<SpecialistProfile | null>(),
     trialGroupId: text('trial_group_id'),
     trialIndex: integer('trial_index').default(0).notNull(),
@@ -395,78 +391,6 @@ export const assignments = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   table => [index('assignments_run').on(table.runId)],
-)
-
-export const approvalRequests = sqliteTable(
-  'approval_requests',
-  {
-    id: text('id').primaryKey().notNull(),
-    runId: text('run_id')
-      .notNull()
-      .references(() => runs.id, { onDelete: 'cascade' }),
-    assignmentId: text('assignment_id')
-      .notNull()
-      .references(() => assignments.id, { onDelete: 'cascade' }),
-    scopeRevision: integer('scope_revision').notNull(),
-    origin: text('origin').notNull(),
-    method: text('method').notNull(),
-    pathAndQuery: text('path_and_query').notNull(),
-    personaHandle: text('persona_handle'),
-    rationale: text('rationale').notNull(),
-    requestPreview: text('request_preview').notNull(),
-    status: text('status')
-      .$type<'pending' | 'approved' | 'denied' | 'expired' | 'canceled'>()
-      .notNull(),
-    decidedBy: text('decided_by'),
-    decidedAt: integer('decided_at'),
-    policyNote: text('policy_note'),
-    riskLevel: text('risk_level').$type<'low' | 'medium' | 'high'>(),
-    expiresAt: integer('expires_at').notNull(),
-    createdAt: integer('created_at').notNull(),
-  },
-  table => [index('approval_requests_run').on(table.runId, table.status)],
-)
-
-/**
- * v6 durable, route-scoped approval leases. An operator approval authorizes the whole normalized
- * route (`POST /api/items/*`) across probe iterations and independent replays, instead of a
- * single-use 60 s exact-body-hash fingerprint. Leases are scoped to the run's current revision and
- * are revoked when that origin leaves scope.
- */
-export const approvalLeases = sqliteTable(
-  'approval_leases',
-  {
-    id: text('id').primaryKey().notNull(),
-    runId: text('run_id')
-      .notNull()
-      .references(() => runs.id, { onDelete: 'cascade' }),
-    scopeRevision: integer('scope_revision').notNull(),
-    origin: text('origin').notNull(),
-    method: text('method').notNull(),
-    routePattern: text('route_pattern').notNull(),
-    leaseScope: text('lease_scope').$type<ApprovalLeaseScope>().default('route').notNull(),
-    personaHandle: text('persona_handle'),
-    crossPersona: integer('cross_persona', { mode: 'boolean' }).default(false).notNull(),
-    status: text('status').$type<'active' | 'revoked' | 'expired'>().notNull(),
-    sourceApprovalId: text('source_approval_id'),
-    createdBy: text('created_by').notNull(),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
-    expiresAt: integer('expires_at'),
-    uses: integer('uses').default(0).notNull(),
-    maxUses: integer('max_uses'),
-    lastUsedAt: integer('last_used_at'),
-  },
-  table => [
-    index('approval_leases_run').on(table.runId, table.status),
-    uniqueIndex('approval_leases_route').on(
-      table.runId,
-      table.origin,
-      table.method,
-      table.routePattern,
-      table.scopeRevision,
-    ),
-  ],
 )
 
 export const messages = sqliteTable(

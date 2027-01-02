@@ -62,7 +62,6 @@ describe('the non-AuthZ families are first-class proving paths', () => {
     const rt: WorkerPromptRuntime = {
       allowedOrigins: ['https://app-a.test'],
       personas: [],
-      repo: null,
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     }
@@ -78,7 +77,6 @@ describe('the non-AuthZ families are first-class proving paths', () => {
   test('the Root brief gives a non-AuthZ sink the same standing as an access check', () => {
     const brief = renderRootBrief({
       target: 'https://app-a.test',
-      targetMode: { kind: 'blackbox', liveBaseUrl: 'https://app-a.test' },
       maxChildren: 2,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })

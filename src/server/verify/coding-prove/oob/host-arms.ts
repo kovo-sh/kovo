@@ -16,7 +16,7 @@ import {
   attestOobAddressClass,
   type OobAddressClass,
 } from '../../../kernel/support/oob-custody-trigger.ts'
-import { STORED_SINK_COUNTER } from '../auto-armer/families/stored-sink.ts'
+import { STORED_SINK_COUNTER } from '../projector/stored-sink-adopt.ts'
 import {
   hasCallerAuthHeaders,
   planStoredSinkArm,

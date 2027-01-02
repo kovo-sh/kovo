@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
@@ -56,6 +57,8 @@ import { ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { err, ok as served } from '../src/server/core/fx/result.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -103,7 +106,7 @@ interface HarnessOptions {
   ) => Promise<BrokerWebsocketResult>
   /** The run fact log the seam binds (default: a fresh one); the transport records every hop into it. */
   readonly factLog?: HostFactLog
-  readonly frontierStore?: { readonly db: string; readonly runId: string }
+  readonly frontierStore?: { readonly db: DatabaseSync; readonly runId: string }
   /** `false`: the run binds no host-receipt sink (confirmations fail closed `host_receipt_sink_unbound`). */
   readonly bindSink?: boolean
 }
@@ -196,6 +199,7 @@ function harness(opts: HarnessOptions = {}): Harness {
     },
     ...(opts.ws ? { v9WebSocketTransport: opts.ws } : {}),
     allowedOrigins: [ORIGIN, SECOND_ORIGIN],
+    v9RepoDir: SOURCE_REPO_DIR,
     principals: [
       // Production `live-bootstrap.ts` prepends this synthetic unauthenticated principal to every grid: it must stay
       // the `anonymous` persona, never a credentialed one (no `anon` persona, no `anon` prove actor).
@@ -530,7 +534,7 @@ describe('coding swarm seam bridge: kernel port', () => {
     }
     assert.equal(bridge.snapshot().counters['surface.code_graph.built'], 1)
     const route = { origin: ORIGIN, method: 'GET', path: '/api/records/:id' }
-    surfaceLedger.recordSourceHandler(route, 'records.mjs:3')
+    surfaceLedger.recordSourceHandler(route, 'records.mjs:3', '')
     const out = await bridge.runtime.kernel.runProofScript({
       ...{ oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101' },
       script: `
@@ -808,11 +812,13 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       model: 'm',
       contextWindow: 8000,
       turnDriver: async () =>
-        attachTurnUsage(
-          attachAssistantOutput([{ tool: 'bash', command: 'ls', callId: 'c1' }] as never[], {
-            text: 'ok',
-          }),
-          { actualInputTokens: 100, cachedInputTokens: 80, costUsd: 0.5 },
+        served(
+          attachTurnUsage(
+            attachAssistantOutput([{ tool: 'bash', command: 'ls', callId: 'c1' }] as never[], {
+              text: 'ok',
+            }),
+            { actualInputTokens: 100, cachedInputTokens: 80, costUsd: 0.5 },
+          ),
         ),
     })
     seam.getMetrics = () => ({ ...ZERO_SEAM_METRICS(), terminationReason: 'aborted' })
@@ -881,7 +887,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     ;(bound.seam as { v9Llm?: V9SeamLlm }).v9Llm = cast<V9SeamLlm>({
       model: 'm',
       contextWindow: 8000,
-      turnDriver: async () => [],
+      turnDriver: async () => err({ kind: 'stopped' }),
     })
     assert.equal(
       await runCodingSwarmOnSeam(
@@ -1533,6 +1539,14 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     dirs.push(dir)
     return join(dir, 'frontier.sqlite')
   }
+  /** A connection of its own, so a resumed run finds only what the run before it committed. */
+  const connections: DatabaseSync[] = []
+  after(() => connections.forEach(db => db.close()))
+  const connect = (path: string): DatabaseSync => {
+    const db = new DatabaseSync(path)
+    connections.push(db)
+    return db
+  }
   const summaryOf = (db: string, runId: string) => {
     const saved = readSurfaceCheckpoint({ db, runId })
     assert.ok(saved.kind === 'loaded')
@@ -1587,7 +1601,10 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
 
   it('checkpoints the ledger the run report summarizes, and a resumed run reads it back', async () => {
     const db = frontierDb()
-    const h1 = harness({ transport: recordStoreTransport(), frontierStore: { db, runId: 'run-1' } })
+    const h1 = harness({
+      transport: recordStoreTransport(),
+      frontierStore: { db: connect(db), runId: 'run-1' },
+    })
     const first = buildCodingSwarmRuntimeFromSeam(h1.seam, { id: 'run-1' })
     await first.runtime.kernel.runProofScript(recordRead)
     const discovery = { source: 'served_spec', origin: ORIGIN, method: 'GET' } as const
@@ -1602,7 +1619,7 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     // `--resume-run run-1`: the prior row is copied into run-2's own store before its bridge opens.
     const events: string[] = []
     const graph = {
-      frontierStore: { db, runId: 'run-2' },
+      frontierStore: { db: connect(db), runId: 'run-2' },
       storage: { event: (_id: string, kind: string) => void events.push(kind) },
       trace: { count: () => {} },
     } as unknown as Parameters<typeof resumeRunFrontierOnOpen>[0]
@@ -1610,7 +1627,7 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     assert.equal(resumeRunFrontierOnOpen(graph, 'run-2', 'run-1'), null, 'a held row is kept')
     assert.deepEqual(events, ['seam.frontier.resumed'])
 
-    const h2 = harness({ frontierStore: { db, runId: 'run-2' } })
+    const h2 = harness({ frontierStore: { db: connect(db), runId: 'run-2' } })
     const resumed = buildCodingSwarmRuntimeFromSeam(h2.seam, { id: 'run-2' })
     const { operations } = resumed.runtime.surfaceLedger.snapshot()
     assert.deepEqual(
@@ -1626,7 +1643,7 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
 
   it('a corrupt checkpoint resumes nothing and says so', async () => {
     const db = frontierDb()
-    const store = new FrontierStore({ db, runId: 'run-1' })
+    const store = new FrontierStore({ db: connect(db), runId: 'run-1' })
     store.put({
       itemKey: 'surface-checkpoint',
       lane: 'meta',
@@ -1638,8 +1655,7 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
       payload: { version: 2, operations: [{ op: 'GET /a' }], mounts: [] },
       attempts: 0,
     })
-    store.close()
-    const h = harness({ frontierStore: { db, runId: 'run-1' } })
+    const h = harness({ frontierStore: { db: connect(db), runId: 'run-1' } })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     assert.deepEqual(bridge.runtime.surfaceLedger.snapshot().operations, [])
     assert.equal(bridge.snapshot().counters['surface.checkpoint_invalid'], 1)
@@ -1648,7 +1664,7 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
 
   it('reports ledger counts on v9.option7.completed and persists them before seam.onComplete', async () => {
     const db = frontierDb()
-    const h = harness({ frontierStore: { db, runId: 'run-1' } })
+    const h = harness({ frontierStore: { db: connect(db), runId: 'run-1' } })
     const ok = await runCodingSwarmOnSeam(
       h.seam,
       { id: 'run-1' },

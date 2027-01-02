@@ -8,6 +8,7 @@ import type { CoverageGapEntry, CoverageGapKind } from './coverage-gaps.ts'
 export function normalizeMethodAndRoute(
   rawMethod: unknown,
   rawRoute: unknown,
+  keyOf: (route: string) => string,
 ): { method: string; route: string; normalizedPath: string } {
   let method =
     typeof rawMethod === 'string' && rawMethod.trim() ? rawMethod.trim().toUpperCase() : 'ANY'
@@ -18,6 +19,7 @@ export function normalizeMethodAndRoute(
     if (method === 'ANY') method = embedded[1]!.toUpperCase()
     route = embedded[2]!.trim()
   }
+  route = keyOf(route)
   const normalizedPath = route === '*' ? '*' : operationRoutePattern(route)
   return { method, route, normalizedPath }
 }

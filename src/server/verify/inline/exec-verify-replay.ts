@@ -99,6 +99,16 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     }
   }
 
+  /** The project's mounted source. A verification never goes on without it: none, or one that cannot be read, ends the job. */
+  protected requireSourceDir(run: Run): string {
+    const { reposDir } = this.host.projectReposMount(run.projectId)
+    if (reposDir === undefined)
+      throw new Error(
+        'This project has no source code. Add the repository of the app to the project.',
+      )
+    return reposDir
+  }
+
   // --- Phase 3b: agent script proofs (v7 M5) ---------------------------------
 
   /**

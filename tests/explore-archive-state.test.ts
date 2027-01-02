@@ -123,6 +123,7 @@ function openRound() {
       exchanges,
       consoleSnapshot: () => [],
       redirectCanaryOrigins: () => new Set<string>(),
+      universeOf: () => ({ kind: 'canonical' as const }),
       personaCanaries: () => [],
       sensors: () => UNARMED_SENSORS,
       scrub: (t: string) => t,

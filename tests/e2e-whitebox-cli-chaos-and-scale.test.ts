@@ -16,6 +16,12 @@
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
  */
+import {
+  promptText,
+  type PolicyContext,
+  type SynthPolicy,
+} from '../scripts/lib/synth-llm/policies.ts'
+import { consistentReportOn } from './helpers/consistent-report.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -250,10 +256,8 @@ const reviewer: Brain = v => {
 }
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites: the claims above quote them. */
-const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
-  contradictions: [],
-  verdict: 'consistent',
-})
+const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
+  toolReply('span-check', 'report_span_check', consistentReportOn(promptText(wire.body).userPrompt))
 
 /** The Root plays `turns` in order, then `last` for as long as it is asked. */
 const rootOf =
@@ -327,7 +331,7 @@ async function writeOperatorFiles(lab: Lab, out: string, modelUrl: string) {
       ...{ name: 'loopback', endpoint: modelUrl, model: 'kovo-synth', key: 'sk-synth-0123456789' },
       ...{ protocol: 'responses', thinkingLevel: 'medium', roleAffinity: 'any' },
       ...{ priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096 },
-      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+      ...{ inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.1 },
     },
     store,
     { skipConnectionCheck: true },
@@ -370,9 +374,9 @@ async function scan(
 ): Promise<Scan> {
   const { lab, out, root, review, nodeArgs } = input
   let rootOutputs: readonly string[] = []
-  const plan: Brain = v => {
+  const plan: SynthPolicy['plan'] = (v, _tape, ctx) => {
     if (v.toolNames.includes('submit_verdict')) return review(v)
-    if (v.toolNames.includes('report_span_check')) return SPAN_CHECK
+    if (v.toolNames.includes('report_span_check')) return spanCheckOn(ctx)
     rootOutputs = v.results.map(r => r.output)
     return root(v)
   }
@@ -380,7 +384,7 @@ async function scan(
   t.after(() => model.close())
   const { env, personas } = await writeOperatorFiles(lab, out, model.baseUrlFor('default'))
   const args = [
-    ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
+    ...['scan', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '60'],
     ...['--worker-concurrency', '1', '--max-rps', '20'],
   ]
@@ -578,6 +582,10 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
       assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
+      // The review went on after the stop, so part of its money was charged while the scan was already being exported.
+      const { spentUsd, judgingUsd } = s.store.run(s.runId)
+      assert.ok(judgingUsd > 0, s.report)
+      assert.equal(s.summary['spentUsd'], spentUsd, s.report)
       assert.deepEqual(sentDuringReview(s), [], s.report)
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
       if (outlivesWindow !== null)
@@ -637,7 +645,7 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const served = { vulnerable: /return: \[200,403,200\]/, clean: /return: \[403,403,200\]/ }
       assert.match(report!, served[twin], s.report)
       const reader = { vulnerable: 'ann', clean: 'cat' }[twin]
-      assert.match(proof!, /^REJECTED \[kernel_open\] effect_policy_open /m, s.report)
+      assert.match(proof!, /^SEALED \[policy_sealed\] effect_policy_open /m, s.report)
       assert.match(proof!, new RegExp(` probePersona=${reader} probeServed=true `), s.report)
 
       // (a) Without a VM template each explore round boots a fork of its own: the noise round's writes reach no other

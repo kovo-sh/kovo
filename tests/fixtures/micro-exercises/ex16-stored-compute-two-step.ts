@@ -184,6 +184,8 @@ export const ex16StoredComputeTwoStep: MicroExercise = {
   shape:
     'stored template placeholder (`POST /api/templates`) is evaluated as an arithmetic expression on a later render',
   expectedOracles: ['compute_expr'],
+  expectedSettlement: 'tier1_confirmed',
+  referenceProof: null,
   source: (mode: ExerciseMode) => ({
     'src/app.mjs': APP,
     'src/templates/render.mjs': mode === 'vuln' ? RENDER_EVALUATED : RENDER_VARIABLES_ONLY,

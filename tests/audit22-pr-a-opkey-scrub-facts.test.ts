@@ -103,8 +103,9 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
       `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
     // An explicit `--op` never re-keys the operation the host attests.
+    const named = { oracle: ORACLE, opId: 'PATCH /api/x' }
     assert.equal(
-      dispositionKeyOf(proveDispositionOf({ oracle: ORACLE, opId: 'PATCH /api/x' }, out)),
+      dispositionKeyOf(proveDispositionOf(named, out)),
       `GET /api/notes/:id/items/:id ${ORACLE}`,
     )
   })
@@ -214,6 +215,7 @@ describe('(c) uncollected_reports footer fact', () => {
     uncollectedReports,
     provesRun: { authz: 0, nonAuthz: 0 },
     confirmed: { authz: 0, nonAuthz: 0 },
+    confirmedFootholds: null,
     policySealedFootholds: null,
     transportErrorUnresolved: 0,
     rejectSplit: {

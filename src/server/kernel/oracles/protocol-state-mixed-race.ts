@@ -419,8 +419,10 @@ const armEx = (a: MixedRaceArm): H.ProtocolExchange => a.exchange
  * C60-S6F (n8): `v` rides a request header. `requestCarries` scans body, target and every header line of the record
  * (case variants included); with no body and an empty target only the headers remain.
  */
-const headerCarries = (x: H.ProtocolExchange, v: string): boolean =>
-  H.requestCarries({ ...x, requestJson: undefined, pathAndQuery: '' }, v)
+const headerCarries = (x: H.ProtocolExchange, v: string): boolean => {
+  const headersOnly = { ...x, requestJson: undefined, requestBody: undefined, pathAndQuery: '' }
+  return H.requestCarries(headersOnly, v)
+}
 /** The family's readings the fresh-state custody (`../support/protocol-state-fresh-state.ts`) folds over. */
 const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Target>>({
   cleanStr: H.cleanStr,

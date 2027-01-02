@@ -37,13 +37,13 @@ const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
 const NOW = 1_000_000
 const never = new AbortController().signal
 
-/** The production workspace provider of a white-box (`repo`) or black-box run. */
-function providerOver(t: TestContext, repo: boolean) {
+/** The production workspace provider of a run. */
+function providerOver(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'bl-ram-'))
   const pool = createWorkerShellPool({
     assignmentId: 'a1',
     runId: 'run-bl-ram',
-    reposDir: repo ? dir : null,
+    reposDir: dir,
     capacity: 2,
     onCloseFailed: error => assert.fail(String(error)),
     onSlowStart: () => undefined,
@@ -64,7 +64,7 @@ function providerOver(t: TestContext, repo: boolean) {
     },
   })
   const binding = bindSeamWorkspace(
-    { seam: repo ? { signal: never, v9RepoDir: dir } : { signal: never }, bump: () => undefined },
+    { seam: { signal: never }, bump: () => undefined },
     { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') },
     () => {},
     UNRECORDED_TURN0,
@@ -152,7 +152,7 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number, openContainer
 
 describe('containerless workers take no container slot', () => {
   it('white-box workers on the shared pool outnumber the container slots', async t => {
-    const { pool, workspaces } = providerOver(t, true)
+    const { pool, workspaces } = providerOver(t)
     const r = rootOver(workspaces, 4, () => pool.stats().dedicated)
     await r.spawnAll(12)
     for (const s of r.running) {
@@ -167,7 +167,7 @@ describe('containerless workers take no container slot', () => {
 
 describe('containerized workers stay charged', () => {
   it('a worker that opens its own container takes a slot until its workspace is released', async t => {
-    const { pool, workspaces } = providerOver(t, true)
+    const { pool, workspaces } = providerOver(t)
     const r = rootOver(workspaces, 3, () => pool.stats().dedicated)
     await r.spawnAll(2)
     const opened = []
@@ -187,24 +187,6 @@ describe('containerized workers stay charged', () => {
     await opened[0]!.release()
     assert.equal(workspaces.leaseModeOf('w1'), 'lazy_shared_pool')
     assert.match(r.root.hostFacts(), / active_children=1 idle_worker_slots=1 max_children=2 /)
-  })
-
-  it('black-box workers own a container from the start, so they are charged from the spawn on', async t => {
-    const { pool, workspaces } = providerOver(t, false)
-    const r = rootOver(workspaces, 4, () => pool.stats().dedicated)
-    await r.spawnAll(3)
-    // No container is open and `MemAvailable` has not moved: the 4 free slots are the Root's and the 3 workers'.
-    assert.equal(pool.stats().dedicated, 0)
-    assert.match(await r.spawn(), /refused: active_children=3 max_children=3$/)
-    // Each slot is charged once, whether its container is still to open or has already left `MemAvailable`.
-    for (const id of [SWARM_COORDINATOR_CONVERSATION_ID, ...r.running.map(s => s.workerId)]) {
-      const ws = await workspaces.open(id, never)
-      assert.equal(workspaces.containerOpen(id), false, 'an open workspace has no container yet')
-      await ws.sandbox.execBash({ command: 'id' })
-      assert.equal(workspaces.containerOpen(id), true)
-      assert.match(await r.spawn(), /refused: active_children=3 max_children=3$/)
-    }
-    assert.equal(pool.stats().dedicated, 4)
   })
 
   it('a host-only run keeps one slot per agent', async () => {

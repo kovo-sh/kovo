@@ -9,11 +9,13 @@
 // Only OpenRouter tells a balance. A key of another provider is recorded with an unknown one, so nothing here speaks of it: when the
 // money is gone, the scan says what that provider answered (`refusedCalls` in `model-in-use.mjs`).
 import { redactText } from './fix-prompt.mjs'
+import { listSavedModels, savedModels } from './model-in-use.mjs'
 import { modelProfile, OPENROUTER_PLACE, placeInUse, providerAt, wantedPlace } from './model-providers.mjs'
 import { lowCreditNotice, OPENROUTER_CREDITS_URL } from './openrouter-auth.mjs'
 import { rpcCall } from './rpc.mjs'
 import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './scan-target.mjs'
 import { localConnection } from './setup-recovery.mjs'
+import { activeSetupRun } from './setup-lock.mjs'
 import { isPassed, loadSetupState, saveSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
@@ -25,7 +27,8 @@ const LOW_CAUSES = Object.freeze(['balance', 'key_limit', 'free_tier'])
  * @typedef {Extract<CreditStatus, {kind:'low'}>} LowCredit
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
  * @typedef {(ctx: object, conn: {url:string, origin:string}, data: object) => Promise<unknown>} TestModel
- * @typedef {{kind:'none'} | {kind:'cleared'} | {kind:'still_low', reason:string}} CreditCheck
+ * @typedef {{ testModel: TestModel, listSavedModels: typeof listSavedModels }} CreditPorts
+ * @typedef {{kind:'none'} | {kind:'cleared'} | {kind:'still_low', reason:string}} CreditCheck `still_low`: the test call did not work
  */
 
 /** The low-credit warning a done `model_key` step recorded, else null. @param {SetupState} state @returns {LowCredit|null} */
@@ -41,26 +44,61 @@ export function creditWarning(state) {
 /** Real port: the dashboard's own connection test, run against the stored profile key. @type {TestModel} */
 export const testModelProfile = (ctx, conn, data) => rpcCall(ctx, conn, 'testModel', data)
 
+/** @type {CreditPorts} */
+const CREDIT_PORTS = Object.freeze({ testModel: testModelProfile, listSavedModels })
+
 /**
- * Re-check a recorded low-credit warning (no sign-in: the server tests the saved profile). A passing check clears it
- * and persists the state; any failure (still unfunded, Kovo unreachable) keeps it.
- * @param {object} ctx @param {string} home @param {SetupState} state @param {TestModel} testModel
+ * Does Kovo use another model now, because the user took the profile `id` away or switched it off? A server that does not say keeps
+ * the warning. @param {object} ctx @param {string} home @param {string} id @param {CreditPorts} ports
+ */
+async function isReplaced(ctx, home, id, ports) {
+  try {
+    const inUse = (await savedModels(ctx, home, ports)).filter(({ enabled }) => enabled)
+    return inUse.length > 0 && !inUse.some(model => model.id === id)
+  } catch (error) {
+    if (error instanceof CliError) return false
+    throw error
+  }
+}
+
+/** Can the server test the model that setup has saved? @param {SetupState} state */
+export const canTestModel = state => state.steps.model_key.status === 'done' && !state.restartPending && isPassed(state.steps.start)
+
+/**
+ * Re-check a recorded low-credit warning (no sign-in: the server tests the saved profile).
+ * @param {object} ctx @param {string} home @param {SetupState} state @param {CreditPorts} ports
  * @returns {Promise<{state: SetupState, check: CreditCheck}>}
  */
-export async function recheckModelCredit(ctx, home, state, testModel) {
-  const rec = state.steps.model_key
-  if (rec.status !== 'done' || creditWarning(state) === null || state.restartPending || !isPassed(state.steps.start))
-    return { state, check: { kind: 'none' } }
-  const profileId = rec.details.profileId
+export async function recheckModelCredit(ctx, home, state, ports) {
+  if (!canTestModel(state) || creditWarning(state) === null) return { state, check: { kind: 'none' } }
+  const { profileId } = state.steps.model_key.details
   if (typeof profileId !== 'string') throw new CliError('The saved model_key step has no OpenRouter profile id.')
+  return testSavedModel(ctx, home, { ...modelProfile(OPENROUTER_PLACE), id: profileId, key: '', enabled: true }, ports)
+}
+
+/**
+ * One test call of the model that setup has saved, with the key the server has. One that passes clears a low-credit warning
+ * and persists the state, and so does a profile that is no longer the one in use; any other failure (still unfunded, Kovo
+ * unreachable) keeps it. The call takes a while, so what is saved is the state of after it, never the one of before.
+ * @param {object} ctx @param {string} home @param {{ id: string }} model what the server's test takes @param {CreditPorts} ports
+ * @returns {Promise<{state: SetupState, check: CreditCheck}>}
+ */
+export async function testSavedModel(ctx, home, model, ports) {
+  const profileId = model.id
   try {
-    await testModel(ctx, localConnection(ctx, home), { ...modelProfile(OPENROUTER_PLACE), id: profileId, key: '', enabled: true })
+    await ports.testModel(ctx, localConnection(ctx, home), model)
   } catch (error) {
-    return { state, check: { kind: 'still_low', reason: redactText(error?.message ?? error, { max: 300 }) } }
+    const reason = redactText(error?.message ?? error, { max: 300 })
+    if (!(await isReplaced(ctx, home, profileId, ports))) return { state: loadSetupState(home, ctx.now()), check: { kind: 'still_low', reason } }
   }
+  const now = loadSetupState(home, ctx.now())
+  const key = now.steps.model_key
+  // Another command saved another key meanwhile, or cleared the warning: this check says nothing of that.
+  if (key.status !== 'done' || key.details.profileId !== profileId || creditWarning(now) === null) return { state: now, check: { kind: 'none' } }
   const credit = /** @type {CreditStatus} */ ({ kind: 'ok', balanceUsd: null })
-  const next = { ...state, steps: { ...state.steps, model_key: { ...rec, details: { ...rec.details, credit } } } }
-  saveSetupState(home, next)
+  const next = { ...now, steps: { ...now.steps, model_key: { ...key, details: { ...key.details, credit } } } }
+  // A setup at work in another process owns the file; the next command checks again.
+  if (activeSetupRun(home) === null) saveSetupState(home, next)
   return { state: next, check: { kind: 'cleared' } }
 }
 
@@ -89,12 +127,12 @@ export function withCreditWarning(emit, home, now) {
  * `kovo scan` against the local Kovo: re-check an open warning first and stop with the plain cause while the key
  * still cannot pay (the scan would only fail on its first model call). A scan of another Kovo is not checked.
  * @param {object} ctx @param {string} home @param {{url: string}} conn the scan's connection
- * @param {TestModel} [testModel]
+ * @param {CreditPorts} [ports]
  */
-export async function assertModelCredit(ctx, home, conn, testModel = testModelProfile) {
+export async function assertModelCredit(ctx, home, conn, ports = CREDIT_PORTS) {
   const state = loadSetupState(home, ctx.now())
   if (creditWarning(state) === null || localConnection(ctx, home).url !== conn.url) return
-  const { state: next, check } = await recheckModelCredit(ctx, home, state, testModel)
+  const { state: next, check } = await recheckModelCredit(ctx, home, state, ports)
   const low = creditWarning(next)
   if (low === null) return
   const notice = lowCreditNotice(low)

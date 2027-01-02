@@ -1,11 +1,11 @@
 /**
  * Rung-1 (<5s, $0, no network): a round whose policy the wire left open names no pollution code, so the capsule's own grant
- * scan (`SEALED_GRANT_BEFORE_PROBE`) decides what an earlier write is worth. The app sends the id of one namespace on every
+ * scan (`SEALED_GRANT_BEFORE_PROBE`) decides which earlier writes are shown. The app sends the id of one namespace on every
  * request, and that id alone ties no write to the probed read.
  *
  *   TP     a write on another resource that shares only the namespace id is shown to the reviewer raw;
- *   CLEAN  one that names the actor or the probed record, opens the probed path, shares by its route, hands the actor a value,
- *          or stands beside an authority flip or a `grant_window` exchange keeps the lead out of review.
+ *          so is one that names the actor or the probed record, opens the probed path or hands the actor a value;
+ *   CLEAN  one across which the actor's authority provably flipped keeps the lead out of review.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -30,6 +30,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -138,8 +139,6 @@ describe('TP: a write that shares only the namespace id is shown, not dropped', 
       told.map(g => [g.code, g.exchangeIds]),
       [[SEALED_GRANT_BEFORE_PROBE, ['w']]],
     )
-    // Every other reader still counts it as pollution.
-    assert.equal(statePollutionOf(s, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE)
 
     const entry = decide(s)
     assert.ok(entry.kind === 'review', JSON.stringify(entry))
@@ -171,7 +170,7 @@ describe('TP: a write that shares only the namespace id is shown, not dropped', 
   for (const [name, s] of others) test(name, () => assert.equal(outcomeOf(decide(s)), 'review'))
 })
 
-describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
+describe('what names the actor or the record is shown as well', () => {
   const token = 'zq81-Kd93x'
   const body = { namespaceId: NS, ...LOCAL }
   const record = { probed: { path: '/records/rec-42', responseBody: '{"title":"Plan"}' } }
@@ -196,12 +195,6 @@ describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
         probed: { path: `/export?docId=${NS}`, responseBody: JSON.stringify({ id: NS }) },
       }),
     ],
-    [
-      'the answer was cut, so whose id it is stays unseen',
-      round(SCOPED, {
-        probed: { responseHeaders: { ...JSON_TYPE, [BROKER_CUT_MARK_HEADER]: 'true' } },
-      }),
-    ],
     ['on the probed path', round(write('/resource-b', body))],
     ['beneath the probed path', round(write('/resource-b/settings', body))],
     [
@@ -216,20 +209,36 @@ describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
     ['sent by the actor', round({ ...SCOPED, actorPersona: ACTOR })],
     ['handed the actor a token it redeemed', round(handed, { beside: [redeemed] })],
     [
-      'the actor was refused the read before it',
-      round(SCOPED, { beside: [fact('d', ACTOR, 'GET', READ, 403)] }),
-    ],
-    [
       'a tied write beside it',
       round(SCOPED, { beside: [{ ...write('/resource-b', body), exchangeId: 'w2' }] }),
     ],
   ]
   for (const [name, s] of cases)
-    test(name, () => assert.equal(outcomeOf(decide(s)), 'state_pollution'))
+    test(name, () => {
+      const entry = decide(s)
+      assert.ok(entry.kind === 'review', outcomeOf(entry))
+      const shown = s.facts.filter(f => f.exchangeId.startsWith('w')).map(f => f.exchangeId)
+      assert.deepEqual(
+        entry.suspectedGrantIds.filter(id => id !== 'r').toSorted(),
+        shown.toSorted(),
+      )
+    })
 
-  test('a grant-window exchange', () => {
+  test('a write beside an answer that was cut is shown, though the cut answer witnesses nothing', () => {
+    const s = round(SCOPED, {
+      probed: { responseHeaders: { ...JSON_TYPE, [BROKER_CUT_MARK_HEADER]: 'true' } },
+    })
+    assert.deepEqual(grantReadingOf(s).shown?.exchangeIds, ['w'])
+    assert.equal(outcomeOf(decide(s)), 'unwitnessed_source_only')
+  })
+
+  test('CLEAN: the actor was refused the read, then served it across the write', () => {
+    assert.equal(outcomeOf(decide(withProvenFlip(round(SCOPED), 'w'))), 'state_pollution')
+  })
+
+  test('a grant-window exchange the kernel cites', () => {
     for (const code of ['grant_window_write', 'grant_window_token_relay'])
-      assert.equal(outcomeOf(decide(round(SCOPED, { code }))), 'state_pollution', code)
+      assert.equal(outcomeOf(decide(round(SCOPED, { code }))), 'review', code)
   })
 
   test('an authority flip across the write', () => {

@@ -27,8 +27,8 @@ import { test } from 'node:test'
 import { newProject } from '../src/domain.ts'
 import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
-import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
@@ -37,6 +37,7 @@ import { Store } from '../src/server/store.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { insertWorker } from './helpers/place-worker.ts'
 
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
@@ -141,13 +142,11 @@ function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: st
     requestId: randomUUID(),
     name: `v4-boundary-${env}`,
     seeds: [origin],
-    environment: env,
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Verify v4 zero-trust boundaries.',
-    sourceMode: 'public',
     capabilityTier: tier,
     budgetUsd: 5,
     budgetRequests: 200,
@@ -156,10 +155,11 @@ function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: st
     workerMaxTurns: 20,
   })
   const assignmentId = randomUUID()
-  storage.client.prepare(
-    `INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at)
-     VALUES (?, ?, 'investigation', 'running', 1, 1, ?, '[]', ?, 'Boundary Check', 'Verify boundary', ?)`,
-  ).run(assignmentId, runId, randomUUID(), JSON.stringify([origin]), Date.now())
+  insertWorker(storage, {
+    ...{ id: assignmentId, runId, phase: 'investigation', status: 'running' },
+    ...{ scopeRevision: 1, goalRevision: 1, sessionId: randomUUID(), parentFactIds: [], sourceOrigins: [origin] },
+    ...{ title: 'Boundary Check', objective: 'Verify boundary', createdAt: Date.now() },
+  })
   return { storage, projectId, runId, assignmentId }
 }
 
@@ -1221,10 +1221,10 @@ test('V4-B5 LabRunner refuses unsafe compose directives, public projects and a m
     )
   })
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, async () => {
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+    assert.doesNotThrow(() => assertLocalLabAllowed('local-lab'))
     await assert.rejects(
-      runner.startLabTarget({ runId: randomUUID(), environment: 'local-lab', repoDir, labConfig: { enabled: true } }),
-      /KOVO_ALLOW_LOCAL_LAB/,
+      runner.startLabTarget({ runId: randomUUID(), environment: 'public', repoDir, labConfig: { enabled: true } }),
+      /forbidden/,
     )
   })
   assert.deepEqual(engineCalls, [], 'a refused start asks the engine for nothing')
@@ -1252,7 +1252,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     requestId: randomUUID(),
     name: 'Public IAST Denied',
     seeds: ['https://public-iast.example'],
-    environment: 'public',
   })
   assert.throws(
     () =>

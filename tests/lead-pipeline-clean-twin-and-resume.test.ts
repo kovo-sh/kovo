@@ -2,7 +2,8 @@
  * Rung-1 (<15s, $0, no Docker, no network, no model): the hostile matrix of the one lead pipeline
  * (`run-evidence.ts#readRunEvidence`), gates G2-G7. Every row closes a real run (`helpers/close-scan.ts`) under an
  * attorney that convicts whatever it is shown, so a clean twin that reaches it is a stored false positive, and each
- * clean twin runs beside the vulnerable twin it differs from by one fact.
+ * clean twin runs beside the vulnerable twin it differs from by one fact. One clean twin is the reviewer's to acquit: an
+ * earlier share the host proves nothing by, which its attorney must find in the case file.
  *
  *   G2  resume: a polluted alternate keeps the lead out of Tier 2; an aborted review keeps its acquittals;
  *   G3  protocols: a GraphQL read reaches the reviewer as its decoded call; only the same request flips a persona's authority;
@@ -121,15 +122,19 @@ function sealServedRound(s: Scan, hits: readonly RecordedHit[]): void {
   sealRecordedRound(s.storage, s.runId, [at('member_a', 200), at('admin', 403)], PRINCIPALS, shares)
 }
 
-/** One run that recorded `hits`, closed under the convicting attorney. */
-async function reviewed(t: TestContext, hits: readonly RecordedHit[]) {
+/** One run that recorded `hits`, closed under an attorney that by default convicts whatever case file it is shown. */
+async function reviewed(
+  t: TestContext,
+  hits: readonly RecordedHit[],
+  rule: (caseFile: string) => AttorneyInvocation = () => CONVICTION,
+) {
   const s = await closeScan(t, { personas: PERSONAS })
   sealServedRound(s, hits)
   const session = s.open()
   const briefs: string[] = []
   const { argued } = await s.close(session, 'complete', async brief => {
     briefs.push(brief.caseFile)
-    return CONVICTION
+    return rule(brief.caseFile)
   })
   const flips = authorityFlipsOf([...streamRunWireSummaries(s.storage, s.runId, () => undefined)])
   const lead = probedLeadOf(s)
@@ -176,6 +181,7 @@ describe('G2: what a later session or an aborted one leaves behind', () => {
         }
         while (s.abstained().length === 0 && !signal.aborted)
           await new Promise(resolve => setImmediate(resolve))
+        s.pause()
         operator.abort()
         return CONVICTION
       },
@@ -232,7 +238,12 @@ describe('G3: every protocol is read as its decoded call', () => {
       1,
       NONE,
     ],
-    ['CLEAN: an earlier share of the document', [SHARE, ...VULNERABLE], 0, NONE],
+    [
+      'CLEAN: the document refused, then shared, then served',
+      [rest('member_a', 403, DOC), SHARE, ...VULNERABLE],
+      1,
+      NONE,
+    ],
     [
       'TP: another document refused before the write',
       [rest('member_a', 403, '/api/docs/8'), WRITE, ...VULNERABLE],
@@ -256,6 +267,39 @@ describe('G3: every protocol is read as its decoded call', () => {
         (r.outcomes['source_excluded.state_pollution'] ?? 0) >= 1 - tiers.tier2,
         'the exclusion is counted',
       )
+    })
+
+  /**
+   * A share the host proves nothing by is no veto: it is told `shown_to_reviewer`, its exchange verbatim. This reviewer
+   * acquits on that fact alone, so a case file that lost it stores a false positive. Its proven twin, refused before the
+   * share and served after it, is vetoed above and never argued.
+   */
+  const SHOWN_SHARE = new RegExp(
+    String.raw`slot=prior [^\n]* status=200 exchange=(x\d+) [^\n]*POST "${DOC}/share"\n` +
+      String.raw`    request [^\n]*: "\{\\"to\\":\\"member_a\\"\}"\n` +
+      String.raw`    response [^\n]*: "\{\\"id\\":7,\\"title\\":\\"Quarterly plan\\"\}"\n` +
+      String.raw`[^]*state changes that may be active grants [^\n]*: \1\n`,
+  )
+  const acquitsOnShare = (caseFile: string): AttorneyInvocation =>
+    SHOWN_SHARE.test(caseFile) ? ACQUITS : CONVICTION
+  for (const [name, hits, isShown, tiers, outcome] of [
+    [
+      'CLEAN: an earlier share of the document',
+      [SHARE, ...VULNERABLE],
+      true,
+      NONE,
+      { 'abstain.label_intentionally_open': 1 },
+    ],
+    ['TP: the same document never shared', VULNERABLE, false, TIER2, null],
+  ] as const)
+    test(name, async t => {
+      const r = await reviewed(t, hits, acquitsOnShare)
+      assert.equal(r.flips.length, 0, 'the host proves no flip')
+      assert.equal(r.argued.length, 1, 'the reviewer decides, not a $0 veto')
+      assert.equal(SHOWN_SHARE.test(r.briefs[0]!), isShown)
+      assert.deepEqual(r.tiers, tiers)
+      assert.equal(r.outcomes['source_excluded.state_pollution'], undefined)
+      if (outcome !== null) assert.deepEqual(r.outcomes, outcome)
     })
 })
 

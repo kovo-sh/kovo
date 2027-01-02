@@ -9,15 +9,18 @@
  *  - no exchange sent before the mint landed carried it, on any request or response: a static key served by `/config.js`,
  *    a token a sibling jar was handed, or one that rode another request is not fresh. Only a sibling fork may have carried
  *    it, from its own mint on ({@link prefixBeforeMint}). A later exchange (a readback listing the token) says nothing;
- *  - none of the exchanges that would refuse it by carrying it had its response cut: the token may stand past the cut;
+ *  - none of the exchanges that would refuse it by carrying it had its response cut: the token may stand past the cut
+ *    (a login the jar sends itself only, see below);
  *  - the run broker registers it for exactly this `(run, round, fork, origin)`, which refuses every vault value.
  *
  * A held bearer rides later hops of its own jar, on its own origin and its own copy of the target only, as
  * `Authorization: Bearer <token>`. The recorded request carries the label.
  *
  * `kovo.jar({ bearer, from })` reads the same leaf off a response the round already recorded instead
- * ({@link JarBearerCustody.adopt}), under the same rules. Such a jar is bound to that one mint: its later answers are
- * masked and never replace the token.
+ * ({@link JarBearerCustody.adopt}), under the same rules but the one on cut responses: an unrelated earlier cut response (an
+ * event stream the host stopped reading) does not refuse it. No jar transition is ever sealed from such a token, so
+ * its freshness confirms nothing by itself; a readable earlier carrier still refuses it. Such a jar is bound to that one
+ * mint: its later answers are masked and never replace the token.
  */
 import { createHash } from 'node:crypto'
 import {
@@ -130,7 +133,10 @@ const forkScopeOf = ({ resolvedUrl, dial }: HopPlace): RedeemedForkScope =>
 export const sameCopy = (a: RedeemedForkScope, b: RedeemedForkScope): boolean =>
   a.kind === 'fork' ? b.kind === 'fork' && a.forkId === b.forkId : b.kind === 'canonical'
 
-const forms = (token: string): readonly string[] => [token, ...buildSecretEncodingVariants(token)]
+export const forms = (token: string): readonly string[] => [
+  token,
+  ...buildSecretEncodingVariants(token),
+]
 
 const requestTexts = (f: HostExchangeFact): readonly string[] => [
   f.url,
@@ -141,23 +147,23 @@ const requestTexts = (f: HostExchangeFact): readonly string[] => [
 const carriesAny = (texts: readonly string[], needles: readonly string[]): boolean =>
   texts.some(text => needles.some(needle => text.includes(needle)))
 
-/** Whether the request of `f` carried the token: its text, or its credential atoms. */
-const requestCarries = (
+/** Whether the request of `f` carried the token: its text, or its credential atoms (`hmac: null`: its text alone). */
+export const requestCarries = (
   f: HostExchangeFact,
   needles: readonly string[],
-  hmac: WireBindingHmac,
+  hmac: WireBindingHmac | null,
 ): boolean =>
   carriesAny(requestTexts(f), needles) ||
   f.wireAuthCustody?.wireCredentialAtoms.some(a => a.valueHmac === hmac) === true
 
-const responseCarries = (f: HostExchangeFact, needles: readonly string[]): boolean =>
+export const responseCarries = (f: HostExchangeFact, needles: readonly string[]): boolean =>
   carriesAny([...Object.values(f.responseHeaders), f.rawResponseBody ?? ''], needles)
 
 /** Whether `f` carried the token on any plane. */
 const factCarries = (
   f: HostExchangeFact,
   needles: readonly string[],
-  hmac: WireBindingHmac,
+  hmac: WireBindingHmac | null,
 ): boolean => requestCarries(f, needles, hmac) || responseCarries(f, needles)
 
 const LIVE_TARGET: DispatchUniverses = Object.freeze({
@@ -170,14 +176,15 @@ const LIVE_TARGET: DispatchUniverses = Object.freeze({
  * cut so it may have (`unread`), or it was `absent`. One that may have reached the mint's own copy or the live target
  * counts at once. Forks start from one state, so a sibling fork may mint the same token: there a state-changing request
  * that did not carry it must have been answered with it before any other carrier or cut exchange was sent, else the
- * fork may serve a standing key.
+ * fork may serve a standing key. `hmac: null` (the token is not registered yet) reads no credential atoms, so that
+ * answer may miss a carrier but never invents one.
  */
 function prefixBeforeMint(
   dispatches: OriginDispatchLedger,
   prior: readonly HostExchangeFact[],
   mintedOn: DispatchUniverses,
   needles: readonly string[],
-  hmac: WireBindingHmac,
+  hmac: WireBindingHmac | null,
 ): 'carried' | 'unread' | 'absent' {
   const carriers = prior.filter(f => factCarries(f, needles, hmac))
   const mints = carriers.filter(
@@ -318,7 +325,7 @@ export class JarBearerCustody {
     if (reading.kind === 'none') return { kind: 'refused', reason: 'minted_bearer_unreadable' }
     if (reading.kind === 'refused') return reading
     const { token } = reading
-    const outcome = this.#hold(core, session, exchangeId, { origin, forkScope }, token)
+    const outcome = this.#hold(core, session, exchangeId, { origin, forkScope }, token, true)
     if (outcome.kind === 'minted')
       this.#provenance = Object.freeze({
         kind: 'minted_bearer',
@@ -387,17 +394,23 @@ export class JarBearerCustody {
             exchangeId,
             { origin: place.resolvedUrl.origin, forkScope: forkScopeOf(place) },
             reading.token,
+            false,
           )
     this.#outcomes.set(exchangeId, outcome)
     countBearerOutcome(core, outcome)
   }
 
+  /**
+   * Hold `token`, or say why not. `allowUnreadPrefix`: whether an earlier cut response, which may have carried it, is
+   * let pass. Every other doubt refuses, and a token refused on recorded text is never registered with the broker.
+   */
   #hold(
     core: ProveHostCore,
     session: string,
     exchangeId: string,
     { origin, forkScope }: MintPlace,
     token: string,
+    allowUnreadPrefix: boolean,
   ): JarBearerOutcome {
     const refused = (reason: JarBearerGap): JarBearerOutcome => ({ kind: 'refused', reason })
     const factLog = evidenceFactLog(core.evidence)
@@ -412,17 +425,24 @@ export class JarBearerCustody {
     if (carriesAny(requestTexts(mint), needles)) return refused('minted_bearer_request_echo')
     const port = core.wire.redeemedTokens
     if (port.kind === 'unavailable') return refused('minted_bearer_custody_refused')
+    const prior = facts.filter(
+      f => f.exchangeId !== exchangeId && dispatches.dispatchedAfterSeq(f) < mint.seq,
+    )
+    const prefixGapOf = (hmac: WireBindingHmac | null): JarBearerGap | null => {
+      const prefix = prefixBeforeMint(dispatches, prior, mintedOn, needles, hmac)
+      if (prefix === 'carried') return 'minted_bearer_not_fresh'
+      return prefix === 'unread' && !allowUnreadPrefix ? 'minted_bearer_prefix_unread' : null
+    }
+    const textGap = prefixGapOf(null)
+    if (textGap !== null) return refused(textGap)
     const digest = createHash('sha256').update(token, 'utf8').digest('hex')
     port.register(session, origin, [digest], forkScope)
     // `null` whenever the registration was refused: a vault value, a clipped digest or saturated custody.
     const valueHmac = port.bindBearer(session, origin, token, forkScope)
     if (valueHmac === null) return refused('minted_bearer_custody_refused')
-    const prior = facts.filter(
-      f => f.exchangeId !== exchangeId && dispatches.dispatchedAfterSeq(f) < mint.seq,
-    )
-    const prefix = prefixBeforeMint(dispatches, prior, mintedOn, needles, valueHmac)
-    if (prefix === 'carried') return refused('minted_bearer_not_fresh')
-    if (prefix === 'unread') return refused('minted_bearer_prefix_unread')
+    // The binding also finds a request that carried the token only as a credential the host masked.
+    const atomGap = prefixGapOf(valueHmac)
+    if (atomGap !== null) return refused(atomGap)
     this.#held = { token, valueHmac, origin, forkScope }
     return { kind: 'minted', valueHmac }
   }

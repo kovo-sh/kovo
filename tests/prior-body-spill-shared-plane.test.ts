@@ -42,6 +42,8 @@ import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
+import { providerFailureOf } from './helpers/served-turn.ts'
 
 const HTML = 'text/html; charset=utf-8'
 const PAGES = Array.from({ length: 322 }, (_, i) => {
@@ -382,10 +384,8 @@ async function sendTurn(t: TestContext, prompt: string) {
       ],
     }),
   )
-  const error = await turn.then(
-    () => null,
-    (err: unknown) => err,
-  )
+  const result = await turn
+  const error = isErr(result) ? await providerFailureOf(result) : null
   const failovers = storage.eventsAfter(runId, 0).filter(e => e.kind.includes('failover'))
   return { error, sent: provider.requests.length, failovers: failovers.length }
 }

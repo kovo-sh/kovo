@@ -10,10 +10,22 @@ import type { Finding, PublicPersona } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { FindingProvenance, FindingVerificationClass } from '../../report-summary.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
+import type { Result } from '../core/fx/result.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { DbContext, DbWriteOptions } from './db-context.ts'
 import type { ReplayProofReceiptRow } from './schema.ts'
 import type * as tables from './schema.ts'
+
+/** No such run is stored (any more). A run that is there and cannot be read throws the database's own error. */
+export type RunMissing = { readonly kind: 'run_not_found' }
+
+/**
+ * Why a stored blob has no bytes. `blob_missing`: it was never stored, was removed, or its file is damaged.
+ * `blob_unreadable`: the file system refuses to read it now, which does not say that it is gone.
+ */
+export type BlobLost =
+  | { readonly kind: 'blob_missing' }
+  | { readonly kind: 'blob_unreadable'; readonly code: string; readonly cause: Error }
 
 /** Where a runtime_confirmed finding's persisted proof currently lives. */
 export interface ConfirmationEvidence {
@@ -130,8 +142,6 @@ export type ChainStep = typeof tables.chainSteps.$inferSelect
 export type Fact = typeof tables.facts.$inferSelect
 export type GraphEdge = typeof tables.graphEdges.$inferSelect
 export type BrokerExchange = typeof tables.brokerExchanges.$inferSelect
-export type ApprovalRequest = typeof tables.approvalRequests.$inferSelect
-export type ApprovalLeaseRow = typeof tables.approvalLeases.$inferSelect
 export type ReplaySpecRow = typeof tables.replaySpecs.$inferSelect
 
 /**
@@ -314,8 +324,8 @@ export interface RunDetailOptions extends PaginationOptions {
 export interface RecoveryReport {
   pausedRuns: number
   requeuedAssignments: number
+  canceledAssignments: number
   resetBoardMembers: number
-  expiredApprovals: number
   reclaimedContainers: Array<{ runId: string; containerName: string }>
   changed: boolean
 }
@@ -435,6 +445,7 @@ export interface DbSession {
   countRunRows(table: string, runId: string): number
   effectiveRunTenant(runId: string): string | null
   requireProject(projectId: string): Project
+  findRun(runId: string): Result<Run, RunMissing>
   requireRun(runId: string): Run
   listProjectPersonas(projectId: string): PublicPersona[]
   event(
@@ -443,6 +454,10 @@ export interface DbSession {
     message: string,
     detail?: Record<string, unknown>,
   ): typeof tables.events.$inferSelect
+  /** How often an event of the run could not be stored since this store was opened. */
+  unstoredEvents(runId: string): number
+  /** The run was deleted: nobody asks for its count again. */
+  forgetUnstoredEvents(runId: string): void
   message(
     runId: string,
     threadId: string,
@@ -471,7 +486,16 @@ export interface DbSession {
     tenantId?: string,
   ): { id: string; sha256: string }
   writeBinaryBlob(bytes: Uint8Array, runId: string): { id: string; sha256: string }
+  forceBlobs(runId: string): Promise<void> | null
+  forceBlobsAtCommit(runId: string): void
+  endBeforeForcing<T>(runId: string, end: () => T): T
+  forceEndedRun(runId: string): Promise<void>
+  areAnswersKnown(runId: string): boolean
+  noteAnswersKnown(runId: string): void
+  unsettledEnds(): string[]
+  clearUnsettledEnd(runId: string): { readonly error: unknown } | null
   readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer
+  findBlobBytes(blobId: string, runId?: string, tenantId?: string): Result<Buffer, BlobLost>
   readBlob(blobId: string, runId?: string, tenantId?: string): string
   collectRunCleanupFiles(runId: string): { sessionIds: string[]; artifactIds: Set<string> }
   filterUnreferencedFlatArtifacts(artifactIds: ReadonlySet<string>): string[]

@@ -72,6 +72,13 @@ import type {
 } from './blindness.ts'
 import { sealAcquittal } from './acquittal-cache.ts'
 import { convictionKeyOf, type ConvictionKey } from './conviction-cache.ts'
+import {
+  createRootCauses,
+  disclosureRootCauseOf,
+  type RootCauses,
+  type RootCauseStanding,
+  type StandingRootCause,
+} from './disclosure-root-cause.ts'
 import type { EffectClaim } from './sealed-effect-claims.ts'
 import type { JudgedAssessment } from './verdict.ts'
 import type { RunAuthority } from './state-pollution.ts'
@@ -81,6 +88,7 @@ import {
   sameResourceSiblingsOf,
   settleWaveOne,
   settleWaveTwo,
+  type CaseRoute,
   type SettledTier2Outcome,
   type WaveOneReviewOutcome,
 } from './sibling-policy-reopen.ts'
@@ -208,6 +216,11 @@ export interface AttorneyPort {
   readonly spanClaims: SpanClaimCheck
 }
 
+/** What the run left besides its leads, and the root causes the convictions of its earlier closes stand for. */
+export interface PassSourceFacts extends SourceReviewFactsOfRun {
+  readonly rootCauses: readonly StandingRootCause[]
+}
+
 export interface Tier2JudgedPass {
   readonly repo: PinnedRepo
   readonly leads: readonly StoredVerificationLead[]
@@ -227,17 +240,18 @@ export interface Tier2JudgedPass {
   /** The leads the plan already settled (empty: none): read while the briefs are built, never after. */
   readonly settledChoices: SettledChoices
   /** What the run left besides its leads, and what its earlier closes decided. */
-  readonly source: SourceReviewFactsOfRun
+  readonly source: PassSourceFacts
   /** The run's DB / OS sensor facts (`wire_only`: none bound). */
   readonly effects: SealedEffectSource
   /** The run's own authority changes, which every witness is settled under (`NO_RUN_AUTHORITY`: no run is recorded). */
   readonly authority: RunAuthority
-  /** `key`: what a later close of the run knows this conviction by. */
+  /** `key`: what a later close knows this conviction by. One whose `standing` is `folded` adds no row: another's stands for it. */
   readonly record: (
     lead: StoredVerificationLead,
     verdict: JudgedAssessment,
     key: ConvictionKey,
     claims: readonly EffectClaim[],
+    standing: RootCauseStanding,
   ) => void
   /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
   readonly onAbstain: (abstained: AbstainedOutcome) => void
@@ -332,6 +346,7 @@ export type BriefedCase = ReviewPacket & {
   /** What the span-claim check compares a conviction with (never part of the brief itself). */
   readonly review: SpanClaimReview
   readonly lead: StoredVerificationLead
+  readonly route: CaseRoute
   readonly question: ReviewQuestion
   /** The keys of the sibling facts its case file shows (its acquittal key covers them). */
   readonly shownDenials: readonly string[]
@@ -348,12 +363,15 @@ export type BriefedCase = ReviewPacket & {
   readonly bearing: SealedEffectCase['bearing']
 }
 
+/** A pass under way, with the root causes its convictions stand for. */
+type OpenPass = Tier2JudgedPass & { readonly rootCauses: RootCauses }
+
 /**
  * Record what a case settled on. After the wall only a conviction is: whoever settles one here had its answer in time (a late
  * one is no answer, `assessedReviewOf`). An acquittal stays unsettled, so a resumed run asks again.
  */
 const settle = (
-  pass: Tier2JudgedPass,
+  pass: OpenPass,
   reviewed: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome =>
@@ -363,7 +381,7 @@ const settle = (
 
 /** The one caller of `record`, and of `onAbstain` for an argued case. */
 function recordSettled(
-  pass: Tier2JudgedPass,
+  pass: OpenPass,
   { lead, shown, entry, brief }: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
@@ -385,9 +403,16 @@ function recordSettled(
       pass.onAbstain(outcome)
       return outcome
     }
-    case 'judged':
-      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry), entry.claims)
+    case 'judged': {
+      const rootCause = disclosureRootCauseOf(entry, verdict, reply?.citations ?? [])
+      const standing = pass.rootCauses.standingOf(rootCause, lead)
+      const key = convictionKeyOf(pass.repo.intakeHeadSha, entry)
+      pass.record(lead, verdict, key, entry.claims, standing)
+      if (standing.kind === 'folded')
+        return { kind: 'same_root_cause', reviewedAs: standing.reviewedAs }
+      pass.rootCauses.recorded(rootCause, lead)
       return { kind: 'judged' }
+    }
     default:
       return assertNever(verdict, 'Tier2Assessment')
   }
@@ -417,7 +442,7 @@ const UNPAID: WaveOneEnd = { kind: 'settled', outcome: NOT_PAID, inspected: [] }
 
 /** What an answered first review leaves. A decided one its resource may still reopen is held; every other settles at once. */
 function waveOneEndOf(
-  pass: Tier2JudgedPass,
+  pass: OpenPass,
   reviewed: BriefedCase,
   review: WaveOneReviewOutcome['review'],
   {
@@ -437,7 +462,7 @@ function waveOneEndOf(
 
 /** The first review of one case in this pass. */
 async function waveOneOf(
-  pass: Tier2JudgedPass,
+  pass: OpenPass,
   sealed: BriefedCase,
   siblings: { readonly hasSiblings: boolean; readonly alreadyReopened: boolean },
   tally: ReviewTally,
@@ -462,7 +487,7 @@ function reopenedCaseOf(
 
 /** The second review of a held case, and what the case settles on. A host fault never erases the first answer. */
 async function waveTwoOf(
-  pass: Tier2JudgedPass,
+  pass: OpenPass,
   reopened: BriefedCase,
   first: WaveOneReviewOutcome,
   tally: ReviewTally,
@@ -478,7 +503,7 @@ async function waveTwoOf(
  * What the wall leaves of a held case. Its conviction was given in time and stands, as an unanswered second review leaves
  * it; an acquittal stays unsettled, so a resumed run asks again.
  */
-const settleCut = (pass: Tier2JudgedPass, { first, reviewed }: HeldWaveOne): LeadJudgedOutcome =>
+const settleCut = (pass: OpenPass, { first, reviewed }: HeldWaveOne): LeadJudgedOutcome =>
   first.review.verdict.tier === 'judged'
     ? recordSettled(pass, reviewed, settleWaveTwo(first, null))
     : WALL_EXHAUSTED
@@ -501,17 +526,18 @@ function unwitnessedLeadsOf(
  * evidence takes that answer as its first review and opens no conversation for it.
  */
 export async function runTier2JudgedPass(
-  pass: Tier2JudgedPass,
+  planned: Tier2JudgedPass,
   firstReviews: FirstReviews = NO_FIRST_REVIEWS,
   /** Every brief is built, no conversation of the pass is open yet: nothing reads the recorded evidence from here on. */
   onBriefed: () => void = () => undefined,
   funding: CaseFunding = EVERY_CASE_PAID,
 ): Promise<Tier2JudgedSummary> {
+  const pass: OpenPass = { ...planned, rootCauses: createRootCauses(planned.source.rootCauses) }
   const { timeline } = pass
   const early = new Map<BriefedCase, EarlyFirstReview>()
   /** The packet the timeline knows a case by: the one its first reviewer read. */
   const shownAs = (c: BriefedCase): BriefedCase => early.get(c)?.sealed ?? c
-  function* planned(): Generator<void, PreparedPass> {
+  function* planCases(): Generator<void, PreparedPass> {
     const prepared = yield* prepareInSteps(pass, hostDrawOf(pass.random), settlementFaulted)
     for (const c of prepared.briefed) {
       const claimed = firstReviews.claim(c)
@@ -520,7 +546,7 @@ export async function runTier2JudgedPass(
     return prepared
   }
   const { intake, decided, briefed, reopenLabels, witnessesSettled } = await timeline.planning(
-    () => inSlices(planned()),
+    () => inSlices(planCases()),
     prepared =>
       reviewPlanOf(
         pass,

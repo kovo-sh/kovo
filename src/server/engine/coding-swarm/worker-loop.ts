@@ -87,12 +87,13 @@ import { SourceLeadEmitter } from './source-leads.ts'
 import { isPromptTooLarge } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
-import type { ForkWaitPort } from './fork-wait-stalls.ts'
+import type { KernelBindings } from './seam-kernel-port.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
 import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session-options.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { unreadRouteFileLine } from './source-read-ranges.ts'
 import { WorkerShellHealth } from './shell-health.ts'
+import type { AttemptEnd } from '../../../shared/unfinished-checks.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.ts'
 import { CallObserver, watchLeads, type BoardedClaim } from './worker-call-facts.ts'
@@ -115,7 +116,7 @@ export type {
 export type SwarmPersonaSummary = SwarmFloorPersona
 
 /** Structural extension of `KovoScanRuntime` satisfied by the hosted runtime without importing `app/`. */
-export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
+export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts, KernelBindings {
   /** The run's id: keys its broker feeds, receipt plane and transcript sessions. */
   readonly runId: string
   readonly llm?: SwarmLlmPort | null
@@ -124,8 +125,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly personas?: readonly SwarmPersonaSummary[]
   /** The seam send's scrubbed per-hop feed (the engine subscribes the run's route ledger). */
   readonly hopTap: RouteHopTap
-  /** Where the engine binds the credit of an agent's fork-checkout waits. */
-  readonly forkWaits: ForkWaitPort
+  /** Adds a proof attempt that ended to the stored count of the run. */
+  readonly recordProofAttempt: (end: AttemptEnd) => void
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles?(prefix?: string): Promise<readonly string[]>
@@ -177,7 +178,7 @@ class MinimalCodingWorker {
   private readonly session: WorkerSession
   private turns = 0
   private toolCalls = 0
-  private finished = false // the accepted `finish_scan` / `end_task` (ends the session after the batch commits)
+  private taskEnded = false // a sub-worker's `end_task` was accepted
   /** Last explore round number (`r<N>`); the round's script is persisted as `exchanges/r<N>.js`. */
   private exploreSeq = 0
   /** Last staged `--prove` execution number (`p<N>`): each is staged as `exchanges/p<N>.{js,out,json}`. */
@@ -245,13 +246,14 @@ class MinimalCodingWorker {
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.rt.hostRuntime.wallNow
     this.leads = new SourceLeadEmitter({ ...o, plane: this.scratch.shared })
+    const openedMs = this.now()
     this.shellExec = new SessionShell({
       scratch: this.scratch,
       outputsDir: this.outputsDir,
       toolOutputMaxBytes: o.toolOutputMaxBytes,
       health: new WorkerShellHealth(o.ledger.shell, o.workerId),
       signal: o.signal,
-      deadlineMs: settleDeadlineMs(this.deadlineMs() ?? undefined, this.now()), // a relayed proof round may still be settling
+      deadlineMs: () => settleDeadlineMs(this.deadlineMs() ?? undefined, openedMs), // a relayed proof round may still be settling
       now: this.now,
       counter: name => this.counter(name),
     })
@@ -346,7 +348,7 @@ class MinimalCodingWorker {
       // The first turn after a checkpoint reset had only pointers to the archived results: it read no delivery yet.
       const resumed = session.checkpointResets > 0 && session.sessionTurns === 0
       if (!resumed) role.acknowledgeRoleDeliveries(this.o.role)
-      acknowledgeWorkerEvents(this.o.role, this.shown, res)
+      acknowledgeWorkerEvents(this.o.role, res)
       this.o.board.reads.acknowledge(workerId, session.seenSeq)
       session.noteResponse(res) // re-bases the proactive overflow estimate on the provider-reported usage
       this.o.ledger.turns += 1
@@ -398,7 +400,7 @@ class MinimalCodingWorker {
       await runToolCallBatch(res.toolCalls, this.toolBatch)
       this.breach.rethrow()
       if (!signal.aborted && res.finishReason !== 'length') session.publishContext()
-      if (this.finished) break // an accepted finish_scan / end_task (stopReason stays `finished`)
+      if (this.isFinished()) break // stopReason stays `finished`
     }
     // The `end_task` report, or the prose a session stopped by something else leaves.
     if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.lastWord)
@@ -466,9 +468,7 @@ class MinimalCodingWorker {
         const control = await role.dispatchRootControl(this.o.role, call, decision =>
           facts.settle(() => ({ kind: 'result', result: decision })),
         )
-        if (control === null) return dispatchCodingSwarmToolCall(call, this.handlersFor(facts))
-        this.finished ||= control.finished
-        return control.output
+        return control ?? dispatchCodingSwarmToolCall(call, this.handlersFor(facts))
       }),
     commit: async (call, out) => {
       const content = await this.shellExec.shape(out)
@@ -478,7 +478,7 @@ class MinimalCodingWorker {
       this.o.ledger.sourceRoutes.noteServedText(shellWordsOf(call), content)
       if (!this.o.signal.aborted) this.usage.noteActive(this.now())
     },
-    stopped: () => this.finished || this.o.signal.aborted, // an abort mid-batch skips every later call
+    stopped: () => this.isFinished() || this.o.signal.aborted, // an abort mid-batch skips every later call
     counter: name => this.swarmCounter(name),
   }
 
@@ -675,7 +675,6 @@ class MinimalCodingWorker {
       output: args.json ? ('json' as const) : ('text' as const),
       savedSeq: seq,
       ...(args.mode ? { mode: args.mode } : {}),
-      ...(args.op ? { op: args.op } : {}),
       ...(target ? { target } : {}),
     }
     const r = renderProveRun(req, outcome, this.session.recipeCards)
@@ -688,7 +687,7 @@ class MinimalCodingWorker {
       // A universal proof (bare `--prove`) boards every claim its set settlement confirmed, each under its own receipt.
       const board = (claim: ProofScriptOutcome, receiptId: string) => {
         const settled = settledOracleOf(oracle, claim)
-        const subject = confirmedSubjectOf(claim, args.op ?? undefined)
+        const subject = confirmedSubjectOf(claim)
         const origin = attestedOriginOf(claim)
         const settles = settledOracleRefsOf(settled, args.mode ?? null, claim)
         return this.boardConfirmation(
@@ -725,10 +724,15 @@ class MinimalCodingWorker {
   private endTask(summary: string): ToolOutput {
     if (this.o.role.kind === 'root')
       return usageError("end_task: a sub-worker's tool; the Root ends the scan with finish_scan")
-    this.finished = true
+    this.taskEnded = true
     this.turnShape.endTask(summary)
     this.counter('end_task')
     return { exitCode: 0, text: 'end_task accepted: your report is with the Root' }
+  }
+
+  /** An accepted `finish_scan` / `end_task` ends the session once its batch is committed. */
+  private isFinished(): boolean {
+    return this.taskEnded || role.isScanFinished(this.o.role)
   }
 
   private refuseOutsideDuty(call: DutyCall): ToolOutput | null {

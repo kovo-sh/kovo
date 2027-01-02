@@ -9,6 +9,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { PublicPersona } from '../../domain.ts'
 import type { RunEventDto } from '../../shared/run-events.ts'
 import { isSqliteBusyResultCode } from '../core/result/stage-result.ts'
+import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { isDeletedRunRaceError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import { DbContext, type DbWriteOptions } from './db-context.ts'
 import { RunEventSink } from './run-events.ts'
@@ -18,6 +19,7 @@ import type {
   PendingExchangeWrite,
   Project,
   Run,
+  RunMissing,
   StoreDb,
   StoreSessionConfig,
   WorkspaceRow,
@@ -132,8 +134,6 @@ export abstract class StoreSessionCore {
       'facts',
       'graph_edges',
       'broker_exchanges',
-      'approval_requests',
-      'approval_leases',
       'replay_specs',
       'retest_runs',
       'coverage_entries',
@@ -210,12 +210,15 @@ export abstract class StoreSessionCore {
   }
 
   /** Run rows are read several times per broker hop (every admission check reads live state): one reused statement. */
-  requireRun(runId: string): Run {
+  findRun(runId: string): Result<Run, RunMissing> {
     this.runRowStatement ??= prepareRunRow(this.db, this.workspace.id)
     this.flushBeforeStatement()
     const run = this.runRowStatement.get({ runId })
-    if (!run) throw new RunNotFoundError()
-    return run
+    return run ? ok(run) : err({ kind: 'run_not_found' })
+  }
+
+  requireRun(runId: string): Run {
+    return unwrapOrThrow(this.findRun(runId), () => new RunNotFoundError())
   }
 
   /** Inspect dead-lettered poison exchange writes (diagnostics & tests). */
@@ -393,6 +396,14 @@ export abstract class StoreSessionCore {
 
   event(runId: string | null, kind: string, message: string, detail: Record<string, unknown> = {}) {
     return this.runEvents.append(runId, kind, message, detail)
+  }
+
+  unstoredEvents(runId: string): number {
+    return this.runEvents.unstored(runId)
+  }
+
+  forgetUnstoredEvents(runId: string): void {
+    this.runEvents.forget(runId)
   }
 
   /** Store-owned bulk insert of one exchange batch (implemented by the `StoreSession` facade). */

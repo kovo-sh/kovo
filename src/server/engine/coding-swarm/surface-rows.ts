@@ -6,6 +6,7 @@
 import type {
   DeclaredParamSlot,
   ObservedMountFact,
+  ShownSettlement,
   SurfaceAnswer,
   SurfaceDiscoverySource,
   SurfaceProof,
@@ -21,8 +22,7 @@ import type {
   MethodSiblings,
   OperationReachState,
   UnsentAllowedRow,
-  UnsentMutatingRow,
-  UnsentReadRow,
+  UnsentOperationRow,
 } from './method-sibling-frontier.ts'
 import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
 import type { SourceRead } from './source-read-ranges.ts'
@@ -40,6 +40,19 @@ export interface RouteFileRow {
   readonly read: SourceRead | null
 }
 
+/** A proof as `route-coverage.json` spells it: the claims beside the verdict, and no exchange of its rounds. */
+export type ShownProof = Omit<SurfaceProof, 'verdict'> & {
+  readonly verdict: ShownSettlement
+  readonly sealedClaims?: readonly string[]
+}
+
+export function shownProofOf({ verdict, ...proof }: SurfaceProof): ShownProof {
+  if (verdict.kind !== 'policy_sealed') return { ...proof, verdict }
+  const { kind, outcome, sealed } = verdict
+  const claims = sealed.kind === 'unnamed' ? {} : { sealedClaims: sealed.claims }
+  return { ...proof, ...claims, verdict: { kind, outcome } }
+}
+
 /** One operation of the run's surface as `route-coverage.json` lists it: every raw fact the ledger holds on it. */
 export interface SurfaceOperationRow {
   /** `METHOD /template[?dispatch][#protocol-op]`, parameters and ids as `:id`. */
@@ -53,7 +66,7 @@ export interface SurfaceOperationRow {
   readonly paramSlots: readonly DeclaredParamSlot[]
   /** Each distinct answer: who asked, whether authenticated, and the exchange that shows it. */
   readonly authEvidence: readonly SurfaceAnswer[]
-  readonly proofs: readonly SurfaceProof[]
+  readonly proofs: readonly ShownProof[]
   readonly liveExemplar: string | null
 }
 
@@ -64,9 +77,9 @@ export interface SurfaceCoverage {
   /** Every operation with a proof family still open: the `OP` rows of `kovo-board open`, claimed ones included. */
   readonly open_operations: readonly OpenOperationRow[]
   /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
-  readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
+  readonly unsent_mutating_ops: readonly UnsentOperationRow[]
   /** Every other operation something named and no request reached, spelled as `unsent_mutating_ops` spells its rows. */
-  readonly unsent_source_reads: readonly UnsentReadRow[]
+  readonly unsent_source_reads: readonly UnsentOperationRow[]
   readonly get_only_paths: readonly GetOnlyPathRow[]
   readonly unsent_allowed_methods: readonly UnsentAllowedRow[]
   /** `RunSurfaceSnapshot.declaredSpecOps` plus the unplaced GraphQL operations, spelled as the footer spells it. */
@@ -148,8 +161,8 @@ export interface RouteLedgerTally {
   readonly discovered: number
   /** Distinct operations a request reached. */
   readonly wireSent: number
-  /** Those of them the app acted on no request of (`OperationReachState`). */
-  readonly probedUnserved: number
+  /** The open rows of those the app acted on no request of (`probedUnservedRowsOf`). */
+  readonly probedUnserved: readonly OpenWorkRow[]
   /** Distinct operations something named and no request reached. */
   readonly unsent: number
   /** Distinct operations the wire served (`isServedAnswer`) or answered `3xx`. */

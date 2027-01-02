@@ -64,7 +64,7 @@ export const sentLeavesOf = perFact((f): readonly ScalarLeaf[] | null => {
 })
 
 /** The kernel reads the argument name `key` as a grant for some value: `isPublic`, `visibility`, `members`, `inviteId`. */
-export const isGrantKey = (key: string): boolean =>
+const isGrantKey = (key: string): boolean =>
   shareyKey(key) ||
   isOutsiderAudienceKey(key) ||
   keyHasPublicHead(key) ||
@@ -176,6 +176,11 @@ export const isRevocationReceipt = perFact((f): boolean => {
   )
 })
 
-/** `f` is a served write that may make a record, and its answer gives the id of one. */
-export const madeRecord = (f: KisFact): boolean =>
-  mayTargetAction(f.method) && (answeredLeavesOf(f) ?? []).some(([keys]) => isRecordIdLeaf(keys))
+/** The ids the answer of `f` gives, folded, when `f` is a write that may make a record. */
+export const madeIdsOf = perFact((f): readonly string[] =>
+  mayTargetAction(f.method)
+    ? (answeredLeavesOf(f) ?? []).flatMap(([keys, v]) =>
+        isRecordIdLeaf(keys) ? [String(v).trim().toLowerCase()] : [],
+      )
+    : [],
+)

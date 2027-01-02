@@ -8,6 +8,8 @@
 import { isWordIdentifierChain } from '../../core/text/word-chain.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { isWireCapabilityToken } from '../../kernel/support/wire-capability-tokens.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { jsonScalarsIn } from './json-scalars.ts'
 
 const DATE_RE =
   // @syntactic-regex: rfc RFC 3339 5.6 / ISO 8601 — a calendar date (extended, basic or day-first), with its time and offset
@@ -75,8 +77,31 @@ const isCode = (word: string): boolean =>
     return s.length >= (runs.length > 1 ? MIXED_CODE_CHARS : CAPABILITY_FLOOR_CHARS)
   })
 
-/** The case-folded `value` may have been minted by a server: it is no date, numbered name, phrase, slug or small number. */
+/** RFC 4648 3.2: base64 ends in at most two `=` of padding, which say nothing about what it encodes. */
+const withoutPadding = (word: string): string =>
+  word.endsWith('==') ? word.slice(0, -2) : word.endsWith('=') ? word.slice(0, -1) : word
+
+const isIssuedWord = (word: string): boolean =>
+  !isPlain(word) && (isWireCapabilityToken(word, CAPABILITY_FLOOR_CHARS) || isCode(word))
+
+/**
+ * The case-folded `value` may have been minted by a server: it is no date, numbered name, phrase, slug or small number. A
+ * padded base64 token reads as its unpadded spelling does.
+ */
 export const readsAsIssued = (value: string): boolean =>
-  value
-    .split(/\s+/)
-    .some(w => !isPlain(w) && (isWireCapabilityToken(w, CAPABILITY_FLOOR_CHARS) || isCode(w)))
+  value.split(/\s+/).some(w => isIssuedWord(w) || isIssuedWord(withoutPadding(w)))
+
+/** Every whole string of a JSON answer that a server may have issued as a capability: an export id, a code, a token. */
+export function capabilityStringsOf(body: unknown): readonly string[] {
+  const parsed = typeof body === 'string' ? parseJsonSafe(body) : { ok: true as const, value: body }
+  if (!parsed.ok) return []
+  const strings = jsonScalarsIn(parsed.value, null, () => null).flatMap(([, v]) =>
+    typeof v === 'string' && isCapabilityString(v) ? [v] : [],
+  )
+  return [...new Set(strings)]
+}
+
+const isCapabilityString = (value: string): boolean =>
+  value.length >= CAPABILITY_FLOOR_CHARS &&
+  isWireCapabilityToken(value, CAPABILITY_FLOOR_CHARS) &&
+  readsAsIssued(value.toLowerCase())

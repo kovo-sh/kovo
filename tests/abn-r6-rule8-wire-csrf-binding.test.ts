@@ -51,7 +51,7 @@ function jarWith(
     },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
     ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
-    ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
+    ...{ lifecycle: { kind: 'live' }, vaultRefreshedAt: 0, lastUsedAt: Date.now() },
   }
   for (const c of cookies)
     jar.cookies.set(`app-a.example.invalid\0/\0${c.name}`, {
@@ -138,6 +138,7 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
       },
       injectedHeaderName: 'x-csrftoken',
       headerValue: ANON_TOK,
+      decodeToken: ports.decodeToken,
       outgoingCookies: new Map([['csrftoken', ANON_TOK]]),
       vaultCookies: new Map<string, string>(),
       carrierField: 'csrfmiddlewaretoken',
@@ -190,6 +191,7 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
       },
       injectedHeaderName: null,
       headerValue: ANON_TOK,
+      decodeToken: ports.decodeToken,
       outgoingCookies: new Map(),
       vaultCookies: new Map(),
       carrierField: 'csrfmiddlewaretoken',

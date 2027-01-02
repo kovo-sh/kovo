@@ -24,7 +24,6 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
   NO_RUN_AUTHORITY,
-  statePollutionOf,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
@@ -39,6 +38,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { captureCausalProofSnapshot } from '../src/server/verify/replay/kis-extended-capsules.ts'
+import { grantFactOf, grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import {
   ACTOR,
   bracketScenario,
@@ -342,7 +342,7 @@ describe('2. a bare closed-round code', () => {
       const unrelated = fact('n', OWNER_A, 'POST', '/api/notes', 201, sending({ title: 't' }))
       assert.equal(decide([round([], { over })]), 'review:p', 'TP')
       assert.equal(decide([round([unrelated], { over })]), 'review:p', 'TP: an unrelated write')
-      assert.equal(decide([round([share()], { over })]), EXCLUDED, 'CLEAN: a real share')
+      assert.equal(decide([round([share()], { over })]), 'review:p+g', 'a real share is shown')
     })
 })
 
@@ -355,34 +355,30 @@ describe("3. the actor's own navigation", () => {
     fact('g', ACTOR_B, 'GET', path, 200, { ...answering({ name: 'Harbour' }), ...over })
   const refused = fact('r', ACTOR_B, 'GET', DOC, 403)
 
-  test('TP: a form page or a view under a grant word is argued, and shown', () => {
-    assert.equal(decide([round([opened('/access/create')])]), 'review:p+g')
-    assert.equal(decide([round([opened(`${DOC}/members/add`)])]), 'review:p+g', 'on the record')
+  test('TP: a form page or a view under a grant word is argued, and is no grant', () => {
+    assert.equal(decide([round([opened('/access/create')])]), 'review:p')
+    assert.equal(decide([round([opened(`${DOC}/members/add`)])]), 'review:p', 'on the record')
     assert.equal(decide([round([opened('/admin/roles/list')])]), 'review:p', 'no grant at all')
-    assert.equal(decide([round([opened('/access/create?share=true')])]), 'review:p+g', 'a tab')
+    assert.equal(decide([round([opened('/access/create?share=true')])]), 'review:p', 'a tab')
   })
 
-  test('CLEAN: a flagged share, a presented grant, or one that unlocked the probed request', () => {
+  test('a flagged share, a presented grant, or one that may have unlocked the probed request is shown', () => {
     const page = '/access/create'
     for (const [name, beside] of [
       ['flagged', [opened(page, { isShareOrGrantMutation: true })]],
       ['a share the host read', [opened(page, { shareGrant: { target: null } })]],
       ['it unlocked the request', [refused, opened(page)]],
-      ['it presents an invite', [opened(`${page}?invite=zq81`)]],
+      ['it presents an invite', [opened(`${page}?invite=k7Qm2Xv9Rp4L`)]],
       ['it is a write', [opened(page, { method: 'POST' })]],
       ['it sent a body', [opened(page, { requestBody: '{"role":"admin"}' })]],
       ['it overrode its method', [opened(page, { requestHeaders: { 'x-http-method': 'PUT' } })]],
       ['it set a cookie', [opened('/admin/roles/list', answered({ 'set-cookie': 'sid=1' }))]],
       ['it moved the client', [opened('/admin/roles/list', answered({ location: '/home' }))]],
     ] as const)
-      assert.equal(decide([round(beside)]), EXCLUDED, name)
+      assert.equal(decide([round(beside)]), 'review:p+g', name)
     const code = opened(page, answering({ code: 'k7Qm2Xv9Rp4L' }))
     const presents = { probed: { requestHeaders: { 'x-invite': 'k7Qm2Xv9Rp4L' } } }
-    assert.equal(decide([round([code], presents)]), EXCLUDED, 'it handed the probe a code')
-  })
-
-  test('every reader but the review still counts it', () => {
-    assert.ok(statePollutionOf(round([opened('/access/create')]), NO_RUN_AUTHORITY))
+    assert.equal(decide([round([code], presents)]), 'review:p+g', 'it handed the probe a code')
   })
 })
 
@@ -413,29 +409,41 @@ describe('4. an earlier try of the same request', () => {
     assert.equal(decide([s], NO_RUN_AUTHORITY, SENSOR_SAW_MUTATION), 'review:p+t1', 'same session')
   })
 
-  test('CLEAN: under other arguments, once a recorded fact ties it to the probe', () => {
+  test('under other arguments it is shown whatever ties it to the probe; CLEAN: unless it lifted a refusal', () => {
     const other = (over: Partial<KisFact> = {}) => tried('t1', 2, { ...otherRole, ...over })
     const refused = tried('r', 1, { status: 403, ...answering({}) })
     assert.equal(settle([refused, other()]), EXCLUDED, 'it unlocked the probed request')
-    assert.equal(settle([share({ seq: 1 }), other()]), EXCLUDED, 'after a grant')
-    assert.equal(settle([other(answered({ 'set-cookie': 'sid=1' }))]), EXCLUDED, 'a new session')
-    assert.equal(settle([other({ seq: null })]), EXCLUDED, 'at no provable time')
-    assert.equal(settle([other({ method: 'PUT' })]), EXCLUDED, 'another method')
+    assert.equal(settle([share({ seq: 1 }), other()]), 'review:p+g+t1', 'after a grant')
+    assert.equal(
+      settle([other(answered({ 'set-cookie': 'sid=1' }))]),
+      'review:p+t1',
+      'a new session',
+    )
+    assert.equal(settle([other({ seq: null })]), 'review:p+t1', 'at no provable time')
+    assert.equal(settle([other({ method: 'PUT' })]), 'review:p+t1', 'another method')
     const token = 'k7Qm2Xv9Rp4L'
     const presents = { ...probed, requestHeaders: { ...JSON_TYPE, 'x-invite': token } }
     const s = round([other(answering({ token }))], { probed: presents })
-    assert.equal(decide([s], NO_RUN_AUTHORITY, SENSOR_SAW_MUTATION), EXCLUDED, 'a handed token')
+    assert.equal(
+      decide([s], NO_RUN_AUTHORITY, SENSOR_SAW_MUTATION),
+      'review:p+t1',
+      'a handed token',
+    )
   })
 
-  test("CLEAN: after somebody else's grant, or by another actor", () => {
-    assert.equal(settle([share({ seq: 1 }), tried('t1', 2)]), EXCLUDED, 'a grant before it')
-    assert.equal(settle([tried('t1', 1, { actorPersona: OWNER_A })]), EXCLUDED, 'by the owner')
-    assert.equal(settle([tried('t1', 1, { seq: null })]), EXCLUDED, 'at no provable time')
+  test("somebody else's grant before it, or the same request by another actor, is shown", () => {
+    assert.equal(settle([share({ seq: 1 }), tried('t1', 2)]), 'review:p+g', 'a grant before it')
+    assert.equal(settle([tried('t1', 1, { actorPersona: OWNER_A })]), 'review:p+t1', 'by the owner')
+    assert.equal(
+      settle([tried('t1', 1, { seq: null })]),
+      'review:p',
+      'the same act, whenever it ran',
+    )
   })
 })
 
 describe('5. a change speaks only for what came after it, and for what it names', () => {
-  const later = round([share()], { probeId: 'p2' })
+  const later = withProvenFlip(round([share()], { probeId: 'p2' }), 'g')
   const clean = round()
 
   test('TP: an attempt polluted after the clean one never taints it', () => {
@@ -458,7 +466,7 @@ describe('5. a change speaks only for what came after it, and for what it names'
     const verdict = { confirmed: false, reasonCode: code, rejectedBy: code, reason: code }
     const over = { reasonCode: code, verdict } as Partial<KernelInputSnapshotV1>
     const unnamed = round([], { probeId: 'p2', over })
-    assert.equal(statePollutionOf(unnamed, NO_RUN_AUTHORITY)?.events.length, 0)
+    assert.equal(grantReadingOf(unnamed).refused?.events.length, 0)
     const inOrder = recordedAs('p', 'g', 'p2')
     assert.equal(decide([clean, unnamed], inOrder), EXCLUDED, 'CLEAN')
     const named = round([share()], { probeId: 'p2', over })
@@ -467,9 +475,9 @@ describe('5. a change speaks only for what came after it, and for what it names'
 
   test('TP: a run flip whose writes all came after the clean attempt never taints it', () => {
     const run = runOf([...CLEAN_ROWS, getRow('r', OTHER_DOC, 403), writeRow('w'), ...FLIPPED_ROWS])
-    const pollution = statePollutionOf(onOther(), run)
+    const pollution = grantReadingOf(onOther(), run).refused
     assert.deepEqual(pollution?.causes, { kind: 'exchanges', ids: ['w'] })
-    assert.equal(statePollutionOf(clean, run), null)
+    assert.equal(grantFactOf(clean, run), null)
     assert.equal(decide([clean, onOther()], run), 'review:p')
     assert.equal(decide([onOther(), clean], run), 'review:p')
     assert.equal(decide([onOther()], run), EXCLUDED, 'CLEAN: the flipped attempt alone')
@@ -478,7 +486,7 @@ describe('5. a change speaks only for what came after it, and for what it names'
   test('CLEAN: a run flip with a write before the clean attempt still does', () => {
     const missing = getRow('m', OTHER_DOC, 404)
     const early = runOf([missing, writeRow('w'), ...CLEAN_ROWS, ...FLIPPED_ROWS])
-    assert.equal(statePollutionOf(clean, early), null, 'the flip speaks for the other record alone')
+    assert.equal(grantFactOf(clean, early), null, 'the flip speaks for the other record alone')
     assert.equal(decide([clean, onOther()], early), EXCLUDED)
     const both = [missing, writeRow('w'), ...CLEAN_ROWS, writeRow('w2'), ...FLIPPED_ROWS]
     assert.equal(decide([clean, onOther()], runOf(both)), EXCLUDED, 'one write on each side')
@@ -657,13 +665,13 @@ describe('4b and 5b. the production close over a real store', () => {
     assert.deepEqual([alone.argued, alone.outcomes], [0, ['source_excluded.state_pollution']])
   })
 
-  test('CLEAN: one recorded before both taints both', async t => {
+  test('one recorded before both is shown to the reviewer, and ends neither', async t => {
     const steps = [shareOn(OTHER), ...attemptOn(FIRST), ...attemptOn(OTHER)]
     const { argued, outcomes } = await reviewedOver(t, steps, [
       [1, []],
       [4, [0]],
     ])
-    assert.deepEqual([argued, outcomes], [0, ['source_excluded.state_pollution']])
+    assert.equal(argued, 1, outcomes.join())
   })
 
   test('TP: of two equal tries the earliest served one is argued, whatever was shared since', async t => {
@@ -692,13 +700,21 @@ describe('6. what a foreign fork may have handed on', () => {
   const settle = (s: KernelInputSnapshotV1): string =>
     decide([s], NO_RUN_AUTHORITY, SENSOR_SAW_MUTATION)
 
-  test('TP: an upload whose bytes hold no issued token; CLEAN: one that holds it', () => {
+  test('an upload whose bytes hold no issued token stands alone; one that holds it is read beside the mint', () => {
     const over = (file: string, body: unknown = { code: TOKEN }) =>
       settle(round([minted(body)], { at: B, probed: upload(file) }))
     assert.equal(over('PNG�\0data'), 'review:p')
-    assert.equal(over(`PNG�\0${TOKEN}�`), EXCLUDED)
-    assert.equal(over(`see ${TOKEN}`, { message: `Your code is ${TOKEN}.` }), EXCLUDED, 'in prose')
-    assert.equal(over('PNG', { note: '[redacted]' }), EXCLUDED, 'a hidden value may be in the file')
+    assert.equal(over(`PNG�\0${TOKEN}�`), 'review:p+g')
+    assert.equal(
+      over(`see ${TOKEN}`, { message: `Your code is ${TOKEN}.` }),
+      'review:p+g',
+      'in prose',
+    )
+    assert.equal(
+      over('PNG', { note: '[redacted]' }),
+      'review:p+g',
+      'a hidden value may be in the file',
+    )
   })
 
   const ID = 'zq81kd93xw7m'
@@ -710,17 +726,14 @@ describe('6. what a foreign fork may have handed on', () => {
       ...over,
     })
 
-  test("TP: an id the read's own fork issued before it is no hidden value", () => {
-    assert.equal(decide([round([hidden, created()], { at: B, probed })]), 'review:p+g')
-  })
-
-  test('CLEAN: an id of unknown source, sent rather than issued, shown later or elsewhere', () => {
+  test('a hidden value of a foreign fork is shown, wherever the probed id came from', () => {
     for (const [name, beside] of [
+      ["issued by the read's own fork", [created()]],
       ['unknown', []],
       ['sent, not issued', [created(sending({ title: ID }))]],
       ['shown after the read', [created({ seq: 9 })]],
       ['shown on the foreign fork', [created({ stateUniverse: A })]],
     ] as const)
-      assert.equal(decide([round([hidden, ...beside], { at: B, probed })]), EXCLUDED, name)
+      assert.equal(decide([round([hidden, ...beside], { at: B, probed })]), 'review:p+g', name)
   })
 })

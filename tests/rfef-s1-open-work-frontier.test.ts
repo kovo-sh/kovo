@@ -29,6 +29,7 @@ import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { ROOT_RUNWAY_FRAMING } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -42,8 +43,10 @@ const FILES: Readonly<Record<string, string>> = {
   'modules/Accounts/AccountController.php': CLASS('AccountController'),
 }
 const FINISH = { disposition: 'verified', summary: 'done' }
-const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
-const REFUTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
+const SEALED: ProofSettlementState = {
+  ...{ kind: 'policy_sealed', outcome: 'open' },
+  ...{ sealed: { kind: 'unnamed' }, rounds: [] },
+}
 /** The counts of the two other families over `appA`, whose rounds are all access-control ones. */
 const OTHER_FAMILIES =
   'unproved_input_execution=3 unproved_header_contract=3 ' +
@@ -184,14 +187,15 @@ function appA(t: TestContext) {
 }
 
 describe('open_work', () => {
-  it('states its counts once, and the pushed frontier names the rows', async t => {
+  it('states its counts on every turn while any stands, and the pushed frontier names the rows', async t => {
     const { adapter, progress, frontier, finish } = appA(t)
     const counts = `untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ${OTHER_FAMILIES}`
     assert.equal(openWorkOf(adapter), counts)
     const line = progress()
     assert.ok(line.includes(` open_work(${counts})`), line)
     assert.ok(!/modules|\.php|\/invoices|\/accounts/.test(line), line)
-    for (let turn = 0; turn < 2; turn += 1) assert.doesNotMatch(progress(), /open_work/)
+    for (let turn = 0; turn < 2; turn += 1)
+      assert.ok(progress().includes(` open_work(${counts})`), 'unchanged and still stated')
     const s = frontier()
     assert.deepEqual(s.untriedServedWrites, ['POST /invoices'])
     assert.deepEqual(s.untriedFamilyWrites, [
@@ -228,8 +232,10 @@ describe('open_work', () => {
     const ops = ['POST /invoices', 'PATCH /accounts/7', 'GET /invoices']
     declareClosedSchema(ledger, A, ...ops)
     for (const op of ops)
-      for (const oracle of ['xss_stored', 'header_contract'])
-        prove(op, 'mia', REFUTED, 'public_operation_veto', oracle)
+      for (const oracle of ['xss_stored', 'header_contract']) {
+        const { verdict, reasonCode } = closingVerdictOf(oracle)
+        prove(op, 'mia', verdict, reasonCode, oracle)
+      }
     assert.equal(openWorkOf(adapter), null)
     assert.match(progress(), / open_work=none$/, 'the drop is stated once')
     assert.doesNotMatch(progress(), /open_work/)

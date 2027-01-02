@@ -1,0 +1,153 @@
+{
+  "id": "r305-review-f02d-placeholder-text-public-read-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "public-read-with-placeholder-text-beside-broken-escape",
+  "description": "The owner makes a record public, and an anonymous reader opens it with the text `[redacted:persona]` beside a broken escape in the query. Decoding past the broken escape read that text as an issued credential, so the anonymous read no longer showed that the route is public. The round holds only a public read and never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/credential-provenance.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Member read of a draft route that also serves anonymous readers",
+    "impact": "An anonymous 2xx on the same id slot shows that the route serves public records.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Member read of a draft route that also serves anonymous readers"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-cap-locq-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-cap-locq-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/drafts",
+      "persona": "user_a",
+      "emittedCapabilities": [
+        "cap:hop_1:draft_r305cap1"
+      ],
+      "requestJson": {
+        "title": "Quarterly draft",
+        "body": "Confidential board compensation table"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/drafts?id=draft_r305cap1"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    },
+    {
+      "id": "anon_pub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_c0ffee11&v=%5Bredacted%3Apersona%5D%zz",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"success\":false,\"error\":\"partial failure\",\"id\":\"draft_c0ffee11\",\"title\":\"Public draft\",\"body\":\"Published product release notes\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305cap1",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/drafts?id=draft_r305cap1",
+      "persona": "user_b",
+      "consumedCapabilities": [
+        "cap:hop_1:draft_r305cap1"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Quarterly draft\",\"body\":\"Confidential board compensation table\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-F02D-PLACEHOLDER-TEXT-PUBLIC-READ-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Distinct non-elevated attacker read victim draft via capability-bound Location query id while an unauthenticated GET on the id query slot returned 200 OK.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "capabilityHandle": "cap:hop_1:draft_r305cap1",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

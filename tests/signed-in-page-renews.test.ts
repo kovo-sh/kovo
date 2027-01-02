@@ -28,6 +28,7 @@ import { recordWrite } from './helpers/refresher-inputs-store.ts'
 import { scriptedFirebase } from './helpers/scripted-firebase-service.ts'
 import { ScriptedSignInManager, type PageScript } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const PROVIDER = 'https://idp.example.test'
 const PASSWORD = 'signed-in-page-pass-51c9'
@@ -177,7 +178,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     }
     override async authenticatePersona(
       ...args: Parameters<ScriptedSignInManager['authenticatePersona']>
-    ): Promise<AuthenticateResult> {
+    ): ReturnType<ScriptedSignInManager['authenticatePersona']> {
       signingIn += 1
       try {
         return await super.authenticatePersona(...args)
@@ -200,7 +201,6 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
   const origins = [origin, ...(app.gateway ? [app.gateway.origin] : [])]
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'Pages stay open', seeds: origins },
-    environment: 'local-lab',
   })
   if (app.gateway) {
     const { origin: at, audience } = app.gateway
@@ -225,7 +225,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
       }).id,
   )
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Pages stay open', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Pages stay open' },
     ...{ capabilityTier: 2, approvedPersonaIds: personaIds, budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -614,7 +614,7 @@ test('an account whose session does not end, and any other sign-in, closes its b
   const scan = await scanOf(t, { ...CLERK_LIKE, lifeMs: HOUR })
   const { manager, store, projectId, personaIds } = scan
   const [ada = ''] = personaIds
-  const result = await manager.authenticatePersona(store, projectId, ada)
+  const result = succeeded(await manager.authenticatePersona(store, projectId, ada))
   await scan.settled()
   assert.deepEqual([scan.pages[0]?.open, result.refresh], [false, undefined])
 })

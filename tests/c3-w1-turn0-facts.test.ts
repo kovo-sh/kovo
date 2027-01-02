@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,
@@ -107,16 +106,6 @@ describe('the live Root Turn 0', () => {
       [],
     )
   })
-
-  test('a black-box brief points at the declared-route doc too', () => {
-    const brief = renderRootBrief({
-      target: TARGET,
-      targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
-      maxChildren: 4,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-    assert.match(brief, /Shared plane pointers: \/kovo-shared\/openapi-routes\.jsonl \(/)
-  })
 })
 
 /** A footer with every count at zero and no gap. */
@@ -134,6 +123,7 @@ const ZERO: RootFooterFacts = {
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
+  confirmedFootholds: null,
   policySealedFootholds: null,
   transportErrorUnresolved: 0,
   rejectSplit: {
@@ -215,6 +205,7 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
     bytes: 2,
     preview: '{}',
     bodyDigest: 'sha256:0',
+    universe: { kind: 'canonical' as const },
     foreignCanaryHits: [],
   })
   ledger.foldExplore({
@@ -232,9 +223,9 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
 describe('Root and worker doctrine', () => {
   /** Verbatim: the scoring objective is locked, so any edit to it must fail here. */
   const OBJECTIVE =
-    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
-    'can seal the live effect (`effect_policy_open`) for policy review: ' +
-    'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
+    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; others can seal ' +
+    'an effect (`effect_policy_open`) for policy review: once sealed, never re-prove the same, higher or owner ' +
+    'role; try untested non-AuthZ sinks, lower roles, anon. Use the ' +
     "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
   test('both session heads carry the scoring objective as its own exact line', async t => {
     const { rt } = await realSwarmRuntime(t)

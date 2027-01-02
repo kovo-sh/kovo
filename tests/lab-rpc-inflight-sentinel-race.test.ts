@@ -66,7 +66,6 @@ function harness(t: TestContext, runId: string) {
   const closes: (() => void)[] = []
   const { store, projectId } = realRunStore(close => void closes.push(close), {
     project: {
-      environment: 'local-lab',
       labConfig: {
         ...{ enabled: true, image: 'node:24-bookworm-slim', startCommand: 'node /app/server.js' },
         ...{ internalPort: 8080, healthPath: '/health' },

@@ -31,7 +31,8 @@ import {
 } from './request-admission.ts'
 import { createExchangeCtx, runExchangePipeline } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks, ExchangeRequest } from './spi.ts'
-import { unwrapOrThrow } from '../../core/fx/index.ts'
+import { type Result, unwrapOrThrow } from '../../core/fx/index.ts'
+import type { HeldBack } from './broker-errors.ts'
 import { BrokerAdmissionBase } from './broker-admission.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { parseCookieHeaderPairs, type SessionJar } from './broker-jar.ts'
@@ -750,7 +751,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     request: ExchangeRequest,
     hooks: ExchangeHooks,
     hopLimit: number,
-  ): Promise<ExchangeCtx> {
+  ): Promise<Result<ExchangeCtx, HeldBack>> {
     const deps = { killSwitch: this.getKillSwitch(), transports: this.transports }
     const ctx = createExchangeCtx({ request, deps, hooks, hopLimit })
     try {

@@ -70,12 +70,7 @@ import {
   recordedRefusalOf,
   type RecordedRefusal,
 } from '../../policy-corroboration/recorded-refusal.ts'
-import { wordTieReaderOf } from '../../policy-corroboration/grant-candidates.ts'
-import {
-  NO_RUN_AUTHORITY,
-  type PollutionFact,
-  type SuspectedGrantFact,
-} from '../../policy-corroboration/state-pollution.ts'
+import { NO_RUN_AUTHORITY, type PollutionFact } from '../../policy-corroboration/state-pollution.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { sealAttestedRound, type AttestedRound, type AuthzCoreBuild } from './attested-round.ts'
 import { buildAuthzEffectInput, openReasonOf } from './authz-effect-input.ts'
@@ -91,8 +86,8 @@ export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
  */
 type PriorRunReader = () => readonly PriorRunGrant[]
 
-/** The script that would witness the round's write, or why there is none; read only when nothing witnessed it. */
-export type ReadbackRecipe = () => ReadbackAdvice
+/** Who would observe the round's write, or why nobody is named; read only when nothing witnessed it. */
+export type ReadbackAdviser = () => ReadbackAdvice
 
 /** A core over one built input: its evaluation on the kernel facade, and the capsule of that very input. */
 interface CoreJudge {
@@ -189,22 +184,11 @@ interface LiveEffectIntake extends LiveEffectSettlement {
   readonly recordedRefusal: RecordedRefusal | null
 }
 
-/**
- * A round whose only suspected grants are earlier steps of the prober's own chain (`same_actor_chain_write`). The review is
- * shown them beside the probe instead of refusing the round; `wire`: what it then reads off the round.
- */
-interface ChainWriteIntake {
-  readonly kind: 'chain_write_shown'
-  readonly grantExchangeIds: readonly [string, ...string[]]
-  readonly wire: Exclude<ThinWireSettlement, RefusedIntake>
-}
-
 /** How the Tier 2 review would read the round's own wire; `unread`: no capsule of the round to read it off. */
 export type LiveIntake =
   | Exclude<ThinWireSettlement, LiveEffectSettlement>
   | LiveEffectIntake
   | PollutedIntake
-  | ChainWriteIntake
   | { readonly kind: 'unread' }
   /** No effect: the round attests an account takeover, but not whose account the fresh sign-in opened. */
   | { readonly kind: 'takeover_open' }
@@ -227,32 +211,6 @@ function unreadCauseOf(err: unknown): string {
   return `${err.name}: ${message}${at}`
 }
 
-/**
- * The polluted round as the review reads it, where window grants go to the reviewer (`shown_to_reviewer`); `null` unless
- * every grant behind the pollution is an earlier step of the prober's own chain. A tied grant, a kernel-attested change or
- * any other suspected grant leaves the round polluted. A round the review refuses for another reason keeps that refusal.
- */
-function chainWriteIntakeOf(
-  capsule: KernelInputSnapshotV1,
-  effects: SealedEffectSource,
-): ChainWriteIntake | RefusedIntake | null {
-  const suspected: SuspectedGrantFact[] = []
-  const { wire, pollution } = settleWitnessEffect(capsule, effects, {
-    ...NO_RUN_AUTHORITY,
-    windowGrants: { kind: 'shown_to_reviewer', onSuspected: grant => suspected.push(grant) },
-  })
-  const [first, ...rest] = new Set(suspected.flatMap(({ exchangeIds }) => exchangeIds))
-  if (pollution !== null || first === undefined) return null
-  const tieOf = wordTieReaderOf(capsule, NO_RUN_AUTHORITY.declaredRoute)
-  const isChainWrite = (id: string): boolean => {
-    const grant = capsule.facts.find(f => f.exchangeId === id)
-    return grant !== undefined && tieOf(grant) === 'same_actor_chain_write'
-  }
-  if (![first, ...rest].every(isChainWrite)) return null
-  if (wire.kind === 'refused') return wire
-  return { kind: 'chain_write_shown', grantExchangeIds: [first, ...rest], wire }
-}
-
 /** Reads the capsule `capture` seals. It only words a hint, so a capsule that cannot be sealed or read is `unread`. */
 export function liveIntakeOf(
   capture: () => KernelInputSnapshotV1,
@@ -267,8 +225,7 @@ export function liveIntakeOf(
     if (isTakeoverOpen(capsule)) return { kind: 'takeover_open' }
     if (wire.kind !== 'refused' || pollution === null) return wire
     const { reason } = wire
-    if (reason !== 'intervening_state_pollution') return wire
-    return chainWriteIntakeOf(capsule, effects) ?? { ...wire, reason, pollution }
+    return reason === 'intervening_state_pollution' ? { ...wire, reason, pollution } : wire
   } catch (err) {
     process.emitWarning(`live intake of an open policy unread (${unreadCauseOf(err)})`, {
       code: 'KOVO_LIVE_INTAKE',
@@ -404,16 +361,7 @@ const refusedReadHintOf = (r: RecordedRefusal): string =>
   `refused read in one follow-up round to confirm at Tier 1. There, have ${r.servedTo} plant a ` +
   "`kovo.mint('victimCanary')` in the object and send that same read in `kovo.control`, then pass `kovo.probe` the " +
   `options \`observe\` (${r.actor} sending the refused read), \`params: { objectId, fieldPath }\` (the object, and its ` +
-  "field holding the canary the probe discloses) and `witness: 'field_scope'`. " +
-  `Otherwise leave it ${REVIEW_STANDING} and move on to untested sibling parameters or routes.`
-
-/** The prober's own earlier write is no reason to start over: the reviewer weighs it beside the probe. */
-export function formatSameActorChainHint(grantExchangeId: string): string {
-  return (
-    `The earlier write ${grantExchangeId} is a step of the prober's own chain and does not disqualify the round ` +
-    `${REVIEW_STANDING}: the reviewer is shown it beside the probe. Keep the setup as it is.`
-  )
-}
+  "field holding the canary the probe discloses) and `witness: 'field_scope'`."
 
 /** What the prover is told of the round's standing with the Tier 2 review. */
 export function liveIntakeHintOf(intake: LiveIntake): string {
@@ -434,11 +382,6 @@ export function liveIntakeHintOf(intake: LiveIntake): string {
         `This round is NOT sealed ${REVIEW_STANDING} (${intake.reason}): ${intake.detail}. ` +
         `Next move: ${refusalNextMoveOf(intake.reason)}${pollutingEventsOf(intake)}`
       )
-    case 'chain_write_shown': {
-      const { grantExchangeIds, wire } = intake
-      const read = wire.kind === 'live_effect' ? { ...wire, recordedRefusal: null } : wire
-      return `${formatSameActorChainHint(grantExchangeIds.join(', '))} ${liveIntakeHintOf(read)}`
-    }
     case 'takeover_open':
       return `This round is NOT yet sealed ${REVIEW_STANDING} (takeover_open): ${OPEN_TAKEOVER_MOVE}.`
     case 'unread':
@@ -450,19 +393,18 @@ export function liveIntakeHintOf(intake: LiveIntake): string {
 
 /**
  * Whether the round's write still needs its effect witnessed: the review found none, or no capsule was read to tell. A
- * live effect (a DB sensor's included), a delta already read back and a refused capsule need no readback recipe.
+ * live effect (a DB sensor's included), a delta already read back and a refused capsule need no observer.
  */
-const lacksEffect = (intake: LiveIntake | ChainWriteIntake['wire']): boolean =>
+const lacksEffect = (intake: LiveIntake): boolean =>
   intake.kind === 'unread' ||
-  (intake.kind === 'source_only' && intake.witness.kind === 'served_only') ||
-  (intake.kind === 'chain_write_shown' && lacksEffect(intake.wire))
+  (intake.kind === 'source_only' && intake.witness.kind === 'served_only')
 
 const policyOpen = (
   standing: RoundExecutionResult,
   family: AuthzCoreFamily,
   reason: PolicyOpenReason,
   intake: LiveIntake,
-  readbackRecipe: ReadbackRecipe,
+  nameObserver: ReadbackAdviser,
 ): RoundExecutionResult => ({
   ...standing,
   failedStage: `${family}.${reason}`,
@@ -470,7 +412,7 @@ const policyOpen = (
   hint:
     `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows no refusal of this operation, so the source decides who may do ` +
     `this. ${liveIntakeHintOf(intake)} ${standing.hint ?? ''}`.trim() +
-    (lacksEffect(intake) ? readbackAdviceLines(readbackRecipe()) : ''),
+    (lacksEffect(intake) ? readbackAdviceLines(nameObserver()) : ''),
 })
 
 /** The recorded facts behind a core's refusal (`null`: its code names none a settlement could carry). */
@@ -523,12 +465,12 @@ export function settleOnAuthzCore(
   pass: JudgeBuffer,
   standing: RoundExecutionResult,
   priorRun: PriorRunReader,
-  adviseReadback: ReadbackRecipe,
+  adviseReadback: ReadbackAdviser,
 ): RoundExecutionResult {
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
-  const readbackRecipe: ReadbackRecipe = () => {
+  const nameObserver: ReadbackAdviser = () => {
     const advice = adviseReadback()
-    count(`readback.${advice.kind === 'recipe' ? 'recipe' : `none.${advice.reason}`}`)
+    count(`readback.${advice.kind === 'observer' ? 'observer' : `none.${advice.reason}`}`)
     return advice
   }
   const prepared = pass.seal(standing)
@@ -541,7 +483,7 @@ export function settleOnAuthzCore(
     standing.reasonCode === EFFECT_POLICY_OPEN && !standing.confirmed
       ? buffer.relay(keep(), was => ({
           ...was,
-          hint: `${was.hint ?? ''}${readbackAdviceLines(readbackRecipe())}`,
+          hint: `${was.hint ?? ''}${readbackAdviceLines(nameObserver())}`,
         }))
       : keep()
   const round = sealAttestedRound(core, state)
@@ -562,12 +504,12 @@ export function settleOnAuthzCore(
     const intake = shownIntakeOf(readIntake(), state)
     count(`live_intake.${intake.kind}`)
     if (!standing.confirmed)
-      return buffer.relay(keep(), was => policyOpen(was, family, named, intake, readbackRecipe))
+      return buffer.relay(keep(), was => policyOpen(was, family, named, intake, nameObserver))
     // The confirming pass is dropped whole: a capsule of a confirmation that does not stand would hide the open lead.
     count('confirmation_reopened')
     // Only its route is kept: its receipt and hint speak for a confirmation.
     const reopened = rejectedSettlement(standing.pathTemplate, EFFECT_POLICY_OPEN, '')
-    return policyOpen(reopened, family, named, intake, readbackRecipe)
+    return policyOpen(reopened, family, named, intake, nameObserver)
   }
   switch (reading.kind) {
     case 'not_applicable':

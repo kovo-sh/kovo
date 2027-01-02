@@ -41,6 +41,8 @@ import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { backendOf, CONVICTS, modelServer } from './helpers/post-loop-close.ts'
+import { granted } from './helpers/unlimited-spend.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 /** The prices and ceilings of the model scans run on. */
 const FLASH = {
@@ -313,12 +315,12 @@ describe('the last calls', () => {
       usdPerOutputToken: 1e-6,
     }
     const settled = { kind: 'known', usd: 0.0001, tokens: 100, outputTokens: 100 } as const
-    ;(await meter.reserve(ask, never)).settle(settled)
-    const underWay = await meter.reserve(ask, never)
+    granted(await meter.reserve(ask, never)).settle(settled)
+    const underWay = granted(await meter.reserve(ask, never))
     const waiting = meter.reserve(ask, never)
     await new Promise(resolve => setTimeout(resolve, 20))
     underWay.settle(settled)
-    assert.equal((await waiting).outputTokens, 20_000)
+    assert.equal(granted(await waiting).outputTokens, 20_000)
   })
 })
 
@@ -391,6 +393,7 @@ describe('what is kept for judging is what judgings use', () => {
         // It would wait for an open case to give money back.
         const hold = await main
           .reserve({ ...ask, inputUsd }, AbortSignal.timeout(20))
+          .then(granted)
           .catch(() => null)
         assert.equal(hold !== null, fits, `$${wantUsd} kept`)
         hold?.release()
@@ -401,7 +404,7 @@ describe('what is kept for judging is what judgings use', () => {
 
     const charge = async (part: JudgingConversation, usd: number): Promise<void> => {
       const meter = runSpendMeter(storage, runId, { part, turnsPerCall: 1 })
-      const hold = await meter.reserve({ ...ask, inputUsd: usd }, never)
+      const hold = granted(await meter.reserve({ ...ask, inputUsd: usd }, never))
       hold.sent()
       hold.settle({ kind: 'known', usd, tokens: 1, outputTokens: 1 })
     }
@@ -563,13 +566,13 @@ describe('the Root plans with what the main part may still spend', () => {
 
       const meter = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 1 })
       const heldUsd = wantUsd > UNDER_WAY_USD ? UNDER_WAY_USD : 0
-      const hold = await meter.reserve(callOf(heldUsd), never).catch(() => null)
-      assert.equal(hold !== null, wantUsd > 0, 'where the number is 0, no call is let go')
+      const hold = await meter.reserve(callOf(heldUsd), never)
+      assert.equal(!isErr(hold), wantUsd > 0, 'where the number is 0, no call is let go')
       near(wantUsd - heldUsd)
       const { root } = rootOn(storage, runId)
       assert.equal(root.topology.maxChildren, wave)
       assert.equal(root.hostFacts().split(' active_children=')[0], `left=${line} / 600s`)
-      hold?.release()
+      if (!isErr(hold)) hold.value.release()
       near(wantUsd)
     })
 
@@ -598,7 +601,10 @@ describe('the Root plans with what the main part may still spend', () => {
 
       assert.equal(leftOf(storage, runId), 0)
       const meter = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 1 })
-      await assert.rejects(meter.reserve(callOf(0.0001), never), /kept back to judge/)
+      const refused = await meter.reserve(callOf(0.0001), never)
+      assert.ok(isErr(refused))
+      assert.equal(refused.error.kind, 'over_budget')
+      assert.match(refused.error.message, /kept back to judge/)
       assert.match(await early.spawn(), /spawn_worker refused: active_children=1 max_children=0$/)
       assert.match(early.root.hostFacts(), /^left=\$0\.00 \(0%\) \/ 600s /)
       const late = rootOn(storage, runId, topology)
@@ -635,7 +641,7 @@ describe('a budget that is too small is named before the scan spends anything', 
   ])[] = [
     ['vendor/standard', STANDARD, '$0.06', [0.05]],
     [dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
-    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.68', [0.05, 0.15, 1]],
+    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.71', [0.05, 0.15, 1]],
     ['vendor/without-a-price', null, null, []],
     ['vendor/free', [0, 0, 0], null, []],
   ]

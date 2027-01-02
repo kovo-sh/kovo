@@ -575,9 +575,8 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
   )
 })
 
-test('a missing repo skips synchronously, an unpinnable one after its lazy seal; the live binder never binds without LLM, sandbox, or profile', async t => {
+test('an unpinnable repo skips after its lazy seal; the live binder never binds without LLM, sandbox, or profile', async t => {
   const { session, events } = await fixture(t)
-  assert.equal(runJudgedPass({ ...session, repoDir: null }, stub([])), null)
   // An unpinnable intake is only discovered by the lazy seal: the pass settles with the skip, no attorney bound.
   const missing = { ...session, repoDir: join(session.intakeSnapshotParent, 'missing') }
   await runJudgedPass(missing, () => assert.fail('an unpinned intake never binds'))
@@ -603,11 +602,10 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
     reasonOf(withBackend, { kind: 'profile', profileId: 'absent' }),
     'attorney_profile_unavailable',
   )
-  const [unmounted, unpinned, ...rest] = events
+  const [unpinned, ...rest] = events
     .filter(e => e.kind === 'policy.tier2_judged.skipped')
     .map(e => e.detail)
   assert.deepEqual(rest, [])
-  assert.deepEqual(unmounted, { reason: 'no_mounted_repo' })
   assert.equal(unpinned!.reason, 'repo_unpinned')
   assert.equal(unpinned!.sealAborted, false, 'a filesystem pin failure is not an abort')
   assert.match(String(unpinned!.detail), /ENOENT/)

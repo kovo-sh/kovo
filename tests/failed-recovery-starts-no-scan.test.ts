@@ -14,6 +14,8 @@ import { newRun } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
 import { HARDENED_NODE_FLAGS, spawnKovoServer } from './helpers/kovo-server.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { admitTestRepos, makeTestRepo } from './helpers/repo-admission.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -33,7 +35,6 @@ async function crashed(t: TestContext, recovery: 'works' | 'fails') {
     requestId: randomUUID(),
     name: 'Crashed scan',
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const { id: runId } = store.createRun(
     newRun.parse({
@@ -43,7 +44,7 @@ async function crashed(t: TestContext, recovery: 'works' | 'fails') {
       capabilityTier: 1,
     }),
   )
-  store.updateRun(runId, { phase: 'threat_model', status: 'running' })
+  placeRun(store, runId, { phase: 'threat_model', status: 'running' })
   if (recovery === 'fails') store.client.exec(REFUSE)
   store.close()
   const env = {
@@ -125,6 +126,11 @@ for (const recovery of ['works', 'fails'] as const)
         env,
         teardown: { defer: fn => t.after(fn) },
       })
+      const listening = new DatabaseSync(join(dataDir, 'kovo.sqlite'), { readOnly: true })
+      // The way back from an update asks the database whether a server has listened with it.
+      const counted = "SELECT value FROM store_settings WHERE key = 'servers_listened'"
+      assert.equal(listening.prepare(counted).get()?.value, '1')
+      listening.close()
       const session = readFileSync(join(dataDir, 'local-session'), 'utf8').trim()
       const openPage = async () => {
         const page = await fetch(server.origin, { headers: { Cookie: `kovo_local=${session}` } })
@@ -148,15 +154,17 @@ for (const recovery of ['works', 'fails'] as const)
 for (const recovery of ['works', 'fails'] as const)
   test(`kovo scan over the directory of a dead scan: recovery ${recovery}`, async t => {
     const { root, env, runId, status, kinds, before } = await crashed(t, recovery)
+    const scanEnv = { ...env, HOME: join(root, 'home'), KOVO_DATA_DIR: join(root, 'operator') }
+    admitTestRepos(scanEnv)
     // The dead run saved no checkpoint, so a scan that gets past recovery ends at once, and asks no model.
-    const scan = ['scan', '--origin', 'https://app-a.example', '--resume-run', runId]
+    const scan = ['scan', '--origin', 'http://127.0.0.1:9', '--resume-run', runId]
     const r = await runNode(
       t,
       [
         ...[...HARDENED_NODE_FLAGS, join(ROOT, 'scripts/cli.ts'), ...scan],
-        ...['--output-dir', join(root, 'out')],
+        ...['--repo', makeTestRepo(t), '--output-dir', join(root, 'out')],
       ],
-      { ...env, KOVO_DATA_DIR: join(root, 'operator') },
+      scanEnv,
       ROOT,
     )
     assert.equal(r.code, 1, r.stderr)

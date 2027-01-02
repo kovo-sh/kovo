@@ -9,7 +9,7 @@ import { cookieHeaderPairs, vaultCookieScopeOf, type VaultCookieScope } from './
 import type { NamedSecret } from './redact.ts'
 import { attachRefCountedWaiter, type RefCountedFlight } from './core/async/ref-counted-flight.ts'
 import { assertNever } from '../shared/run-status.ts'
-import { onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
+import { noteForkLogin, onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
 import { forkSessionKey, resolveIsolatedSessionKey } from './boundary/auth/broker-session-keys.ts'
 import type { IsolatedMintResult, UnisolatableReason } from './boundary/auth/isolated-mint-target.ts'
 import { ASKED_BY_HOST, type SignInAsker } from './boundary/auth/sign-in-marks.ts'
@@ -604,8 +604,8 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   // A fork hop of the shared session rides the clone's copy of it until its own expiry minted the fork a login, or a
   // sibling fork of its `S_0` proved that the clones hold no copy. An auth mutation keeps the credential it mutated.
   const held = ownKey === null ? isolatedSessions.cached(mintKey) : null
-  const latchKey = { runId, s0Epoch: req.forkDial?.s0Epoch ?? null, personaHandle }
-  const latched = ownKey === null && held === null && params.forkLogins.requiresLogin(latchKey, req)
+  const latched = ownKey === null && held === null && req.forkDial !== undefined &&
+    params.forkLogins.requiresLogin({ runId, s0Epoch: req.forkDial.s0Epoch, personaHandle, forkId: req.forkDial.forkId }, req)
   const leftVault = ownKey === null && held === null && frozen === null && vaultKey !== null && req.forkDial !== undefined &&
     params.s0Vault.requiresForkLogin(vaultKey, req.forkDial, req) ? { key: vaultKey, dial: req.forkDial } : null
   if (ownKey === null && ((held === null && !latched && leftVault === null) || req.authMutation)) return shared
@@ -624,7 +624,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
       return shared
     case 'mint_failed':
       if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.error)
-      if (latched) params.forkLogins.releaseFailed(latchKey, outcome.error)
+      if (latched) noteForkLogin({ healed: false, latched, status: null, error: outcome.error })
       if (latched || leftVault) return shared
       return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error: outcome.error }
     case 'session': {

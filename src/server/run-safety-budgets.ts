@@ -109,18 +109,11 @@ export function resolveTier2JudgedWallMs(maxDurationMs: number, caseCount: numbe
 
 // ---- R2-16: Single host-owned TargetLoadPolicy & unified HTTP status taxonomy ----
 export {
-  classifyTargetClass,
   classifyTargetLoadStatus,
-  isLoopbackOrigin,
-  normalizeIpBucketKey,
   ORIGIN_DOWN_HTTP_STATUSES,
   PROBE_INDUCED_EXEMPT_HTTP_STATUSES,
   resolveBrokerPerOriginConcurrencyCap,
   resolveBrokerPerOriginRpsCap,
-  resolveExternalApexBucketKey,
-  resolveExternalApexRpsCap,
-  resolveExternalIpConcurrencyCap,
-  resolveExternalIpRpsCap,
   resolveTargetLoadPolicy,
   TARGET_LOAD_POLICY_DEFAULTS,
   TARGET_LOAD_POLICY_ENV_KEYS,
@@ -128,12 +121,8 @@ export {
   THROTTLED_HTTP_STATUSES,
 } from './target-load-policy.ts'
 export type {
-  AggregateBucketKind,
-  EffectiveOriginLoadPolicy,
   EffectiveTargetLoadPolicy,
-  ResolveTargetClassOptions,
   ResolveTargetLoadPolicyOptions,
-  TargetClass,
   TargetLoadStatusClass,
 } from './target-load-policy.ts'
 
@@ -184,15 +173,6 @@ export const ASSISTANT_TURN_THINKING_MAX_CHARS = 32_000
  * `detailBudget: 'TURN_ERROR_REASON_MAX_CHARS'` beside the clipped `detail`.
  */
 export const TURN_ERROR_REASON_MAX_CHARS = 200
-/**
- * Tier-3 Safety Judge prompt preview ceilings (`boundary/transport/approval-judge.ts`). The full body/path is redacted
- * BEFORE these slices, and an over-ceiling body is never silent: the prompt carries `bodyPreviewTruncated` + `bodyChars`.
- */
-export const APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS = 500
-export const APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS = 1200
-/** Per-request header entries / per-value chars forwarded to the Judge (headers past the ceiling are counted, not dropped silently). */
-export const APPROVAL_JUDGE_HEADER_MAX_ENTRIES = 32
-export const APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS = 200
 /**
  * Durable approval-lease body scan ceilings, defined in the pure `core/scope/lease-body-walk.ts` leaf (arch-p1 closure
  * pin). A body past any ceiling is classified `unscannable` and fails closed, so the bound can never become a bypass.
@@ -438,6 +418,7 @@ export const OOB_CUSTODY_GRACE_MAX_MS = 60_000
 export const DECLARED_READBACK_REPLY_BUDGETS = Object.freeze({
   maxBodyBytes: 4096, // kovo-cap: physical: declared callback reply body ceiling (one DTD / XML document)
   maxContentTypeBytes: 256, // kovo-cap: physical: declared callback reply content-type header ceiling
+  maxContentDispositionBytes: 1024, // kovo-cap: physical: declared callback reply content-disposition header ceiling
 })
 /**
  * Pause between two settle-poll reads (ms). The read count is derived (`floor(budget / interval) + 1`, budget clamped

@@ -205,14 +205,13 @@ export function buildProvenanceReport(findings: readonly (Finding & FindingProve
   return { provenanceCounts: counts, advisories, confirmedFindings }
 }
 
-export const suppliedResponseLabel = 'Supplied response metadata'
 
 export function capabilityTierLabel(tier: CapabilityTier): string {
   switch (tier) {
     case 0: return 'Offline Review'
     case 1: return 'Read-Only Scan'
     case 2: return 'Authenticated Testing'
-    case 3: return 'Active Testing (Approval-Gated)'
+    case 3: return 'Active Testing'
   }
 }
 
@@ -296,11 +295,11 @@ export function reportHighlights(body: ReportBody, scopeCtx?: Omit<FindingsScope
   }
 }
 
-export function reportEvidenceSource(sourceMode: 'prepared' | 'public', plan?: SelectedChecks, tier?: CapabilityTier) {
+export function reportEvidenceSource(plan?: SelectedChecks, tier?: CapabilityTier) {
   const sources: string[] = []
   if (tier !== undefined) sources.push(capabilityTierLabel(tier))
   if (!plan || plan.checks.some(id => id !== 'access-policy')) {
-    sources.push(sourceMode === 'prepared' ? suppliedResponseLabel : 'Approved HTTPS responses & brokered probes')
+    sources.push('Approved HTTPS responses & brokered probes')
   }
   if (plan?.checks.includes('access-policy')) sources.push('Supplied access policy records')
   return sources.join(' · ')

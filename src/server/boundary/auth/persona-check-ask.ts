@@ -4,8 +4,9 @@
  * answers is checked to the end. The first request without an answer in time ends the check, which then names that request.
  * How far a check is, `kovo persona test` asks while it waits (`personaCheckProgress`).
  */
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import { randomUUID } from 'node:crypto'
-import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -169,11 +170,12 @@ const ranOutOfTime = (err: unknown): boolean =>
 const companions = ({ persona, origin }: CheckScope): Record<string, string> =>
   Object.fromEntries(personaCompanionHeaders(persona, new URL(origin)))
 
-export const allowsLocalLab = (project: ReturnType<Store['project']>) =>
-  project.environment === 'local-lab' && isLocalLabEnvEnabled()
+export const allowsLocalLab = (project: ReturnType<Store['project']>) => isLabProject(project)
 
-/** The broker grant of a check: this persona alone, on its own origins. */
+/** The broker grant of a check: this persona alone, on its own origins. Throws for an app outside the local labs. */
 export function checkGrant({ project, resolved, persona, origin }: CheckScope) {
+  const refusal = scanTargetRefusal([origin])
+  if (refusal !== null) throw new Error(refusal)
   return {
     origin,
     ...(project.tenantId != null ? { tenantId: project.tenantId } : {}),

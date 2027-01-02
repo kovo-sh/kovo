@@ -17,9 +17,9 @@ import {
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
-import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { crossPersonaOps, sourceOpenOps } from './helpers/open-rows.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -51,9 +51,10 @@ describe('the Root over a real code graph', () => {
       return i
     }
     for (const line of [first!, second!]) at(line, ' unsent_operations=')
-    // Nothing changed on this turn: the coverage file pointer repeats, no count does.
+    // Nothing changed on this turn: the coverage file pointer and the open work repeat, no other count does.
+    at(idle!, ' open_work(')
     at(idle!, ' route_coverage=')
-    assert.doesNotMatch(idle!, / (unsent_operations|unsent_mutating_ops|open_work)\b/)
+    assert.doesNotMatch(idle!, / (unsent_operations|unsent_mutating_ops=)/)
     assert.deepEqual(sourceOpenOps(coverage[3]!), ['GET /admin', 'GET /users/:id'])
   })
 })
@@ -89,13 +90,7 @@ function surface() {
       assert.equal(out.kind, 'recorded')
     },
     prove: (method: string, path: string, persona = 'alice', oracle = 'intra_tenant_rbac') => {
-      const verdict = judgedVerdictOf('open')
-      const by = {
-        oracle,
-        persona,
-        verdict,
-        reasonCode: 'public_operation_veto',
-      }
+      const by = { oracle, persona, ...closingVerdictOf(oracle) }
       assert.equal(
         ledger.recordProve({
           attestedOwners: [],
@@ -124,7 +119,7 @@ describe('the unproved facts', () => {
     assert.deepEqual(sourceOpenOps(adapter.coverage()), ['POST /orders'])
   })
 
-  it('cross-persona 2xx: two distinct personas, both 2xx, each judged on its own', () => {
+  it('cross-persona 2xx: two distinct personas, both 2xx, until one verdict', () => {
     const { adapter, answer, prove } = surface()
     for (const persona of ['alice', 'bob']) {
       answer('GET', '/orders/7', persona, 200)
@@ -138,16 +133,10 @@ describe('the unproved facts', () => {
     const row = adapter.tally().open.find(r => r.method === 'PATCH')
     assert.deepEqual(row?.answeringPersonas, { alice: [204], bob: [204] })
     prove('PATCH', '/orders/7')
-    assert.deepEqual(
-      cross(),
-      ['GET /orders/:id', 'PATCH /orders/:id'],
-      'bob was served there too and never judged',
-    )
-    prove('PATCH', '/orders/7', 'bob')
-    assert.deepEqual(cross(), ['GET /orders/:id'])
+    assert.deepEqual(cross(), ['GET /orders/:id'], 'bob was served there too')
   })
 
-  it('are counted once, again when a count changes, and state a zero once', () => {
+  it('are counted on every turn while any stands, and state a zero once', () => {
     const { adapter, ledger, answer, prove } = surface()
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
     for (const persona of ['alice', 'bob']) answer('DELETE', '/keys/7', persona, 204)
@@ -161,6 +150,7 @@ describe('the unproved facts', () => {
       uncollectedReports: 0,
       provesRun: { authz: 0, nonAuthz: 0 },
       confirmed: { authz: 0, nonAuthz: 0 },
+      confirmedFootholds: null,
       policySealedFootholds: null,
       transportErrorUnresolved: 0,
       rejectSplit: {
@@ -190,7 +180,8 @@ describe('the unproved facts', () => {
     assert.ok(first.text.endsWith(` ${open}`), first.text)
     const left = 'left=$10.00 (100%) / none active_children=0 idle_worker_slots=0'
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
-    assert.equal(again.text, left, 'no unchanged count but the worker ones is repeated')
+    const refused = 'probed_unserved_ops=1'
+    assert.equal(again.text, `${left} ${refused} ${open}`, 'get_only_paths is not repeated')
     prove('DELETE', '/keys/7')
     prove('DELETE', '/keys/7', 'bob')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
@@ -198,13 +189,16 @@ describe('the unproved facts', () => {
     const work =
       'open_work(unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 ' +
       'untried_header_contract_writes=1)'
-    assert.equal(closed.text, `${left} ${work}`)
+    assert.equal(closed.text, `${left} ${refused} ${work}`)
     for (const oracle of ['xss_stored', 'header_contract'])
       prove('DELETE', '/keys/7', 'bob', oracle)
     prove('DELETE', '/keys/7', 'bob', 'xss_stored')
     declareClosedSchema(ledger, TARGET, 'DELETE /keys/7')
     const none = renderRootFooterDelta(rootFooterSegments(facts()), closed.state)
-    assert.equal(none.text, `${left} open_work=none`)
-    assert.equal(renderRootFooterDelta(rootFooterSegments(facts()), none.state).text, left)
+    assert.equal(none.text, `${left} ${refused} open_work=none`)
+    assert.equal(
+      renderRootFooterDelta(rootFooterSegments(facts()), none.state).text,
+      `${left} ${refused}`,
+    )
   })
 })

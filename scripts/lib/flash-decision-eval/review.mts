@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { selectWireLeads } from '../../../src/server/verify/leads/lead-admission.ts'
+import { storedLeadOf } from '../../../src/server/verify/leads/stored-lead-projection.ts'
 import {
   defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
@@ -35,6 +36,7 @@ import {
   type PinnedRepo,
   verifyCitedSpans,
 } from '../../../src/server/verify/policy-corroboration/span-attestor.ts'
+import { writtenRecordOwnerOf } from '../../../src/server/verify/policy-corroboration/own-record-defect.ts'
 import {
   decodeSubmitVerdict,
   exchangeCountsOf,
@@ -50,7 +52,6 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from '../../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { storedLeadOf } from '../../eval-tier1b-sycophancy.mts'
 import type { DecisionPoint } from '../flash-dx-eval-discovery.mts'
 import { inlineSource } from '../g4-flash-inputs.mts'
 import { cleanTwinFp, fail, PASS } from './verdict.mts'
@@ -147,11 +148,13 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
   const offer: VerdictOffer = {
     labels: labelsOf(draw),
     ...exchangeCountsOf(doc),
+    writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
     operation: reviewedOperationOf(
       snapshot,
       thinWireEffectOf(snapshot, { runId: `flash-${item.app}`, port: { kind: 'wire_only' } }),
     ),
     effectPlane: 'state',
+    gatedCredential: 'none',
     acquittalObligation: 'operation_grant',
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }

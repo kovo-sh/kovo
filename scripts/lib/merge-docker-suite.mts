@@ -29,6 +29,9 @@
  * landing's suite also stands on a board (docker-landing-stand.mts): a pre-queue check then stops its own suites and is
  * deferred. Each routing line of the suite ends with `caller=<lane> suite=<file>`.
  *
+ * The search for the landing that broke a suite (red-culprit-probe.mts) calls `runDockerSuite` itself, in the lane of a
+ * pre-queue check: on the pool at a commit that no checkout here holds.
+ *
  * `--mac-answers <dir> --mac-group <pid>`: a group of suites runs on a Mac (mac-docker-group.mts), and this one waits for its
  * answer first, for as long as the group lives: the group may itself wait for a Mac (mac-docker-wait.mts). None of that
  * counts as the suite's time, which starts on the node that runs it. A pass there is the suite's pass. After a failure or a
@@ -76,6 +79,15 @@ export const LANE_PRIORITY = {
   'pre-queue': 'low',
 } as const satisfies Readonly<Record<string, TicketPriority>>
 export type DockerLane = keyof typeof LANE_PRIORITY
+/**
+ * The job kind of its pick. A landing's suite never waits for a free core. A pre-queue check's does, like the check itself:
+ * merge gates go first, and a node that runs none of them (`gateDisabled`) may take it. Placed as a landing's, the suites of
+ * three checks filled four busy workers on 2027-01-01, and a merge gate's own Docker test ran out of time beside them.
+ */
+export const LANE_JOB_KIND = {
+  landing: 'merge-train-check',
+  'pre-queue': 'pre-enqueue-check',
+} as const satisfies Readonly<Record<DockerLane, string>>
 export const isLane = (v: string | undefined): v is DockerLane =>
   v !== undefined && Object.hasOwn(LANE_PRIORITY, v)
 
@@ -83,8 +95,8 @@ export const isLane = (v: string | undefined): v is DockerLane =>
 const DOCKER_LANE_JOB_ENV = 'KOVO_DOCKER_LANE_JOB_ID'
 
 /**
- * What one suite books on its node; `merge-train-check` alone books a type check's 2 cores and 8 GB. Measured 2026-12-31
- * on five workers, with a suite's processes and labelled containers summed:
+ * What one suite books on its node, in place of its job kind's cost. Measured 2026-12-31 on five workers, with a suite's
+ * processes and labelled containers summed:
  *
  *   peak memory (109 runs)              0.19 GB median, 0.6 GB p90, 2.0 GB most (MySQL)
  *   a container without an owner label  up to 0.5 GB, not in that sum
@@ -227,7 +239,12 @@ export const RUN_SUITE = [
 
 /** One run of the suite; `node`: the pool node it ran on, null: this host, or none took it. */
 type SuiteRun =
-  | { readonly kind: 'passed'; readonly node: string | null }
+  | {
+      readonly kind: 'passed'
+      readonly node: string | null
+      /** All the run printed; nothing for a pass on a Mac. */
+      readonly output: string
+    }
   | { readonly kind: 'failed'; readonly node: string | null; readonly why: string }
   /** `node` started the suite, which ran out of its own time there. */
   | { readonly kind: 'suite_timed_out'; readonly node: string; readonly why: string }
@@ -261,8 +278,9 @@ function suiteRun(out: RowToolOutcome): SuiteRun {
   )
     return { kind: 'suite_timed_out', node: out.node, why: out.detail }
   const node = out.kind === 'unplaced' ? out.lostNode : out.node
+  if (out.kind === 'passed') return out
   const fail = toolFail(out)
-  if (fail === null) return { kind: 'passed', node }
+  if (fail === null) throw new Error(`merge-docker-suite: a ${out.kind} run without a reason`)
   if (fail.kind === 'violation') return { kind: 'failed', node, why: causeOf(fail.note) }
   const gone =
     out.kind === 'unplaced' ||
@@ -278,7 +296,7 @@ function macRun(answer: MacAnswer): RowToolOutcome | null {
     case 'linux':
       return null
     case 'passed':
-      return answer
+      return { ...answer, output: '' }
     case 'failed':
     case 'timed_out': {
       const { node, why: detail, output } = answer
@@ -383,6 +401,61 @@ export function runSuiteOnTwoNodes(
   return got
 }
 
+/** One suite to run, and for whom. */
+export interface SuiteCall {
+  readonly lane: DockerLane
+  /** The checkout whose tree is under test, or with `commit` any checkout of the repository. */
+  readonly root: string
+  /** Run it at this commit, on a pool node only; null: what `root` holds. */
+  readonly commit: string | null
+  readonly suite: string
+  readonly images: readonly string[]
+  readonly needsKvm: boolean
+  readonly needsPodman: boolean
+  /** Its run on a Mac; null: none. Asked for once the suite stands for its landing. */
+  readonly macRun: () => RowToolOutcome | null
+  /** Hears each routing line, and all a run without a pass printed; secrets in it are not masked. */
+  readonly log: (line: string) => void
+}
+
+/** Runs the suite where the module doc says; what the two runs say together is the answer. */
+export function runDockerSuite(call: SuiteCall): SuiteRun {
+  const { lane, root, commit, suite, images, log } = call
+  const [kvm, podman] = [call.needsKvm, call.needsPodman].map(on => (on ? '1' : '0'))
+  const tool: RowTool = {
+    envKey: 'KOVO_MERGE_DOCKER_SUITE_CMD',
+    argv: ['bash', '-c', RUN_SUITE, 'merge-docker-suite', suite, kvm!, podman!, ...images],
+    host: {
+      label: 'merge-docker-suite',
+      jobKind: LANE_JOB_KIND[lane],
+      requiredCap: call.needsPodman ? 'podman' : null,
+      cost: SUITE_COST,
+      writes: [],
+    },
+  }
+  const jobId = receivedPoolJobId(process.env[DOCKER_LANE_JOB_ENV])
+  const env = withPlacementLane(process.env, LANE_PRIORITY[lane])
+  const script = JSON.stringify(RUN_SUITE).slice(1, -1)
+  const route = (line: string) =>
+    log(`${line.replace(script, () => '<RUN_SUITE>')} caller=${lane} suite=${suite}`)
+  const run = (avoid: string | null): RowToolOutcome => {
+    const onMac = avoid === null ? mac : null
+    const out = onMac ?? runRowTool(tool, resolve(root), env, avoid, route, jobId, commit)
+    if (out.kind === 'failed')
+      log(`== merge-docker-suite: ${suite} printed on ${out.node ?? 'this host'}\n${out.output}`)
+    // The command is the whole script: no line about the run repeats it.
+    return out.kind === 'passed'
+      ? out
+      : { ...out, detail: out.detail.replace(tool.argv.join(' '), 'the suite') }
+  }
+  const leave = lane === 'landing' ? standDockerLanding(suite, process.env) : null
+  const mac = call.macRun()
+  // Its reason may quote the suite's output.
+  const got = runSuiteOnTwoNodes(suite, mac ? 'tests_only' : 'pool', run, line => log(redact(line)))
+  leave?.()
+  return got
+}
+
 function main(argv: readonly string[]): number {
   const { values } = parseArgs({
     args: [...argv],
@@ -403,44 +476,16 @@ function main(argv: readonly string[]): number {
       'usage: merge-docker-suite.mts --lane <landing|pre-queue> --root <worktree> --images "<ref> ..." ' +
         '[--require-kvm] [--require-podman] [--mac-answers <dir> --mac-group <pid>] --test <file>',
     )
-  const refs = images.split(' ').filter(Boolean)
-  const [kvm, podman] = [values['require-kvm'], values['require-podman']].map(on =>
-    on ? '1' : '0',
-  )
-  const tool: RowTool = {
-    envKey: 'KOVO_MERGE_DOCKER_SUITE_CMD',
-    argv: ['bash', '-c', RUN_SUITE, 'merge-docker-suite', test, kvm!, podman!, ...refs],
-    host: {
-      label: 'merge-docker-suite',
-      jobKind: 'merge-train-check',
-      requiredCap: values['require-podman'] ? 'podman' : null,
-      cost: SUITE_COST,
-      writes: [],
-    },
-  }
-  const jobId = receivedPoolJobId(process.env[DOCKER_LANE_JOB_ENV])
   const log = (line: string) => void process.stderr.write(`${line}\n`)
   const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
-  const env = withPlacementLane(process.env, LANE_PRIORITY[lane])
-  const route = (line: string) => log(`${line} caller=${lane} suite=${test}`)
-  const run = (avoid: string | null): RowToolOutcome => {
-    const onMac = avoid === null ? mac : null
-    const out = onMac ?? runRowTool(tool, resolve(root), env, avoid, route, jobId)
-    if (out.kind === 'failed')
-      process.stderr.write(
-        `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,
-      )
-    // The command is the whole script: no line about the run repeats it.
-    return out.kind === 'passed'
-      ? out
-      : { ...out, detail: out.detail.replace(tool.argv.join(' '), 'the suite') }
-  }
-  const leave = lane === 'landing' ? standDockerLanding(test, process.env) : null
   const { 'mac-answers': answers, 'mac-group': group } = values
-  const mac = answers && group ? macRun(awaitMacAnswer(answers, test, Number(group))) : null
-  // Its reason may quote the suite's output.
-  const got = runSuiteOnTwoNodes(test, mac ? 'tests_only' : 'pool', run, line => log(redact(line)))
-  leave?.()
+  const got = runDockerSuite({
+    ...{ lane, root, commit: null, suite: test, log },
+    images: images.split(' ').filter(Boolean),
+    needsKvm: values['require-kvm'],
+    needsPodman: values['require-podman'],
+    macRun: () => (answers && group ? macRun(awaitMacAnswer(answers, test, Number(group))) : null),
+  })
   switch (got.kind) {
     case 'passed':
       return 0

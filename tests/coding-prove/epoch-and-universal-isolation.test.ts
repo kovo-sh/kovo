@@ -14,6 +14,7 @@
  * Eager-refuter half: a refuter the target never answered (gateway flap, throttle, lost socket, or any `5xx` of the owner
  * readback) ends the claim `refuter_unsent`, and a listing the script read too early never stands in for the host's (0 FP).
  */
+import { ok } from '../../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
@@ -261,7 +262,7 @@ describe('G7: the sandwich ledger', () => {
       const [out] = await runArmSandwich(round, plan, async () => {
         const sent = row(exchanges.length + 1)
         exchanges.push(sent)
-        return sent
+        return ok(sent)
       })
       if (out === undefined || out.kind === 'failed') assert.fail(JSON.stringify(out))
       return [out.kind, out.exchange.seq]

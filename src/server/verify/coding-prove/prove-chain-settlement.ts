@@ -94,6 +94,12 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { unsettledCandidatesOf } from './choreography/universal-set.ts'
 import { chainBrowserPivotOf, type ChainBrowserPivot } from './prove-chain-ledger.ts'
+import {
+  isAttestedOutOfRootCrossPrincipalForgery,
+  resolveForgedChainHops,
+  validateForgedChainHops,
+  type ForgedChainRefusalCode,
+} from './prove-forge-session-settlement.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'
 import { assertNever } from '../../run-status.ts'
 import type { CompositeGradeInput } from '../composite-grade.ts'
@@ -123,6 +129,7 @@ type ChainReceiptRefusalCode =
   | 'chain_async_pivot_viewer_undeclared'
   | 'chain_universal_class_unresolved'
   | 'chain_fork_scope_split'
+  | ForgedChainRefusalCode
   | PlaneRefusalCode
 
 /** Kernel-judged composite of one round: the receipt, the kernel verdict and the host grade facts of the chain. */
@@ -308,6 +315,7 @@ function compositeReceiptOf(
   hopExchanges: readonly RecordedProveExchange[],
   edges: readonly BuildableChainEdge[],
   cryptoEdges: readonly CausalEdgeBinding[],
+  forgedControlIds: readonly string[],
   pivot: ResolvedBrowserPivot | null,
   planes: PlaneProjection,
 ): CompositeProofReceipt {
@@ -332,7 +340,9 @@ function compositeReceiptOf(
     ...planes.pivots,
   ]
   const terminal = hopExchanges.at(-1)!
-  const controls = [...new Set(edges.map(e => String(e.ablation.exchange)))]
+  const controls = [
+    ...new Set([...edges.map(e => String(e.ablation.exchange)), ...forgedControlIds]),
+  ]
   if (pivot !== null) {
     const { hop, edge } = pivotHopOf(pivot, exchangeHops.length)
     const browserClass = resolveTerminalContract(callerClass) === 'browser'
@@ -404,7 +414,10 @@ function settleDeclaredChain(
   const hopExchanges = chain.hops.map(id => byId.get(id))
   if (hopExchanges.some(ex => ex === undefined))
     return refused('chain_hop_unrecorded', 'a chain hop is not a recorded exchange of the round')
-  const hops = hopExchanges as RecordedProveExchange[]
+  const hops = resolveForgedChainHops(state, hopExchanges as RecordedProveExchange[], byId)
+  const forgedCheck = validateForgedChainHops(core, state, runLog, hops, byId)
+  if (forgedCheck.kind === 'refused') return refused(forgedCheck.code, forgedCheck.detail)
+  const forgedControlIds = forgedCheck.controlIds
   const cryptoEdges = chainCryptoEdgesOf(runLog, hops)
   if (chain.edges.length === 0 && pivot === null && cryptoEdges.length === 0) {
     const detail = 'no kovo.hop carried a kovo.bindFromHop value or planted a browserExecNonce'
@@ -433,8 +446,12 @@ function settleDeclaredChain(
   }
   const edges = settlement.edges
   // P5C: every hop and decoy on the live target, or every one of them on ONE probe fork.
-  const decoyOf = edges.map(e => String(e.ablation.exchange))
-  const forkSplit = chainForkScopeRefusalOf(state.fork.scopes, chain.hops.map(String), decoyOf)
+  const decoyOf = [...edges.map(e => String(e.ablation.exchange)), ...forgedControlIds]
+  const forkSplit = chainForkScopeRefusalOf(
+    state.fork.scopes,
+    hops.map(h => h.exchangeId),
+    decoyOf,
+  )
   if (forkSplit !== null) return refused('chain_fork_scope_split', forkSplit)
   const firstStep = hops.length + (pivot === null ? 0 : 1)
   const ports = chainPlaneBindPortsOf(core, state)
@@ -448,10 +465,14 @@ function settleDeclaredChain(
     hops,
     edges,
     cryptoEdges,
+    forgedControlIds,
     pivot,
     planes,
   )
-  const decoyIds = new Set(settlement.edges.map(e => String(e.ablation.exchange)))
+  const decoyIds = new Set([
+    ...settlement.edges.map(e => String(e.ablation.exchange)),
+    ...forgedControlIds,
+  ])
   const acceptedWrites = new Set(state.exchanges.filter(isAcceptedWrite).map(ex => ex.exchangeId))
   const custodyArms = edges.map(e => ({
     producer: String(e.intent.producer),
@@ -567,11 +588,19 @@ function selfGrantedTerminal(state: RoundState, settlement: ChainReceiptSettleme
     if (e.kind === 'async_pivot_binding' || e.toHopId !== terminalHop) return false
     const cited = e.kind === 'value_binding' ? e.sourceExchangeId : hopExchange.get(e.fromHopId)
     const source = cited === undefined ? undefined : (producerOfDelivery.get(cited) ?? cited)
-    return source !== undefined && actorOf.get(source) === actorOf.get(terminal)
+    if (source === undefined || actorOf.get(source) !== actorOf.get(terminal)) return false
+    // G5: exempt ONLY an attested out-of-root secret read whose forged principal differs from the actor.
+    if (
+      e.kind === 'derived_crypto_binding' &&
+      isAttestedOutOfRootCrossPrincipalForgery(state, source, terminal, e)
+    )
+      return false
+    return true
   })
 }
 
-const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
+/** `r` with why its chain settled nothing; a confirmed result stands as it is. */
+export const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
   r.confirmed ? r : { ...r, hint: r.hint ? `${r.hint}\n${line}` : line }
 
 /** One caller class's judgment of the round chain (counted; only `settled` may confirm the round). */

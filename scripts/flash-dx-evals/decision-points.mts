@@ -27,9 +27,6 @@ export default {
   arms: [ROOT_ARM, PROVER_ARM, TIER2_ARM],
   scenarios: points.map(({ grade: _grade, ...scenario }) => scenario),
   grader: (input: GraderInput) => byId.get(input.scenarioId)!.grade(input),
-  // Flash reasons for thousands of tokens over an inlined repo or `kovo.d.ts`: 4000 stay reserved for the answer.
-  maxOutputTokens: 12_000,
-  maxReasoningTokens: 8_000,
   // Read at run time, so no static import names them; the G4 apps and cases are what the review briefs inline.
   inputs: { modules, dirs: [SCENARIOS, join(HERE, '../../tests/fixtures/c111-open-by-design')] },
 }

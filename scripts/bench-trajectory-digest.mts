@@ -42,11 +42,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
-import {
-  type SessionRead,
-  SessionDbUnreadableError,
-  type SessionTurn,
-} from '../src/server/session-query/index.ts'
+import type { SessionTurn } from '../src/server/session-query/index.ts'
 import { readSessionDb } from '../src/server/session-query/session-db.ts'
 import { classifyPairMember } from './lib/arena-pair-eligibility.mts'
 import {
@@ -113,7 +109,7 @@ export const SQLITE_NAME = 'kovo.sqlite'
 const SESSIONS_DIR = 'agent-sessions'
 const SESSION_DB_SUFFIX = '.sqlite'
 /** Directory-walk depth ceiling (physical); a hit is reported as `truncated`, never silent. */
-export const WALK_DEPTH = 12
+const WALK_DEPTH = 12
 /** Directory names that hold a run's data, never its label. */
 const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
 /** Warm-farm run-stamp segment / suffix (`20261204T080347Z`, `<app>-20261204T080347Z`). */
@@ -321,16 +317,11 @@ function readTranscripts(dataDir: string): TranscriptRead {
       ? parseSessionId(name.slice(0, -SESSION_DB_SUFFIX.length))
       : null
     if (sessionId === null) continue
-    let read: SessionRead
-    try {
-      read = readSessionDb(dataDir, sessionId)
-    } catch (err) {
-      if (!(err instanceof SessionDbUnreadableError)) throw err
-      return { status: 'unreadable', sessions, rows: [] }
-    }
-    if (read.kind === 'absent') continue
+    const read = readSessionDb(dataDir, sessionId)
+    if (!read.ok) return { status: 'unreadable', sessions, rows: [] }
+    if (read.value.kind === 'absent') continue
     sessions += 1
-    for (const t of read.turns) rows.push(turnRowOf(t, rows.length))
+    for (const t of read.value.turns) rows.push(turnRowOf(t, rows.length))
   }
   if (sessions === 0) return { status: 'missing', sessions: 0, rows: [] }
   rows.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0) || a.order - b.order)
@@ -619,7 +610,7 @@ async function readHostAndFunnel(
 }
 
 /** `kovo.sqlite` files under `root`; a run's data dir is a leaf (its `repos/`, `artifacts/` are never walked). */
-export function discoverRunDbs(root: string): { found: string[]; truncated: boolean } {
+function discoverRunDbs(root: string): { found: string[]; truncated: boolean } {
   const found: string[] = []
   let truncated = false
   const walk = (dir: string, depth: number): void => {

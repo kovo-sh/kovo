@@ -24,7 +24,7 @@ import {
   writeAtomic,
   writeState,
 } from '../packages/cli/src/stack-files.mjs'
-import { cmdLogs, enableLocalLab } from '../packages/cli/src/stack.mjs'
+import { cmdLogs, restartServer } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { DEFAULT_IMAGE_TAG } from '../packages/cli/src/version.mjs'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
@@ -529,7 +529,7 @@ test('the restart a lab boot needs turns private copies neither on nor off', asy
       dockerArgv: args => ['docker', ...args],
       composeArgv: args => ['docker', 'compose', ...args],
     }
-    assert.deepEqual(await enableLocalLab(ctx, home), { kind: 'enabled' })
+    assert.deepEqual(await restartServer(ctx, home), { kind: 'started' })
     assert.deepEqual(ups, [had])
   }
 })

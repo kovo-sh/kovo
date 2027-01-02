@@ -443,6 +443,6 @@ export function resolveReposMountArgs(
   reposDir: string | undefined,
   env: NodeJS.ProcessEnv,
 ): string[] {
-  if (reposDir === undefined) return [] // black-box worker: no source was requested
+  if (reposDir === undefined) return [] // a container outside a scan (a retest's jq) that asked for no source
   return toMountArg(MOUNTS.repos, resolveExistingReposDir(reposDir), env)
 }

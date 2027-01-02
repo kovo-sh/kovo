@@ -153,7 +153,7 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
     this.#noteRoundLogin({ x, jar: s.jar, req, grant })
     if (isDeclaredHop(req) || s.loginRide !== 'whole') return result
     const isRefused = status === 401 || status === 403 || status === 404 || s.readsSignedOut
-    if (!isRefused || x.callerAuthHeaders.length > 0 || s.sessionStanding === 'ended') return result
+    if (!isRefused || x.callerAuthHeaders.length > 0) return result
     if (s.sessionVerifiedAlive || s.personaSession === null) return result
     if (this.authCustody.sessionWindows.unverifiedServes(x) === null) return result
     const signal = s.signal ?? s.deadline
@@ -212,7 +212,7 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
   /**
    * The clock is about to replace the shared login of `handle`: ask about what the open rounds were served on it, on the
    * session and jar they used. Nothing is given up here: a login that is really replaced takes along whatever the answers
-   * did not show alive (`PersonaSessionWindows.renewedOn`), and one that stays can still be asked about later.
+   * did not show alive (`PersonaSessionWindows`), and one that stays can still be asked about later.
    */
   protected async verifyBeforePeriodicRenewal(
     runKey: string,

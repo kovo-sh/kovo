@@ -43,14 +43,12 @@ function setup(t: test.TestContext) {
     requestId: randomUUID(),
     name: 'Edit keyring retention',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const createRun = (approvedPersonaIds: string[]) =>
     storage.createRun({
       requestId: randomUUID(),
       projectId,
       goal: 'Edit keyring retention run',
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds,
       budgetUsd: 1,

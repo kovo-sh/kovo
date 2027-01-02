@@ -54,7 +54,7 @@ export const assessedReviewOf = (
 /** The same for an answer whenever it was given: one the scan already had stands however the pass ends. */
 function settledAnswerOf(
   pass: Pick<ConversationPass, 'repo'>,
-  { lead, brief, packetSha256, effect, bearing, entry }: BriefedCase,
+  { lead, brief, packetSha256, effect, bearing, entry, review }: BriefedCase,
   outcome: Adjudication,
   { checked }: ReviewTally,
 ): AssessedReview | UnassessedReview {
@@ -77,6 +77,7 @@ function settledAnswerOf(
     intakeCommitSha: pass.repo.intakeHeadSha,
     thinWire: { kind: 'live_effect', effect, bearing },
     preWriteOwner: entry.case.doc.preWriteOwner,
+    probeResponse: review.probe.response,
   })
   return outcome.kind === 'replied'
     ? {

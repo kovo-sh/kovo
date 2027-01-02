@@ -128,6 +128,7 @@ async function harness(t: TestContext) {
       const [method = '', path = ''] = op.split(' ')
       const exchange: ExploreScriptExchange = {
         ...{ exchangeId: `${workerId}-${roundId}`, persona, method, path, status },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${roundId}`, foreignCanaryHits: [] },
       }
       routeLedger.foldExplore({
@@ -160,7 +161,7 @@ async function harness(t: TestContext) {
         workerId,
         {
           ...{ oracle, settles: settledOracleRefsOf(oracle, null, out), receiptId: out.receiptId },
-          ...{ subject: confirmedSubjectOf(out, undefined), origin: attestedOriginOf(out) },
+          ...{ subject: confirmedSubjectOf(out), origin: attestedOriginOf(out) },
         },
         'return 1',
       )
@@ -326,6 +327,7 @@ describe('2. reader -> Root -> prover -> reader, through the production engine',
                 path: '/admin/a',
                 status: 403,
               },
+              universe: { kind: 'canonical' as const },
               ...{ bytes: 2, preview: '{}', bodyDigest: 'sha256:1', foreignCanaryHits: [] },
             },
           ],
@@ -377,7 +379,7 @@ describe('3. the kernel alone confirms (real 127.0.0.1 app, vulnerable and clean
     const h = await harness(t)
     const { out, why } = await proveOnForks({ ...round, guard: 'raw_path' })
     assert.equal(out.confirmed, true, why)
-    const subject = confirmedSubjectOf(out, undefined)
+    const subject = confirmedSubjectOf(out)
     assert.ok(subject !== null, why)
     h.ok('w1', ...bare(subject, 'a foreign report opens'))
     h.ok('w2', 'claim', '1')

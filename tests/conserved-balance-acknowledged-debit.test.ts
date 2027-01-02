@@ -136,7 +136,7 @@ test('@kernel a refused writer beside two acknowledged ones: a lost debit confir
 /** The serial spend ran; both burst spends were answered 200 and moved nothing, as a stored answer would. */
 const REPLAYED: Wire = { balances: [100, 94, 94], burst: [OK, OK] }
 
-test('@kernel a missing debit under a shared idempotency key is unproven; the unkeyed wire confirms', () => {
+test('@kernel a missing debit under a shared idempotency key is unproven; an unkeyed partial debit confirms', () => {
   for (const keyed of [
     { headers: { 'idempotency-key': 'k-1' } },
     { request: { amount: 6, idempotency_key: 'k-1' } },
@@ -151,7 +151,13 @@ test('@kernel a missing debit under a shared idempotency key is unproven; the un
     // Unproven, never "the balance is conserved": a retest must not read it as a fix.
     assert.equal(v.failureCode, 'oracle_disagreement')
   }
-  const v = verdict(REPLAYED)
+  // c60-64858300c4: unkeyed, a one-shot operation the serial spend used up leaves this same wire.
+  const still = verdict(REPLAYED)
+  assert.equal(still.confirmed, false, still.reason)
+  assert.match(still.reason, /may have used up a one-shot operation/)
+  assert.equal(still.failureCode, 'oracle_disagreement')
+  // One of the two spends landed, so the operation still debited after the serial spend.
+  const v = verdict({ ...REPLAYED, balances: [100, 94, 88] })
   assert.equal(v.confirmed, true, v.reason)
   assert.equal(v.evidence?.violationKind, 'under_debit')
 })

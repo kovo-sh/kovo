@@ -9,6 +9,7 @@ import {
   attemptDispositionOf,
   circuitOutcomeOfProve,
 } from '../../core/coverage/prove-outcome-classifier.ts'
+import { endOfAttempt } from '../../core/coverage/proof-attempt-end.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import { unvisitedSourceDirsOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'
@@ -70,6 +71,7 @@ export class RunRoundLedger {
 
   constructor(d: RunRoundLedgerDeps) {
     this.d = d
+    d.srt.relabelVerdicts(verdict => d.liveness.classifyProve(verdict))
   }
 
   /** The run's raw surface rows, the source directories a verified anchor names and the roots none reaches. */
@@ -113,10 +115,10 @@ export class RunRoundLedger {
     input: Parameters<SwarmKernel['runProofScript']>[0],
     sessionWorkerId: string,
   ): ReturnType<SwarmKernel['runProofScript']> {
-    const { srt, liveness, provesRun, receiptCapsules, refusedWrites, routeLedger } = this.d
+    const { srt, provesRun, receiptCapsules, refusedWrites, routeLedger } = this.d
     // a static dry run proves nothing
     if (input.dryRun === true) return srt.kernel.runProofScript(input)
-    const outcome = liveness.classifyProve(await srt.kernel.runProofScript(input))
+    const outcome = await srt.kernel.runProofScript(input)
     // A universal (flagless `kovo.prove`) proof tallies under the oracle it settled through (unsettled: AuthZ).
     if (outcome.preflightRefused === true) provesRun.refusedUnsent += 1
     else if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1
@@ -127,8 +129,12 @@ export class RunRoundLedger {
     // The kernel settled this round: failed host bookkeeping is counted, never a lost (retried) verdict.
     const projections = new RoundProjections('prove', this.d.counter)
     const hops = outcome.timeline ?? []
+    const ended = attemptDispositionOf(outcome)
+    projections.run('proof_attempts', undefined, () =>
+      srt.recordProofAttempt(endOfAttempt(outcome)),
+    )
     projections.run('attempt_disposition', undefined, () => {
-      this.d.counter(`coding_prove.attempt_disposition.${attemptDispositionOf(outcome)}`)
+      this.d.counter(`coding_prove.attempt_disposition.${ended}`)
       const circuit = circuitOutcomeOfProve(outcome)
       if (circuit !== null)
         this.d.counter(`coding_prove.broker_circuit_open.${circuit.scope}.${circuit.sentState}`)
@@ -138,7 +144,12 @@ export class RunRoundLedger {
       if (rejected !== null) receiptCapsules.recordReject(rejected)
     })
     // The round's hops were sighted off the wire by the hop tap.
-    projections.run('route_ledger', undefined, () => routeLedger.settleProve(disposition))
+    projections.run('route_ledger', undefined, () => {
+      routeLedger.settleProve(disposition)
+      // Every further confirmed claim settles the operation its own receipt attests, under its own oracle.
+      for (const c of outcome.additionalConfirmations ?? [])
+        routeLedger.settleProve(proveDispositionOf({ oracle: c.oracle || input.oracle }, c))
+    })
     projections.run('refused_writes', undefined, () => refusedWrites.settleProveHops(hops))
     projections.run('reject_tally', undefined, () => this.rejects.settle(input, outcome))
     this.introspect(projections)

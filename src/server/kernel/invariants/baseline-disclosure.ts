@@ -16,16 +16,24 @@ import {
   extractTenantMarkers,
   holdsOwnTenantOnlyVeto,
   scanTenantMarkers,
+  TENANT_MARKER_KEYS,
 } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { decodePartLenient } from '../support/decoded-request-plane.ts'
 import { asJson, readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
+import {
+  explainedByOwnPage,
+  ownRecordsReadingOf,
+  type RecordedReads,
+  type TenantNames,
+} from '../support/own-tenant-baseline.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
 import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
@@ -227,7 +235,8 @@ type DisclosureKeyKind = 'sensitive' | 'non_catalog' | 'malformed_envelope' | 'c
 /** Catalog classification of one wire-body key: low-entropy directory/metadata catalog keys vs. sensitive or non-catalog (substantive) fields. */
 function classifyDisclosureKey(key: string, value: unknown): DisclosureKeyKind {
   const lk = key.toLowerCase()
-  if (SENSITIVE_PAYLOAD_KEY_RE.test(lk)) return 'sensitive'
+  // The raw key: lower-casing folds look-alike letters (U+212A) into ASCII words the wire never carried.
+  if (SENSITIVE_PAYLOAD_KEY_RE.test(key)) return 'sensitive'
   if (!DIRECTORY_KEY_ALLOWLIST.has(lk)) return 'non_catalog'
   return metadataEnvelopeShape(lk, value) === 'malformed_singular'
     ? 'malformed_envelope'
@@ -332,11 +341,7 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
     for (const seg of (q < 0 ? pq : pq.slice(0, q)).split('/')) {
       if (!seg) continue
       add(pathTokens, seg)
-      try {
-        add(pathTokens, decodeURIComponent(seg))
-      } catch {
-        /* ignore */
-      }
+      add(pathTokens, decodePartLenient(seg, 'literal'))
       if (seg.includes(';')) readParams(seg.slice(seg.indexOf(';') + 1).replaceAll(';', '&'))
     }
     const fragmentCut = queryPart.split('#', 1)[0]!
@@ -426,7 +431,7 @@ function hasSubstantiveJsonRecords(json: unknown): boolean {
   if (!json || typeof json !== 'object') return false
   if (Array.isArray(json)) return json.some(x => x && typeof x === 'object')
   for (const [k, v] of Object.entries(json as Record<string, unknown>)) {
-    if (SENSITIVE_PAYLOAD_KEY_RE.test(k) && isSubstantiveValue(v)) return true
+    if (classifyDisclosureKey(k, v) === 'sensitive' && isSubstantiveValue(v)) return true
     if (
       Array.isArray(v) &&
       v.some(
@@ -490,6 +495,23 @@ function isCsvOrJsonEntry(entry: HostTranscriptEntry): boolean {
   return false
 }
 
+type RecordedExchanges = RecordedReads<HostTranscriptEntry>
+/** No exchange beside the chain's own was supplied: no open value is ever explained away. */
+const NO_RECORDED_READS: RecordedExchanges = Object.freeze({
+  entries: [],
+  sameCred: () => false,
+  follows: () => false,
+})
+/** The tenant names of a judgment over the caller's canonical `own` tenants. */
+export const tenantNamesOf = (
+  own: ReadonlySet<string>,
+  canon: TenantNames['canon'],
+  aliases: TenantNames['aliases'],
+): TenantNames => ({
+  ...{ own, canon, aliases },
+  isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
+})
+
 export interface CrossTenantTerminalAnalysis {
   ownTenantOnly: boolean
   hasForeignTenantData: boolean
@@ -513,6 +535,7 @@ export function analyzeCrossTenantTerminalEvidence(
   tenantAliases?: Readonly<Record<string, string>>,
   hasCleanDeniedTerminalControl = false,
   textExportCorroborationEntries: readonly HostTranscriptEntry[] = [],
+  recordedReads: RecordedExchanges = NO_RECORDED_READS,
 ): CrossTenantTerminalAnalysis {
   if (!termEx) {
     return {
@@ -586,10 +609,24 @@ export function analyzeCrossTenantTerminalEvidence(
       attackerTenants,
       canon,
     )
+  const isOwn = (t: string): boolean => attackerTenants.has(canon(t))
+  // recall-8171ef8ca5: beside own records, a tenant name of the path is an echo only when the caller's own-tenant page
+  // explains every open value (no such page: no echo).
+  const tenantNames = tenantNamesOf(attackerTenants, canon, tenantAliases)
+  const served = ownRecordsReadingOf(termEx.step, tenantNames)
+  const pathEchoes = new Set(
+    served.kind === 'open' ? [...served.echoed].map(canon).filter(t => pathTokens.has(t)) : [],
+  )
+  const echoOnly =
+    served.kind === 'own_only' ||
+    (served.kind === 'open' &&
+      pathEchoes.size > 0 &&
+      explainedByOwnPage(termEx, served.scalars, recordedReads, pathEchoes, tenantNames))
   const stripPathTokens =
     !foreignPathTextExport &&
     (termEx.step.json === undefined ||
       reqCitesOwnTenant ||
+      echoOnly ||
       !hasSubstantiveJsonRecords(termEx.step.json))
   const strippedTokens = new Set<string>([
     ...(stripPathTokens ? pathTokens : []),
@@ -602,8 +639,13 @@ export function analyzeCrossTenantTerminalEvidence(
     ? new Set<string>()
     : new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
+  // Over own records only, a foreign name the request supplied (or may have: a truncated extraction) never lifts the veto.
+  const echoed = (t: string): boolean =>
+    echoOnly && !isOwn(t) && (rawToks.truncated || strippedTokens.has(t))
+  const vetoMarkers = [...allMarkers].filter(t => !echoed(t))
   const ownTenantOnly =
-    attackerTenants.size > 0 && holdsOwnTenantOnlyVeto(vetoScan, t => attackerTenants.has(canon(t)))
+    attackerTenants.size > 0 &&
+    holdsOwnTenantOnlyVeto({ markers: new Set(vetoMarkers), walk: vetoScan.walk }, isOwn)
   const reflectedTenantOnly = allMarkers.size > 0 && nonReflected.size === 0
   const directForeign = Boolean(
     !isStub &&
@@ -694,6 +736,8 @@ export interface BaselineDisclosureInput {
   readonly hasCleanDeniedTerminalControl?: boolean
   /** Custody-verified foreign-owner readbacks (dedicated channel, disjoint from hops); absent = none (fail closed). */
   readonly textExportCorroborationEntries?: readonly HostTranscriptEntry[]
+  /** Every recorded exchange with the receipt's credential and order relations; absent = none (nothing is explained). */
+  readonly recordedReads?: RecordedExchanges
 }
 
 export interface BaselineDisclosureVerdict extends CrossTenantTerminalAnalysis {
@@ -720,6 +764,7 @@ export function evaluateBaselineDisclosureInvariant(
     input.tenantAliases,
     input.hasCleanDeniedTerminalControl ?? false,
     input.textExportCorroborationEntries ?? [],
+    input.recordedReads,
   )
   return {
     ...analysis,

@@ -38,6 +38,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 const appOrigin = 'https://app.northstar.example'
+const labOrigin = 'https://app.northstar.localhost'
 const clerkOrigin = 'https://clerk.northstar.example'
 const sandpackOrigin = 'https://sandpack.northstar.example'
 const docsOrigin = 'https://docs.northstar.example'
@@ -144,10 +145,10 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   t.after(() => storage.close())
 
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Canary Project', seeds: [appOrigin], environment: 'local-lab',
+    requestId: randomUUID(), name: 'Canary Project', seeds: [labOrigin], 
   })
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify OOB canary listener', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify OOB canary listener', 
     capabilityTier: 2, budgetUsd: 1, budgetRequests: 20, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 10,
   })
 
@@ -155,7 +156,7 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   t.after(() => broker.stopListener())
 
   // Before starting listener, mintCanary falls back cleanly to synthetic URL
-  const synthetic = broker.mintCanary(runId, 'offline-check', appOrigin)
+  const synthetic = broker.mintCanary(runId, 'offline-check', labOrigin)
   assert.equal(synthetic.listenerActive, false)
   assert.equal(synthetic.synthetic, true)
   assert.match(synthetic.token, /^kovo-canary-[a-f0-9]{32}$/)
@@ -168,7 +169,7 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   assert.ok(info.port && info.port > 0)
   assert.ok(info.localBaseUrl?.startsWith('http://127.0.0.1:'))
 
-  const canary = broker.mintCanary(runId, 'ssrf-probe', appOrigin)
+  const canary = broker.mintCanary(runId, 'ssrf-probe', labOrigin)
   assert.equal(canary.listenerActive, true)
   assert.equal(canary.synthetic, false)
   assert.ok(canary.httpUrl.startsWith(info.localBaseUrl!))
@@ -205,7 +206,7 @@ test('CanaryBroker real local HTTP listener receives callbacks, redacts sensitiv
   assert.ok(!JSON.stringify(check.hits[0].headers).includes('raw-cookie-secret-88888'))
 
   // Token matching via query parameter also works
-  const queryCanary = broker.mintCanary(runId, 'query-probe', appOrigin)
+  const queryCanary = broker.mintCanary(runId, 'query-probe', labOrigin)
   await fetch(`${info.localBaseUrl}/hook?ref=${queryCanary.token}`, { signal: AbortSignal.timeout(5_000) })
   assert.equal(broker.checkCanary(queryCanary.token).hit, true)
 
@@ -601,10 +602,10 @@ test('Header hygiene noise collapse, (origin, cwe) chain dedup, 80/20 crown-jewe
 
   // --- 6B. (origin, cwe) Chain Finding Dedup in SQLite Store & Markdown Export ---
   const { id: projectId } = storage.createProject({
-    requestId: randomUUID(), name: 'Dedup & Export Project', seeds: [clerkOrigin, appOrigin, sandpackOrigin], environment: 'public',
+    requestId: randomUUID(), name: 'Dedup & Export Project', seeds: [clerkOrigin, appOrigin, sandpackOrigin], 
   })
   const { id: runId } = storage.createRun({
-    requestId: randomUUID(), projectId, goal: 'Verify dedup and markdown export', sourceMode: 'public',
+    requestId: randomUUID(), projectId, goal: 'Verify dedup and markdown export', 
     capabilityTier: 2, budgetUsd: 1, budgetRequests: 30, maxRpsPerOrigin: 10, workerConcurrency: 2, workerMaxTurns: 15,
   })
   storage.command({ requestId: randomUUID(), runId, action: 'discover', consent: true })

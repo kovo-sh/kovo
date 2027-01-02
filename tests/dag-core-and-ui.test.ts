@@ -4,7 +4,6 @@ import { eventsResponse as actionEventsResponse } from '../src/actions/run-event
 import { stripBracketsAndZone as gatewayStrip } from '../src/server/boundary/egress/gateway-address.ts'
 import { isLoopbackLiteral as gatewayIsLoopbackLiteral } from '../src/server/boundary/egress/gateway.ts'
 import { isLoopbackLiteral, stripBracketsAndZone } from '../src/server/core/ports/floor-and-load.ts'
-import { classifyTargetClass, isLoopbackOrigin } from '../src/server/target-load-policy.ts'
 import { eventsResponse as routeEventsResponse } from '../src/routes/api.runs.$runId.events.ts'
 
 describe('core floor/load primitives stay single-sourced below boundary', () => {
@@ -37,15 +36,6 @@ describe('core floor/load primitives stay single-sourced below boundary', () => 
     ]) {
       assert.equal(isLoopbackLiteral(host), false, host)
     }
-  })
-
-  test('target load policy classifies loopback origins through the core predicate', () => {
-    assert.equal(isLoopbackOrigin('http://127.0.0.2:8080'), true)
-    assert.equal(isLoopbackOrigin('http://[::1]:3000'), true)
-    assert.equal(isLoopbackOrigin('https://example.test'), false)
-    assert.equal(isLoopbackOrigin('not a url'), false)
-    assert.equal(classifyTargetClass('http://localhost:3000'), 'loopback')
-    assert.equal(classifyTargetClass('https://example.test'), 'external')
   })
 })
 

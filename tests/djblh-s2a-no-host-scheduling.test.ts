@@ -38,7 +38,7 @@ import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
-const PROVER_LINE = workerDutyLine('prover', 'mounted')
+const PROVER_LINE = workerDutyLine('prover')
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -66,7 +66,6 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
   it('the Root brief, static head and opening tail hand the Root the full loop with no host scheduling cue', () => {
     const brief = renderRootBrief({
       target: `${TARGET}/`,
-      targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
       maxChildren: 6,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
@@ -74,7 +73,6 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
       {
         allowedOrigins: [TARGET],
         personas: [],
-        repo: null,
         kernel: { listOracles: () => [] },
         telemetry: { recordCounter: () => {} },
       },
@@ -209,6 +207,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
       oracle: 'cross_tenant_read',
       reasonCode: 'enforced_control',
       scope: { kind: 'actor', persona: 'bob' },
+      tier1Reach: null,
     } as const
     const input = { oracle: 'cross_tenant_read', targetPath: '/api/orders/7' }
     assert.equal(rejectedProveOf(input, { confirmed: true }, disposition, 'w1'), null)

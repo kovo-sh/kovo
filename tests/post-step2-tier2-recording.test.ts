@@ -51,6 +51,7 @@ import {
   type Scan,
   type Session,
 } from './helpers/post-loop-close.ts'
+import { placeRun } from './helpers/place-run.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 const states = (steps: readonly { readonly state: { readonly kind: string } }[]) =>
@@ -127,12 +128,16 @@ test('the closed forks are recorded between the pin and the plan, however long e
 test('a review skipped as a whole says why, and nothing after it reads as run', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
-  const session: Session = Object.create(s.open(), { repoDir: { value: null } })
+  const session: Session = Object.create(s.open(), { repoDir: { value: '/gone/checkout' } })
   await close(s, () => assert.fail('no reviewer is bound'), { session })
   const { last } = await served(s)
-  assert.deepEqual(last.skipped, { reason: 'no_mounted_repo', facts: {} })
-  assert.deepEqual(last.review, { kind: 'not_run', why: 'no_mounted_repo' })
-  assert.deepEqual(new Set(states(last.prepare)), new Set(['not_reached']))
+  assert.equal(last.skipped?.reason, 'repo_unpinned')
+  assert.match(String(last.skipped?.facts['detail']), /ENOENT/)
+  assert.deepEqual(last.review, { kind: 'not_run', why: 'repo_unpinned' })
+  const [pinned, ...after] = states(last.prepare)
+  assert.equal(pinned, 'failed')
+  assert.ok(after.length > 0)
+  assert.deepEqual(new Set(after), new Set(['not_reached']))
 })
 
 test('each settled review keeps its own result, its time and what was prepared for it', async t => {
@@ -229,6 +234,7 @@ test('the argued lead keeps its result across closes; board posts stay on the bo
   const argued: string[] = []
   const argue: Argue = async brief => {
     argued.push(brief.leadId)
+    s.pause()
     return ACQUITS
   }
   await close(s, scripted(argue))
@@ -262,7 +268,8 @@ test('an interrupted review says what was not reached, and an older run has no p
   await close(
     s,
     scripted(() => {
-      stop.abort(new Error('the operator stopped the run'))
+      s.pause()
+      stop.abort(new Error('the operator paused the run'))
       return new Promise(() => {})
     }),
     { session },
@@ -270,7 +277,7 @@ test('an interrupted review says what was not reached, and an older run has no p
   assert.deepEqual((await served(s)).last.leads[0]?.result, { kind: 'interrupted' })
 
   const superseded = s.open()
-  s.storage.updateRun(s.runId, { status: 'paused' })
+  placeRun(s.storage, s.runId, { status: 'paused' })
   await close(s, () => assert.fail('a session without the run reviews nothing'), {
     session: superseded,
   })
@@ -334,9 +341,11 @@ test('a conversation is saved once beside the loop, without a planted credential
   assert.equal(row.turns.length, 3)
   const dir = reviewTranscriptDir(s.storage.directory, s.runId)
   const turns = row.turns.map(({ file, branch, index }) => {
-    const [read] = createSessionQuery(dir).turns(parseSessionId(file)!, [
+    const found = createSessionQuery(dir).turns(parseSessionId(file)!, [
       { branchId: branch, branchTurn: index },
     ])
+    assert.ok(found.ok)
+    const [read] = found.value
     assert.ok(read?.kind === 'read' && read.turns.length === 1)
     return read.turns[0]!
   })

@@ -26,6 +26,7 @@ const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
 const { labBoot, labDown, labProjectName }: any = await cli('lab-boot.mjs')
 const { labRestore }: any = await cli('lab-restore.mjs')
 const { labsToBringBack }: any = await cli('lab-folders.mjs')
+const { isStartedByUp, planOf }: any = await cli('lab-now.mjs')
 const { restLab, stopRunningLabs }: any = await cli('lab-stop.mjs')
 const { GATE_IMAGE }: any = await cli('node-image.mjs')
 
@@ -216,8 +217,11 @@ async function computer(t: TestContext) {
       /** `kovo down`, after which the next start of Kovo restores the lab. */
       kovoDown: async () => {
         const down = await stopRunningLabs(clock, engine, home, false)
-        const stopped = { name: repo, stop: { kind: 'stopped' }, returns: true }
-        assert.deepEqual(down, { kind: 'done', labs: [stopped] })
+        assert.deepEqual(down, {
+          kind: 'done',
+          labs: [{ name: repo, repo, stop: { kind: 'stopped' } }],
+        })
+        assert.ok(isStartedByUp(planOf({ ...clock, platform: 'linux' }, home, repo)))
         assert.deepEqual(labsToBringBack(home), [{ project, repo }])
       },
       down: () => labDown(engine, home, project, 'keep'),

@@ -41,6 +41,7 @@ import { Store } from '../src/server/store.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
@@ -221,7 +222,7 @@ test('scan-start repo sync: 15 linked repos sync with bounded parallelism, linke
       await sleep(fullName.endsWith('03') ? 5 : 60)
       inFlight -= 1
       if (fullName.endsWith('07')) throw new Error('GitHub API GET failed (502)')
-      return { fullName, commitSha: `sha${fullName.slice(-2)}`, defaultBranch: 'main', warnings: [], specsUnchanged: false }
+      return ok({ fullName, commitSha: `sha${fullName.slice(-2)}`, defaultBranch: 'main', warnings: [], specsUnchanged: false })
     },
   })
   const elapsed = Date.now() - started
@@ -247,7 +248,7 @@ test('scan-start repo sync: abort mid-fan-out still throws (never pins a partial
     signal: controller.signal,
     resync: async (_projectId, fullName) => {
       controller.abort(new Error('run paused'))
-      return { fullName, commitSha: 'abc', defaultBranch: 'main', warnings: [], specsUnchanged: false }
+      return ok({ fullName, commitSha: 'abc', defaultBranch: 'main', warnings: [], specsUnchanged: false })
     },
   }), /run paused/)
 })
@@ -299,23 +300,23 @@ class TimedLoginManager extends PersonaAuthManager {
   peak = 0
   failHandle: string | null = null
   handles = new Map<string, string>()
-  override async authenticatePersona(_storage: Store, _projectId: string, personaId: string): Promise<AuthenticateResult> {
+  override async authenticatePersona(_storage: Store, _projectId: string, personaId: string) {
     const handle = this.handles.get(personaId) ?? personaId
     this.inFlight += 1
     this.peak = Math.max(this.peak, this.inFlight)
     await sleep(50)
     this.inFlight -= 1
     if (handle === this.failHandle) throw new Error(`login failed for ${handle}`)
-    return {
+    return ok<AuthenticateResult>({
       ...{ personaId, handle, adapterUsed: 'browser_session', headerType: 'cookie' },
       ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
-    }
+    })
   }
 }
 
 function setupPersonaRun(t: test.TestContext, count: number) {
   const { store } = tempStore(t, 'kovo-speedup-auth-')
-  const project = store.createProject({ requestId: randomUUID(), name: 'Auth App', seeds: [APP_ORIGIN], environment: 'public' })
+  const project = store.createProject({ requestId: randomUUID(), name: 'Auth App', seeds: [APP_ORIGIN] })
   const handles = new Map<string, string>()
   const personaIds = Array.from({ length: count }, (_, i) => createBrowserSessionPersona(store, {
     requestId: randomUUID(),
@@ -327,7 +328,7 @@ function setupPersonaRun(t: test.TestContext, count: number) {
     verifyPath: '/dashboard',
   })).map(p => { handles.set(p.id, p.handle); return p.id })
   const { id: runId } = store.createRun({
-    requestId: randomUUID(), projectId: project.id, goal: 'Parallel persona login QA', sourceMode: 'public',
+    requestId: randomUUID(), projectId: project.id, goal: 'Parallel persona login QA', 
     capabilityTier: 2, approvedPersonaIds: personaIds, budgetUsd: 5, budgetRequests: 0, maxRpsPerOrigin: 5,
     workerConcurrency: 1, workerMaxTurns: 5,
   })

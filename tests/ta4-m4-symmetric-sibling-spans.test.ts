@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { leadRows } from '../src/server/observability/post-loop-passes.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { sealAcquittal } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
@@ -280,7 +280,10 @@ describe('2. at most one second review', () => {
     const { bodies, id } = run.rows()
     const row = leadRows(id, bodies, false).find(r => r.leadId === 'held')
     assert.equal(row?.result.kind, 'flaw_seen_live')
-    assert.deepEqual(row?.factCheck, { kind: 'consistent' })
+    assert.ok(row?.factCheck?.kind === 'consistent')
+    const { disclosedDataQuote, ...rest } = row.factCheck
+    assert.deepEqual(rest, { kind: 'consistent' })
+    assert.ok(disclosedDataQuote, 'the quote the read owed is kept with its check')
     const reopened = bodies.filter(b => b.kind === 'review_reopened')
     assert.deepEqual(
       reopened.map(b => [b.leadId, b.reopens, b.caseFile]),
@@ -334,6 +337,8 @@ describe('2b. what a second review settles, by what it answered', () => {
     ),
     [reviewOf('no_restriction_span'), SPAN, 'first', 'second'],
     [reviewOf('span_claim_decode_failed'), SPAN, 'first', 'second'],
+    [reviewOf('read_impact_unquoted'), SPAN, 'first', 'second'],
+    [reviewOf('own_record_defect_unverified'), SPAN, 'first', 'second'],
   ]
 
   test('every arm, after a checked conviction and after an acquittal', () => {

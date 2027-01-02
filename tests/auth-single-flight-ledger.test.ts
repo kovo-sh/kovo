@@ -13,7 +13,6 @@ import test, { type TestContext } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import {
-  PersonaRateLimitedError,
   type PersonaSessionClone,
   type PersonaSessionRegistration,
   UNATTRIBUTED_GENERATION,
@@ -38,6 +37,7 @@ import {
 } from './helpers/persona-broker-lab.ts'
 import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 
 const ROTATION = 'broker.persona_auth.pool_rotation_synced'
 const DEGRADED = 'broker.persona_auth.degraded'
@@ -115,7 +115,7 @@ test('16 concurrent expiries: one renewal and one heal; a dead second generation
     refresh: async () => {
       renewals += 1
       live.add('sid=g2')
-      return cookie('g2')
+      return ok(cookie('g2'))
     },
     route: async req => {
       if (live.has(req.cookie)) return { status: 200 }
@@ -157,7 +157,7 @@ function appWithClosedAddresses(t: TestContext, expiresAt?: number) {
     checkedOn: '/api/me',
     refresh: async () => {
       live.add(`sid=g${(renewals += 1) + 1}`)
-      return cookie(`g${renewals + 1}`)
+      return ok(cookie(`g${renewals + 1}`))
     },
     route: async ({ pathname, cookie: sent }) => {
       if (pathname === '/rest/v1/') {
@@ -226,7 +226,7 @@ test('a check page that is open to everyone, or fails, proves nothing: the sessi
     let renewals = 0
     const lab = pooledLab(t, {
       checkedOn: '/api/me',
-      refresh: async () => cookie(`g${(renewals += 1) + 1}`),
+      refresh: async () => ok(cookie(`g${(renewals += 1) + 1}`)),
       route: ({ pathname }) => (pathname === '/api/me' ? page : DENIED),
     })
     await lab.send('alice', 'GET', '/api/notes')
@@ -240,9 +240,13 @@ test('a throttled renewal gives no account up: it is made once the wait the app 
   const lab = pooledLab(t, {
     checkedOn: '/api/me',
     refresh: async () => {
-      if ((tries += 1) === 1) throw new PersonaRateLimitedError('Too many requests.', 7)
+      if ((tries += 1) === 1)
+        return err({
+          ...{ kind: 'rate_limited', message: 'Too many requests.', retryAfterSec: 7 },
+          observation: null,
+        })
       live.add('sid=g2')
-      return cookie('g2')
+      return ok(cookie('g2'))
     },
     route: ({ cookie: sent }) => (live.has(sent) ? { status: 200 } : DENIED),
   })
@@ -262,7 +266,7 @@ test('pool: 16 concurrent callers get one refreshed and 15 already-fresh; same b
   const refresh = async () => {
     renewals += 1
     await new Promise(resolve => setImmediate(resolve))
-    return cookie('sliding')
+    return ok(cookie('sliding'))
   }
   pool.register('alice', { session: cookie('sliding'), allowlist: [LAB_ORIGIN], refresh }, 'run-a')
   const outcomes = await Promise.all(
@@ -292,7 +296,7 @@ test('a slow success of the replaced credential never vouches for its successor'
   const slow = gate()
   const departed = gate()
   const lab = pooledLab(t, {
-    refresh: async () => cookie('g2'),
+    refresh: async () => ok(cookie('g2')),
     route: async req => {
       if (req.pathname !== '/api/slow') return { status: 200 }
       departed.open()
@@ -318,7 +322,7 @@ test('a slow success of the replaced credential never vouches for its successor'
 test('a periodic renewal heals the custody and drops the stale cookie of shared jars only', async t => {
   let sid = 1
   const lab = pooledLab(t, {
-    refresh: async () => cookie(`g${(sid += 1)}`),
+    refresh: async () => ok(cookie(`g${(sid += 1)}`)),
     route: req =>
       req.pathname === '/api/rotate'
         ? { status: 200, headers: { 'set-cookie': `sid=jar-${req.cookie.slice(4)}; Path=/` } }
@@ -350,7 +354,10 @@ test('a periodic renewal heals the custody and drops the stale cookie of shared 
 })
 
 test('only a renewal by the clock lets the run ask about the old login first', async t => {
-  const lab = pooledLab(t, { refresh: async () => cookie('next'), route: () => ({ status: 200 }) })
+  const lab = pooledLab(t, {
+    refresh: async () => ok(cookie('next')),
+    route: () => ({ status: 200 }),
+  })
   const seen: (string | undefined)[] = []
   const unobserve = lab.pool.observeBeforePeriodicRefresh(lab.runId, async ({ handle }) => {
     seen.push(`${handle} ${lab.pool.generation(handle, lab.runId)}`)
@@ -374,7 +381,7 @@ test('only a renewal by the clock lets the run ask about the old login first', a
 test('a login retired while the clock asks about it is not renewed, and the kill switch gets through', async t => {
   let mints = 0
   const lab = pooledLab(t, {
-    refresh: async () => cookie(`g${(mints += 1)}`),
+    refresh: async () => ok(cookie(`g${(mints += 1)}`)),
     route: () => ({ status: 200 }),
   })
   const killed = lab.pool.observeBeforePeriodicRefresh(lab.runId, async () => {
@@ -398,7 +405,7 @@ for (const lease of ['held', 'released'] as const)
   test(`the clock asks about the old login of a round whose exclusive lease is ${lease}`, async t => {
     let renewedAt = -1
     const lab = pooledLab(t, {
-      refresh: async () => ((renewedAt = lab.mark()), cookie('g2')),
+      refresh: async () => ((renewedAt = lab.mark()), ok(cookie('g2'))),
       checkedOn: '/api/me',
       route: ({ cookie: sent }) => (sent === '' ? DENIED : { status: 200, body: '{"id":"alice"}' }),
     })
@@ -429,7 +436,7 @@ test('the re-auth deadline only stops the waiting: the slow login still commits,
       started.open()
       await login.opened
       live.add('sid=g2')
-      return cookie('g2')
+      return ok(cookie('g2'))
     },
     route: req => (live.has(req.cookie) ? { status: 200 } : DENIED),
   })
@@ -461,7 +468,7 @@ function vaultRun(
   const dir = mkdtempSync(join(tmpdir(), 'kovo-auth-ledger-'))
   const storage = new Store(dir)
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Auth ledger', seeds: [LAB_ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'Auth ledger', seeds: [LAB_ORIGIN] },
   })
   const fields = {
     ...{ projectId, roleLabel: 'Member', originAllowlist: [LAB_ORIGIN] },
@@ -472,7 +479,7 @@ function vaultRun(
     loginConfig: login.loginConfig as never,
   })
   const { id: runId } = storage.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'auth ledger', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'auth ledger' },
     ...{ capabilityTier: 2, approvedPersonaIds: [personaId], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

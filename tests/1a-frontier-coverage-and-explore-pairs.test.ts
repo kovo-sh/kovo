@@ -110,7 +110,7 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
       adapter.declareSource(
         ops.map(op => ({ method: spelled(op).method, pathTemplate: spelled(op).path })),
       ),
-    cells: (op: string) => renderFrontierItem(item(op), 'open').split('\t'),
+    cells: (op: string) => renderFrontierItem(item(op), { kind: 'open' }).split('\t'),
   }
 }
 
@@ -132,7 +132,7 @@ describe('a signed-out redirect', () => {
     s.explore('DELETE /orders/7', 'anonymous', 302, { to: '/welcome' })
     const { row } = s.item('DELETE /orders/:id')
     assert.equal(row.personaCoverage, 'unserved')
-    assert.deepEqual(row.sibling2xxPersonas, ['bob'])
+    assert.deepEqual(row.siblingActedPersonas, ['bob'])
   })
 
   it('leaves a signed-in redirect the coverage it was', t => {

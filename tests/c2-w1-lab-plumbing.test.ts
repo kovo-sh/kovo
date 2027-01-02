@@ -47,6 +47,7 @@ import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 // One opt-in for the whole file (the booted-lab case runs a real LabRunner boot over a scripted engine).
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -325,9 +326,11 @@ async function cloneCommand(
     ...{ live, networkNames: ['app-a_default'], fronts: () => [], signal },
   })
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  await freezeServerS0(adapter, hostForkIo({ docker, exec, supervisor }), {
-    ...{ runId: 'run-c2w1', spec, identities: [live], signal },
-  })
+  clonedOrThrow(
+    await freezeServerS0(adapter, hostForkIo({ docker, exec, supervisor }), {
+      ...{ runId: 'run-c2w1', spec, identities: [live], signal },
+    }),
+  )
   return adapter.serverCommand(spec).args
 }
 

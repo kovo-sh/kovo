@@ -22,6 +22,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, onPath, probedBy, REVOKE, stripped } from './helpers/close-scan.ts'
+import { withProvenFlip } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { ORIGIN as SCAN_ORIGIN } from './helpers/review-lead-premise-fixture.ts'
@@ -108,7 +109,7 @@ describe('leads that recorded the very same exchanges', () => {
 describe('a resumed close over an acquitted lead', () => {
   test('TP: a lead sealed later on the acquitted exchange is argued; CLEAN: no acquitted one is argued again', async t => {
     const s = await closeScan(t)
-    const close = () => s.close(s.open(), 'complete', async () => ACQUITS)
+    const close = () => s.closePaused(s.open(), async () => ACQUITS)
     s.seal(stripped())
     const first = await close()
     assert.equal(first.argued.length, 1)
@@ -235,13 +236,15 @@ describe('the argued witness', () => {
       stateUniverse: { kind: 'fork', forkId: 'fork-a' },
     })
     const onFork = attempt('higher', 'outranks', { extra: [share] })
-    const polluted = {
+    const shared = {
       ...onFork,
       facts: onFork.facts.map(f => ({
         ...f,
         stateUniverse: { kind: 'fork' as const, forkId: 'fork-a' },
       })),
     }
+    const polluted = withProvenFlip(shared, 'g')
+    assert.equal(arguedOn(shared), 'higher', 'a share across no refusal is shown')
     assert.equal(arguedOn(polluted), 'state_pollution')
     assert.equal(arguedOn(polluted, peer), 'peer-owned')
   })

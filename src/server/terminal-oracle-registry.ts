@@ -1285,6 +1285,8 @@ const MODERN_SAAS_CUSTODY = {
     startedAt: [f => f.startedAt],
     endedAt: [f => f.endedAt],
     actor: ACTOR,
+    // Whether the socket was private decides the proxy-chain rule, so a pointer can never name its own egress address.
+    egressIp: [f => f.egressIp ?? '', sameCase()],
     requestBodyHash: [f => sha256Of(f.rawRequestBody), sameCase()],
   },
 } as const satisfies Record<string, CustodyFields>

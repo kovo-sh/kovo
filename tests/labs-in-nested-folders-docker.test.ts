@@ -51,6 +51,7 @@ const {
   stopRefusedLab,
   stopRunningLabs,
 }: any = await cli('lab-stop.mjs')
+const { isStartedByUp, planOf }: any = await cli('lab-now.mjs')
 const { bringLabUp }: any = await cli('lab-up-failure.mjs')
 const { mayRunHere }: any = await cli('nested-labs.mjs')
 const { stopLeftLabs }: any = await cli('setup-app.mjs')
@@ -166,9 +167,10 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     assert.equal(next.leftLabs, undefined, said.join())
   }
   const down = async () => {
-    const stopped = { name: repo, stop: { kind: 'stopped' }, returns: false }
+    const stopped = { name: repo, repo, stop: { kind: 'stopped' } }
     const done = await stopRunningLabs(clock, engine, home, false)
-    assert.deepEqual(done, { kind: 'done', labs: [stopped] })
+    assert.deepEqual(done, { kind: 'done', labs: [stopped], unsure: null })
+    assert.equal(isStartedByUp(planOf({ ...clock, platform: 'linux' }, home, repo)), false)
   }
   /** Whether a lab may start in a folder inside this one's. */
   const innerMayStart = async () => {
@@ -281,6 +283,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
       assert.deepEqual(await stopRunningLabs(clock, engine, home, false), {
         kind: 'done',
         labs: [],
+        unsure: null,
       })
     },
     'kovo down and kovo lab stop': async () => {

@@ -29,7 +29,7 @@ async function importedLab(t: TestContext, denied: Record<string, string> = {}) 
   const dir = mkdtempSync(join(tmpdir(), 'kovo-imported-superseded-'))
   const vault = new Store(dir)
   const { id: projectId } = vault.createProject({
-    ...{ requestId: randomUUID(), name: 'Imported', seeds: [LAB_ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'Imported', seeds: [LAB_ORIGIN] },
   })
   const { id: personaId } = createProjectPersona(vault, {
     ...{ projectId, requestId: randomUUID(), handle: 'alice', roleLabel: 'Member' },
@@ -37,7 +37,7 @@ async function importedLab(t: TestContext, denied: Record<string, string> = {}) 
     ...{ secret: IMPORTED, loginConfig: { adapter: 'imported' } as never },
   })
   const { id: vaultRunId } = vault.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'imported', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'imported' },
     ...{ capabilityTier: 2, approvedPersonaIds: [personaId], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

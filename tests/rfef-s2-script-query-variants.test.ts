@@ -18,7 +18,6 @@ import {
   surfaceOperationOf,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { frontierItemNamed } from '../src/server/engine/coding-swarm/board-frontier.ts'
-import { leadNamesOperation } from '../src/server/engine/coding-swarm/board-claim-names.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   parseSurfaceCheckpoint,
@@ -32,6 +31,7 @@ import { variantIdentityOf } from '../src/server/verify/coding-prove/prove-reque
 import { realSwarmRuntime } from './helpers/real-swarm-runtime.ts'
 import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const A = 'http://app-a.test'
 const BILLING = 'GET /Modules.php?modname=Billing/View.php'
@@ -241,21 +241,6 @@ describe('open work named by a script URL', () => {
     assert.equal(claimed(`${STAFF}&sort=name`), STAFF)
     assert.equal(claimed(`${BARE}?sort=name`), BARE)
   })
-
-  it('a lead posted with a page filter still names the bare script, never a sibling variant', () => {
-    const names = (routePath: string, row: string) => {
-      const [lead, route] = [BARE, row].map(op => {
-        const [method, path] = split(op)
-        return surfaceOperationOf(method, path, 'source')!.key
-      })
-      const origin = toCanonicalOrigin(A)
-      assert.ok(origin)
-      return leadNamesOperation({ origin, route: lead!, routePath }, { origin, key: route! })
-    }
-    assert.equal(names('/Modules.php?sort=name', BARE), true)
-    assert.equal(names('/Modules.php?modname=Billing/View.php&sort=name', BILLING), true)
-    assert.equal(names('/Modules.php?modname=Billing/View.php', STAFF), false)
-  })
 })
 
 /** One run for every lead case: none reads back what it stores. */
@@ -277,7 +262,7 @@ function leadHarness(t: TestContext) {
   })
   const sourceRoutes = new SourceRouteSink()
   sourceRoutes.bind({
-    repoRoot: null,
+    repoRoot: SOURCE_REPO_DIR,
     plane,
     routeLedger: adapter,
     spillRouteCoverage: () => {},
@@ -308,6 +293,7 @@ function leadHarness(t: TestContext) {
       const [method, path] = split(op)
       const exchange = {
         ...{ exchangeId: `x${++seq}`, persona: 'mia', method, path, status: 403 },
+        universe: { kind: 'canonical' as const },
         ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${seq}`, foreignCanaryHits: [] },
       }
       adapter.foldExplore({
@@ -323,15 +309,12 @@ function leadHarness(t: TestContext) {
         requestHeaders: {},
       }
       const identity = variantIdentityOf(probe)
-      const operationKey = confirmedSubjectOf(
-        {
-          pathTemplate,
-          probeMethod: identity.method,
-          probeDispatch: identity.dispatch,
-          probeProtocolOp: null,
-        },
-        undefined,
-      )
+      const operationKey = confirmedSubjectOf({
+        pathTemplate,
+        probeMethod: identity.method,
+        probeDispatch: identity.dispatch,
+        probeProtocolOp: null,
+      })
       return board.markConfirmed({
         ...{ kind: 'floor', workerId: 'w1', oracle: 'bola', receiptId: `rc${++seq}` },
         ...{ operationKey, origin: toCanonicalOrigin(A) },

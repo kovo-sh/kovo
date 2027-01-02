@@ -185,7 +185,7 @@ describe('a plain proof round binds to its own fork', () => {
     const boot = Promise.withResolvers<void>()
     r.gate.boot = boot.promise
     const refused = assert.rejects(r.hop('/notes/1'), /fork_unavailable/)
-    while (r.state.fork.explore.kind !== 'fork_on_first_hop' || !r.state.fork.explore.checkout)
+    while (r.state.fork.universe.plan.kind !== 'fork_checkout')
       await new Promise(resolve => setImmediate(resolve))
     const released = releaseRoundFork(r.state, r.core)
     boot.resolve()

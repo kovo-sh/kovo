@@ -4,6 +4,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   opendirSync,
   readSync,
@@ -16,6 +17,9 @@ import type { LabFsSentinelDirEntry } from './lab-runner-types.ts'
 
 /** The lab sentinel read secret and write nonce encode 256 bits as lowercase hex. */
 export const LAB_FS_SENTINEL_HEX_BYTES = (256 / 8) * 2
+
+/** Where a lab container holds its run's read sentinel: this, then the run's tag. */
+export const LAB_READ_SENTINEL_DIR_PREFIX = '/var/lib/kovo-sentinel-'
 
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
@@ -120,6 +124,31 @@ export type FsSentinelTreeSnapshot =
       readonly maxDepth: number
     }
 
+/** What one tree walk is asked for. */
+export interface FsSentinelTreeRequest {
+  readonly dir: string
+  readonly maxCanonicalExpectedBytes: number
+  readonly nonce: string
+}
+
+/** One walk of a drop tree as one identity could read it. */
+export interface FsSentinelTreeListing {
+  /** `<device>:<inode>` of the walked root. */
+  readonly root: string
+  readonly snapshot: FsSentinelTreeSnapshot
+  /** Owner uids of the files and directories this process was refused to open (`EACCES` / `EPERM`). */
+  readonly deniedOwners: readonly number[]
+}
+
+/**
+ * Repeats a walk in a user namespace that maps the container uids owning the denied entries (rootless Podman writes a
+ * `0600` file as a sub-uid this process may not read). `null`: no such namespace here, or none of `deniedOwners` is in it.
+ */
+export type FsSentinelUsernsWalk = (
+  deniedOwners: readonly number[],
+  request: FsSentinelTreeRequest,
+) => FsSentinelTreeListing | null
+
 // kovo-cap: physical:FS_SENTINEL_TREE_DEPTH — one pinned O_DIRECTORY descriptor stays open per nesting level.
 const FS_SENTINEL_TREE_MAX_DEPTH = 32
 
@@ -135,6 +164,7 @@ interface WalkState {
   readonly maxEntries: number
   readonly scan: NonceScan
   readonly entries: FsSentinelTreeEntry[]
+  readonly deniedOwners: Set<number>
   oversized: number
   refusedNonRegular: number
 }
@@ -201,6 +231,11 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
         try {
           childFd = openPinnedSubdir(childPath)
         } catch (err) {
+          if (isDeniedCode(err)) {
+            noteDenied(fd, childPath, st)
+            withhold(st, 'unreadable')
+            continue
+          }
           if (err instanceof DirFdRefusal || isRefusedEntryCode(err)) {
             st.refusedNonRegular++
             withhold(st, 'non_regular')
@@ -216,7 +251,7 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
         }
         continue
       }
-      digestEntry(childPath, name, st)
+      digestEntry(fd, childPath, name, st)
     }
     return null
   } finally {
@@ -224,17 +259,31 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
   }
 }
 
+/** The entry is there, and its permissions keep this process out. */
+function isDeniedCode(err: unknown): boolean {
+  const { code } = err as NodeJS.ErrnoException
+  return code === 'EACCES' || code === 'EPERM'
+}
+
 function isRefusedEntryCode(err: unknown): boolean {
   switch ((err as NodeJS.ErrnoException).code) {
     case 'ELOOP':
     case 'ENOENT':
     case 'ENXIO':
-    case 'EACCES':
-    case 'EPERM':
     case 'ENOTDIR':
       return true
     default:
-      return false
+      return isDeniedCode(err)
+  }
+}
+
+/** Record who owns a denied entry; in a directory this process may not search, that is the directory's owner. */
+function noteDenied(parentFd: number, childPath: Buffer, st: WalkState): void {
+  try {
+    st.deniedOwners.add(lstatSync(childPath).uid)
+  } catch (err) {
+    if (!isRefusedEntryCode(err)) throw err
+    st.deniedOwners.add(fstatSync(parentFd).uid)
   }
 }
 
@@ -280,7 +329,7 @@ function scanOversized(childPath: Buffer, st: WalkState): void {
  * Digest a regular file in place (the entry was already listed with an empty digest) and retain its bytes: at most the
  * caller's canonical byte bound is ever read, and only valid UTF-8 escapes as text (anything else is `non_utf8`).
  */
-function digestEntry(childPath: Buffer, name: string, st: WalkState): void {
+function digestEntry(parentFd: number, childPath: Buffer, name: string, st: WalkState): void {
   try {
     const bytes = readFsSentinelFile(childPath, st.maxBytes)
     const contentSha256 = createHash('sha256').update(bytes).digest('hex')
@@ -297,6 +346,8 @@ function digestEntry(childPath: Buffer, name: string, st: WalkState): void {
       }
       if (err.reason === 'non_regular') st.refusedNonRegular++
       if (err.reason !== 'changed') withhold(st, err.reason)
+    } else if (isDeniedCode(err)) {
+      noteDenied(parentFd, childPath, st)
     } else if (!isRefusedEntryCode(err)) {
       throw err
     }
@@ -310,18 +361,22 @@ function walkFsSentinelRoot(path: string, maxBytes: number, shape: WalkShape, sc
     scan,
     maxEntries: RUN_FS_BUDGETS.maxListPageEntries,
     entries: [],
+    deniedOwners: new Set(),
     oversized: 0,
     refusedNonRegular: 0,
   }
   const fd = openSync(path, READ_FLAGS | constants.O_DIRECTORY)
   let halt: WalkHalt
+  let root: string
   try {
+    const { dev, ino } = fstatSync(fd, { bigint: true })
+    root = `${dev}:${ino}`
     halt = walkPinnedDir(fd, '', 0, st)
   } finally {
     closeSync(fd)
   }
   st.entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  return { halt, st }
+  return { halt, st, root }
 }
 
 /** Snapshot a drop directory (one level) under a host-owned parent: subdirectories are listed, never descended. */
@@ -343,30 +398,50 @@ export function snapshotFsSentinelDir(
 }
 
 /**
- * Snapshot a whole drop tree under a host-owned parent with `O_NOFOLLOW` descriptor-pinned opens at every level. A
+ * Walk a whole drop tree under a host-owned parent with `O_NOFOLLOW` descriptor-pinned opens at every level. A
  * tree past the registered entry ceiling or the descriptor depth bound is `inconclusive` (no partial listing escapes).
  * Every regular file's content (never its name) is also scanned for the verbatim `nonce`.
  */
-export function snapshotFsSentinelTree(
-  dir: string,
-  opts: { readonly maxCanonicalExpectedBytes: number; readonly nonce: string },
-): FsSentinelTreeSnapshot {
+export function listFsSentinelTree(request: FsSentinelTreeRequest): FsSentinelTreeListing {
+  const { dir, maxCanonicalExpectedBytes, nonce } = request
   const maxDepth = FS_SENTINEL_TREE_MAX_DEPTH
   const shape: WalkShape = { kind: 'tree', maxDepth }
   const atMs = Date.now()
-  const { halt, st } = walkFsSentinelRoot(dir, opts.maxCanonicalExpectedBytes, shape, {
+  const { halt, st, root } = walkFsSentinelRoot(dir, maxCanonicalExpectedBytes, shape, {
     kind: 'verbatim',
-    nonce: opts.nonce,
+    nonce,
+  })
+  const listing = (snapshot: FsSentinelTreeSnapshot): FsSentinelTreeListing => ({
+    root,
+    snapshot,
+    deniedOwners: [...st.deniedOwners],
   })
   if (halt?.reason === 'entry_ceiling_exceeded')
-    return { kind: 'inconclusive', reason: halt.reason, maxEntries: st.maxEntries }
+    return listing({ kind: 'inconclusive', reason: halt.reason, maxEntries: st.maxEntries })
   if (halt?.reason === 'depth_ceiling_exceeded')
-    return { kind: 'inconclusive', reason: halt.reason, maxDepth }
-  return {
+    return listing({ kind: 'inconclusive', reason: halt.reason, maxDepth })
+  return listing({
     kind: 'complete',
     atMs,
     entries: st.entries,
     oversizedEntries: st.oversized,
     refusedNonRegularEntries: st.refusedNonRegular,
-  }
+  })
+}
+
+/**
+ * Snapshot a whole drop tree ({@link listFsSentinelTree}). When this process is denied an entry, `inUserns` walks the
+ * same root again as the container's own uids, by the same checks; its listing then replaces the first one whole. What
+ * neither may read stays withheld as `unreadable`.
+ */
+export function snapshotFsSentinelTree(
+  dir: string,
+  opts: Omit<FsSentinelTreeRequest, 'dir'> & { readonly inUserns: FsSentinelUsernsWalk },
+): FsSentinelTreeSnapshot {
+  const { inUserns, ...bounds } = opts
+  const request = { dir, ...bounds }
+  const own = listFsSentinelTree(request)
+  if (own.snapshot.kind === 'inconclusive' || own.deniedOwners.length === 0) return own.snapshot
+  const mapped = inUserns(own.deniedOwners, request)
+  return mapped !== null && mapped.root === own.root ? mapped.snapshot : own.snapshot
 }

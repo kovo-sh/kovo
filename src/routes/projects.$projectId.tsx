@@ -1,19 +1,16 @@
 import { createFileRoute, Link, notFound, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { projectData, removeProject, removeProjectAsset, testPersonaAuthAction } from '../actions.ts'
-import { getProjectScheduleAction } from '../actions-schedules.ts'
+import { projectData, removeProject, testPersonaAuthAction } from '../actions.ts'
 import { isRunDeleteBlocked } from '../shared/run-status.ts'
 import { leftOnDiskMessage } from '../components/left-on-disk.ts'
 import { Icon } from '../components/run/icons.tsx'
 import { formatCount } from '../components/run-state.ts'
 import { ProjectEditModal } from '../components/project/ProjectEditModal.tsx'
-import { ProjectGuardrailsTab } from '../components/project/ProjectGuardrailsTab.tsx'
-import { ProjectInventoryTab } from '../components/project/ProjectInventoryTab.tsx'
+import { ProjectLabTab } from '../components/project/ProjectLabTab.tsx'
 import { ProjectNewRunSheet } from '../components/project/ProjectNewRunSheet.tsx'
 import { ProjectOverviewTab } from '../components/project/ProjectOverviewTab.tsx'
 import { ProjectPersonasTab } from '../components/project/ProjectPersonasTab.tsx'
 import { ProjectRunsTab } from '../components/project/ProjectRunsTab.tsx'
-import { ProjectScheduleAlertsPanel } from '../components/project/ProjectScheduleAlertsPanel.tsx'
 import { ProjectSourcesTab } from '../components/project/ProjectSourcesTab.tsx'
 import type { PersonaTestState, ProjectLoaderData, ProjectTabId } from '../components/project/types.ts'
 import { isProjectTab, PROJECT_TABS, safeHost } from '../components/project/types.ts'
@@ -67,7 +64,8 @@ function normalizeSyncErrorCode(raw: string): SyncErrorCode {
 
 export const Route = createFileRoute('/projects/$projectId')({
   validateSearch: (search: Record<string, unknown>): ProjectSearch => ({
-    ...(isProjectTab(search.tab) ? { tab: search.tab } : {}),
+    // Set even when unknown: the router keeps a raw `?tab=` that is only left out, and a retired tab has no panel.
+    tab: isProjectTab(search.tab) ? search.tab : undefined,
     ...(search.newRun === '1' || search.newRun === 1 || search.newRun === true ? { newRun: '1' } : {}),
     ...(typeof search.syncError === 'string' && search.syncError.trim().length > 0
       ? { syncError: normalizeSyncErrorCode(search.syncError) }
@@ -82,10 +80,8 @@ export const Route = createFileRoute('/projects/$projectId')({
     },
   },
   loader: async ({ params }): Promise<ProjectLoaderData> => {
-    const request = { data: { projectId: params.projectId } }
     try {
-      const [data, schedule] = await Promise.all([projectData(request), getProjectScheduleAction(request)])
-      return { ...data, schedule }
+      return await projectData({ data: { projectId: params.projectId } })
     } catch (err) {
       if (err instanceof Error && /project not found/i.test(err.message)) throw notFound()
       throw err
@@ -137,13 +133,11 @@ function HeaderSeedSummary({ seeds }: { seeds: readonly string[] }) {
 const PROJECT_TABPANEL_ID = 'project-tabpanel'
 const projectTabId = (tab: ProjectTabId) => `project-tab-${tab}`
 
-/** Count noun for a tab's screen-reader label ("Inventory, 24 hosts"). */
+/** Count noun for a tab's screen-reader label ("Runs, 24 runs"). */
 const TAB_COUNT_NOUN: Partial<Record<ProjectTabId, [string, string]>> = {
   runs: ['run', 'runs'],
-  inventory: ['host', 'hosts'],
   personas: ['account', 'accounts'],
   sources: ['spec', 'specs'],
-  guardrails: ['write rule', 'write rules'],
 }
 
 /**
@@ -232,7 +226,7 @@ function ProjectTabStrip({ activeTab, tabCounts, onSelectTab }: {
           const isActive = activeTab === tab.id
           const count = tabCounts[tab.id]
           const noun = TAB_COUNT_NOUN[tab.id]
-          // Explicit name so the badge never fuses with the label ("Inventory24").
+          // Explicit name so the badge never fuses with the label ("Runs24").
           const accessibleName = typeof count === 'number'
             ? [tab.label, [formatCount(count), noun ? (count === 1 ? noun[0] : noun[1]) : ''].filter(Boolean).join(' ')].join(', ')
             : undefined
@@ -439,13 +433,10 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
     }
   }
 
-  const allowlistCount = (project.sandboxWriteAllowlist ?? []).length
   const tabCounts: Partial<Record<ProjectTabId, number>> = {
     runs: runs.length,
-    inventory: assets.length,
     personas: personas.length,
     sources: specs.length,
-    ...(allowlistCount > 0 ? { guardrails: allowlistCount } : {}),
   }
 
   return (
@@ -460,7 +451,6 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
           <h1 className="min-w-[4ch] truncate text-[13.5px] font-semibold tracking-[-0.005em] text-fg" title={project.name}>
             {project.name}
           </h1>
-          {project.environment === 'local-lab' && <Badge variant="warn">Local Lab</Badge>}
           <HeaderSeedSummary seeds={project.seeds} />
           <div className="ml-auto flex flex-none items-center gap-1.5">
             <Button
@@ -552,30 +542,18 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
           data-slot="project-tabpanel"
         >
           {activeTab === 'overview' && (
-            <>
-              <ProjectOverviewTab
-                key={project.id}
-                data={data}
-                onSelectTab={selectTab}
-                onNewRun={() => setNewRunOpen(true)}
-              />
-              <ProjectScheduleAlertsPanel projectId={project.id} schedule={data.schedule} />
-            </>
+            <ProjectOverviewTab
+              key={project.id}
+              data={data}
+              onSelectTab={selectTab}
+              onNewRun={() => setNewRunOpen(true)}
+            />
           )}
           {activeTab === 'runs' && (
             <ProjectRunsTab
               key={project.id}
               data={data}
               onNewRun={() => setNewRunOpen(true)}
-            />
-          )}
-          {activeTab === 'inventory' && (
-            <ProjectInventoryTab
-              key={project.id}
-              data={data}
-              onDeleteAsset={assetId =>
-                removeProjectAsset({ data: { requestId: crypto.randomUUID(), projectId: project.id, assetId } })
-              }
             />
           )}
           {activeTab === 'personas' && (
@@ -599,7 +577,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
             />
           )}
           {activeTab === 'sources' && <ProjectSourcesTab key={project.id} data={data} />}
-          {activeTab === 'guardrails' && <ProjectGuardrailsTab key={project.id} data={data} />}
+          {activeTab === 'lab' && <ProjectLabTab key={project.id} data={data} />}
         </div>
       </div>
 

@@ -11,23 +11,14 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { sqliteCheckOf } from '../src/server/runtime/lab-copy-gate/databases.ts'
-import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
+import { sqliteCheckCommand, sqliteCheckIn } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { ownSortOrder } from './helpers/own-sort-order.ts'
 
-const never = new AbortController().signal
-
-/** An engine that runs a command on this computer. */
-class Here extends Engine {
-  constructor() {
-    super('/none')
-  }
-
-  override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
-    const [, ...args] = cmd
-    const { status, stdout, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8' })
-    return { exitCode: status ?? -1, stdout, stderr }
-  }
+/** Runs the check of a file on this computer. */
+async function checked(file: string) {
+  const [, ...args] = sqliteCheckCommand(file).cmd
+  const { status, stdout } = spawnSync(process.execPath, args, { encoding: 'utf8' })
+  return sqliteCheckIn({ exitCode: status ?? -1, stdout })
 }
 
 function scratch(t: TestContext): (name: string) => string {
@@ -39,7 +30,6 @@ const sortOwn = (file: string): unknown =>
   execFileSync(process.execPath, ['-e', ownSortOrder(file)], {
     stdio: ['ignore', 'pipe', 'ignore'],
   })
-const checked = (file: string) => sqliteCheckOf(new Here(), 'reader', file, never)
 
 const TABLES = `CREATE TABLE "a ""b""" (c TEXT); CREATE INDEX plain ON "a ""b""" (c); INSERT INTO "a ""b""" VALUES ('x')`
 

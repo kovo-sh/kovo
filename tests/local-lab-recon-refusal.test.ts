@@ -30,7 +30,7 @@ function labGrant() {
   } as unknown as Run
   const host = {
     storage: {
-      project: () => ({ environment: 'local-lab', tenantId: 't1' }),
+      project: () => ({ seeds: [LAB_ORIGIN], tenantId: 't1' }),
       scopePolicy: () => ({}),
       run: () => run,
       worker: () => undefined,

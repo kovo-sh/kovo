@@ -17,10 +17,7 @@ import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 import {
-  authorizeStateChange,
-  buildStateChangeFingerprint,
-  evaluateTier3Approval,
-  StateChangeApprovalLedger,
+  buildStateChangeFingerprint, StateChangeApprovalLedger
 } from '../src/server/boundary/transport/approval-judge.ts'
 import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -31,21 +28,16 @@ import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-swi
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   classifyRequestMutation,
-  RequestAdmissionEngine,
-  tier3ApprovalRequired,
+  RequestAdmissionEngine
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import {
   detectMethodOverride,
   evaluateScopeRequest,
-  isVerifiedReadOnlyGraphqlQuery,
-  requestCarriesTenantTag,
-  tenantTagForRun,
+  isVerifiedReadOnlyGraphqlQuery
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import type { Run } from '../src/server/store.ts'
-import { registerStateChangeGrant } from '../src/server/tier3-approval.ts'
-import type { BurstApprovalInstances } from '../src/server/tier3-approval.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -57,7 +49,6 @@ function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
     mode: 'prod_readonly',
     targetOrigins: [APP_ORIGIN],
     routeDenylist: ['/billing/charge'],
-    tenantTag: tenantTagForRun('run-movec-1'),
     runId: 'run-movec-1',
     ...overrides,
   }
@@ -177,134 +168,38 @@ test('R2-H-1: effective HTTP verb detects override headers and _method query/for
   assert.equal(getOverride.effectiveMethod, 'DELETE')
 })
 
-test('R2-H-1: derived staging_isolated never auto-approves override carriers or host-injected run-tag headers alone', async () => {
-  const tag = tenantTagForRun('run-r2h1')
-  const scope = makeScope({ mode: 'staging_isolated', tenantTag: tag, runId: 'run-r2h1' })
-
-  // Host-injected x-kovo-tenant-tag header alone does NOT prove tenant isolation on derived staging runs
-  assert.equal(
-    requestCarriesTenantTag(
-      {
-        origin: APP_ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/items/42',
-        headers: { 'x-kovo-tenant-tag': tag, 'x-kovo-run-id': 'run-r2h1' },
-        body: '{"status":"archived"}',
-      },
-      tag,
-      { ignoreHostInjected: true },
-    ),
-    false,
-  )
-  assert.equal(
-    evaluateScopeRequest(
-      { ...scope, derivedEnvironmentMode: true },
-      {
-        origin: APP_ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/items/42',
-        headers: { 'x-kovo-tenant-tag': tag, 'x-kovo-run-id': 'run-r2h1' },
-        body: '{"status":"archived"}',
-      },
-    ).allowed,
-    false,
-  )
-  // Real target-visible tag in path/body DOES satisfy requestCarriesTenantTag
-  assert.equal(
-    requestCarriesTenantTag(
-      {
-        origin: APP_ORIGIN,
-        method: 'POST',
-        pathAndQuery: `/api/items?tenant=${tag}1`,
-        body: '{"name":"ok"}',
-      },
-      tag,
-    ),
-    true,
-  )
-
+test('R2-H-1: a stored non-lab run never changes state, with or without an override carrier', () => {
   const engine = new RequestAdmissionEngine({ env: {} })
-  // Derived staging_isolated (approvalPolicy present -> explicitEnvironmentMode=false)
-  const derivedGrant = makeAdmissionGrant({
-    scopePolicy: scope,
-    approvalPolicy: 'auto_review',
-    isStateChangeApproved: tier3ApprovalRequired,
-  })
-
-  // 1. Host-injected tag header alone MUST escalate (require_approval), not auto-approve
-  const hostTagOnly = engine.admit(
+  const json = { 'content-type': 'application/json' }
+  const sends = [
+    { label: 'plain write', headers: json, body: '{"name":"live-user-record"}' },
+    { label: 'override header', headers: { 'X-HTTP-Method-Override': 'DELETE', ...json }, body: '{}' },
     {
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/42',
-      headers: { 'x-kovo-tenant-tag': tag, 'content-type': 'application/json' },
-      body: '{"name":"live-user-record"}',
-    },
-    derivedGrant,
-  )
-  assert.equal(hostTagOnly.outcome, 'require_approval')
-  assert.equal(hostTagOnly.reasonCode, 'approval_required')
-
-  // 2. Even WITH a path tenant tag, POST + X-HTTP-Method-Override: DELETE MUST escalate!
-  const overrideHeader = engine.admit(
-    {
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: `/api/items/42?tenant=${tag}1`,
-      headers: { 'X-HTTP-Method-Override': 'DELETE', 'content-type': 'application/json' },
-      body: '{}',
-    },
-    derivedGrant,
-  )
-  assert.equal(overrideHeader.outcome, 'require_approval')
-  assert.equal(overrideHeader.classification?.isStructuralMutation, true)
-  assert.equal(overrideHeader.classification?.effectiveMethod, 'DELETE')
-
-  // 3. Even WITH a path tenant tag, POST + _method=DELETE form field MUST escalate!
-  const overrideForm = engine.admit(
-    {
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: `/api/items/42?tenant=${tag}1`,
+      label: 'override form field',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: '_method=DELETE',
     },
-    derivedGrant,
-  )
-  assert.equal(overrideForm.outcome, 'require_approval')
-
-  // 4. An operator POST pattern MUST NEVER authorize a POST carrying X-HTTP-Method-Override: DELETE
-  const postPattern = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/api/items/*' }]
-  const judgeVerdict = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/42',
-    headers: { 'X-HTTP-Method-Override': 'DELETE' },
-    approvedPatterns: postPattern,
-    offline: true,
-  })
-  assert.equal(judgeVerdict.decision, 'escalate_human')
-  assert.equal(judgeVerdict.stage, 'hard_escalation')
-
-  const authVerdict = authorizeStateChange({
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/items/42',
-    context: {
-      headers: { 'x-http-method-override': 'DELETE' },
-      hasMethodOverride: true,
-    },
-    approvedPatterns: postPattern,
-  })
-  assert.equal(authVerdict.approved, false)
+  ]
+  for (const mode of ['staging_isolated', 'prod_readonly'] as const) {
+    const grant = makeAdmissionGrant({
+      scopePolicy: makeScope({ mode }),
+      approvalPolicy: 'auto_review',
+      isStateChangeApproved: () => assert.fail('no approval can widen a read-only environment'),
+    })
+    for (const { label, headers, body } of sends) {
+      const request = { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', headers, body }
+      const decision = engine.admit(request, grant)
+      assert.equal(decision.outcome, 'deny', `${mode}: ${label}`)
+      assert.equal(decision.reasonCode, 'readonly_environment', `${mode}: ${label}`)
+    }
+  }
 })
 
 // ============================================================================
-// 2. H-3: Confirmed GraphQL endpoints, override denial, strict JSON in judge
+// 2. H-3: Confirmed GraphQL endpoints, override denial
 // ============================================================================
 
-test('H-3: GraphQL read-only requires confirmed endpoints, denies method overrides & loose media types, and judge reuses strict JSON', async () => {
+test('H-3: GraphQL read-only requires confirmed endpoints, denies method overrides & loose media types', () => {
   const readQuery = JSON.stringify({ query: 'query Viewer { viewer { id } }' })
 
   // 1. When confirmedGraphqlEndpoints is empty, even `/graphql` is denied
@@ -398,36 +293,13 @@ test('H-3: GraphQL read-only requires confirmed endpoints, denies method overrid
   }, makeAdmissionGrant({ scopePolicy: strictScope }))
   assert.equal(dupHdr.outcome, 'deny')
   assert.equal(dupHdr.reasonCode, 'invalid_header')
-
-  // 7. Judge reuses strict JSON validator: escaped mutation hint & duplicate keys escalate instead of benign fast-path
-  const escapedSearch = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/search',
-    headers: { 'content-type': 'application/json' },
-    bodyPreview: '{"action":"\\u0064elete","q":"users"}',
-    offline: true,
-  })
-  assert.equal(escapedSearch.decision, 'escalate_human')
-
-  const dupKeySearch = await evaluateTier3Approval({
-    policy: 'auto_review',
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/search',
-    headers: { 'content-type': 'application/json' },
-    bodyPreview: '{"q":"safe","q":"also-safe"}',
-    offline: true,
-  })
-  assert.equal(dupKeySearch.decision, 'escalate_human')
 })
 
 // ============================================================================
-// 3. H-4: Headers digest in fingerprint & malformed-multipart pattern refusal
+// 3. H-4: Headers digest in fingerprint
 // ============================================================================
 
-test('H-4: headers digest binds fingerprints and operator patterns refuse malformed multipart', () => {
+test('H-4: headers digest binds fingerprints', () => {
   // 1. Canonical headers digest is case- and order-insensitive, but distinct on different values
   assert.equal(
     computeApprovalHeadersDigest({ 'X-Role': 'viewer', 'Content-Type': 'application/json' }),
@@ -450,13 +322,12 @@ test('H-4: headers digest binds fingerprints and operator patterns refuse malfor
 
   // Ledger grant bound to headers refuses consumption with mutated headers
   const ledger = new StateChangeApprovalLedger()
-  const burst: BurstApprovalInstances = new Map()
   const run = makeFakeRun()
-  registerStateChangeGrant(ledger, burst, run, {
-    origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
-    headers: { 'x-role': 'viewer' }, bodyPreview: '{"a":1}',
+  ledger.grant({
+    runId: run.id, scopeRevision: run.scopeRevision, origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
+    headers: { 'x-role': 'viewer' }, body: '{"a":1}',
     headersDigest: computeApprovalHeadersDigest({ 'x-role': 'viewer' }), assignmentId: 'asg-1',
-  })
+  }, { expiresAt: Date.now() + 60_000 })
   assert.equal(
     ledger.consume({
       runId: run.id, origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items',
@@ -470,19 +341,6 @@ test('H-4: headers digest binds fingerprints and operator patterns refuse malfor
       scopeRevision: run.scopeRevision, headers: { 'X-Role': 'viewer' }, body: '{"a":1}', assignmentId: 'asg-1',
     }),
     true,
-  )
-
-  // 2. Operator pattern must NOT approve malformed multipart when headers are passed in context
-  const uploadPattern = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/upload' }]
-  assert.equal(
-    authorizeStateChange({
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/upload',
-      context: { headers: { 'content-type': 'multipart/form-data' }, hasMultipart: true },
-      approvedPatterns: uploadPattern,
-    }).approved,
-    false,
   )
 })
 

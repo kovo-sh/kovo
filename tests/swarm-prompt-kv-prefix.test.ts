@@ -22,6 +22,7 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { V8_PERSONAS } from '../src/server/verify/coding-prove/oracle-spec-v8-rows.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const KB4 = 4096
 const oracleNames = ORACLE_SPEC_REGISTRY.map(spec => spec.canonicalName)
@@ -214,7 +215,7 @@ describe('capability manifest run facts: Tier-1 head byte-identical across run t
   type Persona = { id: string; tenant: string; role: string }
   const variant = (personas: readonly Persona[], oracles: readonly string[]) =>
     ({
-      repo: null,
+      repo: sourceRepoPort(),
       allowedOrigins: ['http://a.test'],
       personas: personas.map(p => ({ ...p, authenticated: true })),
       kernel: { listOracles: () => oracles },

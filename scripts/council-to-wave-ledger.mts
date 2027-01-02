@@ -6,6 +6,7 @@
  *
  *   node scripts/council-to-wave-ledger.mts (--dag <dag.json> | --blueprint <blueprint.md>) --wave-id <id>
  *     --decision <approval tag> [--room recall] [--depends-on <wave,…>] [--ledger <path>] [--state-dir <dir>]
+ *     [--post-land-trigger-cmd <shell command>] [--post-land-relay-room <room> --post-land-relay-message <text>]
  *     [--replace] [--dry-run] [--json]
  *
  * Input: a kovo-dispatch DAG (`[job…]` or `{title?, jobs:[job…]}`; brief paths relative to the file), or the single
@@ -25,15 +26,29 @@
  * drainer re-lints ledger briefs strictly). An existing wave id with a different plan is refused unless `--replace`;
  * an identical plan is a no-op (its `approvedAt` and launches are kept). The ledger is updated atomically under its
  * lock, then `<state>/drainer-wake.stamp` is published and the drainer nudged (`signalDrainerWake`), unless --dry-run.
+ *
+ * Post-land barrier: any `--post-land-*` flag also registers ONE `wave_barrier` trigger `council-wave:<wave-id>` over all
+ * compiled streams in `<state>/post-land-triggers.json` (scripts/post-land-orchestrator.mts: the command becomes its
+ * `remoteVerifyCmd`, the room + message its `onPassRelay`; `$SHA`, `$SHORT_SHA` and `$TRIGGER_ID` in the message are
+ * filled in there). Both files change together or not at all, and the barrier is written first, so the drainer never
+ * sees a wave without it. Re-running is a no-op; a different barrier needs `--replace` (lib/council-wave-barrier.mts).
  * Exit: 0 ok, 1 refused, 2 usage.
  */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import {
+  type BarrierPlan,
+  type BarrierRequest,
+  planWaveBarrier,
+  withTriggersFile,
+} from './lib/council-wave-barrier.mts'
 import { KERNEL_FENCE_GLOBS } from './lib/dispatch-lease-overrun.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
+import { readFileTextOrNull } from './lib/file-lock.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { TRIGGERS_FILENAME } from './post-land-orchestrator.mts'
 import {
   WAVE_JOB_MODELS,
   WAVE_LEDGER_FILE,
@@ -447,6 +462,7 @@ export function mergeCompiledWaves(
 const USAGE =
   'usage: node scripts/council-to-wave-ledger.mts (--dag <dag.json> | --blueprint <blueprint.md>) --wave-id <id>\n' +
   '         --decision <approval tag> [--room recall] [--depends-on <wave,…>] [--ledger <path>] [--state-dir <dir>]\n' +
+  '         [--post-land-trigger-cmd <cmd>] [--post-land-relay-room <room> --post-land-relay-message <text>]\n' +
   '         [--replace] [--dry-run] [--json]\n'
 
 class UsageError extends Error {}
@@ -457,6 +473,24 @@ const csv = (v: string | undefined) =>
     .map(s => s.trim())
     .filter(Boolean)
 
+/** The `--post-land-*` flags: none, or a barrier with a verify command and / or a complete relay. */
+function barrierRequest(flags: {
+  'post-land-trigger-cmd'?: string
+  'post-land-relay-room'?: string
+  'post-land-relay-message'?: string
+}): BarrierRequest {
+  for (const [name, value] of Object.entries(flags))
+    if (value !== undefined && !value.trim()) throw new UsageError(`--${name} must be non-empty`)
+  const cmd = flags['post-land-trigger-cmd']
+  const room = flags['post-land-relay-room']
+  const message = flags['post-land-relay-message']
+  if ((room === undefined) !== (message === undefined))
+    throw new UsageError('--post-land-relay-room and --post-land-relay-message go together')
+  const relay = room === undefined || message === undefined ? null : { room: room.trim(), message }
+  if (cmd === undefined && relay === null) return { kind: 'none' }
+  return { kind: 'register', remoteVerifyCmd: cmd?.trim() ?? null, onPassRelay: relay }
+}
+
 function parseDagJson(text: string, source: string): unknown {
   try {
     return JSON.parse(text)
@@ -464,6 +498,10 @@ function parseDagJson(text: string, source: string): unknown {
     throw new CouncilWaveError([`${source} is not valid JSON: ${messageOf(err)}`])
   }
 }
+
+/** The registered barrier as reported to the operator (a function, so the closure-assigned plan keeps its type). */
+const barrierReport = (plan: BarrierPlan, file: string) =>
+  plan.kind === 'planned' ? { id: plan.id, action: plan.action, file } : null
 
 export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): number {
   const out = (s: string) => process.stdout.write(`${s}\n`)
@@ -479,6 +517,9 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
         room: { type: 'string' },
         decision: { type: 'string' },
         'depends-on': { type: 'string' },
+        'post-land-trigger-cmd': { type: 'string' },
+        'post-land-relay-room': { type: 'string' },
+        'post-land-relay-message': { type: 'string' },
         ledger: { type: 'string' },
         'state-dir': { type: 'string' },
         replace: { type: 'boolean', default: false },
@@ -496,6 +537,11 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
       throw new UsageError('pass exactly one of --dag <dag.json> or --blueprint <blueprint.md>')
     for (const name of ['wave-id', 'decision'] as const)
       if (!values[name]?.trim()) throw new UsageError(`--${name} is required`)
+    const request = barrierRequest({
+      'post-land-trigger-cmd': values['post-land-trigger-cmd'],
+      'post-land-relay-room': values['post-land-relay-room'],
+      'post-land-relay-message': values['post-land-relay-message'],
+    })
     const source = resolve(values.dag ?? values.blueprint ?? '')
     const text = readFileSync(source, 'utf8')
     const doc = values.dag !== undefined ? parseDagJson(text, source) : extractBlueprintDag(text)
@@ -515,14 +561,36 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
       at: new Date().toISOString(),
       note: `council-to-wave-ledger ${values.dag !== undefined ? 'dag' : 'blueprint'} ${basename(source)}`,
     }
-    let actions: Record<string, MergeAction> = {}
-    if (values['dry-run']) actions = mergeCompiledWaves(loadLedger(ledgerPath), waves, opts).actions
-    else
-      updateLedger(ledgerPath, fresh => {
-        const merged = mergeCompiledWaves(fresh, waves, opts)
-        actions = merged.actions
-        return merged.ledger
+    const triggersPath = join(stateDir, TRIGGERS_FILENAME)
+    const merge = (fresh: WaveLedger, triggersText: string | null) => {
+      const merged = mergeCompiledWaves(fresh, waves, opts)
+      const plan = planWaveBarrier(triggersText, {
+        request,
+        waveId: values['wave-id']?.trim() ?? '',
+        streams: waves.flatMap(w => w.streams),
+        anchors: waves.map(w => merged.ledger.waves[w.wave].registeredAt),
+        replace: values.replace,
       })
+      if (plan.kind === 'refused') throw new CouncilWaveError([plan.detail])
+      return { ...merged, plan }
+    }
+    let actions: Record<string, MergeAction> = {}
+    let barrier: BarrierPlan = { kind: 'none' }
+    if (values['dry-run']) {
+      const merged = merge(loadLedger(ledgerPath), readFileTextOrNull(triggersPath))
+      actions = merged.actions
+      barrier = merged.plan
+    } else
+      withTriggersFile(triggersPath, (triggersText, publish) => {
+        updateLedger(ledgerPath, fresh => {
+          const merged = merge(fresh, triggersText)
+          actions = merged.actions
+          barrier = merged.plan
+          publish(merged.plan)
+          return merged.ledger
+        })
+      })
+    const trigger = barrierReport(barrier, triggersPath)
     const wakeStamp = values['dry-run'] ? null : join(stateDir, 'drainer-wake.stamp')
     if (wakeStamp !== null)
       signalDrainerWake({
@@ -534,7 +602,14 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
       const rows = waves.map(w => ({ ...w, action: actions[w.wave] }))
       out(
         JSON.stringify(
-          { ok: true, dryRun: values['dry-run'], ledger: ledgerPath, wakeStamp, waves: rows },
+          {
+            ok: true,
+            dryRun: values['dry-run'],
+            ledger: ledgerPath,
+            wakeStamp,
+            waves: rows,
+            postLandTrigger: trigger,
+          },
           null,
           2,
         ),
@@ -545,6 +620,7 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
           `WAVE_COMPILED ${w.wave} action=${actions[w.wave]} room=${w.room} deps=${w.deps.join(',') || '-'} ` +
             `streams=${w.streams.join(',')}`,
         )
+      if (trigger) out(`WAVE_BARRIER ${trigger.id} action=${trigger.action} file=${trigger.file}`)
       out(wakeStamp ? `DRAINER_WAKE ${wakeStamp}` : `DRY_RUN ${ledgerPath} not written`)
     }
     return 0

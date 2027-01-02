@@ -41,6 +41,7 @@ If an update does not work, its error says whether the version before can still 
 `remediation[].command` is `kovo upgrade --back --json`, which puts back the copy that Kovo saved before it changed the
 database. What was done in Kovo since the update is lost to the older version, so it answers `needs_human` first: ask the
 user, and only after a yes run its last `remediation[].command`. Then run the commands it returns, which install and start the version before.
+When `message` says that the key of the AI model has to be given again, tell the user that before the yes; the answer after it says where.
 That version can start the labs again. Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's:
 relay what `message` says about it. When `kovo lab boot` commands come first in that `remediation[]`, advise the user to settle those labs
 first: run each one only after the user confirmed its folder, then go back again. The last command goes back all the same. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it:
@@ -299,6 +300,14 @@ Docker can start the apps in the labs of other apps again, without their network
 it. A lab of another app of which nothing runs stays off until `kovo lab boot --json` in its app folder, unless `kovo down` or an
 update stopped it, or its start was cut off: those come back too. A lab that Kovo may not start, or that could not be restored, is stopped, and its data stays. When there is not enough memory
 for all of them, the rest stay off. A warning with the code `lab_stays_off` names each lab and its command.
+The warning also says when Kovo may not read a file about the lab: `sudo kovo` leaves such files, so never run `kovo` with `sudo`.
+That keeps only this lab off. Relay which file it is and whose, and run `kovo setup --json` once the user has given it back. For the app
+that setup tests, `data.live.kind` is `lab_unreadable` then.
+One that still waits for its turn has a warning with the code `lab_waits`. Kovo has not started it yet. If Docker has started its app
+already, the app runs without what Kovo runs beside it until that turn, and the warning says so. It also says when Kovo cannot use a lab
+although its containers run, for example because its last start was cut off. You need not wait for the turn:
+`kovo lab boot` starts it at once, and after `kovo lab stop` or `kovo lab down` it stays off. If you boot another lab in its folder
+or around it meanwhile, it stays off, and Kovo says so once.
 
 A lab that was stopped with `kovo lab stop` stays stopped, also after a restart or an update: `data.live.kind` is then
 `lab_stopped`. It starts with `kovo lab boot --json`, or when the user says yes to `kovo setup` in a terminal.
@@ -399,6 +408,12 @@ instead. A host that stays blocked even then has a private address, or is a vend
   runs); `saved`; `skipped` (the user adds it later); `earlier_install` (the kept data of an earlier install has one,
   which setup looks for once Kovo runs); `refused` (the last key did not get into Kovo: `data.message` says why, and
   `data.modelKey.stage` where); `unknown` (setup's own state cannot be read).
+- A key that Kovo's server has lost (after a power cut) or that the provider refused: `kovo status --json` says so with
+  `data.next.step` `model_key`, `kovo doctor` has a row for it, and `kovo setup --json` asks for a new one by itself. While
+  another model still works, setup stays complete and a `model_key_lost` warning names the key and what to run.
+- The user repaired a refused key at its provider: run `kovo setup --json`. It tests the saved key once before it asks for
+  another one, and goes on when the key works. When the test gets no answer, or no money is left, it asks for nothing and a
+  `model_key_not_checked` warning says why; run it again later. Giving Kovo the same key again works, too.
 - A key can come at any time, also before Kovo runs, around a Windows restart, or while another setup is at work. Until
   Kovo has saved it, it waits in a file in `~/.kovo` that only the user can read (encrypted on Windows), then that file
   is deleted. A newer key replaces it; "later", a reset and an uninstall delete it.
@@ -479,9 +494,9 @@ dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
 When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
 (gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce; the findings
 Kovo saw live and judged, but did not prove, have a part of their own), `findings.json` (`level` tells the two apart),
-`findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted, and the source lines of a finding
-are named, not quoted; the full evidence stays in the dashboard. To (re)write any run, use `kovo runs export <run-id> --json`
-(its `data.export.report` is the path); add `--repo <path>` when `data.export.kind` is `skipped` and the user names the repo.
+`findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend, proof attempts it could not finish). Secrets are
+redacted, and the source lines of a finding are named, not quoted; the full evidence stays in the dashboard. To
+(re)write any run, use `kovo runs export <run-id> --json` (its `data.export.report` is the path); add `--repo <path>` when `data.export.kind` is `skipped` and the user names the repo.
 
 ## Uninstall details
 

@@ -20,6 +20,8 @@
  */
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { randomInt } from 'node:crypto'
+import { err, isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
@@ -39,7 +41,7 @@ import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
+import { noAnswer, type NoAnswer } from './prove-transport-error.ts'
 import type { ProveWireBody } from './prove-http-body.ts'
 import { mapProveWireBodyText, proveWireBodyRequestText } from './prove-recorded-wire-body.ts'
 
@@ -90,17 +92,15 @@ function withoutOperationKey(
   raw: ProveRawWire,
   resolvedText: string | undefined,
   multipartParts: ProveWireBody['multipartParts'],
-): Pick<ProveRawWire, 'url' | 'headers'> {
+): Result<Pick<ProveRawWire, 'url' | 'headers'>, NoAnswer> {
   const url = new URL(raw.url, targetOrigin)
   const path = `${url.pathname}${url.search}${url.hash}`
   const { method, headers } = raw
   const body = resolvedText ?? null
   const wire = translateSyntheticWireTarget({ method, path, headers, body, multipartParts })
-  if (!wire.ok) {
-    throw new ProveHttpTransportError(new SyntheticWireTargetError(wire).message, wire.errorCode)
-  }
-  if (wire.translated === null) return raw
-  return { url: `${url.origin}${wire.path}`, headers: asRawCallerHeaders(wire.headers) }
+  if (!wire.ok) return err(noAnswer(new SyntheticWireTargetError(wire).message, wire.errorCode))
+  if (wire.translated === null) return ok(raw)
+  return ok({ url: `${url.origin}${wire.path}`, headers: asRawCallerHeaders(wire.headers) })
 }
 
 /** The one handle resolver of a `kovo.http` hop and of its chain ablation decoy, both sent as `recipient`. */
@@ -109,25 +109,22 @@ export function resolveProveWire(
   mints: RoundState['mints'],
   recipient: NonceRecipient,
   raw: ProveRawWire,
-): ResolvedProveWire {
+): Result<ResolvedProveWire, NoAnswer> {
   const resolvedWireBody = raw.wireBody
     ? mapProveWireBodyText(raw.wireBody, t => replaceHandlesRaw(t, mints))
     : undefined
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
     : substituteBodyHandles(raw.body, raw.headers, mints)
-  const named = withoutOperationKey(
-    targetOrigin,
-    raw,
-    resolvedBody,
-    resolvedWireBody?.multipartParts,
-  )
-  const resolvedHref = substituteUrlHandles(named.url, targetOrigin, mints)
-  const resolvedUrl = new URL(resolvedHref)
-  const resolvedHeaders = Object.fromEntries(
-    Object.entries(named.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
-  )
-  return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody, recipient }
+  const parts = resolvedWireBody?.multipartParts
+  return mapResult(withoutOperationKey(targetOrigin, raw, resolvedBody, parts), named => {
+    const resolvedHref = substituteUrlHandles(named.url, targetOrigin, mints)
+    const resolvedUrl = new URL(resolvedHref)
+    const resolvedHeaders = Object.fromEntries(
+      Object.entries(named.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
+    )
+    return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody, recipient }
+  })
 }
 
 /** The prepared-hop pieces a decoy is derived from. */
@@ -148,21 +145,28 @@ interface ChainDecoyWire extends ChainDecoySource, ResolvedProveWire {
   readonly ledgerActor: string
 }
 
-/** A decoy the host declined to send in its hop's universe (`prove-host-dispatch.ts`): its ablation is `not_sent`. */
-export class ChainAblationNotSent extends Error {
-  readonly reason: AblationNotSentReason
-  constructor(reason: AblationNotSentReason) {
-    super(`chain ablation decoy not sent: ${reason}`)
-    this.name = 'ChainAblationNotSent'
-    this.reason = reason
+/** No decoy answer: none came, or the host declined to send one in the hop's universe (`prove-host-dispatch.ts`). */
+type ChainDecoyFailure =
+  | NoAnswer
+  | { readonly kind: 'declined'; readonly reason: AblationNotSentReason }
+
+/** Sends and records the decoy hop (its value is not read: the recorded exchange is the decoy's record). */
+type ChainDecoySend = (decoy: ChainDecoyWire) => Promise<Result<unknown, ChainDecoyFailure>>
+
+/** Why a decoy without an answer counts as `not_sent`; the real request still goes out after it. */
+function decoyNotSentReasonOf(
+  failure: ChainDecoyFailure,
+  signal: RoundState['signal'],
+): AblationNotSentReason {
+  switch (failure.kind) {
+    case 'declined':
+      return failure.reason
+    case 'no_answer':
+      return effectiveRoundSignal(signal).aborted ? 'deadline_exceeded' : 'egress_refused'
+    default:
+      return assertNever(failure, 'ChainDecoyFailure')
   }
 }
-
-/**
- * Sends and records the decoy hop; settles once its exchange is recorded (the resolved value is not read: the recorded
- * exchange is the decoy's record), rejects with a transport failure.
- */
-type ChainDecoySend = (decoy: ChainDecoyWire) => Promise<unknown>
 
 const DIGITS = '0123456789'
 const LOWER = 'abcdefghijklmnopqrstuvwxyz'
@@ -207,8 +211,7 @@ export function synthesizeChainDecoy(value: string): string | null {
  * hop carrying no chain value handle). The sent decoy's only record is its wire fact (`ablation_control` stamp, its
  * own exchange id, decoy `usedHandles`); an unsent one is counted by reason. No module-side outcome ledger is kept:
  * chain settlement reads ablation arms from the round's recorded exchanges, never from an unattested side table.
- * Only a transport failure of the decoy, or a fork twin that takes none (`ChainAblationNotSent`), is absorbed
- * (as `not_sent`); the real request still goes out after it.
+ * A {@link ChainDecoyFailure} is counted `not_sent`; the real request still goes out after it. A bug throws.
  */
 export async function sendChainDecoyFirst(
   state: RoundState,
@@ -246,18 +249,14 @@ export async function sendChainDecoyFirst(
   const headers = asRawCallerHeaders(rawHeaders)
   const method = (rawReq.method ?? 'GET').toUpperCase()
   const raw = { method, url: rawReq.url, headers, wireBody, body: rawBody }
-  try {
-    await send({
-      ...resolveProveWire(targetOrigin, state.mints, hop.recipient, raw),
-      ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
-      ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
-    })
-  } catch (err) {
-    if (err instanceof ChainAblationNotSent) return notSent(err.reason)
-    if (!(err instanceof ProveHttpTransportError)) throw err
-    return notSent(
-      effectiveRoundSignal(state.signal).aborted ? 'deadline_exceeded' : 'egress_refused',
-    )
-  }
+  const wire = resolveProveWire(targetOrigin, state.mints, hop.recipient, raw)
+  const sent = isErr(wire)
+    ? wire
+    : await send({
+        ...wire.value,
+        ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
+        ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
+      })
+  if (isErr(sent)) return notSent(decoyNotSentReasonOf(sent.error, state.signal))
   onCounter(CHAIN_ABLATION_SENT_COUNTER, 1)
 }

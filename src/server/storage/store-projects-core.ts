@@ -213,6 +213,8 @@ export abstract class ProjectsRepositoryCore {
    * so it is stored verbatim and never passed through `redact()`; only the stored content is redacted.
    * Lookup + insert/update run in one IMMEDIATE transaction so a concurrent writer on another
    * connection can neither interleave a duplicate row nor have its write silently lost.
+   * Omitting `origin` keeps the stored one (a repo re-sync knows nothing about the operator's Target origin);
+   * an explicit `null` clears it.
    */
   upsertProjectSpecRaw(
     projectId: string,
@@ -229,7 +231,7 @@ export abstract class ProjectsRepositoryCore {
       () => {
         this.project(projectId)
         const existing = this.session.db
-          .select({ id: tables.projectSpecs.id })
+          .select({ id: tables.projectSpecs.id, origin: tables.projectSpecs.origin })
           .from(tables.projectSpecs)
           .where(
             and(eq(tables.projectSpecs.projectId, projectId), eq(tables.projectSpecs.name, name)),
@@ -240,7 +242,7 @@ export abstract class ProjectsRepositoryCore {
             .update(tables.projectSpecs)
             .set({
               kind: input.kind,
-              origin: input.origin ?? null,
+              origin: input.origin === undefined ? existing.origin : input.origin,
               content: cleanContent,
               createdAt: Date.now(),
             })
@@ -348,7 +350,6 @@ export abstract class ProjectsRepositoryCore {
         (SELECT count(*) FROM findings f WHERE f.run_id = r.id AND ${opConfirmedSql}) AS confirmedCount,
         (SELECT count(*) FROM assignments a WHERE a.run_id = r.id AND a.status = 'running') AS runningAssignments,
         (SELECT count(*) FROM assignments a WHERE a.run_id = r.id AND a.status = 'waiting_approval') AS parkedApprovals,
-        (SELECT count(*) FROM approval_requests ar WHERE ar.run_id = r.id AND ar.status = 'pending') AS pendingApprovals,
         (SELECT count(*) FROM lab_containers lc WHERE lc.run_id = r.id AND lc.status = 'running') AS activeLabContainers
       FROM runs r
       LEFT JOIN projects p ON p.id = r.project_id
@@ -361,7 +362,6 @@ export abstract class ProjectsRepositoryCore {
       confirmedCount: number
       runningAssignments: number
       parkedApprovals: number
-      pendingApprovals: number
       activeLabContainers: number
     }[]
     const findingCounts = new Map(
@@ -372,7 +372,6 @@ export abstract class ProjectsRepositoryCore {
           confirmedCount: Number(r.confirmedCount),
           runningAssignments: Number(r.runningAssignments),
           parkedApprovals: Number(r.parkedApprovals),
-          pendingApprovals: Number(r.pendingApprovals),
           activeLabContainers: Number(r.activeLabContainers),
         },
       ]),
@@ -392,7 +391,6 @@ export abstract class ProjectsRepositoryCore {
           status: r.status,
           runningAssignments: counts?.runningAssignments ?? 0,
           parkedApprovalAssignments: counts?.parkedApprovals ?? 0,
-          pendingApprovals: counts?.pendingApprovals ?? 0,
           runningLabContainers: counts?.activeLabContainers ?? 0,
         })
         return {

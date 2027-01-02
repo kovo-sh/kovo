@@ -149,14 +149,14 @@ async function openRun(t: TestContext) {
   const dataDir = tempDir(t)
   const store = new Store(dataDir)
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN] },
   })
   const persona = createProjectPersona(store, {
     ...{ requestId: randomUUID(), projectId, handle: 'owner_a', roleLabel: 'Owner' },
     ...{ originAllowlist: [ORIGIN], authKind: 'bearer', secret: LOGIN, canaryMarkers: [] },
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'A long run', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'A long run' },
     ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })
@@ -263,10 +263,15 @@ test('the viewer loads a long chat in one read, folded, and gives each text whol
     const id = parseSessionId(run.file)!
     const at = (branchTurn: number) => ({ branchId: 'root', branchTurn })
     const refs = [at(9), at(7), at(999), at(9)]
-    const together = query.turns(id, refs)
+    const turnsOf = (some: typeof refs) => {
+      const read = query.turns(id, some)
+      assert.ok(read.ok)
+      return read.value
+    }
+    const together = turnsOf(refs)
     assert.deepEqual(
       together,
-      refs.map(ref => query.turns(id, [ref])[0]),
+      refs.map(ref => turnsOf([ref])[0]),
     )
     const outputs = together.map(read => {
       assert.ok(read.kind === 'read')

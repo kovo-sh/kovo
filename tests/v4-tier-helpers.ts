@@ -379,7 +379,6 @@ export async function setupApprovedRun(
       requestId: randomUUID(),
       projectId: project.id,
       goal: opts.goal ?? 'Verify v4 security surface and zero-trust invariants',
-      sourceMode: 'public',
       capabilityTier: opts.tier ?? 2,
       approvalPolicy: 'auto_review',
       approvedPersonaIds: personaIds,

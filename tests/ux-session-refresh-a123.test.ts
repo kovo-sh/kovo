@@ -23,6 +23,9 @@ import type { MintedPersonaSession, ResolvedPersona } from '../src/server/bounda
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { placeRun } from './helpers/place-run.ts'
+import { placeWorker } from './helpers/place-worker.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -79,14 +82,12 @@ function createProjectAndRun(
     requestId: randomUUID(),
     name: `UX A123 ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    environment: opts.environment ?? 'public',
     ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify A1/A2/A3 & Grant propagation',
-    sourceMode: 'public',
     capabilityTier: opts.tier ?? 2,
     ...(opts.approvalPolicy ? { approvalPolicy: opts.approvalPolicy } : {}),
     ...(opts.budgetRequests !== undefined ? { budgetRequests: opts.budgetRequests } : {}),
@@ -112,7 +113,7 @@ function approveScopeForRun(
     consent: true,
     ...overrides,
   }))
-  storage.updateRun(runId, { phase: 'investigation', status: 'running' })
+  placeRun(storage, runId, { phase: 'investigation', status: 'running' })
   return storage.run(runId)
 }
 
@@ -126,7 +127,7 @@ function buildExecutionGrant(
   const created = storage.makeWorker(run, 'investigation', run.candidates[0], 'A123 worker', 'Verify runtime contract', {
     sourceOrigins: [origin],
   })
-  const assignment = storage.updateWorker(created.id, { status: 'running', lease: randomUUID() })!
+  const assignment = placeWorker(storage, created.id, { status: 'running', lease: randomUUID() })!
   const job = { assignment, origins: new Set([origin]), controller: new AbortController() }
   const priv = execution as unknown as Record<string, any>
   const built = priv.buildGrant(job, run, new Set([origin])) as {
@@ -355,7 +356,7 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
     refresh: async () => {
       refreshCount += 1
       commitPersonaSessionSnapshot(resolved.sessionPath!, freshSession)
-      return freshSession
+      return ok(freshSession)
     },
   })
 
@@ -573,9 +574,12 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
   assert.equal(labGrant.approvalPolicy, 'auto_review')
 
   // Case C: Live approvalPolicy switch mid-run still takes precedence on an existing Grant
-  const t3 = createProjectAndRun(storage, { tier: 3, approvalPolicy: 'yolo' })
+  const t3 = createProjectAndRun(storage, {
+    ...{ origin: 'http://127.0.0.1:41234', environment: 'local-lab' as const },
+    ...{ tier: 3, approvalPolicy: 'yolo' },
+  })
   approveScopeForRun(storage, t3.runId)
-  const { grant: t3Grant } = buildExecutionGrant(execution, storage, t3.runId)
+  const { grant: t3Grant } = buildExecutionGrant(execution, storage, t3.runId, 'http://127.0.0.1:41234')
   assert.equal(t3Grant.approvalPolicy, 'yolo')
 
   // Switch live run to strict -> existing grant must now escalate writes with BrokerApprovalRequired!
@@ -589,7 +593,7 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
     execution.broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
-      origin: APP_ORIGIN,
+      origin: 'http://127.0.0.1:41234',
       method: 'POST',
       pathAndQuery: '/api/items',
       headers: { 'Content-Type': 'application/json' },

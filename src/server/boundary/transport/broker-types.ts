@@ -22,11 +22,11 @@ import type {
   RuntimeHostCookieSlotSwap,
   RuntimeHostOnlyVaultAtom,
   RuntimeJarSnapshotHandle,
+  RuntimeForgedSession,
   RuntimeMadeUpTwinSource,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
-  WireBindingHmac,
   WireCredentialProvenance,
   WireCredentialSource,
   WireCsrfBinding,
@@ -37,12 +37,7 @@ import {
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
-import {
-  type AggregateBucketKind,
-  type TargetClass,
-  type TargetLoadStatusClass,
-} from '../../target-load-policy.ts'
-import type { ScopeHook } from '../../core/scope/policy.ts'
+import { type TargetLoadStatusClass } from '../../target-load-policy.ts'
 import type {
   AdmissionDecision,
   AdmissionReasonCode,
@@ -50,6 +45,7 @@ import type {
 } from './request-admission.ts'
 import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { SseCaptureSummary } from '../egress/gateway-sse.ts'
+import type { LoadSource } from './broker-fork-admission.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
@@ -181,17 +177,16 @@ export interface BrokerHttpRequest {
    */
   readonly hostOmitCredentialAtoms?: readonly HostOmitCredentialAtom[]
   /**
-   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this persona read is sent without
-   * every cookie whose value has one of these run HMACs, from its vault and its jar alike
-   * (`cookieValueOmissionOf`). Unlike `hostOmitCredentialAtoms` it stays the persona's own hop: what is left still
-   * names the persona, and no atom is reported as ablated. A header or query value is never left out.
-   */
-  readonly hostOmitCookieValues?: readonly WireBindingHmac[]
-  /**
    * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read is sent with the
    * credentials of that persona or signed-in jar, their values made up (`madeUpTwinExchangeOf`). It speaks for nobody.
    */
   readonly hostMadeUpTwinOf?: RuntimeMadeUpTwinSource
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read presents the JWS
+   * the host signed as its one credential (`forgedSessionBindingOf`). A hop that holds any other credential, or a JWS a
+   * persona vault already holds, is denied, and nothing is sent.
+   */
+  readonly hostForgedSession?: Pick<RuntimeForgedSession, 'carrier' | 'jws'>
   /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
@@ -277,8 +272,6 @@ export interface BrokerHttpRequest {
   followRedirects?: boolean
   /** Host-stamped egress admission, required: which plane sent the hop, in which round, and who judges its repeats. */
   readonly egress: HttpEgressAdmission
-  /** v6: explicit staging setup/cleanup hook context (scope-policy). */
-  scopeHook?: ScopeHook
   secrets?: readonly NamedSecret[]
   maxBodyBytes?: number
   /**
@@ -349,12 +342,7 @@ export {
   routeScopeTemplate,
   routeTemplateForPath,
 } from './broker-route-scope.ts'
-export type {
-  AggregateRateBucket,
-  OriginHealth,
-  RouteHealth,
-  RouteThrottleHealth,
-} from './broker-health-types.ts'
+export type { OriginHealth, RouteHealth, RouteThrottleHealth } from './broker-health-types.ts'
 
 /** The broker's serialized capture state. Only an incomplete capture can carry a lossy redaction marker. */
 export type BrokerBodyCaptureState =
@@ -562,7 +550,6 @@ export type BrokerLoadEventKind =
   | 'broker.target_throttled'
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
-  | 'broker.aggregate_cap_wait'
   | 'broker.quiesce.race_exclusive_grants'
   | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
@@ -571,7 +558,8 @@ export interface BrokerLoadEvent {
   kind: BrokerLoadEventKind
   runId: string | null
   origin: string
-  targetClass: TargetClass
+  /** The live target, or the lab copy of `origin` this is about: a copy's outage says nothing about the live target. */
+  from: LoadSource
   status?: number
   statusClass?: TargetLoadStatusClass
   retryAfterSec?: number
@@ -580,8 +568,6 @@ export interface BrokerLoadEvent {
   consecutiveOpens?: number
   backoffMs?: number
   routeTemplate?: string
-  bucketKind?: AggregateBucketKind
-  bucketKey?: string
   waitMs?: number
   reason: string
   timestamp: number

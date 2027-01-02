@@ -45,6 +45,7 @@ import {
 } from './helpers/kernel-port-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { sourceRepoPort } from './helpers/source-repo.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const T0 = 1_700_000_000_000
@@ -145,7 +146,7 @@ function proofRuntime() {
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    repo: null,
+    repo: sourceRepoPort(),
     sandbox: { execBash: async () => inlineSandboxExecResult() },
     telemetry: {
       recordEvent: () => undefined,
