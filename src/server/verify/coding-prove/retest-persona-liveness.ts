@@ -33,6 +33,10 @@ export interface RetestHopAnswer {
   readonly rateLimited: boolean
 }
 
+/** What a limit counts a request by: its method, origin and path. */
+export const operationOf = (req: Pick<ProtocolRequestInput, 'method' | 'origin' | 'path'>) =>
+  `${req.method} ${req.origin}${req.path.split('?')[0]}`
+
 type WireAnswer = Parameters<typeof decodeProtocolResponse>[1]
 
 /** The target did not recognize the hop's session: a `401`, or a redirect (any `3xx`) to its login page. */
@@ -56,7 +60,7 @@ export function hopAnswerOf(
   const credentialed = isCredentialedPersona(persona)
   return {
     exchangeId,
-    operation: `${req.method} ${req.origin}${req.path.split('?')[0]}`,
+    operation: operationOf(req),
     persona: credentialed ? canonicalPersonaId(persona) : ANONYMOUS_PERSONA,
     credentialed,
     ok,

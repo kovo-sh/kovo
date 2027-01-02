@@ -144,6 +144,17 @@ export interface CodingProvePersonaInfo {
    * `bootPersonasOf` reads it). Explore rounds send only as the recon lane it admits (`sendablePersonasOf`).
    */
   readonly custody?: PersonaCustodyPolicy
+  /**
+   * The account's name on the login the operator configured, never a secret; absent => it has no password sign-in, or the
+   * projection names none (only a retest's does, to guess for a second account: `retest-sign-in-limit.ts`).
+   */
+  readonly passwordSignIn?: PersonaSignInName
+}
+
+/** An account's name on one login. Two accounts share a login when `loginUrl` is the same. */
+export interface PersonaSignInName {
+  readonly name: string
+  readonly loginUrl: string
 }
 
 export interface CodingProveHostOptions {

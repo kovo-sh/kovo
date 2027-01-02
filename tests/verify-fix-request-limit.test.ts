@@ -31,6 +31,15 @@ test('another page of the app is throttled too: "Verify Fix" does not say fixed'
   assert.equal(verdict, 'inconclusive', why)
 })
 
+test('a limit that was used up before the retest: "Verify Fix" does not say fixed', async t => {
+  const { app, confirm, verifyFix } = await scanOf(t)
+  const finding = await confirm(REQUEST_LIMIT)
+  app.state.isReportShut = true
+  const { verdict, why } = await verifyFix(finding)
+  assert.equal(verdict, 'inconclusive', why)
+  assert.match(why, /used up/)
+})
+
 test('a 429 counts only between two 429s, and only for a request-limit proof', () => {
   const round = (...statuses: number[]) => ({
     timeline: statuses.map((status, i) => ({

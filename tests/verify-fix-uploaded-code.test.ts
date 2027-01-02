@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { keepFile, scanOf, UPLOAD } from './helpers/verify-fix-scan.ts'
+import { keepFile, scanOf, storedUpload, UPLOAD } from './helpers/verify-fix-scan.ts'
 
 test('the app no longer runs an uploaded file: "Verify Fix" says fixed', async t => {
   const { app, confirm, verifyFix } = await scanOf(t)
@@ -22,16 +22,7 @@ test('works: the app still runs an uploaded file, and "Verify Fix" sends the fil
 
 test('a stored file that a later page no longer runs: "Verify Fix" says fixed', async t => {
   const { app, confirm, verifyFix } = await scanOf(t)
-  const script = `
-  const m = kovo.mint('mathChallenge', { openDelim: '<?php echo ', closeDelim: '; ?>' })
-  const store = file => kovo.user('mia').fetch('/files', {
-    method: 'POST', headers: { 'content-type': 'text/plain' }, bodyBase64: btoa(file) })
-  const render = () => kovo.user('mia').fetch('/files/1')
-  await kovo.setup(render)
-  await kovo.control(() => store(m.benign))
-  await kovo.control('afterRead', render)
-  await kovo.probe(() => store(m.expr), { after: render })`
-  const finding = await confirm({ ...UPLOAD, script })
+  const finding = await confirm(storedUpload())
   app.state.upload = keepFile
   const { verdict, why } = await verifyFix(finding)
   assert.equal(verdict, 'fixed', why)

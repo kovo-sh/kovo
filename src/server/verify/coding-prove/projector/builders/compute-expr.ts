@@ -446,7 +446,7 @@ function settleTwinned(
   const results = state.mathChallenges.map(mc => mc.expected)
   return {
     ...relay,
-    mutatedInput: uploadedInputOf(benign, challenges, results, state.exchanges),
+    mutatedInput: uploadedInputOf(round.slot, benign, challenges, results, state),
   }
 }
 

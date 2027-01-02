@@ -2,7 +2,10 @@
  * Whether the app refused a retest by the very limit the finding says is missing (`layer: verify`, selection only, never a
  * kernel input). In every other proof a `429` says only that the app did not look at the request.
  */
-import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptOutcome,
+  ProofScriptTimelineExchange,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { AppStatedLimitsRejectCode } from '../../kernel/oracles/app-stated-limits.ts'
 
 /** HTTP `429 Too Many Requests`. */
@@ -14,6 +17,23 @@ const LIMIT_NOT_LIFTED = 'stated_limit_varied_not_allowed' satisfies AppStatedLi
 const GUESS_THROTTLED = 'anti_abuse_throttled_429'
 /** The guesses passed, and the valid sign-in right after them did not. */
 const SIGN_IN_AFTER_GUESSES_FAILED = 'anti_abuse_valid_control_failed'
+
+/** `code` is a password-guessing proof's rejection that a `429` may have caused. */
+export const isGuessLimitCode = (code: string): boolean =>
+  code === GUESS_THROTTLED || code === SIGN_IN_AFTER_GUESSES_FAILED
+
+/**
+ * The limited request got a `2xx` in this round before its first `429`, for the same account. Without that, somebody else
+ * may have used the limit up. `hops`: every request of the limited operation, in order.
+ */
+export function isRequestLimitReachedHere(
+  hops: readonly Pick<ProofScriptTimelineExchange, 'persona' | 'status'>[],
+): boolean {
+  const first = hops.findIndex(hop => hop.status === RATE_LIMITED_STATUS)
+  return hops
+    .slice(0, Math.max(0, first))
+    .some(({ persona, status }) => persona === hops[first]?.persona && status >= 200 && status <= 299)
+}
 
 /** `code` is a request-limit proof's own rejection, and a `429` of the limited operation is what caused it. */
 export function isLimitRefusal(

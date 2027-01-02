@@ -22,10 +22,11 @@ import { listenDisposable } from './disposable.ts'
 import { withEnv } from './with-env.ts'
 import { realGrant } from './real-grant.ts'
 import { createTestSeamBridgeState } from './seam-test-factory.ts'
-import { mountSourceRepo, SOURCE_REPO_DIR } from './source-repo.ts'
+import { mountSourceRepo, SOURCE_REPO_DIR, sourceDirOf } from './source-repo.ts'
 
 const MIA = 'tok-mia-5c1e93b07a'
 export const EMAIL = 'member@app-a.example'
+const OTHER_EMAIL = 'other@app-a.example'
 /** Of the guessed account: the scan's own password is another one, and is never saved in a proof. */
 export const PASSWORD = 'correct-horse-battery-7'
 const LIMIT = 2
@@ -37,6 +38,14 @@ interface Hit {
   readonly line: string
   readonly cookie: string | undefined
 }
+
+/**
+ * What the sign-in limit counts wrong passwords by. `address`: a gateway that counts every account together.
+ * `address_until_next_account`: the same, and its hour is over when another account comes.
+ * `account_others_broken`: an account, and the sign-in of every other account fails.
+ */
+type SignInLimit =
+  'account' | 'cookie' | 'address' | 'address_until_next_account' | 'account_others_broken'
 
 /** What the app answers the `nth` upload (from 1) since the last confirmed proof. */
 type UploadAnswer = (
@@ -56,18 +65,21 @@ export const keepFile: UploadAnswer = file => ({ status: 200, body: file })
 
 /**
  * `isRepaired`: no header lifts the request limit any more, and an account is locked after five wrong passwords.
- * `isSignInLimited`: the sign-in answers 429 after five wrong passwords. `isProfileLimited`: another page answers 429.
+ * `isSignInLimited`: the sign-in answers 429 after five wrong passwords, counted by `signInLimit`. `isProfileLimited`:
+ * another page answers 429. `isReportShut`: a gateway's limit for the report was used up before. `storeStatus`: the answer
+ * to a file that is stored. `isWorkerSlow`: the page of a stored file still shows the file as it was sent.
  */
 async function startApp(t: TestContext) {
   const state = {
     ...{ isRepaired: false, isSignInLimited: false, isProfileLimited: false },
+    ...{ isReportShut: false, storeStatus: 201, isWorkerSlow: false, signInLimit: 'account' as SignInLimit },
     upload: runFile,
   }
   let stored = ''
   const hits: Hit[] = []
   const reads = new Map<string, number>()
   const sessions = new Set<string>()
-  let wrong = 0
+  const wrong = new Map<string, number>()
   const { origin } = await listenDisposable(t, async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
@@ -91,7 +103,7 @@ async function startApp(t: TestContext) {
         const bucket = !state.isRepaired && typeof hop === 'string' ? hop : 'mia'
         const count = (reads.get(bucket) ?? 0) + 1
         reads.set(bucket, count)
-        return count > LIMIT
+        return count > LIMIT || state.isReportShut
           ? reply(429, { error: 'too_many_requests' }, { 'retry-after': '30' })
           : reply(200, { id: 'q3', revenue: 1200 })
       }
@@ -103,20 +115,28 @@ async function startApp(t: TestContext) {
       }
       case 'POST /files':
         stored = raw
-        return reply(201, { id: 1 })
+        return reply(state.storeStatus, { id: 1 })
       case 'GET /files/1': {
-        const { status, body } = state.upload(stored, 1)
-        return reply(status, body)
+        const { isWorkerSlow, upload } = state
+        const { status, body } = (isWorkerSlow ? keepFile : upload)(stored, 1)
+        return reply(status, body, { 'x-state': isWorkerSlow ? 'queued' : 'done' })
       }
       case 'GET /login':
-        return reply(200, FORM)
+        return reply(200, FORM, { 'set-cookie': `visit=${randomBytes(8).toString('hex')}; Path=/` })
       case 'POST /login': {
         const form = new URLSearchParams(raw)
-        const isRight = form.get('email') === EMAIL && form.get('password') === PASSWORD
-        if (!isRight) wrong += 1
-        if (state.isSignInLimited && wrong > LOCKED_AFTER)
+        const email = form.get('email') ?? ''
+        const isRight = email === EMAIL && form.get('password') === PASSWORD
+        const { signInLimit: by } = state
+        if (by === 'account_others_broken' && email !== EMAIL) return reply(503, {})
+        if (by === 'address_until_next_account' && email !== EMAIL) wrong.clear()
+        const visit = /visit=([0-9a-f]+)/.exec(req.headers.cookie ?? '')?.[1] ?? ''
+        const counted = by === 'cookie' ? visit : by.startsWith('address') ? '' : email
+        const count = (wrong.get(counted) ?? 0) + (isRight ? 0 : 1)
+        wrong.set(counted, count)
+        if (state.isSignInLimited && count > LOCKED_AFTER)
           return reply(429, { error: 'too_many_requests' }, { 'retry-after': '30' })
-        if (!isRight || (state.isRepaired && wrong >= LOCKED_AFTER)) return reply(200, FORM)
+        if (!isRight || (state.isRepaired && count >= LOCKED_AFTER)) return reply(200, FORM)
         const sid = randomBytes(16).toString('hex')
         sessions.add(sid)
         const cookie = `sid=${sid}; Path=/; HttpOnly`
@@ -130,10 +150,12 @@ async function startApp(t: TestContext) {
         return reply(404, {})
     }
   })
-  const resetGuesses = () => {
-    wrong = 0
+  /** Time passes: every limit counts from zero again. */
+  const resetLimits = () => {
+    wrong.clear()
+    reads.clear()
   }
-  return { origin, state, hits, resetGuesses }
+  return { origin, state, hits, resetLimits }
 }
 
 export const REQUEST_LIMIT: ProofScriptInput = {
@@ -158,6 +180,36 @@ export const UPLOAD: ProofScriptInput = {
   await kovo.probe(() => upload(m.expr))`,
 }
 
+/** A file that is stored, and shown by a later page that `render` reads. */
+export const storedUpload = (render = 'show'): ProofScriptInput => ({
+  ...UPLOAD,
+  script: `
+  const m = kovo.mint('mathChallenge', { openDelim: '<?php echo ', closeDelim: '; ?>' })
+  const store = file => kovo.user('mia').fetch('/files', {
+    method: 'POST', headers: { 'content-type': 'text/plain' }, bodyBase64: btoa(file) })
+  const show = () => kovo.user('mia').fetch('/files/1')
+  const render = ${render}
+  await kovo.setup(show)
+  await kovo.control(() => store(m.benign))
+  await kovo.control('afterRead', render)
+  await kovo.probe(() => store(m.expr), { after: render })`,
+})
+
+/** The code goes out in a form, in the part whose header line ends with `part`, beside a harmless file. */
+export const formUpload = (part: string): ProofScriptInput => ({
+  ...UPLOAD,
+  script: `
+  const m = kovo.mint('mathChallenge', { openDelim: '<?php echo ', closeDelim: '; ?>' })
+  const upload = file => {
+    const form = ['--x', 'Content-Disposition: form-data; ${part}', '', file,
+      '--x', 'Content-Disposition: form-data; name="photo"; filename="p.txt"', '', 'hello', '--x--', ''].join('\\r\\n')
+    return kovo.user('mia').fetch('/upload', {
+      method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=x' }, bodyBase64: btoa(form) })
+  }
+  await kovo.control('benignControl', () => upload(m.benign))
+  await kovo.probe(() => upload(m.expr))`,
+})
+
 export const passwordGuessing = (origin: string): ProofScriptInput => ({
   ...{ oracle: 'anti_abuse_parity', mode: 'credential_burst', hypothesis: 'guesses without end' },
   script: `
@@ -172,8 +224,11 @@ export const passwordGuessing = (origin: string): ProofScriptInput => ({
   await kovo.probe(() => login('${PASSWORD}'))`,
 })
 
-/** A scan of the app. Its member account signed in through the app's login, which set the cookie `sid`. */
-export async function scanOf(t: TestContext) {
+/**
+ * A scan of the app. Its member account signed in through the app's login, which set the cookie `sid`. `hasOneSignIn`: the
+ * project holds no second account of that login.
+ */
+export async function scanOf(t: TestContext, { hasOneSignIn = false } = {}) {
   const env = withEnv({
     KOVO_ALLOW_LOCAL_LAB: '1',
     DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock',
@@ -197,6 +252,14 @@ export async function scanOf(t: TestContext) {
           ...{ handle: 'member', tenantRef: 'org-a', authKind: 'login' },
           ...{ signedIn: { cookies: [saved] }, jsonLogin: { email: EMAIL } },
         },
+        ...(hasOneSignIn
+          ? []
+          : [
+              {
+                ...{ handle: 'other', tenantRef: 'org-a', authKind: 'login' as const },
+                ...{ signedIn: { cookies: [] }, jsonLogin: { email: OTHER_EMAIL } },
+              },
+            ]),
       ],
     },
   )
@@ -208,9 +271,12 @@ export async function scanOf(t: TestContext) {
   })
   const { store, projectId } = granted.stored
   mountSourceRepo(store.directory, projectId)
-  const session = openRunSession(granted.graph, store.run(granted.run.id), {
-    ...{ kind: 'null', worker: { title: 'Scan', objective: 'Scan the target' } },
-  })
+  const session = openRunSession(
+    granted.graph,
+    store.run(granted.run.id),
+    { kind: 'null', worker: { title: 'Scan', objective: 'Scan the target' } },
+    sourceDirOf(store, granted.run.id),
+  )
   ends.push(() => session.dispose())
   const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
   const { v9Transport: transport, swarmRuntime } = seam
@@ -227,7 +293,7 @@ export async function scanOf(t: TestContext) {
     assert.equal(out.confirmed, true, `the scan confirms the bug: ${out.reasonCode} ${out.hint}`)
     assert.ok(out.receiptId)
     app.hits.length = 0
-    app.resetGuesses()
+    app.resetLimits()
     return out.receiptId
   }
   const { grant, run } = session

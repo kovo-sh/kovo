@@ -12,11 +12,13 @@
  */
 import { createHash } from 'node:crypto'
 import { declaredParentTenantOf } from '../../../domain.ts'
+import { isMailSignIn } from '../../../domain/persona.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import {
   authCustodyFactsOfGrant,
   deriveVaultProberIdentities,
 } from '../../boundary/auth/vault-auth-custody-facts.ts'
+import type { ResolvedPersona } from '../../boundary/custody/vault-types.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -60,6 +62,13 @@ export const outcomeText = (text: string): string => text.slice(0, OUTCOME_TEXT_
 export const payloadSha256 = (payload: unknown): string =>
   createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 
+/** The name the account signs in with by password, and where. */
+function passwordSignInOf({ loginConfig }: Pick<ResolvedPersona, 'loginConfig'>) {
+  const name = loginConfig?.email?.trim()
+  if (!loginConfig?.loginUrl || !name || isMailSignIn(loginConfig.signInVia)) return {}
+  return { passwordSignIn: { name, loginUrl: loginConfig.loginUrl } }
+}
+
 /**
  * The run's credentialed prove personas, projected from the grant exactly as the live coding-swarm seam binds them
  * at confirmation (handle id; host tenant ref, else the metadata tenant; privilege, else role label, else tier; the
@@ -93,6 +102,7 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
+      ...passwordSignInOf(p),
     })
   }
   return out.sort((a, b) => a.id.localeCompare(b.id))

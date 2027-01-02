@@ -10,6 +10,8 @@
  * The refutation also needs same-persona liveness: every credentialed persona the target answered `401`, or redirected
  * to its login page, also got a `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
  * / `retest_rate_limited` (a dead session or a rate limiter is never a fix, but for a request-limit proof: `isLimitRefusal`).
+ * There, the limit must have answered this retest before it refused it, and a sign-in limit must belong to the guessed account
+ * (`limitDoubtOf`).
  * Uploaded code the app kept and did not run (`uploadedInputOf`) is `fixed` only after a second round shows the same.
  * A universal proof's finding is judged on the claims it holds (`settledClaims`): a sibling claim's confirmation never
  * reproduces it, and a finding that holds several is `fixed` only when the round refuted every one of them.
@@ -59,10 +61,16 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { antiForgeryGapOf, type RetestHop } from '../replay/retest-broker-request.ts'
-import { isLimitRefusal } from './retest-limit-refusal.ts'
+import { antiForgeryGapOf, type RetestDoubt, type RetestHop } from '../replay/retest-broker-request.ts'
+import {
+  isGuessLimitCode,
+  isLimitRefusal,
+  isRequestLimitReachedHere,
+} from './retest-limit-refusal.ts'
+import { signInLimitDoubtOf, type SentRequest } from './retest-sign-in-limit.ts'
 import {
   hopAnswerOf,
+  operationOf,
   personaLivenessOf,
   type RetestHopAnswer,
   type RetestPersonaLiveness,
@@ -170,6 +178,7 @@ function wsStreamExtent(res: BrokerWebsocketResult): StreamCaptureExtent {
 function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsocketPort) {
   const open: CutExtent[] = []
   const hops: RetestHopAnswer[] = []
+  const sent: SentRequest[] = []
   const wires: { readonly exchangeId: string; readonly wire: RuntimeWireRequestAttestation }[] = []
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
@@ -182,11 +191,14 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     const { origin, pathname, search } = new URL(req.url)
     const { method, headers = {} } = req
     const { status } = res
+    const exchangeId = headerCI(res.headers, EXCHANGE_ID_HEADER)
+    const target = { origin, method, path: `${pathname}${search}` }
+    sent.push({ exchangeId, operation: operationOf(target), persona, req, status })
     hops.push(
       hopAnswerOf(
-        headerCI(res.headers, EXCHANGE_ID_HEADER),
+        exchangeId,
         persona,
-        { origin, method, path: `${pathname}${search}`, headers },
+        { ...target, headers },
         { status, headers: res.headers },
         status >= 200 && status <= 299,
       ),
@@ -234,6 +246,16 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     websocket,
     openHorizons: (): readonly CutExtent[] => open,
     liveness: (limitedId: string | null) => personaLivenessOf(hops, limitedId),
+    /** The requests of the round that rejected the proof to the operation of `exchangeId`, in order. */
+    sameOperation: (
+      { timeline = [] }: ProofScriptOutcome,
+      exchangeId: string | null,
+    ): readonly SentRequest[] => {
+      const operation = sent.find(s => s.exchangeId === exchangeId)?.operation
+      return timeline.flatMap(hop =>
+        sent.filter(s => s.exchangeId === hop.exchangeId && s.operation === operation),
+      )
+    },
     /** The requests of the round that rejected the proof, each with what the broker put on the wire. */
     roundHops: ({ timeline = [] }: ProofScriptOutcome): readonly RetestHop[] =>
       timeline.flatMap(({ exchangeId, persona, method, status }) =>
@@ -264,6 +286,26 @@ function admitLiveRefutation(
     default:
       return assertNever(liveness, 'RetestPersonaLiveness')
   }
+}
+
+/**
+ * Why the limit that refused a request-limit proof is no repair (`null`: it is one). `limited`: the round's requests of the
+ * limited operation. The sibling claims of a finding count too: one `429` may have refused several.
+ */
+async function limitDoubtOf(
+  { reasonCode = '', candidateRejects = [] }: ProofScriptOutcome,
+  limited: readonly SentRequest[],
+  deps: RetestProveScriptDeps,
+): Promise<RetestDoubt | null> {
+  const codes = [reasonCode, ...candidateRejects.map(r => r.reasonCode)]
+  if (!codes.some(isGuessLimitCode))
+    return isRequestLimitReachedHere(limited) ? null : 'retest_limit_used_up_before'
+  const { send, endSession, personas, onCounter, timeoutMs } = deps
+  const doubt = await signInLimitDoubtOf({
+    ...{ signIns: limited, send, endSession, personas, timeoutMs },
+    ...(onCounter ? { onCounter } : {}),
+  })
+  return doubt === null ? null : `retest_limit_${doubt}`
 }
 
 /**
@@ -504,6 +546,8 @@ function classifyRejection(
   // probe (no refutation of a sibling attempt, but the patched target denying the reproduced access); a host setup / plumbing code (e.g. a 503 on the
   // owner setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
   if (!isKernelRefutation(code) && !isProbeRefusalCode(code)) {
+    const unshown: RetestDoubt = 'retest_sent_code_undecided'
+    if (mutatedInput === 'undecided') return { verdict: 'inconclusive', reasonCode: unshown }
     const rejectClass = isClassifiedRejectCode(code)
       ? classifyKernelRejectCode(code)
       : 'unclassified'
@@ -712,6 +756,14 @@ export async function retestProveScript(
     horizon.liveness(limitedId),
     deps.onCounter,
   )
+  const doubt =
+    isLimited && live.verdict === 'fixed'
+      ? await limitDoubtOf(outcome, horizon.sameOperation(outcome, limitedId), deps)
+      : null
+  if (doubt !== null) {
+    deps.onCounter?.(`retest.prove_script.${doubt}`)
+    return settle({ verdict: 'inconclusive', reasonCode: doubt, settled: outcome })
+  }
   const admitted = admitRequiredLabPlanes(
     admitRefutation(live, horizon.openHorizons(), deps.positiveControl, deps.onCounter),
     missingLabPlanes(artifact, statementProbeUnjournaled),
