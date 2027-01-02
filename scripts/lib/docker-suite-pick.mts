@@ -21,14 +21,17 @@
  * Prints `<group><tab><suite><tab><image> ...<tab><path>,...` per suite to run, the paths being why. `--list` prints
  * `<github|before_landing><tab><suite>` for every suite. Exit: 0, NO_TAGGED_SUITE_EXIT, anything else no answer.
  *
- * The pick needs the TypeScript parser (docker-suite-pick-op.mts): the merge host, which has no npm packages, asks a pool
- * node for it. No node or no answer there is no answer here.
+ * The pick needs the TypeScript parser (docker-suite-pick-op.mts). A checkout with npm packages answers itself, also where
+ * the registry parks the host: a pick is no heavy work, and a busy pool must not hold it up. The merge host, which has no
+ * packages, asks a pool node. No node or no answer there is no answer here.
  */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { Picked, PickedSuite, PickRequest } from './docker-suite-pick-op.mts'
 import { type Group, surveySuites } from './docker-suite-survey.mts'
+import { hostPackagesMissing } from './link-worktree-deps.mts'
 import { type PoolOpAnswer, runPoolOp } from './pool-op.mts'
 
 const require = createRequire(import.meta.url)
@@ -48,8 +51,14 @@ const isPicked = (v: unknown): v is PickedSuite => {
   )
 }
 
-const askPick = (repo: string, request: PickRequest): PoolOpAnswer<Picked> =>
-  runPoolOp<Picked>({
+function askPick(repo: string, request: PickRequest): PoolOpAnswer<Picked> {
+  const here = (): Picked =>
+    (
+      require('./docker-suite-pick-op.mts') as typeof import('./docker-suite-pick-op.mts')
+    ).pickDockerSuites(repo, request)
+  if (!hostPackagesMissing(resolve(import.meta.dirname, '../..')))
+    return { kind: 'answered', value: here() }
+  return runPoolOp<Picked>({
     label: 'docker-suite-pick',
     script: 'scripts/lib/docker-suite-pick-op.mts',
     input: request,
@@ -57,12 +66,10 @@ const askPick = (repo: string, request: PickRequest): PoolOpAnswer<Picked> =>
     tree: 'none',
     refs: [request.base, request.tip],
     waitForCapacity: true,
-    here: () =>
-      (
-        require('./docker-suite-pick-op.mts') as typeof import('./docker-suite-pick-op.mts')
-      ).pickDockerSuites(repo, request),
+    here,
     decode: v => (v === 'no_tagged_suite' || (Array.isArray(v) && v.every(isPicked)) ? v : null),
   })
+}
 
 function main(): number {
   const { values: o } = parseArgs({

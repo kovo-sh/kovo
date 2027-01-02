@@ -116,6 +116,11 @@ test('a host without packages gets the answer of a pool node', () => {
   }
 })
 
+test('a parked host with packages answers itself: no node is asked', () => {
+  const r = pick(node, ['app/copy.mjs'], { KOVO_COMPUTE_POOL: PARKED, NODE_DOWN: '1' })
+  assert.deepEqual([r.status, r.stdout], [0, `tagged\t${LOADER}\tx:1\tapp/copy.mjs\n`], r.stderr)
+})
+
 test('the refusal of a lab fork diff without a tagged suite keeps its own exit', () => {
   git(host, 'rm', '-q', LOADER)
   git(host, 'commit', '-qm', 'untagged')
