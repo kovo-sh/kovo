@@ -81,14 +81,40 @@ const custodiedPersonaOf = (
 ): CodingProvePersonaInfo | undefined =>
   personaMap.get(persona) ?? personaMap.get(canonicalPersonaId(persona))
 
+/** The claim a third-tenant peer is picked against: its two tenants and the prober whose declared rank bounds the peer. */
+export interface ThirdTenantPeerClaim {
+  readonly ownerTenant: string
+  readonly proberTenant: string
+  readonly prober: string
+}
+
 /**
- * The third-tenant peer: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`, never a
- * `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is instance-wide authority,
- * never an outsider), and never one whose declared rank sits strictly BELOW the prober's declared rank (its denial may
- * be a role gate, never a tenancy boundary; an undeclared side never orders the pair). Among those, one whose
- * host-custodied role EQUALS the prober's is preferred (an equal-rank isolated peer: tenancy is the only axis the
- * control varies), then lexicographically first. Role values are compared for equality / declared rank only, never
- * classified by name.
+ * Whether `id`'s denial can stand for a tenancy boundary: a live persona of a tenant that is neither `ownerTenant` nor
+ * `proberTenant`, never a `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is
+ * instance-wide authority, never an outsider), and never one whose declared rank sits strictly BELOW the prober's
+ * declared rank (its denial may be a role gate; an undeclared side never orders the pair). A host-picked peer and a
+ * peer the script recorded pass this same test.
+ */
+export function isThirdTenantPeer(
+  personaMap: PeerCustodyMap,
+  { ownerTenant, proberTenant, prober }: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  const tenant = liveTenantOf(personaMap, id)
+  const info = custodiedPersonaOf(personaMap, id)
+  if (tenant === null || info === undefined) return false
+  if (tenant === ownerTenant || tenant === proberTenant) return false
+  if (personaCustodyOf(info) === 'recon_only' || holdsPlatformScope(info)) return false
+  const proberInfo = custodiedPersonaOf(personaMap, prober)
+  const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
+  const rank = declaredPersonaRank(info)
+  return proberRank === null || rank === null || rank >= proberRank
+}
+
+/**
+ * The third-tenant peer: among the eligible personas (`isThirdTenantPeer`), one whose host-custodied role EQUALS the
+ * prober's is preferred (an equal-rank isolated peer: tenancy is the only axis the control varies), then
+ * lexicographically first. Role values are compared for equality / declared rank only, never classified by name.
  */
 export function thirdTenantPeerOf(
   personaMap: PeerCustodyMap,
@@ -96,21 +122,11 @@ export function thirdTenantPeerOf(
   proberTenant: string,
   prober: string,
 ): string | null {
-  const proberInfo = custodiedPersonaOf(personaMap, prober)
-  const proberRole = proberInfo?.role ?? null
-  const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
-  const admits = (id: string): boolean => {
-    const tenant = liveTenantOf(personaMap, id)
-    const info = custodiedPersonaOf(personaMap, id)
-    if (tenant === null || info === undefined) return false
-    if (tenant === ownerTenant || tenant === proberTenant) return false
-    if (personaCustodyOf(info) === 'recon_only' || holdsPlatformScope(info)) return false
-    const rank = declaredPersonaRank(info)
-    return proberRank === null || rank === null || rank >= proberRank
-  }
+  const proberRole = custodiedPersonaOf(personaMap, prober)?.role ?? null
+  const claim: ThirdTenantPeerClaim = { ownerTenant, proberTenant, prober }
   const equalRank = (id: string): number =>
     proberRole !== null && custodiedPersonaOf(personaMap, id)?.role === proberRole ? 0 : 1
-  const peers = [...personaMap.keys()].filter(admits).sort()
+  const peers = [...personaMap.keys()].filter(id => isThirdTenantPeer(personaMap, claim, id)).sort()
   return peers.sort((a, b) => equalRank(a) - equalRank(b))[0] ?? null
 }
 
