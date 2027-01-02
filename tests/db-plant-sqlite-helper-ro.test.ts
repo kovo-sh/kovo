@@ -102,7 +102,7 @@ describe('the SQLite helper labels', () => {
       {
         run: async argv => {
           assertSandboxRuleArgv(argv, 'lab')
-          if (argv[0] === 'ps') return `${app} \n${helper} sqlite-helper\n`
+          if (argv[0] === 'ps') return `${app} web \n${helper}  sqlite-helper\n`
           touched.push(...argv)
           return argv[0] === 'inspect'
             ? JSON.stringify(doc)
