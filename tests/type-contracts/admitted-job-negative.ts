@@ -1,7 +1,7 @@
 /**
  * Compile-time contract (type-only; never executed; checked by `tsconfig.json`): a broker grant is built only for a job
- * that `ActiveJobs.admit` registered, and the planner ends a worker only with a text whose secrets are hidden. If a plain object is ever accepted again, the directive goes unused and `tsc`
- * fails with TS2578.
+ * that `ActiveJobs.admit` registered, and the planner ends a worker only with a text whose secrets are hidden. If a
+ * plain object or text is ever accepted again, the directive goes unused and `tsc` fails with TS2578.
  */
 import type { HiddenText } from '../../src/server/core/redact/hidden-text.ts'
 import type { ActiveJobs } from '../../src/server/orchestration/active-jobs.ts'
