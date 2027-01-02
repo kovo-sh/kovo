@@ -1599,7 +1599,9 @@
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
           "requestHeaders": {
-            "content-type": "multipart/form-data; boundary=----KovoBoundaryc3"
+            "content-type": "multipart/form-data; boundary=----KovoBoundaryc3",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           },
           "requestBody": "------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nkovo-csrf-canary-7f3a9c21e5\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"space_id\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryc3--\r\n",
           "responseHeaders": {
@@ -1702,7 +1704,9 @@
             "csrfToken": "missing",
             "requestOrigin": "https://evil.example.net",
             "requestHeaders": {
-              "content-type": "multipart/form-data; boundary=----KovoBoundaryc3"
+              "content-type": "multipart/form-data; boundary=----KovoBoundaryc3",
+              "origin": "https://evil.example.net",
+              "sec-fetch-site": "cross-site"
             },
             "requestBody": "------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"bio\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nkovo-csrf-canary-7f3a9c21e5\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"locale\"\r\n\r\nen-GB\r\n------KovoBoundaryc3\r\nContent-Disposition: form-data; name=\"space_id\"\r\nContent-Type: text/plain\r\n\r\npublic\r\n------KovoBoundaryc3--\r\n",
             "responseHeaders": {

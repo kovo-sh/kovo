@@ -310,8 +310,10 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
   readonly view: (recorded: RecordedProveExchange) => unknown
   /** True iff `handle` is one of this round's owner (`victimCanary`) canary mints. */
   readonly isOwnerCanary: (handle: string) => boolean
-  /** True iff `handle` is one of this round's sink mints (`browserExecNonce` / `oobCanary`). */
+  /** True iff `handle` is one of this round's sink mints (`browserExecNonce` / `oobCanary` / `blindExecChallenge`). */
   readonly isSinkHandle: (handle: string) => boolean
+  /** True iff `handle` is a `blindExecChallenge` mint: the only one whose inert literal a control also plants. */
+  readonly isBlindExecHandle: (handle: string) => boolean
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: DiffCallRecord) => void
   /**
@@ -391,16 +393,32 @@ function recordedSlotOf(
     : { kind: 'resolved', exchange: units[attested.indexOf(slot.exchange)]! }
 }
 
+/** The handles that name a phase's one planting write among several; any other second write stays ambiguous. */
+function plantedHandleOf(
+  deps: Pick<KovoDiffDeps, 'isSinkHandle' | 'isBlindExecHandle'>,
+  label: AttributedPhase,
+): (handle: string) => boolean {
+  switch (label) {
+    case 'probe':
+      return deps.isSinkHandle
+    case 'control':
+      return deps.isBlindExecHandle
+    case 'beforeRead':
+    case 'afterRead':
+      return () => false
+    default:
+      return assertNever(label, 'AttributedPhase')
+  }
+}
+
 /** The one exchange a phase is attributed to; every unrecorded hop it leaves as background is counted by cause. */
 function attributedExchange(
-  deps: Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle'>,
+  deps: Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle' | 'isBlindExecHandle'>,
   label: AttributedPhase,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
-  // Only a probe plants: a control's second write stays ambiguous, whatever it carried.
-  const isSinkHandle = label === 'probe' ? deps.isSinkHandle : () => false
-  const exchange = attributionOf(label, run, browserReceipt, isSinkHandle)
+  const exchange = attributionOf(label, run, browserReceipt, plantedHandleOf(deps, label))
   for (const hop of run.unrecordedPageHops)
     deps.onCounter?.(`${BACKGROUND_HOP_UNRECORDED}.${hop.cause}`)
   return exchange

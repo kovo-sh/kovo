@@ -15,7 +15,7 @@
  * only a probe the fact log proves credential-free persists as `anonymous`; ambiguous provenance is `unattested`.
  * The persisted ref carries the receipt's calibration (the FindingSink's CVSS band / score + settled primitive) for the
  * run-shared receipt capsule (`shared-plane-receipts.ts`).
- * A 2-round proof whose confirming round settled the caller's oracle through a kernel-confirmed `kovo.chain` composite
+ * A 2-round proof whose confirming round settled the caller's oracle through a kernel-confirmed composite chain
  * (`chain_composite` target, minted only by `prove-chain-settlement.ts`) persists as a `composite` FindingSink outcome:
  * attributed to the chain's last HTTP hop, graded by `gradeComposite` over the chain's host-fact grade input, and
  * refused unless every chain hop / control exchange is cited and recorded and the persisted class IS the kernel-verified

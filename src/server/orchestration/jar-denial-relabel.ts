@@ -26,6 +26,10 @@ import type { RunEvidence } from './run-evidence.ts'
 /** One recorded exchange of the run, as the denial index reads it. */
 export type ObservedWireRow = RunWireSummary
 
+/** The application let the token in. A cut answer shows that as well: only the status is asked. */
+const isServed = ({ reading }: ObservedWireRow): boolean =>
+  reading === 'served' || reading === 'served_unread'
+
 /** Every readable capsule `lead` was witnessed by. */
 const capsulesOf = (
   lead: StoredLeadWitnesses,
@@ -69,13 +73,13 @@ function relabelledBy(
   const requestOf = (row: ObservedWireRow): string =>
     JSON.stringify([accountOf.get(row.id), askedKeyOf(row), row.requestBodyKey])
   const served = new Set(
-    rows.flatMap(r => (accountOf.has(r.id) && r.reading === 'served' ? [requestOf(r)] : [])),
+    rows.flatMap(r => (accountOf.has(r.id) && isServed(r) ? [requestOf(r)] : [])),
   )
   return rows.map(row => {
     const persona = accountOf.get(row.id)
     if (persona === undefined || row.personaHandle !== null) return row
     if (tokensOf.get(persona)?.size !== 1) return row
-    if (row.reading !== 'served' && (row.status !== 403 || served.has(requestOf(row)))) return row
+    if (!isServed(row) && (row.status !== 403 || served.has(requestOf(row)))) return row
     const signedIn = { isAnonymous: false, anonymousHeadersKey: '', servesAnonymously: false }
     return { ...row, ...signedIn, personaHandle: persona }
   })

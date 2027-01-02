@@ -5,11 +5,11 @@
  *       under the caller's class (`bfla`) and settles the round as a confirmed composite whose receipt record carries
  *       the host-minted `ConfirmedChainComposite`; a composite of another class (`pmr-2a4ba933eebb`), an unmapped
  *       caller class, or a self-granted terminal value never settles (a rejection stays rejected, hint only);
- *   (b) no declared chain: the single-hop result itself is returned (same reference, byte-identical) and the kernel
+ *   (b) no chain on the wire: the single-hop result itself is returned (same reference, byte-identical) and the kernel
  *       is never asked;
  *   (c) a composite failure (kernel reject, or a host refusal) never un-confirms a confirmed single-hop result;
  *   (d) the receipt never carries a capability handle and no scoped fact an injected request digest;
- *   (e) refusals before the kernel: unbound fact log, a declared chain with no carried value; an unauthenticated
+ *   (e) refusals before the kernel: unbound fact log, a chain with no carried value; an unauthenticated
  *       consumer is ablated (isolated decoy) and judged, never settling on a value its own anonymous actor produced;
  *   (f) the host never attests `cleanSession: true`: an accepted (2xx) write hop and the decoy are tainted
  *       `cleanSession: false`, so a write-consumer chain is rejected by the kernel's clean-replay gate.
@@ -19,15 +19,11 @@ import { randomBytes } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
-  appendChainHop,
-  bindChainValueFromHop,
-  declareRoundChain,
-} from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
-import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
-import {
   confirmedChainCompositeOf,
   settleChainReceipt,
 } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
+import type { WireChain } from '../src/server/verify/coding-prove/prove-chain-types.ts'
+import { settleRoundChain } from '../src/server/verify/coding-prove/prove-wire-chain.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   buildProveHostCore,
@@ -43,6 +39,7 @@ import {
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { chainOf, consume, handed } from './helpers/wire-chain.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
 const PERSONAS = attestedPersonas([
@@ -170,7 +167,7 @@ function harness(
     PROOF_ROUND_IO,
     null,
   )
-  return { core, state, counters, composites }
+  return { core, state, counters, composites, chain: null as WireChain | null }
 }
 
 type Harness = ReturnType<typeof harness>
@@ -183,24 +180,22 @@ async function runChain(
   producer = 'anonymous',
   producerMethod: 'POST' | 'GET' = 'GET',
 ) {
-  declareRoundChain(h.state, [], () => {})
   const leak = await dispatchExchange(h.core, h.state, producer, {
     url: '/leak',
     method: producerMethod,
   })
-  appendChainHop(h.state, leak)
-  const token = bindChainValueFromHop(h.state, leak, '/token', undefined, {
-    maskMinted: t => t,
-    plane: chainPlaneBindPortsOf(h.core, h.state),
-  })
-  const act = await dispatchExchange(h.core, h.state, consumer, {
+  const { consumer: act, edges } = await consume(h, consumer, [handed(leak)], token => ({
     url: `/act?token=${token}`,
     method,
     ...(method === 'POST' ? { json: { scope: 'keys' } } : {}),
-  })
-  appendChainHop(h.state, act)
+  }))
+  h.chain = chainOf([leak, act], edges)
   return { leak, act }
 }
+
+/** Settle the chain `runChain` sent. */
+const settle = (h: Harness, single: RoundExecutionResult, oracle = ORACLE) =>
+  settleChainReceipt(h.core, h.state, single, oracle, h.chain!)
 
 const has = (h: Harness, name: string): boolean => h.counters.includes(name)
 
@@ -211,7 +206,7 @@ describe('settleChainReceipt', () => {
     const denied = await dispatchExchange(h.core, h.state, 'anonymous', { url: '/act' })
     assert.equal(denied.status, 403)
     const { leak, act } = await runChain(h, 'alice', 'GET', 'anonymous', 'POST')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    const out = settle(h, REJECTED)
     assert.equal(out.confirmed, false)
     assert.equal(out.receipt, undefined)
     assert.ok(has(h, 'coding_prove.chain_receipt_settled.rejected.replay_mode'), out.hint ?? '')
@@ -236,7 +231,7 @@ describe('settleChainReceipt', () => {
   it('(a)+(d) a composite kernel-confirmed under the caller class settles the round; no handle or injected digest', async () => {
     const h = harness('denied')
     const { leak, act } = await runChain(h, 'alice', 'GET')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    const out = settle(h, REJECTED)
     assert.ok(has(h, 'coding_prove.chain_receipt_settled.oracle_settled'), h.counters.join(','))
     assert.equal(out.confirmed, true)
     assert.equal(out.reasonCode, 'chain_composite_confirmed')
@@ -252,7 +247,7 @@ describe('settleChainReceipt', () => {
     assert.equal(chain.grade.verification.confirmed, true)
     assert.equal(confirmedChainCompositeOf(REJECTED.receipt ?? null), null)
     // A confirmed single-hop result is graded as the composite too (never single-hop scoring of the chain terminal).
-    const reconfirmed = settleChainReceipt(h.core, h.state, CONFIRMED, ORACLE)
+    const reconfirmed = settle(h, CONFIRMED)
     assert.ok(confirmedChainCompositeOf(reconfirmed.receipt ?? null))
     assert.equal(h.composites.length, 2)
     const { receipt, log } = h.composites[0]!
@@ -264,7 +259,7 @@ describe('settleChainReceipt', () => {
   it('(a) a kernel-confirmed composite of ANOTHER class never settles the caller oracle (pmr-2a4ba933eebb)', async () => {
     const h = harness('denied', 'recorded', 'xss_stored')
     await runChain(h, 'alice', 'GET')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    const out = settle(h, REJECTED)
     assert.ok(has(h, 'coding_prove.chain_receipt_settled.class_mismatch'), h.counters.join(','))
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, REJECTED.reasonCode)
@@ -273,13 +268,13 @@ describe('settleChainReceipt', () => {
       out.hint ?? '',
       /kernel-confirmed as a xss_stored composite; it does not settle bfla/,
     )
-    assert.equal(settleChainReceipt(h.core, h.state, CONFIRMED, ORACLE), CONFIRMED)
+    assert.equal(settle(h, CONFIRMED), CONFIRMED)
   })
 
   it('(a) an unmapped caller class is judged as itself: the kernel rejects and the round stays rejected', async () => {
     const h = harness('denied')
     await runChain(h, 'alice', 'GET')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'cross_surface_pivot')
+    const out = settle(h, REJECTED, 'cross_surface_pivot')
     assert.equal(out.confirmed, false)
     assert.equal(out.receipt, undefined)
     assert.equal(
@@ -292,7 +287,7 @@ describe('settleChainReceipt', () => {
   it('(a) a terminal value the terminal actor produced itself (self-grant) never settles', async () => {
     const h = harness('denied')
     await runChain(h, 'alice', 'GET', 'alice')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    const out = settle(h, REJECTED)
     assert.ok(has(h, 'coding_prove.chain_receipt_settled.confirmed'), h.counters.join(','))
     assert.ok(has(h, 'coding_prove.chain_receipt_settled.self_granted'))
     assert.equal(out.confirmed, false)
@@ -303,7 +298,7 @@ describe('settleChainReceipt', () => {
   it('(f) the host never attests cleanSession: true; an accepted write hop and the decoy are tainted', async () => {
     const h = harness('denied')
     const { leak, act } = await runChain(h)
-    const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    const out = settle(h, REJECTED)
     assert.equal(out.confirmed, false)
     assert.match(out.hint ?? '', /chain receipt rejected at replay_mode: .*cleanSession=false/)
     assert.ok(
@@ -323,15 +318,15 @@ describe('settleChainReceipt', () => {
     assert.equal(stampOf(decoyId!), false, 'decoy shares the round jar')
   })
 
-  it('(b) no declared chain returns the single-hop result itself and never asks the kernel', async () => {
+  it('(b) a round that shows no chain returns the single-hop result itself and never asks the kernel', async () => {
     const h = harness('denied')
     await dispatchExchange(h.core, h.state, 'alice', {
       url: '/act?token=x',
       method: 'POST',
       json: {},
     })
-    assert.equal(settleChainReceipt(h.core, h.state, REJECTED, ORACLE), REJECTED)
-    assert.equal(settleChainReceipt(h.core, h.state, CONFIRMED, ORACLE), CONFIRMED)
+    assert.equal(await settleRoundChain(h.core, h.state, REJECTED, ORACLE), REJECTED)
+    assert.equal(await settleRoundChain(h.core, h.state, CONFIRMED, ORACLE), CONFIRMED)
     assert.equal(h.composites.length, 0)
     assert.equal(
       h.counters.some(c => c.startsWith('coding_prove.chain_receipt')),
@@ -342,10 +337,10 @@ describe('settleChainReceipt', () => {
   it('(c) a kernel-rejected composite never un-confirms a confirmed single-hop result', async () => {
     const h = harness('served')
     await runChain(h, 'alice', 'GET')
-    assert.equal(settleChainReceipt(h.core, h.state, CONFIRMED, ORACLE), CONFIRMED)
+    assert.equal(settle(h, CONFIRMED), CONFIRMED)
     assert.equal(h.composites.length, 1)
     assert.ok(has(h, 'coding_prove.chain_receipt_settled.rejected.terminal_impact'))
-    const rejected = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    const rejected = settle(h, REJECTED)
     assert.equal(rejected.confirmed, false)
     assert.equal(rejected.reasonCode, REJECTED.reasonCode)
     assert.match(
@@ -357,7 +352,7 @@ describe('settleChainReceipt', () => {
   it('(c) a host refusal never un-confirms either: unbound fact log', async () => {
     const h = harness('denied', 'unbound')
     await runChain(h)
-    assert.equal(settleChainReceipt(h.core, h.state, CONFIRMED, ORACLE), CONFIRMED)
+    assert.equal(settle(h, CONFIRMED), CONFIRMED)
     assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_fact_log_unbound'))
     assert.equal(h.composites.length, 0)
   })
@@ -365,7 +360,7 @@ describe('settleChainReceipt', () => {
   it('(e) an unauthenticated consumer is ablated and judged, never settled on its own anon-produced value', async () => {
     const h = harness('denied')
     await runChain(h, 'anonymous')
-    const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    const out = settle(h, REJECTED)
     assert.equal(out.confirmed, false)
     assert.ok(
       !has(h, 'coding_prove.chain_receipt_refused.chain_ablation_unsent'),
@@ -374,14 +369,11 @@ describe('settleChainReceipt', () => {
     assert.equal(h.composites.length, 1)
   })
 
-  it('(e) a declared chain that carried no value is refused (chain_edges_empty)', async () => {
+  it('(e) a chain that carried no value is refused (chain_edges_empty)', async () => {
     const h = harness('denied')
-    declareRoundChain(h.state, [], () => {})
-    appendChainHop(
-      h.state,
-      await dispatchExchange(h.core, h.state, 'anonymous', { url: '/leak', method: 'GET' }),
-    )
-    assert.equal(settleChainReceipt(h.core, h.state, CONFIRMED, ORACLE), CONFIRMED)
+    const leak = { url: '/leak', method: 'GET' }
+    h.chain = chainOf([await dispatchExchange(h.core, h.state, 'anonymous', leak)], [])
+    assert.equal(settle(h, CONFIRMED), CONFIRMED)
     assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_edges_empty'))
     assert.equal(h.composites.length, 0)
   })

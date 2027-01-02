@@ -1,5 +1,5 @@
 /**
- * Gate worker health evidence (TRAIN-RELIABILITY f; the ledger, scoring and placement filter live in the
+ * Gate worker health evidence (TRAIN-RELIABILITY f; the ledger, circuit breaker and placement filter live in the
  * dependency-light lib/gate-worker-health.mts that pool-scheduler imports). One merge-batch run = one evidence window:
  * every gate it ran is split into per-host runs from its log (`==== shard <spec> @ <node>` sections of a sharded gate,
  * else the `GATE_PLACEMENT node=` header) with the files that failed (lib/merge-batch-main-red.mts
@@ -17,20 +17,19 @@
  *   - neither otherwise.
  * A tests-only machine's share of a gate (tests-only-gate.mts) is no run here: a file that fails there and passes on a pool
  * node is expected, so the gate log holds none of its output and gives it no section.
- * `flush()` appends one `gate_run` row per per-host gate run and returns the hosts left drained.
+ * A file that only timed out on a host is no machine fault: `flush()` leaves it out of that host's `hostSpecific` files
+ * (`timedOutFiles`, the runner's typed cause) and appends one `gate_run` row per per-host gate run that has any left.
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { namesFailCauses, timeoutCausedFiles } from './flake-ledger-sink.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import {
   type GateNodeLike,
   type HealthRow,
-  type NodeHealth,
   appendHealthRows,
-  computeHealth,
   matchesNode,
-  readHealthRows,
-  selectDrained,
 } from './gate-worker-health.mts'
+import { manifestTimeouts } from './kovo-dispatch-unrelated-flake.mts'
 import { type BaseRerun, failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 
 type Say = (line: string) => void
@@ -42,12 +41,21 @@ export interface HostRun {
   readonly sha: string
   readonly ran: readonly string[] | null
   readonly failed: readonly string[]
-  /** A merge gate (counts toward the host's run total) vs a base re-run (evidence only). */
+  /** The files whose typed cause in the gate log is a time limit. */
+  readonly timedOut: ReadonlySet<string>
+  /** A merge gate vs a base re-run (evidence only). */
   readonly gate: boolean
 }
 
 const SHARD_HEAD_RE = /^==== shard \S+ @ (\S+) \(exit /m
 const PLACEMENT_RE = /^GATE_PLACEMENT node=(\S+)/m
+
+/** The files `text` types as timed out: its `GATE_FILE_FAIL_CAUSE` lines, which cover every run of a file, else (a log
+ *  that names no cause) the last `GATE_FILE_VERDICT` of each file; none when that manifest is corrupt. */
+const timedOutFiles = (text: string): ReadonlySet<string> =>
+  namesFailCauses(text)
+    ? timeoutCausedFiles(text)
+    : new Set(manifestTimeouts(text.split('\n')) ?? [])
 
 const runOf = (node: string, sha: string, text: string): HostRun => {
   const ms = harvestGateFileMs(text)
@@ -56,6 +64,7 @@ const runOf = (node: string, sha: string, text: string): HostRun => {
     sha,
     ran: ms.size ? [...ms.keys()] : null,
     failed: failingTestFilesFromGateLog(text),
+    timedOut: timedOutFiles(text),
     gate: true,
   }
 }
@@ -74,7 +83,7 @@ export function gateLogHostRuns(text: string, fallbackNode: string, sha: string)
   return node ? [runOf(node, sha, text)] : []
 }
 
-/** Per gate run of one batch: its host-specific and real (multi-host) failing files. Pure. */
+/** Per gate run of one batch, in order: its host-specific and real (multi-host) failing files, timeouts included. Pure. */
 export function classifyBatchEvidence(
   runs: readonly HostRun[],
 ): Array<{ node: string; hostSpecific: string[]; real: string[] }> {
@@ -94,7 +103,7 @@ export function classifyBatchEvidence(
 
 /**
  * One merge-batch run's evidence: `gate()` per gate result, `rerun()` per base re-run (lib/merge-batch-remote-rerun.mts
- * `observe`), `flush()` once at the end -> classified rows appended; returns the drained hosts left to probe.
+ * `observe`), `flush()` once at the end -> classified rows appended.
  */
 export function createGateHealthRecorder(opts: {
   readonly stateDir: string
@@ -131,11 +140,13 @@ export function createGateHealthRecorder(opts: {
         sha: o.sha,
         ran: o.files,
         failed: o.files.filter(f => Object.hasOwn(reproduced, f)),
+        timedOut: new Set(),
         gate: false,
       })
     },
-    flush(): NodeHealth[] {
-      if (opts.dryRun || !runs.some(r => r.gate)) return []
+    flush(): void {
+      const gates = runs.filter(r => r.gate)
+      if (opts.dryRun || !gates.length) return
       let nodes: readonly GateNodeLike[] = []
       try {
         nodes = opts.nodes()
@@ -147,14 +158,18 @@ export function createGateHealthRecorder(opts: {
       const canon = (id: string) => nodes.find(n => matchesNode(n, id))?.name ?? id
       const at = new Date(opts.now()).toISOString()
       const evidence = classifyBatchEvidence(runs.map(r => ({ ...r, node: canon(r.node) })))
+        .map((e, i) => ({
+          ...e,
+          hostSpecific: e.hostSpecific.filter(f => !gates[i].timedOut.has(f)),
+        }))
+        .filter(e => e.hostSpecific.length)
       const rows: HealthRow[] = evidence.map(e => ({ kind: 'gate_run', at, ...e }))
-      for (const e of evidence.filter(x => x.hostSpecific.length))
+      for (const e of evidence)
         opts.say(
           `GATE_HOST_SPECIFIC node=${e.node} files=${e.hostSpecific.join(',')} (passed on another host)`,
         )
       appendHealthRows(opts.stateDir, rows, opts.say, Date.parse(at))
       runs.length = 0
-      return selectDrained(nodes, computeHealth(readHealthRows(opts.stateDir, opts.say)))
     },
   }
 }

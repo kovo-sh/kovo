@@ -236,7 +236,7 @@ describe('an auxiliary database that never answers, beside the verified app data
     })
     const canary = (plaintext: string) => ({ owner: 'principal_a', plaintext })
     const locate = (...of: string[]) =>
-      port.locate(of.map(canary), { personas: [] }, AbortSignal.timeout(5_000), 'one')
+      port.locate(of.map(canary), { personas: [] }, AbortSignal.timeout(5_000))
     const held = { kind: 'row', table: 'notes', pk: '7141', plantIndex: 0 }
     assert.deepEqual(await locate(CANARY), [held])
     assert.deepEqual(await locate(CANARY), [held])
@@ -262,7 +262,6 @@ describe('an auxiliary database that never answers, beside the verified app data
           [{ owner: 'principal_a', plaintext: CANARY }],
           { personas: [] },
           AbortSignal.timeout(5_000),
-          'one',
         )
       )[0]
     assert.deepEqual(await locate(), { kind: 'refused', reason: 'row_absent' })

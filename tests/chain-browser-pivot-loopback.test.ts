@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0) real-process loopback for the Council c82 W2-B `async_pivot_binding/browser_trace` chain edge
- * (`chainBrowserPivotOf` in `prove-chain-ledger.ts`, settled by `prove-chain-settlement.ts`). A real 127.0.0.1 target
+ * (`chainBrowserPivotOf` in `prove-chain-browser-pivot.ts`, settled by `prove-chain-settlement.ts`). A real 127.0.0.1 target
  * stores notes (`POST /notes`) and renders them (`GET /notes/:id`) raw, HTML-escaped, or raw behind a blocking CSP.
  * Every hop rides the real prove host (`runProofScript`) and a recording transport into one run
  * `HostFactLog`; the browser port fetches the page over the wire as the viewer persona and attests like the C-8
@@ -8,7 +8,7 @@
  * kernel judges the host-built composite; the oracle's single-hop path rejects.
  *
  *   - vulnerable: root's armed pre-plant clean twin of the note page stays silent, member alice stores the payload
- *     (one `kovo.hop`), distinct admin root's armed visit executes it ->
+ *     (the chain's one hop), distinct admin root's armed visit executes it ->
  *     the host builds the `xss_stored` composite (browser terminal hop, nonce-digest edge, digest-stamped plant). The
  *     plant is an accepted write, so the host's scoped log taints it `cleanSession: false` and the live kernel rejects
  *     at `replay_mode` (fail closed: no host fact attests a clean planting session); the round verdict stays the
@@ -36,15 +36,13 @@ import {
 
 const NOTE_URL = "'/notes/' + (await w.json()).id"
 const PLANT = `
-  const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
-  kovo.hop(w)`
+  const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })`
 
 /**
  * `viewer` first opens the (still empty) note page as the pre-plant clean twin (`kovo.control`, auto-armed with `n`);
  * alice then plants the armed payload as the chain's one hop and `viewer` opens the stored note as the probe.
  */
 const pivotScript = (viewer: string, url = NOTE_URL) => `
-  kovo.chain()
   const n = kovo.mint('browserExecNonce')
   ${CONTROL_VISIT(viewer, "'/notes/100'")}
   ${PLANT}
@@ -53,7 +51,6 @@ const pivotScript = (viewer: string, url = NOTE_URL) => `
 
 /** The same, but the viewer's probe page first navigated before `n` was minted: it is armed with `other` alone. */
 const OTHER_NONCE_SCRIPT = `
-  kovo.chain()
   const other = kovo.mint('browserExecNonce')
   const page = await kovo.user('root').newPage()
   await page.goto('/notes/100')
@@ -65,7 +62,6 @@ const OTHER_NONCE_SCRIPT = `
 
 /** The armed visit runs BEFORE the plant (its page renders an earlier round's note, if any). */
 const VISIT_BEFORE_PLANT_SCRIPT = `
-  kovo.chain()
   const n = kovo.mint('browserExecNonce')
   const page = await kovo.user('root').newPage()
   await page.goto('/notes/100')

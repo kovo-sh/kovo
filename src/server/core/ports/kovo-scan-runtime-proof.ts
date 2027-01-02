@@ -89,7 +89,7 @@ export type RbacPremiseQueryResult =
       readonly hint: string
     }
 
-/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or a `kovo.chain` composite. */
+/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or the composite chain its wire showed. */
 export type ClaimSettlement =
   | { readonly kind: 'mode'; readonly mode: string | null }
   | { readonly kind: 'chain_composite' }
@@ -195,6 +195,13 @@ export interface ProofNavigatedTarget {
   readonly persona: string | null
 }
 
+/** One write the broker was asked to add the app's anti-forgery token to, and whether it did. Never the token. */
+export interface AntiForgeryWrite {
+  readonly persona: string
+  readonly method: string
+  readonly isBound: boolean
+}
+
 /** One confirmed claim of a proof: a verdict of its own, holding no further one. */
 export type ConfirmedProofClaim = Omit<ProofScriptOutcome, 'additionalConfirmations'>
 
@@ -241,6 +248,8 @@ export interface ProofScriptOutcome {
   readonly receipt?: Readonly<Record<string, unknown>>
   /** Confirmed universal proof only: which claim this verdict is, so a retest of its finding judges that claim alone. */
   readonly settledClaim?: SettledProofClaim
+  /** Confirmed only: Round 1's writes that asked for an anti-forgery token; a retest compares its own round with them. */
+  readonly antiForgeryWrites?: readonly AntiForgeryWrite[]
   /** Host-minted id of the confirmed receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
   /** Rejection only: compact per-exchange lines of the rejecting round (keys and statuses, never values). */

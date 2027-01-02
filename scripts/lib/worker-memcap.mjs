@@ -303,10 +303,21 @@ export function applySliceCaps(
   return { ok: true, reason: null, slice: caps.slice }
 }
 
+const USEC_PER = { us: 1, ms: 1e3, s: 1e6, min: 6e7 }
+
+/** systemd's `CPUQuotaPerSecUSec` (`19.200000s`, `1min 4s`) in percent of a core; `infinity` stays; null: unreadable. */
+function quotaPercent(text) {
+  if (text === 'infinity') return Infinity
+  const parts = String(text ?? '').split(' ').map(part => /^([\d.]+)(us|ms|s|min)$/.exec(part))
+  if (parts.some(m => m === null)) return null
+  return Math.round(parts.reduce((usec, m) => usec + Number(m[1]) * USEC_PER[m[2]], 0) / 1e4)
+}
+
 /**
  * Probe for a usable `systemd-run --user` and make sure the shared slice is capped (role caps via
  * `applySliceCaps`). MemoryMax is set when absent or when `KOVO_WORKERS_MEM_MAX` differs; CPUQuota when
- * systemd reports the slice uncapped (`CPUQuotaPerSecUSec=infinity`; an unreported key is left alone).
+ * systemd reports another one than the role's, or none (an unreported or unreadable value is left alone): a quota kept
+ * from before the node's role or reserve changed held one worker's jobs at 19.2 of 27.2 cores for two weeks.
  * Returns `{ available, reason, sliceSet }`. `apply: false` (dry-run) never mutates the slice.
  */
 export function probeSystemdScope({ config, run, platform = process.platform, apply = true, readDelegation = readUserSliceDelegation }) {
@@ -320,7 +331,9 @@ export function probeSystemdScope({ config, run, platform = process.platform, ap
   const currentBytes = parseMemSize(current)
   const absent = currentBytes === null // `infinity` / empty / unset
   const memNeedsSet = absent || (config.sliceMaxExplicit && currentBytes !== config.sliceMaxBytes)
-  const cpuNeedsSet = Boolean(config.sliceCpuQuota) && props.CPUQuotaPerSecUSec === 'infinity'
+  const quotaNow = quotaPercent(props.CPUQuotaPerSecUSec)
+  const cpuNeedsSet =
+    Boolean(config.sliceCpuQuota) && quotaNow !== null && quotaNow !== parseFloat(config.sliceCpuQuota)
   const needsSet = memNeedsSet || cpuNeedsSet
   if (!needsSet || !apply) return { available: true, reason: null, sliceSet: false, sliceNeedsSet: needsSet, sliceCurrent: current || null }
   const set = applySliceCaps('workers', config.role, {
