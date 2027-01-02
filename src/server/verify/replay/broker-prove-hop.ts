@@ -17,6 +17,7 @@
  * envelope the broker framed (its boundary, text parts verbatim, binary bytes as a content digest) plus the host
  * attestation of the round canaries those bytes carry, so a retest settles an upload on the facts it was confirmed on.
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import { hostCustodyFactStamps } from '../../boundary/transport/broker-host-cookie-custody.ts'
 import {
@@ -62,8 +63,6 @@ import {
   recordFactCredentialCustody,
 } from '../fact-credential-custody.ts'
 import { recordFactResponseBinary } from '../fact-response-custody.ts'
-
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 /** Activation signal: a retest hop's multipart / raw binary request was sent and recorded (`onWireBodyRecorded`). */
 export const RETEST_WIRE_BODY_RECORDED = 'retest.prove_hop.wire_body_recorded'

@@ -28,7 +28,7 @@ import {
   spelledServedIdParamsOf,
   withServedIdParams,
 } from '../src/server/engine/coding-swarm/served-id-params.ts'
-import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../src/server/boundary/egress/gateway-headers.ts'
 import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact-log.ts'
 import { closingVerdictOf } from './helpers/closing-verdict.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'

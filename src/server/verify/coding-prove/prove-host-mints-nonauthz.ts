@@ -18,7 +18,7 @@ import {
   type FsSentinelTreeEntry,
 } from '../../runtime/lab/fs-sentinel-snapshot.ts'
 import { walkInRootlessUserns } from '../../runtime/lab/fs-sentinel-userns.ts'
-import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { evidenceFactLog, FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
 import { handshakeActorOf } from './prove-handshake-ledger.ts'
 import type { HostPersonaSession } from './prove-host-persona-sessions.ts'

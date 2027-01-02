@@ -47,7 +47,12 @@ import type {
   OwnerObjectMismatchFacts,
 } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+import {
+  decodedRequestOf,
+  isHttp2xx,
+  pathSegmentsOf,
+  requestTargetsOf,
+} from './prove-request-targets.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 import { machineCode, rejectedSettlement, withObligationUnsat } from './prove-terminal-evidence.ts'
 
@@ -196,21 +201,10 @@ const mintFreeEffectShown = (round: TenancyStandingRound): boolean =>
   round.movedCells.some(c => c.valueClass !== 'temporal' && !isVolatileField(c.column)) ||
   ownerFieldMoved(round)
 
-/** Every scalar the request of `e` names: its path segments, its query values and the leaves of a JSON body. */
-function requestValuesOf(e: RecordedProveExchange): ReadonlySet<string> {
-  const at = e.pathAndQuery.indexOf('?')
-  const query = new URLSearchParams(at < 0 ? '' : e.pathAndQuery.slice(at + 1))
-  const body = jsonScalarLeaves(jsonDocument(e.requestBody ?? ''))
-  const leaves = [...(body?.values() ?? [])].flatMap(leaf =>
-    leaf.kind === 'null' ? [] : [String(leaf.value)],
-  )
-  return new Set([...e.path.split('/'), ...query.values(), ...leaves])
-}
-
-/** The concrete ids the path of `e` names. */
+/** The concrete ids the path of `e` names, percent-decoded as `requestTargetsOf` reads them. */
 function pathIdsOf({ method, path }: RecordedProveExchange): readonly string[] {
   const folded = canonicalLeadOperationKey(method, path).split('/')
-  return path.split('/').filter((_, i) => folded[i] === ':id')
+  return pathSegmentsOf(path).filter((_, i) => folded[i] === ':id')
 }
 
 /**
@@ -228,7 +222,11 @@ function ownerObjectGone({ probe, afterRead, exchanges }: TenancyStandingRound):
   const [before, again] = reads.filter(e => e.seq < probe.seq).reverse()
   if (before === undefined || !isHttp2xx(before.status) || !isGone(afterRead)) return false
   if (!reads.every(e => e.seq < afterRead.seq || isGone(e))) return false
-  const [ids, named] = [pathIdsOf(afterRead), requestValuesOf(probe)]
+  const ids = pathIdsOf(afterRead)
+  // The shared reader drops the numbers of a bare JSON list and of a body past its walk bounds: a bulk delete names both.
+  const sent = jsonScalarLeaves(jsonDocument(probe.requestBody ?? ''))?.values() ?? []
+  const scalars = [...sent].flatMap(leaf => (leaf.kind === 'null' ? [] : [String(leaf.value)]))
+  const named = new Set([...requestTargetsOf(probe), ...scalars])
   if (ids.length === 0 || !ids.every(id => named.has(id))) return false
   const repeatsProbe = (e: RecordedProveExchange): boolean =>
     e.method === probe.method && e.origin === probe.origin && e.pathAndQuery === probe.pathAndQuery
