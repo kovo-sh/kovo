@@ -1,10 +1,10 @@
 /** Public types, quota defaults and quota/busy error classes for GitHub repo sync (split from `github-repo-sync.ts`). */
 
+/** An API schema the walk read whole; one over the size limit is an `UnreadableRepoFile` instead. */
 export interface SyncedRepoFile {
   path: string
   category: 'openapi' | 'graphql'
   size: number
-  truncated: boolean
   content: string
 }
 

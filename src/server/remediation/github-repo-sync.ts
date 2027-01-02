@@ -101,7 +101,7 @@ function buildClonedRepoSpecs(fullName: string, schemaFiles: readonly SyncedRepo
   return schemaFiles.map(file => ({
     name: repoSpecName(fullName, file.path),
     kind: file.category,
-    content: file.content.slice(0, 512 * 1024),
+    content: file.content,
   }))
 }
 

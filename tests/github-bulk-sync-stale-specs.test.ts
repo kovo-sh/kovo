@@ -128,7 +128,7 @@ test('bulk sync removes specs deleted upstream and keeps every spec it has no fr
 for (const mode of ['bulk', 'single'] as const) {
   test(`${mode} sync keeps stored specs whose upstream file is unreadable and removes only the deleted one`, async t => {
     const fx = syncFixture(t)
-    const paths = ['big.yaml', 'broken.yaml', 'gone.yaml', 'huge.graphql', 'ok.yaml']
+    const paths = ['big.yaml', 'broken.yaml', 'gone.yaml', 'grown.yaml', 'huge.graphql', 'ok.yaml']
     for (const path of paths)
       fx.commit(path, path.endsWith('.graphql') ? 'type Query { a: Int }\n' : spec(path))
     await fx[mode]()
@@ -147,12 +147,14 @@ for (const mode of ['bulk', 'single'] as const) {
     fx.limits.maxFileBytes = 1024
     fx.git('rm', 'gone.yaml')
     fx.commit('big.yaml', `${spec('Big')}# ${'x'.repeat(4096)}\n`)
+    // Over the limit but under the 2x read guard: read and validated whole, yet too large to store.
+    fx.commit('grown.yaml', `${spec('Grown')}# ${'x'.repeat(1024)}\n`)
     fx.commit('huge.graphql', `type Query { a: Int }\n# ${'x'.repeat(4096)}\n`)
     fx.commit('broken.yaml', 'openapi: [unterminated\n')
     fx.commit('never-imported.yaml', 'openapi: [unterminated\n')
     const result = await fx[mode]()
 
-    const kept = ['big.yaml', 'broken.yaml', 'huge.graphql']
+    const kept = ['big.yaml', 'broken.yaml', 'grown.yaml', 'huge.graphql']
     assert.deepEqual(
       fx.names(),
       [...kept, 'ok.yaml'].map(path => `acme/app-a:${path}`),
@@ -164,6 +166,7 @@ for (const mode of ['bulk', 'single'] as const) {
       [
         'Kept stored spec acme/app-a:big.yaml: the file is still in the repo but is too large to read.',
         'Kept stored spec acme/app-a:broken.yaml: the file is still in the repo but is not valid JSON or YAML.',
+        'Kept stored spec acme/app-a:grown.yaml: the file is still in the repo but is too large to read.',
         'Kept stored spec acme/app-a:huge.graphql: the file is still in the repo but is too large to read.',
       ],
     )
