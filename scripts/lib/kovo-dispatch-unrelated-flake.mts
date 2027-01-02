@@ -139,7 +139,7 @@ function failBlocks(lines: readonly string[]): ReadonlyMap<string, FailBlock> {
 }
 
 /** Manifest `timeout` files, or null for a corrupt manifest (fail closed: no timeout evidence). */
-function manifestTimeouts(lines: readonly string[]): readonly string[] | null {
+export function manifestTimeouts(lines: readonly string[]): readonly string[] | null {
   try {
     return readGateFileManifest(lines.join('\n')).timeout
   } catch {

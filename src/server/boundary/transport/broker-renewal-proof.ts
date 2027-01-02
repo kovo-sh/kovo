@@ -342,9 +342,11 @@ async function askEachNeeded(
     const answer = await companion.askCompanion(page, only, { rides: 'partial' })
     const { exchangeId } = answer
     if (!rodeAlone(answer.atoms, only)) return { kind: 'unknown' }
-    const isNamed = companion.reads.namesAnyPersona(x.runKey, x.store.origin, answer)
+    const naming = companion.reads.namesAnyPersona(x.runKey, x.store.origin, answer)
     const { status } = answer
-    if (status !== 401 || isNamed) return { kind: 'refuted', status }
+    // `unread`: it may name a persona, so it is no proof that the cookie was needed.
+    if (status !== 401 || naming === 'names' || naming === 'unread')
+      return { kind: 'refuted', status }
     if (exchangeId === null) return { kind: 'unknown' }
     proofs.push({
       ...{ withheld: cookieOf(withheld), renewed: others.map(cookieOf) },
@@ -379,8 +381,9 @@ async function settleCompanion(
   }
   const without = await askCompanion(page, open.steady, { rides: 'steady' })
   if (!rodeAlone(without.atoms, open.steady)) return false
-  const isNamed = companion.reads.namesAnyPersona(runKey, store.origin, without)
-  if (!isSettledStatus(without.status) || isNamed) {
+  const naming = companion.reads.namesAnyPersona(runKey, store.origin, without)
+  // `unread`: the steady cookies may sign somebody in, so they are not noted as no login.
+  if (!isSettledStatus(without.status) || naming === 'names' || naming === 'unread') {
     settle(without.status, null)
     return false
   }

@@ -3,6 +3,7 @@
  * left. Every command that changes something is a step of a {@link KillSwitch}; to a dead process it never answers, because a throw
  * would start a clean-up that a killed process does not run. `inner` answers what this one does not know.
  */
+import { LAB_PROXY_IMAGE_DEFAULT } from '../../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import type { KillSwitch } from './kill-switch.ts'
 
@@ -85,15 +86,18 @@ export function trackedEngine(
     const format = argv.find(arg => arg.includes('{{')) ?? ''
     if (format.includes('.State.Paused') && live.has(argv.at(-1) ?? ''))
       return String(paused.has(argv.at(-1) ?? ''))
-    if (format !== '{{.Id}}' && !format.includes('{{index')) return undefined
+    if (format !== '{{.ID}}' && !format.includes('{{index')) return undefined
     const kind = (KINDS.includes(verb) ? verb : 'container') as Kind
     return argv
       .slice(argv.indexOf(format) + 1)
       .map(name => {
+        // On the computer before any run, so it is never among what one left.
+        if (kind === 'image' && name === LAB_PROXY_IMAGE_DEFAULT && format === '{{.ID}}')
+          return `sha256:${'e'.repeat(64)}`
         const found = held.get(`${kind} ${nameOf(name)}`)
         if (!found) throw new Error(`Error response from daemon: No such ${kind}: ${name}`)
         return format
-          .replace('{{.Id}}', found.id)
+          .replace('{{.ID}}', found.id)
           .replace(/\{\{index [.\w]+ "([^"]+)"\}\}/g, (_, key) => found.labels.get(key) ?? '')
           .replace(/\{\{[^}]*Created[^}]*\}\}/g, new Date().toISOString())
       })

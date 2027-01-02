@@ -182,8 +182,8 @@ export class ScopedBrowser {
   private readonly nonces = new SettledNonceLedger()
   /**
    * C94 M1 ledger run of each visit grant. The run scope is the grant object itself: `bindScopedBrowserGrant` binds ONE
-   * grant per run seam and every visit + proof round of that run presents it, whereas no caller sets the optional
-   * `req.runId` (keying on it left the ledger a no-op). Host-minted keys, so two runs' grants never share a ledger run.
+   * grant per run seam and every visit + proof round of that run presents it, also where `req.runId` is `null` (a visit
+   * outside any scan). Host-minted keys, so two runs' grants never share a ledger run.
    */
   private readonly grantRuns = new WeakMap<Grant, string>()
   private grantRunSeq = 0

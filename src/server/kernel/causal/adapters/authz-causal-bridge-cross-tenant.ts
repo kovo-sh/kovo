@@ -73,6 +73,7 @@ import {
   staleControlMiss,
   withGrantWindow,
 } from './authz-causal-bridge.ts'
+import { isCleanClientRejection } from './authz-wire-helpers.ts'
 import { offWireHandleHop, withDecoded } from './off-wire-handle-hop.ts'
 
 const settlementMiss = (family: AuthzFamily, reason: string): AuthzCausalSettlement =>
@@ -576,6 +577,21 @@ export interface CrossTenantSmallDomainInput {
 }
 
 /**
+ * A `collection_birth`'s unissued-parent control is the proof's own refused write, so it poisons no window, but only as
+ * a clean client rejection (one that sets a cookie or serves a partial result may have granted something). No other
+ * link arm is excused: a clean read never poisons, the prober's container create is a write, and a dependent child's
+ * create may itself seat the prober, which neither the anonymous nor the third-tenant denial would show.
+ */
+function cleanUnissuedControl(
+  p: FactEvidenceProjection,
+  target: SmallDomainTransitionEffect['target'],
+): readonly CustodyArm[] {
+  if (target.kind !== 'rehome' || target.move.kind !== 'collection_birth') return []
+  const { unissuedFkControl } = target.move
+  return isCleanClientRejection(p, unissuedFkControl) ? [unissuedFkControl] : []
+}
+
+/**
  * PGT5-K6: settles a canary-less cross-tenant small-domain transition. `evaluateCausalProof` judges it first and
  * unchanged across `cross_tenant` (the third-tenant `peer_denied` control, the owner's `victim_tenancy`, then
  * `smallDomainStage`: strict order, own-target whole owner reads with the re-read, anon + outsider denials, values);
@@ -611,7 +627,8 @@ export function settleCrossTenantSmallDomain(
   const reads = [e.ownerBefore, e.stability.arm, e.ownerAfter]
   // CC-R3 K3: a `canonical_op_denied` twin is cited (the stage orders it before the probe and the re-read), never poison.
   const outsider = crossTenantControlArms(e.outsider)
-  const cited = [probe, e.create, ...reads, e.anonControl, ...outsider]
+  const unissued = cleanUnissuedControl(p, e.target)
+  const cited = [probe, e.create, ...reads, e.anonControl, ...outsider, ...unissued]
   const named = new Set(cited.map(a => a.fact.exchangeId))
   const poison = [...input.arms.values()]
     .filter(arm => !named.has(arm.fact.exchangeId) && poisons(p, arm))

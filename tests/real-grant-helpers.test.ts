@@ -43,19 +43,12 @@ test('what the run may read follows its stored origins and status', t => {
   assert.deepEqual(reads(), [false, false, false])
 })
 
-test('what it may write follows its environment, tier and approval policy', t => {
+test('what it may write follows its environment and tier', t => {
   const lab = realGrant(t, { origins: ['http://127.0.0.1:9'] })
   assert.equal(mayWrite(lab, 'http://127.0.0.1:9', 'DELETE'), true)
   assert.equal(mayWrite(lab, 'http://127.0.0.1:9', 'DELETE', 'shared_explore'), false)
-  for (const less of [{ capabilityTier: 2 }, { approvalPolicy: 'strict' }] as const)
-    assert.equal(
-      mayWrite(
-        realGrant(t, { origins: ['http://127.0.0.1:9'], ...less }),
-        'http://127.0.0.1:9',
-        'DELETE',
-      ),
-      false,
-    )
+  const signedIn = realGrant(t, { origins: ['http://127.0.0.1:9'], capabilityTier: 2 })
+  assert.equal(mayWrite(signedIn, 'http://127.0.0.1:9', 'DELETE'), false)
   const site = realGrant(t, { environment: 'public', origins: [APP] })
   assert.equal(mayWrite(site, APP, 'POST'), false)
 })

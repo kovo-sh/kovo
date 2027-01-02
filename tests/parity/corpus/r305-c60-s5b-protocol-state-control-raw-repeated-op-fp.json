@@ -366,7 +366,9 @@
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
           "requestHeaders": {
-            "content-type": "text/plain;charset=UTF-8"
+            "content-type": "text/plain;charset=UTF-8",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           },
           "requestBody": "{\"query\":\"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\",\"variables\":{\"bio\":\"kovo-csrf-canary-5c9f2e8b13\"}}",
           "requestJson": {

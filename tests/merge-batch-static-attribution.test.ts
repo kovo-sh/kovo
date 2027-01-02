@@ -86,6 +86,8 @@ describe('runMergeBatch: static-only red gates', () => {
       /^ejected: typecheck errors in b1\.ts merged with .*rest re-gated green$/,
     )
     assert.deepEqual(r.asked, [])
+    // What is stacked on the red tip goes before the rest looks for a machine.
+    assert.deepEqual(r.refused, [{ members: ['b1', 'b2', 'b3'], gates: 1 }])
   })
 
   test('a red batch with piggybacked tickets is blamed by line too, never split by priority', async t => {

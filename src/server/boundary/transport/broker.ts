@@ -8,7 +8,10 @@
 import { requireCanonicalOrigin, toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
-  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabGateway, type LabVendorRoutes,
+  type ApprovedEndpointPattern,
+  type CapabilityTier,
+  type LabGateway,
+  type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { err, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
@@ -136,13 +139,10 @@ export type Grant = {
   /** The one page-asset host `canRead` was widened for (`assetScopedGrant`): no scan target, so a lab page's CDN stays public. */
   pageAssetOrigin?: string
   /**
-   * v6 Layer-1 three-tier scope + environment contract. When supplied, auth/asset origins are
-   * reachable only through their narrow verbs and `prod_readonly`/`staging_isolated` decide
-   * mutations without per-request approval. Omitted grants keep legacy v5 behavior exactly.
+   * v6 Layer-1 three-tier scope. When supplied, auth/asset origins are reachable only through
+   * their narrow verbs. Omitted grants keep legacy v5 behavior exactly.
    */
   scopePolicy?: ScopePolicy
-  /** Optional Tier-3 approval policy (`auto_review` | `yolo` | `strict`) when supplied directly. */
-  approvalPolicy?: ApprovalPolicy
   /** v7 M4: optional tenant namespace used for tenant-scoped kill-switch checks. */
   tenantId?: string
   /**

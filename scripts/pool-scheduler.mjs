@@ -433,7 +433,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const workloadClass = prof.workloadClass ?? 'worker'
   // Only the merge-gate class is barred from a gateDisabled node (pool-profiles `partitionByNodeRole`).
   const barred = (n) => workloadClass === 'merge-gate' && n.gateDisabled === true
-  // A gate class skips quarantined and drained hosts (lib/gate-worker-health.mts), before any pin. Barred nodes
+  // A gate class skips quarantined hosts (lib/gate-worker-health.mts), before any pin. Barred nodes
   // stay visible so selectNode refuses them (`node_gate_disabled`, permanent: pollers stop) instead of waiting.
   const eligible = gateHostNodes(all, prof, env)
   const asked = all.filter((n) => (pins.length === 0 || pins.some((p) => is(n, p))) && !(excludeNode && is(n, excludeNode)))

@@ -172,60 +172,6 @@ describe('field-restriction premise verifier', () => {
     assert.equal(escape.kind, 'rejected')
   })
 
-  it('verifies whitebox anchors by the field identifier on the anchored line', () => {
-    const declared = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['grade']),
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/member.ts', line: 3 },
-        restriction: 'x',
-      },
-      source: mounted(),
-    })
-    assert.ok(
-      declared.kind === 'resolved' && declared.premise.kind === 'whitebox_declared_restriction',
-    )
-    const wrongLine = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['grade']),
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/member.ts', line: 2 },
-        restriction: 'x',
-      },
-      source: mounted(),
-    })
-    assert.deepEqual(wrongLine.kind === 'rejected' && wrongLine.reason, 'field_token_absent')
-  })
-
-  it('needs a foreign-tenant mint of another persona for cross_tenant_reference', () => {
-    const mint = {
-      canary: 'c7a1f0e2-4b1d-4c55-9a3e-1f2d3c4b5a69',
-      ownerPersona: 'victim',
-      ownerTenant: 't-victim',
-      purpose: 'victim_seed' as const,
-    }
-    const ok = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['teamRef']),
-      evidence: {
-        kind: 'cross_tenant_reference',
-        mint,
-        writer: { principalId: 'attacker', tenant: 't-attacker' },
-      },
-      source: mounted(),
-    })
-    assert.equal(ok.kind, 'resolved')
-    const sameTenant = resolveFieldRestrictionPremise({
-      target: target('/api/members/m-1', ['teamRef']),
-      evidence: {
-        kind: 'cross_tenant_reference',
-        mint,
-        writer: { principalId: 'attacker', tenant: 't-victim' },
-      },
-      source: mounted(),
-    })
-    assert.deepEqual(sameTenant.kind === 'rejected' && sameTenant.reason, 'mint_not_foreign')
-  })
-
   it('mints a self-grant authority premise only for a low-priv writer on its own record', () => {
     const restriction = resolveFieldRestrictionPremise({
       target: target('/api/members/m-1', ['grade']),

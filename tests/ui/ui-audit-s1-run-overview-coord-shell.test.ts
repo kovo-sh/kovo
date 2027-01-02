@@ -142,11 +142,10 @@ describe('run vocabulary', () => {
 
   it('a default scan goal names the scan mode, and the run viewer titles it by app and target', () => {
     const none = { mountedRepos: [], diff: null }
-    const goals = ([0, 1, 2, 3] as const).map(tier =>
+    const goals = ([1, 2, 3] as const).map(tier =>
       defaultScanGoal({ tier, origins: [ORIGIN], ...none }),
     )
     assert.deepEqual(goals, [
-      `Offline Review of ${ORIGIN}.`,
       `Passive Scan of ${ORIGIN}.`,
       `Passive Scan of ${ORIGIN}.`,
       `Supervised Scan of ${ORIGIN}.`,
@@ -162,7 +161,7 @@ describe('run vocabulary', () => {
     )
     const title = { title: `app-a · ${ORIGIN}`, permissionLevel: null }
     for (const name of [...goals, full]) assert.deepEqual(runTitleOf({ name, app: 'app-a' }), title)
-    const sources = defaultScanGoal({ tier: 0, origins: [], ...none })
+    const sources = defaultScanGoal({ tier: 1, origins: [], ...none })
     assert.equal(
       runTitleOf({ name: sources, app: 'app-a' }).title,
       'app-a · mounted source repositories',

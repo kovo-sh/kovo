@@ -1,0 +1,142 @@
+{
+  "id": "r305-u02-review-one-millisecond-window-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "economic-conservation-setup-write-before-baseline",
+  "description": "Confirming twin of r305-u02-review-late-setup-credit-before-baseline-fp. Baseline read, self-transfer and final read all share one host millisecond, as loopback hops do, and only the run-wide host order proves that each landed before the next was sent. The self-transfer raises the wallet balance and confirms.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/ir/transcript-entry.ts",
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A self-transfer raises a wallet balance",
+    "impact": "Value minted by a transfer whose source and destination are the same account.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A self-transfer raises a wallet balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"w1\",\"balance\":100}]",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 100,
+      "runSentOrder": 2,
+      "runDoneOrder": 3
+    },
+    {
+      "id": "w_act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w1",
+        "to": "w1",
+        "amount": 50
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 100,
+      "runSentOrder": 5,
+      "runDoneOrder": 6
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"w1\",\"balance\":150}]",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 100,
+      "runSentOrder": 8,
+      "runDoneOrder": 9
+    }
+  ],
+  "composite": {
+    "chainId": "R305_U02_REVIEW_ONE_MILLISECOND_WINDOW_TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_act",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "finalReadback": "w_fin"
+      }
+    },
+    "hostClocks": true
+  }
+}

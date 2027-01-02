@@ -55,11 +55,9 @@ import {
   type ControlLegitimacyExchange,
 } from './proof-kernel/control-legitimacy.ts'
 import {
-  PublicnessReplayBudgetLedger,
   evaluateMustBeNonPublicStage,
   isAnonymousActor,
   specRequiresNonPublic,
-  type PublicnessReplayEnvironmentMode,
 } from './proof-kernel/publicness.ts'
 import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
@@ -71,6 +69,7 @@ import {
   type LabelToOracleQuery,
   type OracleSpec,
 } from './oracle-spec.ts'
+import { isRecord } from './protocol/wire-error.ts'
 import { assertSynchronousVerdict } from './kernel/spi.ts'
 import {
   actorIdRequirement,
@@ -125,10 +124,6 @@ export interface TerminalOraclePolicyContext {
   compositeOptions?: Omit<CompositeVerifyOptions, 'signingKey'>
   /** Set ONLY by `verifyCompositeReceipt` for terminal proofs inside a >=2-hop DAG with validated mint provenance. */
   derivedCredentialProvenance?: 'composite_dag' | undefined
-  environmentMode?: PublicnessReplayEnvironmentMode
-  publicnessReplayBudget?: PublicnessReplayBudgetLedger
-  publicnessReplayProbe?: (target: { method: string; route: string }) => ImpactStep | null
-  failClosedOnPublicnessReplayDenied?: boolean
   onKernelStageExecuted?: (event: {
     stage: 'control_legitimacy' | 'must_be_non_public'
     specId: string
@@ -181,7 +176,11 @@ export interface TerminalOracleRegistryOptions {
 
 const SINGLE_HOP_RULE_SET: ReadonlySet<string> = new Set(SINGLE_HOP_ORACLE_RULES)
 const V8_FAMILY_SET: ReadonlySet<string> = new Set(REGISTERED_V8_ORACLE_FAMILIES)
-const ALLOWED_EXTRA_ORACLE_KEYS: ReadonlySet<string> = new Set(['singleHopRules', 'v8Families'])
+/** The extension tables `createKernel({ extraTerminalOracles })` and the registry constructor both accept. */
+export const ALLOWED_EXTRA_ORACLE_KEYS: ReadonlySet<string> = new Set([
+  'singleHopRules',
+  'v8Families',
+])
 const DERIVED_CREDENTIAL_BOUNDARY_IMPACTS: ReadonlySet<string> = new Set([
   'authorization',
   'bfla',
@@ -190,8 +189,6 @@ const DERIVED_CREDENTIAL_BOUNDARY_IMPACTS: ReadonlySet<string> = new Set([
   'mass_assignment',
 ])
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 const stringsOf = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 const indexBy = <T>(items: readonly T[] | undefined, key: (item: T) => string): Map<string, T> =>
@@ -470,13 +467,6 @@ function runSpecPreOracleStages(args: {
       spec,
       steps: allSteps,
       probe: probeStep,
-      ...def({
-        replayBudget: policy.publicnessReplayBudget,
-        runId: policy.runId,
-        environmentMode: policy.environmentMode,
-        replayProbe: policy.publicnessReplayProbe,
-        failClosedOnReplayDenied: policy.failClosedOnPublicnessReplayDenied,
-      }),
     })
     policy.onKernelStageExecuted?.({
       stage: 'must_be_non_public',
@@ -491,10 +481,7 @@ function runSpecPreOracleStages(args: {
         evidence: {
           rejectedBy: 'publicness',
           specId: spec.id,
-          ...opt({
-            publicnessReferenceId: pub.referenceId,
-            publicnessReplayTelemetry: pub.replayTelemetry,
-          }),
+          ...opt({ publicnessReferenceId: pub.referenceId }),
         },
       }
     }
@@ -1062,7 +1049,6 @@ function buildCompositeVerifyOptions(
 export class TerminalOracleRegistry {
   readonly #singleHopRules: Map<SingleHopOracleRule, SingleHopRuleHandler>
   readonly #v8Families: Map<V8OracleFamily, V8FamilyHandler>
-  readonly #defaultPublicnessReplayBudget = new PublicnessReplayBudgetLedger()
   readonly #sealed: boolean
   readonly sealed: boolean
 
@@ -1129,12 +1115,6 @@ export class TerminalOracleRegistry {
     pointerRef: TerminalOraclePointerRef,
     policyContext: TerminalOraclePolicyContext = {},
   ): TerminalOracleResult {
-    const effectivePolicy: TerminalOraclePolicyContext =
-      policyContext.publicnessReplayBudget ||
-      (!policyContext.runId && !policyContext.publicnessReplayProbe)
-        ? policyContext
-        : { ...policyContext, publicnessReplayBudget: this.#defaultPublicnessReplayBudget }
-
     if (pointerRef.kind === 'v8_family') {
       const handler = this.#v8Families.get(pointerRef.family)
       if (!handler) {
@@ -1146,7 +1126,7 @@ export class TerminalOracleRegistry {
         factLog,
         pointerRef.family,
         pointerRef.rawInput ?? {},
-        effectivePolicy,
+        policyContext,
         {
           ...opt({ econCtx: pointerRef.econCtx, verifySignature: pointerRef.verifySignature }),
           ...def({ fallbackSig: pointerRef.fallbackSig }),
@@ -1183,7 +1163,7 @@ export class TerminalOracleRegistry {
         }
       }
       const composite = gateConfirmedComposite(
-        effectivePolicy,
+        policyContext,
         hostTranscript,
         sanitized.receipt,
         verifyCompositeReceipt(
@@ -1236,7 +1216,7 @@ export class TerminalOracleRegistry {
       )
     }
 
-    return singleHopResult(rule, handler(factLog, receipt, hostTranscript, effectivePolicy))
+    return singleHopResult(rule, handler(factLog, receipt, hostTranscript, policyContext))
   }
 }
 

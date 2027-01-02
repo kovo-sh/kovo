@@ -709,7 +709,7 @@ async function sendHostControl(
  * One settlement-time anonymous send. The `absent` jar is released once answered: no absent-object control and no made-up
  * twin shares it.
  */
-async function sendAnonControl(
+export async function sendAnonControl(
   core: ProveHostCore,
   state: RoundState,
   req: ProveHttpRequest,

@@ -34,6 +34,7 @@ import {
 } from './lab-dockerfile-airgap.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { inspectOrPullImage } from './lab-image-presence.ts'
 
 export { validateLabDockerfileForAirgappedBuild } from './lab-dockerfile-airgap.ts'
 
@@ -184,35 +185,9 @@ async function inspectLabBaseImageOnBuild(
   docker: DockerRunner,
   signal: AbortSignal,
 ): Promise<string> {
-  const config = anonymousBuildDockerConfigDir()
-  const inspectArgv = [
-    '--config',
-    config,
-    'image',
-    'inspect',
-    '--format',
-    '{{json .Config.OnBuild}}',
-    ref,
-  ]
-  try {
-    return await docker(inspectArgv, signal, 'lab')
-  } catch (localMiss) {
-    if (signal.aborted) throw localMiss
-    try {
-      await docker(['--config', config, 'pull', '--quiet', ref], signal, 'lab')
-    } catch (pullErr) {
-      throw new Error(
-        `Lab base image "${ref}" is not present locally (${messageOf(localMiss)}) and its anonymous pull failed: ` +
-          messageOf(pullErr),
-        { cause: pullErr },
-      )
-    }
-    return docker(inspectArgv, signal, 'lab')
-  }
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  const engineOptions = ['--config', anonymousBuildDockerConfigDir()]
+  const input = { what: 'Lab base image', ref, format: '{{json .Config.OnBuild}}', engineOptions }
+  return inspectOrPullImage(docker, input, signal)
 }
 
 // ---------------------------------------------------------------------------

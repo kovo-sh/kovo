@@ -63,6 +63,7 @@ import { hostOrderRanks, isCrossSiteSendableCsrfRequest } from './proof-receipt-
 import { verifyConservedBalanceReceipt } from './proof-receipt-5.ts'
 import { verifySignedUrlMintReceipt, verifyEvaluatedExpression } from './proof-receipt-6.ts'
 import { isUnverifiedTargetProbeStub } from './proof-receipt-7.ts'
+import { receiptSchemaUnbuildable } from './receipt-unbuildable.ts'
 import { verifyTimingRule, verifyRedirectRule } from './proof-receipt-9.ts'
 import {
   type ReceiptRuleContext,
@@ -184,22 +185,7 @@ export function verifyReceipt(
 ): ReceiptVerification {
   const oracle = options.hostMintedOracle ?? defaultHostMintedOracle
   const parsed = proofReceiptSchema.safeParse(rawReceipt)
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0]
-    return {
-      confirmed: false,
-      vulnClass: 'invalid',
-      rule: 'none',
-      failureCode: 'receipt_unbuildable',
-      reason:
-        `Receipt failed schema validation: ${issue?.path.join('.') || 'receipt'} ${issue?.message ?? ''}`.slice(
-          0,
-          400,
-        ),
-      observed: 'invalid receipt',
-      expected: 'a well-formed ProofReceipt',
-    }
-  }
+  if (!parsed.success) return receiptSchemaUnbuildable(parsed.error)
   const effectiveRunId = options.runId ?? transcript.runId
   const hostEvidence = constructHostEvidence({
     receipt: parsed.data,

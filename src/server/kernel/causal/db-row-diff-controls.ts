@@ -85,12 +85,6 @@ export interface DischargeCandidate {
 export const isServed = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   writeAccepted(p, arm, 'db_witnessed')
 
-/** A tolerated denial: a clean client rejection of the probe's operation (it may cite, it never discharges alone). */
-export const deniedSameOperation = (
-  frame: Pick<DbRowFrame, 'p' | 'probe'>,
-  ctrl: CustodyArm,
-): boolean => sameOperation(ctrl, frame.probe) && isCleanClientRejection(frame.p, ctrl)
-
 /** The peer ranks at least as the actor on one ladder (`incomparable` or an unknown role fails closed). */
 function rankFloor(ctrl: CustodyArm, probe: CustodyArm): boolean {
   const order = rankAgainst(ctrl, probe)
@@ -221,9 +215,10 @@ function requestParity(
   },
 ): boolean {
   const { targetPk, pk, slot, sigma } = targets
-  if (!sameOperation(own, probe) || !nonCredHeadersMatch(own.fact, ctrl.fact)) return false
+  if (!nonCredHeadersMatch(own.fact, ctrl.fact)) return false
   switch (slot.kind) {
     case 'target':
+      // Binds the operation itself.
       return rebasedParity(p, probe, own, sigma)
     case 'body_key':
     case 'body_value': {
@@ -302,8 +297,10 @@ export function candidateDischarges(
   const out: DischargeCandidate[] = []
   for (const ctrl of frame.controls) {
     const who = thirdTenant(ctrl, owner, actor)
-    if (who === null || !deniedSameOperation(frame, ctrl) || !rankFloor(ctrl, frame.probe)) continue
-    // M1: a control off the probe's exact target is judged only as its actor-workspace σ_ctrl rebase (path slots).
+    if (who === null || !isCleanClientRejection(frame.p, ctrl) || !rankFloor(ctrl, frame.probe))
+      continue
+    // M1: a control off the probe's exact target is judged only as its actor-workspace σ_ctrl rebase (path slots), which
+    // binds the operation itself.
     const exact =
       sameOperation(ctrl, frame.probe) && ctrl.fact.pathAndQuery === frame.probe.fact.pathAndQuery
     const rebase = exact || slot.kind !== 'target' ? null : scopeRebaseOf(frame, ctrl, actor, who)

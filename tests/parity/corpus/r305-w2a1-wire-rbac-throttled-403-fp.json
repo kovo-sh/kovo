@@ -1,0 +1,385 @@
+{
+  "id": "r305-w2a1-wire-rbac-throttled-403-fp",
+  "side": "fp",
+  "archetype": "r305-w2a1-throttled-refusal",
+  "description": "Independent R3-05 review of the W2-A1 AuthZ core refusals. A per-path limiter answers the member's canonical billing read with a 403 that names a Retry-After while another spelling of the same path is counted apart and served: the refusal is a passing throttle, not an access decision. The case exchanges record that refusal beside the served read with no credential plane and claim no role boundary. wireRbacPins replay evaluateWireRbac on whole sealed fork rounds with the throttle on both refusals, on the later one alone, and on the anonymous control: none confirms. The confirming twin is the same round with a standing refusal beside a 422 setup retry, an RFC 3339 timestamp and a bare percent sign.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/authz-effect-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts",
+      "src/server/kernel/authz/universe-isolation.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/oracles/self-grant/commit.ts",
+      "src/server/kernel/oracles/self-grant/planes.ts"
+    ],
+    "classes": [
+      "bfla",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Throttled 403 credited as the role policy of a member-readable route",
+    "vulnClass": "bfla",
+    "impact": "A role claim needs a standing refusal, and a refusal that names a Retry-After is a passing throttle."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The billing record was served in another spelling to a member whose canonical read was throttled.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orgs/org-a//billing"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "30"
+      },
+      "body": "{\"error\":\"slow down\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a//billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a//billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a throttled refusal proves no policy on the probed route\" }"
+  },
+  "source": "independent_review",
+  "wireRbacPins": [
+    {
+      "id": "tp-noisy-standing-refusal",
+      "side": "tp",
+      "claim": "canonical_refusal",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "retry",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/billing",
+          "body": "{\"memo\":\"\"}",
+          "status": 422,
+          "json": {
+            "error": "memo is required"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "seats": 7
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-throttled-refusal-pair",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "missing_canonical_wire_403",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "slow down"
+          },
+          "answered": {
+            "retry-after": "30"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "slow down"
+          },
+          "answered": {
+            "retry-after": "30"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-throttled-later-refusal",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_refusal_not_reconfirmed",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "slow down"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "slow down"
+          },
+          "answered": {
+            "retry-after": "30"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-throttled-anonymous-control",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_anon_not_refused",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "slow down"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "slow down"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          },
+          "answered": {
+            "retry-after": "30"
+          }
+        }
+      ]
+    }
+  ]
+}
