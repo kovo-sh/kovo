@@ -56,13 +56,15 @@ function track<T>(promise: Promise<T>) {
 
 const read = (barrier: OriginQuiesceBarrier, workerId: string) => {
   const leaseToken = barrier.openLease({ origin: ORIGIN, workerId })
-  const hop = barrier.enterHop({
-    origin: ORIGIN,
-    leaseToken,
-    workerId,
-    signal: null,
-    mode: 'PASSIVE_READ',
-  }).then(valueOf)
+  const hop = barrier
+    .enterHop({
+      origin: ORIGIN,
+      leaseToken,
+      workerId,
+      signal: null,
+      mode: 'PASSIVE_READ',
+    })
+    .then(valueOf)
   return { leaseToken, hop }
 }
 

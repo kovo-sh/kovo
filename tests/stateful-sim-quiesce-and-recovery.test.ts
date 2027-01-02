@@ -197,10 +197,12 @@ async function holderFact(
   const id = `h-${++w.n}`
   const d = w.ledger.dispatch(ORIGIN, method, { kind: 'canonical' })
   const hop = w.lease
-    ? valueOf(await barrierOf(w).enterHop({
-        ...{ origin: ORIGIN, leaseToken: w.lease, workerId: 'w0', signal: null },
-        ...{ mode: 'EXCLUSIVE_PROVE', mutating: method !== 'GET' },
-      }))
+    ? valueOf(
+        await barrierOf(w).enterHop({
+          ...{ origin: ORIGIN, leaseToken: w.lease, workerId: 'w0', signal: null },
+          ...{ mode: 'EXCLUSIVE_PROVE', mutating: method !== 'GET' },
+        }),
+      )
     : null
   d.admitted()
   const outcome = d.recorded(recordFact(w, id, method, path))
@@ -240,7 +242,8 @@ function siblingDispatch(w: QuiesceWorld, method: string, bypass: boolean): Sibl
       workerId: `w${id}`,
       signal: s.abort.signal,
       mode,
-    }).then(valueOf)
+    })
+    .then(valueOf)
     .then(
       hop => {
         s.hop = hop

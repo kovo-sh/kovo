@@ -165,14 +165,16 @@ describe('origin quiesce barrier', () => {
       h.release()
     }
     assert.deepEqual(epochs, [1, 2, 3, 4])
-    const readOnly = valueOf(await barrier.enterHop({
-      origin: ORIGIN,
-      leaseToken: a,
-      workerId: 'wa',
-      signal: null,
-      mode: 'EXCLUSIVE_PROVE',
-      mutating: false,
-    }))
+    const readOnly = valueOf(
+      await barrier.enterHop({
+        origin: ORIGIN,
+        leaseToken: a,
+        workerId: 'wa',
+        signal: null,
+        mode: 'EXCLUSIVE_PROVE',
+        mutating: false,
+      }),
+    )
     assert.equal(readOnly.epoch, 4, 'non-mutating exclusive hop leaves the epoch alone')
     const late = barrier.openLease({ origin: ORIGIN, workerId: 'wc' })
     const snapA = valueOf(barrier.releaseLease(a))
@@ -197,7 +199,10 @@ describe('origin quiesce barrier', () => {
     const explorer = barrier.openLease({ origin: ORIGIN, workerId: 'we' })
     const prover = barrier.openLease({ origin: ORIGIN, workerId: 'wp' })
     const stuck = await hop(barrier, explorer, 'we', 'EXPLORE_MUTATION')
-    assert.equal(failureOf(await turn(barrier, prover, 'wp', 'EXCLUSIVE_PROVE')).code, 'wait_timeout')
+    assert.equal(
+      failureOf(await turn(barrier, prover, 'wp', 'EXCLUSIVE_PROVE')).code,
+      'wait_timeout',
+    )
     const proverSnap = valueOf(barrier.snapshotLease(prover))
     assert.equal(proverSnap.uncertainEpoch, true)
     assert.equal(proverSnap.counters.uncertain_retirements, 1)

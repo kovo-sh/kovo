@@ -23,6 +23,7 @@ import { ORIGIN_QUIESCE_WAIT_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
@@ -37,7 +38,7 @@ async function cookieOnlyApp(t: TestContext) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const asked: string[] = []
-  const events: string[] = []
+  const stored = realRunStore(t.after.bind(t), { runs: [RUN] })
   /** The app keeps its answer to the first read with the cookie alone until `answer`. */
   const read = { came: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
   t.after(() => read.answer.resolve())
@@ -108,9 +109,7 @@ async function cookieOnlyApp(t: TestContext) {
         {
           ...{ origin, tier: 2 as const, maxRpsPerOrigin: 50, allowLocalLab: true, personas },
           ...{ secrets: personaSecrets(personas), canRead: () => true, audit: () => {} },
-          storage: {
-            event: (_runId: string | null, kind: string) => void events.push(kind),
-          } as unknown as Store,
+          storage: stored.store,
         },
         signal,
       )
@@ -129,7 +128,7 @@ async function cookieOnlyApp(t: TestContext) {
     longestWaitMs = waitMs
     return { first, second, end: () => void broker.releaseQuiesceLease(RUN, leaseToken) }
   }
-  return { send, asked, events, askedUnderProof }
+  return { send, events: stored.events, askedUnderProof }
 }
 
 test('a question without a turn leaves every refusal as it is, and the next refused request asks again', async t => {
@@ -137,7 +136,7 @@ test('a question without a turn leaves every refusal as it is, and the next refu
   const { first, second, end } = await app.askedUnderProof(AbortSignal.timeout(4_000), 30)
   assert.deepEqual(await Promise.all([first, second]), [401, 401])
   assert.equal(
-    app.events.filter(kind => kind === READ_FAILED).length,
+    app.events(READ_FAILED).length,
     1,
     'the question is asked once, and its end is reported',
   )
@@ -153,5 +152,5 @@ test('when the asker is gone, the next one that waits asks', async t => {
   assert.equal(await first, 401)
   end()
   assert.equal(await second, 200)
-  assert.ok(!app.events.includes(READ_FAILED))
+  assert.equal(app.events(READ_FAILED).length, 0)
 })

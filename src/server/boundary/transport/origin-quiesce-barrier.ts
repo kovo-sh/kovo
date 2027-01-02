@@ -268,8 +268,7 @@ class OriginQuiesceBarrier {
     if (lease.state === 'revoked')
       return err(noTurn('lease_revoked', `${lease.token} held > ${this.#holdMaxMs}ms`))
     const origin = normalizeOrigin(request.origin)
-    if (origin !== lane.origin)
-      throw misuse('lease_origin_mismatch', `${origin} != ${lane.origin}`)
+    if (origin !== lane.origin) throw misuse('lease_origin_mismatch', `${origin} != ${lane.origin}`)
     const { workerId, signal, mode } = request
     if (workerId !== lease.workerId)
       throw misuse('lease_worker_mismatch', `${workerId} != ${lease.workerId}`)

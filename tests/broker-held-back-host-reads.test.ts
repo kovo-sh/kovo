@@ -31,6 +31,7 @@ import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { err, ok } from '../src/server/core/fx/result.ts'
 import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { ORIGIN_QUIESCE_WAIT_MAX_MS } from '../src/server/run-safety-budgets.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 
@@ -47,7 +48,7 @@ function startRun(
   let clock = 1_800_000_000_000
   const runId = `run-${randomUUID()}`
   const wire: string[] = []
-  const events: string[] = []
+  const stored = realRunStore(t.after.bind(t), { runs: [runId] })
   const live = liveRuntimeAtWall(() => clock)
   let isLimited = true
   let isHeld = false
@@ -67,9 +68,7 @@ function startRun(
       ['owner', persona('owner')],
       ['member', persona('member')],
     ]),
-    storage: {
-      event: (_runId: string | null, kind: string) => void events.push(kind),
-    } as unknown as NonNullable<Grant['storage']>,
+    storage: stored.store,
   }
   const address: PublicAddress = { address: '93.184.216.34', family: 4 }
   const reauth = async () => {
@@ -148,7 +147,7 @@ function startRun(
     return { leaseToken, end: () => void broker.releaseQuiesceLease(runId, leaseToken) }
   }
   const liftLimit = () => void (isLimited = false)
-  return { send, holds, sent, wire, wait, events, proof, liftLimit }
+  return { send, holds, sent, wire, wait, events: stored.events, proof, liftLimit }
 }
 
 const HELD = { throttled: BrokerThrottled, circuit_open: BrokerCircuitOpen } as const
@@ -234,7 +233,7 @@ describe('a question of the host that was held back stays open', () => {
     const proof = await run.proof()
     await assert.rejects(run.send('member', 'GET', '/api/items'), { code: 'wait_timeout' })
     assert.equal(run.wire.length, 0, 'nothing reached the app')
-    assert.ok(!run.events.includes(IDENTITY_BASELINE_FAILED_EVENT))
+    assert.equal(run.events(IDENTITY_BASELINE_FAILED_EVENT).length, 0)
     proof.end()
     assert.equal(await run.send('member', 'GET', '/api/items'), 200)
     assert.equal(run.sent('GET /api/users/me'), 6)
@@ -248,8 +247,7 @@ describe('a question of the host that was held back stays open', () => {
         run.send('member', 'GET', '/api/items', { leaseToken }),
         /lease_worker_mismatch/,
       )
-    const failed = run.events.filter(kind => kind === IDENTITY_BASELINE_FAILED_EVENT)
-    assert.equal(failed.length, 1)
+    assert.equal(run.events(IDENTITY_BASELINE_FAILED_EVENT).length, 1)
     assert.equal(run.wire.length, 0)
   })
 

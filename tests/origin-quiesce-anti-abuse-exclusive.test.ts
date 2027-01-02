@@ -142,10 +142,12 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     const parked = track(passiveRead(barrier, explorer).then(h => (order.push('passive_read'), h)))
     await tick()
     for (let guess = 0; guess < 16; guess += 1) {
-      const hop: OriginQuiesceHop = valueOf(await barrier.enterHop({
-        ...{ origin: ORIGIN, leaseToken: token, workerId: 'prover', signal: null },
-        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-      }))
+      const hop: OriginQuiesceHop = valueOf(
+        await barrier.enterHop({
+          ...{ origin: ORIGIN, leaseToken: token, workerId: 'prover', signal: null },
+          ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+        }),
+      )
       order.push(guess < 15 ? 'invalidGuess' : 'validControl')
       hop.release()
       await tick()
@@ -169,10 +171,12 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     const explorer = barrier.openLease({ origin: ORIGIN, workerId: 'explorer' })
     const read = track(passiveRead(barrier, explorer))
     const write = track(
-      barrier.enterHop({
-        ...{ origin: ORIGIN, leaseToken: explorer, workerId: 'explorer', signal: null },
-        mode: 'EXPLORE_MUTATION',
-      }).then(valueOf),
+      barrier
+        .enterHop({
+          ...{ origin: ORIGIN, leaseToken: explorer, workerId: 'explorer', signal: null },
+          mode: 'EXPLORE_MUTATION',
+        })
+        .then(valueOf),
     )
     await tick()
     assert.equal(read.settled && read.error === undefined, true, 'reads pass a standard hold')
@@ -214,14 +218,14 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     await openQuietWindow(round, 'anti_abuse_parity')
     const token = round.heldToken()!
     // The holder's own passive reads re-enter its hold instead of waiting on themselves.
-    ;(
-      valueOf(await barrier.enterHop({
+    valueOf(
+      await barrier.enterHop({
         origin: ORIGIN,
         leaseToken: token,
         workerId: 'prover',
         signal: null,
         mode: 'PASSIVE_READ',
-      }))
+      }),
     ).release()
 
     const controller = new AbortController()
@@ -270,10 +274,12 @@ describe('origin_subspan throttle yield', () => {
     assert.equal(admission.kind, 'round_lease')
     const leaseToken = admission.kind === 'round_lease' ? admission.leaseToken : ''
     // A sibling hop of the same live round is still on the wire with a mutation under the round's hold.
-    const sibling = valueOf(await barrier.enterHop({
-      ...{ origin: ORIGIN, leaseToken, workerId: 'prover', signal: null },
-      ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-    }))
+    const sibling = valueOf(
+      await barrier.enterHop({
+        ...{ origin: ORIGIN, leaseToken, workerId: 'prover', signal: null },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+      }),
+    )
     // Another worker's lease is open on the lane: its clean settlement must not fail closed.
     const elsewhere = barrier.openLease({ origin: ORIGIN, workerId: 'elsewhere' })
     assert.equal(

@@ -109,10 +109,7 @@ export class BrokerOriginQuiesce {
     return this.#registry.forRun(input.runKey).acquireHoldLease({ origin, workerId, signal, hold })
   }
 
-  snapshotLease(
-    runKey: string,
-    leaseToken: string,
-  ): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
+  snapshotLease(runKey: string, leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
     return this.#registry.forRun(runKey).snapshotLease(leaseToken)
   }
 
@@ -122,10 +119,7 @@ export class BrokerOriginQuiesce {
   }
 
   /** Read-only revocation deadline of the lease's live exclusive hold (`OriginQuiesceBarrier.holdDeadlineMs`). */
-  holdDeadlineMs(
-    runKey: string,
-    leaseToken: string,
-  ): Result<OriginQuiesceHoldDeadline, LeaseGone> {
+  holdDeadlineMs(runKey: string, leaseToken: string): Result<OriginQuiesceHoldDeadline, LeaseGone> {
     return this.#registry.forRun(runKey).holdDeadlineMs(leaseToken)
   }
 
@@ -135,10 +129,7 @@ export class BrokerOriginQuiesce {
   }
 
   /** Close the lease window (dropping exclusivity) and return its final snapshot. */
-  releaseLease(
-    runKey: string,
-    leaseToken: string,
-  ): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
+  releaseLease(runKey: string, leaseToken: string): Result<OriginQuiesceLeaseSnapshot, LeaseGone> {
     return this.#registry.forRun(runKey).releaseLease(leaseToken)
   }
 

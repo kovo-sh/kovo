@@ -283,10 +283,12 @@ describe('fork hops under an active canonical exclusive hold', () => {
       ...{ runKey: 'r', origin: own.loopbackOrigin, workerId: 'w1', signal: null },
     })
     const enter = (forkDial: RuntimeForkDial | null) =>
-      quiesce.enterHop({
-        ...{ runKey: 'r', origin, workerId: 'w2', leaseToken: null, forkDial },
-        ...{ mutating: true, signal: AbortSignal.timeout(100) },
-      }).then(valueOf)
+      quiesce
+        .enterHop({
+          ...{ runKey: 'r', origin, workerId: 'w2', leaseToken: null, forkDial },
+          ...{ mutating: true, signal: AbortSignal.timeout(100) },
+        })
+        .then(valueOf)
     await assert.rejects(enter(own), /aborted/)
     for (const other of [dial('fork-b', 4102), null]) (await enter(other)).release()
     quiesce.releaseLease('r', token)

@@ -20,9 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { describe, it, type TestContext } from 'node:test'
 
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginQuiesceBarrierRegistry,
-} from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
+import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import { LIVE_EGRESS_STAMP_EVENT } from '../src/server/engine/live-egress-witness-fields.ts'
 import { createV9BrokerTransport, type V9QuiesceHold } from '../src/server/engine/live-egress.ts'

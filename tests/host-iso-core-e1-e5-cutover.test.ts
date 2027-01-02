@@ -253,17 +253,20 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
         workerId: 'w-foreign',
         signal,
         mode: 'EXPLORE_MUTATION',
-      }).then(valueOf)
+      })
+      .then(valueOf)
       .then(async hop => {
         foreignLanded = true
         await recordedHop(log, B, 'POST', 'f1', 'foreign-row')
         hop.release()
         barrier.releaseLease(foreignLease)
       })
-    const hop = valueOf(await barrier.enterHop({
-      ...{ origin: A, leaseToken, workerId: 'w0', signal },
-      ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-    }))
+    const hop = valueOf(
+      await barrier.enterHop({
+        ...{ origin: A, leaseToken, workerId: 'w0', signal },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+      }),
+    )
     const w1 = await recordedHop(log, A, 'POST', 'w1', 'owner-row')
     hop.release()
     const r1 = await recordedHop(log, A, 'GET', 'r1')

@@ -171,10 +171,12 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
         const origin = new URL(req.url).origin
         if (req.leaseToken !== undefined) {
           // Round-leased hop: re-enter B's exclusive hold, recording the origin mutation epoch it lands on.
-          const hop = valueOf(await barrier.enterHop({
-            ...{ origin, leaseToken: req.leaseToken, workerId: 'asg-b', signal },
-            ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-          }))
+          const hop = valueOf(
+            await barrier.enterHop({
+              ...{ origin, leaseToken: req.leaseToken, workerId: 'asg-b', signal },
+              ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+            }),
+          )
           log.push(`B ${req.method} ${origin} @${hop.epoch}`)
           hop.release()
         } else {
@@ -199,10 +201,12 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
       ...{ origin: ORIGIN, workerId: 'asg-a', signal: null },
     })
     const mutateAsA = async () => {
-      const hop = valueOf(await h.barrier.enterHop({
-        ...{ origin: ORIGIN, leaseToken: leaseA, workerId: 'asg-a', signal: null },
-        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-      }))
+      const hop = valueOf(
+        await h.barrier.enterHop({
+          ...{ origin: ORIGIN, leaseToken: leaseA, workerId: 'asg-a', signal: null },
+          ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+        }),
+      )
       h.log.push('A POST')
       hop.release()
       return hop.epoch

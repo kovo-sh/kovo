@@ -69,9 +69,15 @@ describe('origin quiesce barrier: read-only hold deadline', () => {
     assert.deepEqual(valueOf(barrier.holdDeadlineMs(token)), held)
     assert.equal(valueOf(barrier.snapshotLease(token)).holdsExclusive, true)
     const unheld = barrier.openLease({ origin: ORIGIN, workerId: 'other' })
-    assert.deepEqual(valueOf(barrier.holdDeadlineMs(unheld)), { kind: 'not_holding', state: 'open' })
+    assert.deepEqual(valueOf(barrier.holdDeadlineMs(unheld)), {
+      kind: 'not_holding',
+      state: 'open',
+    })
     await new Promise(resolve => setTimeout(resolve, 60))
-    assert.deepEqual(valueOf(barrier.holdDeadlineMs(token)), { kind: 'not_holding', state: 'revoked' })
+    assert.deepEqual(valueOf(barrier.holdDeadlineMs(token)), {
+      kind: 'not_holding',
+      state: 'revoked',
+    })
     barrier.releaseLease(token)
     assert.equal(failureOf(barrier.holdDeadlineMs(token)).code, 'unknown_lease')
   })

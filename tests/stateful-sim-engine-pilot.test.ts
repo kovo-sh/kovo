@@ -191,10 +191,12 @@ const exclusiveWorker =
     const atGrant = valueOf(w.quiesce.snapshotLease(w.runKey, lease.token)).foreignMutationsInWindow
     await yieldPoint()
     for (let hop = 0; hop < ownHops; hop += 1) {
-      const own = valueOf(await w.quiesce.forRun(w.runKey).enterHop({
-        ...{ origin, leaseToken: lease.token, workerId: lease.owner, signal: w.runAbort.signal },
-        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-      }))
+      const own = valueOf(
+        await w.quiesce.forRun(w.runKey).enterHop({
+          ...{ origin, leaseToken: lease.token, workerId: lease.owner, signal: w.runAbort.signal },
+          ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+        }),
+      )
       await yieldPoint()
       own.release()
     }
@@ -223,10 +225,12 @@ const siblingMutation =
     w.stats.siblingMutations += 1
     bump(w.siblingsLive, origin, 1)
     bump(w.siblingsEntered, origin, 1)
-    const grant = valueOf(await w.quiesce.enterHop({
-      ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
-      ...{ forkDial: null, mutating: true, signal: w.runAbort.signal },
-    }))
+    const grant = valueOf(
+      await w.quiesce.enterHop({
+        ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
+        ...{ forkDial: null, mutating: true, signal: w.runAbort.signal },
+      }),
+    )
     check(
       holdersOf(w, origin).size === 0,
       'inv:no_overlapping_origin_lease',
@@ -243,10 +247,12 @@ const siblingMutation =
 const passiveRead =
   (w: PilotWorld, origin: string, workerId: string): SimTask =>
   async yieldPoint => {
-    const grant = valueOf(await w.quiesce.enterHop({
-      ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
-      ...{ forkDial: null, mutating: false, signal: w.runAbort.signal },
-    }))
+    const grant = valueOf(
+      await w.quiesce.enterHop({
+        ...{ runKey: w.runKey, origin, workerId, leaseToken: null },
+        ...{ forkDial: null, mutating: false, signal: w.runAbort.signal },
+      }),
+    )
     await yieldPoint()
     grant.release()
   }

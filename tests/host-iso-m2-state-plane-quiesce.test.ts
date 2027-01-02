@@ -230,17 +230,20 @@ describe('round lease: the plane domain is held as one key', () => {
         workerId: 'w-foreign',
         signal,
         mode: 'EXPLORE_MUTATION',
-      }).then(valueOf)
+      })
+      .then(valueOf)
       .then(async hop => {
         foreignLanded = true
         await wire(log, B, 'POST', 'f1', 'foreign-row')
         hop.release()
         barrier.releaseLease(foreignLease)
       })
-    const hop = valueOf(await barrier.enterHop({
-      ...{ origin: A, leaseToken, workerId: 'w0', signal },
-      ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-    }))
+    const hop = valueOf(
+      await barrier.enterHop({
+        ...{ origin: A, leaseToken, workerId: 'w0', signal },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+      }),
+    )
     const w1 = await wire(log, A, 'POST', 'w1', 'owner-row')
     hop.release()
     const r1 = await wire(log, A, 'GET', 'r1')
