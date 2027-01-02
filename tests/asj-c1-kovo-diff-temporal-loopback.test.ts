@@ -76,7 +76,8 @@ async function runTwin(t: TestContext, revokedStillAccepted: boolean, script: st
     args: { revocationKind: 'logout' },
     script,
   })
-  const probeFact = probeExchangeId === null ? undefined : egress.factLog.getExchange(probeExchangeId)
+  const probeFact =
+    probeExchangeId === null ? undefined : egress.factLog.getExchange(probeExchangeId)
   const brief = `${outcome.reasonCode}: ${outcome.hint ?? ''}`.slice(0, 1500)
   return { outcome, brief, reauthAfterRevocation, wire, counters, probeFact }
 }

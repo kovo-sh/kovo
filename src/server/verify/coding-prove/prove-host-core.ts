@@ -6,10 +6,7 @@ import type { ProveStatementJournalPort } from './prove-statement-probe.ts'
 import type { PersonaPlantedRow } from '../../../domain.ts'
 import type { AccountStanding } from '../../runtime/lab/account-standing.ts'
 import type { PersonaCustodyPolicy, PersonaPrivilege } from '../../../domain/persona.ts'
-import type {
-  ProveHopRequest,
-  RuntimeHttpResponse,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProveHopRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import {
   defaultHostMintedOracle,
@@ -46,9 +43,7 @@ import type { MadeUpTwinReport } from './choreography/round-choreography-state.t
 import { RunLedger } from './choreography/run-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
-import type {
-  RecordedProveExchange as RecordedRoundExchange,
-} from './prove-rejection-diagnostics.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type {
   ProveDbSnapshotPort,
   ProvePlaneCapturePort,
