@@ -16,7 +16,7 @@
  *        - a pass makes the ticket `verified` (it batches on the next claim);
  *        - a check whose container suites alone gave way to a landing's makes it `containers_left`: it batches too, and no
  *          pass re-checks it again (nor one enqueued with that fact), because a pending ticket cannot be claimed. With a
- *          failure on the branch's record (pre-enqueue-deferral.mts) it stays `unverified` until the containers passed;
+ *          failure on the branch's record (branch-failure-record.mts) it stays `unverified` until the containers passed;
  *        - no verdict again (no host) leaves it `unverified`: it gates alone when it leads, as before;
  *        - a host fault (`host-deps`, `node-runtime`) is no verdict on the branch either: it stays `unverified`, so the
  *          orphan repair sweep never spends the ticket's repair on a clean head;
@@ -42,11 +42,10 @@ import { hostFaultPreEnqueueReason, wholeTreePreEnqueueReason } from './kovo-dis
 import type { MainHealth } from './main-health-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { awaitsRecheck, earlierHeadFailedGate } from './merge-train-batch-size.mts'
+import { awaitsRecheck } from './merge-train-batch-size.mts'
 import { markFailed } from './merge-train-settlement.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
-  afterGateFailure,
   deferredResult,
   type PreEnqueueFact,
   preEnqueueStanding,
@@ -124,21 +123,13 @@ function startRechecks(file: string, pid: number, since: string): RecheckHead[] 
   })
 }
 
-/**
- * CAS: the fact lands only on the same head still queued (a claim / new head meanwhile is left alone: null). Returns the
- * fact as it landed: after a gate failure of an earlier head, containers that gave way again prove nothing new.
- */
-function settleFact(
-  file: string,
-  head: RecheckHead,
-  outcome: PreEnqueueFact,
-): PreEnqueueFact | null {
+/** CAS: the fact lands only on the same head still queued (a claim / new head meanwhile is left alone: false). */
+function settleFact(file: string, head: RecheckHead, fact: PreEnqueueFact): boolean {
   return withQueue(file, q => {
     const e = q.entries.find(x => x.branch === head.branch)
-    if (!e || e.sha !== head.sha || e.state !== 'queued') return null
-    const fact = earlierHeadFailedGate(e, head.sha) ? afterGateFailure(outcome) : outcome
+    if (!e || e.sha !== head.sha || e.state !== 'queued') return false
     e.preEnqueue = fact
-    return fact
+    return true
   })
 }
 
@@ -236,12 +227,11 @@ export async function recheckUnverifiedTickets(o: {
       case 'still_unverified': {
         const settled = settleFact(o.file, head, outcome.fact)
         if (!settled) tally.skipped++
-        else if (settled.kind === 'verified') tally.verified++
-        else if (settled.kind === 'containers_left') tally.containersLeft++
+        else if (outcome.kind === 'verified') tally.verified++
+        else if (outcome.kind === 'containers_left') tally.containersLeft++
         else tally.stillUnverified++
-        const kind = settled?.kind === 'unverified' ? 'still_unverified' : outcome.kind
         const tail = settled ? '' : ' settled=skipped (claimed or re-enqueued meanwhile)'
-        o.say(`${TAG} ${kind} ${at(head)}${tail}`)
+        o.say(`${TAG} ${outcome.kind} ${at(head)}${tail}`)
         break
       }
       default:
