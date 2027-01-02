@@ -20,18 +20,19 @@ import {
   type ActorTier,
   type LowerTierReplay,
 } from '../../core/actor-tier.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
-import { replayExchange, settledReplayRead, type HandleSwap } from './prove-control-replay.ts'
+import { sendReplay, settledReplayRead, type HandleSwap } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { swapHandleMap } from './prove-byte-parity.ts'
 import { rehandleExecMints } from './prove-exec-mints.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
+import { sendExchange } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { MathMintRecord, RoundState } from './prove-round-state.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
+import type { NoAnswer } from './prove-transport-error.ts'
 import { declaredPersonaPrivilege, personaPrivilegeLookup } from './prove-persona-privilege.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
@@ -118,18 +119,23 @@ async function lowerTierReplay(
     core.onCounter?.('coding_prove.compute_expr.actor_boundary.no_lower_persona')
     return { kind: 'no_lower_persona' }
   }
-  try {
-    const delivery = await lowerDeliveryOf(core, state, lower.id, src)
-    core.onCounter?.(`coding_prove.compute_expr.actor_boundary.${lower.privilege}_replay`)
-    if (delivery.kind === 'stored' && delivery.renders.length > 0)
-      core.onCounter?.(`coding_prove.compute_expr.actor_boundary.${lower.privilege}_render`)
-    return { kind: 'replayed', replay: { privilege: lower.privilege, delivery } }
-  } catch (err) {
-    // A declared lower persona whose replay never completed: the kernel fails it closed, unlike `no_lower_persona`.
-    const cause = err instanceof ProveHttpTransportError ? 'transport' : 'error'
+  // A declared lower persona whose replay never completed: the kernel fails it closed, unlike `no_lower_persona`.
+  const failed = (cause: 'transport' | 'error') => {
     core.onCounter?.(`coding_prove.compute_expr.actor_boundary.replay_failed.${cause}`)
-    return { kind: 'replay_failed', cause }
+    return { kind: 'replay_failed', cause } as const
   }
+  let sent: Awaited<ReturnType<typeof lowerDeliveryOf>>
+  try {
+    sent = await lowerDeliveryOf(core, state, lower.id, src)
+  } catch {
+    return failed('error')
+  }
+  if (isErr(sent)) return failed('transport')
+  const delivery = sent.value
+  core.onCounter?.(`coding_prove.compute_expr.actor_boundary.${lower.privilege}_replay`)
+  if (delivery.kind === 'stored' && delivery.renders.length > 0)
+    core.onCounter?.(`coding_prove.compute_expr.actor_boundary.${lower.privilege}_render`)
+  return { kind: 'replayed', replay: { privilege: lower.privilege, delivery } }
 }
 
 /** `src` re-sent as `persona`; a store answered by a Post/Redirect/Get is followed by its render reads. */
@@ -138,15 +144,15 @@ async function lowerDeliveryOf(
   state: RoundState,
   persona: string,
   src: LowerReplaySource,
-): Promise<ComputeExprLowerDelivery> {
+): Promise<Result<ComputeExprLowerDelivery, NoAnswer>> {
   const resend = (
     ex: RecordedProveExchange,
     swaps: readonly HandleSwap[] = [],
-  ): Promise<RecordedProveExchange> => {
+  ): ReturnType<typeof sendExchange> => {
     // A sealed wire body holds the sent plaintext: name its challenges by handle again so a swap reaches them.
     const named = rehandleExecMints(state, ex.usedHandles)
     const body = swapHandleMap(ex.rawRequestBody, swaps)
-    return dispatchExchange(core, state, persona, {
+    return sendExchange(core, state, persona, {
       method: ex.method,
       url: swapHandleMap(ex.rawRequestUrl, swaps)!,
       headers: probeAnonReplayHeaders(core, ex).headers,
@@ -155,11 +161,16 @@ async function lowerDeliveryOf(
     })
   }
   switch (src.kind) {
-    case 'same_exchange':
-      return { kind: 'direct', exchange: toOutcomeOracleExchange(await resend(src.arm)) }
+    case 'same_exchange': {
+      const arm = await resend(src.arm)
+      if (isErr(arm)) return arm
+      return ok({ kind: 'direct', exchange: toOutcomeOracleExchange(arm.value) })
+    }
     case 'stored': {
       const fresh = src.mintFresh()
-      const store = await resend(src.store, [[src.exprHandle, fresh.exprHandle]])
+      const stored = await resend(src.store, [[src.exprHandle, fresh.exprHandle]])
+      if (isErr(stored)) return stored
+      const store = stored.value
       const renders: RecordedProveExchange[] = []
       // A served store already shows reachability; a refusal or a login / cross-origin bounce has no render to read.
       if (exchangeIsPostRedirectGet(store)) {
@@ -168,15 +179,18 @@ async function lowerDeliveryOf(
           ...src.render,
           rawRequestUrl: remapCreatedIdUrl(src.render.rawRequestUrl, swaps),
         }
-        renders.push(await settledReplayRead(state, src.renderReads, () => resend(at)))
-        renders.push(await replayExchange(core, state, at, []))
+        const lower = await settledReplayRead(state, src.renderReads, () => resend(at))
+        if (isErr(lower)) return lower
+        const privileged = await sendReplay(core, state, at, [])
+        if (isErr(privileged)) return privileged
+        renders.push(lower.value, privileged.value)
       }
-      return {
+      return ok({
         kind: 'stored',
         factors: fresh.factors,
         store: toOutcomeOracleExchange(store),
         renders: renders.map(r => toOutcomeOracleExchange(r)),
-      }
+      })
     }
     default:
       return assertNever(src, 'LowerReplaySource')

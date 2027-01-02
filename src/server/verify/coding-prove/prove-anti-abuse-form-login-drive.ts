@@ -30,6 +30,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { cookieHeaderPairs } from '../../boundary/custody/vault-secret-needles.ts'
 import { roundEphemeralJarSessionKey } from '../../broker-session-isolation.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
 import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
@@ -45,12 +46,12 @@ import {
   sendCookieAblatedReadbackBracket,
 } from './prove-anti-abuse-readback-control.ts'
 import type { AntiAbuseDriveArm } from './prove-anti-abuse-wire-custody.ts'
-import { dispatchOnHostJar, replayRequestOf, type HostJarHop } from './prove-control-replay.ts'
+import { type HostJarHop, replayRequestOf, sendOnHostJar } from './prove-control-replay.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
+import type { NoAnswer } from './prove-transport-error.ts'
 
 /** The kernel's minimum distinct invalid guesses (`evaluateAntiAbuseParity`): the drive sends exactly this many. */
 const KERNEL_MIN_DISTINCT_GUESSES = 15
@@ -96,7 +97,7 @@ export type FormLoginDriveResult =
   | { readonly kind: 'preflight_failed'; readonly reason: string }
   /** The script's guess and control differ in no single form / JSON credential field: nothing was sent. */
   | { readonly kind: 'slot_unbound'; readonly reason: string }
-  /** A drive send failed in transport: the round is incomplete and never judged (inconclusive). */
+  /** A drive send got no answer: the round is incomplete and never judged (inconclusive). */
   | { readonly kind: 'transport_failed'; readonly reason: string }
 
 /**
@@ -109,20 +110,10 @@ interface CredentialSlot {
   readonly with: (value: string) => string
 }
 
-/** Drive one host form-login anti-abuse round (module doc); a transport failure stops it as `transport_failed`. */
+/** Drive one host form-login anti-abuse round (module doc); a send without an answer stops it as `transport_failed`. */
 export async function driveFormLoginAntiAbuseRound(
   params: FormLoginDriveInput,
 ): Promise<FormLoginDriveResult> {
-  try {
-    return await driveRound(params)
-  } catch (err: unknown) {
-    if (!(err instanceof ProveHttpTransportError)) throw err
-    params.core.onCounter?.('coding_prove.anti_abuse.form_login_drive.transport_failed')
-    return { kind: 'transport_failed', reason: err.message }
-  }
-}
-
-async function driveRound(params: FormLoginDriveInput): Promise<FormLoginDriveResult> {
   const { core, state, factLog, control } = params
   const count = (name: string) =>
     core.onCounter?.(`coding_prove.anti_abuse.form_login_drive.${name}`)
@@ -134,7 +125,7 @@ async function driveRound(params: FormLoginDriveInput): Promise<FormLoginDriveRe
   const jarA = roundEphemeralJarSessionKey(state.session, 'closure')
   const jarB = roundEphemeralJarSessionKey(state.session, 'unarmed')
   const send = (req: ProveHttpRequest, hop: HostJarHop) =>
-    dispatchOnHostJar(core, state, control.actorPersona, req, hop)
+    sendOnHostJar(core, state, control.actorPersona, req, hop)
   const onJar = (sessionKey: string): HostJarHop => ({
     sessionKey,
     cookieCustody: { kind: 'none' },
@@ -144,19 +135,27 @@ async function driveRound(params: FormLoginDriveInput): Promise<FormLoginDriveRe
     count(`preflight_failed.${reason}`)
     return { kind: 'preflight_failed', reason }
   }
+  const unanswered = ({ message }: NoAnswer): FormLoginDriveResult => {
+    count('transport_failed')
+    return { kind: 'transport_failed', reason: message }
+  }
   const primes: AntiAbuseDriveArm[] = []
   for (const jar of [jarA, jarB]) {
     const primed = await send(
       { method: 'GET', url: control.rawRequestUrl, headers: {} },
       onJar(jar),
     )
-    primes.push({ id: primed.exchangeId, jar })
+    if (isErr(primed)) return unanswered(primed.error)
+    primes.push({ id: primed.value.exchangeId, jar })
   }
   await clockPastLandings(factLog, control.origin)
   const t0 = Date.now()
   const pre = await send(verbatim, onJar(jarA))
+  if (isErr(pre)) return unanswered(pre.error)
   const cadenceMs = CADENCE_LATENCY_MULTIPLE * (Date.now() - t0) + CADENCE_MARGIN_MS
-  const preflight = await sendSessionReadback(params, pre, jarA, null)
+  const preRound = await sendSessionReadback(params, pre.value, jarA, null)
+  if (isErr(preRound)) return unanswered(preRound.error)
+  const preflight = preRound.value
   if (typeof preflight === 'string') return fail(preflight)
   const { bracket, carrier } = preflight
   // A carrier whose bracket send failed was never judged: that is not a route that refused no ablation.
@@ -169,20 +168,24 @@ async function driveRound(params: FormLoginDriveInput): Promise<FormLoginDriveRe
     await delay(Math.max(0, lastSentAt + cadenceMs - Date.now()))
     lastSentAt = Date.now()
     const sent = await send({ ...verbatim, body: slot.with(value) }, onJar(jarB))
-    burst.push({ id: sent.exchangeId, jar: jarB })
+    if (isErr(sent)) return unanswered(sent.error)
+    burst.push({ id: sent.value.exchangeId, jar: jarB })
   }
   // The control rides inside the burst cadence (half a step after the last send), never before that guess landed.
   await delay(Math.max(0, lastSentAt + cadenceMs / 2 - Date.now()))
   const post = await send(verbatim, onJar(jarB))
+  if (isErr(post)) return unanswered(post.error)
   // Never judged here: the kernel reads the post-burst bracket (a dead post-control session fails it).
-  const postRound = await sendSessionReadback(params, post, jarB, carrier)
+  const postSent = await sendSessionReadback(params, post.value, jarB, carrier)
+  if (isErr(postSent)) return unanswered(postSent.error)
+  const postRound = postSent.value
   count('driven')
   return {
     kind: 'driven',
     primes,
-    preControl: { id: pre.exchangeId, jar: jarA },
+    preControl: { id: pre.value.exchangeId, jar: jarA },
     burst,
-    postControl: { id: post.exchangeId, jar: jarB },
+    postControl: { id: post.value.exchangeId, jar: jarB },
     readback: bracket,
     bracketArmIds: preflight.armIds,
     postReadback: typeof postRound === 'string' ? null : postRound.bracket,
@@ -210,20 +213,22 @@ async function sendSessionReadback(
   control: RecordedProveExchange,
   jar: string,
   carrier: string | null,
-): Promise<SessionReadbackRound | string> {
+): Promise<Result<SessionReadbackRound | string, NoAnswer>> {
   const { core, state, factLog } = params
   const target = readbackTargetOf(control, params.custody)
-  if (target === null) return 'pre_control_not_a_private_redirect'
+  if (target === null) return ok('pre_control_not_a_private_redirect')
   const minted = mintedCookiesOf(factLog, control.exchangeId)
-  const readback = await dispatchOnHostJar(
+  const sent = await sendOnHostJar(
     core,
     state,
     params.control.actorPersona,
     { method: 'GET', url: target, headers: {} },
     { sessionKey: jar, cookieCustody: { kind: 'raw_cookie' } },
   )
+  if (isErr(sent)) return sent
+  const readback = sent.value
   const preflight = carrier === null
-  if (preflight && !isOk(readback.status)) return 'readback_not_ok'
+  if (preflight && !isOk(readback.status)) return ok('readback_not_ok')
   const sentCookie = factLog.getExchange(readback.exchangeId)?.requestHeaders
   const carried = new Set(
     cookieHeaderPairs(headerCI(sentCookie, 'cookie'), false).map(p => p.trim()),
@@ -249,7 +254,7 @@ async function sendSessionReadback(
       negativeControl: negativeControl.exchangeId,
       livenessReplay: livenessReplay.exchangeId,
     }
-    if (!preflight) return { bracket, carrier: c.name, armIds, sendFailed }
+    if (!preflight) return ok({ bracket, carrier: c.name, armIds, sendFailed })
     const negative = state.exchanges.find(e => e.exchangeId === bracket.negativeControl)
     const refused =
       negative !== undefined &&
@@ -261,9 +266,9 @@ async function sendSessionReadback(
           params.custody,
         ))
     if (refused && isOk(statusOf(state, bracket.livenessReplay)))
-      return { bracket, carrier: c.name, armIds, sendFailed }
+      return ok({ bracket, carrier: c.name, armIds, sendFailed })
   }
-  return { bracket: null, carrier: null, armIds, sendFailed }
+  return ok({ bracket: null, carrier: null, armIds, sendFailed })
 }
 
 /**

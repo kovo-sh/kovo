@@ -24,6 +24,7 @@ import type {
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
@@ -31,7 +32,7 @@ import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
 import type { TemporalRoundAblation } from './prove-causal-temporal-producer.ts'
 import { type HandleSwap, replayRequestOf } from './prove-control-replay.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import { sendExchange } from './prove-host-dispatch.ts'
 import type { DecisiveSlot } from './prove-host-gap.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -48,7 +49,7 @@ import {
 } from './prove-round-state.ts'
 import { temporalRoundArmsOf } from './prove-temporal-revocation-settlement.ts'
 import { temporalSurfaceOf } from './prove-temporal-diff-synthesis.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
+import type { NoAnswer } from './prove-transport-error.ts'
 
 const COUNTER = 'coding_prove.temporal_revocation.credential_ablation'
 /** The settlement tag of every hop sent here: none of them is a role the script's arms are derived from. */
@@ -80,15 +81,30 @@ const sameSlot = (a: RuntimeHostOmitCredentialAtom, b: RuntimeHostOmitCredential
   a.carrier === b.carrier && a.name === b.name
 
 /** Sends `src` again as its persona, verbatim but for `swaps` and for what `part` changes of its credentials. */
-async function resend(
+function resend(
   { core, state }: Pick<AblationRound, 'core' | 'state'>,
   src: RecordedProveExchange,
   part: Partial<Pick<PreparedExchange, 'sessionKey' | 'hostCookieCustody'>>,
   swaps: readonly HandleSwap[] = [],
-): Promise<RecordedProveExchange> {
+): ReturnType<typeof sendExchange> {
   const request = { ...replayRequestOf(src, swaps), role: ABLATION_ROLE }
-  const prepared = await prepareExchange(core, state, src.actorPersona, request, false)
-  return dispatchPreparedExchange(core, state, { ...prepared, ...part, disableAutoReauth: true })
+  return sendExchange(core, state, src.actorPersona, request, { ...part, disableAutoReauth: true })
+}
+
+/** The replay sent once per atom, with what `partOf` changes of its credentials; the first missing answer ends it. */
+async function resendPerAtom(
+  round: AblationRound,
+  atoms: readonly RuntimeHostOmitCredentialAtom[],
+  partOf: (atom: RuntimeHostOmitCredentialAtom) => Parameters<typeof resend>[2],
+  swaps: readonly HandleSwap[] = [],
+): Promise<Result<RecordedProveExchange[], NoAnswer>> {
+  const answers: RecordedProveExchange[] = []
+  for (const atom of atoms) {
+    const sent = await resend(round, round.replay, partOf(atom), swaps)
+    if (isErr(sent)) return sent
+    answers.push(sent.value)
+  }
+  return ok(answers)
 }
 
 const without = (round: AblationRound, atom: RuntimeHostOmitCredentialAtom) =>
@@ -115,36 +131,38 @@ export async function armTemporalCredentialAblation(
   const atoms = custody.wireCredentialAtoms.map(slotOf)
   if (atoms.length < 2) return NONE
   const round = { core, state, input, effectBefore, effectAfter, replay, anonControl, atoms }
-  try {
-    const reads = state.vaultAtomReads
-    if (reads.kind === 'temporal_subset') return await sendSubsetLegs(round, reads)
-    return isReadOperationRequest(replay)
-      ? await leaveOneOutOfRead(round)
-      : await leaveOneOutOfWrite(round)
-  } catch (err) {
-    // A leg the wire never answered proves nothing: the round settles without it, and the kernel rejects.
-    if (!(err instanceof ProveHttpTransportError)) throw err
-    core.onCounter?.(`${COUNTER}.send_failed.${err.reasonCode}`)
-    return NONE
-  }
+  const reads = state.vaultAtomReads
+  const sent =
+    reads.kind === 'temporal_subset'
+      ? await sendSubsetLegs(round, reads)
+      : isReadOperationRequest(replay)
+        ? await leaveOneOutOfRead(round)
+        : await leaveOneOutOfWrite(round)
+  if (!isErr(sent)) return sent.value
+  // A leg the wire never answered proves nothing: the round settles without it, and the kernel rejects.
+  core.onCounter?.(`${COUNTER}.send_failed.${sent.error.reasonCode}`)
+  return NONE
 }
 
-async function leaveOneOutOfRead(round: AblationRound): Promise<TemporalRoundAblation> {
+async function leaveOneOutOfRead(round: AblationRound): Promise<Result<TemporalRoundAblation, NoAnswer>> {
   const { core, replay, anonControl, atoms } = round
-  const ablations: RecordedProveExchange[] = []
-  for (const atom of atoms) ablations.push(await resend(round, replay, without(round, atom)))
+  const sent = await resendPerAtom(round, atoms, atom => without(round, atom))
+  if (isErr(sent)) return sent
+  const ablations = sent.value
   const needed = atoms.filter((_, i) => refused(ablations[i]!))
   if (needed.length === 0) {
     core.onCounter?.(`${COUNTER}.none_needed`)
-    return NONE
+    return ok(NONE)
   }
-  if (needed.length < atoms.length) return subsetCandidateOf(round, needed)
+  if (needed.length < atoms.length) return ok(subsetCandidateOf(round, needed))
   core.onCounter?.(`${COUNTER}.all_needed`)
+  const whole = await resend(round, replay, {})
+  if (isErr(whole)) return whole
   const superseded = { replay, anonControl }
-  return {
-    ...{ kind: 'sent', superseded, anonControl, replay: await resend(round, replay, {}) },
+  return ok({
+    ...{ kind: 'sent', superseded, anonControl, replay: whole.value },
     credentials: { kind: 'leave_one_out', ablations },
-  }
+  })
 }
 
 /** The re-proof a declared round 1 may ask for: its session is its own login, which a fresh proof can sign in again. */
@@ -218,40 +236,55 @@ function freshWriteOf({ core, state, input, replay }: AblationRound): FreshWrite
  * The write replay with a fresh host value: refused without each credential and without any, then sent whole between
  * the reads that stood around the first one, as the kernel's typed delta wants them.
  */
-async function leaveOneOutOfWrite(round: AblationRound): Promise<TemporalRoundAblation> {
+async function leaveOneOutOfWrite(round: AblationRound): Promise<Result<TemporalRoundAblation, NoAnswer>> {
   const { core, replay, atoms } = round
   const write = freshWriteOf(round)
-  if (write === null) return NONE
-  const { swaps, before, after } = write
-  const ablations: RecordedProveExchange[] = []
-  for (const atom of atoms) ablations.push(await resend(round, replay, without(round, atom), swaps))
+  if (write === null) return ok(NONE)
+  const { swaps } = write
+  const sent = await resendPerAtom(round, atoms, atom => without(round, atom), swaps)
+  if (isErr(sent)) return sent
+  const ablations = sent.value
   const needed = atoms.filter((_, i) => refused(ablations[i]!))
   if (needed.length === 0) {
     core.onCounter?.(`${COUNTER}.none_needed`)
-    return NONE
+    return ok(NONE)
   }
-  if (needed.length < atoms.length) return subsetCandidateOf(round, needed)
+  if (needed.length < atoms.length) return ok(subsetCandidateOf(round, needed))
   core.onCounter?.(`${COUNTER}.all_needed`)
   const anonControl = await resend(round, round.anonControl, {}, swaps)
-  await resend(round, before, {})
-  const whole = await resend(round, replay, {}, swaps)
-  await resend(round, after, {})
-  return {
+  if (isErr(anonControl)) return anonControl
+  const whole = await writeBetweenReads(round, write, {})
+  if (isErr(whole)) return whole
+  return ok({
     ...{
       kind: 'sent',
       superseded: { replay, anonControl: round.anonControl },
-      replay: whole,
-      anonControl,
+      replay: whole.value,
+      anonControl: anonControl.value,
     },
     credentials: { kind: 'leave_one_out', ablations },
-  }
+  })
+}
+
+/** The write replay with its fresh host value, sent between the two reads that stood around the first one. */
+async function writeBetweenReads(
+  round: AblationRound,
+  { swaps, before, after }: FreshWrite,
+  part: Parameters<typeof resend>[2],
+): ReturnType<typeof sendExchange> {
+  const readBefore = await resend(round, before, {})
+  if (isErr(readBefore)) return readBefore
+  const sent = await resend(round, round.replay, part, swaps)
+  if (isErr(sent)) return sent
+  const readAfter = await resend(round, after, {})
+  return isErr(readAfter) ? readAfter : sent
 }
 
 /** A re-proof round's copies after the revocation, then the whole replay once more (see the module doc). */
 async function sendSubsetLegs(
   round: AblationRound,
   reads: TemporalSubsetReads,
-): Promise<TemporalRoundAblation> {
+): Promise<Result<TemporalRoundAblation, NoAnswer>> {
   const { core, state, effectBefore, effectAfter, replay, anonControl, atoms } = round
   const drift =
     atoms.length !== reads.atoms.length + reads.omit.length ||
@@ -264,15 +297,19 @@ async function sendSubsetLegs(
     temporalSurfaceOf(baseline) !== temporalSurfaceOf(effectBefore)
   ) {
     core.onCounter?.(`${COUNTER}.subset_not_served_before`)
-    return NONE
+    return ok(NONE)
   }
   const part = (atom: RuntimeHostOmitCredentialAtom | null) =>
     temporalSubsetHopOf(state, replay.actorPersona, reads, atom)
-  const deniedAfterSubset = await resend(round, effectAfter, part(null))
+  const denied = await resend(round, effectAfter, part(null))
+  if (isErr(denied)) return denied
+  const deniedAfterSubset = denied.value
   if (!refused(deniedAfterSubset)) {
     core.onCounter?.(`${COUNTER}.subset_not_refused_after`)
-    return NONE
+    return ok(NONE)
   }
+  // One credential needs no arm without it: that arm would carry none.
+  const isolated = reads.atoms.length > 1 ? reads.atoms : []
   const shown = {
     kind: 'isolated_subset',
     servedBeforeSubset: baseline,
@@ -280,31 +317,32 @@ async function sendSubsetLegs(
   } as const
   if (!isReadOperationRequest(replay)) {
     const write = freshWriteOf(round)
-    if (write === null) return NONE
-    const { swaps, before, after } = write
+    if (write === null) return ok(NONE)
     // The write's own anonymous control, then the write without each of several credentials.
-    const ablations = [await resend(round, anonControl, {}, swaps)]
-    if (reads.atoms.length > 1)
-      for (const atom of reads.atoms) ablations.push(await resend(round, replay, part(atom), swaps))
-    await resend(round, before, {})
-    const replaySubset = await resend(round, replay, part(null), swaps)
-    await resend(round, after, {})
+    const anon = await resend(round, anonControl, {}, write.swaps)
+    if (isErr(anon)) return anon
+    const without = await resendPerAtom(round, isolated, part, write.swaps)
+    if (isErr(without)) return without
+    const replaySubset = await writeBetweenReads(round, write, part(null))
+    if (isErr(replaySubset)) return replaySubset
     core.onCounter?.(`${COUNTER}.subset_sent`)
     // The script's own write settles: the copy is a second write, with a value of its own.
-    const credentials = { ...shown, replaySubset, ablations }
-    return { kind: 'sent', superseded: null, replay, anonControl, credentials }
+    const ablations = [anon.value, ...without.value]
+    const credentials = { ...shown, replaySubset: replaySubset.value, ablations }
+    return ok({ kind: 'sent', superseded: null, replay, anonControl, credentials })
   }
-  const ablations: RecordedProveExchange[] = []
-  if (reads.atoms.length > 1)
-    for (const atom of reads.atoms) ablations.push(await resend(round, replay, part(atom)))
+  const ablations = await resendPerAtom(round, isolated, part)
+  if (isErr(ablations)) return ablations
   const replaySubset = await resend(round, replay, part(null))
+  if (isErr(replaySubset)) return replaySubset
   core.onCounter?.(`${COUNTER}.subset_sent`)
   // The whole replay follows them: a refusal of the same read after it would read as a revocation still under way.
-  const superseded = { replay, anonControl }
-  return {
-    ...{ kind: 'sent', superseded, anonControl, replay: await resend(round, replay, {}) },
-    credentials: { ...shown, replaySubset, ablations },
-  }
+  const whole = await resend(round, replay, {})
+  if (isErr(whole)) return whole
+  return ok({
+    ...{ kind: 'sent', superseded: { replay, anonControl }, anonControl, replay: whole.value },
+    credentials: { ...shown, replaySubset: replaySubset.value, ablations: ablations.value },
+  })
 }
 
 /**

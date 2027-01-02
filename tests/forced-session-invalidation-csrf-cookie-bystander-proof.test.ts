@@ -34,6 +34,8 @@ interface App {
   readonly bystander: SessionState
   /** `header`: the session token rides `Authorization` instead of the `sid` cookie. */
   readonly sidCarrier?: 'cookie' | 'header'
+  /** The connection closes without an answer when `GET /me` carries one credential alone. */
+  readonly loseLoneReads?: true
 }
 
 const SIGNING_KEY = 'app-a-signing-key'
@@ -122,6 +124,10 @@ async function prove(t: Hooks, app: App) {
       return answer(200, { ok: true })
     }
     if (url.pathname !== '/me') return answer(404, {})
+    if (app.loseLoneReads && Object.keys(sent).length === 1) {
+      req.socket.destroy()
+      return
+    }
     return app.serves(sent, session?.state)
       ? answer(200, { page: 'home', items: [{ id: 7, label: 'Welcome' }] })
       : answer(401, { error: 'unauthenticated' })
@@ -163,7 +169,8 @@ async function prove(t: Hooks, app: App) {
   })
   const counter = (leg: string): number =>
     rt.counters()[`coding_prove.forced_session_invalidation.vault_atom.${leg}`] ?? 0
-  return { out, wire, counter }
+  const unanswered = Object.keys(rt.counters()).filter(k => k.includes('.vault_atom.replay_failed.'))
+  return { out, wire, counter, unanswered }
 }
 
 const SCRIPT = `
@@ -200,6 +207,16 @@ for (const [label, app] of [
     for (const h of wire.filter(x => x.path === '/rp/hint')) assert.equal(h.carries.length, 2)
   })
 }
+
+test('a lone-credential replay the wire never answered names no candidate', async t => {
+  const app: App = { ...sessionApp('csrf'), loseLoneReads: true }
+  const { out, wire, counter, unanswered } = await prove(t, app)
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'forced_session_invalidation_bystander_read_unproven')
+  assert.equal(unanswered.length, 1, unanswered.join())
+  assert.equal(counter('candidates_found'), 0)
+  assert.equal(roundsOf(wire), 1, JSON.stringify(wire))
+})
 
 for (const [label, app, candidates] of [
   ['a gate cookie before an optional-auth page', gatedPublicApp, 0],

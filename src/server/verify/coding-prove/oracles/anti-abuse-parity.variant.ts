@@ -52,7 +52,7 @@ import {
   type ReadbackReplay,
 } from '../prove-anti-abuse-readback-control.ts'
 import { projectAntiAbuseWireParityFacts } from '../prove-anti-abuse-wire-custody.ts'
-import { replayExchange } from '../prove-control-replay.ts'
+import { sendReplay } from '../prove-control-replay.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
@@ -62,7 +62,7 @@ import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 
 /**
  * The host preparation of a `missing_authentication` arm routed from `anti_abuse_parity`; `null` for every other
- * route. The readback bracket replays through the host's own broker (`replayExchange`), never the script.
+ * route. The readback bracket replays through the host's own broker (`sendReplay`), never the script.
  */
 export async function prepareAntiAbuseParityVariant(
   ctx: RouteSettlementContext,
@@ -73,7 +73,7 @@ export async function prepareAntiAbuseParityVariant(
     core,
     state,
     input,
-    (src, swaps) => replayExchange(core, state, src, swaps),
+    (src, swaps) => sendReplay(core, state, src, swaps),
     drive => driveFormLoginAntiAbuseRound({ ...drive, core, state }),
   )
 }

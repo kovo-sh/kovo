@@ -6,7 +6,8 @@
  *   the SAME conversation: same URL and the same ordered sequence of decoded client-to-server operations
  *   (`connection_init` + `subscribe`, join + push, ...), decided by the kernel's own observed-operation identity
  *   (`sameEntryOperation`), so an earlier anonymous `ping` on `/graphql` never suppresses the replay of
- *   `connection_init` + `subscribe` on `/graphql`, and an opaque (codec sentinel) conversation never binds.
+ *   `connection_init` + `subscribe` on `/graphql`, and an opaque (codec sentinel) conversation never binds. Neither does
+ *   one whose upgrade nobody answered.
  * - **Ticket handoff readbacks.** A same-persona replay-safe read issued after the probe whose exact `pathAndQuery` the
  *   probe's server-to-client frames carried (and its client-to-server frames did not) is the conversation's async
  *   handoff readback: it gets its own anonymous negative control, so a ticket URL any caller can redeem reads as public.
@@ -61,8 +62,11 @@ async function ensureConversationAnonControl(
       e.pathAndQuery === probe.pathAndQuery,
   )
   const { transcript } = state.choreography
-  const sameConversation = anonConversations.filter(e =>
-    sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
+  // An upgrade nobody answered (recorded status 0) shows nothing of the target, so it stands in for no control.
+  const sameConversation = anonConversations.filter(
+    e =>
+      e.status !== 0 &&
+      sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
   )
   if (sameConversation.length > 0) {
     // A sibling candidate's control answers for this one under its own tag.
