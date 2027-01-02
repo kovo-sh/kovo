@@ -160,9 +160,13 @@ export type RawCallerHeaders = Readonly<Record<string, string>> & {
  * Only `src/server/boundary/transport/broker-outbound-request-plane.ts` mints it.
  */
 export type SentRequestHeaders = OpaqueSentRequestHeaders
-/** An interface: unlike an object type alias, TypeScript never takes it for a plain record. */
+/**
+ * An interface: unlike an object type alias, TypeScript never takes it for a plain record. The mark with a text key does
+ * the same for a copy (`{ ...sent }`). It exists for the compiler only: nothing writes it.
+ */
 interface OpaqueSentRequestHeaders {
   readonly [sentHeadersTag]: true
+  readonly 'sent headers: read them with sentHeaderFields': true
 }
 
 /** Every header line in wire order, names case-preserved and never folded (duplicates stay visible). */
