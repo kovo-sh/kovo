@@ -1,7 +1,7 @@
 // @ts-check
 // Bringing back what a reboot, an update or `kovo down` took away: is Kovo's stack or the lab setup booted still live, and which
 // job (`setup-job-poll.mjs`) restores it. Also the warnings of a restore, which are told once.
-import { askBeforeNewServer } from './active-scans.mjs'
+import { askBeforeNewServer, UncheckedScansError } from './active-scans.mjs'
 import { markRead, peekJob, readJob, takeEnd } from './background-job.mjs'
 import { labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
@@ -156,12 +156,18 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
 /**
  * What setup asks before the start job puts the server of this CLI in the place of an older one; null when no scan is in the way. Asked
  * here anew by each call: the job would first stop a lab that the scan can be at work on, and its end could be read after the scan. This
- * call starts nothing for it: where Docker cannot be asked, the job brings that back, and its start looks again.
+ * call starts nothing for it: where Docker cannot be asked, the job brings that back, and its start looks again. Where Docker says that a
+ * server runs which nobody could ask, it is on: then the port that a command which only looks does not forward can be what is missing.
  * @param {JobCtx} local @param {string} home @returns {Promise<JobError | null>}
  */
 async function askForServer(local, home) {
+  const ask = (/** @type {JobCtx} */ ctx) =>
+    askBeforeNewServer(ctx, resolveStackConfig(ctx, home), { json: true, force: local.force }, SETUP_LINES)
   try {
-    await askBeforeNewServer(onlyLooking(local), resolveStackConfig(local, home), { json: true, force: local.force }, SETUP_LINES)
+    await ask(onlyLooking(local)).catch(error => {
+      if (!(error instanceof UncheckedScansError)) throw error
+      return ask(local)
+    })
     return null
   } catch (error) {
     if (!isQuestion(error)) throw error

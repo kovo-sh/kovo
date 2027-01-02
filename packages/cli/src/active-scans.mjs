@@ -287,7 +287,8 @@ export async function askBeforeNewServer(ctx, config, flags, { again, now }) {
     .map(({ id }) => ({ code: 'next_step', message: `Wait until ${id} is over`, command: commandFor(ctx, flags)(['wait', id]) }))
   const message = `Kovo left its server as it is, because ${why}. ${how} Then \`${again}\` goes on. ` +
     `To go on at once, which ends a scan at work: \`${now}\`.`
-  throw new CliError(message, {
+  const Question = scans.checked ? CliError : UncheckedScansError
+  throw new Question(message, {
     status: 'needs_human',
     remediation: [
       ...waits,
