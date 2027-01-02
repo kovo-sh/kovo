@@ -1,6 +1,6 @@
 /**
- * What a stored or submitted replay spec may say (`src/replay-spec.ts`). No kind of it runs any more, but
- * `verifyReplaySpec` still parses each one, and a stored finding is read back through the same schemas.
+ * What a stored or submitted replay spec may say (`src/replay-spec.ts`). No kind of it runs any more, but a stored
+ * finding is read back through these schemas.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

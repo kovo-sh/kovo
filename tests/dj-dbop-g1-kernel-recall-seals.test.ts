@@ -191,6 +191,31 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
     assertConfirmed({ mode: 'write', frontier: FRONTIER, timeline: writeWith([create()]) })
   })
 
+  test('the create’s draw may sit in several cells of the ONE row, never in a second row (KRN-1)', () => {
+    const at = (exported: string) => ({
+      ...recordCells(),
+      note: ['text', `about ${CANARY}`] as const,
+      exported: ['boolean', exported] as const,
+    })
+    const [pre, post] = [at('false'), at('true')]
+    const write = {
+      mode: 'write',
+      timeline: writeWith([create()]),
+      target: { s0: pre, s1: pre, s2: post, s3: post },
+    } as const
+    assertConfirmed({ ...write, frontier: FRONTIER })
+    const copies = [
+      row('records', 'copy-7', owned(OWNER), { title: ['text', CANARY] }),
+      row('activity_feed', 'af-1', { kind: 'no_owner_fk' }, { text: ['text', `new: ${CANARY}`] }),
+    ]
+    for (const copy of copies) {
+      const code = 'db_row_diff_victim_wire_write'
+      assert.equal(reasonOf(settle({ ...write, frontier: [...FRONTIER, copy] })), code)
+      const extra = { s0: [copy], s1: [copy], s2: [copy], s3: [copy] }
+      assert.equal(reasonOf(settle({ ...write, frontier: FRONTIER, extra })), code)
+    }
+  })
+
   test('clean twin: a read that never walked the grant frontier credits no create (a key cell may be an FK)', () => {
     // P2-2A3 `FrameStable`: a frontier-less bracket now fails closed before any create is weighed.
     assert.equal(

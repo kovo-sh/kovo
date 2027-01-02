@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -549,6 +550,44 @@ test('upgrade: the re-check of such a queued repair, whose containers gave way, 
   assert.equal(await x.ridesWithOthers(), false)
 })
 
+for (const result of [null, LEFT])
+  test(`upgrade: a gate failure on a dropped ticket keeps the repair alone (${result?.reason ?? 'unchecked'})`, async t => {
+    const x = train(t)
+    await x.checked(1, PASS)
+    await x.gate('GATE_FAILED')
+    dropBranch(X, 'operator: wait for the repair', x.file) // the failure now stands only in the ticket's `failure`
+    asOldVersionLeftIt(x)
+    await tick()
+    if (result) await x.record(2, result)
+    assert.deepEqual(await x.batchWith(2), OTHERS)
+  })
+
+test('upgrade: an empty or torn container record is brought in once, and a later whole pass answers it', async t => {
+  for (const text of ['', '{"at":']) {
+    const x = train(t)
+    writeOldRecord(x, text)
+    await x.checked(1, PASS)
+    assert.ok(readBranchFailures(x.dir, X).unknownFailedMs > 0, 'control: it counts')
+    await x.gate('MERGED')
+    await x.record(2, PASS)
+    assert.deepEqual((await x.batchWith(2)).sort(), [...OTHERS, X])
+  }
+})
+
+test('upgrade: the old failures are brought in once, not at every queue change', async t => {
+  const x = train(t)
+  await x.checked(1, PASS)
+  await x.gate('GATE_FAILED')
+  asOldVersionLeftIt(x)
+  const log = join(x.dir, 'branch-failures', `${encodeURIComponent(X)}.jsonl`)
+  withQueue(x.file, () => {})
+  const first = readFileSync(log, 'utf8')
+  assert.match(first, /"kind":"failed"/, 'control')
+  rmSync(log)
+  withQueue(x.file, () => {})
+  assert.equal(existsSync(log), false)
+})
+
 test('a head that passed a whole check still shares after a re-check of it left the containers out', async t => {
   const x = train(t)
   await x.record(1, DOCKER_FAIL)
@@ -671,5 +710,42 @@ test('merge-stream.sh run by itself records the branch its gate failed, and none
       failed ? [head.trim()] : [],
       `${args.join(' ')} ${gate}: ${r.stdout}${r.stderr}`,
     )
+  }
+})
+
+/** Shell text that pushes a repair of `branch`: a new commit on it, as a worker does. */
+const pushRepair = (repo: string, branch: string) =>
+  `git -C '${repo}' update-ref refs/heads/${branch} ` +
+  `"$(git -C '${repo}' commit-tree '${branch}^{tree}' -p '${branch}' -m repair)"`
+
+test('merge-stream.sh records the head its gate ran on, whenever a repair is pushed', async t => {
+  for (const [what, args, when] of [
+    ['a group run, pushed while the gate runs', ['--train'], 'gate'],
+    ['a direct run, pushed while the gate runs', [], 'gate'],
+    ['a direct run, pushed after it first read the branch', [], 'checkout'],
+  ] as const) {
+    const fx = makeMergeLockRepo(t)
+    const state = dirname(fx.lockDir)
+    const [script, branch, ...opts] = fx.argv
+    const gated = join(state, 'gated')
+    const push = pushRepair(fx.repo, branch!)
+    if (when === 'checkout')
+      // Runs when the run makes its merge checkout, which is after it took the locks.
+      writeFileSync(
+        join(fx.repo, '.git', 'hooks', 'post-checkout'),
+        `#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n` +
+          `[ -e '${state}/pushed' ] && exit 0\ntouch '${state}/pushed'\n${push}\n`,
+        { mode: 0o755 },
+      )
+    const gate = `git log --format=%H > '${gated}'; ${when === 'gate' ? push : ':'}; exit 1`
+    const argv = [script!, ...args, branch!, ...opts.slice(0, -1), gate]
+    const r = await runChild(t, fx, 'bash', argv, { KOVO_STATE_DIR: state })
+    const rev = (ref: string) =>
+      execFileSync('git', ['-C', fx.repo, 'rev-parse', ref], { encoding: 'utf8' }).trim()
+    const [old, repair] = [rev(`${branch}^`), rev(branch!)]
+    assert.notEqual(old, fx.baseSha, `control: a repair was pushed (${what}): ${r.stderr}`)
+    const judged = readFileSync(gated, 'utf8').includes(repair) ? repair : old
+    assert.equal(judged, when === 'checkout' ? repair : old, `control: ${what}`)
+    assert.deepEqual([...readBranchFailures(state, branch!).lastFailedMs.keys()], [judged], what)
   }
 })

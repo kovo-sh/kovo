@@ -606,13 +606,18 @@ if [[ -z "$BASE_SHA" ]]; then
   exit 2
 fi
 
-if [[ -n "$STREAM_REF" ]]; then
+# read_stream_head: STREAM_SHA is the commit STREAM_REF names now.
+read_stream_head() {
   STREAM_SHA="$(git -C "$REPO_ROOT" rev-parse --verify "${STREAM_REF}^{commit}" 2>/dev/null || true)"
   if [[ -z "$STREAM_SHA" ]]; then
     elapsed=$(( $(date +%s) - t0 ))
     emit_result "FAIL" "false" "stream ref '${STREAM_REF}' not found" "$BASE_SHA" "" "$elapsed" "false"
     exit 2
   fi
+}
+
+if [[ -n "$STREAM_REF" ]]; then
+  read_stream_head
 else
   STREAM_SHA="$BASE_SHA"
 fi
@@ -2358,7 +2363,7 @@ if (( TRAIN == 1 )); then
     [[ -n "$TRAIN_ABORT_STATUS" ]] && return 0 # no verdict (GATE_UNAVAILABLE): never eject or bisect on it
     if (( ${#built[@]} == 1 )); then
       TRAIN_FAILED+=("${built[0]}")
-      note_gate_verdict "${built[0]}" "$(git -C "$REPO_ROOT" rev-parse "${built[0]}^{commit}")" FAIL
+      note_gate_verdict "${built[0]}" "${REF_SHA[${built[0]}]}" FAIL
       echo "TRAIN_EJECT_FAILED ${built[0]}" >&2
       return 0
     fi
@@ -2458,6 +2463,7 @@ acquire_worktree "$BASE_SHA"
 
 # 3. Merge candidate branch/commit onto BASE_SHA inside the merge worktree.
 MERGED_SHA="$BASE_SHA"
+[[ -z "$STREAM_REF" ]] || read_stream_head # a repair may have been pushed while this run waited for the merge lock
 if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
   uu_rc=0
   uu_out="$(unlanded_upstream "$STREAM_REF" "$STREAM_SHA")" || uu_rc=$?
@@ -2468,11 +2474,12 @@ if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
     MERGED_SHA="$BASE_SHA"
   else
     merge_args_base
+    merge_stream=("${MERGE_ARGS[@]}" -m "Merge branch '${STREAM_REF}' into HEAD" "$STREAM_SHA") # exactly what is judged
     merge_ok=1
     if [[ "$JSON_OUT" -eq 1 ]]; then
-      git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "$STREAM_REF" >/dev/null 2>&1 || merge_ok=0
+      git -C "$WORKTREE_DIR" "${merge_stream[@]}" >/dev/null 2>&1 || merge_ok=0
     else
-      git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "$STREAM_REF" || merge_ok=0
+      git -C "$WORKTREE_DIR" "${merge_stream[@]}" || merge_ok=0
     fi
     regen_rc=0
     (( merge_ok == 1 )) || manifest_conflict_regen "$BASE_SHA" "$STREAM_REF" || regen_rc=$?

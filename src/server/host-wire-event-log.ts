@@ -1,17 +1,15 @@
 /**
  * C91 M1: `HostWireEventLog` — one run's wire events on ONE host order axis.
  *
- * Every wire observation the host makes for a run (HTTP exchange, WS open / frame, SSE open / event / close, OOB
- * callback, browser sink, async poll) is recorded as a frozen, sealed {@link WireEvent}. The log is the sole minter of
- * its `HostTick`s: each record takes the next tick, so ticks are strictly increasing in true host record order across
- * every transport, all under the log's single timeline epoch (ticks of two epochs are never ordered).
+ * Every wire observation the host makes for a run (HTTP exchange, WS open / frame, SSE open / event / close) is
+ * recorded as a frozen, sealed {@link WireEvent}. The log is the sole minter of its `HostTick`s: each record takes the
+ * next tick, so ticks are strictly increasing in true host record order across every transport, all under the log's single timeline epoch (ticks of two epochs are never ordered).
  *
  * Custody: each event is sealed with HMAC-SHA256 under the run's signing key over its canonical body. The key is
  * required and non-empty at construction — there is no unsigned fallback; a log that cannot sign does not exist.
  * Payloads are structural and secret-free (digests, sizes, ids, statuses), never raw bodies or credential bytes.
  *
- * Live counters (`counters()`): `wire_event_log.recorded.http_exchange`, `wire_event_log.recorded.oob_callback`,
- * `wire_event_log.recorded.browser_sink`, `egress.ws.wire_frames_recorded`. `dispose()` releases all run state.
+ * Live counters (`counters()`): one per event kind, named in {@link COUNTER_OF}. `dispose()` releases all run state.
  */
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { WsCredentialAttestation } from './boundary/transport/broker-ws-plane1-custody.ts'
@@ -79,25 +77,6 @@ export type WireEventPayload =
       readonly horizon: StreamHorizon['kind']
       readonly trailingFragment: boolean
     }
-  | {
-      readonly kind: 'oob_callback'
-      readonly callbackId: string
-      readonly channel: string
-      readonly sourceAddress: string
-    }
-  | {
-      readonly kind: 'browser_sink'
-      readonly traceId: string
-      readonly sink: string
-      readonly pageUrl: string
-    }
-  | {
-      readonly kind: 'async_poll'
-      readonly pollId: string
-      readonly url: string
-      readonly status: number
-      readonly attempt: number
-    }
 
 export type WireEventKind = WireEventPayload['kind']
 
@@ -116,20 +95,16 @@ export type SseWireEventInput =
   | ({ readonly kind: 'sse_event' } & PayloadOf<'sse_event'>)
   | ({ readonly kind: 'sse_close' } & PayloadOf<'sse_close'>)
 
-const WIRE_EVENT_COUNTER_NAMES = [
-  'wire_event_log.recorded.http_exchange',
-  'wire_event_log.recorded.oob_callback',
-  'wire_event_log.recorded.browser_sink',
-  'egress.ws.wire_frames_recorded',
-] as const
-export type WireEventCounterName = (typeof WIRE_EVENT_COUNTER_NAMES)[number]
-
-const COUNTER_OF: Partial<Record<WireEventKind, WireEventCounterName>> = {
+/** The counter of each event kind: a kind without one does not compile. */
+const COUNTER_OF = {
   http_exchange: 'wire_event_log.recorded.http_exchange',
-  oob_callback: 'wire_event_log.recorded.oob_callback',
-  browser_sink: 'wire_event_log.recorded.browser_sink',
+  ws_open: 'wire_event_log.recorded.ws_open',
   ws_frame: 'egress.ws.wire_frames_recorded',
-}
+  sse_open: 'wire_event_log.recorded.sse_open',
+  sse_event: 'wire_event_log.recorded.sse_event',
+  sse_close: 'wire_event_log.recorded.sse_close',
+} as const satisfies Record<WireEventKind, string>
+export type WireEventCounterName = (typeof COUNTER_OF)[WireEventKind]
 
 const SEAL_DOMAIN = 'kovo-wire-event:v1\0'
 
@@ -164,7 +139,7 @@ export class HostWireEventLog {
   #lastTick = 0
   #events: WireEvent[] = []
   readonly #counters = new Map<WireEventCounterName, number>(
-    WIRE_EVENT_COUNTER_NAMES.map(n => [n, 0]),
+    Object.values(COUNTER_OF).map(n => [n, 0]),
   )
 
   constructor(init: HostWireEventLogInit) {
@@ -196,7 +171,7 @@ export class HostWireEventLog {
     const event = Object.freeze({ ...body, seal: this.#sealOf(body) }) as WireEvent
     this.#events.push(event)
     const counter = COUNTER_OF[payload.kind]
-    if (counter) this.#counters.set(counter, (this.#counters.get(counter) ?? 0) + 1)
+    this.#counters.set(counter, (this.#counters.get(counter) ?? 0) + 1)
     return event
   }
 
@@ -214,18 +189,6 @@ export class HostWireEventLog {
 
   recordSseEvent(input: SseWireEventInput): WireEvent {
     return this.#record(input)
-  }
-
-  recordOobCallbackEvent(input: PayloadOf<'oob_callback'>): WireEvent {
-    return this.#record({ kind: 'oob_callback', ...input })
-  }
-
-  recordBrowserSinkEvent(input: PayloadOf<'browser_sink'>): WireEvent {
-    return this.#record({ kind: 'browser_sink', ...input })
-  }
-
-  recordAsyncPollEvent(input: PayloadOf<'async_poll'>): WireEvent {
-    return this.#record({ kind: 'async_poll', ...input })
   }
 
   /** Every recorded event in host tick order (frozen copies of the sealed records). */

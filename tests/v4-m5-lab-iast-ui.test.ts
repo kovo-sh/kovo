@@ -69,7 +69,7 @@ test('B3 interactive ScopedBrowser: 100% broker-proxied, unapproved origin block
     t.after(() => browser.close()) // the warm pooled Chromium lives until close()
     const canary = 'kovoSinkMarker9876'
     const visit = await browser.visitPage({
-      requestGuard: UNGUARDED_REQUESTS,
+      runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: iaOrigin,
       pathAndQuery: '/',
       canaryToken: canary,

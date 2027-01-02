@@ -193,7 +193,8 @@
           "requestHeaders": {
             "origin": "https://forger-site.invalid",
             "referer": "https://forger-site.invalid/",
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "sec-fetch-site": "cross-site"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -381,7 +382,8 @@
             "requestHeaders": {
               "origin": "https://forger-site.invalid",
               "referer": "https://forger-site.invalid/",
-              "content-type": "application/json"
+              "content-type": "application/json",
+              "sec-fetch-site": "cross-site"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -511,7 +513,8 @@
           "requestHeaders": {
             "origin": "https://forger-site.invalid",
             "referer": "https://forger-site.invalid/",
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "sec-fetch-site": "cross-site"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -698,7 +701,8 @@
             "requestHeaders": {
               "origin": "https://forger-site.invalid",
               "referer": "https://forger-site.invalid/",
-              "content-type": "application/json"
+              "content-type": "application/json",
+              "sec-fetch-site": "cross-site"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -834,7 +838,8 @@
           "requestHeaders": {
             "origin": "https://forger-site.invalid",
             "referer": "https://forger-site.invalid/",
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "sec-fetch-site": "cross-site"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -986,7 +991,8 @@
             "requestHeaders": {
               "origin": "https://forger-site.invalid",
               "referer": "https://forger-site.invalid/",
-              "content-type": "application/json"
+              "content-type": "application/json",
+              "sec-fetch-site": "cross-site"
             },
             "responseHeaders": {
               "content-type": "application/json"
@@ -1714,7 +1720,9 @@
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
           "requestHeaders": {
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "origin": "https://evil.example.net",
+            "sec-fetch-site": "cross-site"
           },
           "requestBody": "title=kovo-csrf-canary-b2e41f7c09",
           "responseHeaders": {

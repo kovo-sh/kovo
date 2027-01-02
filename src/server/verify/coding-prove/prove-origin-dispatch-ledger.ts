@@ -63,10 +63,22 @@ export const DISPATCH_RECORDED_UNADMITTED_EVENT =
  */
 export type DispatchRecordOutcome = 'recorded' | 'recorded_unadmitted' | 'not_open'
 
+/**
+ * One exchange's place on the ledger's one step counter, shared by every round of the run: the step it was admitted to the
+ * wire (its send, when no barrier admitted it) and the step its response had landed. `a.runDoneOrder < b.runSentOrder`
+ * iff the host held `a`'s response before it let `b` go, also within one millisecond.
+ */
+export interface RunHostOrder {
+  readonly runSentOrder: number
+  readonly runDoneOrder: number
+}
+
 /** One request: `admitted` at the barrier, closed by `recorded` (its fact landed), then `settle` (always, in a `finally`). */
 export interface OriginDispatch {
   /** The broker's origin quiesce barrier admitted the hop (bytes may now reach the wire); idempotent, first wins. */
   admitted(): void
+  /** The response is in the host's hands (call before its fact is recorded, which carries the order); first call wins. */
+  landed(): RunHostOrder
   recorded(fact: RecordedStamp): DispatchRecordOutcome
   /** Idempotent; an admitted dispatch never recorded is retained as abandoned (it may have committed on the target). */
   settle(): void
@@ -195,6 +207,8 @@ interface OpenEntry {
   admittedAfterSeq: number | null
   /** The ledger step of the admission; of the send while `queued`. */
   sentAtStep: number
+  /** Set once its response landed. */
+  order: RunHostOrder | null
   /** The same request on the lists of the retests that hear this ledger. */
   readonly mirrors: MirroredRequest[]
 }
@@ -263,8 +277,8 @@ export class OriginDispatchLedger {
 
   /** A request is leaving the egress now, `queued` until its barrier admission (call immediately before the send). */
   dispatch(origin: string, method: string, universe: EgressUniverse): OriginDispatch {
-    const { admitted, recorded, close } = this.openDispatch(origin, method, universe, A_REQUEST)
-    return { admitted, recorded, settle: () => close('unknown') }
+    const { close, ...request } = this.openDispatch(origin, method, universe, A_REQUEST)
+    return { ...request, settle: () => close('unknown') }
   }
 
   /** A sign-in of the host may write to `origin` from its admission until it settles; no fact ever records it. */
@@ -328,6 +342,7 @@ export class OriginDispatchLedger {
       sentAfterSeq: this.highWater,
       admittedAfterSeq: null,
       sentAtStep: ++this.step,
+      order: null,
       mirrors: [],
     }
     this.open.add(entry)
@@ -341,6 +356,11 @@ export class OriginDispatchLedger {
         entry.sentAtStep = ++this.step
         for (const m of entry.mirrors) m.admitted()
       },
+      landed: () =>
+        (entry.order ??= Object.freeze({
+          runSentOrder: entry.sentAtStep,
+          runDoneOrder: ++this.step,
+        })),
       recorded: fact => {
         if (!this.open.delete(entry)) return 'not_open'
         const afterSeq = entry.admittedAfterSeq ?? entry.sentAfterSeq

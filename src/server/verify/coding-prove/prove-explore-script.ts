@@ -16,6 +16,7 @@ import { releaseRoundFork } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { exploreSensorsOf } from './prove-host-sensor-digest.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { logsOfRound } from './prove-logs.ts'
 import {
   HOST_PROMISE_HOOKS_ACTIVE,
   HOST_PROMISE_HOOKS_ACTIVE_HINT,
@@ -105,6 +106,7 @@ export async function runHostExploreScript(
           ...ownedPlantedCanariesOf(core.personaMap.values()),
         ],
         sensors: () => exploreSensorsOf(core, state),
+        logsOf: () => logsOfRound(state.fork, core.targetLogs),
         scrub: t => scrubMintedSecretsFromBody(t, state),
       }
     },

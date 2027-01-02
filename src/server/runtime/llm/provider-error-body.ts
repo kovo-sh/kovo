@@ -42,6 +42,8 @@ export function unreadableErrorBodyFailure(
     kind,
     KOVO_PROVIDER_FAILURE_MESSAGES.streamDropped,
     context,
-    status === 429 ? { status, retryAfterMs: ctx.retryAfterMs } : {},
+    status === 429
+      ? { status, ...(ctx.retryAfterMs !== undefined ? { retryAfterMs: ctx.retryAfterMs } : {}) }
+      : {},
   )
 }

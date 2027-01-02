@@ -61,7 +61,7 @@ Classify the **failure class** before any fix:
 3. **Contract-test cross-layer boundaries** — RPC/SDK/receipt/tool schema edits update prompts and skills together (`tests/sys-contract-canary.test.ts`).
 4. **Surface failures** — never erase an error; emit truncation telemetry and fail fast.
 5. **Guard the failure class** — add a `<5s` `worker-gate` test before rerunning long benchmarks. A test for a connection must run the real code on both sides and go red when the connecting line is cut ([item 8](.agents/rules/test-assertion-integrity.md)).
-6. **Escalate repeat patches** — a second point patch in the same file/subsystem requires a systemic refactor ticket + reviewer sign-off (`scripts/parallel-pulse.sh`).
+6. **Repair now, and fix the cause too** — never hold back a bug repair because its file was repaired before. Code that keeps needing repairs also goes to its owning room for a structural repair.
 7. **Broker repeated verification choreography on the host** — a fail-closed primitive feeding the untouched kernel, verified with vulnerable + clean-twin (`0` FP) loopback tests.
 8. **Make illegal seam states unrepresentable** — no optional `?` port methods or control fields with silent fallbacks ([`seam-port-adts.md`](.agents/rules/seam-port-adts.md)).
 9. **Ship value-unlocks ahead of cleanup** — keep settled non-kernel unlocks on a path of ≤ 2–3 hops; codemods and kernel councils never run in front.

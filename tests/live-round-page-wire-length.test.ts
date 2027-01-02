@@ -208,7 +208,7 @@ function roundLab() {
   const grant = makeLabGrant(origin, {
     tier: 3,
     personas: new Map([['owner', owner]]),
-    scopePolicy: { runId: RUN, mode: 'staging_isolated', targetOrigins: [origin] },
+    scopePolicy: { runId: RUN, mode: 'ephemeral_lab', targetOrigins: [origin] },
   }) as unknown as Grant
   const browser = new ScopedBrowser(broker, { launchBrowser: async () => chromium })
   /** `page.goto(path)` on a fresh lease, entered as the round's script pages are. */

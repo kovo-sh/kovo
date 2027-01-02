@@ -2,7 +2,7 @@
   "id": "r305-c59-mass-premise-standalone-unlock-jit-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-standalone-unlock-fp",
-  "description": "R3-05 restricted-field premise gate rejecting FP (authority_twin_mass_assign): a standalone capability_unlock bracket (a PIM / JIT self-activation the writer is entitled to: one credential, one operation, forbidden-then-accepted) proves a capability grant, never that the written field is restricted. r305Pins carry the formerly confirming unlock-only chain (low-privilege and elevated writer, both must reject with authority_twin_mass_assign_restricted_premise_missing) plus a confirming clean twin whose premise is a host-attested whitebox_declared_restriction on the same arms.",
+  "description": "R3-05 restricted-field premise gate rejecting FP (authority_twin_mass_assign): a standalone capability_unlock bracket (a PIM / JIT self-activation the writer is entitled to: one credential, one operation, forbidden-then-accepted) proves a capability grant, never that the written field is restricted. r305Pins carry the formerly confirming unlock-only chain (low-privilege and elevated writer, both must reject with authority_twin_mass_assign_restricted_premise_missing) plus a confirming clean twin whose premise is a host-attested schema_read_only closed_input_omission on the same arms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -531,7 +531,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "whitebox_declared_restriction",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -540,9 +540,10 @@
           "fieldPath": [
             "role"
           ],
-          "file": "app/controllers/users_controller.rb",
-          "line": 18,
-          "restriction": "permit_allowlist_excludes_field"
+          "declaration": "closed_input_omission",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/role",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
         },
         "transcript": []
       }

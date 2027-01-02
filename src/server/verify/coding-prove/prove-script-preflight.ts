@@ -10,7 +10,8 @@
  *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (`sandbox_api_misuse`: an unknown member or option key, a
  *     refused string literal such as an unknown persona id, a missing required argument) and an unguarded call
  *     of a name the sandbox realm does not define (`setInterval`, `new AbortController()`),
- *     `prove-ts-check.ts`, or phase blocks every round refuses for their order (`prove-ts-phase-shape-lint.ts`);
+ *     `prove-ts-check.ts`, a call of the global `fetch`, an unexpanded shell `$(cat <file>)`, or phase blocks every round
+ *     refuses for their order or options (`prove-ts-phase-shape-lint.ts`);
  *     every other strict diagnostic is an advisory line of the refusal, or of the round's own
  *     later `script_error` / `sandbox_api_misuse` ({@link preflightAdvisoriesOf}).
  * An explore round's script passes the same compile + SDK surface check ({@link preflightExploreScript}).
@@ -24,7 +25,7 @@ import type {
   ProofScriptInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
-import { isUniversalProveOracle } from './kovo-run-grammar.ts'
+import { isUniversalProveOracle, KOVO_RUN_ORACLE_FLAG } from './kovo-run-grammar.ts'
 import { compileProveScript, describeProveScriptError, scriptLineOf } from './prove-explore.ts'
 import {
   describeOracles,
@@ -36,20 +37,28 @@ import {
 } from './prove-oracle-routing.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import {
+  CONTROL_KEYS,
+  KOVO_FETCH_USAGE,
+  PROBE_KEYS,
+  SHELL_CAT_HINT,
+} from './prove-sdk-misuse-hints.ts'
+import {
   type ScriptForm,
   type TsPreflightFinding,
   type TsPreflightHardError,
   type TsPreflightResult,
   tsPreflightLineOf,
 } from './prove-ts-check.ts'
+import type { PhaseShapeFault } from './prove-ts-phase-shape-lint.ts'
+import { writesShellCat } from './prove-ts-script-flow.ts'
 import { type PreflightCounter, preflightProofTypeScript } from './prove-ts-preflight.ts'
 import type { KovoPersonaBinding } from './sdk-persona-ids.ts'
 
-const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
+const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every flag'
 
-/** The exact re-run command of a call: the universal proof is a bare `kovo-run --prove` (no oracle token). */
+/** The exact re-run command of a call: a script that calls `kovo.probe` proves with plain `kovo-run` (no oracle token). */
 const proveCommandOf = (oracle: string): string =>
-  isUniversalProveOracle(oracle) ? 'kovo-run --prove' : `kovo-run --prove ${oracle}`
+  isUniversalProveOracle(oracle) ? 'kovo-run' : `kovo-run ${KOVO_RUN_ORACLE_FLAG} ${oracle}`
 
 /**
  * A pre-flight rejection by what it faults: the call (`call_shape`: oracle, mode, args, topology), or the script text,
@@ -128,7 +137,7 @@ function topologyRejection(
       'personas of one tenant at the same non-elevated role rank (<= member) for a horizontal peer proof, or the ' +
       'same mid-tier role below admin (editor / editor) with a same-object denial witness',
     fix: [
-      `single-tenant disclosure still settles: kovo-run --prove ${TENANCY_READ_ORACLE} (anonymous probe)`,
+      `single-tenant disclosure still settles: ${proveCommandOf(TENANCY_READ_ORACLE)} (anonymous probe)`,
       KOVO_RUN_USAGE_LINE,
     ],
   }
@@ -145,7 +154,7 @@ function unregisteredModeRejection(input: ProofScriptInput): ProveDiagnostic | n
     observed: `preflight: --mode ${JSON.stringify(input.mode)} is not a mode of ${route.canonical}; no request sent`,
     expected: `--mode one of: ${modes.join(' | ')} (or omit --mode)`,
     fix: [
-      `kovo-run --prove ${route.canonical} --mode ${modes[0]!}`,
+      `${proveCommandOf(route.canonical)} --mode ${modes[0]!}`,
       `cat /kovo-sdk/oracles/${route.canonical}.md lists every mode contract`,
     ],
   }
@@ -171,9 +180,9 @@ function callShapeRejection(
       code: ORACLE_CAPABILITY_UNAVAILABLE,
       observed: `preflight: --prove ${call} cannot settle on this run (${capability.reason}); no request sent`,
       expected:
-        'an oracle listOracles() advertises, in a mode this host can settle (capabilities are per mode)',
+        'an oracle of /kovo-sdk/oracles/, in a mode this host can settle (capabilities are per mode)',
       fix: [
-        `do not retry ${call} on this run: pick another oracle from listOracles() or another mode`,
+        `do not retry ${call} on this run: pick another oracle of /kovo-sdk/oracles/ or another mode`,
         KOVO_RUN_USAGE_LINE,
       ],
     }
@@ -214,6 +223,7 @@ function syntaxDiagnostic(input: ProofScriptInput, err: SyntaxError): ScriptFaul
     expected: 'a script that compiles as the body of an async function',
     fix: [
       ...(source ? [`line ${line}: ${source}`] : []),
+      ...(writesShellCat(input.script) ? [SHELL_CAT_HINT] : []),
       `fix the syntax, then re-run ${proveCommandOf(input.oracle)}`,
     ],
     ...(line !== undefined ? { errorLine: line } : {}),
@@ -240,6 +250,30 @@ export async function preflightAdvisoriesOf(
   return warnings.map(advisoryLineOf)
 }
 
+const keysOf = (keys: readonly string[]): string => `{ ${keys.map(k => `${k}?`).join(', ')} }`
+
+/** The contract and repair of a refused phase block: where it stands, or what it was handed. */
+function phaseRepairOf(fault: PhaseShapeFault): {
+  readonly expected: string
+  readonly repair: string
+} {
+  switch (fault) {
+    case 'order':
+      return {
+        expected:
+          'kovo.setup blocks, then at most one unnamed kovo.control(fn), then one kovo.probe(fn)',
+        repair: 'fix the block order',
+      }
+    case 'options':
+      return {
+        expected: `kovo.control(fn, ${keysOf(CONTROL_KEYS)}), kovo.probe(fn, ${keysOf(PROBE_KEYS)})`,
+        repair: 'fix the block options',
+      }
+    default:
+      return assertNever(fault)
+  }
+}
+
 /** The code, headline, contract and repair of the first hard error. */
 function hardErrorTextOf(e: TsPreflightHardError): {
   readonly code: ScriptFaultCode
@@ -257,12 +291,20 @@ function hardErrorTextOf(e: TsPreflightHardError): {
         repair: 'fix the kovo.* call against /kovo-sdk/kovo.d.ts',
       }
     case 'phase_shape':
+      return { code: 'sandbox_api_misuse', lead: 'phase block misuse', ...phaseRepairOf(e.fault) }
+    case 'ambient_fetch':
       return {
         code: 'sandbox_api_misuse',
-        lead: 'phase block misuse',
-        expected:
-          'kovo.setup blocks, then at most one unnamed kovo.control(fn), then one kovo.probe(fn)',
-        repair: 'fix the block order',
+        lead: 'global fetch misuse',
+        expected: `every request sent as a user: ${KOVO_FETCH_USAGE}`,
+        repair: 'send it through a user',
+      }
+    case 'shell_substitution':
+      return {
+        code: 'script_error',
+        lead: 'unexpanded shell text',
+        expected: 'JavaScript only: the values a script needs arrive in kovo.args',
+        repair: 'replace the $(cat ...)',
       }
     case 'undefined_global':
       return {
@@ -347,9 +389,11 @@ export async function preflightExploreScript(
   try {
     form = compileProveScript(script, COMPILE_FILENAME, true).expression ? 'expression' : 'body'
   } catch (err) {
-    if (err instanceof SyntaxError)
-      return describeProveScriptError(err, COMPILE_FILENAME, 'script_error')
-    throw err
+    if (!(err instanceof SyntaxError)) throw err
+    const info = describeProveScriptError(err, COMPILE_FILENAME, 'script_error')
+    return writesShellCat(script)
+      ? { ...info, message: `${info.message}\n${SHELL_CAT_HINT}` }
+      : info
   }
   const checked = await preflightProofTypeScript(script, form, personas, onCounter)
   if (checked.ok) return null

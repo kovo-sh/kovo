@@ -4,11 +4,10 @@
  * Classifies real operational coverage gaps strictly from persisted run telemetry
  * (exchanges, events, endpoints, facts, coverage entries, open proof gaps, OOB subscriptions).
  * Gaps are NEVER fabricated or hidden: if authentication failed, the broker throttled or opened a circuit,
- * prod_readonly refused mutations, OOB was unreachable, preconditions emptied a class queue,
+ * OOB was unreachable, preconditions emptied a class queue,
  * a proof left a page unjudged, hosts were skipped/quarantined, or discovered `(method, route, class)`
  * tuples went untested, the report states it plainly with exchange/event counts.
  */
-import type { ScopePolicy } from '../../../core/scope/policy.ts'
 import {
   categoryToOwaspCoverageCategory,
   extractCoverageEvidenceMetadata,
@@ -28,7 +27,6 @@ import type { RunCoverageTelemetry } from '../../../storage/repos/run-telemetry-
 export const coverageGapKinds = [
   'auth_failed',
   'waf_blocked',
-  'prod_readonly_skipped',
   'oob_unreachable',
   'uncovered_routes',
   'precondition_unmet',
@@ -98,7 +96,6 @@ export function countGapsByKind(gaps: readonly CoverageGapEntry[]): Record<Cover
   const counts: Record<CoverageGapKind, number> = {
     auth_failed: 0,
     waf_blocked: 0,
-    prod_readonly_skipped: 0,
     oob_unreachable: 0,
     uncovered_routes: 0,
     precondition_unmet: 0,
@@ -122,16 +119,6 @@ const RUN_WIDE_ORIGIN = 'run'
 
 type RunEvent = RunCoverageTelemetry['events'][number]
 
-/**
- * A mutation refused by the read-only environment: a persisted `broker.denied` audit whose structured admission
- * `reasonCode` is `readonly_environment`, or a v9 state-change denial in a `prod_readonly` run (whose denial is always
- * the read-only refusal).
- */
-function isReadonlyRefusal(ev: RunEvent, scopeMode: ScopePolicy['mode']): boolean {
-  if (ev.kind === 'broker.denied' && ev.detail?.reasonCode === 'readonly_environment') return true
-  return ev.kind === 'v9.state_change_denied' && scopeMode === 'prod_readonly'
-}
-
 /** Trimmed non-empty string field of an event `detail`, else `undefined`. */
 function detailText(detail: Record<string, unknown> | null | undefined, key: string): string | undefined {
   const value = detail?.[key]
@@ -149,7 +136,6 @@ export function buildCoverageGapReport(
 ): CoverageGapReport {
   storage.flushNow()
   const run = storage.run(runId)
-  const scopeMode = storage.scopePolicy(run).mode
   const policy: RedactionPolicy = { zdr: options.zdr ?? false, secrets: options.secrets ?? [] }
   /** Exchange paths, endpoint templates and coverage routes join on this one spelling, and every label shows it. */
   const keyOf = (path: string): string => projectRedactedPath(path, policy.secrets)
@@ -179,15 +165,13 @@ export function buildCoverageGapReport(
   // 1-4. Per-origin operational gaps, classified from host-emitted structured event kinds only.
   const auth = createGapBuckets(policy)
   const waf = createGapBuckets(policy)
-  const readonly = createGapBuckets(policy)
   const oob = createGapBuckets(policy)
   for (const ev of runEvents) {
     const bucket = gapEventBucketOf(ev.kind)
     const target = bucket === 'auth' ? auth
       : bucket === 'waf' ? waf
         : bucket === 'oob' ? oob
-          : isReadonlyRefusal(ev, scopeMode) ? readonly
-            : null
+          : null
     const origin = target && eventOrigin(ev)
     if (!target || !origin) continue
     target.note(origin, { origin }, { count: 1, eventId: ev.id, ...(target === waf ? {} : { reason: ev.message }) })
@@ -203,8 +187,6 @@ export function buildCoverageGapReport(
   gaps.push(...waf.emit('waf_blocked', b =>
     `WAF or rate limiting interrupted probing (${b.eventIds.length} circuit/throttle event(s)); `
     + 'affected routes could not be fully probed.'))
-  gaps.push(...readonly.emit('prod_readonly_skipped', (b, extra) =>
-    `State-changing probes skipped due to read-only environment policy (${b.count} refusal/skip record(s))${extra}.`))
   gaps.push(...oob.emit('oob_unreachable', (b, extra) =>
     `Out-of-band verification could not confirm delivery (${b.count - b.eventIds.length} pending OOB finding(s), `
     + `${b.eventIds.length} relay error event(s))${extra}.`))
@@ -414,7 +396,7 @@ export function buildCoverageGapReport(
   const totalGaps = gaps.length
   const activeKinds = coverageGapKinds.filter(k => countsByKind[k] > 0)
   const honestSummary = totalGaps === 0
-    ? 'No operational coverage gaps (auth failures, WAF blocks, read-only skips, OOB unreachability, unmet preconditions, skipped hosts, pages not judged, or untested discovered routes) were recorded in run telemetry.'
+    ? 'No operational coverage gaps (auth failures, WAF blocks, OOB unreachability, unmet preconditions, skipped hosts, pages not judged, or untested discovered routes) were recorded in run telemetry.'
     : `Recorded ${totalGaps} operational coverage gap(s) across ${activeKinds.map(k => `${k}=${countsByKind[k]}`).join(', ')}. Absent findings in these areas must not be interpreted as clean passes.`
 
   return withUnstoredEvents(storage, {

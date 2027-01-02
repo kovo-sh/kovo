@@ -12,7 +12,7 @@
  *     `--skip-check`); a new head re-checks, and a main move re-arms the same head (`PRE_ENQUEUE_FAIL_REARMED`);
  *   - otherwise the ticket carries the typed `PreEnqueueFact` of its head's latest check (`preEnqueue` on the queue
  *     entry, shown by `--status`): an `unverified` ticket (the check reached no verdict) gates solo unless its check
- *     never ran for want of a node (`checkNeverRan`: such tickets may share a batch), and a
+ *     never ran for want of a node (`checkNeverRan`: such tickets share batches of their own), and a
  *     speculative candidate stacks on it like on any head (merge-train-speculative.mts). A `containers_left` ticket (only
  *     its container suites gave way to a landing's, all else passed) groups like a `verified` one and is not re-checked:
  *     the landing check of any group runs the group's container suites. It is no pass: it stands in for no gate;

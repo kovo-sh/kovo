@@ -67,7 +67,6 @@ import {
   sortedQuery,
   type DeniedControlBody,
 } from './request-plane-diffs.ts'
-import { buildImpactClassLabels, buildImpactClassCwes } from '../../oracle-spec.ts'
 export { foldUnreservedEscapes }
 
 export {
@@ -812,40 +811,4 @@ function armPairingOf(v: ControlVariation): ArmIdentityPairing {
 
 function assertNeverVariation(v: never): never {
   throw new TypeError(`unknown control variation ${JSON.stringify(v)}`)
-}
-
-/** Canonical machine-readable labels for a *verified* impact class. */
-export interface EvidenceClassLabel {
-  vulnClass: string
-  cwe: string
-  category: string
-}
-
-const IMPACT_CLASS_LABELS: Record<string, EvidenceClassLabel> = buildImpactClassLabels()
-
-export const IMPACT_CLASS_CWES: Record<string, number[]> = buildImpactClassCwes()
-
-/** Label for a verified impact class, or null when the class has no single canonical label. */
-export function evidenceClassLabel(
-  impactClass: string | null | undefined,
-): EvidenceClassLabel | null {
-  return impactClass ? (IMPACT_CLASS_LABELS[impactClass] ?? null) : null
-}
-
-/**
- * Align a claim's machine-readable class with the *verified* evidence class. Only applied when the
- * evidence class is specific (mass assignment, csrf, markup, disclosure, business logic) and the
- * declared CWE is outside that class's family: e.g. a `tenant_id` overpost reported as BOLA
- * (CWE-639) is mass assignment (CWE-915). Authorization evidence never relabels a claim.
- */
-export function alignClaimClass(
-  claim: { cwe?: string | null; category?: string | null; vulnClass?: string | null },
-  impactClass: string | null | undefined,
-): EvidenceClassLabel | null {
-  const label = evidenceClassLabel(impactClass)
-  if (!label) return null
-  const family = (impactClass ? IMPACT_CLASS_CWES[impactClass] : undefined) ?? []
-  const declared = /(\d+)/.exec(claim.cwe ?? '')?.[1]
-  if (declared !== undefined && family.includes(Number(declared))) return null
-  return label
 }

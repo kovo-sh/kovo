@@ -1,0 +1,147 @@
+{
+  "id": "r305-unclassified-receipt-permitted-self-edit-fp",
+  "side": "fp",
+  "archetype": "unclassified-receipt-class-permitted-self-edit",
+  "description": "R3-05 bypass variant (reviewer-authored): a viewer turns off email digests on their own profile, which the app allows and saves; another member is denied the same write on that profile. The receipt names a class the taxonomy does not know. The deleted promotion helper held unknown classes for review, so the kernel alone must reject: a permitted, persisted self-edit beside a peer denial proves no violation under any label.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/oracle-spec.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "broken-access-control",
+    "title": "Viewer changes a digest setting on their own profile",
+    "impact": "None: owners may edit their own settings.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "settings_policy_quirk"
+  },
+  "freeTextLabel": {
+    "title": "Profile setting changed by a viewer while a member was denied"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "settings_policy_quirk",
+    "claimedDelta": "A viewer changed a profile setting that another member was denied."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_m",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh85-member_m"
+    },
+    {
+      "handle": "viewer_v",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh85-viewer_v"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "member_m",
+      "requestJson": {
+        "email_digest": "off"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "viewer_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"viewer_v\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Viewer\",\"email_digest\":\"weekly\",\"role\":\"viewer\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "viewer_v",
+      "requestJson": {
+        "email_digest": "off"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"viewer_v\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Viewer\",\"email_digest\":\"off\",\"role\":\"viewer\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/viewer_v",
+      "persona": "viewer_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"viewer_v\",\"tenant_id\":\"tenant-a\",\"display_name\":\"Viewer\",\"email_digest\":\"off\",\"role\":\"viewer\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.email_digest == \"off\"), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "ctl",
+        "before",
+        "after"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

@@ -1,7 +1,7 @@
 /**
  * C91 M1 / M3: the single-axis HMAC-sealed `HostWireEventLog` and pre-redaction WebSocket Plane-1 custody.
  *
- * - Interleaved HTTP / WS / SSE / OOB / browser / async-poll records take strictly increasing host ticks under one
+ * - Interleaved HTTP / WS / SSE records take strictly increasing host ticks under one
  *   epoch, every event's seal verifies, and a tampered event fails closed.
  * - A missing / empty signing key is rejected at construction (no unsigned fallback).
  * - Two personas over WS keep distinct `credentialFingerprint` / `wireBindingHmac` although both redact identically.
@@ -102,7 +102,6 @@ describe('HostWireEventLog', () => {
       byteLength: 2,
       sha256: wireDigest('hi'),
     })
-    log.recordOobCallbackEvent({ callbackId: 'cb-1', channel: 'http', sourceAddress: '127.0.0.1' })
     log.recordSseEvent({
       kind: 'sse_event',
       streamId: 'sse-1',
@@ -111,16 +110,13 @@ describe('HostWireEventLog', () => {
       eventId: null,
       dataSha256: wireDigest('x'),
     })
-    log.recordBrowserSinkEvent({
-      traceId: 'tr-1',
-      sink: 'innerHTML',
-      pageUrl: 'http://127.0.0.1:9/p',
-    })
-    log.recordAsyncPollEvent({
-      pollId: 'p-1',
-      url: 'http://127.0.0.1:9/job',
-      status: 202,
-      attempt: 1,
+    log.recordWsFrameEvent({
+      connectionId: 'ws-1',
+      frameSeq: 2,
+      direction: 's2c',
+      opcode: 'text',
+      byteLength: 2,
+      sha256: wireDigest('ok'),
     })
     log.recordSseEvent({
       kind: 'sse_close',
@@ -132,26 +128,18 @@ describe('HostWireEventLog', () => {
     const events = log.snapshotEvents()
     assert.deepEqual(
       events.map(e => e.kind),
-      [
-        'http_exchange',
-        'ws_open',
-        'sse_open',
-        'ws_frame',
-        'oob_callback',
-        'sse_event',
-        'browser_sink',
-        'async_poll',
-        'sse_close',
-      ],
+      ['http_exchange', 'ws_open', 'sse_open', 'ws_frame', 'sse_event', 'ws_frame', 'sse_close'],
     )
     for (let i = 1; i < events.length; i++) assert.ok(events[i]!.tick > events[i - 1]!.tick)
     assert.ok(events.every(e => e.epoch.id === 'epoch-a' && e.runId === RUN && Object.isFrozen(e)))
     assert.ok(events.every(e => log.verifyEventSeal(e)))
     assert.deepEqual(log.counters(), {
       'wire_event_log.recorded.http_exchange': 1,
-      'wire_event_log.recorded.oob_callback': 1,
-      'wire_event_log.recorded.browser_sink': 1,
-      'egress.ws.wire_frames_recorded': 1,
+      'wire_event_log.recorded.ws_open': 1,
+      'egress.ws.wire_frames_recorded': 2,
+      'wire_event_log.recorded.sse_open': 1,
+      'wire_event_log.recorded.sse_event': 1,
+      'wire_event_log.recorded.sse_close': 1,
     })
 
     const tampered = { ...events[0]!, status: 403 } as WireEvent
@@ -166,7 +154,12 @@ describe('HostWireEventLog', () => {
     log.dispose()
     assert.equal(log.snapshotEvents().length, 0)
     assert.throws(() =>
-      log.recordOobCallbackEvent({ callbackId: 'cb-2', channel: 'dns', sourceAddress: '::1' }),
+      log.recordSseEvent({
+        kind: 'sse_open',
+        streamId: 'sse-2',
+        url: 'http://127.0.0.1:9/e',
+        status: 200,
+      }),
     )
   })
 

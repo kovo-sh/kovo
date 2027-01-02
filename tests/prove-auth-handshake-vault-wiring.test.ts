@@ -118,7 +118,7 @@ function harness(
   const target = loginTarget()
   const mints: string[] = []
   const scan = realScanSeam(t, {
-    ...{ origins: [ORIGIN], environment: 'local-lab', approvalPolicy: 'yolo', maxRpsPerOrigin: 30 },
+    ...{ origins: [ORIGIN], environment: 'local-lab', maxRpsPerOrigin: 30 },
     personas: [
       {
         ...{ handle: 'alice', tenantRef: 'tenant-a', authKind: 'login' },

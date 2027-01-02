@@ -6,17 +6,24 @@
  *
  * `<queue dir>/branch-failures/<branch>.jsonl`, one line per failure or whole pass, appended and never rewritten, so two
  * writers at once lose none. Writers: `noteGateVerdict` (every path on which a gate judges one branch: the settlement,
- * merge-batch.mjs run by itself, a direct merge-stream.sh) and every check verdict (pre-enqueue-deferral.mts). Failures
- * from before this record stand in the ticket's own rows (`ticketGateFailures`): the claim reads them there, and
- * `enqueueBranch` copies them, because a landing empties those rows. The container record of that time counts as it stands.
+ * merge-batch.mjs run by itself, a direct merge-stream.sh) and every check verdict (pre-enqueue-deferral.mts). What the
+ * version before this record knew of failures is brought in once, before the first queue change (`importOldFailures`).
  * Reader of the rule: the claim (merge-train-batch-size.mts `soloReason`).
  */
-import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { settleRow } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { readOldContainerFailure } from './pre-enqueue-open-failures.mts'
 
 /** The statuses that are a gate's verdict against a branch. */
 export const GATE_FAILURES: readonly string[] = [MERGE_STATUS.GATE_FAILED, MERGE_STATUS.FAIL]
@@ -53,18 +60,11 @@ function parseLine(text: string): Line | null {
   }
 }
 
-/** The branch's record, with the failures its ticket carries (`own`). */
-export function readBranchFailures(
-  queueDir: string,
-  branch: string,
-  own: readonly HeadAt[] = [],
-): BranchFailures {
+export function readBranchFailures(queueDir: string, branch: string): BranchFailures {
   const [lastFailedMs, wholePassAskedMs] = [new Map<string, number>(), new Map<string, number>()]
   const add = (to: Map<string, number>, { sha, at }: HeadAt) =>
     to.set(sha, Math.max(to.get(sha) ?? -Infinity, Date.parse(at)))
-  const old = readOldContainerFailure(queueDir, branch)
-  for (const f of old === null || old === 'unreadable' ? own : [...own, old]) add(lastFailedMs, f)
-  let unreadable = old === 'unreadable'
+  let unreadable = false
   let unknownFailedMs = -Infinity
   try {
     const file = recordPath(queueDir, branch)
@@ -118,22 +118,64 @@ export function noteGateVerdict(
     noteBranchFailure(queueDir, row.branch, { sha: row.sha, at: new Date().toISOString() })
 }
 
-/** The gate failures a ticket itself still shows: the attempts its `requeues` rows replaced, and its present state. */
-export function ticketGateFailures(t: {
+/** What the version before this record shows of a branch's gate failures. */
+interface OldTicket {
+  readonly branch: string
   readonly sha: string
   readonly state?: unknown
   readonly status?: unknown
   readonly updatedAt?: unknown
   readonly infraFaults?: unknown
   readonly requeues?: unknown
-}): HeadAt[] {
-  const now = { prevSha: t.sha, prevState: t.state, prevStatus: t.status }
-  const present = { ...now, prevSettledAt: t.updatedAt, prevInfraFaults: t.infraFaults }
-  const rows = [...(Array.isArray(t.requeues) ? t.requeues : []), present]
-  return rows
+  readonly failure?: unknown
+}
+
+/** The attempts its `requeues` rows replaced, its present state, and a `failure` of a head neither names (by then). */
+function oldGateFailures(t: OldTicket): HeadAt[] {
+  const present = { prevSha: t.sha, prevState: t.state, prevStatus: t.status }
+  const rows = [
+    ...(Array.isArray(t.requeues) ? t.requeues : []),
+    ...(t.infraFaults ? [] : [{ ...present, prevSettledAt: t.updatedAt }]), // out of infrastructure retries: no verdict
+  ]
     .filter(r => r?.prevState === 'failed' && GATE_FAILURES.includes(String(r.prevStatus)))
-    .filter(r => !r.prevInfraFaults) // out of infrastructure retries: no verdict
     .map(r => ({ sha: String(r.prevSha), at: String(r.prevSettledAt ?? r.at) }))
+  const last = t.failure as { readonly sha?: unknown; readonly status?: unknown } | null | undefined
+  const isNews =
+    GATE_FAILURES.includes(String(last?.status)) &&
+    !rows.some(r => r.sha === last?.sha) &&
+    !(t.infraFaults && last?.sha === t.sha)
+  return isNews ? [...rows, { sha: String(last?.sha), at: String(t.updatedAt) }] : rows
+}
+
+/**
+ * Bring in the failures of the version before this record (`withQueue` calls it before every queue change): those its
+ * tickets show, once, and each `pre-enqueue-open-container-failures/<branch>.json`, deleted with that. An empty or torn
+ * one names no head: its line has none either, so it counts as the failure of an unknown head (`unknownFailedMs`).
+ */
+export function importOldFailures(queueDir: string, tickets: readonly OldTicket[]): void {
+  const done = join(queueDir, 'branch-failures', 'imported')
+  if (!existsSync(done)) {
+    for (const t of tickets)
+      for (const f of oldGateFailures(t)) noteBranchFailure(queueDir, t.branch, f)
+    mkdirSync(dirname(done), { recursive: true })
+    writeFileSync(done, '')
+  }
+  const containers = join(queueDir, 'pre-enqueue-open-container-failures')
+  if (!existsSync(containers)) return
+  for (const name of readdirSync(containers)) {
+    if (!name.endsWith('.json')) continue // a writer's sibling before its rename
+    const file = join(containers, name)
+    let old: Partial<HeadAt> | null = null
+    try {
+      old = JSON.parse(readFileSync(file, 'utf8')) as Partial<HeadAt> | null
+    } catch {}
+    const head = { sha: old?.sha, at: old?.at } as HeadAt
+    append(queueDir, decodeURIComponent(name.slice(0, -'.json'.length)), {
+      kind: 'failed',
+      ...head,
+    })
+    rmSync(file, { force: true })
+  }
 }
 
 export type GroupStanding =

@@ -71,7 +71,6 @@ export class ExecReconPlanner {
   phase0SkipReason(run: Run): Phase0SkipReason | null {
     const storage = this.host.storage
     if (run.phase0CompletedAt) return 'already_mapped'
-    if (run.capabilityTier === 0) return 'live_requests_not_allowed'
     const mapped = (origin?: string) =>
       endpointSources.some(
         source =>

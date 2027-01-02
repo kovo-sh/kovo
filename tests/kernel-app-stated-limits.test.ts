@@ -113,6 +113,7 @@ function throttleCase(): AppStatedLimitsInput {
     variedAllowedId: 'a2',
     recheckDeniedId: 'd3',
     entitledControlId: null,
+    egressIp: '127.0.0.1',
   }
 }
 /** TP (trusted-proxy denial): owner's GET `200`, then mia's `403 -> 200 (+x-upstream-tier: fresh mint) -> 403`. */
@@ -129,6 +130,7 @@ function authCase(): AppStatedLimitsInput {
     variedAllowedId: 'a2',
     recheckDeniedId: 'd3',
     entitledControlId: 'e0',
+    egressIp: '127.0.0.1',
   }
 }
 const edit = (
@@ -442,6 +444,7 @@ const PIN_IDS = [
   'r305-app-stated-limits-out-of-host-order-fp',
   'r305-app-stated-limits-review-attested-custody-header-fp',
   'r305-app-stated-limits-varied-fallback-scope-content-fp',
+  'r305-app-stated-limits-trusted-cdn-chain-rotation-fp',
 ] as const
 
 describe('app_stated_limits: R3-05 parity corpus pins', () => {

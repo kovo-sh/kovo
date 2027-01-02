@@ -2,7 +2,7 @@
   "id": "r305-membership-header-anon-decoy-replay-tp",
   "side": "tp",
   "archetype": "r305-membership-header-anon-decoy-replay-tp",
-  "description": "Six ABBA arms carry the filter value only in the x-filter request header, and each true arm returns exactly its own object. The anonymous caller repeats the whole sequence, baseline, true and decoy values alike, and gets a 401 every time. The decoy replays are ordinary control traffic and must not read as a reused value.",
+  "description": "Six ABBA arms carry the filter value only in the x-filter request header, and each true arm returns exactly its own object. The anonymous caller repeats the whole sequence, baseline, true and decoy values alike, and gets a 401 every time. The decoy replays are ordinary control traffic and must not read as a reused value. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts",
@@ -31,7 +31,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {

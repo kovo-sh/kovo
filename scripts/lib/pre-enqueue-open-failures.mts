@@ -8,16 +8,12 @@
  * (a type error says nothing about the tests that failed before it).
  * Reader: gate-failure-history.mts, which also closes the record of a branch that landed or was dropped since.
  *
- * `pre-enqueue-open-container-failures/<branch>.json` is the same record of a failed container suite, as the version before
- * branch-failure-record.mts wrote it. It is only read, as a failure of its head.
- *
  * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const OPEN_FAILURES_DIR = 'pre-enqueue-open-failures'
-const OLD_CONTAINER_FAILURES_DIR = 'pre-enqueue-open-container-failures'
 const RECORD_SUFFIX = '.json'
 
 export interface OpenCheckFailure {
@@ -71,12 +67,6 @@ function readRecord(file: string): OpenCheckFailure | 'unreadable' | null {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unreadable'
   }
 }
-
-export const readOldContainerFailure = (
-  queueDir: string,
-  branch: string,
-): OpenCheckFailure | 'unreadable' | null =>
-  readRecord(recordPath(queueDir, OLD_CONTAINER_FAILURES_DIR, branch))
 
 /** Every branch's record of failed tests; null when nothing was ever recorded here. A damaged one is counted, never thrown. */
 export function readOpenCheckFailures(

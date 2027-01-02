@@ -1,5 +1,5 @@
 /**
- * Scope policy model (origin roles, environment modes, request/decision shapes) plus pure origin and route canonicalization helpers.
+ * Scope policy model (origin roles, request/decision shapes) plus pure origin and route canonicalization helpers.
  * Split out of `policy.ts`, which re-exports the public surface unchanged.
  */
 import {
@@ -9,22 +9,18 @@ import {
   isUuidSegment,
 } from '../url/id-segment-shape.ts'
 
-/** Only `ephemeral_lab` may change state. The other two are names stored on old runs; both are read-only. */
-export const environmentModes = ['prod_readonly', 'staging_isolated', 'ephemeral_lab'] as const
-
 export const originRoles = ['target', 'auth', 'asset'] as const
 export type OriginRole = (typeof originRoles)[number]
 
 export interface ScopePolicy {
-  mode: (typeof environmentModes)[number]
+  /** Kovo scans only local labs, whose state a run may change. */
+  mode: 'ephemeral_lab'
   /** Active probing, mutation (when the mode permits) and verification are allowed. */
   targetOrigins: readonly string[]
   /** External SSO/IdP origins: persona redirects and token exchange only, never probed. */
   authOrigins?: readonly string[]
   /** CDN/static hosts: passive GET asset hydration only, never probed. */
   assetOrigins?: readonly string[]
-  /** Routes (path prefixes) no redirect hop, page socket or session refresh may reach. */
-  routeDenylist?: readonly string[]
   /**
    * H-3: Host-confirmed GraphQL endpoints (exact canonical pathnames like `/graphql` or
    * full `origin + pathname` strings). When supplied (even `[]`), ONLY these endpoints qualify
@@ -42,8 +38,6 @@ export interface ScopeRequest {
   pathAndQuery: string
   body?: string | null
   headers?: Record<string, string | string[] | undefined>
-  /** Optional per-request confirmed GraphQL endpoints override (defaults to `policy.confirmedGraphqlEndpoints`). */
-  confirmedGraphqlEndpoints?: readonly string[]
   /**
    * The request is a redirect hop rather than an actively-selected probe. IdP redirects and
    * CDN hydration transit are only reachable under this flag.
@@ -59,7 +53,6 @@ export type ScopeDecisionCode =
   | 'invalid_path'
   | 'auth_origin_active_probe'
   | 'asset_origin_active_probe'
-  | 'readonly_environment'
 
 export interface ScopeDecision {
   allowed: boolean

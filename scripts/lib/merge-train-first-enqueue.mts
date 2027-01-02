@@ -6,8 +6,7 @@
  *
  *   firstEnqueuedAt  the earliest enqueue of the branch since its last landing (a landed ticket starts fresh)
  *   requeues         one row per re-enqueue of a not-landed ticket: `{ sha, at, prevSha, prevState, prevStatus, cause,
- *                    prevClaimedAt, prevSettledAt }` (the two stamps place the replaced attempt's claim and verdict),
- *                    `prevInfraFaults` too when that attempt ended out of infrastructure retries, without a verdict
+ *                    prevClaimedAt, prevSettledAt }` (the two stamps place the replaced attempt's claim and verdict)
  *   checkAskedAt     when the pre-enqueue check behind `firstEnqueuedAt` was asked for, before any wait for a machine
  *                    (null = that enqueue ran no check); a requeue row carries the same fact of its own enqueue
  *   refusedHead      the last head refused at the pre-enqueue check while this ticket was live (`{ sha, at }` | null)
@@ -59,7 +58,6 @@ export interface RequeueRow {
   readonly prevSettledAt: string | null
   /** When this enqueue's pre-enqueue check was asked for; null / absent (an older row) = not known. */
   readonly checkAskedAt?: string | null
-  readonly prevInfraFaults?: number
 }
 
 export interface RefusedHead {
@@ -75,7 +73,6 @@ interface PrevTicket {
   readonly enqueuedAt?: string
   readonly claimedAt?: string | null
   readonly updatedAt?: string
-  readonly infraFaults?: number
   readonly firstEnqueuedAt?: string
   readonly checkAskedAt?: string | null
   readonly requeues?: readonly RequeueRow[]
@@ -136,7 +133,6 @@ export function carryFirstEnqueue(
     prevClaimedAt: typeof prev.claimedAt === 'string' ? prev.claimedAt : null,
     prevSettledAt: SETTLED_STATES.includes(prev.state) ? (prev.updatedAt ?? null) : null,
     checkAskedAt,
-    ...(prev.infraFaults ? { prevInfraFaults: prev.infraFaults } : {}),
   }
   return {
     firstEnqueuedAt: prev.firstEnqueuedAt ?? prev.enqueuedAt ?? req.at, // legacy ticket: its enqueuedAt

@@ -41,7 +41,7 @@ const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 function makeScopePolicy(runId: string): ScopePolicy {
   return {
     runId,
-    mode: 'staging_isolated',
+    mode: 'ephemeral_lab',
     targetOrigins: [APP_ORIGIN],
   }
 }

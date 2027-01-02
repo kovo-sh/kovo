@@ -2,7 +2,7 @@
   "id": "r305-steady-cookie-companion-renewal",
   "side": "tp",
   "archetype": "r305-steady-cookie-companion-renewal",
-  "description": "R3-05 pins (field_scope_rls, a steady vault cookie beside a renewed session cookie): every persona hop carries a theme cookie that never changes and a session cookie the server renews. The host proved that the session cookie alone names the persona and the theme alone does not, so the renewed values join the persona binding and the leak confirms. The rejecting pins change one fact each: a bearer token as the steady credential, a renewal nobody proved, a steady cookie that changed between the reads, overlapping steady and root values, two personas on one steady value, and a view cookie that turns beside the session cookie. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms.",
+  "description": "R3-05 pins (field_scope_rls, a steady vault cookie beside a renewed session cookie): every persona hop carries a theme cookie that never changes and a session cookie the server renews. The host proved that the session cookie alone names the persona and the theme alone does not, so the renewed values join the persona binding and the leak confirms. The rejecting pins change one fact each: a bearer token as the steady credential, a renewal nobody proved, a steady cookie that changed between the reads, overlapping steady and root values, two personas on one steady value, and a view cookie that turns beside the session cookie. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/kernel/support/evidence-binding-types.ts",
@@ -32,7 +32,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {

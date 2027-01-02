@@ -1,9 +1,9 @@
 /**
  * Request admission public types (split from `request-admission.ts`; re-exported by the facade).
  */
-import type { ApprovalPolicy, CapabilityTier } from '../../../domain.ts'
+import type { CapabilityTier } from '../../../domain.ts'
 import type { AuthMutation } from '../../../replay-spec.ts'
-import type { ScopePolicy, ScopeSurface } from '../../core/scope/policy.ts'
+import type { ScopeSurface } from '../../core/scope/policy.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AdmissionGrant } from './request-admission.ts'
@@ -22,7 +22,7 @@ export type SyntheticAuthMutation =
 
 export type BrokerAuthMutation = AuthMutation | SyntheticAuthMutation
 
-export type AdmissionTier = 'offline' | 'passive' | 'supervised' | 'autonomous'
+export type AdmissionTier = 'passive' | 'supervised' | 'autonomous'
 export type AdmissionOutcome = 'allow' | 'deny' | 'require_approval'
 
 export type AdmissionRequestKind = 'http' | 'browser' | 'websocket' | 'public_root' | 'dns' | 'tls'
@@ -31,12 +31,10 @@ export type AdmissionReasonCode =
   | 'allowed'
   | 'allowed_read_only'
   | 'allowed_graphql_readonly'
-  | 'allowed_environment_contract'
   | 'allowed_sandbox_allowlist'
   | 'allowed_state_change_approved'
   | 'allowed_local_lab'
   | 'kill_switch_active'
-  | 'tier_offline'
   | 'tier_insufficient'
   | 'malformed_origin'
   | 'malformed_path'
@@ -49,8 +47,6 @@ export type AdmissionReasonCode =
   | 'origin_role_restricted'
   | 'auth_origin_active_probe'
   | 'asset_origin_active_probe'
-  | 'readonly_environment'
-  | 'staging_denylist'
   | 'explicit_denylist'
   | 'destructive_payload'
   | 'webshell_signature'
@@ -235,19 +231,6 @@ export interface RequestAdmissionEngineOptions {
   explicitDenylist?: AdmissionExplicitDenylist
   scopeHopValidator?: AdmissionScopeHopValidator
   env?: ConfigEnv
-}
-
-export interface GrantApprovalDegradation {
-  kind: 'admission.env_mode_lookup_degraded'
-  runId: string
-  error: string
-}
-
-export interface GrantApprovalContext {
-  effectivePolicy: ApprovalPolicy | undefined
-  liveEnvironmentMode: ScopePolicy['mode'] | undefined
-  explicitEnvironmentMode: boolean
-  degradation?: GrantApprovalDegradation
 }
 
 export interface ValidateCallerHeadersOptions {

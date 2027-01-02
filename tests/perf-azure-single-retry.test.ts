@@ -480,8 +480,8 @@ for (const [code, kind] of [
   ] as const)
     test(`a ${name} frame's numeric code ${code} is recorded as text and still types the failure`, () => {
       const failure = failureFromFrame(frame, { emitted: false })
-      assert.equal(failure.providerErrorCode, String(code))
-      assert.equal(failure.providerErrorStatus, code)
+      assert.equal(failure.errorFrame?.code, String(code))
+      assert.equal(failure.errorFrame?.status, code)
       assert.equal(failure.status, code)
       assert.equal(failure.kind, kind)
     })

@@ -34,7 +34,7 @@ function server(
   const exec: DbPlantExecutor = {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
-      if (argv[0] === 'ps') return `${CTR}\n`
+      if (argv[0] === 'ps') return argv.includes('-q') ? `${CTR}\n` : `${CTR} db \n`
       if (argv[0] === 'inspect') {
         const format = argv[argv.indexOf('--format') + 1]!
         return format.startsWith('[') ? JSON.stringify([`/${CTR}`, env, '/', [], {}]) : '[]'

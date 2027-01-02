@@ -1,10 +1,9 @@
 /**
  * The end of a merge-batch run (scripts/merge-batch.mjs), after its last group settled: catch-up push and hooks, the
  * detached post-merge review of the landed range and of every older landing without one, the waived red lock's proof, the
- * FLAKY ledger, the red-base lock and the drained-host probe. Landings stand whatever fails here.
+ * FLAKY ledger, the red-base lock and the gate-host evidence. Landings stand whatever fails here.
  */
 import { join } from 'node:path'
-import { startDetachedProbe } from './gate-worker-health.mts'
 import type { createGateHealthRecorder } from './gate-worker-health-evidence.mts'
 import { clearProvenRedLock } from './main-red-lock-proof.mts'
 import type { createFlakyTracker } from './merge-batch-flaky.mts'
@@ -97,7 +96,6 @@ export async function finishBatch(d: {
   readonly opts: BatchOpts
   readonly deps: HookDeps & {
     readonly rerunChecksOnBase: typeof rerunChecksOnBase | undefined
-    readonly startHealthProbe: typeof startDetachedProbe | undefined
   }
   readonly state: RunState
   readonly startBase: string
@@ -185,11 +183,7 @@ export async function finishBatch(d: {
     dryRun: opts.dryRun,
   })
   try {
-    // a drained host is probed detached: its last host-specific file re-run on it at the current base
-    const drained = health.flush()
-    const logPath = join(opts.stateDir, 'merge-logs', 'gate-worker-health-probe.log')
-    if (drained.length)
-      (deps.startHealthProbe || startDetachedProbe)({ repo, sha: redBase, logPath })
+    health.flush()
   } catch (err) {
     say(`GATE_WORKER_HEALTH_ERROR merge-batch: ${(err as Error)?.message ?? err}`)
   } // landings stand

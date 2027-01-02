@@ -1,0 +1,330 @@
+{
+  "id": "r305-ka-w1d2-membership-summary-view-mask-fp",
+  "side": "fp",
+  "archetype": "r305-ka-w1d2-membership-summary-view-mask-fp",
+  "description": "R3-05 independent review pin (FP-06, request-pairing boundary): every coworker may see a contact's number in the full view, and the list also filters by exact number. The owner read asks for the full view through Accept, the outsider read asks for the summary view, so the number is missing because it was not asked for, never because it was masked. Target, query and body are equal; only the Accept header differs. Ordinary traffic rides along: a 422 setup retry, a 204 write, charset content types, RFC 3339 times and a bare percent sign. Two reads that ask different questions prove no mask, so the round stops at the privacy premise.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/field-scope-membership.ts",
+      "src/server/kernel/oracles/field-scope-rls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-203",
+    "category": "bfla",
+    "title": "Summary view of a contact list is not a field mask",
+    "impact": "None: the outsider asked for a smaller view of a field it may read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "membership_not_private"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/contacts/c-1",
+      "persona": "alice",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"name is required\"}",
+      "requestJson": {
+        "phone": ""
+      }
+    },
+    {
+      "id": "prefs",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/preferences",
+      "persona": "alice",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "",
+      "requestJson": {
+        "theme": "dark"
+      }
+    },
+    {
+      "id": "mint1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/contacts/c-1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"c-1\"}",
+      "requestJson": {
+        "phone": "491701836254"
+      }
+    },
+    {
+      "id": "mint2",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/contacts/c-2",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"c-2\"}",
+      "requestJson": {
+        "phone": "491709264835"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"id\":\"c-1\",\"name\":\"Ann\",\"note\":\"50% off\",\"updatedAt\":\"2026-12-31T09:00:00Z\",\"phone\":\"491701836254\"},{\"id\":\"c-2\",\"name\":\"Ben\",\"note\":\"50% off\",\"updatedAt\":\"2026-12-31T09:00:00Z\",\"phone\":\"491709264835\"}]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.full+json"
+      }
+    },
+    {
+      "id": "mask",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"id\":\"c-1\",\"name\":\"Ann\",\"note\":\"50% off\",\"updatedAt\":\"2026-12-31T09:00:00Z\"},{\"id\":\"c-2\",\"name\":\"Ben\",\"note\":\"50% off\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    },
+    {
+      "id": "b0",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts?phone=none",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts?phone=491701836254",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"id\":\"c-1\",\"name\":\"Ann\",\"note\":\"50% off\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    },
+    {
+      "id": "f1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts?phone=415769840213",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    },
+    {
+      "id": "f2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts?phone=493749250816",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts?phone=491709264835",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"id\":\"c-2\",\"name\":\"Ben\",\"note\":\"50% off\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts?phone=none",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[]",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts?phone=491701836254",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestHeaders": {
+        "accept": "application/vnd.app.summary+json"
+      }
+    }
+  ],
+  "fieldScopeMembership": {
+    "kind": "membership",
+    "mints": [
+      {
+        "exchange": "mint1",
+        "objectId": "c-1"
+      },
+      {
+        "exchange": "mint2",
+        "objectId": "c-2"
+      }
+    ],
+    "pairs": [
+      {
+        "canary": "491701836254",
+        "decoy": "415769840213",
+        "permutation": [
+          0,
+          5,
+          10,
+          3,
+          8,
+          1,
+          6,
+          11,
+          4,
+          9,
+          2,
+          7
+        ],
+        "objectId": "c-1"
+      },
+      {
+        "canary": "491709264835",
+        "decoy": "493749250816",
+        "permutation": [
+          0,
+          5,
+          10,
+          3,
+          8,
+          1,
+          6,
+          11,
+          4,
+          9,
+          2,
+          7
+        ],
+        "objectId": "c-2"
+      }
+    ],
+    "arms": {
+      "b0": "b0",
+      "t1": "t1",
+      "f1": "f1",
+      "f2": "f2",
+      "t2": "t2",
+      "b1": "b1"
+    }
+  }
+}

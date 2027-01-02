@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
+import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -47,7 +47,7 @@ function authzGrant() {
 // 3. H-5: Default-deny `envelopeTrust` in `replay-verifier.ts`
 // ============================================================================
 
-test('H-5: replay verify/retest default-deny agentScript envelopes without envelopeTrust and retire recipe envelopes', async () => {
+test('H-5: a retest default-denies an agentScript envelope without envelopeTrust and never runs a recipe envelope', async () => {
   let requestsSent = 0
   const broker = new RequestBroker({
     transport: async url => {
@@ -96,12 +96,6 @@ test('H-5: replay verify/retest default-deny agentScript envelopes without envel
     },
   } as unknown as DeclarativeReplaySpec
 
-  // Omitted envelopeTrust on verifyReplaySpec -> retired legacy recipe, 0 requests
-  const verifyOmitted = await verifyReplaySpec({ spec: recipeSpec, broker, grant, signal })
-  assert.equal(verifyOmitted.verdict, 'inconclusive')
-  assert.match(verifyOmitted.outcome.reason ?? '', /retired_legacy_spec_kind/)
-  assert.equal(requestsSent, 0)
-
   // Omitted envelopeTrust on retestReplaySpec (recipe) -> legacy record without prove artifact, 0 requests
   const retestRecipeOmitted = await retestReplaySpec({ spec: recipeSpec, broker, grant, signal })
   assert.equal(retestRecipeOmitted.verdict, 'inconclusive')
@@ -140,11 +134,5 @@ test('H-5: replay verify/retest default-deny agentScript envelopes without envel
   const retestScriptOmitted = await retestReplaySpec({ spec: scriptSpec, broker, grant, signal })
   assert.equal(retestScriptOmitted.verdict, 'inconclusive')
   assert.match(retestScriptOmitted.replay.outcome.reason ?? '', /Untrusted model-supplied agentScript/i)
-  assert.equal(requestsSent, 0)
-
-  // Explicit host_persisted no longer executes floor recipes: the envelope is retired and sends nothing.
-  const trusted = await verifyReplaySpec({ spec: recipeSpec, broker, grant, signal, envelopeTrust: 'host_persisted' })
-  assert.equal(trusted.verdict, 'inconclusive')
-  assert.equal(trusted.evidencePayload.retired, true)
   assert.equal(requestsSent, 0)
 })

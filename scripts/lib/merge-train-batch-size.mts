@@ -29,9 +29,9 @@
  *
  * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is not grouped:
  * `isolateUnverified` claims it alone when it leads, else leaves it queued. The exception is a check that never ran for
- * want of a node (`checkNeverRan`): any number of such tickets may share a batch, as riders that leave first if the gate
- * is red, also while their re-check is still to come (34 of 36 landed without a gate failure in a week; on 2027-01-02
- * twenty of them waited 47 minutes behind re-checks that found no node again). A `containers_left` ticket
+ * want of a node (`checkNeverRan`): such tickets share batches of their own, also while their re-check is still to come
+ * (on 2027-01-02 twenty of them waited 47 minutes behind re-checks that found no node again), and never one with checked
+ * tickets: that day 5 of 16 broke their batch, and no checked one of 9 did. A `containers_left` ticket
  * (every part of its check passed but the container suites, which gave way to a landing's) is not `unverified`: any number
  * of them group like `verified` ones, since the landing check runs the group's container suites. Once a gate or a
  * container suite of a branch failed, a head of it groups only on a whole check of its own (branch-failure-record.mts),
@@ -55,7 +55,6 @@ import {
   GATE_FAILURES as FAIL,
   mayShareGroup,
   readBranchFailures,
-  ticketGateFailures,
 } from './branch-failure-record.mts'
 import { checkNeverRan, isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
@@ -68,13 +67,7 @@ import {
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { sameGateLane } from './merge-train-lane-hint.mts'
-import {
-  entryPriority,
-  isKernelTicket,
-  isPiggybackLead,
-  type LaneSelection,
-  type QueuedTicket,
-} from './merge-train-priority.mts'
+import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 
 /** Rolling window the first-try pass rate is measured over. */
@@ -603,12 +596,11 @@ type SoloReason =
 /**
  * Why a claim isolates `t` wherever it stands (null: it groups): its pre-enqueue check ran to no verdict, its branch
  * failed and this head has not passed a whole check since (`queueDir` holds the record), or it was re-armed after two
- * failures. A ticket whose check never ran groups unless its branch failed before.
+ * failures. A ticket whose check never ran groups with its like (`isolateUnverified`) unless its branch failed before.
  */
 function soloReason(t: GroupableTicket, queueDir: string): SoloReason | null {
   if (isUnverifiedTicket(t) && !checkNeverRan(t)) return { kind: 'pre_enqueue_no_verdict' }
-  const failures = readBranchFailures(queueDir, t.branch, ticketGateFailures(t))
-  const standing = mayShareGroup(failures, t.sha)
+  const standing = mayShareGroup(readBranchFailures(queueDir, t.branch), t.sha)
   if (standing.kind === 'alone') return { kind: 'branch_failed', because: standing.because }
   if (entryPriority(t) === 'critical') return null
   const g = gateFailureStanding(t)
@@ -673,6 +665,8 @@ type JoinClassified = {
  * no verdict (`leadSoloReason`). A critical ticket left queued keeps every non-critical one queued with it: none gates
  * ahead of it. Two isolated leads never gate in a row while others wait (`lastWasSolo`; recorded 2027-01-02: three in a
  * row kept twelve checked branches waiting for 18 minutes): the second stays queued for one claim. A critical one never waits.
+ * The first groupable ticket decides whether the batch takes checked tickets or ones whose check never ran; the others
+ * stay queued for the next claim, which stacks on this one. Critical tickets ride with either.
  */
 export function isolateUnverified<T extends GroupableTicket>(
   tickets: readonly T[],
@@ -702,31 +696,20 @@ export function isolateUnverified<T extends GroupableTicket>(
     }
   const left = own.filter(r => r.why !== null)
   const criticalLeft = left.some(r => entryPriority(r.t) === 'critical')
-  const grouped = own.filter(r => r.why === null).map(r => r.t)
+  const groupable = own.filter(r => r.why === null).map(r => r.t)
+  const isUnchecked = groupable[0] !== undefined && checkNeverRan(groupable[0])
+  const grouped = groupable.filter(
+    t => entryPriority(t) === 'critical' || (!criticalLeft && checkNeverRan(t) === isUnchecked),
+  )
   return {
     isSolo: false,
-    tickets: criticalLeft ? grouped.filter(t => entryPriority(t) === 'critical') : grouped,
+    tickets: grouped,
     line: left.length
       ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.map(r => r.t.branch).join(',')} ` +
         `reasons=${left.map(r => r.why?.kind).join(',')} (gates solo when it leads)` +
         (criticalLeft ? ' riders=held (a critical ticket is left queued)' : '')
       : null,
   }
-}
-
-/**
- * The claimed tickets that lead ahead of the riders merge-batch ejects first on a red gate (`isPiggybackLead`). Tickets
- * no node checked never lead a non-P0 batch beside a checked one: they are the likeliest culprits, so the checked ones
- * re-gate without them. A P0 batch's leads are its `critical` tickets (never flagged here).
- */
-export function batchLeads<T extends QueuedTicket & { readonly preEnqueue?: unknown }>(
-  ready: readonly T[],
-  sel: LaneSelection<T>,
-): ReadonlySet<T> {
-  const leads = ready.filter(e => isPiggybackLead(sel, e))
-  if (!ready.some(checkNeverRan) || ready.some(e => entryPriority(e) === 'critical'))
-    return new Set(leads)
-  return new Set((leads.length > 0 ? leads : ready).filter(e => !checkNeverRan(e)))
 }
 
 /**

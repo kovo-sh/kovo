@@ -35,13 +35,6 @@ import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import { VOLATILE_TRANSPORT_REQUEST_HEADERS } from '../../core/http/header-read.ts'
 import {
-  clockArmOf,
-  hostInstantOf,
-  legacyClockBefore,
-  strictlyBeforeByHostOrder,
-  type ClockArm,
-} from '../support/host-order.ts'
-import {
   credentialHeaderEntries,
   exchangeAuthHeaderPredicate,
   repeatsHeaderName,
@@ -62,6 +55,7 @@ import {
   normStr,
   isOk,
   originErr,
+  recordPrecedes,
   routeMismatch,
   actorUnbound,
   diffBoth,
@@ -151,17 +145,9 @@ export function checkConservationWindow(input: ConservationWindowInput): string 
     bh = requestHeaderIdentity(b, omit)
   if (bh === null || bh !== requestHeaderIdentity(f, omit))
     return 'baseline_and_final_request_header_mismatch'
-  // QA-799F24772 n5 + residual: window order is host order (`host-order.ts`), never a raw stamp comparison. Spanned
-  // records order only by `x.done < y.sent`, so an action sent before the baseline completed (or a final read sent
-  // before an action completed) straddles and orders nothing; a malformed or mixed spanned/untimed pair fails closed.
-  // A wholly untimed pair orders by its strict host instant (an equal or malformed stamp orders nothing).
-  const arm = (r: HRec): ClockArm => clockArmOf({ ...r, exchangeId: r.id, step: { method: '' } }),
-    instant = (r: HRec): ClockArm => ({ span: hostInstantOf(tsOf(r)), timestampMs: tsOf(r) }),
-    precedes = (x: HRec, y: HRec): boolean => {
-      const at = arm(x).span === 'unstamped' && arm(y).span === 'unstamped' ? instant : arm
-      return strictlyBeforeByHostOrder(at(x), at(y), legacyClockBefore)
-    }
-  if (!precedes(b, f)) return 'non_monotonic_baseline_final_timestamp'
+  // QA-799F24772 n5 + residual: window order is host order (`recordPrecedes`): an action sent before the baseline completed
+  // (or a final read sent before an action completed) straddles and orders nothing.
+  if (!recordPrecedes(b, f)) return 'non_monotonic_baseline_final_timestamp'
   let anyOk = false,
     allBeforeFinal = true
   const seen = new Set<string>()
@@ -175,8 +161,8 @@ export function checkConservationWindow(input: ConservationWindowInput): string 
     if (act.method && isReadVerb(act.method)) return 'action_not_mutating'
     if (seen.has(act.id)) return 'duplicate_action_exchange_id'
     seen.add(act.id)
-    if (!precedes(b, act)) return 'action_precedes_baseline_readback'
-    allBeforeFinal &&= precedes(act, f)
+    if (!recordPrecedes(b, act)) return 'action_precedes_baseline_readback'
+    allBeforeFinal &&= recordPrecedes(act, f)
     anyOk ||= isOk(act.status)
   }
   if (!anyOk) return 'no_successful_action'

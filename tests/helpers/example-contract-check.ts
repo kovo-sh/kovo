@@ -27,6 +27,7 @@ interface ExampleFacts {
   mintsDynamic: boolean
   hasSetup: boolean
   hasBurst: boolean
+  hasRevocationProbe: boolean
 }
 
 const skipParens = (e: ts.Expression): ts.Expression =>
@@ -52,6 +53,28 @@ const PROVE_ARM_SLOTS: ReadonlyMap<string, readonly string[]> = new Map([
   ['after', ['afterRead']],
   ['observe', ['beforeRead', 'afterRead']],
 ])
+
+/** The arms of a `same_surface_reuse` round the host derives from one revocation probe and its `observe` reads. */
+const REVOCATION_SLOTS = [
+  'baselineAuthRead',
+  'effectBefore',
+  'revocationEvent',
+  'effectAfter',
+  'anonControl',
+  'postRevokeReplay',
+] as const
+
+/** Probe options carrying both `observe` and a literal `params: { revocationKind }`. */
+function namesRevocation(options: ts.Expression): boolean {
+  if (!ts.isObjectLiteralExpression(options)) return false
+  const valueOf = (o: ts.ObjectLiteralExpression, key: string): ts.Expression | undefined =>
+    o.properties.filter(ts.isPropertyAssignment).find(p => propNameOf(p.name) === key)?.initializer
+  const params = valueOf(options, 'params')
+  if (params === undefined || !ts.isObjectLiteralExpression(params)) return false
+  return (
+    valueOf(options, 'observe') !== undefined && valueOf(params, 'revocationKind') !== undefined
+  )
+}
 
 function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFacts): void {
   const [first, second] = call.arguments.map(skipParens)
@@ -82,6 +105,9 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
       if (key === null) facts.rolesDynamic = true
       else arms.push(key)
     }
+  // A probe naming its `revocationKind` is the revocation: the host binds its reads and sends the rest of the chain.
+  if (member === 'probe' && second !== undefined && namesRevocation(second))
+    facts.hasRevocationProbe = true
   for (const arm of arms)
     for (const slot of PROVE_ARM_SLOTS.get(arm) ?? []) facts.roleTags.add(slot)
 }
@@ -110,6 +136,7 @@ function exampleFactsOf(script: string): ExampleFacts {
     mintsDynamic: false,
     hasSetup: false,
     hasBurst: false,
+    hasRevocationProbe: false,
   }
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -125,6 +152,7 @@ function exampleFactsOf(script: string): ExampleFacts {
     for (const slot of ['serial', 'parallel']) facts.roleTags.add(slot)
     if (facts.hasSetup) facts.roleTags.add('freshState')
   }
+  if (facts.hasRevocationProbe) for (const slot of REVOCATION_SLOTS) facts.roleTags.add(slot)
   return facts
 }
 
