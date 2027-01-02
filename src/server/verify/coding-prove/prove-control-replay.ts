@@ -38,8 +38,12 @@ import { noAnswerError } from './prove-transport-error.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import { rehandleExecMints } from './prove-exec-mints.ts'
 import { mapProveWireBodyText, replayProveWireBody } from './prove-recorded-wire-body.ts'
-import { effectiveRoundSignal, HOST_SETTLE_TIMER } from './prove-round-lifecycle.ts'
-import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../run-safety-budgets.ts'
+import {
+  replayStoredRender,
+  type RecordedStoredStep,
+  type ReplayedRender,
+  type ReplayPatience,
+} from './prove-stored-render-replay.ts'
 
 /** One `[from, to]` mint-handle substitution of a replayed arm. */
 export type HandleSwap = readonly [from: string, to: string]
@@ -348,62 +352,72 @@ export async function replayBooleanPairBaseline(
   return resolveBooleanPairArms([record], replayed.arms, core.targetOrigin, core.onCounter)
 }
 
-/** One challenge's host twin replay: its separator twin, its malformed-eval twin, then the challenge re-sent. */
-export interface TwinnedChallengeReplay {
-  readonly separatorTwin: HostEvalDelivery
-  readonly malformedTwin: HostEvalDelivery
-  readonly challenge: HostEvalDelivery
-}
+/** A recorded challenge delivery the host re-sends; a stored one carries the recorded step its render is paced by. */
+export type ChallengeReplaySource =
+  | Extract<HostEvalDelivery, { readonly kind: 'same_exchange' }>
+  | (Extract<HostEvalDelivery, { readonly kind: 'stored' }> & { readonly step: RecordedStoredStep })
 
-/** Runs `read` as many times as the recorded render series did, at the poll's pacing; the last read is the render. */
-export async function settledReplayRead(
-  state: RoundState,
-  renderReads: number,
-  read: () => Promise<RecordedRoundExchange>,
-): Promise<RecordedRoundExchange> {
-  let render = await read()
-  for (let n = 1; n < renderReads; n++) {
-    // An aborted round's wait resolves early and its next read hop throws (fail closed).
-    await HOST_SETTLE_TIMER.wait(PROVE_SETTLE_POLL_INTERVAL_MS, effectiveRoundSignal(state.signal))
-    render = await read()
-  }
-  return render
-}
+/**
+ * One challenge's host twin replay: its separator twin, its malformed-eval twin, then the challenge re-sent.
+ * `separator_pending`: the separator twin's job never landed, so its silence controls for nothing.
+ */
+export type TwinnedChallengeReplay =
+  | {
+      readonly kind: 'replayed'
+      readonly separatorTwin: HostEvalDelivery
+      readonly malformedTwin: HostEvalDelivery
+      readonly challenge: HostEvalDelivery
+    }
+  | { readonly kind: 'separator_pending' }
 
 /**
  * `algebraic_eval` host twin auto-replay: re-send the recorded challenge delivery `src` (whose request carries
  * `exprHandle`) three times in host order, each awaited before the next: `exprHandle` swapped for the byte-exact
  * separator twin, then for the malformed-eval deletion twin, then the challenge itself verbatim. So both twins
- * complete in the challenge's own slot before the challenge is sent. A stored delivery re-sends its store, then its
- * render read (the URL remapped onto the replayed store's created object, as a host-replayed challenge B's) as many
- * times as the recorded render series read it (a `kovo.settle` poll: pending, then the render); the last is the render.
- * The replayed reads keep the poll's pacing (one {@link PROVE_SETTLE_POLL_INTERVAL_MS} wait between reads, aborted with
- * the round), so a time-deferred render settles on replay as it did when recorded (`202 -> 200 -> 200`).
+ * complete in the challenge's own slot before the challenge is sent. A stored delivery re-sends its store, then reads its
+ * render (the URL remapped onto the replayed store's created object, as a host-replayed challenge B's) at the recorded
+ * step's pace until the deferred job lands (`prove-stored-render-replay.ts`); the last read is the render.
  */
 export async function replayTwinnedChallenge(
   core: ProveHostCore,
   state: RoundState,
-  src: HostEvalDelivery,
+  src: ChallengeReplaySource,
   exprHandle: string,
   twins: MathTwinHandles,
-  renderReads: number,
+  patience: ReplayPatience,
 ): Promise<TwinnedChallengeReplay> {
-  const resend = async (swaps: readonly HandleSwap[]): Promise<HostEvalDelivery> => {
-    if (src.kind === 'same_exchange')
-      return { kind: 'same_exchange', arm: await replayExchange(core, state, src.arm, swaps) }
+  const resend = async (
+    swaps: readonly HandleSwap[],
+  ): Promise<{
+    readonly delivery: HostEvalDelivery
+    readonly landing: ReplayedRender['landing']
+  }> => {
+    if (src.kind === 'same_exchange') {
+      const arm = await replayExchange(core, state, src.arm, swaps)
+      return { delivery: { kind: 'same_exchange', arm }, landing: 'landed' }
+    }
     const store = await replayExchange(core, state, src.store, swaps)
     const rawRequestUrl = remapCreatedIdUrl(
       src.render.rawRequestUrl,
       createdIdSwapsOf(src.store, store, src.render),
     )
-    const render = await settledReplayRead(state, renderReads, () =>
+    const { render, landing } = await replayStoredRender(state, src.step, patience, () =>
       replayExchange(core, state, { ...src.render, rawRequestUrl }, []),
     )
-    return { kind: 'stored', store, render }
+    return { delivery: { kind: 'stored', store, render }, landing }
   }
-  const separatorTwin = await resend([[exprHandle, twins.separatorHandle]])
-  const malformedTwin = await resend([[exprHandle, twins.malformedHandle]])
+  const separator = await resend([[exprHandle, twins.separatorHandle]])
+  if (separator.landing === 'pending') {
+    core.onCounter?.('coding_prove.control_replay.separator_twin_pending')
+    return { kind: 'separator_pending' }
+  }
+  const malformed = await resend([[exprHandle, twins.malformedHandle]])
   const challenge = await resend([])
   core.onCounter?.('coding_prove.control_replay.algebraic_twins_dispatched')
-  return { separatorTwin, malformedTwin, challenge }
+  return {
+    kind: 'replayed',
+    separatorTwin: separator.delivery,
+    malformedTwin: malformed.delivery,
+    challenge: challenge.delivery,
+  }
 }

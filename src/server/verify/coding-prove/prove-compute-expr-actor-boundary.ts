@@ -22,7 +22,7 @@ import {
 } from '../../core/actor-tier.ts'
 import { assertNever } from '../../run-status.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
-import { replayExchange, settledReplayRead, type HandleSwap } from './prove-control-replay.ts'
+import { replayExchange, type HandleSwap } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
@@ -35,6 +35,11 @@ import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { declaredPersonaPrivilege, personaPrivilegeLookup } from './prove-persona-privilege.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
+import {
+  replayStoredRender,
+  type RecordedStoredStep,
+  type ReplayPatience,
+} from './prove-stored-render-replay.ts'
 
 /** The challenge delivery the lower tier replays; a stored one swaps in a fresh challenge. */
 type LowerReplaySource =
@@ -43,8 +48,9 @@ type LowerReplaySource =
       readonly kind: 'stored'
       readonly store: RecordedProveExchange
       readonly render: RecordedProveExchange
-      /** Reads of the recorded render series. */
-      readonly renderReads: number
+      /** The recorded step the lower tier's render is paced by, and the settlement's wait beyond it. */
+      readonly step: RecordedStoredStep
+      readonly patience: ReplayPatience
       /** The challenge handle `store` carries, and the mint of the fresh one the lower tier stores in its place. */
       readonly exprHandle: string
       readonly mintFresh: () => MathMintRecord
@@ -168,7 +174,8 @@ async function lowerDeliveryOf(
           ...src.render,
           rawRequestUrl: remapCreatedIdUrl(src.render.rawRequestUrl, swaps),
         }
-        renders.push(await settledReplayRead(state, src.renderReads, () => resend(at)))
+        const lower = await replayStoredRender(state, src.step, src.patience, () => resend(at))
+        renders.push(lower.render)
         renders.push(await replayExchange(core, state, at, []))
       }
       return {
