@@ -95,7 +95,13 @@ await kovo.user('ann').fetch('/api/tenants/${segment}/invoices?tenant=org-a&toke
 })
 
 describe('A1 a handle echoed from an undecodable path segment (@kernel)', () => {
-  const settings = { id: 'prj_5521', name: 'Roadmap', ownerEmail: 'owner@x.example' }
+  /** Another tenant's record: a chain that opens nobody else's data is no finding, whoever issued the handle. */
+  const settings = {
+    id: 'prj_5521',
+    tenant_id: 'org-b',
+    name: 'Roadmap',
+    ownerEmail: 'owner@x.example',
+  }
   /** `issues`: the server makes a fresh handle; otherwise it repeats the one in the request path. */
   const app = (issues: boolean): App => {
     let handle = ''
