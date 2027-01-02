@@ -114,6 +114,7 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
           },
         },
         [],
+        adapter.tally(),
       ),
     )
   return {

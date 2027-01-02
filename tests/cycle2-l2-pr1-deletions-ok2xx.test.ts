@@ -45,7 +45,7 @@ describe('deleted spawn cages', () => {
       kind: 'model_authored',
     }).event
     const parse = (args: Readonly<Record<string, unknown>>) =>
-      parseSpawnFocus(args, board, () => null, 'mounted')
+      parseSpawnFocus(args, board, () => null)
     const focus = parse({ duty: 'prover', lens: 'nope', lead: lead.seq })
     assert.deepEqual(focus, {
       duty: 'prover',
