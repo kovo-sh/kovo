@@ -22,7 +22,8 @@ import { setCookieValuesOf } from './prove-host-persona-sessions.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { EXCHANGE_ID_HEADER, queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
+import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Live counter (Edge E2): one handshake hop was recorded onto the round's exchanges. */

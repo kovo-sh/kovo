@@ -113,7 +113,7 @@ function soloRoot(t: TestContext) {
     /** The `[host facts]` lines of the Root's next turn. */
     turn: (): string[] => {
       const role = { kind: 'root', brief: '', orchestrator: root } as const
-      const { text, state } = roleProgressFacts(role, () => {}, shown)
+      const { text, state } = roleProgressFacts(role, () => {}, shown, null)
       shown = state
       return text.split('\n').filter(l => l.startsWith('[host facts] '))
     },

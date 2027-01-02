@@ -291,7 +291,7 @@ describe('typed Root footer legend + delta footer', () => {
 test('spawn_worker documents every row and field of a [worker events] push', () => {
   const counts = { turns: 1, wireHops: 2, proves: 0, confirmed: 0, elapsedSec: 3 }
   const live = { workerId: 'w2', area: 'src/b', status: 'running', ...counts } as const
-  const push: RootEventPush = {
+  const push: Omit<RootEventPush, 'surface'> = {
     batchId: 'e1',
     routeCoverageFile: '/kovo-shared/route-coverage.json',
     reports: [{ ...live, workerId: 'w1', status: 'finished', summary: 'covered' }],

@@ -67,6 +67,7 @@ import { canaryHexDrawOf } from '../prove-mint-formats.ts'
 import { type RoundState, blankSecretsExcept } from '../prove-round-state.ts'
 import { isErr, isOk, type Result } from '../../../core/fx/result.ts'
 import type { NoAnswer } from '../prove-transport-error.ts'
+import { isRedirectStatus } from '../../../core/http/redirect-location.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import {
   csrfSurfaceStatus,
@@ -659,7 +660,7 @@ async function redirectClosureOf(
   read: boolean,
   send: AnonControlSend,
 ): Promise<RedirectClosure> {
-  if (control.status < 300 || control.status > 399) return { kind: 'not_redirect' }
+  if (!isRedirectStatus(control.status)) return { kind: 'not_redirect' }
   const target = attestedRedirectTarget(
     {
       status: control.status,
@@ -689,5 +690,5 @@ async function redirectClosureOf(
 function closureOutcomeOf(status: number): 'public_wall' | 'denied' | 'bounce' | 'other' {
   if (status >= 200 && status < 300) return 'public_wall'
   if (status === 401 || status === 403) return 'denied'
-  return status >= 300 && status < 400 ? 'bounce' : 'other'
+  return isRedirectStatus(status) ? 'bounce' : 'other'
 }

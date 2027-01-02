@@ -4,6 +4,7 @@
  * `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import type {
   RuntimeHttpResponse,
   RuntimeRouteStamp,
@@ -894,6 +895,3 @@ export function sendRoleAnonControl(
     return sendAnonControl(core, state, tagged, jar)
   })
 }
-
-/** Host-stamped fact-log id header (the run transport's id of a `kovo.http` hop). */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'

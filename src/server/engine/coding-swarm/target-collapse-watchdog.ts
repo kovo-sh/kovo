@@ -9,7 +9,7 @@ import { isStrictSafeMethod } from '../../core/http/crud-methods.ts'
 import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RecordedExchange } from './fact-evidence-basis.ts'
-import { EXCHANGE_ID_HEADER } from './swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
 
 /** One observed exchange (`exchangeId`: `null` when the host stamped none). */

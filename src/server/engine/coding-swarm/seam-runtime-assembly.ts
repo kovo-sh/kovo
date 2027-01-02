@@ -91,7 +91,8 @@ import { universeStampOf } from '../../verify/coding-prove/prove-prior-run-grant
 import { servedIdParamsReader, type ServedIdParamsOf } from './served-id-params.ts'
 import { type RouteHop, routeHopOf, scrubWireRoute } from './swarm-hop-tap.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
-import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
