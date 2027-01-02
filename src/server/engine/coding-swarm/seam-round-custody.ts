@@ -221,8 +221,8 @@ function redeemedTokenPort(
     kind: 'bound',
     register: (session, origin, digests, forkScope) =>
       broker.registerRedeemedTokenDigests(scopeOf(session, origin, forkScope), digests),
-    bindBearer: (session, origin, token, forkScope) =>
-      broker.bindRedeemedBearer(scopeOf(session, origin, forkScope), token),
+    bindBearer: (session, origin, token, forkScope, scheme) =>
+      broker.bindRedeemedBearer(scopeOf(session, origin, forkScope), token, scheme),
   }
 }
 
