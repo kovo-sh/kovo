@@ -10,7 +10,6 @@ export {
   findFindingRow,
   findPatchableFindingRow,
   recordBrokerExchange,
-  recordReportedFindingCoverage,
   type ExecActiveJob,
   type ExecAdmittedJob,
   type ExecCapture,

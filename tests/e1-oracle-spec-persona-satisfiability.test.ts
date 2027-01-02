@@ -160,6 +160,7 @@ const ROUNDS: Readonly<Record<string, Row>> = {
   },
   'field_scope_rls field_scope_rls_membership membership distinct_principals': {
     app: apps.docFilterApp,
+    accepts: 'effect_policy_open',
     rejects: 'membership_reflection_only',
   },
   'sensitive_disclosure sensitive_disclosure_projection projection_differential same_tenant': {
@@ -220,9 +221,12 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     app: apps.csrfProfileApp,
     credential: 'cookie',
     script: both(
-      first("const { token } = await (await a.fetch('/fixture-a/form')).json()"),
       swap(
-        "{ json: { csrf: validToken, n: 'ok' } }",
+        "const { csrf } = await (await a.fetch('/fixture-a/csrf')).json()",
+        "const { token } = await (await a.fetch('/fixture-a/form')).json()",
+      ),
+      swap(
+        "{ json: { csrf, n: 'ok' } }",
         "{ headers: { 'x-csrf-token': token }, json: { n: 'ctl-name-1' } }",
       ),
       swap("json: { n: kovo.mint('mutationCanary') }", "form: { n: kovo.mint('mutationCanary') }"),

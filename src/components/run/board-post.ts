@@ -2,7 +2,7 @@
  * Reads one board post for display. The engine stores every agent post as `system` text that starts with a tag line,
  * `[<source> <worker id> (<root|child>) @ <area>]`, and encodes the worker's text as inert HTML entities
  * (`bindSwarmLeadPersistence` in `src/server/engine/live-adapters.ts`). The page shows the agent's name, what kind of
- * post it is and the decoded text instead. Replay verdicts (`postVerificationVerdict`) are encoded the same way. React
+ * post it is and the decoded text instead. Replay verdicts an older Kovo posted are encoded the same way. React
  * escapes the text, so decoding it never creates markup.
  */
 

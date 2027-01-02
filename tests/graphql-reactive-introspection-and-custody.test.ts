@@ -581,13 +581,11 @@ describe('CE-2: a read-only GraphQL document to a confirmed path is admitted as 
     return { origin, send }
   }
 
-  it('in every environment and tier', async t => {
-    const { origin, send } = await sender(t)
+  it('in every tier', async t => {
+    const { send } = await sender(t)
     for (const tier of [1, 2, 3] as const) assert.equal(await send({ tier }), 200, `lab ${tier}`)
     const neverApproves = { tier: 3, isStateChangeApproved: () => assert.fail('asked') } as const
     assert.equal(await send(neverApproves, READ, 'shared_explore'), 200)
-    for (const mode of ['staging_isolated', 'prod_readonly'] as const)
-      assert.equal(await send({ scopePolicy: { mode, targetOrigins: [origin] } }), 200, mode)
   })
 
   it('a mutation, and a read to a path nothing confirmed, stay refused', async t => {

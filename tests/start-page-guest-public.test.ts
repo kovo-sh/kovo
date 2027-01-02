@@ -91,10 +91,14 @@ describe('the start page itself is the board', () => {
       }
       // A visit sent with the probe's own headers would have been answered as one more read of the board.
       assert.deepEqual(app.asked, ['bare', 'madeUp', 'guest'])
-      const visits = app.startHeaders.filter(v => v.headers.accept?.startsWith('text/html,'))
-      assert.equal(visits.length, 1)
-      for (const { method, headers } of visits) {
+      // Two visits reach `/`: the CSRF warm-up before the round's first write, then the one for a guest cookie. Both are a browser's.
+      const counters = rt.counters()
+      assert.equal(counters['coding_prove.auto_armer.csrf_surface_unarmed'], 1)
+      assert.equal(counters[GUEST_SENT], 1)
+      assert.equal(app.startHeaders.length, 2)
+      for (const { method, headers } of app.startHeaders) {
         assert.equal(method, 'GET')
+        assert.match(headers.accept ?? '', /^text\/html,/)
         assert.equal(headers['x-requested-with'], undefined)
         assert.equal(headers.authorization, undefined)
       }

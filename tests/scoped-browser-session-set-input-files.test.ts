@@ -120,9 +120,13 @@ function harness(
     denied: () => stored.events('broker.denied').map(({ detail }) => detail.origin),
     leases,
     run: async actions => {
-      await using lease = await pool.open({ allowedOrigins: [ORIGIN], scopePolicy: undefined })
+      const { scopePolicy } = grant
+      await using lease = await pool.open({ allowedOrigins: [ORIGIN], scopePolicy })
       return await lease.browser.visitPage(
-        { origin: ORIGIN, pathAndQuery: '/upload', requestGuard: UNGUARDED_REQUESTS, actions },
+        {
+          ...{ runId: scopePolicy?.runId ?? null, origin: ORIGIN, pathAndQuery: '/upload' },
+          ...{ requestGuard: UNGUARDED_REQUESTS, actions },
+        },
         grant,
         lease.signal,
       )

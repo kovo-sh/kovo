@@ -41,6 +41,9 @@ export interface CorpusExchange {
   actorRoleLabel?: string
   startedAtOffsetMs?: number
   endedAtOffsetMs?: number
+  /** Run-wide host order of the exchange (`HydratableEntry.runSentOrder`), signed onto the composite entry. */
+  runSentOrder?: number
+  runDoneOrder?: number
   emittedCapabilities?: string[]
   consumedCapabilities?: string[]
   cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
@@ -163,6 +166,8 @@ export function compositeEntries(
         ? { injectedRequestDigests: ex.injectedRequestDigests }
         : {}),
       ...clock,
+      ...(ex.runSentOrder !== undefined ? { runSentOrder: ex.runSentOrder } : {}),
+      ...(ex.runDoneOrder !== undefined ? { runDoneOrder: ex.runDoneOrder } : {}),
     }
     return { ...base, hostSignature: signHostRecord(base, signingKey) }
   })

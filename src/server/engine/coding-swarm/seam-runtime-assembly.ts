@@ -388,7 +388,7 @@ const runCredentialLinksOf = (
   )
 
 /**
- * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
+ * `broker.send` over a run broker transport (approval grant, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
  * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see) and, beside it, the parameter names

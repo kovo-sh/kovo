@@ -3,7 +3,7 @@
  * Split out of `policy.ts`, which re-exports the public surface unchanged.
  */
 import { canonicalPathAndQuery, routePatternForPath } from './policy-origins.ts'
-import type { RoutePattern, ScopePolicy } from './policy-origins.ts'
+import type { RoutePattern } from './policy-origins.ts'
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
 import { isReadOnlyEgressRequest } from './policy-graphql.ts'
@@ -93,15 +93,18 @@ export function isAuthTokenExchangeRequest(
   )
 }
 
-export function isRouteDenylisted(policy: ScopePolicy, pathAndQuery: string): boolean {
+/** A path that servers may read in more than one way: it never counts as the route it seems to name. */
+export const isAmbiguousPath = (pathAndQuery: string): boolean =>
+  canonicalPathAndQuery(pathAndQuery) === null
+
+/** Whether the path is, or lies below, one of the route prefixes. An ambiguous path matches: it may be any of them. */
+export function matchesRoutePrefix(prefixes: readonly string[], pathAndQuery: string): boolean {
   const canonical = canonicalPathAndQuery(pathAndQuery)
-  // Ambiguous paths never inherit a safe route's denylist classification.
   if (canonical === null) return true
-  const entries = policy.routeDenylist ?? []
-  if (!entries.length) return false
+  if (!prefixes.length) return false
   const requestPath: RoutePattern = routePatternForPath(canonical)
   if (!requestPath) return true
-  for (const entry of entries) {
+  for (const entry of prefixes) {
     const raw = (entry ?? '').trim()
     if (!raw) continue
     const pattern: RoutePattern = routePatternForPath(raw.replace(/\*+$/, '') || '/')

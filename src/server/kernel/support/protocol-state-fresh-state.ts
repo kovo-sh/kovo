@@ -13,8 +13,6 @@ import type {
 } from '../evidence-view/types.ts'
 import { finiteNum } from './hydrated-entry-primitives.ts'
 import { asJson } from './json-leaves.ts'
-import { foldSealedOutcome } from './typed-outcome.ts'
-import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 
 /** Host-minted canary / minted-artifact / forged-artifact entropy floor. */
 export const MIN_WITNESS_CHARS = 12

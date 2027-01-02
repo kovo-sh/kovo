@@ -60,7 +60,7 @@ const GUARDED: BrowserRequestGuard = Object.freeze({ kind: 'guarded', consult: (
 /** Compile-time pins: each `@ts-expect-error` must stay an error or `tsc` fails. */
 function illegalUnguardedVisits(runtime: ScopedBrowserRuntime): readonly unknown[] {
   // @ts-expect-error -- an isolated visit request without its request guard is unrepresentable.
-  const req: BrowserVisitRequest = { origin: APP, pathAndQuery: '/' }
+  const req: BrowserVisitRequest = { runId: null, origin: APP, pathAndQuery: '/' }
   // @ts-expect-error -- grant visit options without a request guard are unrepresentable.
   const opts: ScopedBrowserVisitOptions = { timeoutMs: 1_000 }
   // @ts-expect-error -- a runtime visit cannot omit its options (and with them the guard).

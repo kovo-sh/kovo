@@ -60,6 +60,7 @@ function surfacedDispatch(
   )
   return {
     admitted: dispatch.admitted,
+    landed: dispatch.landed,
     settle: dispatch.settle,
     recorded: fact => {
       const outcome = dispatch.recorded(fact)

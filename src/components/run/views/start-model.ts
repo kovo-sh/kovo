@@ -1,5 +1,5 @@
 // Pure model of the start sheet (`consent.tsx`): the hosts a start covers, its summary line and its account warning.
-import type { ApprovalPolicy, CapabilityTier } from '../../../domain.ts'
+import type { CapabilityTier } from '../../../domain.ts'
 import { runModeMeta, runModeOf } from '../../run-state.ts'
 import { DEFAULT_SCAN_MODE_GOAL_TITLES, plural } from '../format.ts'
 
@@ -14,7 +14,6 @@ export function consentStickySummary(input: {
   discovery: boolean
   hostCount: number
   capabilityTier: CapabilityTier
-  approvalPolicy: ApprovalPolicy
 }): string {
   if (input.discovery) return `${plural(input.hostCount, 'seed')} · Discovery`
   return `${plural(input.hostCount, 'host')} · ${runModeMeta[runModeOf(input)].label}`

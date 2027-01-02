@@ -6,8 +6,8 @@
  * realm-exact global declaration (`prove-realm-dts.ts`: the values the sandbox really exposes, never all of the DOM).
  * It hard-refuses ONLY what the compiler proves, resolved through the compiler's own symbols (never a name match):
  *   - an unguarded member no SDK type of the receiver declares (TS2339 / TS2551: `kovo.htttp`, `res.data`,
- *     `owner?.fetchh`); a `typeof` / optional-chain feature probe (`typeof kovo.x`, `kovo.x?.()`) can never throw, and a
- *     member some constituent of an un-narrowed union has is a real read, so both stay warnings;
+ *     `owner?.fetchh`); a `typeof` / optional-chain feature probe (`typeof kovo.x`, `kovo.x?.()`) never throws, except on a
+ *     response (`r.data?.id`), and a member some constituent of an un-narrowed union has is a real read: both stay warnings;
  *   - an unknown key of an object literal an SDK type describes (TS2353: `user.fetch(url, { role })`; TS2561 when it is a
  *     near spelling of a declared key: `page.goto(url, { timeoutMs })`; TS2769 for the overloaded `kovo.control`);
  *   - a string literal an SDK call does not take (TS2345 / TS2559 / TS2769: an unknown persona id or mint kind);
@@ -18,6 +18,8 @@
  *     fails the round. A name the script probes (`typeof x`, `x?.()`, `globalThis.x`) or assigns itself, and a call
  *     that may never run (a branch, an uncalled function, a callback) or whose throw a `catch` / `.catch()` absorbs,
  *     stays a warning;
+ *   - a call of the global `fetch` on such a path (it speaks as no user and always throws), and a shell `$(cat <file>)`
+ *     the quoted heredoc never expanded (`prove-ts-script-flow.ts`);
  *   - a second `kovo.probe`, a second unnamed `kovo.control`, or an unnamed control after the probe that every round
  *     would refuse at run time (`prove-ts-phase-shape-lint.ts`).
  * An excess argument, or a non-literal argument of the wrong type, is advisory: the checking callees refuse those at run
@@ -33,8 +35,26 @@ import type ts from 'typescript-v6'
 import { compiler } from './ts-compiler.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import { deniedPageMethodMessage, pagePolicyKeyOf } from './prove-page-policy.ts'
-import { CONTROL_OPTIONS_HINT, PROVE_RESULT_HINT } from './prove-sdk-misuse-hints.ts'
-import { phaseShapeErrorsOf } from './prove-ts-phase-shape-lint.ts'
+import {
+  AMBIENT_FETCH_HINT,
+  CONTROL_OPTIONS_HINT,
+  HYPOTHESIS_HINT,
+  PROVE_RESULT_HINT,
+  responseMemberHint,
+  SHELL_CAT_HINT,
+  USERS_HINT,
+} from './prove-sdk-misuse-hints.ts'
+import { type PhaseShapeFault, phaseShapeErrorsOf } from './prove-ts-phase-shape-lint.ts'
+import {
+  awaitOf,
+  exitsBefore,
+  isConditionalOrCaught,
+  isShellCatCall,
+  outerOf,
+  rootsCall,
+  scriptProbesOrDefines,
+  unexpandedWorkerCats,
+} from './prove-ts-script-flow.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
 import { expressionSourceOf } from './prove-round-source.ts'
 import { type KovoPersonaBinding, personaIdDeclaration } from './sdk-persona-ids.ts'
@@ -42,23 +62,26 @@ import { type KovoPersonaBinding, personaIdDeclaration } from './sdk-persona-ids
 /** One script-file diagnostic at its 1-based script position (the script as written, not the IIFE wrapper). */
 export interface TsPreflightFinding {
   readonly at: ScriptPoint
-  /** The TypeScript diagnostic code (`2339`, `7006`, ...); `PHASE_SHAPE_CODE` for a `phase_shape` refusal. */
+  /** The TypeScript diagnostic code (`2339`, `7006`, ...); `HOST_RULE_CODE` when none stands behind it. */
   readonly code: number
   readonly message: string
 }
 
-/** The `code` of a phase-shape refusal: no TypeScript diagnostic stands behind it. */
-const PHASE_SHAPE_CODE = 0
+/** The `code` of a refusal no TypeScript diagnostic stands behind (phase shape, global `fetch`, shell text). */
+const HOST_RULE_CODE = 0
 
 /**
- * A refused finding: `kovo.d.ts` misuse, phase blocks in an order every round refuses, or a call rooted at `name`, which
- * the proof realm does not define.
+ * A refused finding: `kovo.d.ts` misuse, phase blocks whose order or options every round refuses, a call rooted at `name`,
+ * which the proof realm does not define, a call of the global `fetch` (it speaks as no user and always throws), or a shell
+ * `$(cat <file>)` nothing expanded.
  */
 export type TsPreflightHardError = TsPreflightFinding &
   (
     | { readonly kind: 'sdk_misuse' }
-    | { readonly kind: 'phase_shape' }
+    | { readonly kind: 'phase_shape'; readonly fault: PhaseShapeFault }
     | { readonly kind: 'undefined_global'; readonly name: string }
+    | { readonly kind: 'ambient_fetch' }
+    | { readonly kind: 'shell_substitution' }
   )
 
 /**
@@ -204,8 +227,8 @@ const declaredInSdk = (symbol: ts.Symbol | undefined): boolean =>
   symbol?.declarations?.some(d => d.getSourceFile().fileName === SDK_FILE) ?? false
 
 /**
- * A read the runtime can never throw on or silently consume: the operand of `typeof`, or the object of an optional
- * chain link (`kovo.future?.()`, `kovo.experimental?.value`): a deliberate feature probe, never refused.
+ * The operand of `typeof`, or the object of an optional chain link (`kovo.future?.()`, `kovo.experimental?.value`): a
+ * deliberate feature probe of an SDK object. Only a response throws on it ({@link RESPONSE_TYPE}).
  */
 function isGuardedRead(n: ts.PropertyAccessExpression): boolean {
   const ts = compiler()
@@ -268,11 +291,14 @@ function sdkOwnersOf(sdk: ts.SourceFile, name: string): readonly string[] {
   return [...owners]
 }
 
-/** The `kovo.users` type and its repair (the same one `prove-users-slot-guard.ts` gives a dynamic key at run time). */
+/** The `kovo.users` type. */
 const USERS_TYPE = 'KovoUsers'
-const USERS_HINT =
-  "kovo.users is a fixed slot map plus this run's persona ids: " +
-  'kovo.user("<id>") (one persona by id) | kovo.users.all (every persona); '
+
+/**
+ * The `user.fetch` response type. Its round view throws on any read of a member it lacks (`responseViewMiss`), so
+ * `typeof r.data` and `r.data?.id` fail the round like `r.data.id`; only `'data' in r` tests presence.
+ */
+const RESPONSE_TYPE = 'KovoResponse'
 
 /** The `kovo.probe` result type: its members are responses, so a response member read off it is one level too high. */
 const PROVE_RESULT_TYPE = 'KovoProveResult'
@@ -290,7 +316,8 @@ function memberHint(
   parts: readonly ts.Type[],
   name: string,
 ): string {
-  if (parts.some(p => sdkNameOf(p) === USERS_TYPE)) return USERS_HINT
+  if (parts.some(p => sdkNameOf(p) === USERS_TYPE)) return `${USERS_HINT}; `
+  if (parts.some(p => sdkNameOf(p) === RESPONSE_TYPE)) return `${responseMemberHint(name)}; `
   for (const part of parts) {
     const key = pagePolicyKeyOf(sdkNameOf(part), name)
     const denied = key === null ? null : deniedPageMethodMessage(key)
@@ -303,7 +330,7 @@ function memberHint(
 }
 
 /**
- * An unguarded `<receiver>.<name>` reported at `pos` whose receiver is an SDK value (`kovo`, a user, a response, a mint
+ * A `<receiver>.<name>` (unguarded, or of a response) reported at `pos` whose receiver is an SDK value (`kovo`, a user, a mint
  * record; a shadowing local never is) none of whose constituents has `name`: its note, listing what the receiver has.
  */
 function sdkUnknownMember(
@@ -316,12 +343,13 @@ function sdkUnknownMember(
   const ts = compiler()
   const read = chain.find(
     (n): n is ts.PropertyAccessExpression =>
-      ts.isPropertyAccessExpression(n) && n.name.getStart(sf) === pos && !isGuardedRead(n),
+      ts.isPropertyAccessExpression(n) && n.name.getStart(sf) === pos,
   )
   if (read === undefined) return null
   const parts = sdkConstituents(checker.getTypeAtLocation(read.expression))
   if (parts.length === 0 || !parts.every(declaresEveryMember)) return null
   if (parts.some(p => p.getProperty(read.name.text) !== undefined)) return null
+  if (isGuardedRead(read) && !parts.every(p => sdkNameOf(p) === RESPONSE_TYPE)) return null
   return { note: `${memberHint(checker, sdk, parts, read.name.text)}members: ${membersOf(parts)}` }
 }
 
@@ -329,13 +357,11 @@ function sdkUnknownMember(
 const isProofInput = (t: ts.Type): boolean => sdkNameOf(t) === 'KovoProbeOptions'
 const isControlOptions = (t: ts.Type): boolean => sdkNameOf(t) === 'KovoControlOptions'
 const HYPOTHESIS_KEY = 'hypothesis'
-const HYPOTHESIS_HINT =
-  "the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis '<claimed impact>' <<'EOF' ... EOF; "
 
 /** The repair of an unknown key of a block's options: the hypothesis flag, or what `kovo.control` takes instead. */
 function optionKeyHint(key: string | undefined, parts: readonly ts.Type[]): string {
   if (key === undefined) return ''
-  if (key === HYPOTHESIS_KEY && parts.some(isProofInput)) return HYPOTHESIS_HINT
+  if (key === HYPOTHESIS_KEY && parts.some(isProofInput)) return `${HYPOTHESIS_HINT}; `
   return parts.some(isControlOptions) ? `${CONTROL_OPTIONS_HINT}; ` : ''
 }
 
@@ -511,88 +537,6 @@ function undefinedValueAt(
   return symbol !== undefined && (symbol.flags & ts.SymbolFlags.Value) !== 0 ? null : id
 }
 
-/** `id` roots an unconditional call / `new` (`id()`, `new id()`, `id.member()`), no optional-chain link on the way. */
-function rootsCall(id: ts.Identifier): boolean {
-  const ts = compiler()
-  let n: ts.Expression = id
-  for (;;) {
-    const p: ts.Node = n.parent
-    if (ts.isNewExpression(p)) return p.expression === n
-    if (ts.isCallExpression(p)) return p.expression === n && p.questionDotToken === undefined
-    const link =
-      ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)
-        ? p.expression === n && p.questionDotToken === undefined
-        : ts.isParenthesizedExpression(p) || ts.isNonNullExpression(p) || ts.isAsExpression(p)
-    if (!link) return false
-    n = p as ts.Expression
-  }
-}
-
-/** `&&` / `||` / `??` and their assignments evaluate the right operand only on some paths. */
-const shortCircuits = (kind: ts.SyntaxKind): boolean => {
-  const ts = compiler()
-  return (
-    kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-    kind === ts.SyntaxKind.BarBarToken ||
-    kind === ts.SyntaxKind.QuestionQuestionToken ||
-    kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
-    kind === ts.SyntaxKind.BarBarEqualsToken ||
-    kind === ts.SyntaxKind.QuestionQuestionEqualsToken
-  )
-}
-
-/** `n` under `p` runs only on some paths (a branch, a short-circuit operand, a loop body, a handler), or a throw there lands in a `catch`. */
-function isConditionalOrCaught(p: ts.Node, n: ts.Node): boolean {
-  const ts = compiler()
-  if (ts.isIfStatement(p)) return n !== p.expression
-  if (ts.isConditionalExpression(p)) return n !== p.condition
-  if (ts.isBinaryExpression(p)) return n === p.right && shortCircuits(p.operatorToken.kind)
-  if (ts.isWhileStatement(p)) return n === p.statement
-  if (ts.isForStatement(p)) return n === p.statement || n === p.incrementor
-  if (ts.isForInStatement(p) || ts.isForOfStatement(p)) return n !== p.expression
-  if (ts.isTryStatement(p)) return n === p.tryBlock && p.catchClause !== undefined
-  if (ts.isOptionalChain(p)) return n !== p.expression
-  return ts.isCaseBlock(p) || ts.isCatchClause(p) || ts.isClassLike(p)
-}
-
-/**
- * An earlier statement of `block` than `n` can complete the block before `n`: a `return`, a `break` / `continue` leaving
- * it, or a `throw` a `catch` inside that statement absorbs (an uncaught throw fails the round on that path anyway).
- */
-function exitsBefore(block: ts.Block, n: ts.Node): boolean {
-  const ts = compiler()
-  const exits = (s: ts.Node, nested: boolean, caught: boolean): boolean => {
-    if (ts.isFunctionLike(s) || ts.isClassLike(s)) return false
-    if (ts.isReturnStatement(s)) return true
-    if (ts.isThrowStatement(s)) return caught
-    if (ts.isBreakOrContinueStatement(s)) return !nested || s.label !== undefined
-    const loop = nested || ts.isIterationStatement(s, false) || ts.isSwitchStatement(s)
-    return (
-      ts.forEachChild(s, c => {
-        const inTry = ts.isTryStatement(s) && c === s.tryBlock && s.catchClause !== undefined
-        return exits(c, loop, caught || inTry) || undefined
-      }) ?? false
-    )
-  }
-  const at = block.statements.findIndex(s => s === n)
-  return block.statements.some((s, i) => i < at && exits(s, false, false))
-}
-
-/** `e` with the parentheses wrapping it. */
-function outerOf(e: ts.Node): ts.Node {
-  const ts = compiler()
-  let n = e
-  while (ts.isParenthesizedExpression(n.parent)) n = n.parent
-  return n
-}
-
-/** The `await` of promise `e` (parenthesized or not): the round sees its rejection there; `null` when nothing awaits it. */
-function awaitOf(e: ts.Expression): ts.AwaitExpression | null {
-  const ts = compiler()
-  const p = outerOf(e).parent
-  return ts.isAwaitExpression(p) ? p : null
-}
-
 /** The unconditional call of an SDK-declared function taking `arg` directly or as an object-literal argument property. */
 function sdkCallTaking(checker: ts.TypeChecker, arg: ts.Node): ts.CallExpression | null {
   const ts = compiler()
@@ -652,34 +596,6 @@ function failsRound(checker: ts.TypeChecker, node: ts.Node): boolean {
   return true
 }
 
-const isAssignment = (n: ts.Node): n is ts.BinaryExpression =>
-  compiler().isBinaryExpression(n) &&
-  n.operatorToken.kind >= compiler().SyntaxKind.FirstAssignment &&
-  n.operatorToken.kind <= compiler().SyntaxKind.LastAssignment
-
-/**
- * The script itself tests for or creates global `name`: `typeof name`, any `globalThis.name` / `globalThis['name']` /
- * `'name' in ...` mention, or a bare assignment to it (sloppy mode creates the global). Its calls may then be reachable.
- */
-function scriptProbesOrDefines(sf: ts.SourceFile, name: string): boolean {
-  const ts = compiler()
-  const names = (n: ts.Node): boolean =>
-    (ts.isIdentifier(n) && n.text === name) || (ts.forEachChild(n, names) ?? false)
-  const literal = (n: ts.Node): boolean => ts.isStringLiteralLike(n) && n.text === name
-  const visit = (n: ts.Node): boolean => {
-    if (ts.isTypeOfExpression(n) && names(n.expression)) return true
-    if (isAssignment(n) && names(n.left)) return true
-    if ((ts.isForOfStatement(n) || ts.isForInStatement(n)) && names(n.initializer)) return true
-    if (ts.isPropertyAccessExpression(n) && n.name.text === name)
-      if (ts.isIdentifier(n.expression) && n.expression.text === 'globalThis') return true
-    if (ts.isElementAccessExpression(n) && literal(n.argumentExpression)) return true
-    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword)
-      if (literal(n.left)) return true
-    return ts.forEachChild(n, visit) ?? false
-  }
-  return visit(sf)
-}
-
 /** The SDK misuse `d` proves, or `null` (then it is advisory, or an undefined global). */
 function sdkMisuseOf(
   checker: ts.TypeChecker,
@@ -716,7 +632,13 @@ const findingOf = (sf: ts.SourceFile, d: ts.Diagnostic): TsPreflightFinding => (
   message: compiler().flattenDiagnosticMessageText(d.messageText, ' '),
 })
 
-/** The phase blocks every round of the script would refuse for their order or count. */
+const hostFinding = (sf: ts.SourceFile, n: ts.Node, message: string): TsPreflightFinding => ({
+  at: pointAt(sf, n.getStart(sf)),
+  code: HOST_RULE_CODE,
+  message,
+})
+
+/** The phase blocks every round of the script would refuse for their order, count or options. */
 const phaseShapeRefusalsOf = (
   checker: ts.TypeChecker,
   sf: ts.SourceFile,
@@ -727,12 +649,34 @@ const phaseShapeRefusalsOf = (
     awaitOf,
     isConditionalOrCaught,
     failsRound: n => failsRound(checker, n),
-  }).map(({ call, message }) => ({
-    at: pointAt(sf, call.getStart(sf)),
-    code: PHASE_SHAPE_CODE,
-    message,
+  }).map(({ call, message, fault }) => ({
+    ...hostFinding(sf, call, message),
     kind: 'phase_shape',
+    fault,
   }))
+
+/** Every call of the realm's own `fetch` that fails the round; a `fetch` the script declares or assigns is its own. */
+function ambientFetchesOf(
+  checker: ts.TypeChecker,
+  sf: ts.SourceFile,
+): readonly TsPreflightHardError[] {
+  const ts = compiler()
+  const calls: ts.Identifier[] = []
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'fetch')
+      calls.push(n.expression)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  const ambient = (id: ts.Identifier): boolean =>
+    checker
+      .getSymbolAtLocation(id)
+      ?.declarations?.every(d => d.getSourceFile().fileName === REALM_FILE) ?? false
+  return calls
+    .filter(id => ambient(id) && rootsCall(id) && failsRound(checker, id))
+    .filter(id => !scriptProbesOrDefines(sf, id.text))
+    .map(id => ({ ...hostFinding(sf, id, AMBIENT_FETCH_HINT), kind: 'ambient_fetch' }))
+}
 
 /** One diagnostic as a refusal (`hard`) or an advisory; an undefined name reads as the realm fact, not a tsc lib tip. */
 function classify(
@@ -753,14 +697,16 @@ function classify(
     ...finding,
     message: `'${id.text}' is not defined in the proof-script realm${near}`,
   }
-  return rootsCall(id) && failsRound(checker, id) && !scriptProbesOrDefines(sf, id.text)
-    ? { hard: { ...undefinedName, kind: 'undefined_global', name: id.text } }
-    : { warning: undefinedName }
+  if (!rootsCall(id) || !failsRound(checker, id) || scriptProbesOrDefines(sf, id.text))
+    return { warning: undefinedName }
+  return isShellCatCall(id.parent)
+    ? { hard: { ...hostFinding(sf, id, SHELL_CAT_HINT), kind: 'shell_substitution' } }
+    : { hard: { ...undefinedName, kind: 'undefined_global', name: id.text } }
 }
 
 /** `script:<line>:<col> TS<code> <message>`: one finding as a single worker-facing line (a phase refusal has no code). */
 export const tsPreflightLineOf = (f: TsPreflightFinding): string => {
-  const code = f.code === PHASE_SHAPE_CODE ? '' : `TS${f.code} `
+  const code = f.code === HOST_RULE_CODE ? '' : `TS${f.code} `
   return `script:${f.at.line}:${f.at.column} ${code}${f.message}`
 }
 
@@ -791,7 +737,9 @@ export function checkProofTypeScript(
     if ('hard' in c) hard.push(c.hard)
     else warnings.push(c.warning)
   }
-  hard.push(...phaseShapeRefusalsOf(checker, sf))
+  for (const n of unexpandedWorkerCats(sf))
+    hard.push({ ...hostFinding(sf, n, SHELL_CAT_HINT), kind: 'shell_substitution' })
+  hard.push(...ambientFetchesOf(checker, sf), ...phaseShapeRefusalsOf(checker, sf))
   const [first, ...rest] = hard
   return first === undefined
     ? { ok: true, hardErrors: [], warnings }

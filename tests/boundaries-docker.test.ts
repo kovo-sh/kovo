@@ -526,6 +526,7 @@ test('ScopedBrowser enforces 100%-brokered third-party abort', { timeout: 30_000
   t.after(() => scopedBrowser.close())
   const visit = await scopedBrowser.visitPage(
     {
+      runId: null,
       requestGuard: UNGUARDED_REQUESTS,
       origin: northstar,
       pathAndQuery: '/vulnerable',

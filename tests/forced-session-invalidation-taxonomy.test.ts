@@ -7,15 +7,12 @@ import { describe, it } from 'node:test'
 import { cweOfJudgedClass } from '../src/server/verify/judged-lead-class.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { deriveVerifiedCvss31 } from '../src/server/verify/cvss-v31.ts'
-import {
-  agentProofAttribution,
-  cweFamilyForReceiptClass,
-} from '../src/server/verify/inline/exec-verify-finding-identity.ts'
+import { agentProofAttribution } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import {
   factScopeOf,
   reviewedContractOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { lookupVulnTaxonomy } from '../src/vuln-taxonomy.ts'
+import { cweFamilyFromTaxonomy, lookupVulnTaxonomy } from '../src/vuln-taxonomy.ts'
 
 const FSI = 'forced_session_invalidation'
 
@@ -31,7 +28,7 @@ describe('forced_session_invalidation taxonomy', () => {
     assert.equal(entry.reviewScope, 'not_access_control')
     assert.equal(factScopeOf(FSI), entry.reviewScope)
     assert.equal(reviewedContractOf(FSI), FSI)
-    assert.equal(cweFamilyForReceiptClass(FSI).cwe, 'CWE-613')
+    assert.equal(cweFamilyFromTaxonomy(FSI).cwe, 'CWE-613')
     assert.equal(cweOfJudgedClass(FSI), 'CWE-613')
   })
 

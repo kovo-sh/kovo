@@ -223,6 +223,7 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
     const visit = (attestationNonce?: string): Promise<BrowserVisitResult> =>
       browser.visitPage(
         {
+          runId: null,
           requestGuard: UNGUARDED_REQUESTS,
           origin: APP,
           pathAndQuery: '/page',
@@ -324,7 +325,7 @@ describe('passive subresource policy primitives', () => {
   test('scope-policy grants: one admitted hop is a passive asset GET; writes and other origins stay refused', () => {
     const base: Grant = {
       ...appGrant(),
-      scopePolicy: { mode: 'prod_readonly', targetOrigins: [APP] },
+      scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [APP] },
     }
     assert.equal(isUnscopedSubresourceOrigin(CDN, base, undefined, false), true)
     assert.equal(isUnscopedSubresourceOrigin(APP, base, undefined, false), false)

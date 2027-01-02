@@ -387,7 +387,7 @@ Options:
   --origin <url>        Origin in the lab to scan (repeatable). It says which lab: a scan covers every address of its project
   --project <id>        Project of the lab to scan (new --origin values are added to it)
   --goal <text>         Run goal (default: find and verify exploitable vulnerabilities)
-  --tier <0-3>          Capability tier (default 2 with --persona, else the server default)
+  --tier <1-3>          Capability tier (default 2 with --persona, else the server default)
   --persona <handle|id> Sign in as this test account of the project (repeatable; see \`kovo persona list\`)
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
