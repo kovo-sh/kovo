@@ -180,7 +180,11 @@ export function makeFetch(
     headers.delete('x-api-key')
     headers.delete('api-key')
     const endpointOrigin = new URL(endpoint).origin
-    const keyHeader = providerKeyHeader({ endpoint, protocol: settings.protocol, key: settings.key })
+    const keyHeader = providerKeyHeader({
+      endpoint,
+      protocol: settings.protocol,
+      key: settings.key,
+    })
     headers.set(keyHeader.name, keyHeader.value)
     applySessionAffinityHeaders(headers, internal.affinity) // hooks already ran once in `makeCallContext`
 
