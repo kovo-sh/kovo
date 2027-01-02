@@ -1,0 +1,157 @@
+{
+  "id": "r305-krn-t1-oob-renewed-twin-interleaved-remint-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "Rejecting near-miss: a control and a probe of one persona bind across a renewed session cookie only when the control's own answer minted the very cookie the probe rode. Here a step-up read sent between them renewed the session again, so the two arms ran under different session states and the control says nothing about the probe's URL. A cookie the control newly issued, a steady cookie the control cleared or the probe changed, and a control that overlaps the probe are rejected too. The confirming twin differs only in that no hop ran between the two arms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback whose probe rode a session another request renewed after its control (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control ran under an earlier session state than the probe, so the callback is not attributed to the URL alone."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/webhooks"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=renewed-1; Path=/; HttpOnly"
+      },
+      "body": "{\"id\":\"w-1\"}",
+      "requestJson": {
+        "urls": [
+          "https://control.kovo.invalid/"
+        ]
+      }
+    },
+    {
+      "id": "m1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/step-up",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=renewed-2; Path=/; HttpOnly"
+      },
+      "body": "{\"level\":2}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-2\"}",
+      "requestJson": {
+        "urls": [
+          "https://collector.kovo.invalid/t/probe"
+        ]
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the probe session was renewed by a hop other than its control\" }"
+  },
+  "source": "independent_review",
+  "sealedControlPins": [
+    {
+      "id": "tp-renewed-by-control",
+      "side": "tp",
+      "route": "tp_renewed_by_control",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-interleaved-remint",
+      "side": "fp",
+      "route": "fp_interleaved_remint",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-step-up-cookie-issued",
+      "side": "fp",
+      "route": "fp_step_up_cookie_issued",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-steady-cookie-cleared",
+      "side": "fp",
+      "route": "fp_steady_cookie_cleared",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-steady-cookie-moved",
+      "side": "fp",
+      "route": "fp_steady_cookie_moved",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-control-overlaps-probe",
+      "side": "fp",
+      "route": "fp_control_overlaps_probe",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unordered"
+      }
+    }
+  ]
+}

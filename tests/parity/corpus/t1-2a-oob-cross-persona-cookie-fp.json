@@ -1,0 +1,159 @@
+{
+  "id": "t1-2a-oob-cross-persona-cookie-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "Rejecting FP: an OOB control twin and its probe bind as one principal across a renewed session cookie only when both arms are the same host-attested persona, carry no atom outside that persona's binding, withheld none, and the probe's moved cookie is the sole one the control's own 2xx Set-Cookie minted. A probe carrying another persona's cookie, another persona handle, a cookie the control never minted or minted twice, an unbound or liveness-ablated arm, or a renewal off a non-2xx control never binds.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback whose probe rode another principal's cookie than its control twin (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control ran under another principal or session, so the probe callback is not attributed to the URL alone."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/webhooks"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "urls": [
+          "https://control.kovo.invalid/"
+        ]
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "urls": [
+          "https://collector.kovo.invalid/t/probe"
+        ]
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-renewed-session-twin",
+      "side": "tp",
+      "route": "tp_renewed_session",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-cross-persona-cookie",
+      "side": "fp",
+      "route": "fp_cross_persona_cookie",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-other-persona-handle",
+      "side": "fp",
+      "route": "fp_other_persona_handle",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-cookie-never-minted",
+      "side": "fp",
+      "route": "fp_cookie_never_minted",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-cookie-minted-twice",
+      "side": "fp",
+      "route": "fp_cookie_minted_twice",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-probe-unbound",
+      "side": "fp",
+      "route": "fp_probe_unbound",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-probe-ablated",
+      "side": "fp",
+      "route": "fp_probe_ablated",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-renewed-off-failed-control",
+      "side": "fp",
+      "route": "fp_renewed_off_failed_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    }
+  ]
+}

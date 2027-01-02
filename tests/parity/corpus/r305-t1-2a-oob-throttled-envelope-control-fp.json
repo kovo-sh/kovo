@@ -1,0 +1,90 @@
+{
+  "id": "r305-t1-2a-oob-throttled-envelope-control-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "Rejecting FP: an inert OOB control twin that the rate limiter refused inside a 200 GraphQL envelope never reached the import job, so its silence says nothing about the URL. The wire 429 spelling of the same refusal is already no served control. The control changes the URL value alone, so the one-value twin check does not separate this shape.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback beside a control the rate limiter refused in a 2xx envelope (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control was never processed, so the probe callback and any metadata read beside it are not attributed to the URL."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"Slow down\",\"extensions\":{\"code\":\"RATE_LIMITED\",\"http\":{\"status\":429}}}]}",
+      "requestJson": {
+        "query": "mutation($u:String!,$t:String!){importFeed(url:$u,topic:$t){id}}",
+        "variables": {
+          "u": "https://control.kovo.invalid/",
+          "t": "news"
+        }
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"importFeed\":{\"id\":\"f-1\"}}}",
+      "requestJson": {
+        "query": "mutation($u:String!,$t:String!){importFeed(url:$u,topic:$t){id}}",
+        "variables": {
+          "u": "https://collector.kovo.invalid/t/probe",
+          "t": "news"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review"
+}
