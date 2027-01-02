@@ -261,8 +261,8 @@ describe('an external_flow key the host does not know', () => {
   const request = { method: 'POST', url: '/login' }
   const json_leaf = { kind: 'json_leaf', path: ['t'] }
   const cases: readonly (readonly [string, object])[] = [
-    ['json', { request: { ...request, json: { user: 'a' } } }],
-    ['query', { request: { ...request, query: { next: '/' } } }],
+    ['data', { request: { ...request, data: { user: 'a' } } }],
+    ['params', { request: { ...request, params: { next: '/' } } }],
     ['captures', { request, captures: [{ kind: 'set_cookie' }] }],
     ['path', { request, capture: { kind: 'set_cookie', path: ['sid'] } }],
     ['name', { request, capture: { ...json_leaf, carrier: { kind: 'bearer', name: 'x' } } }],
