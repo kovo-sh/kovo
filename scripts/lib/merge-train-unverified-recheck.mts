@@ -9,7 +9,7 @@
  *   1. every queued `unverified` ticket (but an emergency critical one, claimed alone at once) becomes
  *      `recheck_pending` (owned by this pid) under ONE queue lock: while it is pending no claim takes it, and
  *      the verified tickets behind it are claimed and batched. One whose check never ran for want of a node is claimed
- *      and batched with them: its landing check settles it, and the re-check here settles nothing then
+ *      too, in batches of its like: its landing check settles it, and the re-check here settles nothing then
  *      (merge-train-batch-size.mts `recheckPendingHold`; a dead owner reverts it to `unverified`);
  *   2. its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
