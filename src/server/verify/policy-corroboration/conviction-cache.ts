@@ -14,10 +14,56 @@
  *     aside to read the convicted one on today's evidence (`standsOnConvictedWitness`).
  */
 import { createHash } from 'node:crypto'
+import type { ReviewPacket } from '../../observability/post-loop-review.ts'
+import type { BriefedCase } from './attorney-runner.ts'
 import type { ReviewIntake } from './unified-intake.ts'
 import { reviewTermsOf } from './verdict-facts-shared.ts'
 
-type ReviewedEntry = Extract<ReviewIntake, { readonly kind: 'review' }>
+type ReviewEntry = Extract<ReviewIntake, { readonly kind: 'review' }>
+
+/** What is left to know of an intake decision once its case was answered: no recorded body. */
+type ReviewedEntry = Pick<
+  ReviewEntry,
+  | 'lead'
+  | 'question'
+  | 'shownDenials'
+  | 'shownIdentityKeys'
+  | 'suspectedGrantIds'
+  | 'claims'
+  | 'storedSink'
+  | 'disclosedMintSeal'
+> & {
+  readonly case: Pick<ReviewEntry['case'], 'effect' | 'bearing'> & {
+    readonly doc: Pick<ReviewEntry['case']['doc'], 'preWriteOwner'>
+  }
+}
+
+/** What an answered case is settled and recorded on. The bodies its reviewer could read are in the run store. */
+export type ReviewedCase = ReviewPacket &
+  Pick<
+    BriefedCase,
+    'lead' | 'question' | 'shownDenials' | 'shownIdentityKeys' | 'shown' | 'effect'
+  > & {
+    readonly entry: ReviewedEntry
+    /** The run timeline shows what the reviewer was first told. */
+    readonly brief: Pick<BriefedCase['brief'], 'system' | 'caseFile'>
+  }
+
+/** `c` without the bodies its conversation alone needed. */
+export function reviewedCaseOf(c: BriefedCase): ReviewedCase {
+  const { packetSha256, leadId, lead, question, shownDenials, shownIdentityKeys, shown } = c
+  const { suspectedGrantIds, claims, storedSink, disclosedMintSeal } = c.entry
+  const { effect, bearing, doc } = c.entry.case
+  const asked = { lead, question, shownDenials, shownIdentityKeys }
+  return {
+    ...{ packetSha256, leadId, ...asked, shown, effect: c.effect },
+    entry: {
+      ...{ ...asked, suspectedGrantIds, claims, storedSink, disclosedMintSeal },
+      case: { effect, bearing, doc: { preWriteOwner: doc.preWriteOwner } },
+    },
+    brief: { system: c.brief.system, caseFile: c.brief.caseFile },
+  }
+}
 
 declare const convictionKeyBrand: unique symbol
 /** The key a recorded conviction is stored under. */
@@ -55,7 +101,7 @@ export function convictionKeyOf(intakeHeadSha: string, entry: ReviewedEntry): Co
 
 /** The decision on `lead` with the witnesses that sealed `probeExchangeIds` set aside; `null`: it has no other. */
 export type DecideWithout = (
-  lead: ReviewedEntry['lead'],
+  lead: ReviewEntry['lead'],
   probeExchangeIds: ReadonlySet<string>,
 ) => ReviewIntake | null
 
@@ -65,7 +111,7 @@ export type DecideWithout = (
  * reach the convicted one too, so it is never hidden. An effect another lead claims as well keeps its own review.
  */
 function standsOnConvictedWitness(
-  entry: ReviewedEntry,
+  entry: ReviewEntry,
   intakeHeadSha: string,
   convicted: ReadonlySet<string>,
   decideWithout: DecideWithout,

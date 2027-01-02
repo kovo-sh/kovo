@@ -151,11 +151,12 @@ export function createStoredKisExchangeReader(
   }
 }
 
-/** One run's capsules in attempt order, those after attempt `afterAttempt` alone; with no `runId`, every run's. */
+/** One run's capsules in attempt order, those after attempt `afterAttempt` up to `throughAttempt`; with no `runId`, every run's. */
 export function listStoredKernelInputSnapshots(
   host: KernelSnapshotHost,
   runId?: string,
   afterAttempt = -1,
+  throughAttempt = Number.MAX_SAFE_INTEGER,
 ): KernelInputSnapshotRow[] {
   const cols =
     'id, run_id AS runId, attempt_index AS attemptIndex, oracle, op_id AS opId, outcome, reason_code AS reasonCode, ' +
@@ -164,7 +165,9 @@ export function listStoredKernelInputSnapshots(
     runId === undefined
       ? host.client.prepare(`SELECT ${cols} ORDER BY run_id, attempt_index`)
       : host.client.prepare(
-          `SELECT ${cols} WHERE run_id = ? AND attempt_index > ? ORDER BY attempt_index`,
+          `SELECT ${cols} WHERE run_id = ? AND attempt_index > ? AND attempt_index <= ? ORDER BY attempt_index`,
         )
-  return (runId === undefined ? q.all() : q.all(runId, afterAttempt)) as KernelInputSnapshotRow[]
+  return (
+    runId === undefined ? q.all() : q.all(runId, afterAttempt, throughAttempt)
+  ) as KernelInputSnapshotRow[]
 }

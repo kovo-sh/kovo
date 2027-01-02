@@ -261,6 +261,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     listSourceEvidencedFindingsForRun: () => [],
     recordPolicyCorroboratedAssessment: (_: string, l: StoredVerificationLead) =>
       void recorded.push(l.id),
+    transaction: <T>(write: () => T): T => write(),
     findingsRepo: { listRunBrokerOriginRows: () => [] },
     listEndpoints: () => [],
     listProjectSpecsFull: () => [],
