@@ -42,6 +42,7 @@ export type {
 export type {
   ProtocolSubOracle,
   ResolvedProtocolCustodySubGap,
+  RestrictedPremiseSubGap,
   SessionCookieCustodyGapFacts,
 } from './prove-reject-facts-protocol.ts'
 export type { RoundRejectFacts, RoundRejectKind } from './prove-reject-facts-union.ts'
