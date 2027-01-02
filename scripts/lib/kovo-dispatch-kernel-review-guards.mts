@@ -59,7 +59,11 @@ export function kernelReviewMemoHit(
   const reuse = memo.kind === 'hit' ? null : lookupKernelHashReuse(memoCtx, policy)
   const hit = memo.kind === 'hit' ? memo : reuse?.kind === 'hit' ? reuse : null
   const stale = hit ? memoStaleReason(memoCtx, hit.record.headSha) : null
-  const gateFailure = hit && !stale ? kernelGatesFailure(job, { spawnSync, opts }) : null
+  const head = () => branchHeadSha(memoCtx.repoRoot, job.branch, spawnSync)
+  const before = head()
+  const gate = hit && !stale ? kernelGatesFailure(job, { spawnSync, opts }) : null
+  // A red gate on a head that landed meanwhile says nothing about the memoized one; the chain refuses the moved branch.
+  const gateFailure = head() === before ? gate : null
   if (hit && stale === null && gateFailure === null) {
     const { fingerprint, reviewerId, headSha, branch } = hit.record
     if (reuse?.kind !== 'hit')
