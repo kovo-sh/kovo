@@ -78,6 +78,7 @@ export type {
   ResourceSampleTableRow,
   RetestRun,
   Run,
+  RunMissing,
   RunDetailOptions,
   RunEventPayload,
   RunShellIndexEntry,

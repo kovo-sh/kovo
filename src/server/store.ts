@@ -486,6 +486,7 @@ export class Store {
 
   // --- Runs Repository Facade ---
 
+  findRun(...args: Parameters<RunsRepository['findRun']>) { return this.runsRepo.findRun(...args) }
   run(...args: Parameters<RunsRepository['run']>) { return this.runsRepo.run(...args) }
   recover(...args: Parameters<RunsRepository['recover']>) { return this.runsRepo.recover(...args) }
   recordLabContainer(...args: Parameters<RunsRepository['recordLabContainer']>) { return this.runsRepo.recordLabContainer(...args) }
@@ -523,6 +524,7 @@ export class Store {
   workerList(...args: Parameters<RunsRepository['workerList']>) { return this.runsRepo.workerList(...args) }
   runnable() { return this.runsRepo.runnable() }
   runsWithPendingRetests() { return this.runsRepo.runsWithPendingRetests() }
+  findWorker(...args: Parameters<RunsRepository['findWorker']>) { return this.runsRepo.findWorker(...args) }
   worker(...args: Parameters<RunsRepository['worker']>) { return this.runsRepo.worker(...args) }
   saveThreatModel(...args: Parameters<RunsRepository['saveThreatModel']>) { return this.runsRepo.saveThreatModel(...args) }
   latestThreatModel(...args: Parameters<RunsRepository['latestThreatModel']>) { return this.runsRepo.latestThreatModel(...args) }

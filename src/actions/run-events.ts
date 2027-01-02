@@ -37,13 +37,9 @@ const yieldToEventLoop = () => new Promise<void>(resolve => setImmediate(resolve
 export function eventsResponse(request: Request, runId: string) {
   if (!id.safeParse(runId).success) return new Response('Invalid run ID.', { status: 400 })
   const db = store()
-  try {
-    db.run(runId)
-  } catch {
-    return new Response('Run not found.', { status: 404 })
-  }
+  if (!db.findRun(runId).ok) return new Response('Run not found.', { status: 404 })
   const runtime = getAppRuntime({ dataDir: db.directory })
-  // Fail closed: once `db.run` succeeded, a throw here is a tenant-isolation refusal. Opening the
+  // Fail closed: once `db.findRun` found it, a throw here is a tenant-isolation refusal. Opening the
   // stream with a null tenant would scope the kill switch to the global switch only, so answer 404
   // (no cross-tenant existence oracle) and never build the stream.
   let resolvedTenant: string

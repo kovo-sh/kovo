@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
+import { err } from '../src/server/core/fx/result.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
 import type { ExecCoordinatorTask } from '../src/server/orchestration/exec-exchange.ts'
@@ -234,11 +234,11 @@ test('clean twin: a deleted assignment row still revokes the job', t => {
 test('clean twin: a deleted run still aborts its job, coordinator and session', t => {
   const { store, execution, internals, runId, workerId, job, coordinatorTask, threatModelTask } =
     setup(t)
-  const originalRun = store.run.bind(store)
-  store.run = ((id: string) => {
-    if (id === runId) throw new RunNotFoundError()
+  const originalRun = store.findRun.bind(store)
+  store.findRun = ((id: string) => {
+    if (id === runId) return err({ kind: 'run_not_found' })
     return originalRun(id)
-  }) as Store['run']
+  }) as Store['findRun']
 
   execution.wake()
 
