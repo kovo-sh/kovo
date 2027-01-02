@@ -173,6 +173,12 @@ async function runCandidateAttempt(
     attempt.permitAtMs = deps.runtime.monotonicNow()
     armHardGuard(attempt.permitAtMs, timeouts.totalTimeoutMs)
   }
+  /** The run stopped this attempt: say why, unless an earlier reason is already latched. */
+  const stoppedByRun = (elapsedMs: number): CandidateAttemptOutcome => {
+    if (deps.metrics.terminationReason === 'completed')
+      deps.metrics.terminationReason = deps.horizon.remainingMs() <= 0 ? 'timed_out' : 'aborted'
+    return { ok: false, terminated: true, elapsedMs }
+  }
   const attemptSignal = AbortSignal.any(req.signal ? [deps.signal, turnController.signal, req.signal] : [deps.signal, turnController.signal])
   let opened: OpenProfileStream | null = null
   /** An attempt that failed with `error`, typed by the transport when a request was opened. */
@@ -267,11 +273,7 @@ async function runCandidateAttempt(
     const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
     const failed = result.stopReason === 'aborted' || result.stopReason === 'error'
     // Every provider window clamps to the run deadline, so at the deadline the provider's own timeout may report first.
-    if (failed && (deps.signal.aborted || deps.horizon.remainingMs() <= 0)) {
-      const expired = deps.horizon.remainingMs() <= 0
-      if (deps.metrics.terminationReason === 'completed') deps.metrics.terminationReason = expired ? 'timed_out' : 'aborted'
-      return ok({ ok: false, terminated: true, elapsedMs })
-    }
+    if (failed && (deps.signal.aborted || deps.horizon.remainingMs() <= 0)) return ok(stoppedByRun(elapsedMs))
     if (result.stopReason === 'aborted') {
       if (req.signal?.aborted) return ok({ ok: false, terminated: true, elapsedMs }) // stage-scoped cap: never a provider failure, never a run stop
       if (attempt.preempted) return ok(preemptedOutcome(elapsedMs))
@@ -302,10 +304,7 @@ async function runCandidateAttempt(
     }
     // `assertRunLimit` already latched why: the run refused this send, the provider never failed it.
     if (error instanceof RunLimitError) return ok({ ok: false, terminated: true, elapsedMs })
-    if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) {
-      deps.metrics.terminationReason = deps.horizon.remainingMs() <= 0 ? 'timed_out' : 'aborted'
-      return ok({ ok: false, terminated: true, elapsedMs })
-    }
+    if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) return ok(stoppedByRun(elapsedMs))
     if (req.signal?.aborted) return ok({ ok: false, terminated: true, elapsedMs })
     if (attempt.preempted) return ok(preemptedOutcome(elapsedMs))
     return ok(failedOutcome(error, elapsedMs))
@@ -411,6 +410,13 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       } catch { /* telemetry is additive; the ledger's effective deadline stays authoritative */ }
     }
   }
+  /** Counts a re-send, or the wait before one, in the run's saved numbers and the turn's tally; never as a call. */
+  const noteResend = (
+    tally: LlmTurnTally, { id, name, model }: ResolvedModelProfile, event: { readonly retried: true } | { readonly retryWaitMs: number },
+  ): void =>
+    createTelemetryEmitter({ runId: deps.run.id, onTelemetry: tally.observe }, { profileId: id, providerName: name, model })?.({
+      ...event, countCall: false,
+    })
   const serveTurn = async (req: Option7TurnRequest, tally: LlmTurnTally): Promise<TurnResult> => {
     if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
     const oneShotPlanner = isOneShotPlannerRequest(req)
@@ -481,6 +487,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       let outcome: CandidateAttemptOutcome
       // Sent once, or twice after a peak-load rejection or error frame: the first is no health evidence.
       for (let sends = 0; ; sends += 1) {
+        if (sends > 0 || (single && i > 0)) noteResend(tally, candidate, { retried: true })
         attempt = {
           controller: new AbortController(), startedAtMs: deps.runtime.monotonicNow(), preemptible: !oneShotPlanner,
           failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false, permitAtMs: null,
@@ -519,8 +526,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         })
         if (waitedMs === null) break
         peakLoadRetries += 1
-        tally.bump(LLM_COUNTERS.retries)
-        tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
+        noteResend(tally, candidate, { retryWaitMs: waitedMs })
         creditDiscarded(req, tally, candidate, attempt, outcome)
         if (deps.checkRunLimit() !== null || req.signal?.aborted || deps.signal.aborted) return terminated()
         if (deps.horizon.remainingMs() <= 0) { deps.metrics.terminationReason = 'timed_out'; return terminated() }
@@ -599,7 +605,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       // preempted hop is one coordinated switch off the sibling's single fault (the cascade counts as ONE failover).
       const hopCause = hopCauseOf(single, outcome.preempted === true)
       const hopCounter = hopFailoverCounter(hopCause)
-      if (nextCandidate && hopCounter !== null) tally.bump(hopCounter)
+      // A retry is counted where it is sent: a run that stops during the backoff sends none.
+      if (nextCandidate && hopCounter !== null && hopCounter !== LLM_COUNTERS.retries) tally.bump(hopCounter)
       if (nextCandidate && outcome.preempted) {
         const detail = { assetId: req.asset.assetId, turn: req.turn, profileId: candidate.id }
         bumpTraceCounter(deps, PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER, detail)
@@ -609,14 +616,14 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       if (single) {
         if (!nextCandidate) break // retry budget spent: nothing left to back off for
         const waitedMs = await waitSingleProfileRetry(deps, req, candidate.id, kind, outcome.retryAfterMs ?? null, i + 1)
-        tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
+        noteResend(tally, candidate, { retryWaitMs: waitedMs })
       } else if (!nextCandidate && (transient || outcome.hard === true)) {
         // Routed hops exhausted while untried siblings cool: wait for the soonest recovery and re-route to it.
         const wait = await awaitCoolingSibling({
           ...deps, req, circuit: circuitRouter, hardFailed, pool: deps.pool.filter(holdsPrompt), tried,
         })
         if (wait) {
-          tally.bump(LLM_COUNTERS.retryWaitMs, wait.waitedMs)
+          noteResend(tally, candidate, { retryWaitMs: wait.waitedMs })
           if (deps.checkRunLimit() !== null || req.signal?.aborted || deps.signal.aborted) return terminated()
           plan.push(...wait.next)
         }
