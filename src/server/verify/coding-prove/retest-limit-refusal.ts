@@ -13,8 +13,6 @@ export const RATE_LIMITED_STATUS = 429
 
 /** The kernel held the limit before and after the varied request, and that request did not pass it. */
 const LIMIT_NOT_LIFTED = 'stated_limit_varied_not_allowed' satisfies AppStatedLimitsRejectCode
-/** A deleted evaluator's code (586ccd4850): the valid sign-in right after the password guesses failed. Nothing emits it. */
-const SIGN_IN_AFTER_GUESSES_FAILED = 'anti_abuse_valid_control_failed'
 
 /**
  * The limited request got a `2xx` in this round before its first `429`, for the same account. Without that, somebody else
@@ -39,13 +37,6 @@ export function isLimitRefusal(
 ): boolean {
   const at = timeline.findIndex(hop => hop.exchangeId === probeExchangeId)
   const isThrottled = (i: number): boolean => timeline[i]?.status === RATE_LIMITED_STATUS
-  switch (code) {
-    case LIMIT_NOT_LIFTED:
-      // The same proof also lifts a `401` / `403`: there, a `429` on the varied request alone decides nothing.
-      return at > 0 && [at - 1, at, at + 1].every(isThrottled)
-    case SIGN_IN_AFTER_GUESSES_FAILED:
-      return at >= 0 && isThrottled(at)
-    default:
-      return false
-  }
+  // The same proof also lifts a `401` / `403`: there, a `429` on the varied request alone decides nothing.
+  return code === LIMIT_NOT_LIFTED && at > 0 && [at - 1, at, at + 1].every(isThrottled)
 }
