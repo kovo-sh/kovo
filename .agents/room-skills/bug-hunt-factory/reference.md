@@ -52,7 +52,7 @@ Every lens prompt MUST:
   `siblingSweeps`) so remote workers need neither shell nor local scratch files, and list `knownOpenFingerprints` + `knownFixedFingerprints`;
 - enforce slice-only reads (`Grep`/`Glob` first, `Read` in 50–150 line ranges; zero raw debug dumps, benchmark logs, or
   concrete probe strings);
-- return structured rows only:
+- return structured rows only (P0/P1 only for [serious bugs](SKILL.md#step-3b--prosecutor-pass)):
   `{ severity: P0|P1|P2, file, line, symbol, class, summary, failureScenario, confidence }`
   (`class` = short kebab-case failure class: `lost-update`, `lease-leak`, `silent-catch`, `unbounded-cap`, `over-veto`, `recall-drop`, ...;
   `over-veto` and `recall-drop` rows also carry `tpTwin` and `cleanTwin`: one-line exchange summaries of the rejected true positive and its clean twin).
