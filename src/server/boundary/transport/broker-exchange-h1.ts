@@ -56,6 +56,7 @@ import {
   isDocumentNavigation,
 } from './broker-document-navigation.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
+import { ANSWER_READ_TERMS } from './persona-custody-host.ts'
 import { carriedJarCookieCount, carriedLoginHeaders, loginRideOf } from './broker-token-alone.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
@@ -509,9 +510,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       const store = this.options.storage ?? grant.storage
       store?.event(s.telemetryRunId, 'broker.credential_place.read_failed', message, detail)
     }
-    // The reads belong to this request: they enter the hold it is in, and each has as long as the request itself.
-    const terms = { round: 'none', lane: 'none', hold: 'its_hold', time: 'its_time' } as const
-    const io = { personaHandle: persona.handle, persona, request: req, terms }
+    const about = { personaHandle: persona.handle, persona, request: req }
+    const io = { ...about, terms: ANSWER_READ_TERMS }
     const refused = { sent: sent.place, status: isRead ? s.response.status : null }
     const learned = await this.credentialPlaces.learn(
       { runKey: this.resolveScopeRunKey(req, grant), persona, url },

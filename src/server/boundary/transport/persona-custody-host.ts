@@ -192,6 +192,11 @@ export const LIVENESS_TERMS: HostRequestTerms = {
   ...{ round: 'none', lane: 'none', hold: 'its_hold_on_its_origin', time: 'default' },
 }
 
+/** A read that settles its request's own answer: it enters the hold that request is in, and has as long. */
+export const ANSWER_READ_TERMS: HostRequestTerms = {
+  ...{ round: 'none', lane: 'none', hold: 'its_hold', time: 'its_time' },
+}
+
 /** What a host read of one broker exchange is sent with (`CustodyHost`, `BrokerH1ExchangeBase.askCredentialPlace`). */
 export interface HostReadIo {
   readonly personaHandle: string

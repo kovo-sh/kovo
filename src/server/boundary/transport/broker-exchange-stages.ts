@@ -13,7 +13,7 @@ import { classifyBrokerSession } from './broker-session-liveness.ts'
 import { personaLoginKey, SessionEndRoutes } from './broker-session-generations.ts'
 import { clearedAtIn, On, type RiddenLogin, riddenLoginOf } from './login-machine.ts'
 import type { CustodyExchange, RunPersonaCustodyBinding } from './persona-auth-custody-types.ts'
-import { type CustodyHost, readFirstHop } from './persona-custody-host.ts'
+import { ANSWER_READ_TERMS, type CustodyHost, readFirstHop } from './persona-custody-host.ts'
 import type { PersonaPoolRotation } from '../auth/persona-auth-types.ts'
 import { sessionCookieEffect } from './persona-death-attribution.ts'
 import { deriveVaultSessionLifecycleRoutes } from '../auth/vault-auth-custody-facts.ts'
@@ -804,13 +804,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         const { status, respHeaders } = res
         return { status, respHeaders, captured: readCompleteBrokerBody(res) }
       }
-      // The reads belong to this request: they enter the hold it is in, and have as long as the request itself.
-      const terms = {
-        round: 'its_round',
-        lane: 'none',
-        hold: 'its_hold',
-        time: 'its_time',
-      } as const
+      const terms = { ...ANSWER_READ_TERMS, round: 'its_round' } as const
       const io = { personaHandle, persona, request: req, terms, send }
       const hop = await readFirstHop(io, { origin, pathAndQuery, template: pathAndQuery }, as)
       if (got.answer === null) throw new Error('the read captured no answer')
