@@ -177,13 +177,20 @@ export async function stopFailedServer(ctx, config) {
   return res.code === 0 ? { kind: 'stopped' } : { kind: 'failed', reason: dockerFailure('`docker stop`', res).message.replace(/\.$/, '') }
 }
 
-/**
- * The error of a server that refused. @param {object} ctx @param {StackConfig} config @param {string} refusal
- * @returns {Promise<CliError>}
- */
+/** A server that refused. After an update, `orLabsAsBefore` in `stack-back.mjs` adds how to use the version before again. */
+export class RefusedError extends CliError {
+  /** @param {string} refusal @param {StackConfig} config @param {boolean} isStopped */
+  constructor(refusal, config, isStopped) {
+    const now = isStopped ? 'Kovo stopped the server, so that it does not try again and again. ' : ''
+    super(`Kovo's server did not start. ${refusal}`, { hint: `${now}Once this is solved, run the same command again.` })
+    this.config = config
+    this.isStopped = isStopped
+  }
+}
+
+/** @param {object} ctx @param {StackConfig} config @param {string} refusal @returns {Promise<RefusedError>} */
 export async function refusedError(ctx, config, refusal) {
-  writeState(config.home, { refusal })
+  writeState(config.home, { refusal, versionBefore: null })
   const { kind } = await stopFailedServer(ctx, config)
-  const now = kind === 'stopped' ? 'Kovo stopped the server, so that it does not try again and again. ' : ''
-  return new CliError(`Kovo's server did not start. ${refusal}`, { hint: `${now}Once this is solved, run the same command again.` })
+  return new RefusedError(refusal, config, kind === 'stopped')
 }

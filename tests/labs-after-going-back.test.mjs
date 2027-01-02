@@ -237,6 +237,39 @@ test('when Docker does not list the labs, neither --back nor a failed update say
   readyForOlder(pc, said)
 })
 
+test('--back that makes a lab ready also says that the log of the database does not fit on the disk', async t => {
+  const pc = await sickUpdate(t)
+  Object.assign(pc.data, { refusal: 'The disk is too full.', logFits: false })
+  const { envelope, said } = await back(pc)
+  assert.equal(envelope.status, 'ok', said)
+  assert.match(
+    envelope.data.message,
+    /No version of Kovo opens the database as it is now before its disk has room/,
+  )
+})
+
+test('when Docker does not show one lab, a failed update names --back first, which can still make that lab ready', async t => {
+  const pc = await sickUpdate(t)
+  const { runner } = pc.world
+  const ids = pc.labs.look(pc.rest.project).map(({ id }) => id)
+  let asked = 0
+  pc.world.runner = async (cmd, args, options) => {
+    if (!args.includes('inspect') || !args.some(word => ids.includes(word)))
+      return runner(cmd, args, options)
+    asked += 1
+    return { code: 1, stdout: '', stderr: 'the layer is locked' }
+  }
+  for (const refusal of [null, 'The disk is too full for that update.']) {
+    pc.data.refusal = refusal
+    const { envelope, said } = await pc.up()
+    assert.equal(envelope.status, 'error', said)
+    const [first] = commandsOf(envelope)
+    assert.match(first, /^kovo upgrade --back/, said)
+  }
+  assert.ok(asked > 0)
+  assert.deepEqual(stands(pc, pc.rest.project), HELD)
+})
+
 test('a failed update names the labs that stay held, also when --back has nothing to do', async t => {
   const pc = await sickUpdate(t)
   for (const project of [pc.shopProject, pc.rest.project]) pc.labs.remove(project)
@@ -249,6 +282,21 @@ test('a failed update names the labs that stay held, also when --back has nothin
   )
   assert.doesNotMatch(message, /needs no more/)
   namesHeld(pc, message)
+  const [install] = commandsOf(envelope)
+  assert.ok(install !== undefined && !install.includes('--back'), said)
+  // A long message is cut at its end: the labs come after the advice.
+  assert.match(message, /Inspect `kovo logs.* stays off, because/)
+
+  // The same when the new server refused the update.
+  pc.data.refusal = 'The disk is too full for that update.'
+  const refused = (await pc.up()).envelope
+  assert.match(
+    refused.data.message,
+    /too full for that update\. Until .* nothing lost, .* To install/,
+  )
+  namesHeld(pc, refused.data.message)
+  const named = commandsOf(refused)
+  assert.ok(named.length > 0 && !named.some(line => line.includes('--back')), named.join('\n'))
 })
 
 test('a lab that the version before started goes on when this one comes back, and one that Docker started by itself stops', async t => {

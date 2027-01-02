@@ -29,10 +29,11 @@ import {
   logOf,
   olderCopy,
   PLACED,
-  RAW,
   ranFirst,
+  RAW,
   RC,
   RELEASE,
+  threeVersions,
   TOKEN,
   updated,
   wordsOf,
@@ -410,14 +411,17 @@ test('an update whose change meets a full disk names the disk each time, and goe
   }
   Object.assign(pc.docker, { room: size * 1.5, sick: true, changes: false, onStart: full })
   for (const starts of [1, 2]) {
-    const { status, data } = await pc.json()
+    const { status, data, remediation } = await pc.json()
     assert.deepEqual([status, pc.docker.starts, pc.name()], ['error', starts, 'before'])
     assert.match(
       data.message,
-      /did not become healthy .*The disk may be too full .* may need about \d+ MB, and about \d+ MB of that is missing on the disk with Kovo's data\.$/,
+      /did not become healthy .*The disk may be too full .* may need about \d+ MB, and about \d+ MB of that is missing on the disk with Kovo's data\. Until that is solved, you can use the version before again /,
     )
-    assert.doesNotMatch(data.message, /going back needs no more/)
+    assert.deepEqual(commands({ remediation }), [EARLIER, `kovo up --dir ${pc.home} --json`])
   }
+  const up = await started(pc, UP)
+  assert.deepEqual(up.inEnvelope, [EARLIER, `kovo up --dir ${pc.home} --json`])
+  assert.match(up.said, /Inspect `kovo logs --service kovo`/)
   Object.assign(pc.docker, { room: size * 2.1, sick: false, changes: true, onStart: () => {} })
   assert.equal((await pc.json()).status, 'ok')
   assert.deepEqual([pc.saved().formerServers.from, pc.name()], [null, 'before'])
@@ -476,14 +480,12 @@ test('a server that refuses says why at once, in its own words, and is stopped; 
       pc.docker.says = logOf(error)
       const { stdout, error: failed, waited } = await pc.upgrade({ json: true }, { up })
       const said = up ? failed.message : JSON.parse(stdout).data.message
-      assert.equal(said, `Kovo's server did not start. ${error.message}`)
+      assert.ok(said.startsWith(`Kovo's server did not start. ${error.message} Kovo stopped`), said)
       assert.equal(waited, 0, 'nobody waits for what cannot come')
       assert.deepEqual(pc.docker.stopped, [`${pc.saved().project}-kovo-1`])
       assert.ok(!`${stdout}${failed?.message}${failed?.hint}`.includes(TOKEN))
-      assert.equal(
-        refusedStart(pc.home, 'kovo setup --json'),
-        `An update of Kovo is not finished: its new server did not start. ${error.message} Once this is solved, \`kovo setup --json\` goes on.`,
-      )
+      const later = `An update of Kovo is not finished: its new server did not start. ${error.message} Once this is solved, \`kovo setup --json\` goes on. `
+      assert.ok(refusedStart(pc.home, 'kovo setup --json').startsWith(later))
       assert.ok(!JSON.stringify(pc.saved()).includes(TOKEN))
     }
 
@@ -505,6 +507,125 @@ test('a server that refuses says why at once, in its own words, and is stopped; 
   assert.equal((await pc.json()).status, 'ok')
 })
 
+test('an update that the new server refuses names the line of the version before, which lost nothing; --back would only name it too', async t => {
+  const [error] = await refusals(t)
+  const installs = version =>
+    `curl -fsSL ${RAW}/v${version}/install/install.sh | KOVO_INSTALL_REF=v${version} sh -s -- --no-setup`
+  const global = version => `npm install -g @kovo-sh/cli@${version}`
+  for (const [folder, version, isWhole, line] of [
+    [NPX, '0.0.6', true, npx('0.0.6')],
+    [NPX, '0.0.7-rc.1', true, npx('0.0.7-rc.1')],
+    [NPX, '0.0.7-rc.3', true, npx('0.0.7-rc.3')],
+    [PLACED, '0.0.6', true, npx('0.0.6')],
+    [PLACED, '0.0.7-rc.1', false, installs('0.0.7-rc.1')],
+    [PLACED, '0.0.7-rc.3', false, installs('0.0.7-rc.3')],
+    [GLOBAL, '0.0.6', false, global('0.0.6')],
+    [GLOBAL, '0.0.7-rc.1', false, global('0.0.7-rc.1')],
+    [GLOBAL, '0.0.7-rc.3', false, global('0.0.7-rc.3')],
+  ]) {
+    const ran = version === '0.0.6' ? ranFirst : pc => pc.ran(version)
+    const pc = await updated(t, { folder, ran })
+    const dir = `--dir ${pc.home}`
+    const lines = isWhole ? [`${line} ${dir}`] : [line, `kovo up ${dir} --json`]
+    Object.assign(pc.docker, { sick: true, changes: false, says: logOf(error) })
+    for (const command of [UPGRADE, UP]) {
+      const about = `${version} in ${folder}, ${command}`
+      const { said, answer, inEnvelope } = await started(pc, command)
+      assert.deepEqual([answer[0], inEnvelope], ['error', lines], about)
+      const back = `Until that is solved, you can use the version before again with nothing lost, because the update did not change Kovo's database. To install Kovo v${version}, run \`${lines[0]}\``
+      const stopped = 'Kovo stopped the server, so that it does not try again and again.'
+      const again = 'Once this is solved, run the same command again.'
+      const start = `Kovo's server did not start. ${error.message} ${stopped} ${again} ${back}`
+      assert.ok(said.startsWith(start), `${about}: ${said}`)
+      const later = await status(pc)
+      assert.ok(later.includes(`\`kovo setup --json\` goes on. ${back}`), `${about}: ${later}`)
+      assert.ok(!`${said}${later}${JSON.stringify(pc.saved())}`.includes(TOKEN))
+    }
+    const asked = await pc.json({ back: true, yes: true })
+    assert.equal(asked.status, 'error')
+    assert.match(asked.data.message, /The version before can open the database as it is\./)
+    assert.ok(asked.data.message.includes(`run \`${lines[0]}\``), asked.data.message)
+    assert.equal(pc.name(), 'before')
+  }
+})
+
+test('a refusal names the version before only after an update that left the database alone, and --back when that server may still run', async t => {
+  const [error, , logged] = await refusals(t)
+  const refuses = { sick: true, changes: false, says: logOf(error) }
+  const plain = {
+    said: `Kovo's server did not start. ${error.message}`,
+    named: [],
+    later: `Kovo is not running: its server did not start. ${error.message} Once this is solved, \`kovo setup --json\` goes on.`,
+  }
+  const pc = await updated(t)
+  assert.equal((await pc.json()).status, 'ok')
+  Object.assign(pc.docker, refuses)
+  for (const command of [UPGRADE, UP]) {
+    const { said, named } = await started(pc, command)
+    assert.deepEqual({ said, named, later: await status(pc) }, plain, 'the same version')
+  }
+
+  const changed = await updated(t)
+  Object.assign(changed.docker, { sick: true })
+  await changed.json({ wait: false })
+  Object.assign(changed.docker, refuses)
+  const { said, named } = await started(changed, UPGRADE)
+  assert.deepEqual([said, named], [plain.said, []], 'the version before could not open it')
+  assert.doesNotMatch(await status(changed), /version before/)
+
+  // Finished work is still in SQLite's log and does not fit into the file: the version before would refuse that too.
+  const full = await updated(t)
+  const path = join(full.docker.data, 'kovo.sqlite')
+  const { size } = statSync(path)
+  const client = openSqliteDatabase(path)
+  t.after(() => client.close())
+  client.exec(`PRAGMA wal_autocheckpoint = 0; CREATE TABLE more AS SELECT zeroblob(${size}) AS x`)
+  const onStart = () => void (full.docker.room = 0)
+  Object.assign(full.docker, { ...refuses, says: logOf(logged), onStart })
+  const answer = await started(full, UPGRADE)
+  assert.deepEqual(
+    [answer.said, answer.named],
+    [`Kovo's server did not start. ${logged.message}`, []],
+  )
+  const { message } = (await full.json({ back: true, yes: true })).data
+  assert.match(
+    message,
+    /No version of Kovo opens the database as it is now before its disk has room/,
+  )
+  assert.ok(!message.includes(EARLIER), message)
+
+  const runs = await updated(t)
+  Object.assign(runs.docker, { ...refuses, stopFails: true })
+  const still = await started(runs, UPGRADE)
+  assert.deepEqual(still.named, [`kovo upgrade --back --dir ${runs.home} --json`])
+
+  // On a full disk Docker may not start the look either.
+  const unseen = await updated(t)
+  Object.assign(unseen.docker, { ...refuses, lookFails: true })
+  const blind = await started(unseen, UPGRADE)
+  assert.equal(blind.named[0], EARLIER)
+  assert.doesNotMatch(blind.said, /did not change/)
+  assert.match(blind.said, /If that version cannot open the database, go on with this one: nothing/)
+})
+
+test('the question of --back names the disk, when an earlier version fits the database but not before its log does', async t => {
+  const pc = await threeVersions(t)
+  pc.reset(STORE_SCHEMA_VERSION - 1, STORE_SCHEMA_VERSION, STORE_SCHEMA_VERSION)
+  for (const update of [pc.second, pc.third]) assert.equal((await update.json()).status, 'ok')
+  const path = join(pc.docker.data, 'kovo.sqlite')
+  const { size } = statSync(path)
+  const client = openSqliteDatabase(path)
+  t.after(() => client.close())
+  client.exec(`PRAGMA wal_autocheckpoint = 0; CREATE TABLE more AS SELECT zeroblob(${size}) AS x`)
+  pc.docker.room = 0
+  const { status, data } = await pc.third.json({ back: true, force: true }, { serverUp: true })
+  assert.equal(status, 'needs_human')
+  assert.match(
+    data.message,
+    /can open the database as it is, with nothing lost\. \S.* No version of Kovo opens the database as it is now before its disk has room/,
+  )
+})
+
 const UP = 'up'
 const UPGRADE = 'upgrade'
 /** One start with this command: what it says to do, and the commands it names. */
@@ -512,7 +633,7 @@ async function started(pc, command) {
   if (command === UPGRADE) {
     const { status: how, exitCode, data, remediation } = await pc.json()
     const named = commands({ remediation })
-    return { said: data.message, named, answer: [how, exitCode, data.next] }
+    return { said: data.message, named, inEnvelope: named, answer: [how, exitCode, data.next] }
   }
   const { error } = await pc.upgrade({}, { up: true })
   // What `kovo up --json` makes of it.
@@ -521,8 +642,10 @@ async function started(pc, command) {
   let stdout = ''
   const ctx = createContext({ env: {}, stdout: text => (stdout += text) })
   await onboardingCommand(ctx, { json: true }, UP, () => Promise.reject(error))
-  const { status: how, exitCode, data } = JSON.parse(stdout)
-  return { said: error.message, named: commands(error), answer: [how, exitCode, data.next] }
+  const { status: how, exitCode, data, remediation } = JSON.parse(stdout)
+  const inEnvelope = commands({ remediation })
+  const answer = [how, exitCode, data.next]
+  return { said: error.message, named: commands(error), inEnvelope, answer }
 }
 const status = pc => pc.upgrade({}, { status: true })
 
