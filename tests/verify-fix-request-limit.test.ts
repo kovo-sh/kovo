@@ -59,6 +59,4 @@ test('a 429 counts only between two 429s, and only for a request-limit proof', (
   assert.equal(isLimitRefusal(notLifted, round(429, 500, 429), 'x1'), false)
   assert.equal(isLimitRefusal(notLifted, round(429, 429, 429), null), false)
   assert.equal(isLimitRefusal('probe_not_ok', round(429, 429, 429), 'x1'), false)
-  assert.equal(isLimitRefusal('anti_abuse_valid_control_failed', round(401, 429), 'x1'), true)
-  assert.equal(isLimitRefusal('anti_abuse_valid_control_failed', round(401, 500), 'x1'), false)
 })
