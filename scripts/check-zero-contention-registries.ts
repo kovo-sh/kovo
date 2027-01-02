@@ -93,6 +93,8 @@ type RegistrySpec =
 const PARITY_PIN_TEST = 'tests/kernel-parity-pin.test.ts'
 /** The NO-SCRIPT-BLOAT plugin whose allowlists are frozen shrink-only. */
 const NO_SCRIPT_BLOAT = 'scripts/static-invariants/no-script-bloat.mts'
+/** The live-part check whose two exception lists only shrink. */
+const LIVE_PARTS = 'scripts/lib/check-unwired-capability-ports.ts'
 const ROUTE_BRANCH_REMEDIATION =
   'declare the route behavior on its own row (oracles/<canonical>.route.ts, e.g. `isolation` / `nonAuthz`) or its ' +
   'per-item module instead of branching on a route canonical / settlement kind'
@@ -129,6 +131,23 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
       'add a custody builder (src/server/verify/coding-prove/projector/builders/<kind>.ts), with a host preparation ' +
       '(preparations/<kind>.ts) for whatever it must send and a sub-route as its oracles/<name>.variant.ts, then ' +
       '`node scripts/gen-oracle-module-index.mts --write`, instead of a prove-host arm table',
+  },
+  // Live parts that missed their reader or their writer when `check-unwired` began to look for both.
+  {
+    id: 'unread-live-parts',
+    file: LIVE_PARTS,
+    kind: 'array_literal_elements',
+    anchor: 'UNREAD_LIVE_PARTS',
+    ceiling: 33,
+    remediation: 'read the live part in product code or delete it instead of adding an exception',
+  },
+  {
+    id: 'unfilled-live-parts',
+    file: LIVE_PARTS,
+    kind: 'array_literal_elements',
+    anchor: 'UNFILLED_LIVE_PARTS',
+    ceiling: 68,
+    remediation: 'fill the live part in product code or delete it instead of adding an exception',
   },
   // NO-SCRIPT-BLOAT shrink-only allowlists (each ceiling: the exact count when the lock landed).
   {
