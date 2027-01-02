@@ -24,6 +24,7 @@ import {
   inertMintOf,
   type RoundPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
+import { calledBinding } from './prove-browser-exec-clean-pages.ts'
 import { XSS_STORED } from './prove-browser-exec-judged-class.ts'
 import {
   activeDialOf,
@@ -135,9 +136,6 @@ interface StoredPair {
   readonly writer: (persona: string, exchangeId: string) => BrowserWriterPrivilege
 }
 
-const calledBinding = (r: BrowserAttestationRecord): boolean =>
-  r.callbackCount > 0 || r.rejectedAttempts > 0
-
 /** A silent twin no kernel pairs with `probe`: an error page, another page, or one never seen settled. */
 const unusableTwin = (probe: BrowserAttestationRecord, twin: BrowserAttestationRecord): boolean =>
   (twin.documentLoad != null && !isHttp2xx(twin.documentLoad.status)) ||
@@ -145,19 +143,23 @@ const unusableTwin = (probe: BrowserAttestationRecord, twin: BrowserAttestationR
   storedTwinParityDrift(probe, twin, probe.attestationNonce) !== null
 
 /**
- * Note that a round on its own fork proved a stored execution across two users and lacks nothing but a usable clean twin:
- * its runner then replays it. A twin that called the binding at all never asks for another one.
+ * The pair proved a stored execution across two users on the round's own fork and lacks nothing but a usable clean twin.
+ * A twin that called the binding at all never asks for another one.
  */
-export function demandSiblingReplay(state: Pick<RoundState, 'fork'>, pair: StoredPair): void {
-  const { fork } = state
+export function lacksOnlyUsableTwin(state: Pick<RoundState, 'fork'>, pair: StoredPair): boolean {
   const { probe, twin, write } = pair
-  if (fork.sibling.kind !== 'none' || activeDialOf(fork).kind !== 'fork') return
-  if (pair.vulnClass !== XSS_STORED || write === undefined || probe.callbackCount === 0) return
-  if (write.actorPersona === probe.persona) return
+  if (activeDialOf(state.fork).kind !== 'fork') return false
+  if (pair.vulnClass !== XSS_STORED || write === undefined || probe.callbackCount === 0)
+    return false
+  if (write.actorPersona === probe.persona) return false
   const writer = pair.writer(write.actorPersona, write.exchangeId)
-  if (writer !== 'low' && writer !== 'anon') return
-  if (twin !== null && (calledBinding(twin) || !unusableTwin(probe, twin))) return
-  fork.sibling = { kind: 'demanded' }
+  if (writer !== 'low' && writer !== 'anon') return false
+  return twin === null || (!calledBinding(twin) && unusableTwin(probe, twin))
+}
+
+/** Ask the round's runner for a harmless-sibling replay, once the whole round found no usable clean twin. */
+export function demandSiblingReplay({ fork }: Pick<RoundState, 'fork'>): void {
+  if (fork.sibling.kind === 'none') fork.sibling = { kind: 'demanded' }
 }
 
 /**

@@ -294,21 +294,19 @@ export function silentCandidateOf<C extends { readonly probe: SweptRender }>(
 type RenderedCandidate = Extract<RenderSweepCandidate, { readonly probe: SweptRender }>
 
 /**
- * The round's probe: an attested render (paired with its pre-write twin first), else the most telling paired silent one,
- * else a page that refused its viewer, so the round names that answer.
+ * The pages a round is judged on: every one that executed (those paired with a pre-write twin first), else the most
+ * telling paired silent one, else a page that refused its viewer, so the round names that answer.
  */
-export function sweptProbeCandidate(
+export function sweptProbeCandidates(
   all: readonly RenderSweepCandidate[],
-): RenderedCandidate | null {
+): readonly RenderedCandidate[] {
   const paired = all.filter(c => c.kind === 'paired')
-  const attested = (c: RenderedCandidate) => c.probe.attestation.callbackCount > 0
-  return (
-    paired.find(attested) ??
-    all.filter(c => c.kind === 'probe_only').find(attested) ??
-    silentCandidateOf(paired) ??
-    all.find(c => c.kind === 'probe_unserved') ??
-    null
+  const executed = [...paired, ...all.filter(c => c.kind === 'probe_only')].filter(
+    c => c.probe.attestation.callbackCount > 0,
   )
+  if (executed.length > 0) return executed
+  const silent = silentCandidateOf(paired) ?? all.find(c => c.kind === 'probe_unserved')
+  return silent === undefined ? [] : [silent]
 }
 
 type PageReading = Pick<

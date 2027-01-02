@@ -19,6 +19,7 @@ import {
   sealHostBrowserExecRound,
   sweptNavigationsOf,
 } from '../prove-browser-exec-settlement.ts'
+import type { SealedBrowserExecRound } from '../prove-causal-browser-exec-producer.ts'
 import { revisitedPairOf, storedSinkViewOf } from '../prove-browser-exec-visitor-replay.ts'
 import { findHandlePlantingWrites } from '../prove-browser-planting-write.ts'
 import { credentialFingerprintOf } from '../prove-host-core.ts'
@@ -40,13 +41,16 @@ function committedNonceWriteOf(state: RoundState): RecordedProveExchange | null 
 }
 
 export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, input }) => {
-  const round = await sealHostBrowserExecRound(core, state, input)
-  // The round's one evaluation: its reason plans the re-arm, and the builder commits it.
   const buffer = openJudgeBuffer(core)
-  const judged = buffer.settle(port => judgeBrowserExec(port, round))
+  const hold = (sealed: SealedBrowserExecRound) =>
+    buffer.hold(port => judgeBrowserExec(port, sealed))
+  const round = await sealHostBrowserExecRound(core, state, input, hold)
+  // The one evaluation the round stands on: its reason plans the re-arm, and the builder commits it.
+  const judged = buffer.adopt(round.held, round.held.value)
   const write = committedNonceWriteOf(state)
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const view = storedSinkViewOf(round)
+  // A rejected round's reason (the pair `rejectRank` picked) only plans the re-arm; it never confirms.
   const plan = planStoredSinkArm({
     rejectCode: judged.confirmed ? null : judged.reasonCode,
     write,
@@ -74,8 +78,8 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
     },
     revisitAs: (parent, persona, view) =>
       revisitedPairOf(parent, roundRenderSweepOf(core, parent), persona, view),
-    seal: sub => sealHostBrowserExecRound(core, sub, input),
-    judge: sealed => buffer.hold(port => judgeBrowserExec(port, sealed)).value,
+    seal: sub => sealHostBrowserExecRound(core, sub, input, hold),
+    judge: sealed => hold(sealed).value,
     mintNonce: sub => mintBrowserExecNonce(sub, core.runId, Date.now()),
     dispatch: (sub, persona, req) => dispatchExchange(core, sub, persona, req),
     onCounter: name => core.onCounter?.(name),

@@ -20,16 +20,3 @@ export function sameWireDocument(a: LoadedNavigation, b: LoadedNavigation): bool
   if (a.documentLoad == null || b.documentLoad == null) return false
   return withoutFragment(a.documentLoad.finalUrl) === withoutFragment(b.documentLoad.finalUrl)
 }
-
-/**
- * `twin` loaded the probe's own document or one of another path, never the probe's path under another query string. An
- * unrecorded load is neither.
- */
-export function ownDocumentOrPathSibling(probe: LoadedNavigation, twin: LoadedNavigation): boolean {
-  if (probe.documentLoad == null || twin.documentLoad == null) return false
-  const pathOf = (href: string) => new URL(href).pathname
-  return (
-    sameWireDocument(probe, twin) ||
-    pathOf(probe.documentLoad.finalUrl) !== pathOf(twin.documentLoad.finalUrl)
-  )
-}
