@@ -61,9 +61,10 @@ const unlisted = (failure: FsNotListed): DropWatch => ({
 /**
  * Closes the host watch over one registered drain window: lists the drop tree until every pair's product landed (an
  * async worker may write it after the probe was answered) or the window's await expires, then waits until the latest
- * landed pair's due instant and takes the closing listing. Both waits also end on the round's signal; a watch a bound
- * cuts short stays short (the kernel then rejects the missing product or the control window). A listing that fails leaves
- * the watch unlisted, whatever the earlier ones showed.
+ * landed pair's due instant and takes the closing listing. Only a listing's own `atMs` shows how far the watch reached:
+ * the host may stall after taking one, so the current time never stands in for it. Both waits also end on the round's
+ * signal; a watch a bound cuts short stays short (the kernel then rejects the missing product or the control window). A
+ * listing that fails leaves the watch unlisted, whatever the earlier ones showed.
  */
 async function closeHostWatch(
   state: RoundState,
@@ -71,16 +72,16 @@ async function closeHostWatch(
   duesOf: () => readonly WatchDue[],
 ): Promise<DropWatch> {
   const { bound, controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
-  const { value: dues } = await pollUntil({
-    read: () => mapResult(listFsSentinel(state, rec), duesOf),
-    done: read => isErr(read) || productsSettled(read.value),
+  const { value: last } = await pollUntil({
+    read: () => mapResult(listFsSentinel(state, rec), ({ atMs }) => ({ atMs, dues: duesOf() })),
+    done: read => isErr(read) || productsSettled(read.value.dues),
     intervalMs: PROVE_SETTLE_POLL_INTERVAL_MS,
     ...bound,
     clock: SYSTEM_POLL_CLOCK,
   })
-  if (isErr(dues)) return unlisted(dues.error)
-  const due = Math.max(...dues.value.map(d => (d.kind === 'due_at' ? d.dueMs : 0)))
-  if (Date.now() >= due) return { kind: 'closed' }
+  if (isErr(last)) return unlisted(last.error)
+  const due = Math.max(...last.value.dues.map(d => (d.kind === 'due_at' ? d.dueMs : 0)))
+  if (last.value.atMs >= due) return { kind: 'closed' }
   await abortableDelay(Math.min(due - Date.now(), controlWatch.remainingMs()), controlWatch.signal)
   const closing = listFsSentinel(state, rec)
   return isErr(closing) ? unlisted(closing.error) : { kind: 'closed' }
