@@ -4,7 +4,8 @@
  * reaches the worker as typed host facts, never as English recipes keyed on a reject code:
  *   - `witness`: the sole discriminant (`witness.kind`) of what the reject rests on: the kernel's typed obligation
  *     UNSAT diff (`obligation`) or causal primitive miss (`primitive`), a settlement's typed facts or kernel citation (`typed_fact`), a registry contract slot
- *     the round left open (`contract_slot`: the first `contractGaps` entry, never repeated), else `null`: the
+ *     the round left open (`contract_slot`: the first `contractGaps` entry, never repeated), a round that failed before
+ *     any verdict (`round_fault`: a thrown script, a timeout, a failed send; it opens no contract gap), else `null`: the
  *     settlement attached no structured witness (that settlement site is tracked debt of the prose-coaching
  *     ratchet's `missing-witness` rule, never a new arm here);
  *   - `contractGaps`: closed id / enum tuples of the registry mode slots the rejecting round left open (zero prose);
@@ -24,6 +25,7 @@ import type {
   ObligationNextMove,
 } from '../../kernel/primitives/index.ts'
 import { redact } from '../../redact.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { type WorkerCausalMove, workerMoveOf } from './causal/producer-kit.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { type RoleSlotEvidence, roleSlotMissing } from './prove-rejection-browser-checklist.ts'
@@ -100,10 +102,16 @@ export type RejectionWitness =
   | { readonly kind: 'typed_fact'; readonly fact: null; readonly citation: RejectionCitation }
   /** The reject rests on `contractGaps[0]` (serialized once there, never repeated inside the witness). */
   | { readonly kind: 'contract_slot' }
+  | RoundFaultWitness
+
+/** The round failed before any verdict; `line`: the 1-based script line that threw (`null`: none attributed). */
+interface RoundFaultWitness {
+  readonly kind: 'round_fault'
+  readonly line: number | null
+}
 
 /** One registry mode slot the rejecting round left open (ids / enums / steps only). */
 export type ContractGap =
-  | { readonly slot: 'script_error'; readonly line: number }
   | { readonly slot: 'mode_unresolved'; readonly modes: readonly string[] }
   | { readonly slot: 'role'; readonly role: string; readonly tags: readonly string[] }
   | { readonly slot: 'mint'; readonly kinds: readonly string[] }
@@ -181,12 +189,36 @@ export class ProveRejectRepeatCounter {
   }
 }
 
-/** Open slots of the contract checklist; a mid-script throw reports only its line (later slots were never reached). */
-export function contractGapsOf(
-  view: ContractSlotsView,
-  errorLine: number | undefined,
-): ContractGap[] {
-  if (errorLine !== undefined) return [{ slot: 'script_error', line: errorLine }]
+/** The fault that ended the round (`null`: it ran to a settlement verdict). A faulted round says nothing of its slots. */
+export function roundFaultOf(
+  result: Pick<RejectedRoundResult, 'errorClass' | 'errorLine'>,
+): RoundFaultWitness | null {
+  if (result.errorClass === undefined && result.errorLine === undefined) return null
+  return { kind: 'round_fault', line: result.errorLine ?? null }
+}
+
+/** One gap as a whitespace-free identifier (`role:afterRead`, `mint:mathChallenge`, `chronology:beforeRead#3>probe#2`). */
+export function contractGapIdOf(g: ContractGap): string {
+  switch (g.slot) {
+    case 'mode_unresolved':
+      return `${g.slot}:${g.modes.join('|')}`
+    case 'role':
+      return `${g.slot}:${g.role}`
+    case 'mint':
+      return `${g.slot}:${g.kinds.join('|')}`
+    case 'param':
+      return `${g.slot}:${g.name}`
+    case 'anon_control':
+      return g.slot
+    case 'chronology':
+      return `${g.slot}:${g.early}#${g.earlyStep}>${g.late}#${g.lateStep}`
+    default:
+      return assertNever(g, 'ContractGap')
+  }
+}
+
+/** Open slots of the contract checklist. */
+export function contractGapsOf(view: ContractSlotsView): ContractGap[] {
   const gaps: ContractGap[] = []
   if (view.unresolvedModes !== null)
     gaps.push({ slot: 'mode_unresolved', modes: view.unresolvedModes })
@@ -202,7 +234,7 @@ export function contractGapsOf(
 export interface RejectionFactsInput {
   readonly result: Pick<
     RejectedRoundResult,
-    'obligationUnsat' | 'primitiveMiss' | 'facts' | 'citations' | 'errorLine'
+    'obligationUnsat' | 'primitiveMiss' | 'facts' | 'citations' | 'errorClass' | 'errorLine'
   >
   readonly rejecting: {
     readonly exchanges: readonly { readonly exchangeId: string }[]
@@ -285,16 +317,13 @@ function witnessOf(
   }
   if (fact !== null) return { kind: 'typed_fact', fact, citation }
   if (citation !== null) return { kind: 'typed_fact', fact: null, citation }
-  return gaps.length > 0 ? { kind: 'contract_slot' } : null
+  return roundFaultOf(input.result) ?? (gaps.length > 0 ? { kind: 'contract_slot' } : null)
 }
 
 /** The structured facts of a settled round's rejection (`onCounter`: `coding_prove.reject.witness_kind.<kind|none>`). */
 export function rejectionFactsOf(input: RejectionFactsInput): ProveRejectionFacts {
   const { leaf, truncation } = leafSanitizer(input.rejecting.scrub)
-  // An open circuit cut the round: its script left no slot open, and the slots it never reached say nothing.
-  const { facts } = input.result
-  const isCut = facts?.kind === 'control_or_budget_gap' && facts.gap.gap === 'broker_circuit_open'
-  const contractGaps = isCut ? [] : contractGapsOf(input.contract, input.result.errorLine)
+  const contractGaps = roundFaultOf(input.result) === null ? contractGapsOf(input.contract) : []
   const witness = witnessOf(input, contractGaps, leaf)
   const state = input.stateDelta
   const veto = input.visibility

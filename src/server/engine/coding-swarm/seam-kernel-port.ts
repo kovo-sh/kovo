@@ -77,6 +77,7 @@ import {
   createForkRoleWitnessPort,
   createRoleWitnessPort,
   reportPreflightRefusal,
+  rejectTelemetryOf,
   reportSeamVerdict,
   seamKernelSnapshotPort,
   seamVerdictPathOf,
@@ -455,7 +456,7 @@ export function createSeamKernelPort(
           reasonCode: settled.reasonCode ?? null,
           failedStage: settled.failedStage ?? 'kernel_prove',
           findingId: settled.receiptId ?? null,
-          witnessKind: settled.confirmed ? null : (settled.rejectionFacts?.witness?.kind ?? null),
+          reject: rejectTelemetryOf(settled),
         },
         unroutable
           ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
@@ -526,7 +527,8 @@ export function createSeamKernelPort(
       'agent_prove',
       {
         ...{ confirmed, oracle, reasonCode: reasonCode ?? null },
-        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null, witnessKind: null },
+        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null },
+        reject: rejectTelemetryOf(outcome),
       },
       { kind: 'kernel', probeExchangeId, proofExchanges: citedExchangesOf(outcome) },
       outcomeTargetRouteOf(factLog, outcome, probeExchangeId),

@@ -24,6 +24,7 @@ import {
   type EvaluationId,
   type SnapshotId,
 } from '../../verify/coding-prove/prove-evaluation-identity.ts'
+import type { ProveRejectionFacts } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
 import { isAuthzClaim } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import type {
@@ -526,6 +527,30 @@ export function reportPreflightRefusal(
   })
 }
 
+/** The closed codes a verdict event says of a rejection: never its message, path or any other script or target text. */
+export interface RejectTelemetry {
+  /** `rejectionFacts.witness.kind`; `null`: confirmed or no witness. */
+  readonly witnessKind: string | null
+  /** The typed fact's own `kind`; `null`: the witness carries none. */
+  readonly factKind: string | null
+  /** How the round failed before a verdict; `null`: it settled. */
+  readonly errorClass: ProofScriptErrorClass | null
+  /** The 1-based script line that threw; `null`: none attributed. */
+  readonly errorLine: number | null
+}
+
+export function rejectTelemetryOf(o: ProofScriptOutcome): RejectTelemetry {
+  if (o.confirmed) return { witnessKind: null, factKind: null, errorClass: null, errorLine: null }
+  const witness = (o.rejectionFacts as ProveRejectionFacts | undefined)?.witness ?? null
+  const fact = witness !== null && 'fact' in witness ? witness.fact : null
+  return {
+    witnessKind: witness?.kind ?? null,
+    factKind: fact?.kind ?? null,
+    errorClass: o.errorClass ?? null,
+    errorLine: o.errorLine ?? null,
+  }
+}
+
 /**
  * One final seam verdict -> the run's structured verdict event (`v9.option7.verify_result`, the same secret-free
  * stream), so run forensics / recall / coverage readers see every prove-host settlement, followed by
@@ -544,8 +569,7 @@ export function reportSeamVerdict(
     readonly reasonCode: string | null
     readonly failedStage: string
     readonly findingId: string | null
-    /** A rejected two-round proof's `rejectionFacts.witness.kind`; `null`: confirmed or no witness. */
-    readonly witnessKind: string | null
+    readonly reject: RejectTelemetry
   },
   path: SeamVerdictPath,
   target: VerdictTargetRoute,
@@ -575,7 +599,7 @@ export function reportSeamVerdict(
           failedStage: v.failedStage,
           rejectedBy: v.reasonCode ?? 'kernel_rejected',
           reason: v.reasonCode ?? 'kernel_rejected',
-          witnessKind: v.witnessKind,
+          ...v.reject,
           ...route,
         },
   )
@@ -590,7 +614,8 @@ export function reportSeamVerdict(
   }
   sink.seam.onEvent?.('v9.option7.verify_result_linkage', `${v.oracle} ${linkage.kind}`, detail)
   // Final-verdict tally (the verify layer's `coding_prove.reject.witness_kind.*` counts rejected-round diagnostics).
-  if (!v.confirmed) sink.bump(`coding_prove.verify_result.witness_kind.${v.witnessKind ?? 'none'}`)
+  if (!v.confirmed)
+    sink.bump(`coding_prove.verify_result.witness_kind.${v.reject.witnessKind ?? 'none'}`)
   if (linkage.kind === 'linked') sink.bump('kis.verify_result_linked_count')
   else sink.bump(`kis.verify_result_${linkage.kind}_count`)
 }

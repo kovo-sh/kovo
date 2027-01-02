@@ -3,7 +3,7 @@
  *   - the kernel's typed obligation UNSAT diff becomes `witness.kind: 'obligation'` with its citations resolved to
  *     1-based round steps, its causal primitive miss `witness.kind: 'primitive'`, a settlement's typed facts `typed_fact`, an open registry slot `contract_slot`, else
  *     `null` (no structured witness); no next-move `category` exists anywhere in the document;
- *   - `contractGaps` are closed id / enum tuples (a mid-script throw reports only its line);
+ *   - `contractGaps` are closed id / enum tuples (a faulted round opens none: its witness is `round_fault`);
  *   - `repeatCount` counts every identical rejection from the first one (no threshold);
  *   - a target-derived leaf past the registered console line ceiling reports `{ truncated: true, ceiling, bytes }`.
  */
@@ -173,7 +173,7 @@ describe('ProveRejectionDiff v1: witness, contract gaps and no category cage', (
     })
   })
 
-  it('open registry slots are closed tuples; a script error reports only its line', () => {
+  it('open registry slots are closed tuples; a script error opens none and is its own witness', () => {
     const view: ContractSlotsView = {
       unresolvedModes: null,
       roles: [
@@ -185,14 +185,23 @@ describe('ProveRejectionDiff v1: witness, contract gaps and no category cage', (
       anonControlRecorded: false,
       chronology: { early: 'beforeRead', earlyStep: 3, late: 'probe', lateStep: 2 },
     }
-    assert.deepEqual(contractGapsOf(view, undefined), [
+    assert.deepEqual(contractGapsOf(view), [
       { slot: 'role', role: 'afterRead', tags: ['afterRead', 'readback'] },
       { slot: 'mint', kinds: ['victimCanary'] },
       { slot: 'param', name: 'targetId' },
       { slot: 'anon_control' },
       { slot: 'chronology', early: 'beforeRead', earlyStep: 3, late: 'probe', lateStep: 2 },
     ])
-    assert.deepEqual(contractGapsOf(view, 7), [{ slot: 'script_error', line: 7 }])
+    const thrown = rejectionFactsOf({
+      result: { errorClass: 'script_error', errorLine: 7 },
+      rejecting: { exchanges, scrub: t => t },
+      contract: view,
+      stateDelta: null,
+      visibility: null,
+      onCounter: undefined,
+    })
+    assert.deepEqual(thrown.witness, { kind: 'round_fault', line: 7 })
+    assert.deepEqual(thrown.contractGaps, [])
     const facts = rejectionFactsOf({
       result: {},
       rejecting: { exchanges, scrub: t => t },
