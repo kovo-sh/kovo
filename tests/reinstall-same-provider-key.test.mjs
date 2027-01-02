@@ -324,6 +324,24 @@ test('a yes takes back a no to the key in use, also after an uninstall', async t
   }
 })
 
+test('while no key is saved yet, a yes does not make setup forget whose key was refused', async t => {
+  for (const isTaken of [true, false]) {
+    const h = await withModelServer(t, ['--model-provider', 'fireworks'])
+    const mine = await h.add(h.own, {
+      ...{ name: 'Mine', endpoint: 'https://gateway.example.com/v1' },
+      key: 'made-up-model-key-0123456789-mine',
+    })
+    await uninstall(h)
+    if (isTaken) goesOn(await h.run([]))
+    asksForKey(await h.run(['--found-key', 'no']))
+    if (isTaken) await uninstall(h)
+    asksForKey(await h.run(['--found-key', 'yes']))
+    goesOn(await h.pipe(SECOND))
+    const on = h.on().map(({ id }) => id)
+    assert.ok(on.includes(mine) && !on.includes(h.own), on.join(' '))
+  }
+})
+
 test('after a no and an uninstall, a new key still switches the refused model off', async t => {
   for (const isTaken of [true, false]) {
     const h = await withModelServer(t, ['--model-provider', 'fireworks'])

@@ -773,8 +773,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
   } else {
-    // Setup goes on with the key it has: this yes takes back a no to that one.
-    if (flags['found-key'] === 'yes' && state.declinedKeyPlace !== undefined)
+    // Setup goes on with the key it has saved: this yes takes back a no to that one. With an open step it still has to know whose key was
+    // refused, until there is another.
+    if (flags['found-key'] === 'yes' && state.steps.model_key.status === 'done' && state.declinedKeyPlace !== undefined)
       saveSetupState(home, (state = { ...state, declinedKeyPlace: undefined }))
     if (state.modelProvider !== undefined) {
       const settled = await settleRegionWish(ctx, home, state, deps)
