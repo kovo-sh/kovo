@@ -122,14 +122,14 @@ const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).diges
 
 describe('browser_observed WebSocket frame relay tap', () => {
   test('relays both directions unchanged and tags every frame browser_observed', async () => {
-    const { page, server, connects } = fakePageRoute('wss://app.example/socket?token=secret#frag')
+    const { page, server, connects } = fakePageRoute('wss://app.localhost/socket?token=secret#frag')
     const tap = recordingTap()
     await relayTappedWebSocket(page, admitting(tap), 'blocked')
     assert.equal(connects(), 1)
     assert.equal(tap.opens.length, 1)
     assert.equal(
       tap.opens[0]!.url,
-      'wss://app.example/socket',
+      'wss://app.localhost/socket',
       'query and fragment never reach the tap',
     )
 
@@ -177,7 +177,7 @@ describe('browser_observed WebSocket frame relay tap', () => {
   })
 
   test('a tap failure never drops the relayed frame', async () => {
-    const { page, server } = fakePageRoute('wss://app.example/ws')
+    const { page, server } = fakePageRoute('wss://app.localhost/ws')
     const tap = recordingTap()
     tap.frame = () => {
       throw new Error('sink down')
@@ -199,7 +199,7 @@ describe('browser_observed WebSocket frame relay tap', () => {
   })
 
   test('server close is forwarded to the page with code and reason, and the page answer is recorded too', async () => {
-    const { page, server } = fakePageRoute('wss://app.example/ws')
+    const { page, server } = fakePageRoute('wss://app.localhost/ws')
     const tap = recordingTap()
     await relayTappedWebSocket(page, admitting(tap), 'blocked')
     server.emitClose(4001, 'session ended')
@@ -220,7 +220,7 @@ describe('browser_observed WebSocket frame relay tap', () => {
   })
 
   test('a page-initiated close completes: the server answer is forwarded back to the page', async () => {
-    const { page, server } = fakePageRoute('wss://app.example/ws')
+    const { page, server } = fakePageRoute('wss://app.localhost/ws')
     const tap = recordingTap()
     await relayTappedWebSocket(page, admitting(tap), 'blocked')
     page.emitClose(4000, 'bye')
@@ -238,7 +238,7 @@ describe('browser_observed WebSocket frame relay tap', () => {
   })
 
   test('page close without code is forwarded without inventing one', async () => {
-    const { page, server } = fakePageRoute('wss://app.example/ws')
+    const { page, server } = fakePageRoute('wss://app.localhost/ws')
     const tap = recordingTap()
     await relayTappedWebSocket(page, admitting(tap), 'blocked')
     page.emitClose(undefined, undefined)
@@ -252,8 +252,8 @@ describe('BrowserWsVisitLedger (per-visit host tap)', () => {
   test('emits one observation per connection on close and settles open sockets on visit teardown', async () => {
     const observations: BrowserWsConnectionObservation[] = []
     const ledger = new BrowserWsVisitLedger(o => observations.push(o), { kind: 'anonymous' })
-    const a = fakePageRoute('wss://app.example/a')
-    const b = fakePageRoute('wss://app.example/b')
+    const a = fakePageRoute('wss://app.localhost/a')
+    const b = fakePageRoute('wss://app.localhost/b')
     await relayTappedWebSocket(a.page, admitting(ledger), 'blocked')
     await relayTappedWebSocket(b.page, admitting(ledger), 'blocked')
     await a.page.emitMessage('x')
@@ -263,7 +263,7 @@ describe('BrowserWsVisitLedger (per-visit host tap)', () => {
     assert.equal(observations.length, 0, 'half-closed until the page answers')
     a.page.emitClose(1000, 'done')
     assert.equal(observations.length, 1)
-    assert.equal(observations[0]!.url, 'wss://app.example/a')
+    assert.equal(observations[0]!.url, 'wss://app.localhost/a')
     assert.equal(observations[0]!.frameCount, 2)
     assert.deepEqual(
       observations[0]!.frames.map(f => f.direction),
@@ -279,7 +279,7 @@ describe('BrowserWsVisitLedger (per-visit host tap)', () => {
 
     ledger.flush()
     assert.equal(observations.length, 2)
-    assert.equal(observations[1]!.url, 'wss://app.example/b')
+    assert.equal(observations[1]!.url, 'wss://app.localhost/b')
     assert.equal(observations[1]!.provenance, 'browser_observed')
     assert.deepEqual(observations[1]!.end, { kind: 'visit_teardown', halfClosedBy: null })
     ledger.flush()
@@ -289,7 +289,7 @@ describe('BrowserWsVisitLedger (per-visit host tap)', () => {
   test('frame digests past the per-visit ceiling are counted, never kept', async () => {
     const observations: BrowserWsConnectionObservation[] = []
     const ledger = new BrowserWsVisitLedger(o => observations.push(o), { kind: 'anonymous' })
-    const { page } = fakePageRoute('wss://app.example/flood')
+    const { page } = fakePageRoute('wss://app.localhost/flood')
     await relayTappedWebSocket(page, admitting(ledger), 'blocked')
     for (let i = 0; i < 2_050; i += 1) await page.emitMessage(String(i))
     ledger.flush()
@@ -321,7 +321,7 @@ describe('egress guard wsRelay', () => {
     const observations: BrowserWsConnectionObservation[] = []
     const ledger = new BrowserWsVisitLedger(o => observations.push(o), { kind: 'anonymous' })
     const handler = await routedHandler(admitting(ledger))
-    const { page, server, connects } = fakePageRoute('wss://app.example/live')
+    const { page, server, connects } = fakePageRoute('wss://app.localhost/live')
     await handler(page)
     assert.equal(connects(), 1)
     await page.emitMessage('ping')
@@ -335,7 +335,7 @@ describe('egress guard wsRelay', () => {
     let connected = 0
     const closes: Array<{ code?: number; reason?: string }> = []
     await handler({
-      url: () => 'wss://app.example/opaque',
+      url: () => 'wss://app.localhost/opaque',
       close: options => {
         closes.push(options ?? {})
       },
@@ -349,12 +349,12 @@ describe('egress guard wsRelay', () => {
 
   test('client messages are judged one at a time in order; the first refusal closes both sides', async () => {
     const tap = recordingTap()
-    const { page, server } = fakePageRoute('wss://app.example/live')
+    const { page, server } = fakePageRoute('wss://app.localhost/live')
     const judged: string[] = []
     const handler = await routedHandler({
       ...admitting(tap),
       admitClientMessage: async ({ payload, upgradeUrl }) => {
-        assert.equal(upgradeUrl.href, 'https://app.example/live')
+        assert.equal(upgradeUrl.href, 'https://app.localhost/live')
         const text = payload.toString()
         // The first message takes longest to judge: a relay that did not queue would forward the second one first.
         await new Promise(done => setTimeout(done, text === 'one' ? 20 : 0))
@@ -377,7 +377,7 @@ describe('egress guard wsRelay', () => {
   })
 
   test('a page close waits for the message still being judged', async () => {
-    const { page, server } = fakePageRoute('wss://app.example/live')
+    const { page, server } = fakePageRoute('wss://app.localhost/live')
     const { promise: verdict, resolve: admit } = Promise.withResolvers<void>()
     const handler = await routedHandler({
       ...admitting(recordingTap()),
@@ -395,7 +395,7 @@ describe('egress guard wsRelay', () => {
 })
 
 describe('the dial of a wss: socket', () => {
-  const URL_ = 'wss://app.example/live'
+  const URL_ = 'wss://app.localhost/live'
   const authority = httpEquivalentOf(new URL(URL_))
   const permitted = (permits: WsConnectPermits): BrowserWsRelay => ({
     ...admitting(recordingTap()),
@@ -452,10 +452,10 @@ describe('the dial of a wss: socket', () => {
   // running has to fire where the next one counts warnings.
   const { grant } = realGrant(
     { after: done => after(done as () => unknown) },
-    { environment: 'public', origins: ['https://app.example'] },
+    { origins: ['https://app.localhost'] },
   )
 
-  /** Permits whose context holds the marker cookies of `app.example`; `jar` is what the browser holds of them. */
+  /** Permits whose context holds the marker cookies of `app.localhost`; `jar` is what the browser holds of them. */
   async function markedPermits(unspentMs?: number) {
     const permits = new WsConnectPermits(unspentMs)
     const jar = new Set<string>()
@@ -473,7 +473,7 @@ describe('the dial of a wss: socket', () => {
     return { permits, jar, taking }
   }
   const image = {
-    ...{ url: () => 'https://app.example/logo', method: () => 'GET', headers: () => ({}) },
+    ...{ url: () => 'https://app.localhost/logo', method: () => 'GET', headers: () => ({}) },
     ...{ resourceType: () => 'image', redirectedFrom: () => null },
   }
 
@@ -547,11 +547,11 @@ describe('the dial of a wss: socket', () => {
   test('a ws: socket waits for nobody and leaves the markers where they are', async () => {
     const { permits, jar } = await markedPermits()
     await permits.markers.putAway(authority)
-    const { page, connects } = fakePageRoute('ws://app.example/live')
+    const { page, connects } = fakePageRoute('ws://app.localhost/live')
     await relayTappedWebSocket(page, permitted(permits), 'no')
     assert.equal(connects(), 1)
     const other = await markedPermits()
-    const plain = fakePageRoute('ws://app.example/live')
+    const plain = fakePageRoute('ws://app.localhost/live')
     await relayTappedWebSocket(plain.page, permitted(other.permits), 'no')
     assert.deepEqual([plain.connects(), other.jar.size, jar.size], [1, 3, 0])
   })
@@ -564,7 +564,7 @@ describe('the dial of a wss: socket', () => {
     const secure = fakePageRoute(URL_)
     await assert.rejects(relayTappedWebSocket(secure.page, relay, 'no'), /wss: socket refused/)
     assert.equal(secure.connects(), 0)
-    const plain = fakePageRoute('ws://app.example/live')
+    const plain = fakePageRoute('ws://app.localhost/live')
     await relayTappedWebSocket(plain.page, relay, 'no')
     assert.equal(plain.connects(), 1)
   })
@@ -600,7 +600,7 @@ describe('the page side of a routed socket', () => {
     const realm: Record<string, unknown> = { EventTarget, DOMException, WebSocket: Found }
     if (entry) Object.defineProperty(realm, '__pwWebSocketDispatch', entry)
     runInNewContext(ROUTED_SOCKET_SEAL_SCRIPT, realm)
-    const open = (): unknown => runInNewContext(`new WebSocket('wss://app.example/live')`, realm)
+    const open = (): unknown => runInNewContext(`new WebSocket('wss://app.localhost/live')`, realm)
     return { realm, open, opened, Found }
   }
   const dispatch = () => undefined
@@ -626,6 +626,6 @@ describe('the page side of a routed socket', () => {
     const routing = { value: dispatch, writable: true, configurable: true, enumerable: true }
     const { open, opened, Found } = pageSocketUnder(routing)
     assert.ok(!(open() instanceof Found), 'the page never holds the routed socket')
-    assert.deepEqual(opened, ['wss://app.example/live'])
+    assert.deepEqual(opened, ['wss://app.localhost/live'])
   })
 })

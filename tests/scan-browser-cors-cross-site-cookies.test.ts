@@ -490,7 +490,7 @@ describe('whose session a renewed cookie is', () => {
 })
 
 describe("the host's marker cookies", () => {
-  const HOST = 'app-b.test'
+  const HOST = 'app-b.localhost'
   const headerOf = (...levels: string[]) =>
     markerCookiesOf(HOST)
       .filter(({ sameSite }) => levels.includes(sameSite))
@@ -530,9 +530,9 @@ describe("the host's marker cookies", () => {
   /** The grant of a scan of the app and one more site, whose approval the operator takes back. */
   const grantOf = (t: TestContext) => {
     const { grant, withdraw } = realGrant(t, {
-      ...{ environment: 'public', origins: [`https://${HOST}`, 'https://app-c.test'] },
+      origins: [`https://${HOST}`, 'https://app-c.localhost'],
     })
-    withdraw('https://app-c.test')
+    withdraw('https://app-c.localhost')
     return grant
   }
 
@@ -607,7 +607,7 @@ describe("the host's marker cookies", () => {
     t.mock.method(console, 'warn', () => undefined)
     const markers = new CredentialMarkers()
     let closed = false
-    const { grant } = realGrant(t, { environment: 'public', origins: [`https://${HOST}`] })
+    const { grant } = realGrant(t, { origins: [`https://${HOST}`] })
     await markers.mark(
       {
         addCookies: async () => {
@@ -659,6 +659,6 @@ describe("the host's marker cookies", () => {
     assert.throws(() => markers.admitForward(forward('tunnel', otherPort)), /unrelayed_hop_refused/)
     markers.admitForward(forward('tunnel'))
     assert.throws(() => markers.admitForward(forward('tunnel')), /unrelayed_hop_refused/)
-    markers.admitForward(forward('tunnel', new URL('https://app-c.test/')))
+    markers.admitForward(forward('tunnel', new URL('https://app-c.localhost/')))
   })
 })
