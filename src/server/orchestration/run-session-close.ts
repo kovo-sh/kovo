@@ -18,6 +18,7 @@ import { savedReportCounts } from '../storage/repos/reviewed-leads.ts'
 import { OnWorker } from '../storage/assignment-machine.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
+import { reportDegradedSensors } from './run-sensor-health-summary.ts'
 import type { RunSession } from './run-session.ts'
 import {
   createRunEvidenceHistory,
@@ -73,6 +74,7 @@ type CloseStep =
   | 'settle_seeded_steps'
   | 'settle_review_leads'
   | 'settle_run_status'
+  | 'report_degraded_sensors'
   | 'read_run_ownership'
   | 'start_post_loop_review'
   | 'settle_post_loop_review'
@@ -613,8 +615,12 @@ export function closeRunSession(
             settleRunStatus(session, runStatus, report.partial, coverageSummary, writeReport),
           ),
         )
-        if (settled?.kind === 'settled' && coverageSummary)
+        if (settled?.kind === 'settled' && coverageSummary) {
           graph.trace.count('seam.coverage_summary.persisted')
+          guard('report_degraded_sensors', () =>
+            reportDegradedSensors(storage, run.id, coverageSummary.sensorHealth),
+          )
+        }
       } else results.noStatusRequested(facts)
       graph.trace.count('seam.session.closed')
       guard('session_closed_event', () =>

@@ -73,7 +73,7 @@ test('1. the prompt defines each level once and presumes a missing guard in one 
 describe('2. submit_verdict', () => {
   test('requires a reasoning, a level in the drawn order, and citations', () => {
     const order = ['open', 'medium', 'low', 'high'] as const
-    const { required, properties } = submitVerdictTool({ confidenceOrder: order }).parameters as {
+    const { required, properties } = submitVerdictTool(offerOf(order)).parameters as {
       required: string[]
       properties: Record<string, { enum?: string[] }>
     }

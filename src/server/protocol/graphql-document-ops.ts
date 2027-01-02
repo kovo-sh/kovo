@@ -1,9 +1,9 @@
 /** SL2-04 SL2-04: the ONE GraphQL operation-kind view for the boundary and oracle planes (token parser, not regex). */
 import { hasMediaType } from '../core/http/header-read.ts'
 import { parseWireJsonText } from '../core/json/wire-json.ts'
-import { parseGraphqlDocument } from './codecs/graphql.ts'
+import { oversizedGraphqlUpload, parseGraphqlDocument } from './codecs/graphql.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from './operation-ir.ts'
-import { lowerHeaders } from './operation-args.ts'
+import { lowerHeaders, toRequestView } from './operation-args.ts'
 import type { ProtocolRequestInput, RequestStateEffect } from './operation-types.ts'
 import { isRecord } from './wire-error.ts'
 import { jsonReadingsOf, wireBodyOf } from './wire-payload.ts'
@@ -87,6 +87,8 @@ export function graphqlPostStateEffect(
     if (fidelity.reason === 'json_duplicate_key') return 'unknown'
     if (fidelity.reason === 'oversized_body') return oversizedPostEffect(wire, req.body)
   }
+  // c60-2046d38526: a read-only upload past the parse bound is no proven write, as its short twin is not.
+  if (oversizedGraphqlUpload(toRequestView(wire))?.isReadOperation === true) return 'unknown'
   const effect = decodedPostEffect(wire)
   if (effect !== 'unknown') return effect
   // Only a document past the parser's bound is typed from its value. A URL carrier conflict or a persisted id stays open:

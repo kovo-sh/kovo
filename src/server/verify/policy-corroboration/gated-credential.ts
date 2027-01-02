@@ -31,6 +31,7 @@ import { isScrubPlaceholder, userPassHalvesOf } from '../replay/kis-fingerprint.
 import { isCredentialFree } from './anonymous-read-corroboration.ts'
 import { swappedValueOf } from './decoy-selector-control.ts'
 import { comparableReadWith, headerValuesOf } from './fork-universe-scope.ts'
+import { isKnownCredential } from './issued-session.ts'
 import { credentialSpellingsOf } from './shipped-credential-literal.ts'
 import type { LiveEffectWitness } from './thin-wire-effect.ts'
 import type { GatedCredential } from './verdict-facts-shared.ts'
@@ -284,18 +285,6 @@ function callerCredentialsOf(f: KisFact): readonly string[] {
   if (arm.atoms.some(a => a.source.kind === 'jar_entry' && !a.source.guest)) return []
   return arm.atoms.flatMap(a => (a.source.kind === 'caller_supplied' ? [a.valueHmac] : []))
 }
-
-/** A signed-in request of the capsule sent `value`, or an answer set it as a cookie: the target issued it to somebody. */
-const isKnownCredential = (s: KernelInputSnapshotV1, value: string): boolean =>
-  s.facts.some(f => {
-    const { wireAuthCustody: wire } = f
-    if (wire?.kind !== 'projected') return false
-    const { wireCredentialAtoms: sent, setCookieTransitions: set } = wire.custody
-    return (
-      set.some(t => t.kind === 'minted' && t.valueHmac === value) ||
-      (!isAnonymousKisFact(s, f) && sent.some(a => a.valueHmac === value))
-    )
-  })
 
 /**
  * Why the anonymous `probe` is no plain anonymous serve: it was let in by a value nobody handed out (`gated_credential`),

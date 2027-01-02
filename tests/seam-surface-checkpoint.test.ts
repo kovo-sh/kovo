@@ -214,6 +214,7 @@ describe('surface checkpoint', () => {
       stopReason: 'completed',
     }
     const { outcomes } = buildRunCoverageSummary({
+      sensorHealth: { kind: 'not_recorded' },
       ...facts,
       checkpoint: { kind: 'loaded', surface },
     })
@@ -234,6 +235,7 @@ describe('surface checkpoint', () => {
   test('the run report counts one outcome per judged (operation, oracle, persona): the strongest', () => {
     const surface = recorded().snapshot()
     const summary = buildRunCoverageSummary({
+      sensorHealth: { kind: 'not_recorded' },
       routes: [],
       moduleRoutes: [],
       observed: [],

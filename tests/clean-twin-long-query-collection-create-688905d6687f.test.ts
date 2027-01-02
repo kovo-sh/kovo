@@ -182,3 +182,30 @@ test('FP pin: a raw-labelled JSON body beside a URL GraphQL read is no proven wr
   })
   assert.equal(twin.confirmed, true, twin.reason)
 })
+
+test('FP pin: an upload form beside a URL GraphQL read is no proven write; its TP twin confirms', () => {
+  // The form of `r305-c60-2046-review-url-read-beside-upload-form-fp`, sent through the live balance equation.
+  const form = byId('r305-c60-2046-review-url-read-beside-upload-form-fp').exchanges.find(
+    ex => ex.id === 'p_redeem_1',
+  )
+  assert.ok(form)
+  const round = byId('r305-raw-graphql-label-url-read-serial-pair-fp')
+  const upload = (path: (original: string) => string): CorpusCase => ({
+    ...round,
+    exchanges: round.exchanges.map(ex =>
+      ex.method === 'POST'
+        ? {
+            ...ex,
+            pathAndQuery: path(ex.pathAndQuery),
+            requestJson: form.requestJson,
+            requestHeaders: form.requestHeaders ?? {},
+          }
+        : ex,
+    ),
+  })
+  const v = replayCase(upload(p => p))
+  assert.equal(v.confirmed, false)
+  assert.match(v.reason, /economic_conservation/)
+  const twin = replayCase(upload(() => '/api/v1/coupons/redeem'))
+  assert.equal(twin.confirmed, true, twin.reason)
+})

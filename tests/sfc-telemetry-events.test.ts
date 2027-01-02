@@ -31,6 +31,11 @@ const READY = { sibling: 'app-a-kv-1', readiness: 'tcp_ports' }
 const TEMPLATE = {
   ...{ templateId: 'tpl-1', storage: 'reflink', digest: 'opaque_only' },
   ...{ ramBytes: 4_096, captureMs: 1_200 },
+  stepMs: {
+    ...{ prepare: 50, boot: 250, images: 300, bringUp: 400 },
+    ...{ state: 100, keepRam: 60, seal: 40 },
+  },
+  imageStages: [{ saveMs: 120, loadMs: 170, archiveBytes: 2_048 }],
 }
 const CLONE = {
   ...{ forkId: 'fork-1', templateId: 'tpl-1', restoreMs: 85, maxEventLoopDelayMs: 3 },
