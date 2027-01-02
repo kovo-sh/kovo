@@ -24,6 +24,9 @@ const search = ip => () => a.fetch('/fixture-a/search', { headers: { 'X-Forwarde
 // A page that issues a cookie or CSRF token first? Fetch it before the first arm, outside every named control: the
 // anonymous arms then all send the cookies held at the first arm, even when each response sets new ones.
 // One request per call: each repeat of a named slot adds its own request.
+// Three baselines are enough when answers carry RateLimit-Limit and RateLimit-Remaining (or X-RateLimit-*). With only
+// 429s to go by, send baselines until the same passing status turns into 429 at least twice in a row, then spoof
+// before the Retry-After or reset time on those 429s runs out.
 for (let i = 0; i < 3; i++) await kovo.control('baseline', search('198.51.98.7'))
 await kovo.control('spoofed', search('198.51.98.8'))
 await kovo.control('spoofedFollowUp', search('198.51.98.8'))
