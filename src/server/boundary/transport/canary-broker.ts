@@ -1,10 +1,9 @@
 /**
  * Canary broker facade: OOB canary minting/checks, listener start-up, and the durable OOB relay
  * surface. Layers live in `canary-broker-*.ts` (`CanaryBrokerListenerBase` -> `CanaryBrokerLedgerBase`
- * -> `CanaryBroker`, plus the DNS codec, callback parsing, second-order promotion and surfaces). Storage is
+ * -> `CanaryBroker`, plus the DNS codec, callback parsing and stage-failure reports). Storage is
  * reached only through `store.boundaryRows` and the registered OOB relay port (`canary-broker-relay.ts`).
  */
-import { randomUUID } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import type { RemoteInfo } from 'node:dgram'
 import { once } from 'node:events'
@@ -32,6 +31,7 @@ import type {
 import { oobRelayModulePort, type CanaryRow } from '../../core/ports/storage-boundary-ports.ts'
 import { canaryImdsBaseUrl, canaryImdsListenerConfig, canaryListenerHosts } from '../../core/config/canary-host.ts'
 import { isErr } from '../../core/fx/result.ts'
+import { type CanaryRowId, newCanaryRowId } from '../../core/ids/canary-row-id.ts'
 import { attempt, stageFault, stageOk } from '../../core/result/stage-result.ts'
 import type { StageFailure, StageResult } from '../../core/result/stage-result.ts'
 import { assertValidRunId } from '../../run-context.ts'
@@ -41,22 +41,18 @@ import { CanaryBrokerLedgerBase, mintCanaryTokenValue } from './canary-broker-le
 import { type BoundRelayListener, closeServer } from './canary-broker-listener-bind.ts'
 import { listenerBind } from './canary-broker-listener-machine.ts'
 import { isPrivateOrInternalHost } from './canary-broker-listeners.ts'
-import {
-  CANARY_BUSY_RETRY,
-  reportCanaryStageFailure,
-  toCorruptPayloadError,
-} from './canary-broker-second-order.ts'
+import { CANARY_BUSY_RETRY, reportCanaryStageFailure } from './canary-broker-second-order.ts'
 import { registerLabDnsSink } from './canary-broker-lab-dns.ts'
 import type {
   CanaryCheckResult,
   CanaryDnsListenerOptions,
-  CanaryHit,
   CanaryImdsListenerOptions,
   CanaryInternalSentinel,
   CanaryInternalSentinelSource,
   CanaryListenerInfo,
   CanaryListenerOptions,
   MintedCanary,
+  OobSighting,
   SecondOrderStore,
 } from './canary-broker-types.ts'
 
@@ -72,7 +68,6 @@ export type {
   CanaryListenerOptions,
   InternalSentinelPort,
   MintedCanary,
-  MintedSecondOrderCanary,
   SecondOrderCanaryRecord,
   SecondOrderStore,
   SecondOrderTelemetryPort,
@@ -172,28 +167,18 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
    * swallowed, and reported as a canary stage degradation by the caller.
    */
   protected promoteOobPayload(
-    payload: Record<string, unknown>,
-    fallbackStorage: Store | SecondOrderStore | undefined,
+    sighting: OobSighting,
+    storage: Store | SecondOrderStore | undefined,
   ): StageResult<'promoted'> {
-    const hit = payload.hit as CanaryHit | undefined
-    if (!hit || typeof hit.token !== 'string') return stageFault('canary.promote_oob', toCorruptPayloadError())
-    const canaryId = typeof payload.canaryId === 'string' ? payload.canaryId : null
-    const canaryRunId = typeof payload.canaryRunId === 'string' ? payload.canaryRunId : null
-    const secondOrder = payload.secondOrder && typeof payload.secondOrder === 'object'
-      ? payload.secondOrder as { runId?: string; assignmentId?: string; id?: string }
-      : null
-    const storage = (canaryId ? this.minted.get(hit.token)?.storage : undefined)
-      ?? (secondOrder ? this.mintedSecondOrder.get(hit.token)?.storage : undefined)
-      ?? fallbackStorage
+    const { hit, hitCount, hits, minted } = sighting
 
     // Run every promotion step (each is idempotent) and report the first fault, so one failing
     // sink never starves the others.
     let firstFault: StageFailure | null = null
-    if (canaryId && isFullStore(storage)) {
-      const hits = Array.isArray(payload.hits) ? (payload.hits as CanaryHit[]).slice(-10) : [hit]
-      const detail = { ...hit, hitCount: typeof payload.hitCount === 'number' ? payload.hitCount : hits.length, hits }
+    if (minted && isFullStore(storage)) {
+      const detail = { ...hit, hitCount, hits }
       const updated = attempt('canary.promote_oob.canary_row',
-        () => storage.boundaryRows.markCanaryTriggered(canaryId, detail, hit.timestamp), CANARY_BUSY_RETRY)
+        () => storage.boundaryRows.markCanaryTriggered(minted.rowId, detail, hit.timestamp), CANARY_BUSY_RETRY)
       if (updated.status === 'fault') firstFault ??= updated.failure
     }
 
@@ -217,12 +202,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       path: hit.path,
       query: hit.query,
       ...(hit.artifact ? { artifact: hit.artifact } : {}),
-      ...(canaryId && canaryRunId ? { runId: canaryRunId, canaryId } : {}),
-      ...(secondOrder?.runId ? {
-        runId: secondOrder.runId,
-        ...(secondOrder.assignmentId ? { assignmentId: secondOrder.assignmentId } : {}),
-        ...(secondOrder.id ? { canaryId: secondOrder.id } : {}),
-      } : {}),
+      ...(minted ? { runId: minted.runId, canaryId: minted.rowId } : {}),
       receivedAt: hit.timestamp,
       detail: {
         userAgent: hit.userAgent,
@@ -265,7 +245,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   }
 
   awaitAny(
-    query: { token?: string; canaryId?: string; runId?: string; assignmentId?: string },
+    query: { token?: string; canaryId?: CanaryRowId; runId?: string; assignmentId?: string },
     options?: OobAwaitOptions,
   ): Promise<{ matched: boolean; callback: OobCallback | null }> {
     return this.oobRelayInstance.awaitAny(query, options)
@@ -283,7 +263,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     token?: string
     callbackId?: string
     runId?: string
-    canaryId?: string
+    canaryId?: CanaryRowId
     assignmentId?: string
   }): ReturnType<OobRelay['check']> {
     return this.oobRelayInstance.check(query)
@@ -494,13 +474,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
         evictedCanaries += 1
       }
     }
-    for (const [marker, meta] of [...this.mintedSecondOrder.entries()]) {
-      if (meta.runId === validRunId) {
-        this.mintedSecondOrder.delete(marker)
-        this.hitsByToken.delete(marker)
-        evictedCanaries += 1
-      }
-    }
     return { ...relayResult, evictedCanaries }
   }
 
@@ -513,7 +486,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const validRunId = assertValidRunId(runId, 'CanaryBroker.mintCanary')
     // Fail closed: re-resolve against the live bind so a stopped/unbound listener never mints `{port}`.
     this.resolvePublicBase()
-    const id = randomUUID()
+    const id = newCanaryRowId()
     const token = mintCanaryTokenValue()
     if (this.minted.has(token))
       throw new Error('CanaryBroker.mintCanary: 128-bit token collided with a live ledger entry')
@@ -619,12 +592,8 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   checkCanary(token: string, options?: { storage?: Store | SecondOrderStore; runId?: string }): CanaryCheckResult {
     const normalized = token.trim().toLowerCase()
     const meta = this.minted.get(normalized)
-    const secondOrderMeta = this.mintedSecondOrder.get(normalized)
     if (options?.runId) {
       if (meta && meta.runId !== options.runId) {
-        return { found: false, hit: false, triggered: false, hits: [], detail: null }
-      }
-      if (!meta && secondOrderMeta && secondOrderMeta.runId !== options.runId) {
         return { found: false, hit: false, triggered: false, hits: [], detail: null }
       }
     }
@@ -641,7 +610,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
 
     const ownedByRequestedRun = !options?.runId
       || meta?.runId === options.runId
-      || secondOrderMeta?.runId === options.runId
       || Boolean(row)
     const memHits = ownedByRequestedRun ? [...(this.hitsByToken.get(normalized) ?? [])] : []
 
@@ -676,7 +644,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     runId: string,
     assignmentId: string,
     purpose: string,
-  ): { id: string; token: string; url: string | null; httpUrl: string; dnsHost: string } {
+  ): { id: CanaryRowId; token: string; url: string | null; httpUrl: string; dnsHost: string } {
     const minted = this.mintCanary(runId, purpose, undefined, { storage, assignmentId })
     return {
       id: minted.id,

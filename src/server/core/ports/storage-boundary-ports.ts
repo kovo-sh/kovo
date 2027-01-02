@@ -25,6 +25,7 @@ import type {
   PersonaLoginConfig,
   PersonaPrivilege,
 } from '../../../domain.ts'
+import type { CanaryRowId } from '../ids/canary-row-id.ts'
 import { defineLatePort } from './late-port.ts'
 
 /**
@@ -82,7 +83,7 @@ export type PersonaRowInsert = Omit<PersonaRow, 'workspaceId'>
 
 /** One `canaries` row (`storage/schema.ts`). */
 export interface CanaryRow {
-  id: string
+  id: CanaryRowId
   runId: string
   assignmentId: string
   token: string
@@ -155,7 +156,7 @@ export interface BoundaryRowsPort {
   /** Canary row by token, optionally constrained to the run. */
   findCanary(token: string, runId?: string): CanaryRow | undefined
   markCanaryTriggered(
-    canaryId: string,
+    id: CanaryRowId,
     triggerDetail: Record<string, unknown>,
     triggeredAt: number,
   ): void

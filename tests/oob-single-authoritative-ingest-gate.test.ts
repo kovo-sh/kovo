@@ -17,6 +17,7 @@ import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { readCanaryRowId } from '../src/server/core/ids/canary-row-id.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { OobRelay } from '../src/server/storage/oob-relay.ts'
 import {
@@ -113,7 +114,7 @@ test('positive twin: relay attestation admits a callback whose bridged peer read
   const attestation = relay.attestRelayListener(unixServer)
   assert.ok(attestation, 'an AF_UNIX-bound listener is attested')
   const token = 'kovo-canary-0123456789abcdef0123456701234567'
-  relay.registerCanary({ token, canaryId: 'canary-1', runId: RUN_ID })
+  relay.registerCanary({ token, canaryId: readCanaryRowId('canary-1'), runId: RUN_ID })
   const out = relay.recordCallback(
     { token, sourceIp: '127.0.0.1', path: `/c/${token}` },
     { relayAttestation: attestation },
@@ -143,7 +144,7 @@ test('negative twin: bare reserved-class claims and forged attestations fail clo
   const relay = new OobRelay({ allowlist: ['127.0.0.1'] })
   try {
     const token = 'kovo-canary-0123456789abcdef0123456701234567'
-    relay.registerCanary({ token, canaryId: 'canary-1', runId: RUN_ID })
+    relay.registerCanary({ token, canaryId: readCanaryRowId('canary-1'), runId: RUN_ID })
     const forged: OobAfUnixRelayAttestation = {
       kind: 'af_unix_relay',
       sourceClass: AF_UNIX_RELAY_SOURCE,

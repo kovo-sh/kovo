@@ -15,6 +15,7 @@ import type {
 import type { LabGateway, LabSignInProvider, LabVendorRoutes } from '../../../domain.ts'
 import { labGatewayOf } from '../../../domain.ts'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
+import { type CanaryRowId, canaryRowIdText, readCanaryRowId } from '../../core/ids/canary-row-id.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   brokerExchanges,
@@ -262,7 +263,7 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
   ): void {
     this.db
       .insert(canaries)
-      .values({ ...values, triggered: false })
+      .values({ ...values, id: canaryRowIdText(values.id), triggered: false })
       .run()
   }
 
@@ -270,18 +271,19 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
     const where = runId
       ? and(eq(canaries.runId, runId), eq(canaries.token, token))
       : eq(canaries.token, token)
-    return this.db.select().from(canaries).where(where).get()
+    const row = this.db.select().from(canaries).where(where).get()
+    return row && { ...row, id: readCanaryRowId(row.id) }
   }
 
   markCanaryTriggered(
-    canaryId: string,
+    id: CanaryRowId,
     triggerDetail: Record<string, unknown>,
     triggeredAt: number,
   ): void {
     this.db
       .update(canaries)
       .set({ triggered: true, triggerDetail, triggeredAt })
-      .where(eq(canaries.id, canaryId))
+      .where(eq(canaries.id, canaryRowIdText(id)))
       .run()
   }
 }
