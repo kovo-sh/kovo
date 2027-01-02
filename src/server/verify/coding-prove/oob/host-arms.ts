@@ -50,7 +50,8 @@ import {
 
 /**
  * The host-arm I/O of one settling OOB round. `attest` settles the round's current exchanges + mints through the kernel
- * `oob_custody` oracle; `mint` records a broker canary on the round, or says why it has no such address; `dispatch` sends + records one host arm into the round.
+ * `oob_custody` oracle; `mint` records a broker canary on the round, or says why it has no such address; `dispatch`
+ * sends + records one host arm into the round.
  */
 export interface OobHostArmPort {
   /** The broker's socket-verified internal sentinel (Tier-B and `internal_https` rungs need it `bound`). */

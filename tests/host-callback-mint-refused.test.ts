@@ -68,8 +68,7 @@ async function serveApp(t: TestContext, { echoes = true, quickRun = false }: Cas
         const json = JSON.parse(raw || '{}') as Record<string, unknown>
         if (req.url === '/token') return [200, { token: String(json['url']).split('/').at(-1) }]
         const actor = PERSONAS.find(p => p.token === req.headers['x-fixture-session'])
-        if (req.url?.startsWith('/run') && actor?.handle === 'alice' && !quickRun)
-          skewMs += 20_000
+        if (req.url?.startsWith('/run') && actor?.handle === 'alice' && !quickRun) skewMs += 20_000
         if (first !== null) await callOut(first)
         const url = String(json['url'] ?? '')
         if (url.startsWith('http://')) first ??= url

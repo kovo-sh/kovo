@@ -474,7 +474,9 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     const port = bindBrokerOobCustody(loopback, 'oob-mp-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     assert.ok(
-      valueOf(port.mintOobCallback('https', SECRET_READBACK_REPLY)).value.startsWith(`${loopback.httpsBaseUrl()}/r/`),
+      valueOf(port.mintOobCallback('https', SECRET_READBACK_REPLY)).value.startsWith(
+        `${loopback.httpsBaseUrl()}/r/`,
+      ),
     )
     const ih = valueOf(port.mintOobCallback('internal_https', SECRET_READBACK_REPLY))
     assert.ok(ih.value.startsWith(`${loopback.internalHttpsBaseUrl()}/s/`), ih.value)

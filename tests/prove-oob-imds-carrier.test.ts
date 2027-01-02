@@ -353,7 +353,9 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     )
 
     // One fresh sentinel per mint (a replay round never inherits this hit); the run-shared target stays separate.
-    const next = IMDS_CARRIER_RE.exec(valueOf(port.mintOobCallback('imds', SECRET_READBACK_REPLY)).value)
+    const next = IMDS_CARRIER_RE.exec(
+      valueOf(port.mintOobCallback('imds', SECRET_READBACK_REPLY)).value,
+    )
     assert.ok(next)
     assert.notEqual(next[1], imdsToken)
     const shared = broker.getImdsMetadataTarget('oob-imds-shape')

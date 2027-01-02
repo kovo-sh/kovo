@@ -22,9 +22,7 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import '../src/server/storage/oob-relay.ts'
-import {
-  escalateOobArms,
-} from '../src/server/verify/coding-prove/oob/host-arms.ts'
+import { escalateOobArms } from '../src/server/verify/coding-prove/oob/host-arms.ts'
 import { planOobEscalation } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'

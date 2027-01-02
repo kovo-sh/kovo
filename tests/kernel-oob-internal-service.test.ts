@@ -426,7 +426,9 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     assert.equal(loopback.carrierRoleOf(match[1]!, 'oob-int-shape'), 'internal')
     assert.equal(loopback.carrierRoleOf(m.token, 'oob-int-shape'), 'live')
     assert.notEqual(
-      INTERNAL_CARRIER_RE.exec(valueOf(port.mintOobCallback('internal', SECRET_READBACK_REPLY)).value)?.[1],
+      INTERNAL_CARRIER_RE.exec(
+        valueOf(port.mintOobCallback('internal', SECRET_READBACK_REPLY)).value,
+      )?.[1],
       match[1],
     )
   })

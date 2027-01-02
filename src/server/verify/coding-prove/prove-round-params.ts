@@ -75,7 +75,8 @@ export function normalizeRoundParams(
 
 function normalizeParam(key: string, value: unknown, where: string, usage: string): unknown {
   const kind = CONFIGURE_PARAM_KINDS.get(key)
-  if (kind === 'path') return unwrapOrThrow(paramPathSegmentsOf(value), paramPathError(where, usage))
+  if (kind === 'path')
+    return unwrapOrThrow(paramPathSegmentsOf(value), paramPathError(where, usage))
   if (kind === 'string' && (typeof value !== 'string' || value.length === 0)) {
     throw new ProveSandboxApiMisuseError(`${where}: expected a non-empty string`, usage)
   }
