@@ -34,7 +34,6 @@ import { isAuthTokenExchangeRequest } from './policy-request-guards.ts'
  */
 
 export {
-  environmentModes,
   originRoles,
   normalizeScopeOrigin,
   hasUnsafeAdmissionPath,
@@ -69,7 +68,8 @@ export type {
 export {
   evaluateReadOnlyPrivilegedGuard,
   isAuthTokenExchangeRequest,
-  isRouteDenylisted,
+  isAmbiguousPath,
+  matchesRoutePrefix,
 } from './policy-request-guards.ts'
 export type { ReadOnlyPrivilegedReason } from './policy-request-guards.ts'
 /**
@@ -187,8 +187,8 @@ function deny(code: ScopeDecisionCode, role: OriginRole | null, reason: string):
 /**
  * The one place where broker + browser answer "may this request be sent?".
  *
- * Role rules (independent of environment mode):
- *  - `target`: subject to the environment contract below.
+ * Role rules:
+ *  - `target`: in scope.
  *  - `auth`: redirect transit (GET/HEAD/OPTIONS) and OAuth/OIDC token exchange only.
  *  - `asset`: redirect transit and passive browser GET/HEAD hydration only.
  */
@@ -239,24 +239,9 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
     return deny('asset_origin_active_probe', 'asset', `Origin ${origin} is a passive asset/CDN origin; only browser GET/HEAD hydration is permitted.`)
   }
 
-  // Target origin. Ambiguous paths keep their normal read-only/mutation classification here;
-  // canonical rejection happens at the admission boundary and on every redirect hop.
-  if (policy.mode === 'ephemeral_lab') return allow('target')
-
-  if (readOnly) return allow('target')
-  const confirmedEndpoints = request.confirmedGraphqlEndpoints ?? policy.confirmedGraphqlEndpoints
-  // `override` was scanned above with this canonical path, headers and body; never re-scan the body.
-  const graphqlRead = canonical !== null && !override.hasOverrideRisk && effectiveMethod === 'POST'
-    && isReadOnlyGraphqlRequestShape(canonical, request.body, request.headers, {
-      ...(confirmedEndpoints !== undefined ? { confirmedEndpoints } : {}), origin, method: effectiveMethod,
-    })
-  if (graphqlRead) {
-    return allow('target', 'Verified read-only GraphQL query.')
-  }
-
-  // Every other mode is a stored run of a non-lab project: it never changes state.
-  const overrideSuffix = override.hasOverride ? ` (method override via ${override.carriers.join(', ')})` : ''
-  return deny('readonly_environment', 'target', `${policy.mode} refuses state-changing ${effectiveMethod} ${request.pathAndQuery}${overrideSuffix} without an approval prompt.`)
+  // Target origin, always an app in a local lab. Canonical rejection happens at the admission boundary and on every
+  // redirect hop; whether a write may be sent is the state-change approval's to say.
+  return allow('target')
 }
 
 /** Browser-facing alias; the classification lives in exactly one place. */

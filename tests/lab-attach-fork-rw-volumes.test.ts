@@ -53,11 +53,14 @@ interface EngineOptions {
   /** The fork container's `State` once it is running (default: running). */
   readonly exited?: boolean
   readonly failRun?: boolean
+  /** The lab helper image is not on the engine, and a pull does or does not bring it (default: it is there). */
+  readonly helperImage?: 'absent' | 'unpullable'
 }
 
 /** The scripted engine: attach resolver, primary inspect, the cloned-server fork plane, fork state and logs. */
 function fakeEngine(t: TestContext, forkHostPort: number, opts: EngineOptions = {}) {
   const calls: string[][] = []
+  let pulled = false
   const pg = pgForkEngine({
     network: 'app-a_backend',
     servers: [{ container: DB_ID, aliases: ['db'] }],
@@ -71,6 +74,12 @@ function fakeEngine(t: TestContext, forkHostPort: number, opts: EngineOptions = 
     if (answered !== undefined) return answered
     const [verb] = args
     const target = args.at(-1) ?? ''
+    if (target === LAB_PROXY_IMAGE_DEFAULT && opts.helperImage !== undefined) {
+      if (verb === 'image' && !pulled) throw new Error(`Error: No such image: ${target}`)
+      if (verb === 'pull' && opts.helperImage === 'unpullable')
+        throw new Error('registry unreachable')
+      if (verb === 'pull') pulled = true
+    }
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
     if (verb === 'inspect' && args[4]?.startsWith('[{{json .ID}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
@@ -304,4 +313,33 @@ test('a failed fork `docker run` reaps every cloned app volume', async t => {
     '0 leaked volumes',
   )
   assert.equal(readLabRunRecord(h.stateDir, 'run-fail'), null)
+})
+
+test('an absent helper image is pulled once, before the first volume copy', async t => {
+  const engine = fakeEngine(t, await health(t, 200), { helperImage: 'absent' })
+  const h = harness(t, engine, 3_000)
+  t.after(() => h.router.disposeAll())
+  const port = h.router.portFor('run-pull', ORIGIN)
+  const outcome = await port.fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  const pulls = engine.calls.filter(a => a[0] === 'pull')
+  assert.deepEqual(pulls, [['pull', '--quiet', LAB_PROXY_IMAGE_DEFAULT]])
+  const inspect = engine.calls.find(a => a[0] === 'image' && a.at(-1) === LAB_PROXY_IMAGE_DEFAULT)
+  for (const argv of [...pulls, inspect ?? []]) assertSandboxRuleArgv(argv, 'lab')
+  const firstRun = engine.calls.findIndex(a => a[0] === 'run')
+  assert.ok(engine.calls.findIndex(a => a[0] === 'pull') < firstRun)
+})
+
+test('a helper image that cannot be pulled refuses the fork by name, before anything is made', async t => {
+  const engine = fakeEngine(t, await health(t, 200), { helperImage: 'unpullable' })
+  const h = harness(t, engine, 3_000)
+  const port = h.router.portFor('run-no-image', ORIGIN)
+  const outcome = await port.fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  assert.ok(outcome.kind === 'unavailable', JSON.stringify(outcome))
+  assert.equal(outcome.reason, 'fork_helper_image_missing')
+  const reading = await port.forkability(AbortSignal.timeout(4_000))
+  assert.ok(reading.kind === 'unsettled' && reading.fault === 'fork_helper_image_missing')
+  assert.match(reading.detail, /node:24-bookworm-slim.*No such image.*registry unreachable/)
+  const made = engine.calls.filter(a => a[0] === 'run' || a[0] === 'pause' || a[1] === 'create')
+  assert.deepEqual(made, [])
 })

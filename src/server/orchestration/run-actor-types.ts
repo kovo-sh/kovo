@@ -5,9 +5,8 @@
  * `run-actor.ts` re-exports every symbol here unchanged.
  */
 import type { OobDrainCoordinator } from '../core/ports/oob-drain.ts'
-import type { ActiveJobs } from './active-jobs.ts'
 import type { RunContext } from '../run-context.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run } from '../store.ts'
 
 /** Every run-actor FSM state; the single declaration both the union type and the edge table derive from. */
 const RUN_ACTOR_STATES = [
@@ -206,10 +205,4 @@ export interface TrackedActiveRunChecks {
   runAuthInFlight: Map<string, unknown>
   oobDrain: Pick<OobDrainCoordinator, 'isFinalizing'>
   active: { values(): Iterable<{ assignment: { runId: string } }> }
-}
-
-export interface Tier3ApprovalCoordinatorHost {
-  storage: Store
-  active: ActiveJobs
-  scheduleWake: () => void
 }

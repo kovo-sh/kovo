@@ -1,7 +1,7 @@
 /**
  * Verify-layer exchange/evidence recording primitives shared by `ExecVerifier` and the `Execution`
  * scheduler: the `ExecServiceModule` host base, active-job/review/tier-3 shapes, brokered-exchange
- * persistence, reported-finding coverage, and finding-row lookup. `orchestration/exec-exchange.ts`
+ * persistence, and finding-row lookup. `orchestration/exec-exchange.ts`
  * re-exports these bindings so the verify layer never imports orchestration.
  */
 import { and, eq } from 'drizzle-orm'
@@ -13,7 +13,6 @@ import type {
   RequestBroker,
 } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
-import { categoryToOwaspCoverageCategory } from '../../coverage-category.ts'
 import type { EvidenceReview } from '../../evidence-checks.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { findings } from '../../storage/schema.ts'
@@ -109,36 +108,6 @@ export function createExchangeRecorder(
 ): (ex: BrokerExchangeResult) => string {
   return (ex: BrokerExchangeResult) =>
     recordBrokerExchange(storage, resolveRun(), assignmentId, ex, resolveSecrets(), options).id
-}
-
-export function recordReportedFindingCoverage(
-  storage: Store,
-  run: Run,
-  assignmentId: string,
-  origin: string,
-  category: string,
-  summary: string,
-  linkedFindingId: string,
-  permitted: (run: Run, origin: string) => boolean,
-  options?: {
-    route?: string | null
-    branchKey?: string | null
-    exchangeIds?: readonly string[]
-  },
-): void {
-  const coverageCategory = categoryToOwaspCoverageCategory(category)
-  if (coverageCategory && permitted(run, origin)) {
-    storage.upsertCoverageEntry(run, assignmentId, {
-      origin,
-      category: coverageCategory,
-      status: 'reported',
-      summary,
-      linkedFindingId,
-      ...(options?.route ? { route: options.route } : {}),
-      ...(options?.branchKey ? { branchKey: options.branchKey } : {}),
-      ...(options?.exchangeIds?.length ? { exchangeIds: options.exchangeIds } : {}),
-    })
-  }
 }
 
 export function findFindingRow(storage: Store, runId: string, findingId: string) {

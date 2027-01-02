@@ -113,13 +113,25 @@ interface Anchored extends Record<'probe' | 'plant' | 'locator', SightingExchang
 
 const hopOf = (round: AuthzEffectInput['round'], ref: Ref) => round.ledger.find(x => x.ref === ref)
 
-/** Whether `x`'s own request carries `canary` in any spelling (veto polarity: a plane custody lost may carry it). */
-function sends({ request }: SightingExchange, canary: string): boolean {
+/** Whether `x`'s own request carries `canary` in any spelling (`null`: only a plane custody lost could carry it). */
+function requestCarries({ request }: SightingExchange, canary: string): boolean | null {
   const { headers, body, target } = request
-  if (headers.kind === 'duplicate_key' || (body !== null && typeof body !== 'string')) return true
-  const planes = [target, body ?? '', ...[...headers.entries].flat()]
-  return planes.some(p => carriesCanaryBytes(p, canary))
+  const repeated = headers.kind === 'duplicate_key'
+  const lossy = body !== null && typeof body !== 'string'
+  const planes = [
+    target,
+    lossy ? '' : (body ?? ''),
+    ...(repeated ? [] : [...headers.entries].flat()),
+  ]
+  if (planes.some(p => carriesCanaryBytes(p, canary))) return true
+  return repeated || lossy ? null : false
 }
+/** Credit polarity: a recorded plane of the request carries `canary`. */
+export const requestCarriesCredit = (x: SightingExchange, canary: string): boolean =>
+  requestCarries(x, canary) === true
+/** Veto polarity: the request carries `canary`, or a plane custody lost may carry it. */
+const requestMayCarryVeto = (x: SightingExchange, canary: string): boolean =>
+  requestCarries(x, canary) !== false
 
 /** `x` (and its response text) as the pure wire fold reads it (`null`: a cut response, or a request plane custody lost). */
 function wireExchange(round: AuthzEffectInput['round'], x: SightingExchange) {
@@ -152,11 +164,16 @@ function disclosureMiss(
   const { canary } = effect.victimMint
   if (hostDraw(canary) === null) return 'effect_canary_weak'
   const located = servedText(round, locator)
-  if (!sends(plant, canary) || located === null || !carriesCanaryBytes(located, canary))
+  if (
+    !requestCarriesCredit(plant, canary) ||
+    located === null ||
+    !carriesCanaryBytes(located, canary)
+  )
     return 'owner_canary_unlocated'
   // Whoever else sent it knew it, so a later response may only echo it back (a stored prober copy included).
   const others = round.ledger.filter(x => x.principal !== plant.principal)
-  if ([locator, ...others].some(x => sends(x, canary))) return 'canary_reflected_from_request'
+  if ([locator, ...others].some(x => requestMayCarryVeto(x, canary)))
+    return 'canary_reflected_from_request'
   const shown = servedText(round, probe)
   if (shown === null) return 'effect_probe_not_served'
   return carriesCanaryBytes(shown, canary) ? null : 'canary_absent_from_probe_data'
@@ -196,9 +213,9 @@ function readbackMiss(
   if (others.some(x => foldPlacementForVeto(view.placeIn(x.ref, window))))
     return 'readback_window_intruded'
   const bounced = outcomeIsRedirect(foldStatus(view.read(view.status(probe.ref))))
-  if ((!bounced && servedText(round, probe) === null) || !sends(probe, writeCanary))
+  if ((!bounced && servedText(round, probe) === null) || !requestCarriesCredit(probe, writeCanary))
     return 'effect_probe_not_served'
-  if (ledger.some(x => x.principal !== probe.principal && sends(x, writeCanary)))
+  if (ledger.some(x => x.principal !== probe.principal && requestMayCarryVeto(x, writeCanary)))
     return 'canary_reflected_from_request'
   if (carriesCanaryBytes(was, writeCanary)) return 'canary_present_before_probe'
   if (!carriesCanaryBytes(now, writeCanary)) return 'effect_not_in_owner_scope'
@@ -210,7 +227,7 @@ function readbackMiss(
   const replayed =
     replay !== undefined &&
     replay.principal === null &&
-    sends(replay, anon.canary) &&
+    requestCarriesCredit(replay, anon.canary) &&
     wire(replay) === wire(probe).replaceAll(writeCanary, anon.canary) &&
     !('kind' in view.bind(probe.ref, replay.ref, ['origin', 'requestPlane'], { baseline: null }))
   if (!replayed) return 'anon_control_unbound'

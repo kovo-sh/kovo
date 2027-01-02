@@ -407,7 +407,6 @@
     "src/server/qa-anomalies.ts": "core",
     "src/server/receipt-export.ts": "app",
     "src/server/redact.ts": "core",
-    "src/server/replay-feedback.ts": "verify",
     "src/server/report-evidence.ts": "app",
     "src/server/report-export.ts": "app",
     "src/server/resource-harvest.ts": "core",

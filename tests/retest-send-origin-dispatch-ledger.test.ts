@@ -140,6 +140,14 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
     'the write is marked as sent before the read landed (never its completion order)',
   )
   assert.equal(ledger.dispatchStampOf(readFact).kind, 'dispatched')
+  const marks = [
+    ...[writeFact.runSentOrder, readFact.runSentOrder],
+    ...[readFact.runDoneOrder, writeFact.runDoneOrder],
+  ].map(Number)
+  assert.ok(
+    marks.every((m, i) => i === 0 || marks[i - 1]! < m),
+    'the facts carry the straddle: write sent, read sent, read landed, write landed',
+  )
   assert.deepEqual(ledger.unrecorded(), [], 'every retest dispatch closed on its fact')
   assert.deepEqual(counters, [], 'the real broker admits every retest hop at its quiesce barrier')
 })

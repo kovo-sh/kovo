@@ -117,7 +117,6 @@ const surfaceStep = <K extends string, Counts extends z.ZodRawShape>(kind: K, co
           'declared_surface_covers_target',
           'not_public_target',
           'no_repository',
-          'live_requests_not_allowed',
         ]),
       }),
     ]),

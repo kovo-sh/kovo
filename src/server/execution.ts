@@ -62,7 +62,6 @@ import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
   RunActor,
-  RunTier3ApprovalCoordinator,
   pauseRunsForKillSwitch,
 } from './run-actor.ts'
 export { resolvePhaseAFloorWallClockMs } from './run-actor.ts'
@@ -264,7 +263,6 @@ export class Execution {
   readonly verifier: ExecVerifier
   readonly reconPlanner: ExecReconPlanner
   private readonly workerRunner: ExecWorkerRunner
-  readonly tier3Approvals: RunTier3ApprovalCoordinator
   readonly capabilityVaults = this.runState.mapView('capabilityVault')
   safetyTimer?: NodeJS.Timeout
   reclaimTimer?: NodeJS.Timeout
@@ -336,9 +334,6 @@ export class Execution {
       check: job => check(this, job),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
-      postVerificationVerdict: (run, opts) => this.board.postVerificationVerdict(run, opts),
-      recordSpecVerification: (runId, specId, feedback, summary) =>
-        this.storage.recordReplaySpecVerification(runId, specId, feedback, summary),
     })
     this.reconPlanner = new ExecReconPlanner({
       ...core, active: this.active, coordinator: this.coordinator,
@@ -348,11 +343,6 @@ export class Execution {
       spawnRunTask: (runId, label, fn, opts) => this.spawnRunTask(runId, label, fn, opts),
     })
     this.workerRunner = new ExecWorkerRunner({ ...core, workerSessionClones: this.workerSessionClones })
-    this.tier3Approvals = new RunTier3ApprovalCoordinator({
-      storage: this.storage,
-      active: this.active,
-      scheduleWake: () => this.scheduleWake(),
-    })
   }
 
   // --- Scheduler API & dispatch seams: bodies live in the `orchestration/execution-*` helpers over `this` ---
@@ -411,7 +401,6 @@ export class Execution {
     this.claimRegistry.disposeRun(runId)
     this.reconPlanner.clearRunState(runId)
     this.runState.disposeRun(runId)
-    this.board.cleanupRun(runId)
     this.personaCustody.release(runId)
     this.broker.disposeRun(runId)
     disposeRunWorkerSessionClones(this, runId)
@@ -507,7 +496,6 @@ export class Execution {
       scopeRevision: run.scopeRevision,
       // v6 Layer-1: every request is evaluated against the run's 3-tier origin policy.
       scopePolicy: this.storage.scopePolicy(run),
-      approvalPolicy: run.approvalPolicy,
       mintCanary: (purpose, origin) => {
         const minted = this.canaryBroker.mintCanary(run.id, purpose, origin, {
           storage: this.storage,

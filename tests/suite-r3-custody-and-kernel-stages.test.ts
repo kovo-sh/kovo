@@ -46,7 +46,6 @@ import {
 } from '../src/server/proof-kernel/control-legitimacy.ts'
 import {
   evaluateMustBeNonPublicStage,
-  PublicnessReplayBudgetLedger,
   specRequiresNonPublic,
 } from '../src/server/proof-kernel/publicness.ts'
 import {
@@ -1253,55 +1252,6 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
     }
   })
 
-  test('R3-17 publicness budget & prod_readonly policy: enforces ledger caps with structured truncation telemetry', () => {
-    const ledger = new PublicnessReplayBudgetLedger({ maxPerRun: 3, maxPerRoute: 2 })
-
-    // prod_readonly strictly refuses mutating POST/PUT/DELETE publicness probes
-    const refusedPost = ledger.admit({ runId: 'run-budget-1', method: 'POST', route: '/api/orders', environmentMode: 'prod_readonly' })
-    assert.equal(refusedPost.allowed, false)
-    assert.equal(refusedPost.skippedReason, 'prod_readonly_non_read_method')
-    assert.equal(refusedPost.runCount, 0)
-
-    // Read-only GET is admitted up to per-route cap (2), then truncates on 3rd attempt on same route
-    const g1 = ledger.admit({ runId: 'run-budget-1', method: 'GET', route: '/api/items/1', environmentMode: 'prod_readonly' })
-    const g2 = ledger.admit({ runId: 'run-budget-1', method: 'GET', route: '/api/items/1', environmentMode: 'prod_readonly' })
-    const g3 = ledger.admit({ runId: 'run-budget-1', method: 'GET', route: '/api/items/1', environmentMode: 'prod_readonly' })
-    assert.equal(g1.allowed, true)
-    assert.equal(g2.allowed, true)
-    assert.equal(g3.allowed, false)
-    assert.equal(g3.truncated, true)
-    assert.equal(g3.skippedReason, 'budget_exhausted_route')
-
-    // Another route consumes the 3rd and final run slot; 4th overall truncates on run cap
-    const g4 = ledger.admit({ runId: 'run-budget-1', method: 'HEAD', route: '/api/items/2', environmentMode: 'prod_readonly' })
-    const g5 = ledger.admit({ runId: 'run-budget-1', method: 'GET', route: '/api/items/3', environmentMode: 'prod_readonly' })
-    assert.equal(g4.allowed, true)
-    assert.equal(g5.allowed, false)
-    assert.equal(g5.truncated, true)
-    assert.equal(g5.skippedReason, 'budget_exhausted_run')
-    assert.equal(ledger.getRunUsage('run-budget-1'), 3)
-
-    // Wired through evaluateMustBeNonPublicStage emits replayTelemetry
-    const stageRes = evaluateMustBeNonPublicStage({
-      spec: DEFAULT_ORACLE_SPEC_REGISTRY.get('impact:disclosure')!,
-      steps: [],
-      probe: {
-        id: 'p1',
-        arm: 'probe',
-        method: 'POST',
-        route: '/api/export',
-        status: 200,
-        actor: { handle: 'member_a', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null },
-        json: { export: 'ok' },
-      },
-      replayBudget: ledger,
-      runId: 'run-budget-1',
-      environmentMode: 'prod_readonly',
-    })
-    assert.equal(stageRes.replayTelemetry?.allowed, false)
-    assert.equal(stageRes.replayTelemetry?.skippedReason, 'prod_readonly_non_read_method')
-  })
-
   test('R3-17 boolean-differential consolidation: preserves TP/FP parity and handler-side verifyBooleanArmBaseParity', () => {
     assert.equal(hasEqualLengthAndCharMultiset('42 AND 317=317', '42 AND 317=713'), true)
     assert.equal(hasEqualLengthAndCharMultiset('42 AND 1=1', '42 AND 1=100'), false)
@@ -1378,7 +1328,7 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
     assert.equal(fpEcho.evidence.echoedOnly, true)
   })
 
-  test('R3-17 review guards (B1/B1b/B2): differsOnlyIn parity, fail-closed registry stages, non-read signed-URL publicness & run disposer', () => {
+  test('R3-17 review guards (B1/B1b/B2): differsOnlyIn parity, fail-closed registry stages, non-read signed-URL publicness', () => {
     const authBypassSpec = DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!
     const authzSpec = DEFAULT_ORACLE_SPEC_REGISTRY.get('impact:authorization')!
     const signedUrlSpec = DEFAULT_ORACLE_SPEC_REGISTRY.get('impact:signed_url_mint')!
@@ -1641,23 +1591,7 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
     assert.equal(signedMintPub.public, true)
     assert.equal(signedMintPub.referenceId, 'mint-anon')
 
-    // B2b: Active replay gating defaults failClosedOnReplayDenied=true when replayProbe is supplied + run-disposer eviction + empty runId rejection
-    const activeLedger = new PublicnessReplayBudgetLedger({ maxPerRun: 2, maxPerRoute: 1 })
-    assert.equal(activeLedger.admit({ runId: '   ', method: 'GET', route: '/api/x' }).skippedReason, 'missing_run_id')
-    let replayCalls = 0
-    const deniedPostReplay = evaluateMustBeNonPublicStage({
-      spec: authzSpec,
-      steps: [],
-      probe: mintProbe,
-      replayBudget: activeLedger,
-      runId: 'run-dispose-1',
-      environmentMode: 'prod_readonly',
-      replayProbe: () => { replayCalls += 1; return null },
-    })
-    assert.equal(replayCalls, 0, 'prod_readonly must NEVER invoke replayProbe for POST')
-    assert.equal(deniedPostReplay.passed, false, 'denied active replayProbe must fail closed by default')
-    assert.equal(deniedPostReplay.replaySkipped, true)
-
+    // B2b: a recorded bare-anonymous 2xx of the same body rejects the read as public
     const getProbe: ImpactStep = {
       id: 'get-prb',
       arm: 'probe',
@@ -1668,40 +1602,22 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
       actor: { handle: 'member_a', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null },
       json: { id: 7, title: 'Open catalog item' },
     }
-    const activeGetRes = evaluateMustBeNonPublicStage({
-      spec: authzSpec,
-      steps: [getProbe],
-      probe: getProbe,
-      replayBudget: activeLedger,
-      runId: 'run-dispose-1',
-      environmentMode: 'prod_readonly',
-      replayProbe: () => {
-        replayCalls += 1
-        return {
-          id: 'replayed-anon',
-          arm: 'control',
-          method: 'GET',
-          route: '/api/records/7',
-          status: 200,
-          actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          json: { id: 7, title: 'Open catalog item' },
-        }
-      },
-    })
-    assert.equal(replayCalls, 1)
-    assert.equal(activeGetRes.replayExecuted, true)
-    assert.equal(activeGetRes.passed, false)
-    assert.equal(activeGetRes.public, true)
-    assert.equal(activeLedger.getRunUsage('run-dispose-1'), 1)
-
-    // Cut C2 pure kernel ledger has zero global disposer side-effects; callers register per-run disposal outside the kernel.
-    const unregisterPublicness = registerRunDisposer('r3-17-test:publicness-ledger', id => activeLedger.delete(id))
-    try {
-      runAllRunDisposers('run-dispose-1')
-      assert.equal(activeLedger.getRunUsage('run-dispose-1'), 0)
-    } finally {
-      unregisterPublicness()
+    const recordedAnon: ImpactStep = {
+      id: 'recorded-anon',
+      arm: 'control',
+      method: 'GET',
+      route: '/api/records/7',
+      status: 200,
+      actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
+      json: { id: 7, title: 'Open catalog item' },
     }
+    const anonGetRes = evaluateMustBeNonPublicStage({
+      spec: authzSpec,
+      steps: [getProbe, recordedAnon],
+      probe: getProbe,
+    })
+    assert.equal(anonGetRes.passed, false)
+    assert.equal(anonGetRes.public, true)
   })
 
   test('R3-17 auth_bypass header/param single-authority guard: middleware/proxy bypass headers confirm TP while sabotaged control and bare-anon 200 reject FP', () => {

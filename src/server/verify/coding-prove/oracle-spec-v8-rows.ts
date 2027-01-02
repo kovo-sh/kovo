@@ -201,16 +201,16 @@ await kovo.control('secondarySuccess', () => a.fetch('/fixture-d/me'))`,
           'postRevokeReplay.',
       },
     ],
-    ex: `// kovo-run --args '{"revocationKind":"logout"}'
-// SAME request: baselineAuthRead, postRevokeReplay, anonControl
-const me = () => a.fetch('/fixture-a/me')
-const effect = () => a.fetch('/fixture-a/settings')
-await kovo.control('baselineAuthRead', me)
-await kovo.control('effectBefore', effect)
-await kovo.control('revocationEvent', () => a.fetch('/fixture-a/logout', { method: 'POST', json: {} }))
-await kovo.control('effectAfter', effect)
-await kovo.control('anonControl', () => kovo.users.anon.fetch('/fixture-a/me'))
-await kovo.control('postRevokeReplay', me)`,
+    ex: `// observe runs before and after the logout: the read to replay first, then one that must answer 401 after it.
+// The host sends the anonymous read and the last replay itself.
+await kovo.probe(() => a.fetch('/fixture-a/logout', { method: 'POST', json: {} }), {
+  observe: async () => {
+    const replayed = await a.fetch('/fixture-a/me')
+    await a.fetch('/fixture-a/settings')
+    return replayed
+  },
+  params: { revocationKind: 'logout' },
+})`,
   },
 ]
 

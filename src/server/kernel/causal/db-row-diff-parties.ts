@@ -18,9 +18,15 @@
  * attested tenant, or one matching two parties, is `tenantless` (it may be any party's co-tenant).
  */
 import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import {
+  setCookieAttributes,
+  setCookieEntries,
+  setCookieExpiresAt,
+} from '../../core/http/html-wire-codec.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { isMaskedWireValue } from '../support/request-credentials.ts'
 import {
   foldSealedOutcome,
   outcomeIsRedirect,
@@ -275,16 +281,58 @@ function cookieNames(p: FactEvidenceProjection, arm: CustodyArm): string | null 
 }
 
 /**
- * How a re-send's response may settle: `in_place` (a byte replay: a sealed non-redirect that sets no cookie, so it never
- * mints or swaps a session) or `as_of` (a rotated re-send: sets no cookie, and redirects only where `of` redirected too).
+ * Whether the answer mints no credential (the contract of `adapters/temporal-revocation-adapter.ts` `mintsNoCredential`):
+ * its sealed header plane records no `Set-Cookie` (a cookie only broker custody saw rotate, such as `csrftoken`, never
+ * refuses), or it only sends back cookies `arm` itself sent, each under its own name with its value unchanged (a rolling
+ * session's new expiry). For a recorded line, broker custody decides by value HMAC when it sealed any `Set-Cookie`, one
+ * for every line; else the sealed `Cookie` and `Set-Cookie` values do. A cleared, renamed, changed, masked or unread
+ * cookie is no such answer, nor is a line whose comma may fold a second cookie. Without custody an `Expires` that decides
+ * the expiry is silent too: the kernel has no clock, and a deletion may resend the value it drops (a redeemed invite).
+ */
+function mintsNoCredential(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const wire = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+  if ('kind' in wire) return false
+  if (wire.length === 0) return true
+  const entries = wire.flatMap(l => setCookieEntries(p.view.read(l)))
+  if (entries.some(segments => segments.length !== 1)) return false
+  const lines = entries.flat()
+  const sealed = arm.fact.wireAuthCustody?.setCookieTransitions ?? []
+  if (sealed.length > 0) {
+    const held = arm.fact.wireAuthCustody?.wireCredentialAtoms ?? []
+    return (
+      sealed.length >= lines.length &&
+      sealed.every(
+        t =>
+          t.kind === 'minted' &&
+          held.some(
+            a => a.carrier === 'cookie' && a.name === t.name && a.valueHmac === t.valueHmac,
+          ),
+      )
+    )
+  }
+  const cookies = p.view.wireHeaders(arm.ref, 'request', 'cookie')
+  if ('kind' in cookies || lines.length === 0) return false
+  const sent = new Set(cookies.flatMap(c => p.view.read(c).split(';')).map(pair => pair.trim()))
+  return lines.every(line => {
+    const cookie = setCookieAttributes(line)
+    if (cookie === null || cookie.value === '' || isMaskedWireValue(cookie.value)) return false
+    // Only a positive `Max-Age` moves with the clock; a deletion and a fixed date read the same at any time.
+    const expiry = setCookieExpiresAt(cookie, 0)
+    if (expiry !== undefined && expiry === setCookieExpiresAt(cookie, 1)) return false
+    return sent.has(`${cookie.name}=${cookie.value}`)
+  })
+}
+
+/**
+ * How a re-send's response may settle, minting no credential (`mintsNoCredential`): `in_place` (a byte replay: a sealed
+ * non-redirect) or `as_of` (a rotated re-send: redirects only where `of` redirected too).
  */
 export type ReplaySettle = 'in_place' | 'as_of'
 
 function settles(p: FactEvidenceProjection, arm: CustodyArm, of: CustodyArm, how: ReplaySettle) {
   const outcome = foldSealedOutcome(p.view, arm.ref)
   if (outcome.kind === 'unsealed') return false
-  const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
-  if ('kind' in cookies || cookies.length !== 0) return false
+  if (!mintsNoCredential(p, arm)) return false
   if (!outcomeIsRedirect(outcome.outcome)) return true
   if (how === 'in_place') return false
   const ref = foldSealedOutcome(p.view, of.ref)
@@ -329,7 +377,7 @@ export function replayRequests(
 
 /**
  * `arm` is a byte-exact replay of `of`: it re-sends `of`'s request shape (`replayRequests`) on the exact
- * path-and-query with a byte-equal request body, answered with no redirect and no `Set-Cookie`. It is the judged claim
+ * path-and-query with a byte-equal request body, answered with no redirect and no minted credential. It is the judged claim
  * itself, never a grant: a follow / join smuggled in a body field, a shaping header or a cookie differs.
  */
 export function byteReplay(p: FactEvidenceProjection, arm: CustodyArm, of: CustodyArm): boolean {

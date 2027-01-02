@@ -533,6 +533,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       await using lease = await pool.open(scope, signal)
       const result = await lease.browser.visitPage(
         {
+          // The run the visit's hops, jar, operation ledger rows and events are scoped to.
+          runId: base.scopePolicy?.runId ?? null,
           origin: url.origin,
           // The fragment rides the navigation (client-side routers and fragment-fed DOM sinks read it).
           pathAndQuery: `${url.pathname}${url.search}${url.hash}`,

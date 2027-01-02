@@ -203,7 +203,7 @@ export function classifyRequestMutation(input: {
   const jsonRpc = inspectJsonRpcPayload(input.body ?? null, input.headers ?? undefined)
   if (jsonRpc.isJsonRpc) {
     // Fail-closed: JSON-RPC POSTs remain state-changing at the HTTP/approval boundary so they
-    // never bypass prod_readonly or Tier-3 approval hooks, while preserving strict sub-classification.
+    // never bypass Tier-3 approval hooks, while preserving strict sub-classification.
     const kind: RequestMutationKind = jsonRpc.malformed
       ? 'jsonrpc_malformed'
       : jsonRpc.hasDestructiveMethod

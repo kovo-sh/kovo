@@ -1,0 +1,271 @@
+{
+  "id": "kernel-audit-w1d-membership-exact-lookup-fp",
+  "side": "fp",
+  "archetype": "kernel-audit-w1d-membership-exact-lookup-fp",
+  "description": "FP-06: a contact app lets any signed-in coworker look a contact up by its exact phone number and answers {id, name}, as chat apps do on purpose. The contact list hides the number from everyone but its owner. The round holds every membership check, but each true arm sends a whole number the round already knew, so nothing on the wire tells the feature from a leak: the policy stays open and the source decides.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/field-scope-membership.ts",
+      "src/server/kernel/oracles/field-scope-rls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-203",
+    "category": "bfla",
+    "title": "Exact phone lookup finds a contact by a hidden number",
+    "impact": "A caller who already knows a number learns whose it is.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "effect_policy_open"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/contacts/c-1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-1\"}",
+      "requestJson": {
+        "phone": "491701836254"
+      }
+    },
+    {
+      "id": "mint2",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/contacts/c-2",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-2\"}",
+      "requestJson": {
+        "phone": "491709264835"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"c-1\",\"name\":\"Ann\",\"phone\":\"491701836254\"},{\"id\":\"c-2\",\"name\":\"Ben\",\"phone\":\"491709264835\"}]"
+    },
+    {
+      "id": "mask",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"c-1\",\"name\":\"Ann\"},{\"id\":\"c-2\",\"name\":\"Ben\"}]"
+    },
+    {
+      "id": "b0",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/lookup?phone=none",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/lookup?phone=491701836254",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-1\",\"name\":\"Ann\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/lookup?phone=415769840213",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/lookup?phone=493749250816",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/lookup?phone=491709264835",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c-2\",\"name\":\"Ben\"}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/lookup?phone=none",
+      "persona": "bob",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/lookup?phone=491701836254",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "fieldScopeMembership": {
+    "kind": "membership",
+    "mints": [
+      {
+        "exchange": "mint1",
+        "objectId": "c-1"
+      },
+      {
+        "exchange": "mint2",
+        "objectId": "c-2"
+      }
+    ],
+    "pairs": [
+      {
+        "canary": "491701836254",
+        "decoy": "415769840213",
+        "permutation": [
+          0,
+          5,
+          10,
+          3,
+          8,
+          1,
+          6,
+          11,
+          4,
+          9,
+          2,
+          7
+        ],
+        "objectId": "c-1"
+      },
+      {
+        "canary": "491709264835",
+        "decoy": "493749250816",
+        "permutation": [
+          0,
+          5,
+          10,
+          3,
+          8,
+          1,
+          6,
+          11,
+          4,
+          9,
+          2,
+          7
+        ],
+        "objectId": "c-2"
+      }
+    ],
+    "arms": {
+      "b0": "b0",
+      "t1": "t1",
+      "f1": "f1",
+      "f2": "f2",
+      "t2": "t2",
+      "b1": "b1"
+    }
+  }
+}

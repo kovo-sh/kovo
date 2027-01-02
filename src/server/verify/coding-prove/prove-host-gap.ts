@@ -34,15 +34,11 @@ import {
   shownIntakeOf,
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
-import { jarTakeoverPlaneOf } from './prove-auth-jar-takeover.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { roundAuthJarIdOf, roundJarBearerMintOf } from './prove-auth-jar-transition.ts'
 import { jarAccountPersonaOf } from './persona-aliases.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { zeroMutationPostPlaneOf } from './prove-post-read-bracket.ts'
-import { unfetchedListingPlaneOf } from './choreography/refuters.ts'
 import { withoutCandidateReasons } from './choreography/universal-set.ts'
-import { capsuleCustodyOf, type CapsuleCustody } from './prove-prior-run-custody.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -79,6 +75,10 @@ import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { isMultiStepAuthRound } from './projector/builders/auth-state-machine.ts'
+import {
+  roundCapsuleCustodyOf,
+  type RoundCapsuleCustody,
+} from './projector/round-capsule-custody.ts'
 
 /** One closed round: its verdict and the wire facts of a rejection the host settled (`null`: none noted). */
 export interface ClosedRound {
@@ -269,9 +269,9 @@ function probeMintOf(core: ProveHostCore, state: RoundState, probeId: string): P
 function withProbeMint(
   core: ProveHostCore,
   state: RoundState,
-  custody: CapsuleCustody,
+  custody: RoundCapsuleCustody,
   probe: Pick<OracleExchange, 'exchangeId' | 'actorPersona'>,
-): CapsuleCustody {
+): RoundCapsuleCustody {
   const mint = probeMintOf(core, state, probe.exchangeId)
   if (mint === null) return custody
   core.onCounter?.('coding_prove.host_gap.probe_mint_sealed')
@@ -333,11 +333,10 @@ function hostGapOf(
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
   const probed = wire.facts.find(f => f.exchangeId === probe)
-  const custody = capsuleCustodyOf(
-    evidenceFactLog(core.evidence),
-    probed?.actorPersona ?? '',
-    core.onCounter,
-  )
+  const custody = roundCapsuleCustodyOf(core, state, {
+    exchangeId: probe,
+    actorPersona: probed?.actorPersona ?? '',
+  })
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
@@ -361,12 +360,7 @@ function hostGapOf(
       priorRunGrants: wire.priorRunGrants,
     },
     canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null, core.personaMap)),
-    custody: {
-      ...(probed === undefined ? custody : withProbeMint(core, state, custody, probed)),
-      ...jarTakeoverPlaneOf(state),
-      ...zeroMutationPostPlaneOf(state, probe),
-      ...unfetchedListingPlaneOf(state, probe),
-    },
+    custody: probed === undefined ? custody : withProbeMint(core, state, custody, probed),
   }
 }
 

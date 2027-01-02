@@ -101,7 +101,7 @@ function isRunning(pid: number): boolean {
 export async function visit(engine: Execution, origin: string, signal: AbortSignal): Promise<void> {
   await engine.browser.visitPage(
     {
-      ...{ requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
+      ...{ runId: null, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
       canaryToken: 'kovo-canary-teardown',
     },
     {

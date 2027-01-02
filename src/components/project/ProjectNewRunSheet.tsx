@@ -1,7 +1,7 @@
 import { Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { createRun } from '../../actions.ts'
-import type { ApprovalPolicy, BudgetPresetName, CapabilityTier, PublicPersona } from '../../domain.ts'
+import type { BudgetPresetName, CapabilityTier, PublicPersona } from '../../domain.ts'
 import {
   budgetPresets,
   defaultBudgetRequests,
@@ -43,7 +43,7 @@ interface Props {
   onTestPersona: (persona: PublicPersona) => void
 }
 
-type ScanMode = 'passive' | 'supervised' | 'autonomous'
+type ScanMode = 'passive' | 'supervised'
 
 interface ScanModePreset {
   key: ScanMode
@@ -53,7 +53,7 @@ interface ScanModePreset {
   label: string
   badge: string
   desc: string
-  badgeVariant: 'neutral' | 'accent' | 'warn'
+  badgeVariant: 'neutral' | 'accent'
 }
 
 const SCAN_MODES: Record<ScanMode, ScanModePreset> = {
@@ -71,53 +71,26 @@ const SCAN_MODES: Record<ScanMode, ScanModePreset> = {
     key: 'supervised',
     usdCap: 25,
     rps: 5,
-    goal: 'Run safe active checks, auth/access-control probes, and high-impact proofs while pausing for human approval before risky state-changing actions.',
+    goal: 'Run active checks, auth/access-control probes, and high-impact proofs; writes go only to the local lab.',
     label: 'Supervised Scan',
     badge: 'Recommended',
     desc: 'Active checks; writes go only to the local lab.',
     badgeVariant: 'accent',
   },
-  autonomous: {
-    key: 'autonomous',
-    usdCap: 30,
-    rps: 5,
-    goal: 'Run all in-scope active probes, mutations, and race bursts automatically with full audit logs and no approval pauses.',
-    label: 'Autonomous Scan',
-    badge: 'Risky',
-    desc: 'Active checks with every write in the lab allowed up front.',
-    badgeVariant: 'warn',
-  },
 }
 
-const SCAN_MODE_ORDER: readonly ScanMode[] = ['passive', 'supervised', 'autonomous']
+const SCAN_MODE_ORDER: readonly ScanMode[] = ['passive', 'supervised']
 const BUDGET_CHIPS = (Object.keys(budgetPresets) as BudgetPresetName[]).map(name => ({ name, usd: budgetPresets[name] }))
 
-const MODE_ICON: Record<ScanMode, 'search' | 'shield' | 'play'> = {
+const MODE_ICON: Record<ScanMode, 'search' | 'shield'> = {
   passive: 'search',
   supervised: 'shield',
-  autonomous: 'play',
 }
 
-export function resolveRunSubmissionMode(
-  scanMode: ScanMode,
-  selectedPersonaCount: number,
-): { capabilityTier: CapabilityTier; approvalPolicy: ApprovalPolicy } {
-  if (scanMode === 'passive') {
-    return {
-      capabilityTier: selectedPersonaCount > 0 ? 2 : 1,
-      approvalPolicy: 'auto_review',
-    }
-  }
-  if (scanMode === 'supervised') {
-    return {
-      capabilityTier: 3,
-      approvalPolicy: 'auto_review',
-    }
-  }
-  return {
-    capabilityTier: 3,
-    approvalPolicy: 'yolo',
-  }
+/** The tier of a new run: a passive scan signs in only when it has a test account to sign in with. */
+export function scanModeTier(scanMode: ScanMode, selectedPersonaCount: number): CapabilityTier {
+  if (scanMode === 'supervised') return 3
+  return selectedPersonaCount > 0 ? 2 : 1
 }
 
 /** Parsed + validated run limits; the raw strings stay in state so clearing a field never coerces to 0. */
@@ -272,18 +245,13 @@ export function ProjectNewRunSheet({
       }
       return
     }
-    const { capabilityTier, approvalPolicy } = resolveRunSubmissionMode(
-      scanMode,
-      selectedPersonaIds.length,
-    )
     const effectiveGoal = goal.trim() || SCAN_MODES[scanMode].goal
     const effectiveReqs = unlimitedReqs ? 0 : Math.max(1, Math.min(maxBudgetRequests, Math.round(budgetReqs)))
     void runAction.submit(() => createRun({ data: {
       requestId: crypto.randomUUID(),
       projectId: project.id,
       goal: effectiveGoal,
-      capabilityTier,
-      approvalPolicy,
+      capabilityTier: scanModeTier(scanMode, selectedPersonaIds.length),
       approvedPersonaIds: selectedPersonaIds,
       budgetUsd,
       budgetRequests: effectiveReqs,
@@ -377,9 +345,6 @@ export function ProjectNewRunSheet({
                   {SCAN_MODE_ORDER.map(modeKey => {
                     const m = SCAN_MODES[modeKey]
                     const active = scanMode === modeKey
-                    const activeClasses = modeKey === 'autonomous'
-                      ? 'border-warn-line bg-warn-soft hover:bg-warn-soft'
-                      : 'border-accent-line bg-accent-soft hover:bg-accent-soft'
                     return (
                       <button
                         key={modeKey}
@@ -392,7 +357,9 @@ export function ProjectNewRunSheet({
                         title={m.desc}
                         className={cn(
                           'flex h-auto min-h-[42px] w-full min-w-0 cursor-pointer items-center gap-2.5 whitespace-normal rounded-[8px] border px-3 py-1.5 text-left font-normal text-fg shadow-none transition-colors active:scale-100',
-                          active ? activeClasses : 'border-line-2 bg-panel hover:border-line-strong hover:bg-hover',
+                          active
+                            ? 'border-accent-line bg-accent-soft hover:bg-accent-soft'
+                            : 'border-line-2 bg-panel hover:border-line-strong hover:bg-hover',
                         )}
                         onClick={() => applyScanMode(modeKey)}
                       >
@@ -401,7 +368,7 @@ export function ProjectNewRunSheet({
                           className={cn(
                             'inline-grid size-4 flex-none place-items-center rounded-full border transition-colors',
                             active
-                              ? modeKey === 'autonomous' ? 'border-warn bg-warn' : 'border-accent bg-accent'
+                              ? 'border-accent bg-accent'
                               : 'border-line-strong bg-panel',
                           )}
                         >
@@ -410,7 +377,7 @@ export function ProjectNewRunSheet({
                         <Icon
                           name={MODE_ICON[modeKey]}
                           size={16}
-                          className={cn('flex-none', modeKey === 'autonomous' ? 'text-warn' : active ? 'text-accent' : 'text-fg-subtle')}
+                          className={cn('flex-none', active ? 'text-accent' : 'text-fg-subtle')}
                         />
                         <span className="flex min-w-0 flex-1 items-baseline gap-2 max-[560px]:flex-col max-[560px]:gap-0">
                           <strong className="flex-none text-[12.5px] font-semibold leading-[18px] text-fg">{m.label}</strong>

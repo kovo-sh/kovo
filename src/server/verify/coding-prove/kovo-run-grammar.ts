@@ -126,7 +126,7 @@ export function strayKovoRunFlagReason(flag: KovoRunFlag, mode: KovoRunMode): st
     return `--${flag} is only valid with --premise '<METHOD> <path>'`
   return mode === 'explore'
     ? `--${flag} is only valid in proof mode (--oracle <o>, or the legacy --prove [<oracle>])`
-    : `--${flag} is only valid for explore runs (a prove verdict is already JSON)`
+    : `--${flag} is only valid for explore runs`
 }
 
 export const flagUsage = (f: KovoRunFlag): string => {
@@ -139,7 +139,7 @@ export const KOVO_RUN_ORACLE_FLAG = '--oracle'
 
 /**
  * What follows `kovo-run` for every script run (`[--oracle <o>] [--mode <mode>] ... [--json]`): the ONE synopsis of the
- * unified command. A script that calls `kovo.prove(...)` (or names `--oracle <o>`) settles as a kernel verdict; any
+ * unified command. A script that calls `kovo.probe(...)` (or names `--oracle <o>`) settles as a kernel verdict; any
  * other script explores once. The proof-only flags (`--mode`, `--from`, ...) take `--oracle <o>` or the legacy
  * `--prove [<oracle>]` alias, which stays accepted verbatim (`KOVO_RUN_FLAG_SPEC.prove`).
  */

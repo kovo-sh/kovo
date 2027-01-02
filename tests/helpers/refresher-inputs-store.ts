@@ -15,7 +15,7 @@ import { brokerExchanges, runs } from '../../src/server/storage/schema.ts'
 import { Store } from '../../src/server/store.ts'
 import { insertWorker } from './place-worker.ts'
 
-export const APP = 'https://app.northstar.example'
+export const APP = 'https://app.northstar.localhost'
 
 /** Records a write of a run. `forkId`: the universe it ran in, as `broker_exchanges.fork_id` stores it (`null`: unattested). */
 export function recordWrite(

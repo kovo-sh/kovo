@@ -114,7 +114,6 @@ async function discover(t: TestContext, input: Discovery) {
         storage,
         runId,
         scopeRevision: run.scopeRevision,
-        tier: 1,
         budgetRequests,
         broker,
         grant,
