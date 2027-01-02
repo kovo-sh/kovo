@@ -231,6 +231,10 @@ describe('FP-22: the write a part of the session made', () => {
   test('TP: a write that never sent the value, before the refusal', () => {
     assert.equal(settle([job, denied, anon, base]), 'confirmed')
   })
+  test('TP: a write with no body, before the refusal', () => {
+    const { body: _, ...bodyless } = { ...job, method: 'DELETE', path: '/api/jobs/j-1' }
+    assert.equal(settle([bodyless, denied, anon, base]), 'confirmed')
+  })
   test('FP: any other write between the refusal and the readback', () => {
     assert.equal(settle([denied, anon, job, base]), UNABLATED)
   })

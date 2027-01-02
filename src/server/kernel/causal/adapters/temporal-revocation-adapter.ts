@@ -651,7 +651,7 @@ const standingKindOf = (e: TemporalRevocationEvidence) =>
  *  - its 128-bit value is absent before it and stored after it, in every later such read too;
  *  - no other write of the ledger, the whole login's included, falls between the subset's own refusal and the readback,
  *    and no request there adds another credential to one of G0's: it may have signed the ended session in again;
- *  - no other write outside that window sent the value (one the app stored late); one that did not cannot have stored it;
+ *  - no other write before that window sent the value (one the app stored late); one that did not cannot have stored it;
  *  - the same write without any credential was cleanly refused after the subset's own refusal and before it.
  */
 function subsetWriteShown(
@@ -707,13 +707,10 @@ function subsetWriteShown(
   const value = effect.hostMints.find(m => m.mintId === round.mintId)?.value
   const unrelated = (id: string): boolean => {
     const arm = p.facts.flatMap(f => (f.exchangeId === id ? [p.arm(f)] : []))[0] ?? null
-    const line = arm === null ? null : requestLine(p, arm)
-    return (
-      arm !== null &&
-      outsideWindow(p, arm, denied, readback) &&
-      line !== null &&
-      !line.includes(String(value))
-    )
+    if (arm === null) return false
+    if (strictlyBefore(p, readback, arm)) return true
+    const line = requestLine(p, arm)
+    return strictlyBefore(p, arm, denied) && line !== null && !line.includes(String(value))
   }
   const [subset, g0] = [atomSetOf(write), atomSetOf(e.postRevokeReplay)]
   const mayRevive = (arm: CustodyArm | null): boolean => {
