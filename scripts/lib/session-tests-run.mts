@@ -52,12 +52,23 @@ import {
 } from 'node:fs'
 import { availableParallelism, constants } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { writeFileAtomic } from './atomic-write.mts'
 import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './kovo-dispatch-timeout-rescue.mjs'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { readStateRecord } from './state-record-read.mts'
 import { SESSION_TESTS_DIR } from './worker-inbox.mts'
+
+/**
+ * Node's arguments that keep the `.test.mjs` files among `args` from forcing each small file onto the disk, as the merge gate
+ * runs them (tests/helpers/mjs-suite-run.ts). On 2027-01-02 one session's runs by hand kept a worker's disk 84% busy.
+ */
+export function noForcedWrites(root: string, args: readonly string[]): string[] {
+  const preload = join(root, 'tests/helpers/no-forced-disk-writes-preload.mjs')
+  if (!args.some(a => a.endsWith('.test.mjs')) || !existsSync(preload)) return []
+  return ['--import', pathToFileURL(preload).href]
+}
 
 type Env = NodeJS.ProcessEnv
 type Say = (line: string) => void
@@ -542,8 +553,9 @@ export async function runTestFiles(
     const report = tap
       ? ['--test-isolation=none', '--test-reporter=tap', `--test-reporter-destination=${tap}`]
       : ['--test-reporter=spec']
-    const child = spawn(process.execPath, ['--test', ...report, file], {
-      ...{ cwd: fault?.tree ?? root, env },
+    const cwd = fault?.tree ?? root
+    const child = spawn(process.execPath, [...noForcedWrites(cwd, [file]), '--test', ...report, file], {
+      ...{ cwd, env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     children.add(child)
