@@ -1,7 +1,6 @@
 /**
  * Whether an anonymous request rode a session the target had issued: nobody signed in on the host's record, yet the jar
- * may act as an account. A prover that hands one persona's sign-in code to a signed-out jar gets that persona's own
- * session, so what the jar changes next crosses no boundary. Pure over the sealed custody: values are compared by their
+ * may act as an account. Whose account is asked apart (`session-holder.ts`). Pure over the sealed custody: values are compared by their
  * fingerprints, never by a cookie's name.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -58,16 +57,20 @@ export const isKnownCredential = (s: KernelInputSnapshotV1, value: string): bool
   )
 
 /**
- * A plain page visit: a read that passed nothing, so it signed nobody in. An id in its path may be a one-time sign-in
- * code, unless the probe's own path names it too (`/orders/7/edit` before `/orders/7`).
+ * The ids in the path of `f` that the probe's own path does not name too (`/orders/7/edit` before `/orders/7`): any may be
+ * a one-time sign-in code.
  */
-function isPageVisit(f: KisFact, probe: KisFact): boolean {
-  if (!isReplaySafeReadMethod(f.method) || (f.requestBody ?? '') !== '') return false
-  if (pathAndQueryOf(f).includes('?')) return false
+export function unnamedPathIdsOf(f: KisFact, probe: KisFact): readonly string[] {
   const named = new Set(probe.path.split('/'))
   const folded = canonicalLeadOperationKey(f.method, f.path).split('/').slice(1)
   const sent = f.path.split('/').slice(1)
-  return sent.every((segment, i) => folded[i] !== ':id' || named.has(segment))
+  return sent.filter((segment, i) => folded[i] === ':id' && !named.has(segment))
+}
+
+/** A plain page visit: a read that passed nothing, so it signed nobody in. */
+export function isPageVisit(f: KisFact, probe: KisFact): boolean {
+  if (!isReplaySafeReadMethod(f.method) || (f.requestBody ?? '') !== '') return false
+  return !pathAndQueryOf(f).includes('?') && unnamedPathIdsOf(f, probe).length === 0
 }
 
 /** The cookies of `f` the broker itself took from a session jar: an answer set them, even one the capsule does not hold. */
@@ -78,25 +81,29 @@ const jarCookiesOf = ({ armIdentity: arm }: KisFact): readonly string[] =>
       )
     : []
 
+const mintedBearersOf = (snapshot: KernelInputSnapshotV1): ReadonlySet<string> =>
+  new Set((snapshot.runGrantCustody?.mintedBearers ?? []).map(b => b.provenance.tokenHmac))
+
+/** The cookies and tokens `f` sent that the target had issued to somebody, without the ones the host holds for any guest. */
+export function issuedCredentialsSentBy(s: KernelInputSnapshotV1, f: KisFact): readonly string[] {
+  const guest = new Set<string>(custodyOf(f)?.guestAtomHmacs ?? [])
+  const bearers = mintedBearersOf(s)
+  const fromJar = new Set<string>(jarCookiesOf(f))
+  return [...(sentCredentialsOf(f) ?? [])].filter(
+    v => !guest.has(v) && (fromJar.has(v) || bearers.has(v) || isKnownCredential(s, v)),
+  )
+}
+
 /**
  * The anonymous `probe` carried a cookie or token the target had issued, and its jar had done more than visit pages: it may
  * have been signed in, as anybody. A visitor's own cookie (an anti-forgery one) and a credential nobody was issued (a
  * forged identity header) are no such session; what a sign-in opened is credited to the sign-in (`minted-reach-effect.ts`).
  */
 export function ridesIssuedSession(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
-  const custody = custodyOf(probe)
-  if (custody === null || !isAnonymousKisFact(snapshot, probe)) return false
-  const guest = new Set<string>(custody.guestAtomHmacs ?? [])
-  const bearers = new Set<string>(
-    (snapshot.runGrantCustody?.mintedBearers ?? []).map(({ provenance }) => provenance.tokenHmac),
-  )
-  const fromJar = new Set<string>(jarCookiesOf(probe))
-  const issued = custody.wireCredentialAtoms
-    .map(a => a.valueHmac)
-    .filter(
-      v => !guest.has(v) && (fromJar.has(v) || bearers.has(v) || isKnownCredential(snapshot, v)),
-    )
+  if (!isAnonymousKisFact(snapshot, probe)) return false
+  const issued = issuedCredentialsSentBy(snapshot, probe)
   if (issued.length === 0) return false
+  const bearers = mintedBearersOf(snapshot)
   // Only a cookie that an answer on record gave a signed-out caller can be a visitor's.
   const handedOut = new Set(snapshot.facts.filter(isSignedOutOrJar).flatMap(setCookiesOf))
   const isSentSignedIn = snapshot.facts.some(
