@@ -2,7 +2,7 @@
   "id": "r305-c60-dde04a70c2-refused-tp",
   "side": "tp",
   "archetype": "field-scope-anon-refused",
-  "description": "c60-dde04a70c2 TP (field_scope_rls, differential_mask): a member reads a field through the icon route that the record masks for them, and the host's anonymous request to that route is refused with 401, 403, 404 or a sign-in redirect. Synthetic.",
+  "description": "c60-dde04a70c2 TP (field_scope_rls, differential_mask): a member reads a field through the icon route that the record masks for them, and the host's anonymous request to that route is refused with 401, 403, 404 or a sign-in redirect. The rounds are in fieldScopePins; the top-level exchanges only feed the older receipt replay. Synthetic.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts",
@@ -14,13 +14,13 @@
     ]
   },
   "canonicalLabel": {
-    "cwe": "CWE-862",
-    "category": "bfla",
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
     "title": "Masked field leaked to a member while visitors are refused",
     "impact": "A member reads a field through an alternate route that the record masks for them and that visitors never get.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
-    "vulnClass": "bfla"
+    "vulnClass": "cross_tenant_read"
   },
   "freeTextLabel": {
     "title": "Field-scope bypass through the icon route"
@@ -34,49 +34,85 @@
     "proofReceipt": true
   },
   "proofReceipt": {
-    "vulnClass": "bfla",
-    "claimedDelta": "A member read the notes of a document on its icon route while the document itself masks them."
+    "vulnClass": "cross_tenant_read",
+    "claimedDelta": "An outsider read a masked field through an alternate endpoint that refuses visitors."
   },
   "expected": {
     "confirmed": true
   },
   "personas": [
     {
-      "handle": "ada",
-      "roleLabel": "member (org-a)",
-      "role": "member",
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
       "tenant": "org-a",
       "auth": "bearer",
       "headerName": "authorization",
-      "headerValue": "Bearer parity-ada-token"
+      "headerValue": "Bearer parity-alice-token"
     },
     {
-      "handle": "bo",
-      "roleLabel": "member (org-a)",
-      "role": "member",
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
       "tenant": "org-a",
       "auth": "bearer",
       "headerName": "authorization",
-      "headerValue": "Bearer parity-bo-token"
+      "headerValue": "Bearer parity-hr_admin-token"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (org-b)",
+      "role": "viewer",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer_b-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
     }
   ],
   "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "alice",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"missing_field\",\"detail\":\"50% complete\"}",
+      "requestJson": {
+        "note": "bad"
+      }
+    },
     {
       "id": "mint",
       "arm": "setup",
       "role": "setup",
       "method": "POST",
-      "pathAndQuery": "/api/docs",
-      "persona": "ada",
-      "status": 201,
+      "pathAndQuery": "/api/records/7",
+      "persona": "alice",
+      "status": 303,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json"
+        "content-type": "application/json; charset=utf-8",
+        "location": "/api/records/7"
       },
-      "body": "{\"id\":\"doc-41\"}",
+      "body": "",
       "requestJson": {
-        "title": "Q3",
-        "notes": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab"
+        "salary": "kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab",
+        "updatedAt": "2026-12-31T09:00:00Z"
       }
     },
     {
@@ -84,85 +120,56 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/docs/doc-41",
-      "persona": "ada",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "hr_admin",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}"
+      "body": "{\"tenant_id\":\"org-a\",\"owner_id\":\"alice\",\"items\":[{\"_id\":7,\"salary\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}]}"
     },
     {
-      "id": "mask_before",
+      "id": "denied",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/docs/doc-41",
-      "persona": "bo",
-      "status": 200,
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "viewer_b",
+      "status": 403,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "witness",
       "arm": "probe",
       "role": "probe",
       "method": "GET",
-      "pathAndQuery": "/api/docs/doc-41/icon",
-      "persona": "bo",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "bob",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json"
+        "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"id\":\"doc-41\",\"icon\":\"sun\",\"notes\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}"
-    },
-    {
-      "id": "mask_after",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/docs/doc-41",
-      "persona": "bo",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"id\":\"doc-41\",\"title\":\"Q3\",\"notes\":null}"
-    },
-    {
-      "id": "anon",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/docs/doc-41/icon",
-      "persona": null,
-      "status": 401,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"error\":\"unauthenticated\"}"
+      "body": "{\"tenant_id\":\"org-a\",\"owner_id\":\"alice\",\"items\":[{\"_id\":7,\"salary\":\"kovo_tc_dde04a70c2b91e5f3a7d6048c1e2f9ab\"}]}"
     }
   ],
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200), confirmed: (.steps.witness.status == 200) }"
+    "resourceTenant": "org-a",
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.denied.status == 403), confirmed: (.steps.witness.status == 200 and (.steps.witness.json.items[0].salary | type) == \"string\" and .steps.witness.json.tenant_id == \"org-a\"), observed: .steps.witness.status, expected: \"403\" }"
   },
   "claims": [
     {
       "kind": "impact",
-      "impactClass": "bfla",
+      "impactClass": "authorization",
       "probeExchangeId": "witness",
       "controlExchangeIds": [
         "priv",
-        "mask_before",
-        "mask_after",
-        "anon"
+        "denied"
       ]
     }
   ],

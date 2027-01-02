@@ -48,7 +48,9 @@ async function docsApp(t: TestContext, visitor: Visitor) {
       if (visitor === 'refused') return json(401, { error: 'unauthenticated' })
       if (visitor === 'forbidden') return json(403, { error: 'forbidden' })
       if (visitor === 'sign_in')
-        return void res.writeHead(302, { location: `/login?next=${encodeURIComponent(req.url ?? '')}` }).end()
+        return void res
+          .writeHead(302, { location: `/login?next=${encodeURIComponent(req.url ?? '')}` })
+          .end()
       if (visitor === 'left_out') return json(200, { id })
       // The code inside reads like a refusal; the status says the app never judged the visitor.
       if (visitor === 'unavailable') return json(503, { error: { code: 'FORBIDDEN' } })

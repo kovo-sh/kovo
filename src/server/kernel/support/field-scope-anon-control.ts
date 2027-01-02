@@ -21,7 +21,7 @@ import {
   sameQueryReading,
   sealedRequestOf,
 } from './tenancy-visibility-helpers.ts'
-import { foldSealedOutcome, isWholeOkStatus, outcomeAdmits } from './typed-outcome.ts'
+import { foldSealedOutcome, foldStatus, isWholeOkStatus, outcomeAdmits } from './typed-outcome.ts'
 import { isBrowserAmbientHeader } from './viewer-planes.ts'
 
 /** The fields of a form or a JSON object body (`null`: any other body, or one without a single reading). */
@@ -67,7 +67,8 @@ export const asksAnonymously = (ex: FactExchange, low: FactExchange): boolean =>
   // A visitor holds another anti-forgery token than the account, or none; such a header never names the object.
   nonCredHeadersCover(low, ex, isBrowserAmbientHeader) &&
   // A body that asks for less (`{fields:[..]}`) proves nothing; a `403` to a dropped token may be the token check's own.
-  (sameExactBodyReading(ex, low) || (ex.status !== 403 && onlyDropsAntiForgery(ex, low)))
+  (sameExactBodyReading(ex, low) ||
+    (foldStatus(ex.status).kind !== 'forbidden' && onlyDropsAntiForgery(ex, low)))
 
 /**
  * `ex` is an answer that says what a visitor gets: complete, and a clean refusal (`401`, `403`, `404`, a sign-in redirect)

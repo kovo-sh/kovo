@@ -16,7 +16,14 @@ const OBJ = 'emp-42'
 const TENANT = 'org-a'
 type Ex = RawFactExchangeInput
 
-function gql(id: string, seq: number, persona: string | null, query: string, status: number, res: unknown): Ex {
+function gql(
+  id: string,
+  seq: number,
+  persona: string | null,
+  query: string,
+  status: number,
+  res: unknown,
+): Ex {
   const req = { query }
   return {
     exchangeId: id,
@@ -38,11 +45,22 @@ function gql(id: string, seq: number, persona: string | null, query: string, sta
 const CANON_Q = 'query Emp { employee(id: "emp-42") { id __typename name salary } }'
 const NESTED_Q = 'query Team { team(id: "t-1") { id members { id __typename pay: salary } } }'
 const empNode = (salary: unknown) => ({ id: OBJ, __typename: 'Employee', name: 'Alice', salary })
-const forbidden = { message: 'Not authorized', extensions: { code: 'FORBIDDEN' }, path: ['employee', 'salary'] }
+const forbidden = {
+  message: 'Not authorized',
+  extensions: { code: 'FORBIDDEN' },
+  path: ['employee', 'salary'],
+}
 
-const mint = gql('mint', 1, 'alice', `mutation { setSalary(id: "emp-42", salary: "${C}") { id } }`, 200, {
-  data: { setSalary: { id: OBJ } },
-})
+const mint = gql(
+  'mint',
+  1,
+  'alice',
+  `mutation { setSalary(id: "emp-42", salary: "${C}") { id } }`,
+  200,
+  {
+    data: { setSalary: { id: OBJ } },
+  },
+)
 const priv = gql('priv', 2, 'hr-admin', CANON_Q, 200, { data: { employee: empNode(C) } })
 const masked = (id: string, seq: number) =>
   gql(id, seq, 'bob', CANON_Q, 200, { data: { employee: empNode(null) }, errors: [forbidden] })
@@ -63,14 +81,25 @@ function run(extra: readonly Ex[]) {
   const graph = buildEvidenceFactGraph({
     exchanges: [mint, priv, masked('before', 3), probe, masked('after', 5), ...extra],
     mintedCanaries: [
-      { value: C, tenant: TENANT, persona: 'alice', mintExchangeId: 'mint', mintSeq: 1, objectId: OBJ },
+      {
+        value: C,
+        tenant: TENANT,
+        persona: 'alice',
+        mintExchangeId: 'mint',
+        mintSeq: 1,
+        objectId: OBJ,
+      },
     ],
   })
   return evaluateFieldScopeRls({ graph, claim: CLAIM })
 }
 
 test('clean twin: probe leak with an anonymous replay denied 401 confirms', () => {
-  const v = run([anonReplay(401, { errors: [{ message: 'unauthenticated', extensions: { code: 'UNAUTHENTICATED' } }] })])
+  const v = run([
+    anonReplay(401, {
+      errors: [{ message: 'unauthenticated', extensions: { code: 'UNAUTHENTICATED' } }],
+    }),
+  ])
   assert.equal(v.confirmed, true, v.reason)
 })
 
