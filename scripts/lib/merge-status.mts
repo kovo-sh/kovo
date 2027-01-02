@@ -10,6 +10,8 @@ export const MERGE_STATUS = Object.freeze({
   CONFLICT_DEFERRED: 'CONFLICT_DEFERRED',
   FAIL: 'FAIL',
   FF_FAILED: 'FF_FAILED',
+  /** Its group failed and named nobody: back in the queue, where this head gates alone (merge-batch-settle-red.mts). */
+  GATE_ALONE: 'GATE_ALONE',
   GATE_FAILED: 'GATE_FAILED',
   GATE_UNAVAILABLE: 'GATE_UNAVAILABLE',
   KERNEL_REVIEW_FAILED: 'KERNEL_REVIEW_FAILED',
@@ -56,6 +58,7 @@ export const BATCH_STATUSES: readonly MergeStatus[] = Object.freeze([
   /** A claimed ticket dropped / superseded mid-gate: never published (merge-batch PUBLISH_SKIPPED_DROPPED). */
   S.DROPPED,
   S.FF_FAILED,
+  S.GATE_ALONE,
   S.GATE_FAILED,
   S.GATE_UNAVAILABLE,
   S.MAIN_RED,
@@ -83,10 +86,12 @@ export const RETRY_STATUSES: readonly MergeStatus[] = Object.freeze([
 ])
 /** Queue outcomes that do not spend a ticket's retry attempt (MAIN_RED: the gate's failing tests fail on base too).
  *  Only merge-batch verdicts (BATCH_STATUSES) reach the queue's settlement, plus the sibling rebase's own
- *  CONFLICT_BATCH_MATE: the mate's landing or failure decides it, so it never spends the budget. */
+ *  CONFLICT_BATCH_MATE: the mate's landing or failure decides it, so it never spends the budget.
+ *  GATE_ALONE: nothing was decided on the ticket, and its next gate is its own. */
 export const NEUTRAL_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.BLOCKED_RED_MAIN,
   S.CONFLICT_BATCH_MATE,
+  S.GATE_ALONE,
   S.MAIN_RED,
   S.WOULD_MERGE,
 ])

@@ -210,18 +210,30 @@ export interface RoundForkLedger {
   sibling: SiblingReplayPass
   /** The round's planted FS sentinels and the universe their drop listings read (`prove-fork-sentinel.ts`). */
   readonly sentinels: ForkSentinelLedger
+  /** Run `reach` on the VM clone the round dials now, and on each one it dials later, as it is dialed. */
+  readonly onEachClone: (reach: (cloneId: string) => void) => void
+}
+
+/** The VM clone a new hop of the round dials now (`null`: the live target, or a fork the host engine booted). */
+export function dialedCloneOf(fork: Pick<RoundForkLedger, 'universe'>): string | null {
+  const dial = activeDialOf(fork)
+  return dial.kind === 'fork' && dial.fork.templateId !== null ? dial.fork.forkId : null
 }
 
 /** A fresh round fork ledger on the canonical dial, opening with `plan`. */
 export const newRoundForkLedger = (plan: RoundForkPlan): RoundForkLedger => {
   let now = openUniverse(plan)
+  const reaches: ((cloneId: string) => void)[] = []
   return {
     get universe() {
       return now
     },
     send: event => {
+      const left = dialedCloneOf({ universe: now })
       const end = take(now, roundUniverse.decide(now, event), to => void (now = to))
       if (isErr(end)) throw new Error(`round universe ${now.kind}: ${event.kind} ${end.error}`)
+      const clone = dialedCloneOf({ universe: now })
+      if (clone !== null && clone !== left) for (const reach of reaches) reach(clone)
     },
     get canonicalDemanded() {
       return asksForLive(now)
@@ -233,6 +245,11 @@ export const newRoundForkLedger = (plan: RoundForkPlan): RoundForkLedger => {
     raceTwins: { kind: 'none' },
     sibling: { kind: 'none' },
     sentinels: newForkSentinelLedger(),
+    onEachClone: reach => {
+      reaches.push(reach)
+      const clone = dialedCloneOf({ universe: now })
+      if (clone !== null) reach(clone)
+    },
   }
 }
 

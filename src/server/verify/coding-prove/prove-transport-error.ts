@@ -6,7 +6,11 @@
 import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.ts'
 import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
-import { OriginQuiesceError } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import {
+  type NoOriginTurn,
+  noTurnText,
+  OriginQuiesceError,
+} from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { isWireTimeout } from '../../boundary/transport/origin-budget-breaker.ts'
 import { wasLostOnWire } from '../../boundary/egress/wire-stream.ts'
 import { egressDeniedCodeIn } from '../../boundary/transport/broker-lifecycle-custody.ts'
@@ -52,6 +56,14 @@ export const noAnswer = (message: string, reasonCode: string): NoAnswer => ({
   retryAfterMs: null,
   circuit: null,
 })
+
+/** How a send on `channel` tells `message` and `code`. */
+const toldOn = (channel: 'http' | 'ws', message: string, code: string) =>
+  channel === 'ws' ? ([`kovo.ws: ${message}`, `ws_${code}`] as const) : ([message, code] as const)
+
+/** The {@link NoAnswer} of a request that got no turn at its origin: the address was busy, and nothing was sent. */
+export const noTurnAnswer = (why: NoOriginTurn, channel: 'http' | 'ws'): NoAnswer =>
+  noAnswer(...toldOn(channel, noTurnText(why), why.code))
 
 /** A {@link NoAnswer} as a script's `fetch()` rejects with it, and as it ends a settlement. */
 export const noAnswerError = (n: NoAnswer): ProveHttpTransportError =>
@@ -117,12 +129,13 @@ export function retryAfterNoteOf({ retryAfterMs }: Pick<NoAnswer, 'retryAfterMs'
  * `BROKER_THROTTLED` carrying its `retryAfterMs`; anything else keeps its structural `transportReasonCodeOf` code.
  */
 export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): NoAnswer {
+  if (err instanceof OriginQuiesceError) return noTurnAnswer(err.noTurn, channel)
   const msg = err instanceof Error ? err.message : String(err)
   const throttle = brokerThrottleOf(err)
   const code = throttle === null ? transportReasonCodeOf(err) : throttle.code
   const retryAfterMs = throttle?.retryAfterMs ?? null
   const circuit = brokerCircuitOutcomeIn(err)
-  const [message, reasonCode] = channel === 'ws' ? [`kovo.ws: ${msg}`, `ws_${code}`] : [msg, code]
+  const [message, reasonCode] = toldOn(channel, msg, code)
   return { kind: 'no_answer', message, reasonCode, retryAfterMs, circuit }
 }
 

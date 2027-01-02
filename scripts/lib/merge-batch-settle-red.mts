@@ -3,6 +3,10 @@
  * triage model or the failing tests name, else priority split, solo fan-out with rolling groups, or binary split; plus
  * `solve`, the gate -> land / settle step every group goes through. After a landing check without a pass, the members
  * whose own change runs container tests settle before the others gate (`settleRefusedTip`).
+ *
+ * A group of queue claims that failed and named no culprit is not split here: its members go back to the queue, each to
+ * gate alone (`putBack`), and the pass ends, so new changes gate beside them. Splitting in the pass is left to runs
+ * without claims (there is no queue to go back to) and to the container members that must settle before the others.
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { localGateState } from './merge-local-gate-state.mts'
@@ -149,6 +153,21 @@ export function createSettleRed(d: {
     if (verdict.flaky.length) flaky.note(verdict.flaky)
     return verdict
   }
+  /** > 0 while members have to settle in this pass, because others of it wait for them (`settleRefusedTip`). */
+  let settlingFirst = 0
+  /**
+   * A failed group that named nobody: back to the queue, where each member gates alone (GATE_ALONE; the claim reads it,
+   * merge-train-batch-size.mts `soloReason`). False, nothing done: the run has to split the group itself. Origin's own
+   * landings (`carry`) are no ticket: that group is split here, or the ticket could go back for the same red again.
+   */
+  function putBack(group: readonly Member[]): boolean {
+    if (!rawOpts.trainQueueFile || opts.dryRun || settlingFirst || group.some(b => b.carry))
+      return false
+    say(`GROUP_PUT_BACK branches=${group.map(b => b.name).join(',')} (each gates alone)`)
+    for (const b of group)
+      set(b.name, 'GATE_ALONE', b.sha, 'its group failed and named no culprit; gates alone next')
+    return true
+  }
   /** Failed gate: all failing tests red on base too -> MAIN_RED; blame unknown (base re-run errored) -> GATE_UNAVAILABLE
    *  (bounded retry, never branch blame), and so is a flaky test whose reach nobody computed; else blame/`split`. */
   async function settleFail(
@@ -222,7 +241,8 @@ export function createSettleRed(d: {
    *
    * A critical lead waits for nobody: it gates at once, beside the riders with container tests, and the rest waits for
    * both. Only such a lead, when it has no container tests itself, can be on main before those riders settle.
-   * A group of which all or none have container tests splits in halves. Every part is smaller than the group.
+   * A group of which all or none have container tests splits like any other. Every part is smaller than the group.
+   * While the rest waits, nobody it waits for goes back to the queue: the rest would land before them.
    */
   async function settleRefusedTip(res: GroupGate, retries: number): Promise<void> {
     const containers = res.group.filter(
@@ -236,16 +256,23 @@ export function createSettleRed(d: {
     if (critical) say(formatPiggybackEjectLine(critical))
     if (rest.length && first.length)
       say(`CONTAINER_EJECT batch=${others.length} branches=${first.map(b => b.name).join(',')}`)
-    const lead = critical ? [solve(critical.lead, retries, null, bisect)] : []
-    const beside =
-      rest.length || first.length === 1
-        ? solve(first, retries)
-        : fanoutUnblamed(first, retries, bisect) // the group itself, known red
-    await settleSides([...lead, beside])
+    const waits = rest.length ? 1 : 0
+    settlingFirst += waits
+    try {
+      const lead = critical ? [solve(critical.lead, retries, null, bisect)] : []
+      const beside =
+        rest.length || first.length === 1
+          ? solve(first, retries)
+          : fanoutUnblamed(first, retries, bisect) // the group itself, known red
+      await settleSides([...lead, beside])
+    } finally {
+      settlingFirst -= waits
+    }
     return solve(rest, retries)
   }
   /** A mixed red group splits by priority: the leads re-gate alone at once, the riders settle apart from them. */
   async function ejectRiders(mix: Riders, retries: number, split: Split) {
+    if (putBack([...mix.lead, ...mix.piggybacked])) return
     say(formatPiggybackEjectLine(mix))
     await settleSides([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
   }
@@ -417,8 +444,12 @@ export function createSettleRed(d: {
         ),
     })
   }
-  /** Red group: >= 3 members binary-split (bisect); <= 2 every member solo, passers landing in rolling groups. */
+  /**
+   * Red group: back to the queue (`putBack`); one that cannot go there: >= 3 members binary-split (bisect), <= 2 every
+   * member solo, passers landing in rolling groups.
+   */
   async function soloFanout(group: readonly Member[], retries: number): Promise<void> {
+    if (putBack(group)) return
     // lib/merge-batch-solo-fanout.mts runSoloFanout; each failure settles on its solo log
     return group.length >= 3 ? bisect(group, retries) : soloGates(group, retries)
   }
@@ -451,6 +482,7 @@ export function createSettleRed(d: {
   }
   /** lib/merge-batch-solo-fanout.mts runBinarySplit: halves gate concurrently; a green half lands at once, a red one recurses. */
   async function bisect(group: readonly Member[], retries: number, depth = 0): Promise<void> {
+    if (putBack(group)) return
     // Both halves speculate in parallel on the same base: top-2 pool nodes (worker-1 + worker-2), else remote/local
     // (`local` parked in the registry: both halves remote-only, never a local hint).
     const hosts = await bisectHosts()

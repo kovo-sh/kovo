@@ -4,7 +4,8 @@ import {
   mergeRunSecretsWithCustody,
 } from '../boundary/custody/principal.ts'
 import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
-import { tryResult, type Result } from '../core/fx/result.ts'
+import { isErr, tryResult, type Result } from '../core/fx/result.ts'
+import { clipHidden, hiddenText, hideSecrets, type HiddenText } from '../core/redact/hidden-text.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { Run, Store } from '../store.ts'
 
@@ -27,4 +28,18 @@ export function currentRunSecrets(
     },
     error => ({ errorName: error instanceof Error ? error.name : typeof error }),
   )
+}
+
+/**
+ * Why a part of the run failed: the first `max` characters, without the run's secrets. Withheld whole when those cannot be
+ * read, as the error may quote one.
+ */
+export function shownRunError(storage: Store, run: Run, error: unknown, max: number): HiddenText {
+  const secrets = currentRunSecrets(storage, run)
+  if (isErr(secrets)) {
+    const why = hiddenText`because the run's persona credentials could not be read to redact it`
+    return hiddenText`the error is withheld, ${why}. Check the personas' saved credentials.`
+  }
+  const words = error instanceof Error ? error.message : String(error)
+  return clipHidden(hideSecrets(words, secrets.value), max)
 }

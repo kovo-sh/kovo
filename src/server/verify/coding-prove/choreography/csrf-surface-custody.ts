@@ -12,10 +12,7 @@
  * (counted `csrf_surface_lease_ridden`) instead of skipping, so the control never falls back to the foreign plane.
  */
 import { attestedCsrfDigestOf } from '../../../boundary/transport/broker-csrf-attestation.ts'
-import {
-  type NoOriginTurn,
-  noTurnText,
-} from '../../../boundary/transport/origin-quiesce-barrier.ts'
+import type { NoOriginTurn } from '../../../boundary/transport/origin-quiesce-barrier.ts'
 import { err, isErr, mapResult, ok, type Result } from '../../../core/fx/result.ts'
 import { CSRF_RESPONSE_HEADER_NAMES } from '../../../core/http/csrf-extract.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../../core/http/header-planes.ts'
@@ -37,7 +34,7 @@ import { exclusiveNonAuthzMintOf, roundMintKindsOf } from '../prove-sealed-round
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { diffArmJarForkRole } from '../prove-diff.ts'
 import { attestedRedirectTarget, isHttp2xx } from '../prove-request-targets.ts'
-import { noAnswer, type NoAnswer, sendFailureIn } from '../prove-transport-error.ts'
+import { type NoAnswer, noTurnAnswer, sendFailureIn } from '../prove-transport-error.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   forkDialWireOf,
@@ -331,7 +328,7 @@ export async function visitPage(
     const answer = await sendWarmUp(core, state, hop)
     if (!isErr(answer)) return answer
     signal.throwIfAborted()
-    return err(noAnswer(noTurnText(answer.error), answer.error.code))
+    return err(noTurnAnswer(answer.error, 'http'))
   } catch (cause) {
     signal.throwIfAborted()
     const lost = sendFailureIn(cause)

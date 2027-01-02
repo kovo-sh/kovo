@@ -62,6 +62,12 @@ export type WireFailureKind =
   | 'deadline_abort'
   | 'h2_unavailable'
   | 'h2_stream_closed_before_headers'
+  /** The connection stood, and its TLS handshake failed: no byte of the request went out. */
+  | 'tls_failed'
+  /** The connection ended before the whole body came. */
+  | 'body_cut'
+  /** The body has a coding the gateway cannot undo. */
+  | 'unreadable_body'
 /** The wire phase an abort interrupted: the TCP/TLS/proxy dial, the wait for response headers, or the body read. */
 export type WirePhase = 'connect' | 'headers' | 'body'
 
@@ -72,6 +78,9 @@ const WIRE_FAILURE_KINDS: readonly WireFailureKind[] = [
   'deadline_abort',
   'h2_unavailable',
   'h2_stream_closed_before_headers',
+  'tls_failed',
+  'body_cut',
+  'unreadable_body',
 ]
 const PHASE_TIMEOUT: Readonly<Record<WirePhase, WireFailureKind>> = {
   connect: 'connect_timeout',

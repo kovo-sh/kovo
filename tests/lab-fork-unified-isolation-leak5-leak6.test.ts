@@ -30,6 +30,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
@@ -224,9 +225,10 @@ async function booted(
     fsSentinelFor: runId => (runId === RUN ? opts.sentinel : undefined),
   })
   t.after(() => router.disposeAll())
-  const port = router.portFor(RUN)
+  const port = router.portFor(labRunIds.of(RUN))
   const fork = (): Promise<LabForkOutcome> => port.fork(signal(), FRESH_STATE)
-  return { router, engine, calls, io: hostForkIo({ docker, exec, supervisor }), port, fork }
+  const disposeRun = () => router.disposeRun(labRunIds.of(RUN))
+  return { disposeRun, engine, calls, io: hostForkIo({ docker, exec, supervisor }), port, fork }
 }
 
 /** The booted run as the supervisor tracks it: the primary service the data volume clone is named after. */
@@ -357,7 +359,8 @@ async function attached(t: TestContext, opts: AttachedOptions) {
   t.after(() => router.disposeAll())
   const port = router.portFor(RUN, ATTACH_ORIGIN)
   const fork = (): Promise<LabForkOutcome> => port.fork(signal(), FRESH_STATE)
-  return { router, engine, calls, ingress, port, fork }
+  const disposeRun = () => router.disposeRun(RUN)
+  return { router, disposeRun, engine, calls, ingress, port, fork }
 }
 
 /** Refused with `outcome` before anything launched: no fork primary, no bridge. */
@@ -699,7 +702,7 @@ test('a target frozen forkable keeps its S_0 attestation across disposeRun and r
     assert.equal(first.trialContainerSpawns, spawns, 'the helpers that fill, digest and check S_0')
     assert.equal(forkRunOf(h.calls), undefined, 'attested before any fork launched')
     assert.equal((await h.fork()).kind, 'forked')
-    await h.router.disposeRun(RUN)
+    await h.disposeRun()
     assert.equal(await h.port.forkability(signal()), first, 'the same frozen reading')
     assert.equal((await h.fork()).kind, 'forked', 'the resumed run forks again')
   }

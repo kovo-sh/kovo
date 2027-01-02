@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { ForkNeed } from '../src/server/core/ports/fork-entropy.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
@@ -188,7 +189,7 @@ describe('(d) the stock of an armed run on a host that clones', () => {
         const forkId = `f${booted.push(grade)}`
         return pooledLaunch(
           {
-            ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
+            ...{ forkId: labForkIds.of(forkId), backend: 'cloned_server', sql: { kind: 'none' } },
             ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
             fsSentinel: { kind: 'not_armed' },
           },

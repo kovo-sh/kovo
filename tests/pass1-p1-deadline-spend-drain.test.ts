@@ -60,7 +60,9 @@ test('a review answered after the deadline stop is in the spend of summary.json'
   await seedPricedModel(store, `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`)
   const engine = new Execution(store)
   t.after(() => engine.stop())
-  const { profiles } = resolveRuntimeModelProfiles(store)
+  const resolved = resolveRuntimeModelProfiles(store)
+  assert.ok(resolved.ok)
+  const { profiles } = resolved.value
   const judge = makeFreshProviderCall(profiles, `review:${runId}`, {
     runId,
     spend: runSpendMeter(store, runId, { part: 'judging', turnsPerCall: 0 }),

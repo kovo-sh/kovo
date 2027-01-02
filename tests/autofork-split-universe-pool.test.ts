@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { recordingForkUniverse } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
@@ -204,7 +205,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
         return pooledLaunch(
           {
             ...{
-              forkId: `f-${at}`,
+              forkId: labForkIds.of(`f-${at}`),
               backend: 'sqlite_s0',
               origin: ORIGIN,
               containerName: `c-${at}`,

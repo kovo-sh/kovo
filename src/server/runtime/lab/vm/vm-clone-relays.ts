@@ -1,7 +1,7 @@
 /**
  * The host sockets of one snapshot-fork clone. Sibling clones wake with identical guest IPs, so a shared host listener
  * could not tell them apart; here every clone has its own AF_UNIX sockets, reached only through its own QEMU's `guestfwd`
- * relays, and the socket a connection arrives on is the clone's identity (`vm-fork:<forkId>`).
+ * relays, and the socket a connection arrives on is the clone's identity (`vm-fork:<vmId>`).
  *
  * The sockets live in their own short directory, never in the clone's disk directory: a run's overlay path is long, and
  * `sun_path` holds 107 bytes. The relay (socat) runs as this uid, so the directory is 0700.
@@ -177,7 +177,8 @@ async function servePeers(
 export async function openCloneRelays(
   input: CloneRelaySources & {
     readonly runId: string
-    readonly forkId: string
+    /** A fork's id, or the template's while it is captured. */
+    readonly vmId: string
     /** A short directory outside {@link overlayDir} (`$XDG_RUNTIME_DIR` on most hosts). */
     readonly socketBaseDir: string
     /** The clone's disk-backed directory. */
@@ -187,7 +188,7 @@ export async function openCloneRelays(
   },
 ): Promise<VmCloneRelays> {
   const { emit } = input
-  const clone = vmCloneListener(input.runId, input.forkId)
+  const clone = vmCloneListener(input.runId, input.vmId)
   assertVmHostPath(input.socketBaseDir, 'clone socket base')
   if (contains(posix.normalize(input.overlayDir), input.socketBaseDir))
     throw new Error(`Clone sockets must live outside the overlay dir ${input.overlayDir}.`)

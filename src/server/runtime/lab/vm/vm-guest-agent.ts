@@ -269,7 +269,7 @@ export async function forwardVmGuestDockerSocket(
 }
 
 /** Mark `run` (an engine CLI over a forwarded guest `docker.sock`) as the guest's: no host `/proc` lookup accepts it. */
-export function vmGuestDockerRunner(run: DockerRunner, forkId: string): VmGuestDockerRunner {
+export function vmGuestDockerRunner(run: DockerRunner, vmId: string): VmGuestDockerRunner {
   const guest: DockerRunner = (args, signal, role) => run(args, signal, role)
-  return Object.assign(guest, { [ENGINE_ENDPOINT]: { kind: 'vm_guest', forkId } as const })
+  return Object.assign(guest, { [ENGINE_ENDPOINT]: { kind: 'vm_guest', vmId } as const })
 }

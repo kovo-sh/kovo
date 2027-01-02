@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
@@ -241,13 +242,21 @@ for (const connected of [true, false])
       if (argv[1] === 'disconnect') throw new Error('container is not connected to the network')
       return argv[1] === 'inspect' ? '{}' : undefined
     }
-    const lifetime = openForkLifetime('kovo_fork_a', async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('kovo_fork_a'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     t.after(() => lifetime.close())
     const proxyContainer = 'kovo-lab-proxy-0011aabb'
     const exposed = exposeFork(
       s.io,
       {
-        ...{ runId: RUN_ID, forkId: 'kovo_fork_a', container, forkNetwork: iso.network },
+        ...{
+          runId: RUN_ID,
+          forkId: labForkIds.of('kovo_fork_a'),
+          container,
+          forkNetwork: iso.network,
+        },
         ...{ peers: [], bridges: iso.bridges, port: 3000, signal: signal() },
         binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer },
         originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },

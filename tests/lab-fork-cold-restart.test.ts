@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { entropyServes, independentBootOf } from '../src/server/core/ports/fork-entropy.ts'
 import { InstalledLabCopies } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
 import { bindForkColdRestart } from '../src/server/runtime/lab/lab-fork-cold-restart.ts'
@@ -55,7 +56,7 @@ async function fixture(
 ) {
   const dir = makeDir(t)
   const targetPath = join(dir, `fork-${FORK}.target`)
-  writeLabForkTarget(dir, FORK, '172.18.0.2', 8080)
+  writeLabForkTarget(dir, labForkIds.of(FORK), '172.18.0.2', 8080)
   const handledRoutes: string[] = []
   const http = await listenDisposable(t, (_req, res) => {
     if (existsSync(targetPath)) handledRoutes.push(readFileSync(targetPath, 'utf8'))
@@ -117,7 +118,7 @@ async function fixture(
       networks,
     ])
   }
-  const lifetime = openForkLifetime(FORK, async () => {
+  const lifetime = openForkLifetime(labForkIds.of(FORK), async () => {
     events.push('reap')
     return { kind: 'gone', faults: [] }
   })
@@ -126,7 +127,7 @@ async function fixture(
     {
       docker,
       containerId: APP_ID,
-      forkId: FORK,
+      forkId: labForkIds.of(FORK),
       isolation: { network: NETWORK, appBridges: APP_BRIDGES },
       siblings,
       proxyDir: dir,

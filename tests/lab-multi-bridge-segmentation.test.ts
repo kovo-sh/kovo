@@ -289,7 +289,7 @@ async function segmentedRelays(t: TestContext) {
   })
   const open = async (transports: Readonly<Record<string, ClonePeerTransport>>) => {
     const relays = await openCloneRelays({
-      ...{ runId: 'run-multi', forkId: 'f1', sinkholeIp: null, ext: null, emit: () => {} },
+      ...{ runId: 'run-multi', vmId: 'f1', sinkholeIp: null, ext: null, emit: () => {} },
       ...{ socketBaseDir: scratch(t, '/var/tmp'), overlayDir: scratch(t, '/var/tmp') },
       env: { PATH: process.env.PATH },
       peers: [FRONTEND, BACKEND, OOB].map(peerOn),

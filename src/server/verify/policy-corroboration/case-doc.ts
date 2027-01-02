@@ -394,7 +394,8 @@ export const defenseCaseDocOf = (
     acceptedWrite: 'none',
   },
 ): DefenseCaseDoc => {
-  const refs = gatedCredentialOf(snapshot, context.secrets)?.refs ?? null
+  const gated = gatedCredentialOf(snapshot, context.secrets)
+  const refs = gated.kind === 'found' ? gated.reading.refs : null
   const preWriteId = shown.preWrite?.exchangeId ?? null
   return caseDocOf(
     reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts, refs, preWriteId),

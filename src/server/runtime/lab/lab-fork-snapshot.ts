@@ -11,6 +11,8 @@
  *     that fails on the way is ended and reported, and costs its own launch alone: the next one clones again.
  *   - {@link RunForkTemplate.close}: ends the capture and removes the template once every clone of it is gone.
  */
+import type { LabForkId } from '../../../shared/brands.ts'
+import { labForkIds } from '../../core/ids/lab-ids.ts'
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -169,7 +171,7 @@ const COLD_AFTER_CLOSE = { kind: 'cold_docker_only', detail: 'the run is over' }
 export class RunForkTemplate {
   readonly #input: RunForkTemplateInput
   readonly #closing = new AbortController()
-  readonly #clones = new Set<string>()
+  readonly #clones = new Set<LabForkId>()
   #standing: EligibleRun | ColdDockerFallback
   #capture: Promise<CapturedPod | ColdDockerFallback> | null = null
 
@@ -207,7 +209,7 @@ export class RunForkTemplate {
     const { template, running } = captured
     const { templateId } = template.identity
     this.#input.rss.chargeTemplateRam(this.#input.runId, templateId, template.ramBytes)
-    const forkId = `kovo-vmfork-${randomBytes(8).toString('hex')}`
+    const forkId = labForkIds.fresh('kovo-vmfork')
     const s0Epoch = this.#input.s0EpochOf()
     if (s0Epoch === undefined) return this.#goCold('the run has no attested S_0 any more')
     const restored = await this.#input.engine.restore({

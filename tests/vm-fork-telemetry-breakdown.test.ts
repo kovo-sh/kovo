@@ -10,6 +10,7 @@ import { delimiter, join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   disposeRunCloneRestores,
@@ -229,7 +230,7 @@ function pooled(t: TestContext, vitalityOf: (forkId: string) => ForkVitality) {
       const readmitted = Promise.withResolvers<void>()
       const launched = pooledLaunch(
         {
-          ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
+          ...{ forkId: labForkIds.of(forkId), backend: 'cloned_server', sql: { kind: 'none' } },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_armed' },
         },

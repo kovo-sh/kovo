@@ -23,6 +23,8 @@
  *     `disposeRun` tries again; a failed launch is held to the same rule.
  *   - Run phases, standbys, hand-overs and leases belong to the pool (`lab-fork-pool.ts`).
  */
+import type { LabForkId } from '../../../shared/brands.ts'
+import { labForkIds } from '../../core/ids/lab-ids.ts'
 import { randomBytes } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -109,7 +111,7 @@ import type { ForkSqlMembers, LabForkBackend } from './lab-s0-universe.ts'
 
 /** What one launch hands the pool. */
 export interface LaunchedForkUniverse {
-  readonly forkId: string
+  readonly forkId: LabForkId
   readonly backend: LabForkBackend
   readonly origin: string
   readonly containerName: string
@@ -612,9 +614,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       // Reported where it failed; this launch boots cold either way.
       if (clone.kind === 'launched') return clone
     }
-    const token = randomBytes(8).toString('hex')
     const { s0 } = started
-    const forkId = `${s0.servers.length > 0 ? 'kovo-pgfork' : 'kovo-fork'}-${token}`
+    const forkId = labForkIds.fresh(s0.servers.length > 0 ? 'kovo-pgfork' : 'kovo-fork')
     const admission = this.#admission(runId, target, s0, signal)
     const drifted = admission.primaryMounts.find(m => heldMountOf(s0.app.mounts, m) === undefined)
     if (drifted !== undefined)

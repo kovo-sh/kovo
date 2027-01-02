@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createServer as createTlsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../../src/server/core/ids/lab-ids.ts'
 import type {
   LabForkPort,
   LabForkUniverse,
@@ -32,7 +33,7 @@ export function forkUniverseOf(
   } as const
   return pooledFork(
     {
-      forkId,
+      forkId: labForkIds.of(forkId),
       backend: 'sqlite_s0',
       origin,
       containerName: connection.container,

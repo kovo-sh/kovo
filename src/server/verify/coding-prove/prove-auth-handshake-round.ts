@@ -10,6 +10,7 @@
  *  - `external_flow` `auth-handshake:<label>` (`#<n>` appended while that id is live): tenant = the handshake's
  *    IdP-attributed principal (else `null`, tenant-unattributed), authenticated by the run-HMAC fingerprint of the captured credential set.
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
 import { targetRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
@@ -58,7 +59,8 @@ import {
   bindRoundSecretCustody,
   type SecretPlaceholderCustody,
 } from './prove-secret-placeholders.ts'
-import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
+import { admitRoundHop } from './prove-round-quiesce.ts'
+import { noAnswerError, noTurnAnswer } from './prove-transport-error.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { NO_MINTED_BEARER } from './prove-auth-jar-bearer.ts'
@@ -275,13 +277,9 @@ export function openRoundAuthHandshake(
     // The hop's one dial: its write seal, quiesce lane, custody, socket and recorded fork scope all read it.
     const dial = await hopDialOf(core, state, origin, ROUND_DIAL)
     await assertNoLivePrincipalWrite(core, state, { dial, method: req.method ?? 'GET', url })
-    const quiesce = await roundHopQuiesceOf(
-      core,
-      state,
-      origin,
-      state.signal,
-      FRESH_JAR_GENERATION_HOP,
-      dial,
+    const quiesce = unwrapOrThrow(
+      await admitRoundHop(core, state, origin, state.signal, FRESH_JAR_GENERATION_HOP, dial),
+      why => noAnswerError(noTurnAnswer(why, 'http')),
     )
     const lease = quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}
     // The hop rides its round's custody: an explore round's handshake is shared recon (never silently `isolated_prove`).
