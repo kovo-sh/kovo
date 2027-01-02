@@ -106,7 +106,7 @@ in rolling groups as slots free up (binary bisect over a group's passers if that
   --json                machine-readable result on stdout
 
 Statuses: MERGED WOULD_MERGE NOOP MISSING BLOCKED_RED_MAIN BLOCKED_KERNEL_REVIEW
-          CONFLICT_DEFERRED GATE_FAILED GATE_UNAVAILABLE BASE_MOVED FF_FAILED
+          CONFLICT_DEFERRED GATE_ALONE GATE_FAILED GATE_UNAVAILABLE BASE_MOVED FF_FAILED
 `
 
 export function formatTable(s: Summary): string {

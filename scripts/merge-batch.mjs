@@ -4,7 +4,8 @@
  *
  * N ready branches -> ONE combined ephemeral merge tip -> ONE gate. PASS fast-forwards <base> in a single CAS ref update. FAIL
  * (not MAIN_RED) ejects the culprits a triage model names (lib/merge-batch-smart-triage.mts), else the owners of every failing
- * test (lib/merge-batch-blame.mts), and re-gates the rest; else each member gates SOLO, one per pool node, rolling landings.
+ * test (lib/merge-batch-blame.mts), and re-gates the rest; else queue claims go back to the queue, each to gate
+ * alone (GATE_ALONE), and a run without claims gates each member SOLO, one per pool node, rolling landings.
  * A typecheck / static-only FAIL ejects its culprits round by round instead (lib/merge-batch-static-attribution.mts).
  *
  * Invariants (shared with scripts/merge-stream.sh):
