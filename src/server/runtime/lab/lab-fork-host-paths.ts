@@ -52,7 +52,7 @@ const errDetail = (err: unknown): string => (err instanceof Error ? err.message 
 
 /** Whether the engine runs on this very host (an abort still rejects). */
 export async function attestEngineLocality(
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   signal: AbortSignal,
 ): Promise<EngineLocality> {
   if (resolveDoodScratchConfig(runtimeConfigEnv()) !== null)
