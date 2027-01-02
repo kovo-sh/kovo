@@ -19,7 +19,6 @@ import type { LlmCallOverBudget } from '../core/ports/llm-spend.ts'
 import type { ProviderFailureError } from '../runtime/llm/provider-core-errors.ts'
 import type { TurnToolChoice } from '../runtime/llm/provider-wire-capabilities.ts'
 import type { SwarmStopReason } from './coding-swarm/types.ts'
-import type { SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from '../runtime/llm/provider-circuit.ts'
 import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
 
@@ -201,22 +200,6 @@ export type TurnResult = Result<readonly InvestigatorAction[], TurnFailure>
 
 export type Option7TurnDriver = (request: Option7TurnRequest) => Promise<TurnResult>
 
-export interface Option7ConfirmedFinding {
-  readonly findingId: string
-  readonly assetId: string
-  readonly invariantKind: SecurityInvariantKind
-  readonly principalId: string
-  readonly draftId: string
-  readonly summary: string
-  readonly terminal: {
-    readonly origin: string
-    readonly method: string
-    readonly path: string
-    readonly impactTier: string
-  }
-  readonly verifierReason: string
-}
-
 /**
  * The swarm run's measured transcript/coverage summary: emitted verbatim as the `v9.option7.completed` `swarm` detail
  * (`turnsUsed > 0 => durableTranscriptTurns > 0` is the Layer-1 durable-transcript flip-gate invariant).
@@ -240,7 +223,6 @@ export interface Option7RunResult {
   readonly negativeCacheHits: number
   readonly raceBurstsExecuted: number
   readonly autoCompiledDrafts: number
-  readonly confirmedFindings: readonly Option7ConfirmedFinding[]
   readonly policyDenials: number
   readonly toolCounts: Option7ToolMixCounts
   readonly authXRaySummary: {

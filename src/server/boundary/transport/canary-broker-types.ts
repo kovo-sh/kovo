@@ -3,6 +3,7 @@
  * every public interface here, so callers keep importing from the facade.
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { CanaryRowId } from '../../core/ids/canary-row-id.ts'
 import type { CanaryBroker } from './canary-broker.ts'
 import type { OobDnsProvider } from './canary-broker-relay.ts'
 
@@ -288,7 +289,7 @@ export interface CanaryCallbackCapture {
 }
 
 export interface MintedCanary {
-  id: string
+  id: CanaryRowId
   token: string
   runId: string
   label: string
@@ -373,38 +374,13 @@ export interface CanaryCheckResult {
   detail: Record<string, unknown> | null
 }
 
-export interface MintedSecondOrderCanary {
-  id?: string
-  marker: string
-  runId: string
-  assignmentId: string
-  injectedOrigin: string
-  injectedEndpoint: string
-  injectedParam: string
-  injectedPersona: string | null
-  httpUrl: string
-  dnsHost: string
-}
-
-export interface ScanSecondOrderInput {
-  text: string
-  runId?: string | undefined
-  assignmentId?: string | undefined
-  origin: string
-  endpoint: string
-  persona?: string | null | undefined
-  mediaType?: string | null | undefined
-  exchangeId?: string | null | undefined
-  storage?: SecondOrderStore | undefined
-}
-
-export interface SecondOrderSurface {
-  origin: string
-  endpoint: string
-  persona: string | null
-  mediaType: string | null
-  exchangeId: string | null
-  observedAt: number
+/** One callback the broker saw: the hit, its marker's latest hits, and the row of that marker. */
+export interface OobSighting {
+  readonly hit: CanaryHit
+  readonly hitCount: number
+  readonly hits: readonly CanaryHit[]
+  /** `null`: this broker holds no such marker. */
+  readonly minted: { readonly rowId: CanaryRowId; readonly runId: string } | null
 }
 
 export interface CanaryListenerOptions {

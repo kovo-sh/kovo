@@ -217,7 +217,12 @@ async function server(
   const events = (kind: string) => store.eventsAfter(runId, 0, 10_000).filter(e => e.kind === kind)
   /** A worker of the run as a finding's retest or verification queues it. */
   const queue = (phase: 'retest' | 'verification'): Assignment =>
-    store.makeWorker(store.run(runId), phase, asset, phase, phase, { sourceOrigins: [origin] })
+    phase === 'retest'
+      ? store.makeWorker(store.run(runId), phase, asset, phase, phase, {
+          subject: { kind: 'finding', findingId: 'f-1' },
+          sourceOrigins: [origin],
+        })
+      : store.makeWorker(store.run(runId), phase, asset, phase, phase, { sourceOrigins: [origin] })
   return {
     store,
     execution,

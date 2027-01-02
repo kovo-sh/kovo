@@ -312,7 +312,7 @@ export function BoardPane() {
     const content = ctx ? `[About: ${ctx.label}]\n${text}` : text
     const id = crypto.randomUUID()
     forceScrollRef.current = true
-    setOutbox(o => [...o, { id, content, at: Date.now(), ctx: ctx?.label }])
+    setOutbox(o => [...o, { id, content, at: Date.now(), ...(ctx ? { ctx: ctx.label } : {}) }])
     setDraft('')
     send({ action: 'message', message: content }).catch(() => {
       setOutbox(o => o.filter(m => m.id !== id))

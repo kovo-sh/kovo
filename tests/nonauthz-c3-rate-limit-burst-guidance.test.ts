@@ -1,8 +1,8 @@
 /**
- * `xff_throttle_baseline_not_burst` diagnostics (<5s, $0): a real 127.0.0.1 limiter that answers 429 without a limit
- * policy, driven through the real broker transport into a real `HostFactLog`, settled by the route and the untouched
- * kernel. The rejection must state what the host saw (request count, statuses, rate-limit headers) and where the burst
- * broke. A held burst still confirms on the vulnerable limiter and still rejects on its socket-keyed clean twin.
+ * `429` baseline bursts of an `xff_ratelimit_bypass` round (<5s, $0): a real 127.0.0.1 limiter that answers 429 without a
+ * limit policy, driven through the real broker transport into a real `HostFactLog`, settled by the route. The Tier-1
+ * oracle and its `xff_throttle_baseline_not_burst` rejection are removed: whatever shape the burst has, an attested round
+ * goes to policy review, on the vulnerable limiter and on its socket-keyed clean twin.
  */
 import assert from 'node:assert/strict'
 import type { RequestListener } from 'node:http'
@@ -124,15 +124,7 @@ async function settle(t: TestContext, app: RequestListener, baselineCount: numbe
   return settleXffRateLimitRound(core, state, input)
 }
 
-async function burstHint(t: TestContext, script: readonly Answer[]): Promise<string> {
-  const res = await settle(t, scripted(script), script.length)
-  assert.equal(res.confirmed, false)
-  const { reasonCode, hint } = res as { reasonCode: string; hint?: string }
-  assert.equal(reasonCode, 'xff_throttle_baseline_not_burst', JSON.stringify(res))
-  return hint ?? ''
-}
-
-describe('xff_throttle_baseline_not_burst states the baseline run the host saw', () => {
+describe('an attested 429 burst never confirms and goes to policy review', () => {
   let saved: string | undefined
   before(() => {
     saved = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -143,44 +135,20 @@ describe('xff_throttle_baseline_not_burst states the baseline run the host saw',
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  it('a throttle that let a later baseline through: count, statuses, headers and the breaking arm', async t => {
-    const hint = await burstHint(t, [PASS, PASS, THROTTLED, PASS])
-    assert.match(hint, /4 baseline requests from egress IP \S+ as actor \S+ with one credential/)
-    assert.match(hint, /statuses: 200 x3, 429 x1\./)
-    assert.match(
-      hint,
-      /baseline\[2\] \+\d+ms 429 \{retry-after: "30", x-ratelimit-remaining: "0"\};/,
-    )
-    assert.match(hint, /baseline\[2\] answered 429 but baseline\[3\] answered 200/)
-    assert.doesNotMatch(hint, /No baseline answer carried/)
-  })
-
-  it('a bucket already drained at the first baseline, with no rate-limit header on any answer', async t => {
-    const hint = await burstHint(t, [BARE_429, BARE_429, BARE_429])
-    assert.match(hint, /3 baseline requests .*statuses: 429 x3\./)
-    assert.match(hint, /No baseline answer carried a Retry-After, RateLimit-\* or X-RateLimit-\*/)
-    assert.match(hint, /baseline\[0\] already answered 429/)
-  })
-
-  it('mixed answers before the first 429', async t => {
-    const hint = await burstHint(t, [PASS, { status: 503 }, THROTTLED, THROTTLED])
-    assert.match(hint, /statuses: 200 x1, 503 x1, 429 x2\./)
-    assert.match(hint, /before the first 429 \(baseline\[2\]\) are not one repeated 2xx or 3xx/)
-  })
-
-  it('a repeated error before the first 429 is not read as a passing run', async t => {
-    const hint = await burstHint(t, [{ status: 503 }, THROTTLED, PASS])
-    assert.match(hint, /before the first 429 \(baseline\[1\]\) are not one repeated 2xx or 3xx/)
-  })
-
-  it('verdicts are unchanged: a held burst confirms, and its socket-keyed clean twin rejects', async t => {
-    const script = [PASS, PASS, THROTTLED, THROTTLED]
-    const vulnerable = await settle(t, scripted(script), script.length)
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
-    const clean = await settle(t, scripted(script, 'socket'), script.length)
-    assert.equal(clean.confirmed, false)
-    const { reasonCode, hint } = clean as { reasonCode: string; hint?: string }
-    assert.equal(reasonCode, 'xff_throttle_spoof_not_passed')
-    assert.doesNotMatch(hint ?? '', /Host-observed/)
-  })
+  for (const [name, script, keying] of [
+    ['a held burst', [PASS, PASS, THROTTLED, THROTTLED], 'leftmost_hop'],
+    ['a held burst, socket-keyed clean twin', [PASS, PASS, THROTTLED, THROTTLED], 'socket'],
+    ['a throttle that let a later baseline through', [PASS, PASS, THROTTLED, PASS], 'leftmost_hop'],
+    [
+      'a bucket already drained at the first baseline',
+      [BARE_429, BARE_429, BARE_429],
+      'leftmost_hop',
+    ],
+  ] as const)
+    it(name, async t => {
+      const res = await settle(t, scripted(script, keying), script.length)
+      assert.equal(res.confirmed, false, JSON.stringify(res))
+      assert.equal(res.reasonCode, 'effect_policy_open', JSON.stringify(res))
+      assert.doesNotMatch(res.hint ?? '', /Host-observed|throttle boundary/)
+    })
 })

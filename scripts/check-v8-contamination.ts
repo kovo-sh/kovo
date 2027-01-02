@@ -32,6 +32,7 @@ import { join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { EMPTY_MOVE_LEDGER, expandPathAliases, isPureReexportShim, loadRepoMoveLedger } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { perFileFindingsCache } from './lib/static-check-file-cache.mts'
 
 export type ContaminationCategory =
   | 'archetype_name'
@@ -356,6 +357,8 @@ export function scanTextForContamination(
   return hits
 }
 
+const fileCache = perFileFindingsCache(import.meta.url)
+
 /**
  * Pure directory scanner for v8 benchmark contamination across `src/server/**` and `src/skills/**`.
  * Excludes test files (`*.test.*`, `*.spec.*`), test/benchmark directories, and binary files.
@@ -383,6 +386,7 @@ export function scanSourceTreeForContamination(
   }
 
   const hits: ContaminationHit[] = []
+  const rulesId = JSON.stringify(rules.map(r => [r.id, r.category, r.pattern.source, r.pattern.flags]))
   let filesScanned = 0
   for (const absFile of files) {
     const raw = readFileSync(absFile)
@@ -394,7 +398,12 @@ export function scanSourceTreeForContamination(
       continue
     }
     filesScanned += 1
-    const fileHits = scanTextForContamination(relFile, raw.toString('utf8'), rules, ledger, strict)
+    // The move ledger decides which rules a file is allowed to break, so those rule ids are part of the scan id.
+    const allowed = strict ? [] : [...(allowedStructuralRuleIds(relFile, ledger) ?? [])].sort()
+    const scanId = `v8-contamination\0${strict}\0${rulesId}\0${allowed.join()}`
+    const fileHits = fileCache.findings(scanId, relFile, raw.toString('utf8'), (file, text) =>
+      scanTextForContamination(file, text, rules, ledger, strict),
+    )
     for (const hit of fileHits) hits.push(hit)
   }
 

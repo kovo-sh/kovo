@@ -32,6 +32,7 @@ import {
   resolveAndValidateHost,
 } from '../src/server/boundary/egress/gateway-address.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
+import { isErr, isOk } from '../src/server/core/fx/result.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { awaitOriginRecovery } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -282,10 +283,14 @@ test("nothing connects to a lab whose name leads to this computer, by Kovo's own
     ],
   ]) {
     systemAnswer = [LAB_ADDRESS]
-    const { addresses } = await resolveAndValidateHost(origin, policy)
-    assert.deepEqual(addresses, [{ address: LAB_ADDRESS, family: 4 }])
+    const found = await resolveAndValidateHost(origin, policy)
+    assert.ok(isOk(found))
+    assert.deepEqual(found.value.addresses, [{ address: LAB_ADDRESS, family: 4 }])
     systemAnswer = answer
-    await assert.rejects(resolveAndValidateHost(origin, policy), notRunning, answer.join())
+    const refused = await resolveAndValidateHost(origin, policy)
+    assert.ok(isErr(refused), answer.join())
+    assert.equal(refused.error.code, notRunning.code)
+    assert.match(refused.error.reason, notRunning.message)
     // DNS compares names without their case and their last dot.
     await assert.rejects(
       defaultResolveHost(`${LAB_HOST.toUpperCase()}.`),

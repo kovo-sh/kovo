@@ -21,7 +21,8 @@ import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 // Error & Classification Types
 // ---------------------------------------------------------------------------
 
-export type EgressDenyCode =
+/** Why the check before a connection (`resolveAndValidateHost`) refuses an address. Nobody was asked anything yet. */
+export type AddressDenyCode =
   | 'invalid_url'
   | 'scheme_blocked'
   | 'userinfo_blocked'
@@ -38,6 +39,9 @@ export type EgressDenyCode =
   | 'loopback_blocked'
   /** A lab's name leads out of the lab, to this computer or anywhere else: its service is stopped. */
   | 'lab_not_running'
+
+export type EgressDenyCode =
+  | AddressDenyCode
   | 'redirect_blocked'
   | 'redirect_limit'
   | 'response_too_large'
@@ -70,6 +74,17 @@ export class EgressDeniedError extends Error {
     this.code = code
   }
 }
+
+/** A refusal as a value: its code, and the text people read. */
+export interface EgressRefusal<C extends EgressDenyCode = EgressDenyCode> {
+  readonly code: C
+  readonly reason: string
+}
+export type AddressRefusal = EgressRefusal<AddressDenyCode>
+
+/** What `egressFetch` and `egressFetchStream` reject with: like `fetch`, they return no failure as a value. */
+export const egressDeniedError = ({ code, reason }: EgressRefusal): EgressDeniedError =>
+  new EgressDeniedError(code, reason)
 
 /** Coarse address class (compatible with legacy `persona-auth.ts` consumers). */
 export type AddressClass = 'public' | 'loopback' | 'blocked'

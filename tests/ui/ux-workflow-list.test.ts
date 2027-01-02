@@ -245,7 +245,9 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
         const older = new DatabaseSync(join(store.directory, 'kovo.sqlite'))
         older.prepare("UPDATE assignments SET status = 'running', lease = 'stale-lease', outcome = NULL WHERE id = ?").run(runningCodeAudit.id)
         older.close()
-        const retest = store.makeWorker(store.run(run.id), 'retest', asset, 'Verify Fix · SQLi', 'Retest fix')
+        const retest = store.makeWorker(store.run(run.id), 'retest', asset, 'Verify Fix · SQLi', 'Retest fix', {
+          subject: { kind: 'finding', findingId: 'f-1' },
+        })
         store.recover()
         const detail = store.runDetail(run.id)
         const detailById = new Map(detail.assignments.map(w => [w.id, w]))

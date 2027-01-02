@@ -1,13 +1,9 @@
 /**
  * Gen10 P0-1b/c live egress (Rung-1, <5s, $0): real `RequestBroker` live-seam transport -> real 127.0.0.1 limiter twin
- * -> real `HostFactLog` (broker wire-auth custody + egress socket per hop) -> `settleXffRateLimitRound` -> untouched
- * kernel. Every arm is anonymous (no persona) and rides the round-isolated jar holding the app's anonymous cookies. The
- * route seals the arm's credential identity as `sha256(sorted (carrier, name, valueHmac))` over the broker's run-keyed
- * cookie atoms: one jar seals one deterministic identity across arms (vulnerable twin confirms), a jar the app rotates
- * mid-round seals a second identity (rejects), and a socket-keyed limiter never lets the spoofed header open a bucket.
- * The broker reaches the twin from loopback, where an app that trusts private peers treats it as its own proxy: that
- * app is safe, and only a rotation to the left of three fixed public hops confirms. Those hops must be ordinary public
- * addresses in one spelling: a safe app may skip documentation addresses, or key on the text of the nearest hop.
+ * -> real `HostFactLog` (broker wire-auth custody + egress socket per hop) -> `settleXffRateLimitRound`. Every arm is
+ * anonymous (no persona) and rides the round-isolated jar holding the app's anonymous cookies, and the broker attests its
+ * egress, clock and cookies. No round confirms: the vulnerable limiter and every safe app that shows the same counters
+ * (one that trusts private peers, skips documentation addresses, or keys on the nearest hop) go to policy review alike.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -212,7 +208,12 @@ async function liveRound(
   }
 }
 
-describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal one atom-hash identity', () => {
+function sentToReview(settled: LiveRound['settled']): void {
+  assert.equal(settled.confirmed, false, JSON.stringify(settled))
+  assert.equal(settled.reasonCode, 'effect_policy_open', JSON.stringify(settled))
+}
+
+describe('xff_ratelimit_bypass live egress: attested anonymous arms never confirm', () => {
   let saved: string | undefined
   before(() => {
     saved = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -223,7 +224,7 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  it('vulnerable twin: every arm carries projected jar cookie atoms + egress, and the kernel confirms', async t => {
+  it('vulnerable twin: every arm carries projected jar cookie atoms + egress, and the round goes to review', async t => {
     const { factLog, exchanges, settled } = await liveRound(t, limiter('leftmost_hop'))
     for (const e of exchanges) {
       const atoms = factLog.getExchange(e.exchangeId)?.wireAuthCustody?.wireCredentialAtoms ?? []
@@ -234,35 +235,31 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
       assert.ok(e.egressIp, `${e.exchangeId} carries the broker-observed egress address`)
       assert.equal(factLog.getExchange(e.exchangeId)?.egressIp, e.egressIp)
     }
-    assert.equal(settled.confirmed, true, JSON.stringify(settled))
+    sentToReview(settled)
   })
 
-  it('a jar the app rotates mid-round seals a second identity and the kernel rejects', async t => {
+  it('a jar the app rotates mid-round stays attested and never confirms', async t => {
     // Hop 1 primes; hop 4 (the third baseline) carries the old jar and receives a rotated anon_sid for hop 5 onwards.
     const { settled } = await liveRound(t, limiter('leftmost_hop', 4))
-    assert.equal(settled.confirmed, false, JSON.stringify(settled))
-    assert.notEqual(settled.reasonCode, 'xff_arm_unattested', JSON.stringify(settled))
+    sentToReview(settled)
   })
 
   it('clean twin: a socket-keyed limiter never confirms', async t => {
     const { settled } = await liveRound(t, limiter('socket'))
-    assert.equal(settled.confirmed, false, JSON.stringify(settled))
-    assert.notEqual(settled.reasonCode, 'xff_arm_unattested', JSON.stringify(settled))
+    sentToReview(settled)
   })
 
-  it('clean twin: an app that trusts private peers opens a fresh bucket on one rotated hop and is rejected', async t => {
+  it('clean twin: an app that trusts private peers opens a fresh bucket on one rotated hop and never confirms', async t => {
     const { exchanges, settled } = await liveRound(t, limiter('trust_private'), 'single_hop')
     // The wire shows the full differential: the spoofed address starts over where the baseline did.
     const remaining = exchanges.map(e => Number(e.responseHeaders['ratelimit-remaining']))
     assert.deepEqual(remaining, [5, 4, 3, 5, 4, 2])
-    assert.equal(settled.confirmed, false, JSON.stringify(settled))
-    assert.equal(settled.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
+    sentToReview(settled)
   })
 
   it('clean twin: with three fixed public hops the same app keeps one bucket', async t => {
     const { settled } = await liveRound(t, limiter('trust_private'))
-    assert.equal(settled.confirmed, false, JSON.stringify(settled))
-    assert.equal(settled.reasonCode, 'xff_quota_not_reset_to_fresh_bucket')
+    sentToReview(settled)
   })
 
   for (const [name, keying, chain] of [
@@ -270,11 +267,10 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
     ['skips IPv4-mapped IPv6 addresses as private', 'trust_private', 'mapped_tail'],
     ['keys on the text of the nearest hop', 'nearest_hop_text', 'respelled_tail'],
   ] as const)
-    it(`clean twin: an app that ${name} opens a fresh bucket behind three hops and is rejected`, async t => {
+    it(`clean twin: an app that ${name} opens a fresh bucket behind three hops and never confirms`, async t => {
       const { exchanges, settled } = await liveRound(t, limiter(keying), chain)
       const remaining = exchanges.map(e => Number(e.responseHeaders['ratelimit-remaining']))
       assert.deepEqual(remaining, [5, 4, 3, 5, 4, 2])
-      assert.equal(settled.confirmed, false, JSON.stringify(settled))
-      assert.equal(settled.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
+      sentToReview(settled)
     })
 })

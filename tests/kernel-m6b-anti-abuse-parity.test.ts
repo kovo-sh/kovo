@@ -14,13 +14,11 @@ import {
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
-import * as xffOracleModule from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 import {
   createHostVerifiedExchangeWitness,
-  evaluateXffRateLimitBypass,
   type HostVerifiedExchangeWitness,
-  type XffRateLimitBypassInput,
-} from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
+} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'https://auth.example.test'
@@ -88,31 +86,22 @@ function makeBaselineInput(count = 15): AntiAbuseParityInput {
 }
 
 describe('Anti-Abuse Parity Oracle (v11 Move 6b, @kernel)', () => {
-  it('exports evaluateAntiAbuseParity directly from the kernel index; XFF oracle no longer re-exports or delegates it', () => {
+  it('exports evaluateAntiAbuseParity directly from the kernel index', () => {
     // PPIR W0-B1b: the index export is the oracle's witnessing facade (same verdict, a confirmation minted and frozen).
     assert.deepEqual({ ...evaluateAntiAbuseParityViaIndex(makeBaselineInput(15)) }, evaluateAntiAbuseParity(makeBaselineInput(15)))
     assert.ok(Object.isFrozen(evaluateAntiAbuseParityViaIndex(makeBaselineInput(15))))
-    assert.equal('evaluateAntiAbuseParity' in xffOracleModule, false)
     assert.equal(evaluateAntiAbuseParityViaIndex(makeBaselineInput(15)).confirmed, true)
   })
 
-  it('FP negative control: antiAbuseParity-only input to evaluateXffRateLimitBypass fails closed without rate-limit header custody', () => {
-    // A confirming anti-abuse burst must not be relabeled as an XFF rate-limit bypass verdict.
+  it('FP negative control: a confirming anti-abuse burst is never relabeled as an XFF rate-limit bypass', () => {
     const tpBurst = makeBaselineInput(15)
-    assert.equal(evaluateAntiAbuseParity(tpBurst).confirmed, true)
-    const relabeled = evaluateXffRateLimitBypass({ antiAbuseParity: tpBurst } as unknown as XffRateLimitBypassInput)
-    assert.equal(relabeled.confirmed, false)
-    assert.equal(relabeled.oracleId, 'xff_ratelimit_bypass')
-    assert.equal(relabeled.rejectedBy, 'xff_malformed_input')
-    assert.equal('delegatedOracleId' in relabeled.evidence, false)
+    assertXffCaseUnconfirmable({ antiAbuseParity: tpBurst })
+    assertXffCaseUnconfirmable({ baseline: [], antiAbuseParity: tpBurst })
+  })
 
-    // Supplying antiAbuseParity alongside a broken XFF baseline must NOT bypass XFF validation.
-    const mixedBypass = evaluateXffRateLimitBypass({
-      baseline: [],
-      antiAbuseParity: tpBurst,
-    } as unknown as XffRateLimitBypassInput)
-    assert.equal(mixedBypass.confirmed, false)
-    assert.equal(mixedBypass.rejectedBy, 'xff_malformed_input')
+  it('TP twin: the same anti-abuse burst confirms through its own facade', () => {
+    const res = evaluateAntiAbuseParityViaIndex(makeBaselineInput(15))
+    assert.equal(res.confirmed, true, res.reason)
   })
 
   it('TP #1: confirms 15+ distinct invalid guesses (401) + post-burst succeeding valid control (200)', () => {

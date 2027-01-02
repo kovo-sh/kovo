@@ -331,7 +331,9 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
 
           let retestWorkerId: string | undefined
           if (status === 'complete') {
-            const retestWorker = seedStore.makeWorker(run, 'retest', asset, 'Queued retest', 'Verify fix')
+            const retestWorker = seedStore.makeWorker(run, 'retest', asset, 'Queued retest', 'Verify fix', {
+              subject: { kind: 'finding', findingId: 'f-1' },
+            })
             retestWorkerId = retestWorker.id
           }
 
@@ -473,7 +475,8 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     placeRun(store, runId, { status: 'running', phase: 'investigation' })
     const run = store.run(runId)
     const asset = run.candidates[0]!
-    const [waiting, working] = ['Waiting', 'Working'].map(title => store.makeWorker(run, 'retest', asset, title, title))
+    const [waiting, working] = ['Waiting', 'Working'].map(title =>
+      store.makeWorker(run, 'retest', asset, title, title, { subject: { kind: 'finding', findingId: 'f-1' } }))
     const step = store.addChainStep(run, {
       title: 'Interrupted', hypothesis: 'h', targetAssetIds: [asset.id], skills: ['bola'],
       dependsOnFactIds: [], dependsOnStepIds: [], sourceOrigins: [ORIGIN],

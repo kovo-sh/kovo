@@ -11,16 +11,14 @@
  * sentinel-egress clean twin) come back as the oracle's own unminted verdict.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
+import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   assessEgressExfil,
   assessSentinelEgress,
-  computeHostExchangeContentDigest,
-  createHostVerifiedExchangeWitness,
   createKernel,
   evaluateAppStatedLimits,
   evaluateBrowserCsrf,
@@ -30,7 +28,6 @@ import {
   evaluateProtocolStateOracle,
   evaluateSignedUrlUploadPolicy,
   evaluateUniversalImpact,
-  evaluateXffRateLimitBypass,
   settleAlgebraicEvalRound,
   settleQueryDifferentialRound,
   type AlgebraicEvalConfirmedVerdict,
@@ -60,11 +57,6 @@ import {
   settleQueryDifferentialRound as rawSettleQueryDifferentialRound,
   type QueryDiffVerdict,
 } from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
-import {
-  evaluateXffRateLimitBypass as rawEvaluateXffRateLimitBypass,
-  type XffRateLimitBypassInput,
-  type XffRateLimitExchange,
-} from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 import type { TerminalOracleResult } from '../src/server/terminal-oracle-registry.ts'
 import {
   settleAlgebraicEvalRound as rawSettleAlgebraicEvalRound,
@@ -249,93 +241,70 @@ test('relayed custody facades: query-differential and protocol-state twins mint 
   }
 })
 
-/** A recorded login rate-limit round: the spoofed-XFF arms reset the limiter (`spoof: false` is the natural reset). */
-function xffRound(spoof: boolean): {
-  readonly log: HostFactLog
-  readonly input: XffRateLimitBypassInput
-} {
-  const t0 = Date.UTC(2026, 5, 1, 12, 0, 0)
-  const rl = (remaining: number, reset: number) => ({
-    'RateLimit-Limit': '10',
-    'RateLimit-Remaining': String(remaining),
-    'RateLimit-Reset': String(reset),
-  })
-  const arms = [
-    ['b1', 0, rl(9, 60), false],
-    ['b2', 1000, rl(8, 59), false],
-    ['b3', 2000, rl(7, 58), false],
-    ['s1', 3000, rl(9, 60), spoof],
-    ['s2', 4000, rl(8, 59), spoof],
-    ['c1', 5000, rl(6, 55), false],
-  ] as const
-  const log = new HostFactLog()
-  const byId = new Map<string, XffRateLimitExchange>()
-  arms.forEach(([id, offsetMs, responseHeaders, spoofed], i) => {
-    const requestHeaders = {
-      'content-type': 'application/json',
-      ...(spoofed ? { 'X-Forwarded-For': '198.51.100.77' } : {}),
-    }
-    const common = { origin: 'https://api.example.test', method: 'POST', status: 401 }
-    log.recordExchange({
-      ...common,
-      seq: i + 1,
+const REFUND_KEY = 'ppir-terminal-mint-signing-key-0001'
+
+/** A 60.00 order refunded once per `refundIds` entry, as the signed host transcript of the v8 conservation oracle. */
+function refundRound(refundIds: readonly string[]): HostFactLog {
+  const sign = (id: string, seq: number, json: object, amount?: number): HostTranscriptEntry => {
+    const route = amount === undefined ? '/v1/orders/1001' : '/v1/orders/1001/refund'
+    const unsigned: Omit<HostTranscriptEntry, 'hostSignature'> = {
       exchangeId: id,
-      pathAndQuery: '/api/auth/login',
-      requestHeaders,
-      responseHeaders,
-      rawRequestBody: '{"user":"a"}',
-      rawResponseBody: null,
-      actor: 'anon',
-      timestampMs: t0 + offsetMs,
-      egressIp: '93.184.216.5',
-    })
-    const digest = computeHostExchangeContentDigest(log.getExchange(id)!)
-    byId.set(id, {
-      ...common,
-      hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript', digest),
-      path: '/api/auth/login',
-      ts: t0 + offsetMs,
-      actor: 'anon',
-      credentialFingerprint: 'a'.repeat(64),
-      requestBodyHash: createHash('sha256').update('{"user":"a"}').digest('hex'),
-      egressIp: '93.184.216.5',
-      requestHeaders,
-      responseHeaders,
-    })
-  })
-  const arm = (id: string) => byId.get(id)!
-  const input = {
-    baseline: ['b1', 'b2', 'b3'].map(arm),
-    spoofed: arm('s1'),
-    spoofedFollowUp: arm('s2'),
-    postSpoofControl: arm('c1'),
+      seq,
+      timestampMs: 1_700_000_000_000 + 100 * seq,
+      actorPersona: 'member_a',
+      step: {
+        id,
+        arm: amount === undefined ? 'control' : 'probe',
+        method: amount === undefined ? 'GET' : 'POST',
+        route,
+        pathAndQuery: route,
+        status: 200,
+        json,
+        body: JSON.stringify(json),
+        actor: {
+          ...{ handle: 'member_a', role: 'member', tenant: 'tenant-a' },
+          ...{ auth: 'bearer', sameSite: null },
+        },
+        requestHeaders: { authorization: 'Bearer member-a' },
+        ...(amount === undefined ? {} : { requestJson: { amount } }),
+      },
+    }
+    return { ...unsigned, hostSignature: signHostRecord(unsigned, REFUND_KEY) }
   }
-  return { log, input }
+  const order = (refunded: number) => ({ id: '1001', paid_cents: 6000, refunded_cents: refunded })
+  return HostFactLog.fromTranscript({
+    entries: [
+      sign('r_base', 1, order(0)),
+      ...refundIds.map((id, i) => sign(id, i + 2, { refund_id: id, amount_cents: 6000 }, 6000)),
+      sign('r_fin', refundIds.length + 2, order(6000 * refundIds.length)),
+    ],
+  })
 }
 
-test('kernel.evaluateTerminalOracle mints a recorded bypass and never its natural-reset clean twin', () => {
+test('kernel.evaluateTerminalOracle mints a recorded over-refund and never its single-refund clean twin', () => {
   const kernel = createKernel()
-  const evaluate = (spoof: boolean) => {
-    const { log, input } = xffRound(spoof)
-    const pointer = { kind: 'modern_saas', oracle: 'xff_ratelimit_bypass', input } as const
-    return {
-      terminal: kernel.evaluateTerminalOracle(log, pointer),
-      raw: kernel.terminalOracles.evaluate(log, pointer),
-      free: [evaluateXffRateLimitBypass(input), rawEvaluateXffRateLimitBypass(input)] as const,
-    }
+  for (const actions of [['r_a1', 'r_a2'], ['r_a1']]) {
+    const log = refundRound(actions)
+    const pointer = {
+      kind: 'v8_family',
+      family: 'economic_conservation',
+      rawInput: {
+        ...{ equation: 'over_refund', baselineReadback: 'r_base' },
+        ...{ actions, finalReadback: 'r_fin' },
+      },
+    } as const
+    const policy = { signingKey: REFUND_KEY }
+    const got = kernel.evaluateTerminalOracle(log, pointer, policy)
+    const want = kernel.terminalOracles.evaluate(log, pointer, policy)
+    if (actions.length === 2) assertMinted(got, want, 'terminal over-refund')
+    else assertUnminted(got, want, 'terminal single refund')
   }
-  const bypass = evaluate(true)
-  assertMinted(bypass.terminal, bypass.raw, 'terminal xff bypass')
-  assertMinted(bypass.free[0], bypass.free[1], 'xff bypass')
-  const reset = evaluate(false)
-  assertUnminted(reset.terminal, reset.raw, 'terminal xff natural reset')
-  assertUnminted(reset.free[0], reset.free[1], 'xff natural reset')
 })
 
 test('every non-authz facade binding is its witnessed free export (one path)', () => {
   const kernel = createKernel()
   assert.equal(kernel.evaluateSignedUrlUploadPolicy, evaluateSignedUrlUploadPolicy)
-  assert.equal(kernel.evaluateXffRateLimitBypass, evaluateXffRateLimitBypass)
+  assert.equal('evaluateXffRateLimitBypass' in kernel, false)
   assert.equal(kernel.evaluateAppStatedLimits, evaluateAppStatedLimits)
   assert.equal(kernel.evaluateFlowCanary, evaluateFlowCanary)
   assert.equal(kernel.evaluateIdentityBindingOracle, evaluateIdentityBindingOracle)

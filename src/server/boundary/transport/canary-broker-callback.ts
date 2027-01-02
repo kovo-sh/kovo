@@ -1,4 +1,4 @@
-/** Canary callback parsing: token/marker patterns, inbound HTTP request fields, stored-hit decoding. */
+/** Canary callback parsing: the token pattern, inbound HTTP request fields, stored-hit decoding. */
 import type { IncomingHttpHeaders } from 'node:http'
 import { z } from 'zod'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -25,8 +25,6 @@ import type {
 // extracted token is the whole minted value that the ledger then matches by exact membership.
 // @syntactic-regex: canary `tokenPattern` — host-minted canary token wire grammar
 export const tokenPattern = /kovo-canary-[a-f0-9]{32}(?![a-f0-9])/i
-// @syntactic-regex: canary `secondOrderPattern` — host-minted second-order token grammar
-export const secondOrderPattern = /gn2o_[a-f0-9]{32}(?![a-f0-9])/i
 
 declare const inboundCallbackHeadersBrand: unique symbol
 
@@ -52,12 +50,12 @@ export function normalizeIncomingHeaders(headers: IncomingHttpHeaders): InboundC
 }
 
 export function extractTokenFromRequest(url: URL, hostHeader: string | undefined): string | null {
-  const pathMatch = tokenPattern.exec(url.pathname) ?? secondOrderPattern.exec(url.pathname)
+  const pathMatch = tokenPattern.exec(url.pathname)
   if (pathMatch) return pathMatch[0].toLowerCase()
-  const queryMatch = tokenPattern.exec(url.search) ?? secondOrderPattern.exec(url.search)
+  const queryMatch = tokenPattern.exec(url.search)
   if (queryMatch) return queryMatch[0].toLowerCase()
   if (hostHeader) {
-    const hostMatch = tokenPattern.exec(hostHeader) ?? secondOrderPattern.exec(hostHeader)
+    const hostMatch = tokenPattern.exec(hostHeader)
     if (hostMatch) return hostMatch[0].toLowerCase()
   }
   return null

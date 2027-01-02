@@ -3,6 +3,7 @@
  * subscriptions, per-IP rate limiting, and validated + quota-bounded callback recording.
  */
 import { randomUUID } from 'node:crypto'
+import { type CanaryRowId, canaryRowIdText } from '../core/ids/canary-row-id.ts'
 import { assertValidRunId } from '../run-context.ts'
 import { assertNever } from '../run-status.ts'
 import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from '../run-safety-budgets.ts'
@@ -30,7 +31,7 @@ import type {
 } from './oob-relay-types.ts'
 
 export const maxWindowMs = 30 * 60_000
-const callbackTokenPattern = /^(kovo-canary-[a-f0-9]{32}|gn2o_[a-f0-9]{32})$/
+const callbackTokenPattern = /^kovo-canary-[a-f0-9]{32}$/
 
 export abstract class OobRelayIngest extends OobRelayState {
   /** Resolved relay profile (loopback by default, public only from explicit config). */
@@ -41,7 +42,7 @@ export abstract class OobRelayIngest extends OobRelayState {
   /** Register the token↔canary binding so callbacks validate even before a subscription. */
   registerCanary(binding: {
     token: string
-    canaryId: string
+    canaryId: CanaryRowId
     runId: string
     assignmentId?: string
   }): void {
@@ -51,7 +52,7 @@ export abstract class OobRelayIngest extends OobRelayState {
     this.assertOpen()
     this.repo.upsertBinding(
       token,
-      binding.canaryId,
+      canaryRowIdText(binding.canaryId),
       runId,
       binding.assignmentId ?? 'canary-broker',
       this.now(),
@@ -69,6 +70,7 @@ export abstract class OobRelayIngest extends OobRelayState {
     const token = input.token.trim().toLowerCase()
     if (!callbackTokenPattern.test(token))
       throw new Error(`Invalid OOB canary token: ${token.slice(0, 32)}`)
+    const canaryId = canaryRowIdText(input.canaryId)
     const now = this.now()
     const immediateMs = Math.max(0, input.immediateMs ?? this.defaultImmediateMs)
     const windowMs = Math.min(
@@ -77,7 +79,7 @@ export abstract class OobRelayIngest extends OobRelayState {
     )
     const allowlist = input.allowlist ?? this.configuredAllowlist()
     return this.repo.transaction(() => {
-      const existing = this.repo.subscriptionForBinding(runId, input.canaryId, input.artifact)
+      const existing = this.repo.subscriptionForBinding(runId, canaryId, input.artifact)
       if (existing) {
         if (existing.status === 'pending') {
           this.repo.refreshSubscriptionWindow(existing.id, now + windowMs, windowMs, immediateMs)
@@ -91,7 +93,7 @@ export abstract class OobRelayIngest extends OobRelayState {
         id,
         runId,
         assignmentId: input.assignmentId,
-        canaryId: input.canaryId,
+        canaryId,
         token,
         artifact: input.artifact,
         protocol: input.protocol ?? 'http',
@@ -282,7 +284,7 @@ export abstract class OobRelayIngest extends OobRelayState {
     }
 
     const binding = this.repo.bindingForToken(token)
-    const declaredCanary = input.canaryId?.trim() || null
+    const declaredCanary = input.canaryId ? canaryRowIdText(input.canaryId).trim() || null : null
     if (declaredCanary && binding && binding.canary_id !== declaredCanary) {
       return reject('token_mismatch', {
         declaredCanaryId: declaredCanary,

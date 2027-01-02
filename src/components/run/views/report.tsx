@@ -294,7 +294,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     'Kovo could not export this report as plain text. Try again.')
   const patch = (f: ReportFinding) => patchInFlight.run(f.id, async () => {
     try {
-      const answer = await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
+      const repo = f.codeLocations?.[0]?.repo
+      const answer = await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, ...(repo !== undefined ? { repo } : {}) } })
       notePatchAnswer(detail.run.id, answer)
       await refresh()
       if (answer.kind === 'over_budget') return
@@ -438,7 +439,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
             <td colSpan={3} className={cn(TD_EXP, '[overflow-wrap:anywhere]')}>
               <div className="mb-2.5 mt-0.5 flex flex-wrap gap-[5px]">
                 <Tag><SevGlyph sev={sev} />{SEV_LABEL[sev] ?? safeReportText(sev)}</Tag>
-                <Tag tone={st === 'confirmed' ? 'accent' : st === 'static_verified' ? 'solid' : undefined}><StatusGlyph status={st} />{stLabel(st)}</Tag>
+                <Tag tone={st === 'confirmed' ? 'accent' : st === 'static_verified' ? 'solid' : 'default'}>
+                  <StatusGlyph status={st} />{stLabel(st)}</Tag>
               </div>
               {f.check && <div className={RW.cmp}>
                 <div className="grid grid-cols-[84px_minmax(0,1fr)] text-[12px] leading-[18px]">

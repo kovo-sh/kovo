@@ -192,7 +192,7 @@ test('the live seam of a run shares its requests with a retest until the run end
       })
       assert.equal(status, 404)
       seam.onComplete?.({
-        ...{ turnsExecuted: 0, assets: [], confirmedFindings: [], stopReason: 'finished' },
+        ...{ turnsExecuted: 0, assets: [], stopReason: 'finished' },
       } as never)
     },
   })

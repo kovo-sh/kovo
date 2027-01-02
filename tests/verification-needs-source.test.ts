@@ -11,6 +11,7 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.
 import type { Assignment } from '../src/server/store.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { insertOldWorker } from './helpers/place-worker.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
@@ -56,9 +57,14 @@ test('a baseline check with source completes; without it the check fails and say
 test('a stored replay that an older Kovo queued ends unrun, and the baseline check goes on', async t => {
   const { store, execution, runId, verifications, settled } = await verifying(t)
   const run = store.run(runId)
-  const asset = run.candidates[0]
-  const replay = store.makeWorker(run, 'verification', asset, 'Replay verify', 'Replay', {
+  const asset = run.candidates[0]!
+  const replay = insertOldWorker(store, run, {
+    phase: 'verification',
+    assetId: asset.id,
     stepId: 'spec-1',
+    title: 'Replay verify',
+    objective: 'Replay',
+    sourceOrigins: [asset.origin],
   })
   execution.driveVerification(run)
   await settled()

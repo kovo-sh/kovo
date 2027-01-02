@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
+import { readCanaryRowId } from '../src/server/core/ids/canary-row-id.ts'
 import type { TestContext } from 'node:test'
 
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -35,11 +36,11 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
     t.after(() => relay.close())
 
     const token = makeToken(1)
-    relay.registerCanary({ runId: 'run-flood-1', canaryId: 'c-flood-1', token, assignmentId: 'a-1' })
+    relay.registerCanary({ runId: 'run-flood-1', canaryId: readCanaryRowId('c-flood-1'), token, assignmentId: 'a-1' })
     relay.subscribe({
       runId: 'run-flood-1',
       assignmentId: 'a-1',
-      canaryId: 'c-flood-1',
+      canaryId: readCanaryRowId('c-flood-1'),
       token,
       artifact: '',
       windowMs: 600_000,
@@ -131,11 +132,11 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
     t.after(() => relay.close())
 
     const token = makeToken(2)
-    relay.registerCanary({ runId: 'run-single-ip', canaryId: 'c-single-ip', token })
+    relay.registerCanary({ runId: 'run-single-ip', canaryId: readCanaryRowId('c-single-ip'), token })
     relay.subscribe({
       runId: 'run-single-ip',
       assignmentId: 'a-1',
-      canaryId: 'c-single-ip',
+      canaryId: readCanaryRowId('c-single-ip'),
       token,
       artifact: '',
     })
@@ -174,8 +175,8 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
     // Token A floods 30 callbacks -> capped at 16 (per-token cap).
     const tokenA = makeToken(10)
-    relay.registerCanary({ runId: 'run-multi', canaryId: 'c-a', token: tokenA })
-    relay.subscribe({ runId: 'run-multi', assignmentId: 'a-1', canaryId: 'c-a', token: tokenA, artifact: '' })
+    relay.registerCanary({ runId: 'run-multi', canaryId: readCanaryRowId('c-a'), token: tokenA })
+    relay.subscribe({ runId: 'run-multi', assignmentId: 'a-1', canaryId: readCanaryRowId('c-a'), token: tokenA, artifact: '' })
     let acceptedA = 0
     for (let i = 0; i < 30; i += 1) {
       const res = relay.recordCallback({ token: tokenA, sourceIp: '198.51.100.1', path: `/a/${i}` })
@@ -186,8 +187,8 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
     // Healthy Token B in the SAME run still succeeds cleanly after Token A hit its per-token cap!
     const tokenB = makeToken(11)
-    relay.registerCanary({ runId: 'run-multi', canaryId: 'c-b', token: tokenB })
-    relay.subscribe({ runId: 'run-multi', assignmentId: 'a-1', canaryId: 'c-b', token: tokenB, artifact: '' })
+    relay.registerCanary({ runId: 'run-multi', canaryId: readCanaryRowId('c-b'), token: tokenB })
+    relay.subscribe({ runId: 'run-multi', assignmentId: 'a-1', canaryId: readCanaryRowId('c-b'), token: tokenB, artifact: '' })
     let acceptedB = 0
     for (let i = 0; i < 16; i += 1) {
       const res = relay.recordCallback({ token: tokenB, sourceIp: '198.51.100.2', path: `/b/${i}` })
@@ -198,8 +199,8 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
     // Token C (pending subscription) hits the hard-capped protected budget at 16 + 16 + 8 = 40.
     const tokenC = makeToken(12)
-    relay.registerCanary({ runId: 'run-multi', canaryId: 'c-c', token: tokenC })
-    relay.subscribe({ runId: 'run-multi', assignmentId: 'a-1', canaryId: 'c-c', token: tokenC, artifact: '' })
+    relay.registerCanary({ runId: 'run-multi', canaryId: readCanaryRowId('c-c'), token: tokenC })
+    relay.subscribe({ runId: 'run-multi', assignmentId: 'a-1', canaryId: readCanaryRowId('c-c'), token: tokenC, artifact: '' })
     let acceptedC = 0
     let protectedDrops = 0
     for (let i = 0; i < 16; i += 1) {
@@ -219,7 +220,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
     let runQuotaDrops = 0
     for (let tIdx = 0; tIdx < 3; tIdx += 1) {
       const tok = makeToken(20 + tIdx)
-      relay.registerCanary({ runId: 'run-multi', canaryId: `c-u-${tIdx}`, token: tok })
+      relay.registerCanary({ runId: 'run-multi', canaryId: readCanaryRowId(`c-u-${tIdx}`), token: tok })
       for (let i = 0; i < 12; i += 1) {
         const res = relay.recordCallback({ token: tok, sourceIp: '198.51.100.4', path: `/u/${tIdx}/${i}` })
         if (res.accepted && !res.duplicate) unprotectedAccepted += 1
@@ -236,7 +237,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
     // A separate healthy run is NOT starved when run-multi hits its per-run quota.
     const otherRunToken = makeToken(99)
-    relay.registerCanary({ runId: 'run-healthy', canaryId: 'c-healthy', token: otherRunToken })
+    relay.registerCanary({ runId: 'run-healthy', canaryId: readCanaryRowId('c-healthy'), token: otherRunToken })
     const healthyRes = relay.recordCallback({ token: otherRunToken, sourceIp: '198.51.100.5', path: '/healthy' })
     assert.equal(healthyRes.accepted, true, 'separate healthy run must still accept callbacks')
   })
@@ -319,11 +320,11 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
     // Initialize schema then close so we can seed 250 legacy rows directly into SQLite.
     const initRelay = new OobRelay({ allowlist: ['*'], directory: dir, maxCallbacksPerToken: 10 })
-    initRelay.registerCanary({ runId: 'run-legacy', canaryId: 'c-legacy', token })
+    initRelay.registerCanary({ runId: 'run-legacy', canaryId: readCanaryRowId('c-legacy'), token })
     initRelay.subscribe({
       runId: 'run-legacy',
       assignmentId: 'a-legacy',
-      canaryId: 'c-legacy',
+      canaryId: readCanaryRowId('c-legacy'),
       token,
       artifact: 'art-match',
       windowMs: 600_000,
@@ -392,8 +393,8 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
     // Insert 30 protected callbacks (> maxUnclaimedCallbacks=10, <= maxProtectedCallbacks=50).
     const protectedTok = makeToken(500)
-    relay.registerCanary({ runId: 'run-prot', canaryId: 'c-prot', token: protectedTok })
-    relay.subscribe({ runId: 'run-prot', assignmentId: 'a-1', canaryId: 'c-prot', token: protectedTok, artifact: '' })
+    relay.registerCanary({ runId: 'run-prot', canaryId: readCanaryRowId('c-prot'), token: protectedTok })
+    relay.subscribe({ runId: 'run-prot', assignmentId: 'a-1', canaryId: readCanaryRowId('c-prot'), token: protectedTok, artifact: '' })
     for (let i = 0; i < 30; i += 1) {
       const rec = relay.recordCallback({ token: protectedTok, sourceIp: '127.0.0.1', path: `/prot/${i}` })
       assert.equal(rec.accepted, true)
@@ -401,7 +402,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
 
     // Insert 15 orphaned unprotected callbacks (> maxUnclaimedCallbacks=10).
     const orphanTok = makeToken(501)
-    relay.registerCanary({ runId: 'run-orph', canaryId: 'c-orph', token: orphanTok })
+    relay.registerCanary({ runId: 'run-orph', canaryId: readCanaryRowId('c-orph'), token: orphanTok })
     for (let i = 0; i < 15; i += 1) {
       now += 1
       const rec = relay.recordCallback({ token: orphanTok, sourceIp: '127.0.0.1', path: `/orph/${i}` })

@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { readCanaryRowId } from '../src/server/core/ids/canary-row-id.ts'
 import { newRun } from '../src/domain.ts'
 import { AppRuntime, Store } from '../src/server/app-runtime.ts'
 import type { AppRuntimeOptions } from '../src/server/app-runtime.ts'
@@ -258,7 +259,11 @@ for (const how of ['attached after the broker', 'given beside the broker'] as co
     }
     assert.equal(runtime.canaryBroker, broker)
     assert.equal(runtime.oob, relay)
-    const binding = { token: `kovo-canary-${'a'.repeat(32)}`, canaryId: 'c', runId: 'run-split' }
+    const binding = {
+      token: `kovo-canary-${'a'.repeat(32)}`,
+      canaryId: readCanaryRowId('c'),
+      runId: 'run-split',
+    }
     for (const side of [broker.oob, relay]) side.registerCanary(binding)
     await runtime.createRunContext('run-split').dispose()
     assert.deepEqual([broker.oob.status().bindings, relay.status().bindings], [0, 1])

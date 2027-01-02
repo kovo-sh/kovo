@@ -259,8 +259,8 @@ export interface PersonaSessionRegistration {
   onRefreshError?: (why: RenewalError) => void
 }
 
-/** What the upstream renewer of a pool entry ends with; null: it stored no session. */
-export type RenewedSession = Result<MintedPersonaSession | 'unchanged' | null, SignInFailure>
+/** What the upstream renewer of a pool entry ends with; one that stored no session throws. */
+export type RenewedSession = Result<MintedPersonaSession | 'unchanged', SignInFailure>
 
 /** Why a renewal failed: a failure with a name, or what was thrown. */
 export type RenewalError = SignInFailure | { readonly kind: 'threw'; readonly error: unknown }
