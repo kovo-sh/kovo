@@ -242,6 +242,16 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
   /** State-changing exchanges of `runIds` (the canonical `isStateChangingMethod`: case-insensitive, fail closed). */
   runWriteExchanges(runIds: readonly string[]): RunWriteExchangeColumns[] {
     if (runIds.length === 0) return []
+    const ofRuns = inArray(brokerExchanges.runId, [...runIds])
+    // The methods first: a run is mostly reads, and building their rows would block the server for nothing.
+    const writes = this.db
+      .selectDistinct({ method: brokerExchanges.method })
+      .from(brokerExchanges)
+      .where(ofRuns)
+      .all()
+      .map(row => row.method)
+      .filter(isStateChangingMethod)
+    if (writes.length === 0) return []
     return this.db
       .select({
         origin: brokerExchanges.origin,
@@ -253,9 +263,8 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
         forkId: brokerExchanges.forkId,
       })
       .from(brokerExchanges)
-      .where(inArray(brokerExchanges.runId, [...runIds]))
+      .where(and(ofRuns, inArray(brokerExchanges.method, writes)))
       .all()
-      .filter(row => isStateChangingMethod(row.method))
   }
 
   insertCanary(
