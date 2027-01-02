@@ -169,21 +169,18 @@ test('a claim with a result at only one commit is no verdict, and the message na
       `${start.slice(0, -'() =>'.length)}{ timeout: 100 }, async t =>
     ${where} ? sleep(30_000, null, { signal: t.signal }) :`,
     )
-  const skippedAtBase = PROOF.replace(empty, `test('an empty text is 0', { skip: ${atBase} }, () =>`)
+  const skippedAtBase = PROOF.replace(
+    empty,
+    `test('an empty text is 0', { skip: ${atBase} }, () =>`,
+  )
   const gap = (p: string) => [oldGap(p)]
   const cases: readonly [Given, RegExp][] = [
     [
       { proof: `import '../src/only-head.mjs'\n${PROOF}` },
       /not run at base, failed at head \(did not load at base\).*must load at both commits/,
     ],
-    [
-      { proof: cancelled(empty, atBase) },
-      /not run at base, failed at head \(cancelled at base\)$/,
-    ],
-    [
-      { proof: cancelled(empty, atHead) },
-      /passed at base, not run at head \(cancelled at head\)$/,
-    ],
+    [{ proof: cancelled(empty, atBase) }, /not run at base, failed at head \(cancelled at base\)$/],
+    [{ proof: cancelled(empty, atHead) }, /passed at base, not run at head \(cancelled at head\)$/],
     [{ proof: skippedAtBase }, /not run at base, failed at head \(skipped at base\)$/],
     [
       { proof: cancelled(negative, atBase), findings: gap },
