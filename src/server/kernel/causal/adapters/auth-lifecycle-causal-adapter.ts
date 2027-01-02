@@ -248,7 +248,8 @@ function slotsSealed(
 
 /**
  * QA-F25EF5CEB: one declared `operationKey` is one sealed operation (the leaf's twin coverage reads the declared key),
- * and a conserved-quantity twin sends exactly the burst's sealed request bodies (no canary sets them apart).
+ * and a conserved-quantity twin sends exactly the burst's sealed request bodies (no canary sets them apart), or (U-20b)
+ * the same bodies with only fresh minted ids renamed ({@link targetOrderUncovered}).
  */
 function slotRequestsConsistent(p: FactEvidenceProjection, e: MixedOpRaceEvidence): boolean {
   const inv = e.race.invariant
@@ -270,7 +271,7 @@ function slotRequestsConsistent(p: FactEvidenceProjection, e: MixedOpRaceEvidenc
   if (inv.kind !== 'conserved_quantity') return true
   const bodies = (arms: readonly CustodyArm[]) =>
     JSON.stringify(arms.map(a => sealedBody(p, a) ?? '').sort())
-  return e.twins.every(t => bodies(t) === bodies(e.racers))
+  return e.twins.every(t => bodies(t) === bodies(e.racers)) || !targetOrderUncovered(p, e)
 }
 
 /**
