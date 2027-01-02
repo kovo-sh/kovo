@@ -75,7 +75,10 @@ describe('1. script-shape routing reads the AST, never text', () => {
       'const r = (await (kovo.probe)(x)).probe',
       'const fn = async () => { await kovo.probe(x) }\nawait fn()',
       "await kovo.control('commit', x)",
-      'kovo.chain()',
+      "await kovo.forgeSession(opts).fetch('/admin')",
+      'const site = await kovo.crossSite()',
+      'await kovo?.crossSite()',
+      "await kovo['crossSite']()",
     ])
       assert.equal(scriptCallsKovoProve(script), true, script)
     for (const script of [
@@ -83,7 +86,8 @@ describe('1. script-shape routing reads the AST, never text', () => {
       '// next: kovo.probe(probe)\nconsole.log(1)',
       '/* kovo.probe(probe) */',
       "console.log('kovo.probe(probe)')",
-      'const site = await kovo.crossSite()',
+      "await kovo.crossSite.submitForm(kovo.users.a, { action: '/x', fields: {} })",
+      "await kovo.crossSite.ws(kovo.users.a, '/live')",
       'console.log(`call kovo.probe(${1}) later`)',
       'other.probe(x); probe(x); other.control(x); kovo.setup(x)',
       'const p = kovo.probe',

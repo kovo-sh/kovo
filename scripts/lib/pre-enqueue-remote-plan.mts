@@ -76,9 +76,11 @@ export function runPlanCli(
       spawn: overlapSpawn(io.cwd, io.env),
     })
   const t0 = performance.now()
-  const diff = forkDiff(defaultGit, io.cwd, main, tip)
+  const fork = forkDiff(defaultGit, io.cwd, main, tip)
+  if (fork.kind === 'no-common-history')
+    throw new Error(`pre-enqueue: ${tip} shares no history with main ${main}`)
   const gateFailures = gateFailuresFrom(source, io.cwd, io.env)
-  const plan = planShards(io.cwd, diff, main, io.env, nodeSpawnSync as SpawnText, gateFailures)
+  const plan = planShards(io.cwd, fork.diff, main, io.env, nodeSpawnSync as SpawnText, gateFailures)
   io.out(formatPlanLine({ plan, planMs: Math.round(performance.now() - t0) }))
   return 0
 }

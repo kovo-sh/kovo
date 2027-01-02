@@ -113,8 +113,6 @@ async function discover(
         ...shared,
         origins,
         reposDir: undefined,
-        personas: [],
-        browser: null,
         timeline: { attempt: new StepAttempt(storage, runId, 'surface_map'), scrub: String },
       })
       const amended = amend(recon.activeDiscovery)

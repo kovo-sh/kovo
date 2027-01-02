@@ -47,7 +47,7 @@ interface KovoResponse extends Response {
   clone(): KovoResponse
   /** The broker cut the body at its response-size cap: every body reader returns only the prefix. */
   readonly bodyTruncated: boolean
-  /** Pass to \`kovo.hop\`; to fill a slot, return the response from \`kovo.control(name, fn)\`. */
+  /** The host's id of the exchange; to fill a slot, return the response from \`kovo.control(name, fn)\`. */
   readonly exchangeId: string
 }
 /**

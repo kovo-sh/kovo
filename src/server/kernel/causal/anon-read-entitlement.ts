@@ -6,13 +6,13 @@
  * An anonymous caller is entitled when the round holds an RFC 9110 safe read (`GET` / `HEAD`) that is:
  *  a. credential-free by the caller's own structural rule (the same rule that judged the probe credential-free);
  *  b. served (wire `2xx`, the shared typed-outcome fold reads success, not a soft-denied wall);
- *  c. on the probe's own target (the caller binds the SAME origin through `bindEvidence`, so an unobserved origin
- *     never binds, and the same request path: same-URL scope, never a sibling, parent or child route, so a public
- *     child never speaks for a private parent or the reverse);
+ *  c. on the probe's own origin, whatever its path (the caller binds it through `bindEvidence`, so an unobserved origin
+ *     never binds): a status page or a public board elsewhere shows visitors the object just the same;
  *  d. carrying the owner's minted handle as a whole token anywhere on its served response plane ({@link responsePlane}:
  *     the raw body, the pre-parsed `json` the credit paths read, and every response header value; format-agnostic:
  *     JSON, HTML or XML listings alike; the byte-level token match never decodes, so it cannot be fooled by a lossy
- *     codec). A JSON-only step (`body` unset) is read through its `json`, never skipped.
+ *     codec; its decoded and HTML-unescaped spellings count as well, {@link showsName}). A JSON-only step (`body` unset) is
+ *     read through its `json`, never skipped.
  *
  * The verdict is veto-only: an entitled read means anonymous callers already see the objects that operation creates,
  * so a credential-free create on it is open intake by design (a public comment thread, a guestbook), and no guard on a
@@ -54,8 +54,8 @@
  * Any failed condition fails closed (`mutation_not_persisted`).
  * CL-16k: a per-object pair (`302 /items/42` beside `302 /items/43`) keeps every condition on another page: rule 3's
  * baseline is the shared collection page, and the canary must show on that page or on the probe's own new object
- * ({@link prgObjectPersistenceWitness}). It names its objects, so it also loses the credit when an anonymous caller is
- * served any of its pages ({@link prgPublicRead}).
+ * ({@link prgObjectPersistenceWitness}). It also loses the credit when an anonymous caller is served any of its pages
+ * ({@link prgPublicRead}).
  */
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -123,14 +123,16 @@ export interface AnonReadPorts<E extends AnonReadEntry> {
   readonly credentialFree: (e: E) => boolean
   /** Rule b: wire 2xx, fold success, not soft-denied. */
   readonly served: (e: E) => boolean
-  /** Rule c: `read` is on the probe's bound origin and exact request path (any method). */
+  /** Rule c: `read` is on the probe's bound origin. */
+  readonly sameOrigin: (read: E, probe: E) => boolean
+  /** `read` is on the probe's bound origin and exact request path (any method). */
   readonly sameTarget: (read: E, probe: E) => boolean
 }
 
 export type AnonReadEntitlement =
   | {
       readonly kind: 'entitled'
-      /** The served credential-free read of the probe's own path. */
+      /** The served credential-free read. */
       readonly readExchangeId: string
       /** The owner's minted handle that read served. */
       readonly handle: string
@@ -139,14 +141,21 @@ export type AnonReadEntitlement =
 
 const NOT_ENTITLED: AnonReadEntitlement = Object.freeze({ kind: 'not_entitled' })
 
-const isSafeRead = (step: ImpactStep): boolean => {
+export const isSafeRead = (step: ImpactStep): boolean => {
   const m = step.method.toUpperCase()
   return m === 'GET' || m === 'HEAD'
 }
 
+/** Rule d: an answer shows `name` as a whole token, as sent or in any decoded or HTML-unescaped spelling. */
+export function showsName(step: ImpactStep, name: string): boolean {
+  const plane = responsePlane(step)
+  if (containsToken(plane, name)) return true
+  const unescaped = decodeHtmlWireCharRefs(plane).toLowerCase()
+  return containsToken(`${decodedPlaneSpellings(plane, plane)}\n${unescaped}`, name.toLowerCase())
+}
+
 /**
- * Rules a-d over every host-recorded exchange of the round: the first anonymous served read of the probe's own path
- * that carries the owner's minted `handle`, or `not_entitled`. An empty handle is never entitled (no object named).
+ * Rules a-d over every host-recorded exchange of the round: the first anonymous served read that carries the owner's minted `handle`, or `not_entitled`. An empty handle is never entitled (no object named).
  */
 export function anonReadEntitlement<E extends AnonReadEntry>(
   entries: readonly E[],
@@ -159,10 +168,10 @@ export function anonReadEntitlement<E extends AnonReadEntry>(
     e =>
       e !== probe &&
       isSafeRead(e.step) &&
-      ports.sameTarget(e, probe) &&
+      ports.sameOrigin(e, probe) &&
       ports.credentialFree(e) &&
       ports.served(e) &&
-      containsToken(responsePlane(e.step), handle),
+      showsName(e.step, handle),
   )
   return read === undefined
     ? NOT_ENTITLED
@@ -308,8 +317,8 @@ function servesFormFor<E extends AnonReadEntry>(
 /**
  * CL-16k publicness veto: the first credential-free served read that shows a per-object pair is open intake. It reads
  * the probe's own path (the form), the collection page or either object's page, or any page below one of them
- * (`/items/new` beside `POST /items`), whatever that page shows; or it is any page that serves a form posting to the
- * probe's route, links either object or shows the probe's persisted canary in any spelling (HTML-escaped included).
+ * (`/items/new` beside `POST /items`), whatever that page shows; or it is any page, on any recorded origin, that serves
+ * a form posting to the probe's route, links either object or shows the probe's persisted canary.
  */
 export function prgPublicRead<E extends AnonReadEntry>(
   entries: readonly E[],
@@ -332,12 +341,7 @@ export function prgPublicRead<E extends AnonReadEntry>(
     }
     if ([probe, ...pages].some(isAtOrBelow) || servesFormFor(e, probe, ports.sameTarget))
       return true
-    const plane = responsePlane(e.step)
-    const unescaped = decodeHtmlWireCharRefs(plane).toLowerCase()
-    const shown = `${decodedPlaneSpellings(plane, plane)}\n${unescaped}`
-    return [canary.toLowerCase(), pair.control.address, pair.probe.address].some(v =>
-      containsToken(shown, v),
-    )
+    return [canary, pair.control.address, pair.probe.address].some(v => showsName(e.step, v))
   })
 }
 

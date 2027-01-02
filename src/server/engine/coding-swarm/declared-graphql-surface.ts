@@ -91,11 +91,15 @@ export function declaredGraphqlRowsOf(
   topology: SurfaceTopology,
 ): {
   readonly rows: readonly DeclaredGraphqlRow[]
+  /** SDL documents read, those declaring no root operation included. */
+  readonly documents: number
   readonly unread: number
   readonly withheldDocuments: number
+  /** Joins of documents into one schema refused as contradictory. */
+  readonly groupingConflicts: number
 } {
   const { documents, unread } = readSdlDocuments(repoRoot, topology)
-  const { operations, groupings } = groupSdlDocuments(documents)
+  const { operations, groupings, conflictCount } = groupSdlDocuments(documents)
   const withheldDocuments = [...groupings].filter(
     ([rel, { kind }]) =>
       kind !== 'no_root_operations' && parseRepoRelativePath(rel).kind === 'rejected',
@@ -111,7 +115,13 @@ export function declaredGraphqlRowsOf(
     seen.add(key)
     rows.push({ opType, field, args, declaringFile: declaring.path, line, schemaGroup })
   }
-  return { rows, unread, withheldDocuments }
+  return {
+    rows,
+    documents: documents.length,
+    unread,
+    withheldDocuments,
+    groupingConflicts: conflictCount,
+  }
 }
 
 /** The operations of a decoded request (`[]`: none, or more were sent than were read). */

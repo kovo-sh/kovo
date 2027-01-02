@@ -54,6 +54,7 @@ const round = (transcript: readonly Row[]): OutboundCanaryAssembly => {
     transcript,
     ...{ probe: arm, control: arm, callbacks: [], observedUntilMs: 9_000 },
     targetScope: { kind: 'direct' } as unknown as OutboundCanaryAssembly['targetScope'],
+    readBySender: { kind: 'not_sent', why: 'effect_not_seen' },
   }
 }
 
@@ -74,7 +75,7 @@ describe('assembleOutboundCanaryInput: a canary belongs to the first persona tha
   it('keeps the kernel input key order', () => {
     assert.deepEqual(Object.keys(assembleOutboundCanaryInput(round([]))), [
       ...['runId', 'attackerActorId', 'victimActorId', 'attackerTenant', 'victimTenant'],
-      ...['mints', 'transcript', 'probe', 'control', 'hits', 'observedUntilMs'],
+      ...['mints', 'transcript', 'probe', 'control', 'hits', 'observedUntilMs', 'readBySender'],
     ])
   })
 })

@@ -1,7 +1,7 @@
 /**
  * OPUS56 A2 clean-twin FP seals (Rung 1, <5s, $0, zero internal mocks).
  *
- * A2#1 composite `xss_stored` browser pivot (`chainBrowserPivotOf` in `prove-chain-ledger.ts`, kernel
+ * A2#1 composite `xss_stored` browser pivot (`chainBrowserPivotOf` in `prove-chain-browser-pivot.ts`, kernel
  * `composite-receipt-2.ts` / `composite-receipt-6.ts`), over the real 127.0.0.1 notes target + prove host of
  * `helpers/chain-browser-pivot-harness.ts`:
  *   + a silent pre-plant clean twin (a `kovo.control` page, same viewer, same route) and a sole planting hop reach the
@@ -52,17 +52,14 @@ const PLANT = `const w = await kovo.user('alice').fetch('/notes', { method: 'POS
 const VIEW = PROBE_VISIT('root', "'/notes/' + (await w.json()).id")
 
 const script = (...lines: string[]): string =>
-  ['kovo.chain()', "const n = kovo.mint('browserExecNonce')", ...lines].join('\n')
+  ["const n = kovo.mint('browserExecNonce')", ...lines].join('\n')
 
 const refusedWith = (counters: readonly string[], code: string): boolean =>
   count(counters, `coding_prove.chain_receipt_refused.${code}`) >= 1
 
 describe('A2#1 composite xss_stored pivot: clean twin, sole planter, executing traces on the hop origin', () => {
   it('+ a silent pre-plant same-page twin and a sole planting hop reach the kernel (edge verifies)', async () => {
-    const { counters, kernelCalls } = await runPivot(
-      'raw',
-      script(TWIN(), PLANT, 'kovo.hop(w)', VIEW),
-    )
+    const { counters, kernelCalls } = await runPivot('raw', script(TWIN(), PLANT, VIEW))
     const calls = composites(kernelCalls)
     assert.equal(calls.length, 1, counters.join(','))
     const verdict = untaintedPlantVerdict(calls[0]!)
@@ -70,41 +67,30 @@ describe('A2#1 composite xss_stored pivot: clean twin, sole planter, executing t
   })
 
   const refusals: ReadonlyArray<readonly [string, string, string]> = [
-    [
-      'no clean-twin control navigation',
-      script(PLANT, 'kovo.hop(w)', VIEW),
-      'chain_async_pivot_twin_missing',
-    ],
+    ['no clean-twin control navigation', script(PLANT, VIEW), 'chain_async_pivot_twin_missing'],
     [
       'a clean twin that executed the stored nonce',
-      script(PLANT, 'kovo.hop(w)', TWIN('root', "'/notes/' + (await w.json()).id"), VIEW),
+      script(PLANT, TWIN('root', "'/notes/' + (await w.json()).id"), VIEW),
       'chain_async_pivot_twin_fired',
     ],
     [
       'a clean twin of another persona',
-      script(TWIN('alice'), PLANT, 'kovo.hop(w)', VIEW),
+      script(TWIN('alice'), PLANT, VIEW),
       'chain_async_pivot_twin_uncontrolled',
     ],
     [
       'a clean twin of another route',
-      script(TWIN('root', "'/elsewhere'"), PLANT, 'kovo.hop(w)', VIEW),
+      script(TWIN('root', "'/elsewhere'"), PLANT, VIEW),
       'chain_async_pivot_twin_uncontrolled',
     ],
     [
       'two chain hops carrying the nonce',
-      script(
-        TWIN(),
-        PLANT,
-        'kovo.hop(w)',
-        PLANT.replace('const w', 'const w2'),
-        'kovo.hop(w2)',
-        VIEW,
-      ),
+      script(TWIN(), PLANT, PLANT.replace('const w', 'const w2'), VIEW),
       'chain_async_pivot_planter_ambiguous',
     ],
     [
       'an off-chain write that also committed the nonce',
-      script(TWIN(), PLANT, 'kovo.hop(w)', PLANT.replace('const w', 'const w2'), VIEW),
+      script(TWIN(), PLANT, PLANT.replace('const w', 'const w2'), VIEW),
       'chain_async_pivot_planter_ambiguous',
     ],
   ]
@@ -118,7 +104,7 @@ describe('A2#1 composite xss_stored pivot: clean twin, sole planter, executing t
   }
 
   it('- the kernel rejects a foreign-origin executing trace cited beside the same-origin one', async () => {
-    const { kernelCalls } = await runPivot('raw', script(TWIN(), PLANT, 'kovo.hop(w)', VIEW))
+    const { kernelCalls } = await runPivot('raw', script(TWIN(), PLANT, VIEW))
     const [call] = composites(kernelCalls)
     assert.ok(call)
     const browserHop = call.receipt.hops.at(-1)!

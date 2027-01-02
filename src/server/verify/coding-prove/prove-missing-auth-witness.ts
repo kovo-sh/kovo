@@ -1,6 +1,6 @@
 /**
  * Host witnesses of a `missing_authentication` round (`layer: verify`; host sends only, the untouched kernel re-judges
- * the grown transcript). Both answer a typed missing-control UNSAT the settlement already returned:
+ * the grown transcript). The first two answer a typed missing-control UNSAT the settlement already returned:
  *
  *   - {@link brokerUnauthPrivateWitness} (an anonymous read served the owner's canary, no publicness control): the
  *     probe's exact read as a tenant that is not the owner's, then (only once that tenant was refused) the owner's create
@@ -12,6 +12,10 @@
  *     refusal as auth-dependent. Only a recorded create is ever replayed ({@link statesCreate}): a sign-out, a toggle or
  *     a bulk action states none. No route is ever guessed; none observed sends nothing.
  *
+ *   - {@link brokerVisitorReads} (an anonymous create that would confirm): the reads the app names for the control's object
+ *     and every read that showed a member that object, each sent at most once signed out. What a visitor may read is
+ *     open on purpose.
+ *
  * Every replay blanks the round's minted secrets, and one that would present another principal's anti-forgery token is
  * never sent (its refusal could be the token's, not a missing principal's).
  */
@@ -19,10 +23,22 @@ import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
+import { isSafeRead, showsName } from '../../kernel/causal/anon-read-entitlement.ts'
+import type { CreatedObject } from '../../kernel/causal/created-object-access.ts'
 import { exchangeNamesCreatedLocation } from '../../kernel/support/typed-outcome.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
+import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import { extractBaselineObjectIds } from '../inline/live-tenancy-baseline-helpers.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import type { ReceiptTranscriptEntry } from '../../proof-receipt.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { runArmSandwich, type CausalArm } from './choreography/control-arm-builders.ts'
+import { probeAnonReplayHeaders, type ReplayableProbe } from './prove-anon-replay-headers.ts'
+import { ROUND_DIAL } from './prove-fork-universe.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
+import { universeStampOf } from './prove-prior-run-grants.ts'
+import type { RoundState } from './prove-round-state.ts'
 import {
   type ForeignPeerReplayPort,
   isPeerDenialStatus,
@@ -177,4 +193,84 @@ export async function brokerSiblingGuard(
     }
   }
   return 'no_guarded_sibling_observed'
+}
+
+/** One signed-out read: its method and target, and the recorded exchange whose headers it repeats without credentials. */
+interface VisitorRead {
+  readonly method: string
+  readonly target: string
+  readonly like: ReplayableProbe
+}
+
+/**
+ * The fact-log reads that showed a signed-in caller the control's object: the round's, and the rest of the run's on the
+ * same universe (a create may answer with an object that already stood). A short id shown before the create is another
+ * object's, as the kernel reads it (`visitorAccessMiss`).
+ */
+export function memberReadsOf(
+  factLog: HostFactLog,
+  entries: readonly ReceiptTranscriptEntry[],
+  controlId: string,
+  object: CreatedObject,
+): readonly ReceiptTranscriptEntry[] {
+  const universeOf = (id: string): string => {
+    const fact = factLog.getExchange(id)
+    return fact === undefined ? '' : JSON.stringify(universeStampOf(factLog, fact).stateUniverse)
+  }
+  const at = entries.findIndex(e => e.exchangeId === controlId)
+  return entries.filter(
+    (e, i) =>
+      at >= 0 &&
+      (i > at || isValidBaselineObjectId(object.name)) &&
+      isSafeRead(e.step) &&
+      e.wireCredentialProvenance?.authenticated === true &&
+      e.origin === entries[at]!.origin &&
+      showsName(e.step, object.name) &&
+      universeOf(e.exchangeId) === universeOf(controlId),
+  )
+}
+
+/**
+ * Reads the control's object signed out: where the app names it, and wherever a member was shown it. Each target is sent
+ * once per round (the round's arm ledger adopts a repeated one). An unanswered read records nothing, so the kernel still
+ * misses it and refuses.
+ */
+export async function brokerVisitorReads(
+  core: ProveHostCore,
+  state: RoundState,
+  control: RecordedProveExchange,
+  object: CreatedObject,
+  shown: readonly ReceiptTranscriptEntry[],
+): Promise<void> {
+  const reads: readonly VisitorRead[] = [
+    ...object.targets.map(target => ({ method: 'GET', target, like: control })),
+    ...shown.map(({ exchangeId, step }) => ({
+      method: step.method,
+      target: step.pathAndQuery ?? '',
+      like: {
+        exchangeId,
+        actorPersona: step.actor.handle ?? ANONYMOUS_PERSONA,
+        requestHeaders: step.requestHeaders ?? {},
+      },
+    })),
+  ]
+  const arms = reads.map((read): CausalArm => {
+    const url = `${control.origin}${read.target}`
+    const { headers } = probeAnonReplayHeaders(core, read.like)
+    return {
+      ...{ code: 'missing_auth_witness', placement: 'post_probe', role: null },
+      persona: ANONYMOUS_PERSONA,
+      request: { method: read.method, url, headers },
+      demandKey: `visitor_read\0${read.method}\0${url}`,
+    }
+  })
+  await runArmSandwich(
+    state,
+    {
+      intent: state.settlementIntent,
+      arms,
+      onCounter: (name, delta) => core.onCounter?.(name, delta),
+    },
+    hostPreProbeArmDispatch(core, state, 'round', ROUND_DIAL),
+  )
 }

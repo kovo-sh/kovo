@@ -1300,6 +1300,8 @@ DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-
 # carries the KVM tag: its guest cases skip, and so pass, on a host that is not told to require KVM. One that drives the
 # host's own rootless Podman carries the Podman tag: a host without it gives no verdict.
 WARM_FORK_SUITE_TAG=' * @landing-docker-images '
+# Where a tagged suite may be, as git pathspecs; the same as `SUITE_FILES` of lib/mac-docker-suites.mts.
+WARM_FORK_SUITE_FILES=('tests/*.test.ts' 'tests/*.test.mjs')
 WARM_FORK_KVM_TAG_RE='^ \* @landing-requires-kvm$'
 WARM_FORK_PODMAN_TAG_RE='^ \* @landing-requires-podman$'
 WARM_FORK_DOCKER_PATHS_RE='^(src/server/lab-runner\.ts|src/server/runtime/lab/(vm/.+|sandbox-rule-(vm|image-stage)|lab-fork-(shared-mounts'
@@ -1582,14 +1584,15 @@ run_docker_fidelity() {
     return "$rc"
   }
   # A diff to a tagged suite runs it as well, whatever else it touches.
-  local test_files=() tagged="" tag_rc=0
-  mapfile -t test_files < <(printf '%s\n' "$files" | grep -E '^tests/[^/]+\.test\.ts$' || true)
-  if (( ${#test_files[@]} > 0 )); then
+  local tests="" test_files=() tagged="" tag_rc=0
+  tests="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha" -- "${WARM_FORK_SUITE_FILES[@]}")" || tag_rc=2
+  if [[ -n "$tests" ]]; then
+    mapfile -t test_files <<<"$tests"
     tagged="$(git -C "$dir" grep -l -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$base_sha" "$tip_sha" -- "${test_files[@]}")" || tag_rc=$?
-    if (( tag_rc > 1 )); then
-      echo "merge-stream: cannot read the tags of the changed tests; no verdict (infra fault)" >&2
-      return 75
-    fi
+  fi
+  if (( tag_rc > 1 )); then
+    echo "merge-stream: cannot read the tags of the changed tests; no verdict (infra fault)" >&2
+    return 75
   fi
   wf_touched="$({ printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE"; printf '%s\n' "$tagged"; } |
     awk '{ sub(/^[0-9a-f]+:/, "") } $0 != "" && !seen[$0]++' | paste -sd, - || true)"
@@ -1607,7 +1610,7 @@ run_docker_fidelity() {
     # The base's suites too: a diff that deletes or untags one still answers for it.
     for rev in "$base_sha" "$tip_sha"; do
       i=0
-      hits="$(git -C "$dir" grep -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$rev" -- 'tests/*.test.ts')" || i=$?
+      hits="$(git -C "$dir" grep -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$rev" -- "${WARM_FORK_SUITE_FILES[@]}")" || i=$?
       if (( i > 1 )); then
         echo "merge-stream: cannot list the warm-fork docker suites at ${rev:0:8}; no verdict (infra fault)" >&2
         return 75

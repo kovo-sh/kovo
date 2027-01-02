@@ -223,14 +223,16 @@ export function sourceMassAssignPremise(input: MassAssignPremiseInput): MassAssi
 
 /**
  * The run's first pre-write read of a schema document that restricts `fieldPath` on the probe operation (`null`: none):
- * a document the run already recorded, outside this round, before anything could have authored it.
+ * a document the run already recorded, outside this round, before anything could have authored it. `opId` is the probe's
+ * decoded operation on a multiplexed transport (`null`: path-addressed).
  */
 export function knownRestrictingSchemaOf(
   core: Pick<ProveHostCore, 'evidence' | 'sourceRepo'>,
   probe: RecordedProveExchange,
   fieldPath: JsonPath,
+  opId: string | null = null,
 ): Readonly<HostExchangeFact> | null {
-  const target = restrictionTargetOf(probe, null, fieldPath)
+  const target = restrictionTargetOf(probe, opId, fieldPath)
   const restricts = (f: Readonly<HostExchangeFact>): boolean => {
     const text = f.rawResponseBody ?? ''
     const doc = tryParseJson(text)

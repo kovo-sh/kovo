@@ -153,6 +153,7 @@ export function buildSessionStaticSurface(
     routeIrUnresolvedPathRefs: routeIrStage.value?.diagnostics.unresolvedPathRefs ?? null,
     routeIrIncompleteBodies: routeIrStage.value?.diagnostics.incompleteBodies ?? null,
     routeIrServerMountGaps: routeIrStage.value?.diagnostics.serverMountGaps ?? null,
+    routeIrRefusedPathKeys: routeIrStage.value?.diagnostics.refusedPathKeys ?? null,
     sdlOperations: surface.diskSdlOperations.length,
     sdlTruncated: sdlStage.value?.truncated ?? false,
     sdlGroupingConflicts: sdlStage.value?.groupingConflicts ?? 0,

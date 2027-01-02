@@ -3,9 +3,9 @@
  * ticket still waiting in the merge-train queue, never a lagging window over tickets that already landed.
  *
  * A queued ticket waits since its latest enqueue (max of `enqueuedAt` and every `requeues[].at`, merge-train-e2l.mts
- * `latestEnqueueMs`). Only `queued` tickets ahead of the asking run that wait for the train count (an operator hold waits
- * on purpose; a ticket whose own check is being run again waits for that check; an in-flight one is already being gated). There is no count cap: 15 queued tickets that all entered the queue
- * minutes ago admit, one ticket waiting past the target parks.
+ * `latestEnqueueMs`). Only `queued` tickets ahead of the asking run that the next group may take count (merge-train-pressure.mts
+ * `WaitsFor` names what the others wait for; an in-flight one is already being gated). There is no count cap: 15 queued
+ * tickets that all entered the queue minutes ago admit, one ticket waiting past the target parks.
  *
  *   - `drained`: no such ticket ahead: always admits, however slow past landings were.
  *   - `waiting`: over target iff the oldest one has waited more than PRESSURE_QUEUED_WAIT_TARGET_MS (20 min).

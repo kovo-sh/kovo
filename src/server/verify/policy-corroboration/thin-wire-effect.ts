@@ -87,6 +87,7 @@ import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { changesAuthorityOn, type AuthorityGain } from './authority-gain.ts'
 import { counterpartyDeletionOf } from './counterparty-deletion.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { dbInsertEffectOf } from './db-insert-effect.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import {
   mintedReachClaimOf,
@@ -608,7 +609,8 @@ function probeEffectOf(
 }
 
 /**
- * `witness` beside the DB bracket its own capsule sealed; a capsule with none is settled by what the run's sensors report.
+ * `witness` beside the DB bracket its own capsule sealed (a changed row, or one a credential-free create left); a capsule
+ * with none is settled by what the run's sensors report.
  * A write that answered with another principal's data still claims its change: an attested mutation is its effect, just as
  * a readback delta outranks its answer in `wireEffectOf`.
  */
@@ -617,7 +619,9 @@ function settledByDb(
   witness: SealedEffectWitness,
   { runId, port }: SealedEffectSource,
 ): DbEffectSettlement {
-  const fact = dbRowEffectOf(snapshot)
+  const probe = probeOf(snapshot)
+  const fact =
+    dbRowEffectOf(snapshot) ?? (probe === undefined ? null : dbInsertEffectOf(snapshot, probe))
   const settle = (w: SealedEffectWitness): DbEffectSettlement =>
     settleDbEffect(
       fact !== null
@@ -628,7 +632,6 @@ function settledByDb(
       runId,
       w,
     )
-  const probe = probeOf(snapshot)
   if (
     witness.kind === 'disclosure' &&
     probe !== undefined &&

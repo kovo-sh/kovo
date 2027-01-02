@@ -13,7 +13,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
-  RuntimeBrowserStep,
   RuntimeBrowserVisitResult,
   RuntimeHttpRequest,
   RuntimeHttpResponse,
@@ -105,11 +104,6 @@ function app(opts: { readonly writeStatus: number }) {
       (persona, filled) => void bios.set(persona, filled.get('#bio') ?? ''),
     ),
     visitPage: async (persona, url, o) => result(persona, url, o?.attestationNonce),
-    // `fill #bio` + `click #save`: the page saves the viewer's OWN bio (browser-captured, never a `user.fetch` hop).
-    runSession: async (persona, url, steps: readonly RuntimeBrowserStep[], o) => {
-      for (const s of steps) if (s.kind === 'fill') bios.set(persona, s.value)
-      return result(persona, url, o?.attestationNonce)
-    },
   }
   return createCodingProveHost({
     ...proveHostTestPorts(run.evidence),

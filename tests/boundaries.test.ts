@@ -228,20 +228,14 @@ test('enforces Tiers 1-3 capabilities and Tier 3 HITL approval requests', async 
     egress: { plane: 'script_http', roundId: null },
     origin: northstar, method: 'POST', pathAndQuery: '/mutate' }, makeGrant({ tier: 1 }), sig), /Tier 3/)
 
-  // Tier 2 allows an explicitly allowlisted sandbox POST,
-  // blocks non-idempotent/non-allowlisted POST. (The legacy path-substring "idempotent POST"
-  // predicate no longer bypasses authorization: a Tier-2 write needs the operator's explicit
-  // sandboxWriteAllowlist entry, which is what this regression now uses.)
-  const gqlOk = await broker.executeHttp(
-    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
-      origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
-    makeGrant({
-      tier: 2,
-      sandboxWriteAllowlist: [{ origin: northstar, method: 'POST', pathPattern: '/graphql' }],
-    }),
-    sig,
+  // Outside a local lab, Tier 2 sends no write, whatever its path or body looks like.
+  await assert.rejects(
+    broker.executeHttp({
+      hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' }, makeGrant({ tier: 2 }), sig),
+    /Tier 3/,
   )
-  assert.equal(gqlOk.status, 200)
   await assert.rejects(
     broker.executeHttp({
       hopCustody: 'host_choreography',

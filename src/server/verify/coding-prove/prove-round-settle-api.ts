@@ -4,9 +4,9 @@
  * rule holds (`runRoundSettlePoll`), returning the full series and sealing it onto `RoundState.settleSeries`.
  *
  * - Stop rule: two consecutive reads' LAST host-recorded responses share a normalized digest, or, with `until`, the
- *   script's predicate over a read's value (the callback's result, e.g. a repeatable `Response` view) returns `true`.
- *   `until` is a host SCHEDULING stop-hint only: it must return a boolean, sends no request (a hop inside it fails
- *   closed), and no kernel reads it; the window still bounds the series.
+ *   script's predicate over a read's value (the callback's result, e.g. a repeatable `Response` view) is truthy.
+ *   `until` is a host SCHEDULING stop-hint only: `undefined` (a forgotten `return`) is misuse, it sends no request (a
+ *   hop inside it fails closed), and no kernel reads it; the window still bounds the series.
  * - Inside a role-scoped `kovo.diff` arm every read carries that arm's role.
  */
 import { beginScopedSeries, primitiveOptions, runExchangeScope } from './prove-exchange-scope.ts'
@@ -47,7 +47,9 @@ function settleOptionsOf(raw: unknown): SettleOptions {
     throw settleMisuse('windowMs must be a finite, non-negative number of milliseconds')
   }
   if (until !== undefined && typeof until !== 'function') {
-    throw settleMisuse('until must be a function (value) => boolean | Promise<boolean>')
+    throw settleMisuse(
+      'until must be a function (value) => the stop condition (truthy ends the poll)',
+    )
   }
   return { windowMs, until: until === undefined ? null : (until as ScriptFn) }
 }
@@ -84,8 +86,9 @@ export function roundSettleApi(deps: {
               )
               if (run.recorded.length > 0) throw settleMisuse('until must not send requests')
               const verdict = unboxRealmValue(run.value)
-              if (typeof verdict !== 'boolean') throw settleMisuse('until must return a boolean')
-              return verdict
+              if (verdict === undefined)
+                throw settleMisuse('until returned undefined; return the stop condition')
+              return Boolean(verdict)
             },
           }
     return deps.gate(async () => {

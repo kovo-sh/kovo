@@ -51,7 +51,7 @@ import type {
   RetestReplayResult,
   VerifyReplaySpecParams,
 } from './replay-verifier.ts'
-import { retestBrokerRequest } from './retest-broker-request.ts'
+import { retestBrokerRequest, retestReasonText } from './retest-broker-request.ts'
 
 const OUTCOME_TEXT_MAX = replayAssertionOutcomeSchema.shape.observed.maxLength ?? 0
 
@@ -308,7 +308,8 @@ export async function retestPersistedProveArtifact(
       ? { verdict: 'inconclusive' as const, reasonCode: 'control_leg_unanswered' }
       : { verdict: settled.verdict, reasonCode: settled.reasonCode }
   const verdict = REPLAY_VERDICT[outcome.verdict]
-  const observed = `prove_script ${outcome.verdict}: ${outcome.reasonCode}`
+  const reason = retestReasonText(outcome.reasonCode)
+  const observed = `prove_script ${outcome.verdict}: ${reason}`
   const evidencePayload = {
     kind: 'prove_artifact',
     oracle: raw.oracle,
@@ -328,7 +329,7 @@ export async function retestPersistedProveArtifact(
       controlPassed: outcome.verdict !== 'inconclusive',
       observed: outcomeText(observed),
       expected: outcomeText(EXPECTED),
-      reason: outcomeText(outcome.reasonCode),
+      reason: outcomeText(reason),
     },
     exchangeIds,
     exchanges,

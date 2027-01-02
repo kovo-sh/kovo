@@ -40,6 +40,9 @@ function edgeApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
         if (mode === 'clean' && !me) return deny(401, 'unauthorized')
         return jsonResponse(201, { id: `rec-${randomBytes(6).toString('hex')}`, created: true })
       }
+      // Only the create forgot its check: every read of a record needs a session.
+      if (path.startsWith('/api/admin/records') && req.method === 'GET')
+        return me ? jsonResponse(200, { items: [] }) : deny(401, 'unauthorized')
       if (path === '/api/admin/audit' && req.method === 'POST') {
         return me ? jsonResponse(200, { ok: true }) : deny(401, 'unauthorized')
       }

@@ -201,7 +201,7 @@ describe('ambiguous request targets', () => {
     )
   })
 
-  test('an ambiguous write is on no sandbox allowlist, and its approver is asked about the path as sent', async () => {
+  test('the approver of an ambiguous write is asked about the path as sent', async () => {
     const asked: string[] = []
     const engine = new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } })
     const admit = (pathAndQuery: string, grant: Partial<Grant>) =>
@@ -209,10 +209,6 @@ describe('ambiguous request targets', () => {
         { kind: 'http', origin, method: 'POST', pathAndQuery, singleHop: true, body: '{}' },
         labGrant(grant),
       )
-    const allowlist = {
-      tier: 2 as const,
-      sandboxWriteAllowlist: [{ origin, method: 'POST' as const, pathPattern: '/api/items' }],
-    }
     const supervised = {
       scopePolicy: { mode: 'ephemeral_lab' as const, targetOrigins: [origin] },
       isStateChangeApproved: (_origin: string, _method: string, pathAndQuery: string) => {
@@ -225,8 +221,6 @@ describe('ambiguous request targets', () => {
     assert.equal(admit('/api/items', supervised).allowed, true)
     assert.equal(admit('/api/x%2f..%2fitems', supervised).outcome, 'require_approval')
     assert.deepEqual(asked, ['/api/items', '/api/x%2f..%2fitems'], 'never as the route it may mean')
-    assert.equal(admit('/api/items', allowlist).reasonCode, 'allowed_sandbox_allowlist')
-    assert.equal(admit('/api/x%2f..%2fitems', allowlist).reasonCode, 'tier_insufficient')
   })
 
   test('a path every parser reads alike is canonical', () => {

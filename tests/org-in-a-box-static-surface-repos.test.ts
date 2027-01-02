@@ -54,7 +54,7 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     run: storage.run('run_org_surface'),
     assignmentId: 'asg_org',
     repoDir: root,
-    mountedRepos: phase0MountedRepos(root, undefined),
+    mountedRepos: phase0MountedRepos(root),
     deadlineMs: Number.POSITIVE_INFINITY,
   })
   const built = events('session.static_surface.built')[0]?.detail

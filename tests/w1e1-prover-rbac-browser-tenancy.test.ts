@@ -91,7 +91,7 @@ describe('1. RBAC: a same-persona control never hides a served probe', () => {
 })
 
 describe('2. kovo-run routes every proof primitive to prove_inline', () => {
-  for (const member of ['probe', 'control', 'chain'])
+  for (const member of ['probe', 'control', 'forgeSession'])
     it(`kovo.${member}`, () => {
       assert.equal(classifyUnifiedKovoRun({}, `await kovo.${member}(fn)`), 'prove_inline')
       assert.equal(classifyUnifiedKovoRun({}, `await kovo['${member}'](fn)`), 'prove_inline')
@@ -100,8 +100,11 @@ describe('2. kovo-run routes every proof primitive to prove_inline', () => {
     })
   it('clean twin: a script that only sets up still explores', () =>
     assert.equal(classifyUnifiedKovoRun({}, 'await kovo.setup(fn)'), 'explore'))
-  it('a cross-site page opened outside every proof block explores', () =>
-    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.crossSite(fn)'), 'explore'))
+  it('a direct kovo.crossSite call proves; its one-call transports alone explore', () => {
+    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.crossSite(fn)'), 'prove_inline')
+    for (const member of ['submitForm', 'ws'])
+      assert.equal(classifyUnifiedKovoRun({}, `await kovo.crossSite.${member}(x)`), 'explore')
+  })
 })
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -173,7 +176,6 @@ function feedHost(twin: 'vulnerable' | 'clean') {
       return { ...page, goto }
     },
     visitPage: async (persona, url, o) => render(persona, url, o?.attestationNonce),
-    runSession: async (persona, url, _steps, o) => render(persona, url, o?.attestationNonce),
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts(run.evidence),

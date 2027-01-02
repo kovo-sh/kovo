@@ -66,7 +66,9 @@ function caseClash(files: readonly string[]): string | null {
 export function linuxOnlyReason(req: Range, tracked: readonly string[]): string | null {
   const { repo, main, tip, merged } = req
   // The branch's own files, as the step itself reads them: the merge takes main's copy of a generated manifest.
-  const { changed } = forkDiff((cwd, args) => git(cwd, args), repo, main, tip)
+  const fork = forkDiff((cwd, args) => git(cwd, args), repo, main, tip)
+  if (fork.kind === 'no-common-history') return 'the branch shares no history with main'
+  const { changed } = fork.diff
   const listed = git(repo, ['show', `${merged}:${KERNEL_MANIFEST_REL}`])
   if (listed.code !== 0) return `${KERNEL_MANIFEST_REL} cannot be read`
   const { files } = JSON.parse(listed.stdout) as { readonly files: readonly string[] }

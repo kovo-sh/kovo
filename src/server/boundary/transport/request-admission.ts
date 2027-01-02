@@ -7,12 +7,11 @@
  *   a. Target origin/scope + explicit denylist + destructive payload / header checks;
  *   b. Method + GraphQL + JSON-RPC mutation/destructive classification (strict parser from H-3,
  *      never regex-only);
- *   c. Tier (`offline` / `passive` / `supervised` / `autonomous`) + approval policy + `Grant` /
- *      `sandboxWriteAllowlist` / durable lease matching;
+ *   c. Tier (`offline` / `passive` / `supervised` / `autonomous`) + approval policy + `Grant`;
  *   d. Request budget & rate-limit admission hooks.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
+import type { CapabilityTier } from '../../../domain.ts'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -71,7 +70,6 @@ export {
   isOriginInGrantScope,
   isPortAllowed,
   isSafeAdmissionUrl,
-  matchesSandboxWriteAllowlist,
   operatorApprovedPorts,
 } from './request-admission-scope.ts'
 
@@ -88,7 +86,6 @@ export interface AdmissionGrant {
   maxRpsPerOrigin?: number
   getMaxRpsPerOrigin?: () => number
   allowLocalLab?: boolean
-  sandboxWriteAllowlist?: readonly ApprovedEndpointPattern[]
   allowedPorts?: readonly number[]
   /** H-3: Host-confirmed GraphQL endpoints for read-only GraphQL exceptions. */
   confirmedGraphqlEndpoints?: readonly string[]

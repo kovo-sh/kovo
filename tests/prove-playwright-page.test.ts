@@ -197,7 +197,6 @@ function fakeRuntime(fake: Fake): ScopedBrowserRuntime {
   }
   return {
     visitPage: unused,
-    runSession: unused,
     openLivePage: async (persona, opts) => {
       opts.signal.throwIfAborted()
       if (fake.openDelayMs !== undefined) await new Promise(r => setTimeout(r, fake.openDelayMs))
