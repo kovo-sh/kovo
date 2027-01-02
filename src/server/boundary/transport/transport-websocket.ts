@@ -6,8 +6,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Socket as NetSocket } from 'node:net'
 import type { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { hasFieldValueCtl, parseStatusLine } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { WS_HANDSHAKE_OWNED } from '../../core/http/hop-by-hop.ts'
@@ -41,7 +41,7 @@ export type WsSessionOptions = {
   /**
    * Received-but-unconsumed byte budget: queued frame payloads plus an in-progress fragmented message. The
    * broker passes its clamped `maxBytes` (the same value bounding its `FrameLog`); a frame that would push the
-   * session past it fails the session with `WebSocketBudgetError` and stops reading.
+   * session past it fails the session as `byte_budget` and stops reading.
    */
   readonly maxBufferedBytes: number
   /** Read-only caller header plane (absent = none); canonicalized before the upgrade request is framed. */
@@ -84,8 +84,8 @@ type SessionLife =
   | { readonly phase: 'open' }
   /** Received frames stay readable; then a read ends with `null`. */
   | ({ readonly phase: 'closed' } & SessionEnding)
-  /** A frame-parse/protocol error: nothing more is parsed; receivers reject with the first `failure`. */
-  | ({ readonly phase: 'failed'; readonly failure: Error } & SessionEnding)
+  /** A frame-parse/protocol error: nothing more is parsed; receivers return the first `failure`. */
+  | ({ readonly phase: 'failed'; readonly failure: WsSessionFailure } & SessionEnding)
 const CLOSED = {
   phase: 'closed',
   closeFrame: null,
@@ -101,34 +101,27 @@ type MessageAssembly =
       readonly fragments: Buffer[]
     }
 
-/** Target-triggered frame-protocol violation (e.g. a declared length above the session cap). */
-export class WebSocketFrameError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'WebSocketFrameError')
-  }
-  override readonly name = 'WebSocketFrameError'
-}
+/** Why the client gave a session up on what the target sent. Reading stopped and the socket was destroyed. */
+export type WsSessionFailure =
+  /**
+   * Our own limit: more unread bytes than `maxBufferedBytes`. `bufferedBytes` (queued frames, open fragments and the
+   * refused frame) were released unrecorded.
+   */
+  | {
+      readonly kind: 'byte_budget'
+      readonly bufferedBytes: number
+      readonly message: string
+    }
+  /** The target broke RFC 6455, or declared a frame longer than any session takes. */
+  | { readonly kind: 'frame_protocol'; readonly message: string }
 
-/**
- * Fail-closed byte-budget overflow: a target streamed more unconsumed bytes (queued frames + open fragments)
- * than `maxBufferedBytes`. Reading stopped and the socket was destroyed; the buffered bytes were released.
- */
-export class WebSocketBudgetError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'WebSocketBudgetError')
-  }
-  override readonly name = 'WebSocketBudgetError'
-  /** Received payload bytes released unrecorded (queued frames + open fragments + the refused frame). */
-  readonly bufferedBytes: number
-
-  constructor(bufferedBytes: number, maxBufferedBytes: number) {
-    super(
-      `WebSocket byte budget exhausted (${bufferedBytes} buffered byte(s) exceed the ${maxBufferedBytes}-byte ` +
-        'session budget; reading stopped).',
-    )
-    this.bufferedBytes = bufferedBytes
-  }
-}
+const byteBudgetFailure = (bufferedBytes: number, maxBufferedBytes: number): WsSessionFailure => ({
+  kind: 'byte_budget',
+  bufferedBytes,
+  message:
+    `WebSocket byte budget exhausted (${bufferedBytes} buffered byte(s) exceed the ${maxBufferedBytes}-byte ` +
+    'session budget; reading stopped).',
+})
 
 function encodeClientFrame(opcode: number, payload: Buffer, fin = true): Buffer {
   const mask = randomBytes(4)
@@ -313,10 +306,13 @@ export class WebSocketSession {
 
   /** Received payload bytes a byte-budget failure released undelivered (`0` when none): counted, never silent. */
   get undeliveredBytes(): number {
-    const { life } = this
-    return life.phase === 'failed' && life.failure instanceof WebSocketBudgetError
-      ? life.failure.bufferedBytes
-      : 0
+    const { failure } = this
+    return failure?.kind === 'byte_budget' ? failure.bufferedBytes : 0
+  }
+
+  /** Why the client gave the session up; `null` while it is open or when it only closed. */
+  get failure(): WsSessionFailure | null {
+    return this.life.phase === 'failed' ? this.life.failure : null
   }
 
   /** Socket error that closed the session, so a one-shot reader can report it instead of a clean close. */
@@ -352,18 +348,17 @@ export class WebSocketSession {
 
   /**
    * Fail the session on a synchronous frame-parse error: record it, drop buffered bytes, destroy
-   * the socket so no further chunks arrive, and wake every pending receiver (which then rejects).
+   * the socket so no further chunks arrive, and wake every pending receiver (which then returns it).
    * Runs inside socket event listeners, so it must never throw. Returns the first failure.
    */
-  private fail(err: unknown): Error {
+  private fail(failure: WsSessionFailure): WsSessionFailure {
     if (this.life.phase === 'failed') return this.life.failure
-    const failure = err instanceof Error ? err : new WebSocketFrameError(String(err))
     this.life = { ...(this.life.phase === 'open' ? CLOSED : this.life), phase: 'failed', failure }
     this.buffer = Buffer.alloc(0)
     this.chunks = []
     this.chunkBytes = 0
-    if (err instanceof WebSocketBudgetError) {
-      // Release the over-budget bytes: they are reported in the error and counted, never delivered partially.
+    if (failure.kind === 'byte_budget') {
+      // Release the over-budget bytes: they are reported in the failure and counted, never delivered partially.
       this.queue.length = 0
       this.message = { phase: 'none' }
       this.heldBytes = 0
@@ -376,13 +371,12 @@ export class WebSocketSession {
   private drain(): void {
     for (;;) {
       if (this.life.phase === 'failed') return
-      let frame: ParsedWsFrame | undefined
-      try {
-        frame = this.takeFrame()
-      } catch (err) {
-        this.fail(err)
+      const taken = this.takeFrame()
+      if (isErr(taken)) {
+        this.fail(taken.error)
         return
       }
+      const frame = taken.value
       if (!frame) return
       if (frame.opcode === 0x9) {
         // Ping: answer immediately so the server's idle timers stay satisfied.
@@ -408,8 +402,9 @@ export class WebSocketSession {
     }
   }
 
-  private takeFrame(): ParsedWsFrame | undefined {
-    if (this.buffer.length < 2) return undefined
+  /** The next whole frame; `undefined` until its last byte arrived. */
+  private takeFrame(): Result<ParsedWsFrame | undefined, WsSessionFailure> {
+    if (this.buffer.length < 2) return ok(undefined)
     const first = this.buffer[0]!
     const second = this.buffer[1]!
     const fin = (first & 0x80) !== 0
@@ -418,14 +413,17 @@ export class WebSocketSession {
     let length = second & 0x7f
     let offset = 2
     if (length === 126) {
-      if (this.buffer.length < 4) return undefined
+      if (this.buffer.length < 4) return ok(undefined)
       length = this.buffer.readUInt16BE(2)
       offset = 4
     } else if (length === 127) {
-      if (this.buffer.length < 10) return undefined
+      if (this.buffer.length < 10) return ok(undefined)
       const big = this.buffer.readBigUInt64BE(2)
       if (big > 8n * 1024n * 1024n)
-        throw new WebSocketFrameError('WebSocket frame exceeds the session cap')
+        return err({
+          kind: 'frame_protocol',
+          message: 'WebSocket frame exceeds the session cap',
+        })
       length = Number(big)
       offset = 10
     }
@@ -433,11 +431,11 @@ export class WebSocketSession {
     // already held (queued frames + open fragments); control frames are answered/dropped, never queued.
     const held = opcode < 0x8 ? this.heldBytes : 0
     if (held + length > this.maxBufferedBytes) {
-      throw new WebSocketBudgetError(held + length, this.maxBufferedBytes)
+      return err(byteBudgetFailure(held + length, this.maxBufferedBytes))
     }
     const maskOffset = masked ? 4 : 0
     this.frameBytes = offset + maskOffset + length
-    if (this.buffer.length < this.frameBytes) return undefined
+    if (this.buffer.length < this.frameBytes) return ok(undefined)
     let payload = this.buffer.subarray(offset + maskOffset, offset + maskOffset + length)
     if (masked) {
       const mask = this.buffer.subarray(offset, offset + 4)
@@ -447,7 +445,7 @@ export class WebSocketSession {
     }
     this.buffer = this.buffer.subarray(this.frameBytes)
     this.frameBytes = 0
-    return { fin, opcode, payload: Buffer.from(payload) }
+    return ok({ fin, opcode, payload: Buffer.from(payload) })
   }
 
   private wake(): void {
@@ -472,22 +470,24 @@ export class WebSocketSession {
 
   /**
    * Read one raw frame (control frames included), or null on timeout/close. Frames queued before a
-   * frame-parse failure are still delivered; after that the call rejects with the failure.
+   * frame-parse failure are still delivered; after that the call returns the failure.
    */
-  async nextFrame(timeoutMs: number = READ_TIMEOUT_MS): Promise<ParsedWsFrame | null> {
+  async nextFrame(
+    timeoutMs: number = READ_TIMEOUT_MS,
+  ): Promise<Result<ParsedWsFrame | null, WsSessionFailure>> {
     const deadline = Date.now() + timeoutMs
     for (;;) {
       while (this.queue.length === 0) {
-        if (this.life.phase === 'failed') throw this.life.failure
+        if (this.life.phase === 'failed') return err(this.life.failure)
         const remaining = deadline - Date.now()
-        if (this.life.phase === 'closed' || remaining <= 0) return null
+        if (this.life.phase === 'closed' || remaining <= 0) return ok(null)
         const active = await this.waitForActivity(remaining)
-        if (!active) return null
+        if (!active) return ok(null)
         this.drain()
       }
       const frame = this.queue.shift()
       if (frame) this.heldBytes -= frame.payload.length
-      return frame ?? null
+      return ok(frame ?? null)
     }
   }
 
@@ -495,11 +495,15 @@ export class WebSocketSession {
    * Await one complete application message, reassembling continuation frames. Control frames
    * (ping/pong/close) are handled transparently by the drain loop.
    */
-  async nextMessage(timeoutMs: number = READ_TIMEOUT_MS): Promise<WsAssembledMessage | null> {
+  async nextMessage(
+    timeoutMs: number = READ_TIMEOUT_MS,
+  ): Promise<Result<WsAssembledMessage | null, WsSessionFailure>> {
     const deadline = Date.now() + timeoutMs
     for (;;) {
-      const frame = await this.nextFrame(Math.max(1, deadline - Date.now()))
-      if (!frame) return null
+      const read = await this.nextFrame(Math.max(1, deadline - Date.now()))
+      if (isErr(read)) return read
+      const frame = read.value
+      if (!frame) return ok(null)
       if (frame.opcode !== 0x0 && frame.opcode !== 0x1 && frame.opcode !== 0x2) continue
       const { message } = this
       if (frame.opcode === 0x0 && message.phase === 'open') {
@@ -510,33 +514,41 @@ export class WebSocketSession {
         this.message = { phase: 'none' }
         this.heldBytes -= data.length
         const text = data.toString('utf8')
-        return { opcode: message.opcode, data, text, frames: 0, timestamp: Date.now() }
+        return ok({ opcode: message.opcode, data, text, frames: 0, timestamp: Date.now() })
       }
       // RFC 6455 §5.4: a continuation needs an open message and a new message needs none; else fail the session.
       if (frame.opcode === 0x0 || message.phase === 'open')
-        throw this.fail(new WebSocketFrameError('WebSocket continuation frame out of sequence.'))
+        return err(
+          this.fail({
+            kind: 'frame_protocol',
+            message: 'WebSocket continuation frame out of sequence.',
+          }),
+        )
       const opcode = frame.opcode === 0x2 ? 'binary' : 'text'
       if (frame.fin) {
-        return {
+        return ok({
           opcode,
           data: frame.payload,
           text: frame.payload.toString('utf8'),
           frames: 1,
           timestamp: Date.now(),
-        }
+        })
       }
       this.message = { phase: 'open', opcode, fragments: [frame.payload] }
       this.heldBytes += frame.payload.length
     }
   }
 
-  async nextJson<T = unknown>(timeoutMs: number = READ_TIMEOUT_MS): Promise<T | null> {
-    const message = await this.nextMessage(timeoutMs)
-    if (!message) return null
+  async nextJson<T = unknown>(
+    timeoutMs: number = READ_TIMEOUT_MS,
+  ): Promise<Result<T | null, WsSessionFailure>> {
+    const read = await this.nextMessage(timeoutMs)
+    if (isErr(read)) return read
+    if (!read.value) return ok(null)
     try {
-      return JSON.parse(message.text) as T
+      return ok(JSON.parse(read.value.text) as T)
     } catch {
-      return null
+      return ok(null)
     }
   }
 

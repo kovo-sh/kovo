@@ -16,6 +16,7 @@ import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
+import { failureOf } from './helpers/result-arms.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BUDGET = 64 * 1024
@@ -118,10 +119,10 @@ test(
       maxBufferedBytes: BUDGET,
       timeoutMs: 2_000,
     })
-    await assert.rejects(session.nextMessage(3_000), { name: 'WebSocketBudgetError' })
+    assert.equal(failureOf(await session.nextMessage(3_000)).kind, 'byte_budget')
     await stream.closed
     assert.equal(session.isOpen, false)
-    await assert.rejects(session.nextFrame(50), { name: 'WebSocketBudgetError' })
+    assert.equal(failureOf(await session.nextFrame(50)).kind, 'byte_budget')
   },
 )
 
