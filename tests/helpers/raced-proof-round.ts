@@ -15,6 +15,8 @@ const ACCOUNTS = ['owner', 'member'] as const
 
 /** A close frame with status 1000: the app ended the conversation. */
 const CLOSE_1000 = Buffer.from([0x88, 0x02, 0x03, 0xe8])
+/** A text frame `tick`. */
+const TICK = Buffer.from([0x81, 0x04, ...Buffer.from('tick')])
 export const RACED = 'coding_prove.quiesce.rejected.foreign_mutations_in_window'
 export const REPLAYED = 'coding_prove.quiesce.window_race_replay'
 
@@ -85,6 +87,7 @@ export async function proveRacedRound(t: TestContext, host: SeamScanSharedHost, 
   let opened = (_close: () => void): void => assert.fail('no sibling is waiting')
   server.on('upgrade', (req, socket) => {
     socket.on('error', () => {})
+    socket.resume()
     const accept = createHash('sha1')
       .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
       .digest('base64')
@@ -92,7 +95,15 @@ export async function proveRacedRound(t: TestContext, host: SeamScanSharedHost, 
       'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
     )
+    // The host ends a conversation after 800 ms of silence (or ten frames): the app keeps it alive while a slow round runs.
+    let framesLeft = 9
+    const beat = setInterval(() => {
+      if (framesLeft-- > 0) socket.write(TICK)
+      else clearInterval(beat)
+    }, 400)
+    socket.on('close', () => clearInterval(beat))
     opened(() => {
+      clearInterval(beat)
       // The sibling's own write: on the correct app this, not the member, is what removes the note.
       if (c.app === 'correct') notes.pop()
       socket.end(CLOSE_1000)
@@ -119,9 +130,7 @@ export async function proveRacedRound(t: TestContext, host: SeamScanSharedHost, 
     siblingsLeft -= 1
     const isOpen = new Promise<() => void>(resolve => (opened = resolve))
     const conversation = rt.kernel.runExploreScript({
-      // Its own timeout must never end it first: the host would then count it as finished.
-      script: `await kovo.ws('owner', { url: '/live', timeoutMs: 30_000 })`,
-      timeoutMs: 30_000,
+      script: `await kovo.ws('owner', { url: '/live' })`,
     })
     sibling.ends = async () => {
       sibling.ends = null
