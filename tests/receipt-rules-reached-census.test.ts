@@ -34,7 +34,7 @@ const terminalArms = new Set([
 ])
 
 /** Every name the host knows: routes, their aliases, modes and dialects, kernel labels, and taxonomy names. */
-const callableNames = new Set([
+const knownNames = [
   ...describeOracles().flatMap(r => [
     ...[r.canonical, ...r.aliases, ...r.spec.modes.map(m => m.mode)],
     ...r.dialects.flatMap(d => [d.id, d.oracle]),
@@ -42,7 +42,12 @@ const callableNames = new Set([
   ...DEFAULT_ORACLE_SPEC_REGISTRY.list().flatMap(s => s.labels),
   ...VULN_TAXONOMY.flatMap(t => [t.id, ...t.aliases]),
   ...v8Families,
-])
+]
+
+/** Each name as listed, and with hyphens or spaces for its underscores: only the near-miss rule resolves those. */
+const callableNames = new Set(
+  knownNames.flatMap(n => [n, n.replaceAll('_', '-'), n.replaceAll('_', ' ')]),
+)
 
 /** The receipt rule a script calling `called` settles on, or `null` when its round never becomes a receipt. */
 function receiptRuleReachedBy(called: string): string | null {
