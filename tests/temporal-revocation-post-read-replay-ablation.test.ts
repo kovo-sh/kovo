@@ -28,13 +28,15 @@ interface Asked {
   readonly issued: boolean
 }
 type Answer = readonly [status: number, value: unknown]
+/** `lost`: the connection closes without an answer. */
+type Route = (r: Asked) => Answer | 'lost'
 
 const COUNTER = 'coding_prove.temporal_revocation.credential_ablation.'
 const PEOPLE = ['alice', 'bob'] as const
 const DENIED: Answer = [401, { error: 'sign in first' }]
 
 /** Proves `script` against an application of two-cookie logins (`sid` and `second`) whose routes `route` answers. */
-async function prove(t: Hooks, second: string, route: (r: Asked) => Answer, script: string) {
+async function prove(t: Hooks, second: string, route: Route, script: string) {
   const issued = new Set<string>()
   const live = new Set<string>()
   const wire: string[] = []
@@ -56,7 +58,13 @@ async function prove(t: Hooks, second: string, route: (r: Asked) => Answer, scri
     const line = `${req.method} ${req.url}`
     const sid = cookies.get('sid') ?? ''
     const asked = { line, body, cookies, live: live.has(sid), issued: issued.has(sid) }
-    const [status, value] = line === 'POST /logout' && asked.live ? [204, null] : route(asked)
+    const answer = line === 'POST /logout' && asked.live ? ([204, null] as const) : route(asked)
+    if (answer === 'lost') {
+      wire.push(`${line} [${[...cookies.keys()].sort().join('+')}] lost`)
+      req.socket.destroy()
+      return
+    }
+    const [status, value] = answer
     if (line === 'POST /logout') live.delete(sid)
     wire.push(`${line} [${[...cookies.keys()].sort().join('+')}] ${status}`)
     res.writeHead(status, { 'content-type': 'application/json' })
@@ -86,7 +94,8 @@ async function prove(t: Hooks, second: string, route: (r: Asked) => Answer, scri
     script,
   })
   const count = (leg: string) => rt.counters()[COUNTER + leg] ?? 0
-  return { out, count, seen: `${JSON.stringify(out)}\n${wire.join('\n')}` }
+  const unanswered = Object.keys(rt.counters()).filter(k => k.startsWith(`${COUNTER}send_failed.`))
+  return { out, count, unanswered, seen: `${JSON.stringify(out)}\n${wire.join('\n')}` }
 }
 
 const SCRIPT = `
@@ -125,6 +134,20 @@ describe('a replayed read sent as a POST', () => {
     )
     assert.equal(out.confirmed, true, seen)
     assert.equal(count('subset_confirmed'), 1, seen)
+  })
+
+  test('a copy the wire never answered is no refusal: the round settles without the arms', async t => {
+    const answered = app(r => r.issued && r.cookies.has('device'))
+    // Only the host's copies of the query send a login short of a cookie.
+    const { out, count, unanswered, seen } = await prove(
+      t,
+      'device',
+      r => (r.line === 'POST /graphql' && r.cookies.size === 1 ? 'lost' : answered(r)),
+      SCRIPT,
+    )
+    assert.equal(out.confirmed, false, seen)
+    assert.equal(unanswered.length, 1, seen)
+    assert.equal(count('all_needed') + count('candidate_found') + count('none_needed'), 0, seen)
   })
 
   test('clean twin: the logout ends the session id everywhere', async t => {

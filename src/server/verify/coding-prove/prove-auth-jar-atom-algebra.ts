@@ -21,9 +21,11 @@ import type {
 /** One `Set-Cookie` transition and the cookie path it stores or clears. */
 export type JarCookieTransition = SetCookieTransition & { readonly path: string }
 
-/** The jar's JSON bearer a response minted (the HMAC of `Bearer <token>`, as the next hop's `authorization` atom). */
+/** The jar's JSON bearer a response minted, as the credential header atom of the next hop. */
 export interface JarBearerTransition {
   readonly kind: 'bearer_minted'
+  /** The lowercased name of the header it rides in. */
+  readonly header: string
   readonly valueHmac: WireBindingHmac
 }
 
@@ -63,7 +65,7 @@ type HeldCredential = {
   readonly source: CredentialSource
 } & (
   | { readonly carrier: 'cookie'; readonly name: string; readonly path: string }
-  | { readonly carrier: 'bearer' }
+  | { readonly carrier: 'bearer'; readonly header: string }
 )
 
 /** The jar's live cookies by `(name, path)`, and its one bearer. */
@@ -82,7 +84,7 @@ const isAtomOf = (a: WireCredentialAtom, c: HeldCredential): boolean =>
   a.valueHmac === c.valueHmac &&
   (c.carrier === 'cookie'
     ? a.carrier === 'cookie' && a.name === c.name
-    : a.carrier === 'header' && a.name === 'authorization')
+    : a.carrier === 'header' && a.name === c.header)
 
 /** One digest of the credential atoms a request presented: equal exactly when two requests presented the same ones. */
 export function wireAtomsFingerprint(atoms: readonly WireCredentialAtom[]): string {
@@ -106,7 +108,7 @@ function applyTransitions(
   }
   for (const t of hop.transitions) {
     if (t.kind === 'bearer_minted') {
-      hold(BEARER_SLOT, { carrier: 'bearer', valueHmac: t.valueHmac, source })
+      hold(BEARER_SLOT, { carrier: 'bearer', header: t.header, valueHmac: t.valueHmac, source })
       continue
     }
     const slot = `${t.name}\0${t.path}`

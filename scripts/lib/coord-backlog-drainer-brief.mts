@@ -39,6 +39,8 @@ const { neutralizeSecurityBriefText, lintDispatchJobs } = (await import(
   }
 }
 
+export { neutralizeSecurityBriefText }
+
 /**
  * An open item kept out of every wave because its brief fails the dispatcher's brief lint (or, for an approved
  * wave-ledger job, because its lease touches kernel files its plan did not approve: reason `wave_plan: …`; for a

@@ -7,10 +7,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { replayStoredRender } from '../src/server/verify/coding-prove/prove-stored-render-replay.ts'
+import { noAnswer } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -216,28 +218,44 @@ describe('a replayed job that never lands', () => {
     store: read('accepted', null),
     reads: [read('queued', null), read('done', '42')],
   } as const
+  const replayed = async (
+    recorded: Parameters<typeof replayStoredRender>[1],
+    patience: Parameters<typeof replayStoredRender>[2],
+    next: () => Promise<RecordedProveExchange>,
+  ) => {
+    const sent = await replayStoredRender(state, recorded, patience, async () => ok(await next()))
+    assert.ok(sent.ok)
+    return sent.value
+  }
 
   it('is reported pending once the shared patience is spent; a failed job is not', async () => {
     const patience = { remainingMs: 300 }
-    const stuck = await replayStoredRender(state, step, patience, async () => read('queued', null))
+    const stuck = await replayed(step, patience, async () => read('queued', null))
     assert.equal(stuck.landing, 'pending')
     assert.ok(patience.remainingMs < 250, 'a later render never waits on patience a twin spent')
-    const failed = await replayStoredRender(state, step, { remainingMs: 5000 }, async () =>
-      read('failed', null),
-    )
+    const failed = await replayed(step, { remainingMs: 5000 }, async () => read('failed', null))
     assert.equal(failed.landing, 'landed')
   })
 
   it('is watched on when the recorded job had already landed at its first read', async () => {
     const fast = { store: { ...read('accepted', null), status: 202 }, reads: [read('done', '42')] }
     const answers = [read('queued', null), read('queued', null), read('done', '77')]
-    const out = await replayStoredRender(
-      state,
+    const out = await replayed(
       fast as unknown as Parameters<typeof replayStoredRender>[1],
       { remainingMs: 5000 },
       async () => answers.shift()!,
     )
     assert.equal(out.landing, 'landed')
     assert.equal(out.render.exchangeId, 'done')
+  })
+
+  it('ends at the first read that got no answer', async () => {
+    const answers = [ok(read('queued', null)), err(noAnswer('the app hung up', 'connection_lost'))]
+    const out = await replayStoredRender(state, step, { remainingMs: 5000 }, async () =>
+      answers.shift()!,
+    )
+    assert.ok(!out.ok)
+    assert.equal(out.error.reasonCode, 'connection_lost')
+    assert.equal(answers.length, 0)
   })
 })

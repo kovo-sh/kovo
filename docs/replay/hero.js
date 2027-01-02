@@ -90,91 +90,86 @@
       : `<rect x="${b[0]}" y="${b[1]}" width="2.5" height="${b[2]}" rx="1" fill="${i < n ? col : 'var(--fg-4)'}"/>`).join('')}</svg>`
   }
   const SEV_L = { high: 'High', medium: 'Medium', low: 'Low', informational: 'Info' }
-  const pinGlyph = (sev, solid) => {
-    const col = { high: 'var(--high)', medium: 'var(--med)', low: 'var(--fg-2)', informational: 'var(--fg-3)' }[sev]
-    const s = 10, h = 5
-    const shape = sev === 'high' ? `<path d="M${h} .8 ${s - .6} ${s - .9} .6 ${s - .9}Z"/>` : sev === 'medium' ? `<rect x="1" y="1" width="8" height="8" rx="1"/>` : sev === 'low' ? `<circle cx="5" cy="5" r="4"/>` : `<circle cx="5" cy="5" r="2.8"/>`
-    return `<svg width="10" height="10" viewBox="0 0 10 10" style="overflow:visible;display:block"><g fill="${solid ? col : 'none'}" stroke="${col}" stroke-width="${solid ? 0 : 1.3}">${shape}</g></svg>`
-  }
   const mark = (size, color = 'currentColor') => `<svg viewBox="0 0 64 64" width="${size}" height="${size}" fill="none" style="display:block;flex:none">
     <path d="M 11.25 24.79 A 19.80 19.80 0 0 1 33.80 22.02" stroke="${color}" stroke-width="4.6"/>
     <path d="M 41.98 30.20 A 19.80 19.80 0 0 1 39.21 52.75" stroke="${color}" stroke-width="4.6"/>
     <path d="M 16.20 47.80 L 48.00 16.00" stroke="${color}" stroke-width="4.6"/>
     <path d="M 38.00 15.20 H 48.80 V 26.00" stroke="${color}" stroke-width="4.6" stroke-linecap="square"/>
     <path d="M 10.20 47.80 L 14.20 43.80 H 19.60 L 20.20 44.40 V 49.80 L 16.20 53.80 V 47.80 Z" fill="${color}"/></svg>`
-  const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>'
 
   // ------------------------------------------------------------ story data (simulated)
-  const HOSTS = [
-    { h: 'staging.acme.dev', src: 'seed', at: 5.9, ck: 0 },
-    { h: 'api.staging.acme.dev', src: 'DNS', at: 6.12, ck: 6.75 },
-    { h: 'auth.staging.acme.dev', src: 'crawl', at: 6.32, ck: 7.1 },
-    { h: 'cdn.thirdparty.com', src: 'link', at: 6.5, tp: true },
+  const LIVE = 'acme-shop.example' // the user's live site: named on screen, never contacted
+  const LAB = [
+    { h: 'web:3000', src: 'your app', at: 7.15 },
+    { h: 'api:4000', src: 'your app', at: 7.25 },
+    { h: 'db:5432', src: 'made-up data', at: 7.35 },
+    { h: LIVE, src: 'live site', at: 7.45, out: true },
   ]
-  const CATS = [['A', 'Auth'], ['B', 'Access'], ['C', 'Injection'], ['D', 'CORS'], ['E', 'Config'], ['F', 'TLS'], ['G', 'DNS'], ['H', 'SSRF'], ['I', 'Upload'], ['J', 'Logic'], ['K', 'LLM']]
-  const R = 'reported', NF = 'needs_follow_up', NI = 'no_issue_found', RO = 'ruled_out', NA = 'not_applicable', UT = 'untested'
-  const ROWS = [
-    { grp: 'High-risk surface', tier: 3, host: 'api', apex: '.staging.acme.dev', cells: [NI, [NF, R], RO, NI, NI, NA, NA, NF, NA, NF, NA] },
-    { tier: 3, host: 'auth', apex: '.staging.acme.dev', cells: [NF, NI, RO, NI, NI, NI, NA, RO, NA, NI, NA] },
-    { grp: 'Medium-risk surface', tier: 2, host: 'staging', apex: '.acme.dev', cells: [NI, NI, RO, NI, R, NI, NI, NA, NI, UT, NA] },
+  // endpoint inventory (surface-endpoints.tsx): found in the source, then requested in the lab
+  const ROUTES = [
+    { m: 'GET', p: '/api/v1/invoices/:id', f: 'routes/invoices.ts', at: 8.45, rq: 9.7, hit: 13.3 },
+    { m: 'GET', p: '/api/v1/invoices', f: 'routes/invoices.ts', at: 8.5, rq: 9.4 },
+    { m: 'POST', p: '/api/v1/invoices/:id/export', f: 'routes/invoices.ts', at: 8.55, rq: 12.2 },
+    { m: 'GET', p: '/api/v1/orgs/:id/members', f: 'routes/orgs.ts', at: 8.65, rq: 10.0 },
+    { m: 'PATCH', p: '/api/v1/orgs/:id', f: 'routes/orgs.ts', at: 8.7, rq: 11.0 },
+    { m: 'POST', p: '/api/v1/session', f: 'routes/session.ts', at: 8.8, rq: 9.1 },
+    { m: 'POST', p: '/api/v1/session/refresh', f: 'routes/session.ts', at: 8.85, rq: 10.5 },
+    { m: 'GET', p: '/api/v1/search', f: 'routes/search.ts', at: 8.95, rq: 10.2 },
+    { m: 'POST', p: '/api/v1/uploads', f: 'routes/uploads.ts', at: 9.05, rq: 12.7 },
+    { m: 'DELETE', p: '/api/v1/uploads/:id', f: 'routes/uploads.ts', at: 9.1 },
   ]
-  // deterministic fill order for the matrix
-  const CELL_T = (() => {
-    let seed = 7
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-    const out = {}
-    const ids = []
-    ROWS.forEach((r, ri) => r.cells.forEach((_, ci) => ids.push([ri, ci])))
-    ids.forEach(([ri, ci]) => { out[ri + ':' + ci] = 8.55 + rnd() * 4.6 + ci * 0.02 })
-    out['0:1'] = 9.7 // access-control cell lights up as @bola's lead lands
-    return out
-  })()
-  const cellState = (ri, ci, ut) => {
-    const c = ROWS[ri].cells[ci]
-    if (Array.isArray(c)) return ut < CELL_T[ri + ':' + ci] ? UT : ut < 13.3 ? c[0] : c[1]
-    if (c === UT) return UT
-    return ut < CELL_T[ri + ':' + ci] ? UT : c
-  }
-  const PINS = [[0, 'high', true, 13.3], [0, 'informational', false, 15.05], [1, 'medium', false, 14.4], [2, 'low', true, 14.75]]
 
   const FINDINGS = [
-    { sev: 'high', st: 'confirmed', title: 'Cross-tenant invoice read via object ID', cat: 'Access control', o: 'api.staging.acme.dev', at: 13.3 },
-    { sev: 'medium', st: 'pending', title: 'Session cookie missing SameSite on auth callback', cat: 'Auth & identity', o: 'auth.staging.acme.dev', at: 14.4 },
-    { sev: 'low', st: 'confirmed', title: 'Server version disclosed in response headers', cat: 'Misconfig & exposure', o: 'staging.acme.dev', at: 14.75 },
-    { sev: 'informational', st: 'inconclusive', title: 'No rate limit observed on invoice export', cat: 'Logic & race', o: 'api.staging.acme.dev', at: 15.05 },
+    { sev: 'high', st: 'confirmed', title: 'Cross-tenant invoice read via object ID', cat: 'Access control', o: 'api:4000', at: 13.3 },
+    { sev: 'medium', st: 'pending', title: 'Session cookie missing SameSite on auth callback', cat: 'Auth & identity', o: 'web:3000', at: 14.4 },
+    { sev: 'low', st: 'confirmed', title: 'Server version disclosed in response headers', cat: 'Misconfig & exposure', o: 'web:3000', at: 14.75 },
+    { sev: 'informational', st: 'inconclusive', title: 'No rate limit observed on invoice export', cat: 'Logic & race', o: 'api:4000', at: 15.05 },
   ]
 
   const KIND_L = { brief: 'Brief', claim: 'Claim', lead: 'Lead', blocker: 'Blocker', verdict: 'Verdict', status: 'Status', note: 'Note' }
   const MSGS = [
-    { at: 5.95, who: 'Coordinator', role: 'co', kind: 'status', body: 'Discovery found 3 hosts from <code>staging.acme.dev</code>. Holding until you approve the scope; nothing is sent before that.' },
-    { at: 8.35, who: '@coordinator', role: 'co', kind: 'brief', body: 'Scope approved: 3 hosts, Authenticated, personas <code>user_a</code> and <code>user_b</code>. <span class="mention">@bola</span> invoices + orgs, <span class="mention">@auth</span> session, <span class="mention">@injection</span> search, <span class="mention">@edge</span> caching.' },
-    { at: 8.95, who: '@auth', kind: 'claim', body: 'Taking session and token lifecycle on <code>auth.staging.acme.dev</code>.' },
-    { at: 9.55, who: '@bola', kind: 'lead', body: '<code>GET /api/v1/invoices/:id</code> looks keyed by ID only. Planning a <code>bola_idor</code> control vs. variant with user_a / user_b.', refs: [['exchanges', 'GET /api/v1/invoices/inv_8842']] },
+    { at: 7.2, who: '@coordinator', role: 'co', kind: 'status', body: 'The lab is ready: <code>web:3000</code> and <code>api:4000</code>, built from <code>~/acme-shop</code>.' },
+    { at: 8.35, who: '@coordinator', role: 'co', kind: 'brief', body: 'Source mounted read-only, test accounts <code>user_a</code> and <code>user_b</code>. <span class="mention">@bola</span> invoices + orgs, <span class="mention">@auth</span> session, <span class="mention">@injection</span> search, <span class="mention">@edge</span> caching.' },
+    { at: 8.95, who: '@auth', kind: 'claim', body: 'Taking session and token lifecycle in <code>routes/session.ts</code>.' },
+    { at: 9.55, who: '@bola', kind: 'lead', body: '<code>routes/invoices.ts</code> looks up an invoice by ID only. Planning a <code>bola_idor</code> control vs. variant with user_a / user_b.', refs: [['exchanges', 'GET /api/v1/invoices/inv_8842']] },
     { at: 10.2, who: '@injection', kind: 'status', body: 'Search parameter: <code>sqli_boolean</code> and <code>ssti_math</code> probes show no anomaly. Ruled out.' },
-    { at: 10.85, who: '@edge', kind: 'lead', body: 'Invoice PDFs link to <code>cdn.thirdparty.com</code>. Checking cache headers there.' },
-    { at: 11.3, who: '@broker', role: 'br', kind: 'blocker', body: 'Refused a request from <span class="mention">@edge</span>: host is not in the approved scope.', receipt: true },
-    { at: 12.55, who: '@edge', kind: 'note', body: 'Understood. Logged as out of scope; nothing was sent.' },
+    { at: 10.85, who: '@edge', kind: 'lead', body: 'Invoice emails link to <code>' + LIVE + '</code>. Checking cache headers there.' },
+    { at: 11.3, who: '@broker', role: 'br', kind: 'blocker', body: 'Refused a request from <span class="mention">@edge</span>: that is the live site, not the lab.', receipt: true },
+    { at: 12.55, who: '@edge', kind: 'note', body: 'Understood. Checking the headers on <code>web:3000</code> instead.' },
     { at: 13.25, who: '@verifier', kind: 'verdict', body: '<code>bola_idor</code> on <code>inv_8842</code> reproduced by replay, 2 of 2 attempts. Confirmed.', refs: [['findings', 'Cross-tenant invoice read via object ID']] },
     { at: 14.5, who: '@auth', kind: 'lead', body: 'Callback cookie lacks SameSite. Handing to <span class="mention">@verifier</span>.' },
   ]
 
-  // ------------------------------------------------------------ the fix (outside Guardian: the user's own terminal)
-  const P_ = '<span class="tp1">~/acme-saas</span> <span class="tp2">main</span> <span class="tp3">$</span> '
-  const TERM = [
-    { at: 20.5, cmd: 'git diff', dur: .28 },
-    { at: 20.9, html: '<span class="tb">diff --git a/src/routes/invoices.ts b/src/routes/invoices.ts</span>' },
-    { at: 20.9, html: '<span class="tc">@@ -42,3 +42,4 @@</span> <span class="td">invoices.get(\'/api/v1/invoices/:id\', …</span>' },
-    { at: 21.0, html: '   <span class="td">if (!invoice) return res.sendStatus(404)</span>' },
-    { at: 21.0, html: ' ' },
-    { at: 21.12, html: '<span class="tadd">+  if (invoice.tenantId !== req.user.tenantId) return res.sendStatus(404)</span><span class="tl">L44</span>', add: true },
-    { at: 21.12, html: '   <span class="td">return res.json(invoice)</span>' },
-    { at: 21.75, cmd: 'git commit -qam "Scope invoice reads to the caller\'s tenant"', dur: .5 },
-    { at: 22.5, cmd: 'git push', dur: .2 },
-    { at: 22.8, html: '<span class="td">To github.com:acme/acme-saas.git</span>' },
-    { at: 22.8, html: '<span class="td">   a41c9e2..7d03f1b  main -&gt; main</span>' },
-    { at: 23.05, deploy: true },
+  // ------------------------------------------------------------ the user's own terminal (outside Kovo)
+  const P_ = '<span class="tp1">~/acme-shop</span> <span class="tp2">main</span> <span class="tp3">$</span> '
+  const OK = '<span class="tok2">✓</span> '
+  // One terminal window, two scenes. `wait` rows show a spinner until `done`.
+  const TERMS = [
+    { id: 'boot', on: 4.4, off: 7.0, rows: [
+      { at: 4.45, cmd: 'kovo lab boot', dur: .3 },
+      { at: 4.85, wait: 'building web, api from this folder…', done: 5.35, html: OK + 'web, api <span class="td">built from this folder</span>' },
+      { at: 5.4, wait: 'starting the lab…', done: 5.7, html: OK + 'db <span class="td">filled with made-up data</span>' },
+      { at: 5.75, html: OK + 'stripe, email <span class="td">answered by local stand-ins</span>' },
+      { at: 5.85, html: OK + '<span class="tb">Private copy running</span> <span class="td">web:3000 · api:4000</span>' },
+      { at: 6.0, html: ' ' },
+      { at: 6.05, cmd: 'kovo scan --persona user_a --persona user_b', dur: .5 },
+      { at: 6.65, html: '<span class="td">Scan started in the lab.</span>' },
+    ] },
+    { id: 'fix', on: 20.3, off: 24.3, rows: [
+      { at: 20.5, cmd: 'git diff', dur: .28 },
+      { at: 20.9, html: '<span class="tb">diff --git a/src/routes/invoices.ts b/src/routes/invoices.ts</span>' },
+      { at: 20.9, html: '<span class="tc">@@ -42,3 +42,4 @@</span> <span class="td">invoices.get(\'/api/v1/invoices/:id\', …</span>' },
+      { at: 21.0, html: '   <span class="td">if (!invoice) return res.sendStatus(404)</span>' },
+      { at: 21.12, html: '<span class="tadd">+  if (invoice.tenantId !== req.user.tenantId) return res.sendStatus(404)</span><span class="tl">L44</span>', add: true },
+      { at: 21.12, html: '   <span class="td">return res.json(invoice)</span>' },
+      { at: 21.9, html: ' ' },
+      { at: 22.0, cmd: 'kovo lab boot', dur: .3 },
+      { at: 22.45, wait: 'building api from this folder…', done: 23.6, html: OK + 'api <span class="td">rebuilt with your fix</span>' },
+      { at: 23.7, html: OK + '<span class="tb">Private copy running</span> <span class="td">web:3000 · api:4000</span>' },
+      { at: 23.85, cmd: '', dur: .1 },
+    ] },
   ]
-  const DOCKER = 'docker run -p 8000:8000 -v kovo-data:/data ghcr.io/kovo-sh/kovo'
+  const INSTALL = 'npx @kovo-sh/cli setup'
 
   // ------------------------------------------------------------ playhead → UI time
   // Piecewise-linear [playhead s, UI s]. Flat-ish segments are holds (the UI
@@ -183,10 +178,10 @@
   const RW_A = 5.1, RW_B = 5.7, END_A = 44.4
   const OPEN = [[0, 17.45], [1.3, 18.2], [RW_A, 18.95]]
   const STORY = [
-    [RW_B, 4.4], [7.02, 5.72], [8.0, 6.5], [8.9, 7.1], [9.6, 7.32], [11.5, 7.44], [11.9, 7.72], [12.4, 8.3], // scope
-    [15.9, 11.3], [16.4, 11.8], [20.9, 12.9], [21.4, 13.4], // surface, broker hold
+    [RW_B, 4.4], [7.9, 5.9], [9.3, 6.95], [9.7, 7.15], [10.5, 7.5], [11.9, 7.9], [12.4, 8.3], // repo, private copy
+    [15.9, 11.3], [16.4, 11.8], [20.9, 12.9], [21.4, 13.4], // routes, broker hold
     [23.4, 15.6], [24.6, 16.95], [25.9, 18.2], [30.2, 20.2], // findings, proof hold
-    [30.4, 20.3], [35.9, 24.3], // the fix, outside Guardian
+    [30.4, 20.3], [35.9, 24.3], // the fix, in the user's repo
     [36.1, 24.4], [37.0, 25.1], [39.5, 27.4], [40.0, 27.8], [41.6, 29.1], [END_A, 29.6], // verify fix, retest hold
   ]
   const uiTime = t => {
@@ -202,18 +197,18 @@
   const CAP_SRC = [
     [0.2, ['Your AI pentester', 'found a leak.']],
     [3.4, ['Proven by replay.']],
-    [5.85, ['Paste your site.']],
-    [7.5, ['You approve the scope.']],
-    [9.6, ['Third-party host?', 'Stays unchecked.']],
-    [12.45, ['Agents map the surface.']],
-    [14.5, ['One reaches for', 'an unapproved host.']],
+    [5.85, ['Start in your repo.']],
+    [7.9, ['Kovo boots', 'a private copy.']],
+    [10.55, ['Made-up data.']],
+    [12.5, ['Agents read your code.']],
+    [14.5, ['One reaches for', 'your live site.']],
     [17.75, ['The broker blocks it.']],
     [19.8, ['Zero bytes sent.']],
     [21.45, ['Confirmed findings', 'carry a replay.']],
     [24.25, ['Same request,', 'another tenant’s session.']],
     [27.1, ['The AI never sees', 'your cookies.']],
-    [30.4, ['You ship the fix', 'in your own repo.']],
-    [34.3, ['Push to staging.']],
+    [30.4, ['You fix the code', 'in your repo.']],
+    [33.5, ['Boot the new copy.']],
     [36.05, ['One click re-verifies.'], 'top'],
     [37.7, ['Same stored replay.', 'Zero LLM tokens.'], 'top'],
     [41.65, ['Verified fixed.'], 'top'],
@@ -231,7 +226,7 @@
     })
   })
   const END_PHRASE = CAPS.filter(c => c.pos === 'dup')
-  const CHAPTERS = [[0, 'Proof'], [RW_B, 'Scope'], [12.4, 'Surface'], [15.9, 'Broker'], [21.4, 'Findings'], [24.6, 'Replay'], [30.3, 'Fix'], [36.0, 'Verify'], [END_A, 'End']]
+  const CHAPTERS = [[0, 'Proof'], [RW_B, 'Repo'], [9.5, 'Lab'], [12.4, 'Routes'], [15.9, 'Broker'], [21.4, 'Findings'], [24.6, 'Replay'], [30.3, 'Fix'], [36.0, 'Verify'], [END_A, 'End']]
 
   // ------------------------------------------------------------ build DOM
   $$('[data-i]').forEach(el => {
@@ -242,22 +237,11 @@
   $$('[data-glyph]').forEach(el => { el.innerHTML = glyph(el.dataset.glyph); el.style.display = 'inline-flex' })
   $$('[data-sev]').forEach(el => { el.innerHTML = sevGlyph(el.dataset.sev) + SEV_L[el.dataset.sev] })
 
-  // consent host grid
-  $('#hostgrid').innerHTML = HOSTS.map((h, i) => `<div class="host" id="host-${i}"><span class="cb">${CHECK_SVG}</span><span>${h.h}</span>${h.tp ? '<span class="tp" title="Third-party host — unchecked by default">3P · unchecked</span>' : ''}<span class="src">${h.src}</span></div>`).join('')
+  // what is in the lab, and what is not
+  $('#hostgrid').innerHTML = LAB.map((x, i) => `<div class="host${x.out ? ' out' : ''}" id="host-${i}">${glyph(x.out ? 'blocked' : 'complete')}<span>${x.h}</span>${x.out ? '<span class="tp">not in the lab</span>' : ''}<span class="src">${x.src}</span></div>`).join('')
 
-  // surface legend + matrix
-  const LEG = [[R, 'Reported'], [NF, 'Follow-up'], [NI, 'No issue'], [RO, 'Ruled out'], [NA, 'N/A'], [UT, 'Uncharted']]
-  $('#s-legend').innerHTML = LEG.map(([k, l]) => `<span class="lg"><span class="sw tile st-${k}" style="position:static;inset:auto"><span class="gl" style="transform:scale(.75)"></span></span>${l}<span class="n" id="lg-${k}">0</span></span>`).join('')
-  const tierBars = n => `<span class="tier">${[0, 1, 2, 3].map(i => `<i class="${i < n ? 'on' : ''}" style="height:${4 + i * 1.5}px"></i>`).join('')}</span>`
-  let mx = `<thead><tr><th class="hc"><div>Origin</div></th>${CATS.map(c => `<th class="cc2"><small>${c[0]}</small><span>${c[1]}</span></th>`).join('')}<th class="fc">Findings</th></tr></thead><tbody>`
-  ROWS.forEach((r, ri) => {
-    if (r.grp) mx += `<tr class="grp"><th colspan="13"><span>${tierBars(r.tier)}${r.grp}<em>${r.grp.startsWith('High') ? 2 : 1}</em></span></th></tr>`
-    mx += `<tr><th class="oh"><div><span>${r.host}<span class="apex">${r.apex}</span></span>${tierBars(r.tier)}</div></th>`
-    r.cells.forEach((_, ci) => { mx += `<td class="cell"><span class="tile st-untested bt" id="cell-${ri}-${ci}"><span class="gl"></span></span></td>` })
-    mx += `<td><div class="fpins">${PINS.map((p, pi) => p[0] === ri ? `<span class="pin" id="pin-${pi}">${pinGlyph(p[1], p[2])}</span>` : '').join('')}<span class="dash" id="dash-${ri}"></span></div></td></tr>`
-  })
-  mx += `<tr class="chart"><th>Charted</th>${CATS.map((_, ci) => `<td><div class="cbar" id="cbar-${ci}"></div><div class="ccount" id="ccnt-${ci}">0/3</div></td>`).join('')}<td></td></tr></tbody>`
-  $('#matrix').innerHTML = mx
+  // endpoint inventory
+  $('#routes').innerHTML = ROUTES.map((r, i) => `<div class="route" id="rt-${i}"><span id="rtg-${i}" class="g"></span><span class="m">${r.m}</span><span class="p">${r.p}</span><span class="f">${r.f}</span><span class="st" id="rts-${i}"></span></div>`).join('')
 
   // findings list (severity groups)
   const GROUPS = ['high', 'medium', 'low', 'informational']
@@ -273,12 +257,12 @@
       : m.role === 'br' ? `<span class="av br">${icon('shield', 'ico sm')}</span>`
       : `<span class="av">${m.who.charAt(1).toUpperCase()}</span>`
     const refs = m.refs ? `<div class="refs">${m.refs.map(([ic, l]) => `<span class="ref">${icon(ic, 'ico sm')}${l}</span>`).join('')}</div>` : ''
-    const rc = m.receipt ? `<div class="receipt"><div class="rh">${icon('shield', 'ico sm')}BLOCKED · Host Request Broker</div><dl><dt>Host</dt><dd>cdn.thirdparty.com</dd><dt>Rule</dt><dd>scope.host_not_approved</dd><dt>Sent</dt><dd>0 bytes</dd></dl></div>` : ''
+    const rc = m.receipt ? `<div class="receipt"><div class="rh">${icon('shield', 'ico sm')}BLOCKED · Host Request Broker</div><dl><dt>Host</dt><dd>${LIVE}</dd><dt>Rule</dt><dd>out_of_scope</dd><dt>Sent</dt><dd>0 bytes</dd></dl></div>` : ''
     return `<div class="bm" id="bm-${i}">${av}<div style="min-width:0"><div class="bmh"><span>${m.who}</span><span class="k ${m.kind}">${KIND_L[m.kind]}</span><span class="tm" id="bmt-${i}"></span></div><div class="bmb">${m.body}</div>${refs}${rc}</div></div>`
   }).join('')
 
   // terminal lines
-  $('#tw-body').innerHTML = TERM.map((l, i) => `<div class="tln${l.add ? ' add' : ''}" id="tl-${i}">${l.cmd != null ? P_ + `<span id="tlc-${i}"></span>` : l.deploy ? '<span id="tl-dep"></span>' : l.html}</div>`).join('')
+  $('#tw-body').innerHTML = TERMS.map(s => `<div id="tm-${s.id}">${s.rows.map((l, i) => `<div class="tln${l.add ? ' add' : ''}" id="tl-${s.id}-${i}">${l.cmd != null ? P_ + `<span id="tlc-${s.id}-${i}"></span>` : l.wait ? '' : l.html}</div>`).join('')}</div>`).join('')
 
   // end-card headline, revealed word by word in step with its caption
   const END_WORDS = END_PHRASE.flatMap(c => c.words.map((w, k) => ({ w, at: c.a + k * WR })))
@@ -301,43 +285,36 @@
   const el = {
     hero: E('hero'), win: E('win'), app: E('app'), chrome: E('chrome'), url: E('url-path'), stage: E('stage'), frame: E('frame'),
     cap: E('cap'), capShade: E('capshade'),
-    hdrP: E('hdr-projects'), hdrR: E('hdr-run'), hGlyph: E('h-glyph'), hStatus: E('h-status'), hPhase: E('h-phase'), hRound: E('h-round'),
-    hUsd: E('h-usd'), hMeter: E('h-meter'), hReq: E('h-req'), hRMeter: E('h-rmeter'), hHosts: E('h-hosts'), hDur: E('h-dur'), hAction: E('h-action'),
+    hGlyph: E('h-glyph'), hStatus: E('h-status'), hPhase: E('h-phase'), hRound: E('h-round'),
+    hUsd: E('h-usd'), hMeter: E('h-meter'), hReq: E('h-req'), hRMeter: E('h-rmeter'), hDur: E('h-dur'), hAction: E('h-action'),
     track: [...E('h-track').children],
-    newproj: E('ov-newproj'), npName: E('np-name'), npNameV: E('np-name-v'), npNamePh: E('np-name-ph'), npSites: E('np-sites'), npSitesV: E('np-sites-v'), npSitesPh: E('np-sites-ph'), npPaste: E('np-paste'),
-    cEyebrow: E('c-eyebrow'), cEyeGlyph: E('c-eyeglyph'), cCount: E('c-count'),
+    cEyebrow: E('c-eyebrow'), cEyeGlyph: E('c-eyeglyph'),
     blocked: E('ov-blocked'), replay: E('ov-replay'), rsheet: E('rsheet'), term: E('ov-term'), toast: E('toast'), rewind: E('ov-rewind'), end: E('ov-end'),
     skip: E('ov-skip'), llm: E('ov-llm'),
     cursor: E('cursor'), ripple: E('ripple'), stampR: E('stamp-red'), ring: E('rs-ring'),
     bCount: E('b-count'), bGlyph: E('b-glyph'), bStatus: E('b-status'), bAgents: E('b-agents'), bDot: E('b-dot'), bEmpty: E('b-empty'),
     pBoard: E('p-board'), pFinding: E('p-finding'),
   }
-  const views = { projects: E('v-projects'), overview: E('v-overview'), surface: E('v-surface'), findings: E('v-findings') }
+  const views = { overview: E('v-overview'), surface: E('v-surface'), findings: E('v-findings') }
   const railItems = $$('.ri[data-view]')
 
   // ------------------------------------------------------------ derived clocks
-  const ELAPSED = [[8.0, 0], [13.25, 232], [16.8, 252]]
+  const ELAPSED = [[7.0, 0], [13.25, 232], [16.8, 252]]
   const elapsed = ut => pw(ut, ELAPSED)
   const fmtDur = s => `${Math.floor(s / 60)}m ${String(Math.floor(s % 60)).padStart(2, '0')}s`
   const START = 10 * 3600 + 38 * 60 + 4
   const clock = ut => { const s = Math.floor(START + elapsed(ut)); return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` }
   const shortClock = ut => clock(ut).slice(0, 5)
   txt($('.ticket .ts'), clock(11.3) + '.318')
-  MSGS.forEach((m, i) => txt(E('bmt-' + i), shortClock(Math.max(m.at, 8))))
-  const requests = ut => Math.round(pw(ut, [[8.0, 0], [9, 22], [11, 141], [13.25, 287], [16.8, 318], [28.7, 318], [28.8, 320]]))
-  const usd = ut => pw(ut, [[8.0, 0], [10, .31], [13.25, .71], [16.8, .84]])
+  MSGS.forEach((m, i) => txt(E('bmt-' + i), shortClock(m.at)))
+  const requests = ut => Math.round(pw(ut, [[8.35, 0], [9, 22], [11, 141], [13.25, 287], [16.8, 318], [28.7, 318], [28.8, 320]]))
+  const usd = ut => pw(ut, [[7.0, 0], [10, .31], [13.25, .71], [16.8, .84]])
 
   // ------------------------------------------------------------ cursor script (UI time)
   const WAY = [
-    { t: 4.45, xy: [760, 560] },
-    { t: 4.62, sel: '#np-name', ax: .3, click: true },
-    { t: 4.99, sel: '#np-sites', ax: .42, ay: .35, click: true },
-    { t: 5.47, sel: '#btn-create', click: true },
-    { t: 6.1, xy: [900, 600] },
-    { t: 6.75, sel: '#host-1 .cb', click: true },
-    { t: 7.1, sel: '#host-2 .cb', click: true },
-    { t: 7.32, sel: '#host-3 .src', ax: .6, ay: .9, dur: .22 },
-    { t: 7.7, sel: '#btn-approve', ax: .4, click: true, dur: .26 },
+    { t: 7.05, xy: [900, 610] },
+    { t: 7.5, sel: '#host-3 .src', ax: .6, ay: .9, dur: .35 },
+    { t: 7.85, sel: '#host-3 .src', ax: .6, ay: .9 },
     { t: 8.24, sel: '#ri-surface', ax: .35, click: true },
     { t: 9.7, xy: [1180, 640], dur: .9 },
     { t: 11.1, xy: [1250, 560], dur: .7 },
@@ -352,7 +329,7 @@
     { t: 25.1, sel: '#btn-verify', ax: .45, click: true, dur: .55 },
     { t: 25.75, xy: [1330, 300], dur: .5 },
   ]
-  const CURSOR_ON = [[4.42, 20.15], [24.42, 29.55]]
+  const CURSOR_ON = [[7.05, 20.15], [24.42, 29.55]]
 
   // ------------------------------------------------------------ geometry
   let scale = 1
@@ -379,11 +356,10 @@
     [0, 250, 130, 650, 480], [.45, 250, 130, 650, 480], // cold open: the whole replay sheet…
     [1.25, ...R_PROOF], [5.05, ...R_PROOF], // …pushes in as the stamp lands
     [5.6, ...R_FULLH], // rewind
-    [5.8, 440, 100, 560, 400], [6.95, 440, 100, 560, 400], // new-project modal
-    [7.45, 290, 120, 640, 500], [9.2, 290, 120, 640, 500], // scope consent: nothing sent yet, the host list…
-    [9.75, 356, 120, 620, 500], [12.0, 356, 120, 620, 500], // …3P host stays unchecked, Approve
-    [12.7, 236, 100, 610, 380], [14.35, 236, 100, 610, 380], // surface matrix
-    [15.0, 830, 90, 610, 640], [15.85, 830, 90, 610, 640], // board: an agent reaches for the 3P host
+    [5.8, 400, 140, 640, 440], [9.3, 400, 140, 640, 440], // terminal: lab boot, scan
+    [9.75, 310, 110, 648, 500], [12.0, 310, 110, 648, 500], // the lab: a private copy, the live site is not in it
+    [12.7, 236, 90, 640, 440], [14.35, 236, 90, 640, 440], // routes found in the source
+    [15.0, 830, 90, 610, 640], [15.85, 830, 90, 610, 640], // board: an agent reaches for the live site
     [16.3, 400, 160, 470, 380], [21.2, 400, 160, 470, 380], // broker BLOCKED receipt
     [21.65, 0, 100, 620, 400], [23.45, 0, 100, 620, 400], // rail → findings row
     [24.0, ...R_INSP], [24.6, ...R_INSP], // inspector: technical details
@@ -450,106 +426,61 @@
       cls(n, 'in', t >= x.at)
       cls(n, 'cur', t >= x.at && (i === END_WORDS.length - 1 || t < END_WORDS[i + 1].at))
     })
-    const n = Math.round(DOCKER.length * seg(t, 47.95, 48.95))
-    txt(E('end-cmd'), DOCKER.slice(0, n))
+    const n = Math.round(INSTALL.length * seg(t, 47.95, 48.95))
+    txt(E('end-cmd'), INSTALL.slice(0, n))
 
     // ----- which screen
-    const pre = ut < 5.8
-    const view = pre ? 'projects' : ut < 8.3 ? 'overview' : ut < 14.05 ? 'surface' : 'findings'
+    const view = ut < 8.3 ? 'overview' : ut < 14.05 ? 'surface' : 'findings'
     for (const k in views) cls(views[k], 'on', k === view)
     railItems.forEach(r => cls(r, 'on', r.dataset.view === view))
-    show(el.hdrP, pre); show(el.hdrR, !pre)
-    show(E('rp-acme'), !pre); show(E('rr-acme'), !pre, 'flex')
-    txt(E('c-runs'), pre ? '1' : '2')
     const selFinding = ut >= 15.6
-    txt(el.url, pre ? '/' : `/runs/r_7f3a2c?view=${view}${selFinding ? '&sel=finding:f_8842' : ''}`)
+    txt(el.url, `/runs/r_7f3a2c?view=${view}${selFinding ? '&sel=finding:f_8842' : ''}`)
 
-    // ----- new-project modal
-    cls(el.newproj, 'on', ut >= 4.4 && ut < 5.72)
-    const name = 'Acme staging'
-    const nn = Math.round(name.length * seg(ut, 4.66, 4.95))
-    const nameFocus = ut >= 4.62 && ut < 4.99, sitesFocus = ut >= 4.99 && ut < 5.6
-    html(el.npNameV, name.slice(0, nn) + (nameFocus ? '<span class="caret"></span>' : ''))
-    show(el.npNamePh, nn === 0 && !nameFocus)
-    cls(el.npName, 'focus', nameFocus)
-    const pasted = ut >= 5.06
-    html(el.npSitesV, (pasted ? '<span class="val paste">https://staging.acme.dev</span>' : '') + (sitesFocus ? '<span class="caret"></span>' : ''))
-    show(el.npSitesPh, !pasted && !sitesFocus)
-    cls(el.npSites, 'focus', sitesFocus)
-    cls(el.npPaste, 'on', ut >= 4.98 && ut < 5.4)
-
-    // ----- consent
-    let checked = 0
-    HOSTS.forEach((h, i) => {
+    // ----- the lab
+    LAB.forEach((x, i) => {
       const node = E('host-' + i)
-      const on = h.ck === 0 || (h.ck && ut >= h.ck)
-      if (on) checked++
-      cls(node, 'in', ut >= h.at)
-      cls(node, 'ck', on)
-      const cb = node.firstChild
-      cls(cb, 'on', on)
-      cls(cb, 'pop', !!h.ck && ut >= h.ck && ut < h.ck + .3)
-      cls(node, 'hov', (h.ck && ut >= h.ck - .12 && ut < h.ck + .2) || (h.tp && ut >= 7.2 && ut < 7.6))
-      cls(node, 'spot', !!h.tp && ut >= 7.25 && ut < 7.72)
+      cls(node, 'in', ut >= x.at)
+      cls(node, 'spot', !!x.out && ut >= 7.5 && ut < 8.3)
     })
-    const found = HOSTS.filter(h => ut >= h.at).length
-    txt(el.cCount, `${checked} of ${Math.max(1, found)} discovered host${found === 1 ? '' : 's'}`)
-    const approved = ut >= 7.72
-    txt(el.cEyebrow, approved ? 'Approved · the coordinator is starting' : 'Waiting on your scope approval')
-    gl(el.cEyeGlyph, approved ? 'complete' : 'waiting')
+    const scanning = ut >= 8.0
+    txt(el.cEyebrow, scanning ? 'Lab running · agents are starting' : 'Lab running')
+    gl(el.cEyeGlyph, scanning ? 'running' : 'complete')
 
     // ----- run header
-    const status = ut < 8.0 ? 'waiting' : ut < 16.8 ? 'running' : 'complete'
-    const stLabel = { waiting: 'Waiting', running: 'Running', complete: 'Complete' }[status]
+    const status = ut < 16.8 ? 'running' : 'complete'
+    const stLabel = { running: 'Running', complete: 'Complete' }[status]
     gl(el.hGlyph, status); txt(el.hStatus, stLabel)
     gl(el.bGlyph, status); txt(el.bStatus, stLabel)
     gl(E('rr-glyph'), status); txt(E('rr-st'), stLabel)
     const pi = ut < 8.0 ? 0 : ut < 9.0 ? 1 : ut < 13.25 ? 2 : ut < 16.8 ? 3 : 4
     el.track.forEach((i, k) => { cls(i, 'done', k < pi); cls(i, 'cur', k === pi) })
-    txt(el.hPhase, ['Scope review', 'Threat model', 'Investigation', 'Verification', ''][pi])
+    txt(el.hPhase, ['Discovery', 'Mapping', 'Testing', 'Review', ''][pi])
     txt(el.hRound, (pi === 4 ? '' : '· ') + 'Round ' + (ut < 11 ? 1 : 2))
     const u = usd(ut), rq = requests(ut)
     txt(el.hUsd, '$' + u.toFixed(2)); css(el.hMeter, 'width', (u / 5 * 100).toFixed(1) + '%')
     txt(el.hReq, rq.toLocaleString('en-US')); css(el.hRMeter, 'width', (rq / 2000 * 100).toFixed(1) + '%')
-    txt(el.hHosts, approved ? '· 3 hosts' : '· 1 host')
-    txt(el.hDur, status === 'waiting' ? 'Created 10:38' : fmtDur(elapsed(ut)))
-    html(el.hAction, status === 'waiting' ? icon('globe') + 'Review scope' : status === 'running' ? icon('pause') + 'Pause' : icon('report') + 'Report')
-    cls(el.hAction, 'primary', status === 'waiting')
+    txt(el.hDur, fmtDur(elapsed(ut)))
+    html(el.hAction, status === 'running' ? icon('pause') + 'Pause' : icon('report') + 'Report')
 
     // ----- rail counts
     const nFind = FINDINGS.filter(f => ut >= f.at).length
     txt(E('c-findings'), nFind ? String(nFind) : '')
     txt(E('rr-n'), nFind ? String(nFind) : '')
-    txt(E('c-surface'), ut >= 8.0 ? '3' : '')
+    txt(E('c-surface'), ut >= 8.35 ? '2' : '')
     txt(E('c-workflow'), ut >= 8.35 ? String(Math.round(pw(ut, [[8.35, 1], [9.0, 4], [11, 7], [13.3, 9], [27.35, 9], [27.4, 10]]))) : '')
     txt(E('c-exchanges'), rq ? rq.toLocaleString('en-US') : '')
-    txt(E('c-activity'), ut >= 5.8 ? Math.round(3 + rq * 1.4 + MSGS.filter(m => ut >= m.at).length).toLocaleString('en-US') : '')
+    txt(E('c-activity'), ut >= 7.0 ? Math.round(3 + rq * 1.4 + MSGS.filter(m => ut >= m.at).length).toLocaleString('en-US') : '')
     txt(E('c-report'), ut >= 16.8 ? 'v1' : '')
-    show(E('q-badge'), ut >= 14.4, 'inline-block')
 
-    // ----- surface
-    const tally = { [R]: 0, [NF]: 0, [NI]: 0, [RO]: 0, [NA]: 0, [UT]: 0 }
-    const colTally = CATS.map(() => ({}))
-    ROWS.forEach((r, ri) => r.cells.forEach((_, ci) => {
-      const st = cellState(ri, ci, ut)
-      tally[st]++
-      colTally[ci][st] = (colTally[ci][st] || 0) + 1
-      const tile = E(`cell-${ri}-${ci}`)
-      if (memo(tile, 'st', st)) {
-        tile.className = `tile st-${st} bt`
-        if (st !== UT) { void tile.offsetWidth; tile.classList.add('flash') }
-      }
-      cls(tile, 'selc', ri === 0 && ci === 1 && st === R && ut < 14.05)
-    }))
-    LEG.forEach(([k]) => txt(E('lg-' + k), String(tally[k])))
-    CATS.forEach((_, ci) => {
-      const ct = colTally[ci]
-      const charted = 3 - (ct[UT] || 0)
-      html(E('cbar-' + ci), [R, NF, NI, RO, NA].map(s => ct[s] ? `<i style="width:${ct[s] / 3 * 100}%;background:${{ [R]: '#c2410c', [NF]: '#a86400', [NI]: '#2e6aa6', [RO]: '#6b7078', [NA]: '#dddcd6' }[s]}"></i>` : '').join(''))
-      txt(E('ccnt-' + ci), `${charted}/3`)
+    // ----- routes
+    ROUTES.forEach((r, i) => {
+      const st = r.hit && ut >= r.hit ? 'hit' : r.rq && ut >= r.rq ? 'requested' : 'found'
+      cls(E('rt-' + i), 'in', ut >= r.at)
+      cls(E('rt-' + i), 'hit', st === 'hit')
+      gl(E('rtg-' + i), { hit: 'confirmed', requested: 'complete', found: '' }[st])
+      txt(E('rts-' + i), { hit: 'Finding confirmed', requested: 'Requested', found: 'Found in source' }[st])
     })
-    PINS.forEach((p, pi2) => cls(E('pin-' + pi2), 'in', ut >= p[3]))
-    ROWS.forEach((_, ri) => show(E('dash-' + ri), !PINS.some(p => p[0] === ri && ut >= p[3]), 'block'))
+    txt(E('rt-sum'), `${ROUTES.filter(r => r.rq && ut >= r.rq).length} of ${ROUTES.filter(r => ut >= r.at).length} endpoints requested`)
 
     // ----- findings
     FINDINGS.forEach((f, i) => {
@@ -562,7 +493,7 @@
     GROUPS.forEach(g => cls(E('fg-' + g), 'in', FINDINGS.some(f => f.sev === g && ut >= f.at)))
     const confirmed = FINDINGS.filter(f => ut >= f.at && f.st === 'confirmed').length
     txt(E('ft-all'), String(nFind)); txt(E('ft-conf'), String(confirmed)); txt(E('ft-pend'), String(FINDINGS.filter(f => ut >= f.at && f.st === 'pending').length))
-    txt(E('f-hed'), nFind ? '1 confirmed high-severity issue' : 'Mapping the surface…')
+    txt(E('f-hed'), nFind ? '1 confirmed high-severity issue' : 'Nothing confirmed yet')
     txt(E('f-conf'), nFind ? 'High confidence' : 'Not yet assessed')
 
     // ----- board
@@ -595,13 +526,12 @@
     cls(el.blocked, 'on', ut >= 11.42 && ut < 13.35)
 
     // ----- toast (toast.tsx; undoable)
-    const toastA = ut >= 7.74 && ut < 9.4, toastB = queued
-    cls(el.toast, 'on', toastA || toastB)
-    if (toastA || toastB) {
-      txt(E('tst-msg'), toastA ? 'Scope approved for 3 hosts (Authenticated)' : 'Verify fix queued')
-      txt(E('tst-sub'), toastA ? 'Sends when this closes' : 'Replays the check against the live origin when this closes')
-      html(E('tst-ico'), icon(toastA ? 'globe' : 'replay'))
-      css(E('tst-bar'), 'transform', `scaleX(${(1 - (toastA ? seg(ut, 7.74, 9.4) : seg(ut, 25.15, 27.4))).toFixed(3)})`)
+    cls(el.toast, 'on', queued)
+    if (queued) {
+      txt(E('tst-msg'), 'Verify fix queued')
+      txt(E('tst-sub'), 'Replays the check on the private copy when this closes')
+      html(E('tst-ico'), icon('replay'))
+      css(E('tst-bar'), 'transform', `scaleX(${(1 - seg(ut, 25.15, 27.4)).toFixed(3)})`)
     }
 
     // ----- time-skip marker + zero-LLM annotation (film overlays, not product UI)
@@ -637,24 +567,21 @@
       css(el.ring, 'transform', `rotate(-9deg) scale(${(1 + .55 * eo(rp)).toFixed(3)})`)
     } else css(el.ring, 'opacity', '0')
 
-    // ----- the fix: the user's terminal, outside Guardian
-    const termOn = ut >= 20.3 && ut < 24.3 && story
-    cls(el.term, 'on', termOn)
-    cls(el.win, 'away', termOn)
-    TERM.forEach((l, i) => {
-      const row = E('tl-' + i)
-      cls(row, 'in', ut >= l.at)
+    // ----- the user's terminal, outside Kovo
+    const term = story ? TERMS.find(s => ut >= s.on && ut < s.off) : undefined
+    cls(el.term, 'on', !!term)
+    cls(el.win, 'away', !!term)
+    // no scene: keep the last one, so the window does not go empty while it fades out
+    if (term) TERMS.forEach(s => show(E('tm-' + s.id), s === term))
+    if (term) term.rows.forEach((l, i) => {
+      const id = `${term.id}-${i}`
+      cls(E('tl-' + id), 'in', ut >= l.at)
       if (l.cmd != null) {
         const k = Math.round(l.cmd.length * seg(ut, l.at + .05, l.at + .05 + l.dur))
-        const nextAt = TERM[i + 1] ? TERM[i + 1].at : 99
-        html(E('tlc-' + i), l.cmd.slice(0, k).replace(/</g, '&lt;') + (ut >= l.at && ut < nextAt ? '<span class="tcar"></span>' : ''))
-      }
+        const nextAt = term.rows[i + 1] ? term.rows[i + 1].at : 99
+        html(E('tlc-' + id), l.cmd.slice(0, k).replace(/</g, '&lt;') + (ut >= l.at && ut < nextAt ? '<span class="tcar"></span>' : ''))
+      } else if (l.wait) html(E('tl-' + id), ut >= l.done ? l.html : `<span class="spin2"></span> <span class="td">${l.wait}</span>`)
     })
-    const live = ut >= 23.75
-    html(E('tl-dep'), live
-      ? '<span class="tok2">✓</span> <span class="td">deploy</span> staging.acme.dev <span class="tok2">live</span> <span class="td">· 7d03f1b · 41 s</span>'
-      : '<span class="spin2"></span> <span class="td">deploy</span> staging.acme.dev <span class="td">building 7d03f1b…</span>')
-    html(E('tw-final'), live && ut >= 23.85 ? P_ + '<span class="tcar"></span>' : '')
 
     // ----- captions
     renderCaption(t)
@@ -686,9 +613,7 @@
     css(el.ripple, 'opacity', rip >= 0 ? (.7 * (1 - rip)).toFixed(3) : '0')
     css(el.ripple, 'transform', `scale(${rip >= 0 ? (.4 + rip * 1.1).toFixed(3) : .4})`)
     const pressed = curOn ? WAY.filter(w => w.click && w.sel && ut >= w.t - .02 && ut < w.t + .16).map(w => w.sel) : []
-    for (const s of ['#btn-create', '#btn-approve', '#btn-verify', '#fi-tech']) cls($(s), 'press', pressed.includes(s))
-    cls($('#btn-approve'), 'hov', ut >= 7.5 && ut < 7.72)
-    cls($('#btn-create'), 'hov', ut >= 5.3 && ut < 5.48)
+    for (const s of ['#btn-verify', '#fi-tech']) cls($(s), 'press', pressed.includes(s))
     cls(E('ri-surface'), 'hov', ut >= 8.05 && ut < 8.3)
     cls(E('ri-findings'), 'hov', ut >= 13.75 && ut < 14.05)
   }

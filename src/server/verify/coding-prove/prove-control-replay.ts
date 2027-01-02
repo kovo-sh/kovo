@@ -14,7 +14,7 @@ import type {
   RuntimeCsrfMode,
   RuntimeHostCookieCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { err, isErr, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   resolveBooleanPairArms,
@@ -24,17 +24,12 @@ import {
 import type { HostEvalDelivery } from './prove-algebraic-eval-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { MathTwinHandles } from './prove-host-mints.ts'
-import {
-  dispatchExchange,
-  dispatchPreparedExchange,
-  prepareExchange,
-  sendExchange,
-} from './prove-host-dispatch.ts'
+import { dispatchExchange, sendExchange } from './prove-host-dispatch.ts'
 import type { ResolveQueryDiffArmsResult } from './prove-query-diff-arms.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
-import { noAnswerError } from './prove-transport-error.ts'
+import { type NoAnswer, noAnswerError } from './prove-transport-error.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import { rehandleExecMints } from './prove-exec-mints.ts'
 import { mapProveWireBodyText, replayProveWireBody } from './prove-recorded-wire-body.ts'
@@ -213,10 +208,8 @@ export const replayExchange = async (
   ...args: Parameters<typeof sendReplay>
 ): Promise<RecordedRoundExchange> => unwrapOrThrow(await sendReplay(...args), noAnswerError)
 
-/** A host cookie-swap replay: the recorded replayed exchange, or why the host sent nothing. */
-export type ReplayResult =
-  | { readonly kind: 'replayed'; readonly exchange: RecordedRoundExchange }
-  | { readonly kind: 'refused'; readonly refusal: 'source_unrecorded' }
+/** Why a host cookie-swap replay holds no exchange: no answer came, or the round never recorded its source. */
+export type CookieSwapFailure = NoAnswer | { readonly kind: 'source_unrecorded' }
 
 /**
  * DJ-AFL S2.5: re-send the round's recorded exchange `sourceExchangeId` verbatim (as {@link replayExchange}) with ONE
@@ -224,7 +217,7 @@ export type ReplayResult =
  * `frozen_jar` readback session as a fork of the `frozenForkFromJarId` round session's jar (cloned on first use, keyed
  * by that source), so a server clearing the bad cookie never moves the source jar before a liveness replay. The swap
  * rides only the host's internal prepared hop (never the script's `ProveHttpRequest`); the broker refuses the hop
- * (sending nothing) unless the cookie is one jar-only pair of the hop. Transport failures throw, like `replayExchange`.
+ * (sending nothing) unless the cookie is one jar-only pair of the hop.
  */
 export async function replayExchangeWithHostCookieSwap(
   core: ProveHostCore,
@@ -232,24 +225,19 @@ export async function replayExchangeWithHostCookieSwap(
   sourceExchangeId: string,
   swap: HostCookieSlotSwap,
   frozenForkFromJarId: string,
-): Promise<ReplayResult> {
+): Promise<Result<RecordedRoundExchange, CookieSwapFailure>> {
   const src = state.exchanges.find(e => e.exchangeId === sourceExchangeId)
   if (src === undefined) {
     core.onCounter?.('coding_prove.control_replay.cookie_swap_refused.source_unrecorded')
-    return { kind: 'refused', refusal: 'source_unrecorded' }
+    return err({ kind: 'source_unrecorded' })
   }
-  const exchange = await dispatchOnHostJar(
-    core,
-    state,
-    src.actorPersona,
-    replayRequestOf(src, []),
-    {
-      sessionKey: roundReadbackJarSessionKey(state.session),
-      cookieCustody: { kind: 'slot_swap', swap, frozenForkFromJarId },
-    },
-  )
+  const sent = await sendOnHostJar(core, state, src.actorPersona, replayRequestOf(src, []), {
+    sessionKey: roundReadbackJarSessionKey(state.session),
+    cookieCustody: { kind: 'slot_swap', swap, frozenForkFromJarId },
+  })
+  if (isErr(sent)) return sent
   core.onCounter?.('coding_prove.control_replay.cookie_swap_dispatched')
-  return { kind: 'replayed', exchange }
+  return sent
 }
 
 /** The host jar a host-choreographed hop rides and its raw `Cookie` custody (`none`: the scrubbed plane only). */
@@ -262,17 +250,15 @@ export interface HostJarHop {
  * Send `req` as `persona` on a host-chosen round jar session with its host cookie custody (the host's own choreography,
  * e.g. the anti-abuse form-login drive; never a script hop): prepared like any round hop, then re-pinned to `hop`.
  */
-export async function dispatchOnHostJar(
+export function sendOnHostJar(
   core: ProveHostCore,
   state: RoundState,
   persona: string,
   req: ProveHttpRequest,
   hop: HostJarHop,
-): Promise<RecordedRoundExchange> {
-  const prepared = await prepareExchange(core, state, persona, req, false)
-  return dispatchPreparedExchange(core, state, {
-    ...prepared,
-    disableAutoReauth: prepared.disableAutoReauth || hop.cookieCustody.kind === 'omit_atoms',
+): ReturnType<typeof sendExchange> {
+  return sendExchange(core, state, persona, req, {
+    ...(hop.cookieCustody.kind === 'omit_atoms' ? { disableAutoReauth: true } : {}),
     sessionKey: hop.sessionKey,
     hostCookieCustody: hop.cookieCustody,
   })
@@ -401,9 +387,10 @@ export async function replayTwinnedChallenge(
       src.render.rawRequestUrl,
       createdIdSwapsOf(src.store, store, src.render),
     )
-    const { render, landing } = await replayStoredRender(state, src.step, patience, () =>
-      replayExchange(core, state, { ...src.render, rawRequestUrl }, []),
+    const replayed = await replayStoredRender(state, src.step, patience, () =>
+      sendReplay(core, state, { ...src.render, rawRequestUrl }, []),
     )
+    const { render, landing } = unwrapOrThrow(replayed, noAnswerError)
     return { delivery: { kind: 'stored', store, render }, landing }
   }
   const separator = await resend([[exprHandle, twins.separatorHandle]])

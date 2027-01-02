@@ -13,7 +13,7 @@ nextHref: ./setup.html
 
 <p>
   Kovo splits security testing down the middle: an <strong>untrusted AI agent</strong> reads your code and writes TypeScript tests inside a sealed sandbox,
-  while Kovo's <strong>host</strong> runs every test against your running app, records what actually happened, and hands verified evidence to the <strong>verdict engine</strong>.
+  while Kovo's <strong>host</strong> runs every test against a private local copy of your app, records what actually happened, and hands verified evidence to the <strong>verdict engine</strong>.
   This gives you the best of both worlds: the reasoning capabilities of AI agents paired with reproducible proof-of-concept scripts that demonstrate the vulnerability so you can verify your fix.
 </p>
 

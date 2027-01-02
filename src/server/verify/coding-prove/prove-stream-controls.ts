@@ -6,7 +6,8 @@
  *   the SAME conversation: same URL and the same ordered sequence of decoded client-to-server operations
  *   (`connection_init` + `subscribe`, join + push, ...), decided by the kernel's own observed-operation identity
  *   (`sameEntryOperation`), so an earlier anonymous `ping` on `/graphql` never suppresses the replay of
- *   `connection_init` + `subscribe` on `/graphql`, and an opaque (codec sentinel) conversation never binds.
+ *   `connection_init` + `subscribe` on `/graphql`, and an opaque (codec sentinel) conversation never binds. Neither does
+ *   one whose upgrade nobody answered.
  * - **Ticket handoff readbacks.** A same-persona replay-safe read issued after the probe whose exact `pathAndQuery` the
  *   probe's server-to-client frames carried (and its client-to-server frames did not) is the conversation's async
  *   handoff readback: it gets its own anonymous negative control, so a ticket URL any caller can redeem reads as public.
@@ -26,6 +27,9 @@ import { sendWsAnonReplay } from './prove-ws-dispatch.ts'
 
 /** The host's anonymous control of one recorded `kovo.http` hop (`ensureAnonControl` under the probe's plan). */
 export type ReadbackAnonControl = (readback: RecordedProveExchange) => Promise<void>
+
+/** The target answered `e`. An upgrade nobody answered is recorded with status 0: it shows nothing, so it is no control. */
+export const isAnsweredExchange = (e: RecordedProveExchange): boolean => e.status !== 0
 
 /**
  * The anonymous controls of a `kovo.ws` probe: its own conversation replayed anonymously unless an anonymous
@@ -57,6 +61,7 @@ async function ensureConversationAnonControl(
     e =>
       e.actorPersona === ANONYMOUS_PERSONA &&
       e.method === WS_EXCHANGE_METHOD &&
+      isAnsweredExchange(e) &&
       anonControlPlacedFor(plan.placement, e.seq, probe.seq) &&
       e.pathAndQuery === probe.pathAndQuery,
   )

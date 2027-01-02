@@ -18,7 +18,7 @@ import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
 import { type StateChangeApprovalContext } from './approval-judge.ts'
 import { type CanaryBroker, type SecondOrderStore } from './canary-broker.ts'
-import { buildPersonaHeader, personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
+import { personaSecrets, type ResolvedPersona } from '../custody/vault.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
 import { resolvePrivilegeClass } from '../custody/principal.ts'
 import {
@@ -28,6 +28,7 @@ import {
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import { jarCookieHeaderOf, madeUpTwinExchangeOf } from './broker-host-cookie-custody.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
+import { siblingMintEscrow } from './persona-sibling-escrow.ts'
 import type {
   OriginQuiesceBarrier,
   OriginQuiesceHoldDeadline,
@@ -526,11 +527,18 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return this.redeemedTokens.register(runKey, scope, digests, this.runCustodyDigests(runKey), this.options.storage)
   }
 
-  /** The `authorization` atom HMAC of a hop sending `Bearer <token>`; `null` when `token` is not registered on `scope`. */
-  bindRedeemedBearer(scope: RedeemedTokenScope, token: string): WireBindingHmac | null {
+  /**
+   * The HMAC of the credential atom a hop sending `token` under `scheme` carries, in any header (`scheme: null`: the token
+   * alone). `null` when `token` is not registered on `scope`, or is a `key:secret` pair whose secret is run custody: the
+   * registration compared the whole pair alone.
+   */
+  bindRedeemedBearer(scope: RedeemedTokenScope, token: string, scheme: string | null = 'Bearer'): WireBindingHmac | null {
     const runKey = normalizeRunKey(scope.runId)
     if (!this.redeemedTokens.has(runKey, scope, sha256Hex(token))) return null
-    return this.wireAuthCustody.bind(runKey, `Bearer ${token}`)
+    const pair = scheme?.toLowerCase() === 'basic' ? Buffer.from(token, 'base64').toString('utf8') : token
+    const secret = pair.slice(pair.indexOf(':') + 1)
+    if (secret !== token && this.runCustodyDigests(runKey).has(sha256Hex(secret))) return null
+    return this.wireAuthCustody.bind(runKey, scheme === null ? token : `${scheme} ${token}`)
   }
 
   /** Anonymous-only redemption of a registered token on `origin` (`isRedeemedTokenAdmitted`). */
@@ -741,13 +749,13 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     mint: IsolatedFreshMint,
   ): Promise<void> {
     const persona = grant.personas?.get(personaHandle)
-    const shared = persona ? buildPersonaHeader(persona, requireCanonicalOrigin(mint.origin)) : null
+    const escrow = siblingMintEscrow(persona, requireCanonicalOrigin(mint.origin), mint.headers)
     await underDeadline(this.runtime, BROKER_REAUTH_DEADLINE_MS, deadline =>
       this.authCustody.probeSessionConcurrency(
         { runKey: this.resolveScopeRunKey(req, grant), handle: personaHandle, persona },
         mint.startedAt,
         this.brokerCustodyHost(req, grant, personaHandle, undefined, deadline),
-        { mintedHeaders: mint.headers, sharedHeaders: shared ? { ...shared } : null },
+        escrow,
       ))
   }
 

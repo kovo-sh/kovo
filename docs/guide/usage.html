@@ -141,7 +141,7 @@
 
 <p>Your agent writes <code>.kovo/lab.compose.yml</code>, a Docker Compose file that starts your app and its database. You can commit the <code>.kovo</code> folder, so that your team can start the same lab. Git leaves out the secrets in <code>.kovo/.env</code>.</p>
 
-<p>If your app cannot run in a lab, Kovo can test a live one instead. This is the last resort: test only an app that you own or may test.</p>
+<p>Kovo needs the source code of your app to start the lab. It refuses to scan any address outside its labs, such as your staging or production site.</p>
 
 <h3 id="databases">Databases</h3>
 
@@ -158,7 +158,7 @@
 <tr><td>Google, Microsoft, OpenID Connect sign-in</td><td>A stand-in with made-up accounts</td></tr>
 <tr><td>Amazon S3, GitHub, Resend, Slack, Stripe</td><td>A stand-in for the most used features</td></tr>
 <tr><td>Supabase</td><td>Supabase's own database, sign-in, storage and data API, run in the lab</td></tr>
-<tr><td>Clerk</td><td>Clerk's real test mode. It needs the internet, but no Clerk account.</td></tr>
+<tr><td>Clerk</td><td>Clerk's real test mode, for sign-in only. It needs the internet, but no Clerk account.</td></tr>
 <tr><td>Firebase sign-in</td><td>A stand-in for accounts with an email and a password</td></tr>
 <tr><td>Anything else</td><td>Your agent writes a small stand-in, uses the service's test mode, or leaves it out</td></tr>
 </tbody></table></div>
