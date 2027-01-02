@@ -266,7 +266,7 @@ export async function openImageLayer(
       disk: layerFiles(dir).disk,
       refuse,
       imagesIn: async (engine, on) => {
-        const argv = ['image', 'inspect', '--format', '{{.Id}}', ...new Set(guestImages.values())]
+        const argv = ['image', 'inspect', '--format', '{{.ID}}', ...new Set(guestImages.values())]
         const known = await tryResultAsync(
           () => engine.docker(argv, on),
           cause => layerUnusable('unknown_ref', cause),
