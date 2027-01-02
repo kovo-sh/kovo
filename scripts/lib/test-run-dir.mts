@@ -16,7 +16,14 @@
  *   - The process removes its own run dirs on exit. A runner that dies by a re-raised signal has no `exit` event and
  *     calls `installRunDirSignalTeardown`. SIGKILL is left to the next runner's sweep.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { currentOwner, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'

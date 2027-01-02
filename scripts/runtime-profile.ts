@@ -17,9 +17,9 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseWatchesFolderHeader } from './lib/fast-test-batches.mjs'
 import { envLayoutPath } from './lib/kovo-paths.mts'
 import { suiteStateEnv } from './lib/pool-registry.mts'
+import { parseWatchesFolderHeader } from './lib/test-file-header.mts'
 import { createRunSandbox, type TestSandboxPrefix, watchedTmpRoot } from './lib/test-run-dir.mts'
 
 export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([

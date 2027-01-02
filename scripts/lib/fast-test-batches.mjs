@@ -2,7 +2,7 @@
  * Fast-test scheduling facts for `scripts/run-fast-tests.sh`: warm-admission source facts, affinity env profiles,
  * the ordered unit queue, shard packing, affected-first ordering, and the OS wall clock for isolated children.
  *
- * Pure Node ESM, no repo imports (the census CLI at the bottom loads its helpers lazily).
+ * Pure Node ESM, no repo imports but the header marks (`test-file-header.mts`; the census CLI at the bottom loads its helpers lazily).
  *
  * Model (one executor, `scripts/lib/fast-test-worker-pool.mts`):
  *   - Every fast test file runs either warm (file-scoped in a persistent forked runner process, one file at a time,
@@ -26,6 +26,9 @@
 import { accessSync, constants as fsConstants } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseIsolatedHeader } from './test-file-header.mts'
+
+export { parseIsolatedHeader }
 
 /** Upper bound on files bumped to the front of the queue by affected-first ordering. */
 export const DEFAULT_AFFECTED_MAX = 48
@@ -35,31 +38,6 @@ export const DEFAULT_AFFECTED_MAX = 48
  * pin (files writing any other value, or a computed value, stay isolated).
  */
 const PROFILE_ENV_FLAGS = Object.freeze({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
-
-/** `// @isolated` or `// @isolated: <reason>` (also `/* ... *\/` / JSDoc lines) in a file's header. */
-const ISOLATED_HEADER_RE = /^[ \t]*(?:\/\/+|\/\*+|\*+)[ \t]*@isolated\b[ \t]*:?[ \t]*([^\n]*?)[ \t]*(?:\*\/)?[ \t]*$/m
-/** `// @watches-folder: <reason>`, in the same places. */
-const WATCHES_FOLDER_HEADER_RE = /^[ \t]*(?:\/\/+|\/\*+|\*+)[ \t]*@watches-folder\b[ \t]*:?[ \t]*([^\n]*?)[ \t]*(?:\*\/)?[ \t]*$/m
-/** Only the header counts: the first lines of the file, before test bodies. */
-const HEADER_SCAN_CHARS = 4096
-
-/** The header mark `re` finds: `{ reason }` (possibly empty) when present, else null. */
-function parseHeaderMark(re, source) {
-  const m = re.exec(String(source ?? '').slice(0, HEADER_SCAN_CHARS))
-  return m ? { reason: (m[1] || '').trim() } : null
-}
-
-/** Explicit `@isolated` header: `{ reason }` (possibly empty) when present, else null. */
-export function parseIsolatedHeader(source) {
-  return parseHeaderMark(ISOLATED_HEADER_RE, source)
-}
-
-/** Explicit `@watches-folder` header of `file`: `{ reason }` when present, else null. A mark without a reason throws. */
-export function parseWatchesFolderHeader(source, file) {
-  const mark = parseHeaderMark(WATCHES_FOLDER_HEADER_RE, source)
-  if (mark?.reason === '') throw new Error(`${file}: @watches-folder needs a reason (\`// @watches-folder: <reason>\`)`)
-  return mark
-}
 
 /** Directory fragments that always run process-isolated (replay sims). */
 export const ISOLATE_DIR_RE = /(?:^|\/)sim\//

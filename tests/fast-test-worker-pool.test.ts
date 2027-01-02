@@ -43,6 +43,7 @@ import {
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
 import { reapLocalOrphans } from '../scripts/lib/pool-orphan-reaper.mts'
+import { parseWatchesFolderHeader } from '../scripts/lib/test-file-header.mts'
 import {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
@@ -66,7 +67,6 @@ interface SchedulingModule {
     repoGuardMember: boolean
   }): Pick<WarmAdmissionFacts, 'file' | 'isolatedHeader' | 'isolatePath' | 'env' | 'repoGuard'>
   parseIsolatedHeader(source: string): { reason: string } | null
-  parseWatchesFolderHeader(source: string, file: string): { reason: string } | null
 }
 const S = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/fast-test-batches.mjs')).href
@@ -731,7 +731,7 @@ describe('fast-test warm admission', () => {
 
   test('the watches-folder header needs a reason, counts only in the header, and isolates nothing', () => {
     const mark = ['@', 'watches-folder'].join('')
-    const parse = (source: string) => S.parseWatchesFolderHeader(source, 'tests/w.test.ts')
+    const parse = (source: string) => parseWatchesFolderHeader(source, 'tests/w.test.ts')
     const withReason = `// ${mark}: waits for a wake\n${PURE_SRC}`
     assert.deepEqual(parse(withReason), { reason: 'waits for a wake' })
     assert.deepEqual(parse(`/**\n * Suite.\n * ${mark}: waits\n */\n`), { reason: 'waits' })
