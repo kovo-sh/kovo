@@ -8,7 +8,7 @@ import { test, type TestContext } from 'node:test'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant } from './helpers/real-grant.ts'
+import { realGrant, type RealPersona } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -36,16 +36,19 @@ async function writeAsBoth(t: TestContext, setup: Setup) {
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(status === 200 ? '{"id":7,"title":"renamed"}' : '{"error":"forbidden"}')
   })
-  const persona = (handle: Handle) => {
+  const persona = (handle: Handle): RealPersona => {
     const at = { domain: '127.0.0.1', path: '/' }
     const cookies = [{ name: 'sid', value: `${handle}Session42`, ...at }]
     if (setup.csrfHolders.includes(handle))
       cookies.push({ name: 'csrftoken', value: CSRF[handle], ...at })
     const routingHeaders = setup.routingHeaders?.[handle]
     return {
-      ...{ handle, tenantRef: 'org-a', authKind: 'login', signedIn: { cookies } },
+      handle,
+      tenantRef: 'org-a',
+      authKind: 'login',
+      signedIn: { cookies },
       ...(routingHeaders ? { routingHeaders } : {}),
-    } as const
+    }
   }
   const egress = realEgressContext(
     realGrant(t, { origins: [origin], personas: [persona('owner'), persona('member')] }),
