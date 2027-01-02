@@ -379,7 +379,9 @@ test('a page that answers with status 999 is skipped, and another page proves th
     const lab = await issuedHeaderLab(t, {
       ...{ issue, pages },
       answer: (headers, path) =>
-        path === '/api/odd' && isReplay(headers) ? { status: 999 } : anyOrg(() => ({}))(headers, path),
+        path === '/api/odd' && isReplay(headers)
+          ? { status: 999 }
+          : anyOrg(() => ({}))(headers, path),
     })
     await lab.signIn()
     return { lab, session: [lab.header(), lab.companions()] }
