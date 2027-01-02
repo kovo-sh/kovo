@@ -19,6 +19,7 @@ import {
   p0MutatorFamilyPattern,
   p0MutatorTestPattern,
   p0PinSignaturePattern,
+  p0TypeTestPattern,
 } from '../scripts/lib/post-merge-review-p0.mts'
 
 const REPO = join(import.meta.dirname, '..')
@@ -94,6 +95,8 @@ test('a kernel P0 lease admits its own clean-twin mutator family and test, which
     assert.ok(brief(true).includes(`\`${pattern}\``), pattern)
     assert.ok(!brief(false).includes(pattern))
   }
+  for (const kernel of [true, false])
+    assert.ok(brief(kernel).includes(`\`${p0TypeTestPattern(LEAD)}\``), 'the type test is named')
 })
 
 test('a non-kernel P0 lease stays free of parity pin patterns', () => {
@@ -101,6 +104,10 @@ test('a non-kernel P0 lease stays free of parity pin patterns', () => {
   assert.equal(plan.kind, 'leased')
   if (plan.kind !== 'leased') return
   assert.ok(!plan.lease.some(g => g.startsWith('tests/parity/') || g.includes('clean-twin')))
+  // A repair of two swapped values adds its own type test, which no other repair's lease covers.
+  const typeTest = (id: string) => p0TypeTestPattern(id).replace('*', 'sent-headers')
+  assert.ok(fileInLease(typeTest(LEAD), plan.lease))
+  assert.ok(!fileInLease(typeTest('pmr-bbbbbbbbbbbb'), plan.lease))
 })
 
 test('files the widened retry was granted stay leased on a later attempt', t => {
