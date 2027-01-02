@@ -20,7 +20,7 @@ import {
 } from '../src/server/boundary/egress/gateway-address.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { awaitOriginRecovery } from '../src/server/boundary/transport/origin-recovery-probe.ts'
-import { isErr, isOk } from '../src/server/core/fx/result.ts'
+import { isErr, isOk, ok } from '../src/server/core/fx/result.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
@@ -189,7 +189,8 @@ describe('a password', () => {
     const scope = { allowlist: [origin], plaintext: 'local_lab' } as const
     const target = await passwords().assertCredentialTarget(origin, scope, 'Login URL')
     assert.ok(isErr(target))
-    assert.equal(target.error.kind, 'refused_by_policy')
+    assert.equal(target.error.kind, 'not_connected')
+    assert.match(target.error.message, NOT_RUNNING)
   })
 })
 

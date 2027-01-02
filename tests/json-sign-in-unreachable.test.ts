@@ -10,7 +10,9 @@ import { test, type TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
-import { isErr } from '../src/server/core/fx/result.ts'
+import type { NoTurn, SignInFailure } from '../src/server/boundary/auth/sign-in-failure.ts'
+import { checkedSignInOf } from '../src/server/boundary/auth/sign-in-failure-outcome.ts'
+import { isErr, type Err } from '../src/server/core/fx/result.ts'
 import { projects } from '../src/server/storage/schema.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { claimPort } from './helpers/claimed-port.ts'
@@ -127,6 +129,9 @@ test('an app that refuses connections closes no account, and the first renewal a
   await failsAndPauses(run, 3)
   assert.equal(run.said().length, 1, run.said().join('\n'))
   assert.match(run.said()[0] ?? '', /ECONNREFUSED/)
+  // A check of the account says the same, and not that the app turned it away.
+  const { error } = (await run.signIn()) as Err<Exclude<SignInFailure, NoTurn>>
+  assert.throws(() => checkedSignInOf(error, said => said), /ECONNREFUSED/)
   await app.comeBack()
   assert.equal(await run.renew(), 'refreshed')
 })
