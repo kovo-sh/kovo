@@ -9,6 +9,8 @@
  *   - (d) no capture introspects the catalog, and the batched capture issues far fewer engine selects.
  * Synthetic names only (`projects`, `docs`, `alice` / `bob`).
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -342,6 +344,7 @@ describe('W2-3 (c): canary locate gating', () => {
       canaries: withFresh ? [{ kind: 'victimCanary', plaintext: freshC }] : [],
       notes: [],
       fork: newSharedRoundForkLedger(),
+      clock: new ProveRoundClock(liveHostRuntime),
     } as unknown as RoundState
     return { core, state, located, counters }
   }

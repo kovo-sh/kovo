@@ -10,6 +10,8 @@
  * The replay's one-locate-per-round dedup is pinned end to end in `dj-dbop-g5b-bind-probe-and-subview-e2e.test.ts`.
  * Synthetic names only.
  */
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -290,6 +292,7 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
       canaries: [],
       notes: [],
       fork: newSharedRoundForkLedger(),
+      clock: new ProveRoundClock(liveHostRuntime),
     } as unknown as RoundState
     return { core, state, located, counters }
   }

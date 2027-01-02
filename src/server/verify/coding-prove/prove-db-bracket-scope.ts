@@ -399,8 +399,8 @@ export async function locatedTargetsOf(
  * capture resolves custody against (`null`: no bound port).
  */
 export function buildLiveDbBracketScope(
-  core: Pick<ProveHostCore, 'personaMap' | 'evidence' | 'dbSnapshots'>,
-  round: Pick<RoundState, 'fork' | 'explore'>,
+  core: Pick<ProveHostCore, 'personaMap' | 'evidence' | 'dbSnapshots' | 'onCounter'>,
+  round: Pick<RoundState, 'fork' | 'explore' | 'clock'>,
   located: readonly DbRowTarget[],
 ): Pick<DbBracketScope, 'targets' | 'ownership'> | null {
   if (boundSnapshotPort(core, round) === null || round.explore) return null
