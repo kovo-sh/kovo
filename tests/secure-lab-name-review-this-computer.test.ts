@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setImmediate as turn } from 'node:timers/promises'
+import { ok } from '../src/server/core/fx/result.ts'
 import { CredentialTransport } from '../src/server/boundary/auth/credential-transport.ts'
 import {
   defaultResolveHost,
@@ -412,7 +413,7 @@ describe('a seed step, the question whether the lab is up again, and a private c
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
     const runner = new LabRunner({
       ...{ stateDir, env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' } },
-      listSqliteFiles: async () => [],
+      listSqliteFiles: async () => ok([]),
       docker: () => Promise.reject(new Error('no engine')),
     })
     const { port } = new URL(gate.at.origin)
