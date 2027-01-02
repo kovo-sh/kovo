@@ -602,7 +602,7 @@ function bindLiveTurnDriver(
   const runtimePolicy = resolveProviderRuntimePolicy(pool[0], {
     role: 'tactical',
     purpose: 'worker',
-    poolMinContextWindow,
+    ...(poolMinContextWindow !== undefined ? { poolMinContextWindow } : {}),
   })
   const contextBudget = resolveSwarmContextBudget(runtimePolicy.contextBudget)
   const ctxWindow = contextBudget.effectiveContextWindow
