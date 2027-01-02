@@ -90,7 +90,7 @@ async function prove(t: TestContext, script: string, callsBack = true) {
 describe('a deep document beside a callback proof', () => {
   const SAVE_FIRST = `await post('/docs', { body: doc('meeting notes') })${PAIR}`
 
-  it('the app calls back: confirmed', async t => {
+  it('TP twin: the app calls back and the round confirms', async t => {
     const r = await prove(t, SAVE_FIRST)
     assert.equal(r.out.confirmed, true, r.dump)
   })
@@ -106,7 +106,7 @@ describe('a deep document beside a callback proof', () => {
     await kovo.control(() => send(inert))
     await kovo.probe(() => send(live))`
 
-  it('an address in the query of a request with a deep body still counts', async t => {
+  it('TP twin (query): an address beside a deep body still counts', async t => {
     const r = await prove(t, IN_QUERY)
     assert.equal(r.out.confirmed, true, r.dump)
   })
