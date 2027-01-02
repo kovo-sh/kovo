@@ -12,8 +12,7 @@
  *    `application/x-www-form-urlencoded` body's decoded field values, read through the shared lossless value planes
  *    `../wire-value-planes.ts`), non-volatile header values and every credential value the broker does not attest it
  *    injected from a persona vault (`wireAuthCustody`): the values the request literally carries, the only plane the
- *    kernel's exemptions read. `sent.readings`: the link closure of the target (bare query components included), every
- *    query name of the target and of a link it nests, the link closure of every string leaf and of every form
+ *    kernel's exemptions read. `sent.readings`: the link closure of the target, of every string leaf and of every form
  *    field value, every form field name, the leaf readings of a JSON document a form-declared body embeds (whole, or
  *    as one field name or value: a decoder may read either codec), and every credential value's base64 (RFC 7617 Basic
  *    `user-id:password`) readings, relay candidates only. `blind` (fail closed) on an undecodable segment, query, lossy, undecodable or
@@ -26,8 +25,8 @@
  *  - `route` / `content` (E5-2): the target's decoded path segments, and whether the response represents a resource or
  *    only acknowledges an action.
  *  - A JSON string leaf on a relay plane also contributes its link closure (path segments, query values and fragment,
- *    bare query components, raw and decoded, recursing into a decoded component that is itself a link), exactly as a
- *    `Location` target and the request target do: a link-valued leaf relays its token however deeply it is nested.
+ *    raw and decoded, recursing into a decoded component that is itself a link), exactly as a `Location` target and
+ *    the request target do: a link-valued leaf relays its token however deeply it is nested.
  *  - `setCookie`: any (or an unobserved) `Set-Cookie` is `issued`.
  *  - `addressed`: the request target's last non-empty decoded path segment (the object the hop addresses).
  * So for every hop the window holds, `poisons(h) && !isCleanClientRejection(h)` implies a grant-window veto (a write, a
@@ -108,42 +107,15 @@ function decoded(component: string, plusAsSpace: boolean): string | null {
   }
 }
 
-/**
- * One raw query component: `k=v` with both halves, or a `bare` one (`?<token>`, which a form decoder reads exactly as
- * `?<token>=`: a name with an empty value).
- */
-type QueryComponent =
-  | { readonly kind: 'pair'; readonly name: string; readonly value: string }
-  | { readonly kind: 'bare'; readonly name: string }
-
-/**
- * The raw non-empty query components of a fragment-less target. A bare one is split at each further `?`, so a text with
- * many of them is read in linear time; an issued value that holds a `?` splits into the same runs, so it still matches.
- */
-function queryComponents(link: string): readonly QueryComponent[] {
-  const q = link.indexOf('?')
-  if (q === -1) return []
-  const out: QueryComponent[] = []
-  for (const part of link.slice(q + 1).split('&')) {
-    const eq = part.indexOf('=')
-    const name = eq === -1 ? part : part.slice(0, eq)
-    const value = eq === -1 ? '' : part.slice(eq + 1)
-    if (value !== '') out.push({ kind: 'pair', name, value })
-    else for (const run of name.split('?')) if (run !== '') out.push({ kind: 'bare', name: run })
-  }
-  return out
-}
-
 /** The raw non-empty path segments and query values of a fragment-less target, each with its decoding rule. */
 function linkComponents(link: string, out: (readonly [string, boolean])[]): void {
   for (const seg of pathSegments(link)) if (seg !== '') out.push([seg, false])
-  for (const c of queryComponents(link)) if (c.kind === 'pair') out.push([c.value, true])
-}
-
-/** {@link linkComponents} plus every bare query component. Relay / issued planes only, never `held` (an exemption). */
-function relayLinkComponents(link: string, out: (readonly [string, boolean])[]): void {
-  linkComponents(link, out)
-  for (const c of queryComponents(link)) if (c.kind === 'bare') out.push([c.name, true])
+  const q = link.indexOf('?')
+  if (q === -1) return
+  for (const pair of link.slice(q + 1).split('&')) {
+    const eq = pair.indexOf('=')
+    if (eq !== -1 && eq + 1 < pair.length) out.push([pair.slice(eq + 1), true])
+  }
 }
 
 /**
@@ -153,13 +125,13 @@ function relayLinkComponents(link: string, out: (readonly [string, boolean])[]):
  */
 function targetComponents(target: string): readonly (readonly [string, boolean])[] {
   const out: (readonly [string, boolean])[] = []
-  relayLinkComponents(target, out)
+  linkComponents(target, out)
   const hash = target.indexOf('#')
   if (hash === -1) return out
   const fragment = target.slice(hash + 1)
-  relayLinkComponents(target.slice(0, hash), out)
+  linkComponents(target.slice(0, hash), out)
   if (fragment !== '') out.push([fragment, false])
-  relayLinkComponents(`?${fragment}`, out)
+  linkComponents(`?${fragment}`, out)
   return out
 }
 
@@ -191,26 +163,6 @@ function targetValues(target: string, out: Set<string>): boolean {
     const v = decoded(raw, plusAsSpace)
     if (v === null) return false
     if (v !== '') addLinkClosure(v, out)
-  }
-  return true
-}
-
-/**
- * Adds the decoded name of every `k=v` query component the request target, or a link among its relay `readings`, spells
- * (`/join?<token>=1`), as a form field name already is (`false`: an undecodable name in the target, fail closed). Sent
- * side only: an issued link's names are mostly its own vocabulary (`?page=2`), which any probe of that route repeats,
- * and a redeemer that follows an issued `?<token>=1` verbatim already relays its value.
- */
-function addSentQueryNames(target: string, readings: Set<string>): boolean {
-  for (const link of [target, ...readings]) {
-    const hash = link.indexOf('#')
-    const parts = hash === -1 ? [link] : [link.slice(0, hash), `?${link.slice(hash + 1)}`]
-    for (const c of parts.flatMap(queryComponents)) {
-      if (c.kind !== 'pair' || c.name === '') continue
-      const name = decoded(c.name, true)
-      if (name !== null) addLinkClosure(name, readings)
-      else if (link === target) return false
-    }
   }
   return true
 }
@@ -444,7 +396,6 @@ function sentPlanes(p: FactEvidenceProjection, arm: CustodyArm, forms: FormView)
     })
     if (!read) return BLIND
   }
-  if (!addSentQueryNames(target, readings)) return BLIND
   if (!unattestedCredentialValues(arm, held, readings)) return BLIND
   const credentials = new Set(
     credentialHeaderEntries(arm.fact).map(([h]) => h.trim().toLowerCase()),

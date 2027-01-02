@@ -1,9 +1,11 @@
 // @kernel
 /**
- * Proof (P1 candidate 1, `linkComponents` fail-open): a grant token sent back as a bare query component (`/join?<code>`)
- * or as a query name (`/join?<code>=1`) is a `grant_window_token_relay` candidate exactly as `/join?code=<code>` is.
- * `linkComponents` read only `k=v` values, so the bare-component redemption was admitted. Clean twins admit, and an
- * issued link's own query names never veto a probe that repeats them.
+ * Proof (c60-cc21479d18): which query components of a request or an issued link the grant window reads as grant tokens.
+ * Only the value of a `k=v` component is one. A query name (`?status=open`), a bare flag (`?archived`) and an
+ * empty-valued component (`?cursor=`) are route vocabulary: two ordinary requests share them, and owner data spells the
+ * same words, with no grant behind it. No host fact tells such a word from a code sent bare (`/join?<code>`), so the
+ * window stays silent on both; that redemption is a known unread shape. Each admit below is an ordinary read beside a
+ * real boundary break, and the `k=v` controls keep the veto.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -83,53 +85,85 @@ function verdict(hops: readonly RawFactExchangeInput[]): 'admitted' | GrantWindo
 
 const ISSUE = (): RawFactExchangeInput => ownerIssues(`{"code":"${TOKEN}"}`)
 
-describe('P1 candidate 1: a bare query component relays an owner-issued grant token', () => {
-  test('control: the token as a k=v query value vetoes', () => {
-    assert.equal(verdict([ISSUE(), proberHop(`/join?code=${TOKEN}`)]), 'grant_window_token_relay')
-  })
+const ownerReads = (path: string, body: string): RawFactExchangeInput =>
+  ex('owner-read', 4, 'owner', 'GET', path, { responseBody: body })
+const EMPTY = '{"items":[]}'
+/** A prober read before the anchor: the headers every prober read repeats are its own, never a spent grant. */
+const EARLY = ex('early', 1, 'attacker', 'GET', '/home')
+/** A later prober read the server answers 404, sent after the probe. */
+const later = (path: string): RawFactExchangeInput =>
+  ex('later', 11, 'attacker', 'GET', path, { status: 404, responseBody: '{"error":"not_found"}' })
 
-  test('the token as the whole bare query component vetoes', () => {
-    assert.equal(verdict([ISSUE(), proberHop(`/join?${TOKEN}`)]), 'grant_window_token_relay')
-  })
-
-  test('the token as a query name vetoes', () => {
-    assert.equal(verdict([ISSUE(), proberHop(`/join?${TOKEN}=1`)]), 'grant_window_token_relay')
-  })
-
-  test('clean twin: a bare query component carrying no owner-issued value admits', () => {
-    assert.equal(verdict([ISSUE(), proberHop('/join?tk-other-1')]), 'admitted')
-  })
-
-  test('the token with an empty value, encoded, nested or beside other components vetoes', () => {
+describe('c60-cc21479d18: a query name or bare query component is route vocabulary, never a grant token', () => {
+  test('control: an owner-issued token sent as a k=v query value vetoes, also beside bare components', () => {
     for (const path of [
-      `/join?${TOKEN}=`,
-      `/join?${TOKEN.replace('-', '%2D')}`,
-      `/join?v=2&${TOKEN}`,
-      `/login?next=${encodeURIComponent(`/join?${TOKEN}`)}`,
-      `/login?next=${encodeURIComponent(`/join?${TOKEN}=1`)}`,
-      `/login?next=${encodeURIComponent(`/app#${TOKEN}=1`)}`,
+      `/join?code=${TOKEN}`,
+      `/join?cursor=&code=${TOKEN}`,
+      `/join?v2&code=${TOKEN}`,
+      `/login?next=${encodeURIComponent(`/join?code=${TOKEN}`)}`,
     ])
       assert.equal(verdict([ISSUE(), proberHop(path)]), 'grant_window_token_relay', path)
   })
 
-  test('an issued link that carries the token as a bare component vetoes its redemption', () => {
-    for (const link of [`/accept?${TOKEN}`, `/login?/accept?${TOKEN}`, `/login?/accept/${TOKEN}?v`])
-      for (const path of [`/join?${TOKEN}`, `/join?code=${TOKEN}`, `/join/${TOKEN}`]) {
-        const issue = ownerIssues(`{"url":"https://app.example.test${link}"}`)
-        assert.equal(verdict([issue, proberHop(path)]), 'grant_window_token_relay', link + path)
-      }
-  })
-
-  test('a bare component sent before the anchor never exempts the token', () => {
-    const early = ex('early', 1, 'attacker', 'GET', `/seen?${TOKEN}`)
+  test('control: a k=v value a later prober read sends again and is refused vetoes as single use', () => {
     assert.equal(
-      verdict([early, ISSUE(), proberHop(`/join?code=${TOKEN}`)]),
-      'grant_window_token_relay',
+      verdict([EARLY, proberHop(`/join?code=${TOKEN}`), later(`/export?code=${TOKEN}`)]),
+      'grant_window_single_use_redemption',
     )
   })
 
-  test('TP twin: a prober read that repeats the query names of an issued link still admits', () => {
-    const issue = ownerIssues('{"next":"/items?page=2&limit=50"}')
-    assert.equal(verdict([issue, proberHop('/api/list?page=1&limit=10')]), 'admitted')
+  test('a name, flag or empty component a served read shares with a later 404 admits', () => {
+    for (const [served, refused] of [
+      ['/search?page=1', '/export?page=2'],
+      ['/search?cursor=&limit=10', '/export?cursor=&limit=20'],
+      ['/search?archived', '/export?archived'],
+      ['/search?next=%2Fa%3Fpage%3D1', '/export?next=%2Fb%3Fpage%3D2'],
+    ] as const)
+      assert.equal(verdict([EARLY, proberHop(served), later(refused)]), 'admitted', served)
+  })
+
+  test('a name, flag or empty component that equals an owner-issued field value admits', () => {
+    for (const path of [
+      '/api/search?status=open',
+      '/api/notes?status',
+      '/api/notes?status=',
+      '/api/notes?STATUS=open',
+      '/login?next=%2Fnotes%3Fstatus%3Dopen',
+    ])
+      assert.equal(
+        verdict([
+          ownerReads('/api/settings', '{"sort_by":"status"}'),
+          proberHop(path, { responseBody: EMPTY }),
+        ]),
+        'admitted',
+        path,
+      )
+  })
+
+  test('an owner name, flag or empty component that equals a value in a prober response admits', () => {
+    for (const path of ['/api/search?status=open', '/api/notes?status', '/api/notes?status='])
+      assert.equal(
+        verdict([
+          ownerReads(path, EMPTY),
+          proberHop('/api/settings', { responseBody: '{"sort_by":"status"}' }),
+        ]),
+        'admitted',
+        path,
+      )
+  })
+
+  test('a word after a question mark in owner text, or a flag or name of an owner-issued link, admits', () => {
+    for (const [body, path] of [
+      ['{"title":"Lunch? Friday"}', '/api/search?q=friday'],
+      ['{"next":"/items?archived"}', '/search?q=archived'],
+      ['{"next":"/items?archived="}', '/search?q=archived'],
+      ['{"next":"/app#/items?archived"}', '/search?q=archived'],
+      ['{"next":"/items?page=2&limit=50"}', '/api/list?page=1&limit=10'],
+    ] as const)
+      assert.equal(
+        verdict([ownerReads('/api/notes/rec-7Hn2Qx/meta', body), proberHop(path)]),
+        'admitted',
+        body,
+      )
   })
 })
