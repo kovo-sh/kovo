@@ -98,7 +98,10 @@ const script = ({ control, probe, evidence }: Round): string => `
   ${evidence}
   await kovo.control(() => victim.fetch(url, write(sent)))
   await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, write({ name: 'anon-name-1', ...(${probe}) })))
-  const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
+  const headers = {
+    origin: 'https://fixture-e.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    'content-type': 'text/plain',
+  }
   await kovo.probe(
     () => victim.fetch(url, {
       method: 'POST', headers, body: JSON.stringify({ name: c, ...(${probe}) }), csrf: 'omit',

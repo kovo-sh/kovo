@@ -80,7 +80,11 @@ function csrfListInput(
       credentialCarrier: 'cookie',
       csrfToken: 'missing',
       requestOrigin: 'https://evil.example.net',
-      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestHeaders: {
+        origin: 'https://evil.example.net',
+        'sec-fetch-site': 'cross-site',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
       requestJson: { bio: RB_CANARY },
       responseJson: { ok: true },
     }),
