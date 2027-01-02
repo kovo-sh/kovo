@@ -3,10 +3,10 @@
  * be a chain: upload, then process, then a trailing trigger. The script's `kovo.control` / `kovo.probe` bind one request
  * of each chain, at any position; the host's own listings say where the control chain ends and the variant chain starts.
  */
-import { assertNever } from '../../../../run-status.ts'
-import { entryCarriesNonce } from '../../prove-fs-snapshot-poll.ts'
-import type { FsSentinelRecord } from '../../prove-host-mints.ts'
-import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
+import { assertNever } from '../../run-status.ts'
+import { entryCarriesNonce } from './prove-fs-snapshot-poll.ts'
+import type { FsSentinelRecord } from './prove-host-mints.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 
 export type DropListing = FsSentinelRecord['snapshots'][number]
 
@@ -63,12 +63,7 @@ function bracketed(
   const veto = 'first_non_empty_else_last'
   const before = settledListing(rec, -Infinity, control[0]!.seq, veto)
   const between = settledListing(rec, control.at(-1)!.seq, variant[0]!.seq, veto)
-  const after = settledListing(
-    rec,
-    variant.at(-1)!.seq,
-    Infinity,
-    'strongest_witness_else_last',
-  )
+  const after = settledListing(rec, variant.at(-1)!.seq, Infinity, 'strongest_witness_else_last')
   return before && between && after ? { control, variant, before, between, after } : null
 }
 

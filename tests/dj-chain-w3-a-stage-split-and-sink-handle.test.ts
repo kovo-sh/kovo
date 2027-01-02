@@ -20,7 +20,7 @@ import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/ro
 import {
   type StageSplit,
   stageSplitOf,
-} from '../src/server/verify/coding-prove/projector/builders/file-boundary-staged.ts'
+} from '../src/server/verify/coding-prove/prove-file-boundary-staged.ts'
 import type { FsSentinelRecord } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -223,8 +223,7 @@ describe('stageSplitOf', () => {
     const bound = (kind: string) => exchanges[sent.findIndex(x => x.kind === kind)]!
     return stageSplitOf(rec, exchanges, bound('C'), bound('V'))
   }
-  const seqs = (s: StageSplit | null) =>
-    s && [s.control.map(x => x.seq), s.variant.map(x => x.seq)]
+  const seqs = (s: StageSplit | null) => s && [s.control.map(x => x.seq), s.variant.map(x => x.seq)]
 
   it('splits equal chains wherever the bound arms and the extra listings sit', () => {
     assert.deepEqual(seqs(splitOf('_xC_xV_')), [

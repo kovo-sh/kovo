@@ -50,9 +50,9 @@ import {
   type KernelWitnessedVerdict,
 } from '../../../../kernel/index.ts'
 import type { PreparedSettlementContext, TranscriptRound } from '../../oracle-module-contract.ts'
+import { type DropListing, singleArmSplitOf, stageSplitOf } from '../../prove-file-boundary-staged.ts'
 import type { VfsReadArm, VfsReadRun, VfsReadSources } from '../../prove-file-boundary-vfs.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
-import { type DropListing, singleArmSplitOf, stageSplitOf } from './file-boundary-staged.ts'
 
 /** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
 export const ARCHIVE_ENTRY_CUSTODY_UNAVAILABLE = 'archive_entry_custody_unavailable'
