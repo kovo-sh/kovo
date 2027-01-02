@@ -22,7 +22,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type {
   StampedWireCredentialAtom,
   WireCredentialProvenance,
@@ -35,12 +35,15 @@ import {
 import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
+import { parseCookieHeaderPairs } from './broker-jar-cookies.ts'
 import { buildWireCredentialProvenance } from './broker-wire-credential-provenance.ts'
 import { computeCredentialFingerprint } from './credential-fingerprint.ts'
 import type { WsWireFrame } from './transport-websocket.ts'
 import {
   type BrokerWireAuthCustody,
   projectWireAuthCustody,
+  vaultCredentialValuesOf,
+  type WireAuthCustody,
   type WireBindingHmac,
 } from './wire-auth-atoms.ts'
 
@@ -97,6 +100,8 @@ export interface WsPlane1Custody {
   readonly runKey: string
   readonly attestation: WsCredentialAttestation
   readonly wireCredentialAtoms: readonly StampedWireCredentialAtom[]
+  /** The same atoms with their vault stamps, as an HTTP hop of the same credentials projects them. */
+  readonly wireAuth: WireAuthCustody
   /** `null` when the upgrade carried no credential atom. */
   readonly wireBindingHmac: WireBindingHmac | null
   /** `null` when the upgrade carried no principal credential. */
@@ -135,6 +140,23 @@ const wireProvenance = (input: WsUpgradeCustodyInput): WireCredentialProvenance 
     authMutated: input.authMutated,
   })
 
+/**
+ * The persona vault's own values on the upgrade. `vaultCookieNames` holds only the cookies whose vault value won the jar
+ * merge (`mergeHopCookies`), and a vault header always replaces the caller's, so the value under such a name on the
+ * pre-redaction wire is the vault's. A cookie the server rotated is a jar cookie and is never stamped.
+ */
+const wsVaultValuesOf = (
+  input: WsUpgradeCustodyInput,
+  provenance: WireCredentialProvenance,
+): ReturnType<typeof vaultCredentialValuesOf> =>
+  vaultCredentialValuesOf({
+    includePersona: !input.authMutated,
+    personaHandle: input.personaHandle,
+    personaHeaderValue: name => headerCI(input.outboundHeaders, name),
+    vaultCookies: parseCookieHeaderPairs(headerCI(input.outboundHeaders, 'cookie')),
+    provenance,
+  })
+
 function emit(
   sink: WsCustodyEventSink,
   runKey: string,
@@ -159,21 +181,22 @@ export function attestWsUpgradeCredentials(
   sink: WsCustodyEventSink,
   input: WsUpgradeCustodyInput,
 ): WsPlane1Custody {
-  const { wireCredentialAtoms } = projectWireAuthCustody(custody, sink, input.runKey, {
+  const wireCredentialProvenance = wireProvenance(input)
+  const wireAuth = projectWireAuthCustody(custody, sink, input.runKey, {
     outboundHeaders: input.outboundHeaders,
     attestedHeaderNames: input.hostAddedHeaderNames,
     url: input.url,
     secrets: input.secrets,
     rawResponseHeaders: input.rawResponseHeaders,
     nowMs: input.nowMs,
-    // Plane-1 binds the whole atom set; it never reads a per-atom vault stamp.
-    vault: { kind: 'no_vault_credential' },
+    vault: wsVaultValuesOf(input, wireCredentialProvenance),
     // A WebSocket upgrade never rides a round-ephemeral guest jar: no atom is ever a guest stamp here.
     jar: { kind: 'other' },
     callerAuthHeaderNames: [],
     authMutated: false,
     hostCookieSlotSwapped: false,
   })
+  const { wireCredentialAtoms } = wireAuth
   const wireBindingHmac =
     wireCredentialAtoms.length === 0
       ? null
@@ -189,7 +212,6 @@ export function attestWsUpgradeCredentials(
     input.hostAddedHeaderNames,
   )
   const credentialFingerprint = fingerprint === 'anon' ? null : fingerprint
-  const wireCredentialProvenance = wireProvenance(input)
   const { credentialFingerprint: wireCredentialFingerprint } = scrubOutboundRequestPlane({
     outboundHeaders: input.outboundHeaders,
     effectiveSecrets: input.secrets,
@@ -228,6 +250,7 @@ export function attestWsUpgradeCredentials(
     runKey: input.runKey,
     attestation,
     wireCredentialAtoms,
+    wireAuth,
     wireBindingHmac,
     credentialFingerprint,
     wireCredentialFingerprint,
@@ -311,6 +334,11 @@ export interface WsResultCredentialCustody {
   readonly principalCredentialFingerprint: string | null
   /** The 64-hex fingerprint an HTTP hop of the same credentials attests ({@link WsPlane1Custody}). */
   readonly wireCredentialFingerprint: string | null
+  /**
+   * The upgrade's credential atoms ({@link WsPlane1Custody.wireAuth}); void once `attestation` is `unattested`. Absent: no
+   * broker projected them (as `BrokerExchangeResult.wireAuth`), so the hop names no persona.
+   */
+  readonly wireAuth?: WireAuthCustody
 }
 
 /** Upgrade custody input known before the wire (the upgrade response fields arrive with the handshake). */
@@ -420,6 +448,7 @@ class LiveWsConversation {
       wireCredentialProvenance: plane1.wireCredentialProvenance,
       principalCredentialFingerprint: plane1.credentialFingerprint,
       wireCredentialFingerprint: plane1.wireCredentialFingerprint,
+      wireAuth: plane1.wireAuth,
     }
   }
 }

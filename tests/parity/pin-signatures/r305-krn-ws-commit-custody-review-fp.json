@@ -1,0 +1,4 @@
+{
+  "id": "r305-krn-ws-commit-custody-review-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:frame_is_writer_self_render+causal_boundary_uncontrolled:writer_viewer_persona_unattested+causal_effect_unwitnessed:sink_nonce_delivered_off_probe+causal_effect_unwitnessed:stored_write_lacks_sink_nonce+causal_effect_unwitnessed:stored_write_unserved"
+}

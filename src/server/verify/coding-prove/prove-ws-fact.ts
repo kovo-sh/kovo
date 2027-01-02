@@ -33,6 +33,7 @@ import {
 import { redactWsHeaders } from '../../boundary/transport/broker-ws-redaction.ts'
 import type { WsCredentialAttestation } from '../../boundary/transport/broker-ws-plane1-custody.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
 import { responseCredentialAttestationOf } from '../../boundary/transport/broker-response-custody.ts'
 import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/egress/gateway-types.ts'
@@ -42,6 +43,7 @@ import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import type { WsCommitCustody } from '../../kernel/fact-graph/types.ts'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import {
@@ -49,6 +51,7 @@ import {
   recordFactCredentialCustody,
 } from '../fact-credential-custody.ts'
 import { recordFactResponseBinary } from '../fact-response-custody.ts'
+import type { WriteAcceptance } from './prove-host-hop.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
 import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
@@ -153,6 +156,7 @@ function wsHopCredentialOf(
     personaHandle: res.personaHandle,
     wireCredentialProvenance: custody.wireCredentialProvenance,
     credentialFingerprint: custody.wireCredentialFingerprint ?? undefined,
+    ...(custody.wireAuth ? { wireAuth: custody.wireAuth } : {}),
   }
 }
 
@@ -212,6 +216,7 @@ export async function sendRecordedWsConversation(
     const res = await send({ ...wire, onQuiesceAdmitted: dispatch.admitted, onRawWs })
     const fact = factLog.recordExchange(wsFactInput(custody, res, plane1, sentAtMs))
     if (!isFinishedByApp(res)) ledger.leftUnfinished(fact)
+    else if (!res.captureTruncated) WHOLE_CONVERSATIONS.add(fact)
     const credential = wsHopCredentialOf(res)
     if (credential !== null)
       recordFactCredentialCustody(fact, credentialCustodySnapshotOf(credential))
@@ -230,6 +235,41 @@ export async function sendRecordedWsConversation(
  */
 const isFinishedByApp = (res: BrokerWebsocketResult): boolean =>
   res.closeFrameReceived || (res.upgradeStatus !== null && res.upgradeStatus !== 101)
+
+/**
+ * Facts of the conversations the app itself ended and the broker recorded whole. Kept beside the frozen fact and keyed on
+ * it (as `fact-response-custody.ts`): disposed with its run log.
+ */
+const WHOLE_CONVERSATIONS = new WeakSet<Readonly<HostExchangeFact>>()
+
+/**
+ * How one conversation ended, for the kernel: the round commit's one {@link WriteAcceptance}, `settled` only when the app
+ * also ended it itself and the broker cut none of it. A socket that just went away is `cut`: its `101` and the frames sent
+ * say nothing of what the app did with them. `null`: an HTTP hop, or one no script persona sent.
+ */
+export function wsCommitCustodyOf(
+  fact: Readonly<HostExchangeFact> | undefined,
+  acceptance: WriteAcceptance | null,
+): WsCommitCustody | null {
+  if (acceptance === null) return null
+  switch (acceptance.kind) {
+    case 'http':
+      return null
+    case 'ws_refused':
+      return { kind: 'refused', status: acceptance.status }
+    case 'ws_unsettled': {
+      const { kind } = acceptance.end
+      const named = kind === 'transport_error' || kind === 'frames_unsent'
+      return { kind: 'unsettled', reason: named ? kind : 'cut' }
+    }
+    case 'ws_conversation':
+      return fact !== undefined && WHOLE_CONVERSATIONS.has(fact)
+        ? { kind: 'settled' }
+        : { kind: 'unsettled', reason: 'cut' }
+    default:
+      return assertNever(acceptance, 'WriteAcceptance')
+  }
+}
 
 /**
  * An anonymous conversation carries no persona credential: every byte-exact occurrence of an attested credential secret
@@ -363,9 +403,11 @@ function wsFactInput(
     upgradeHeaders: planes.upgradeHeaders,
     captureTruncated: res.captureTruncated,
   })
+  // `null` when a frame changed the credential: the upgrade's own atoms then name nobody, and none are recorded.
+  const credential = wsHopCredentialOf(res)
   const provenance = personaHopWireProvenance(
     c.actor !== null,
-    wsHopCredentialOf(res)?.wireCredentialProvenance,
+    credential?.wireCredentialProvenance,
   )
   return {
     exchangeId: c.exchangeId,
@@ -387,6 +429,9 @@ function wsFactInput(
     actorPrivilege: c.actorPrivilege,
     sessionRole: 'websocket',
     ...(provenance ? { wireCredentialProvenance: provenance } : {}),
+    ...(credential?.wireAuth
+      ? { wireAuthCustody: hostWireAuthCustodyOf(credential.wireAuth, provenance ?? null) }
+      : {}),
     durationMs: res.durationMs,
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,

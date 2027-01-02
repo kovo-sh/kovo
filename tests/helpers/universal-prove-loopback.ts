@@ -191,6 +191,7 @@ function loopbackWsSend(
   origin: string,
   personas: readonly LoopbackPersona[],
   factLog: HostFactLog,
+  hopSpacing: LoopbackProveHostPorts['hopSpacing'],
 ): ProveWebsocketPort {
   const broker = loopbackBroker(t)
   const grant = loopbackGrant(origin, personas)
@@ -206,7 +207,7 @@ function loopbackWsSend(
     actors,
     sessionSecrets(personas),
   )
-  return { kind: 'bound', send }
+  return { kind: 'bound', send: hopSpacing === 'distinct_ms' ? inALaterMs(send) : send }
 }
 
 type HostStamps = ReturnType<
@@ -335,6 +336,15 @@ export interface LoopbackProveHostPorts {
   readonly sensorFaults?: 'injected'
 }
 
+/** `send`, started in a later host millisecond than the one it was called in. */
+const inALaterMs =
+  <A extends unknown[], R>(send: (...hop: A) => Promise<R>) =>
+  async (...hop: A): Promise<R> => {
+    const from = Date.now()
+    while (Date.now() <= from) await new Promise(done => setTimeout(done, 1))
+    return send(...hop)
+  }
+
 /** Fail on any provisioned sensor a round asked that could not answer (`prove-sensor-readiness.ts`). */
 export function assertProvisionedSensorsHealthy(counters: ReadonlyMap<string, number>): void {
   const prefix = 'coding_prove.sensors.degraded.'
@@ -377,14 +387,7 @@ export function loopbackProveHost(
   const factLog = hostStamps === 'recorded' ? new StampedFactLog() : new HostFactLog()
   const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
   const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also, sessions)
-  const brokerSend: typeof wireSend =
-    hopSpacing === 'distinct_ms'
-      ? async (...hop) => {
-          const from = Date.now()
-          while (Date.now() <= from) await new Promise(done => setTimeout(done, 1))
-          return wireSend(...hop)
-        }
-      : wireSend
+  const brokerSend: typeof wireSend = hopSpacing === 'distinct_ms' ? inALaterMs(wireSend) : wireSend
   const recording = bindRecordedEvidence(factLog, brokerSend)
   const counters = new Map<string, number>()
   const host = createCodingProveHost({
@@ -392,7 +395,11 @@ export function loopbackProveHost(
     ...bound,
     ...(browserPort ? { browserPort: browserPort(brokerSend) } : {}),
     ...(sendWebsocket
-      ? { sendWebsocket: recording.websocket(loopbackWsSend(t, origin, personas, factLog)) }
+      ? {
+          sendWebsocket: recording.websocket(
+            loopbackWsSend(t, origin, personas, factLog, hopSpacing),
+          ),
+        }
       : {}),
     runId: LOOPBACK_RUN_ID,
     targetOrigin: origin,
