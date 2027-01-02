@@ -25,10 +25,12 @@ import {
   commands,
   computer,
   EARLIER,
+  linesIn,
   logOf,
   olderCopy,
   PLACED,
   RAW,
+  ranFirst,
   RC,
   RELEASE,
   TOKEN,
@@ -123,25 +125,25 @@ for (const [name, way] of Object.entries(WAYS))
 
 test('an upgrade that moves the server says "upgraded" and names no other command', async t => {
   const pc = await computer(t, { folder: PLACED, version: RELEASE })
-  pc.ran('0.0.6')
+  pc.ran('0.0.8')
   const { stdout } = await pc.upgrade({ json: true })
   const { data, remediation } = JSON.parse(stdout)
-  assert.deepEqual([data.kind, data.from, data.tag], ['upgraded', 'v0.0.6', 'v0.0.7'])
-  assert.equal(data.message, 'Kovo upgraded to v0.0.7.')
+  assert.deepEqual([data.kind, data.from, data.tag], ['upgraded', 'v0.0.8', 'v0.0.9'])
+  assert.equal(data.message, 'Kovo upgraded to v0.0.9.')
   assert.deepEqual(remediation, [])
 
   // The same call once more finds the server where it left it, and says so without a wait for its health.
   const again = JSON.parse((await pc.upgrade({ json: true, wait: false })).stdout).data
   assert.equal(again.kind, 'unchanged')
-  assert.match(again.message, /Kovo is starting at v0\.0\.7, as before/)
+  assert.match(again.message, /Kovo is starting at v0\.0\.9, as before/)
 
-  pc.ran('0.0.6')
-  assert.match((await pc.upgrade()).stdout, /Upgraded Kovo to v0\.0\.7 \(from v0\.0\.6\)/)
+  pc.ran('0.0.8')
+  assert.match((await pc.upgrade()).stdout, /Upgraded Kovo to v0\.0\.9 \(from v0\.0\.8\)/)
 })
 
 test('an upgrade that finishes one that failed half way says "upgraded"', async t => {
   const pc = await computer(t, { folder: PLACED, version: RELEASE })
-  pc.ran('0.0.6')
+  pc.ran('0.0.8')
   pc.docker.upFails = true
   assert.equal(JSON.parse((await pc.upgrade({ json: true })).stdout).status, 'error')
   pc.docker.upFails = false
@@ -149,11 +151,11 @@ test('an upgrade that finishes one that failed half way says "upgraded"', async 
 })
 
 test('an install of one release says so and offers no command', async t => {
-  const pc = await computer(t, { folder: PLACED, version: RELEASE, installRef: 'v0.0.7' })
+  const pc = await computer(t, { folder: PLACED, version: RELEASE, installRef: 'v0.0.9' })
   pc.ran(RELEASE)
   const { data, remediation } = JSON.parse((await pc.upgrade({ json: true })).stdout)
   assert.equal(data.kind, 'unchanged')
-  assert.match(data.message, /this Kovo is pinned to release v0\.0\.7/)
+  assert.match(data.message, /this Kovo is pinned to release v0\.0\.9/)
   assert.deepEqual(remediation, [])
 })
 
@@ -189,17 +191,17 @@ test('the previous CLI rolls the server back; `--tag` of the newer one does not,
   const newer = await computer(t, { folder: PLACED, version: RELEASE })
   newer.ran(RELEASE)
   const before = newer.saved()
-  const refused = JSON.parse((await newer.upgrade({ json: true, tag: 'v0.0.6' })).stdout)
+  const refused = JSON.parse((await newer.upgrade({ json: true, tag: 'v0.0.8' })).stdout)
   assert.equal(refused.status, 'error')
-  assert.match(refused.data.message, /--tag v0\.0\.6 overrides the pin/)
+  assert.match(refused.data.message, /--tag v0\.0\.8 overrides the pin/)
   assert.deepEqual([newer.docker.starts, newer.saved()], [0, before])
 
-  const previous = await computer(t, { folder: NPX, version: '0.0.6' })
+  const previous = await computer(t, { folder: NPX, version: '0.0.8' })
   previous.ran(RELEASE)
   const { data } = JSON.parse((await previous.upgrade({ json: true })).stdout)
   assert.deepEqual(
     [data.kind, data.from, data.tag, previous.docker.starts],
-    ['upgraded', 'v0.0.7', 'v0.0.6', 1],
+    ['upgraded', 'v0.0.9', 'v0.0.8', 1],
   )
 
   for (const path of [join(CLI, 'README.md'), join(CLI, '..', '..', 'README.md')])
@@ -246,13 +248,86 @@ test('a good update can be taken back: it asks first, says what is lost, and nam
   assert.equal(twice.status, 'error')
   assert.match(
     twice.data.message,
-    /There is no copy .*, so Kovo changed nothing\. The version before can open the database as it is\. To install Kovo v0\.0\.6, run/,
+    /There is no copy .*, so Kovo changed nothing\. The version before can open the database as it is\. To install Kovo v0\.0\.8, run/,
   )
   assert.deepEqual([pc.docker.stops, pc.name()], [1, 'before'])
 
   // This version once more: an update like the first one.
   assert.equal((await pc.json()).status, 'ok')
   assert.deepEqual(commands(await pc.json({ back: true, yes: true })).slice(0, 1), [EARLIER])
+})
+
+const npx = (version, platform = 'linux') =>
+  `npx${platform === 'win32' ? '.cmd' : ''} @kovo-sh/cli@${version} up`
+/** Goes back from a healthy update, and gives the answer after the yes. Every command that it names is in `named`. */
+async function wentBack(t, on) {
+  const pc = await updated(t, on)
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  const back = await pc.json({ back: true, yes: true })
+  assert.deepEqual([back.status, pc.name()], ['ok', 'before'], back.data.message)
+  return { pc, back, named: [...commands(back), ...linesIn(back)] }
+}
+
+/** With npx, a `kovo` line in an answer is printed as one of the newer Kovo (`which-kovo.mjs`). */
+const startsNewer = line => /^kovo up\b/.test(line) || line.includes(RELEASE)
+
+for (const platform of ['linux', 'win32'])
+  for (const [how, folder] of Object.entries({ 'with npx': NPX, 'in ~/.kovo/cli': PLACED }))
+    test(`0.0.6 was updated by a newer Kovo ${how} (${platform}): going back names it and the npx line that starts it, each time`, async t => {
+      const { pc, back, named } = await wentBack(t, { folder, platform, ran: ranFirst })
+      const line = `${npx('0.0.6', platform)} --dir ${pc.home}`
+      assert.deepEqual(commands(back), [line])
+      assert.ok(back.data.message.includes(`To install Kovo v0.0.6, run \`${line}\``))
+      assert.deepEqual(named.filter(startsNewer), [])
+      // Only an installed one is still there for the next command.
+      assert.equal(named.includes('kovo uninstall'), folder === PLACED, back.data.message)
+      assert.equal(/stays installed/.test(back.data.message), folder === PLACED)
+
+      // 0.0.6 started, and was updated once more.
+      ranFirst(pc)
+      assert.equal((await pc.json()).data.kind, 'upgraded')
+      assert.deepEqual(commands(await pc.json({ back: true, yes: true })), [line])
+    })
+
+test('a prerelease that has the installer comes back as it was installed', async t => {
+  for (const version of ['0.0.7-rc.1', '0.0.7-rc.3'])
+    for (const folder of [NPX, PLACED]) {
+      const { pc, back } = await wentBack(t, { folder, ran: pc => pc.ran(version) })
+      const installs = `curl -fsSL ${RAW}/v${version}/install/install.sh | KOVO_INSTALL_REF=v${version} sh -s -- --no-setup`
+      const lines = {
+        [NPX]: [`${npx(version)} --dir ${pc.home}`],
+        [PLACED]: [installs, `kovo up --dir ${pc.home} --json`],
+      }
+      assert.deepEqual(commands(back), lines[folder])
+      assert.doesNotMatch(back.data.message, /stays installed/)
+    }
+})
+
+/** What 0.0.7-rc.1 and 0.0.7-rc.3 leave of an update from 0.0.6: nothing names it, and only rc.3 keeps the form of its database. */
+const LEFT_BY = {
+  '0.0.7-rc.1': {},
+  '0.0.7-rc.3': { formerServers: { from: null, byForm: {} } },
+}
+test('0.0.6 was updated by a prerelease that did not write it down: the answer says what the user has to do, in no line of the newer one', async t => {
+  for (const [version, left] of Object.entries(LEFT_BY))
+    for (const [folder, platform] of [
+      [NPX, 'linux'],
+      [PLACED, 'linux'],
+      [NPX, 'win32'],
+    ]) {
+      const pc = await updated(t, { folder, platform, ran: ranFirst })
+      // The server of the prerelease changes the database, and this is how its command leaves its notes.
+      new Store(pc.docker.data).close()
+      pc.ran(version)
+      pc.writeState(pc.home, left)
+      const back = await pc.json({ back: true, yes: true })
+      assert.deepEqual([back.status, pc.name()], ['ok', 'before'], back.data.message)
+      const line = `${npx('<version>', platform)} --dir ${pc.home}`
+      assert.match(back.data.message, /does not know which version that was: `docker image ls/)
+      assert.ok(back.data.message.includes(line), back.data.message)
+      assert.deepEqual(linesIn(back).filter(startsNewer), [])
+      assert.equal(linesIn(back).includes('kovo uninstall'), folder === PLACED)
+    }
 })
 
 test('a failed update names --back only when it changed the database, also when it is tried again', async t => {
@@ -262,7 +337,7 @@ test('a failed update names --back only when it changed the database, also when 
   assert.equal(same.status, 'error')
   assert.match(
     same.data.message,
-    /did not change Kovo's database, so going back needs no more than the version before\. To install Kovo v0\.0\.6, run/,
+    /did not change Kovo's database, so going back needs no more than the version before\. To install Kovo v0\.0\.8, run/,
   )
   assert.deepEqual(commands(same), [EARLIER, `kovo up --dir ${pc.home} --json`])
 
@@ -295,7 +370,7 @@ test('an update without room for the copy stops before it touches the server', a
     /^Kovo left its database as it is, .* is missing on the disk with Kovo's data\.$/,
   )
   assert.deepEqual([pc.docker.starts, pc.saved().tag, pc.name()], [0, before.tag, 'before'])
-  assert.match(readFileSync(pin, 'utf8'), /kovo:v0\.0\.6/)
+  assert.match(readFileSync(pin, 'utf8'), /kovo:v0\.0\.8/)
   assert.deepEqual(pc.files(), ['kovo.sqlite'])
   pc.docker.room = Infinity
   assert.equal((await pc.json()).data.kind, 'upgraded')
@@ -661,7 +736,7 @@ test('the way back that a failed update names does not take back the update befo
     assert.equal(question.status, 'needs_human')
     await pc.json({ back: true, yes: true })
   }
-  assert.equal(pc.name(), 'work of 0.0.6', `after following: ${named.join(' ; ')}`)
+  assert.equal(pc.name(), 'work of 0.0.8', `after following: ${named.join(' ; ')}`)
   assert.equal(named[0]?.replace(/ --json$/, ''), EARLIER)
 
   // Who goes back all the same gets the same answer, and the old copy stays where it is.
@@ -670,5 +745,5 @@ test('the way back that a failed update names does not take back the update befo
     back.data.message,
     /the one of 2026-01-02 03:04 UTC is from an update before it, so Kovo only stopped its server\. The version before can open/,
   )
-  assert.equal(pc.name(), 'work of 0.0.6')
+  assert.equal(pc.name(), 'work of 0.0.8')
 })

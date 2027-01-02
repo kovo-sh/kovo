@@ -29,7 +29,7 @@ import { killedAtWrite } from './killed-at-write.ts'
 
 export const CLI = join(import.meta.dirname, '..', '..', 'packages', 'cli')
 export const RAW = 'https://raw.githubusercontent.com/kovo-sh/kovo'
-export const [RELEASE, RC] = ['0.0.7', '0.0.7-rc.1']
+export const [RELEASE, RC] = ['0.0.9', '0.0.9-rc.1']
 const URL_HERE = 'http://127.0.0.1:8000'
 export const PLACED = '.kovo/cli'
 
@@ -274,10 +274,21 @@ export async function computer(
   return { home, homedir, docker, upgrade, ran, saved, load, writeState }
 }
 
-/** Kovo 0.0.6 ran on a database of the form before; then this one, 0.0.7, was installed. */
-export async function updated(t) {
-  const pc = await computer(t, { folder: PLACED, version: RELEASE })
-  pc.ran('0.0.6')
+/**
+ * `kovo-cli.json` as the published Kovo 0.0.6 leaves it, which writes no more than this into it, and keeps what is there. It came before
+ * the installer, and before the record of the server that runs.
+ */
+export function ranFirst({ home, saved }) {
+  const images = { kovoImage: 'ghcr.io/kovo-sh/kovo:v0.0.6' }
+  const own = { tag: 'v0.0.6', port: 8000, bind: '127.0.0.1', project: 'kovo', cliVersion: '0.0.6' }
+  const state = { ...saved(), ...images, workerImage: 'ghcr.io/kovo-sh/kovo-worker:v0.0.6', ...own }
+  writeFileSync(join(home, 'kovo-cli.json'), JSON.stringify(state))
+}
+
+/** Kovo 0.0.8 ran on a database of the form before; then this one, 0.0.9, was installed. `ran`: what ran instead; `on`: the computer. */
+export async function updated(t, { ran = pc => pc.ran('0.0.8'), ...on } = {}) {
+  const pc = await computer(t, { folder: PLACED, version: RELEASE, ...on })
+  ran(pc)
   const data = mkdtempSync(join(tmpdir(), 'kovo-upgrade-data-'))
   t.after(() => rmSync(data, { recursive: true, force: true }))
   new Store(data).close()
@@ -301,7 +312,7 @@ export async function updated(t) {
   return { ...pc, json, sql, name, files }
 }
 export const commands = ({ remediation }) => remediation.map(fix => fix.command).filter(Boolean)
-export const EARLIER = `curl -fsSL ${RAW}/v0.0.6/install/install.sh | KOVO_INSTALL_REF=v0.0.6 sh -s -- --no-setup`
+export const EARLIER = `curl -fsSL ${RAW}/v0.0.8/install/install.sh | KOVO_INSTALL_REF=v0.0.8 sh -s -- --no-setup`
 
 export const TOKEN = 'c0ffee'.repeat(11).slice(0, 64)
 /** What Docker has of a server that ended with this error, as Node prints one that nobody caught. */
@@ -339,7 +350,7 @@ export function olderCopy(t, pc, form) {
   said.mock.restore()
   client.close()
   utimesSync(`${path}.form-${form - 1}`, LONG_AGO, LONG_AGO)
-  pc.sql("UPDATE workspaces SET name = 'work of 0.0.6'")
+  pc.sql("UPDATE workspaces SET name = 'work of 0.0.8'")
 }
 
 const CUT_OFF = Symbol('cut off')
@@ -355,7 +366,7 @@ export const UNSEEN = {
   'a wait that ran out': (pc, flags) => pc.json(flags),
 }
 
-/** Kovo 0.0.5 on a database; then 0.0.6 and 0.0.7 are installed on that computer. `reset` begins anew, with these forms. */
+/** Kovo 0.0.7 on a database; then 0.0.8 and 0.0.9 are installed on that computer. `reset` begins anew, with these forms. */
 export async function threeVersions(t) {
   const forms = {}
   const of = async (version, onto = null) => {
@@ -364,9 +375,9 @@ export async function threeVersions(t) {
       JSON.parse((await pc.upgrade({ json: true, ...flags }, more)).stdout)
     return { ...pc, json }
   }
-  const second = await of('0.0.6')
-  const third = await of('0.0.7', second)
-  const first = await of('0.0.5', second)
+  const second = await of('0.0.8')
+  const third = await of('0.0.9', second)
+  const first = await of('0.0.7', second)
   const { home, homedir, docker } = second
   docker.data = join(homedir, 'data')
   const path = join(docker.data, 'kovo.sqlite')
@@ -378,7 +389,7 @@ export async function threeVersions(t) {
     return rows
   }
   sql("UPDATE workspaces SET name = 'before'")
-  second.ran('0.0.5')
+  second.ran('0.0.7')
   const kept = `${homedir}-new`
   t.after(() => rmSync(kept, { recursive: true, force: true }))
   const folders = [home, docker.data].map((folder, i) => [folder, join(kept, `${i}`)])
@@ -400,7 +411,7 @@ export async function threeVersions(t) {
       rmSync(to, { recursive: true, force: true })
       cpSync(from, to, { recursive: true })
     }
-    ;[forms['0.0.5'], forms['0.0.6'], forms['0.0.7']] = of
+    ;[forms['0.0.7'], forms['0.0.8'], forms['0.0.9']] = of
     sql(`PRAGMA user_version = ${of[0]}`)
     Object.assign(docker, calm, { log: [], ran: null })
   }
@@ -428,7 +439,7 @@ export async function followFirst(pc, answer) {
 }
 
 export const N = STORE_SCHEMA_VERSION
-/** What is true of each answer about a failed 0.0.7, whatever was before. */
+/** What is true of each answer about a failed 0.0.9, whatever was before. */
 export function saysWhatIs(pc, { data: { message } }, formBefore, about) {
   assert.doesNotMatch(message, /there is no copy/i, about)
   const isChanged = pc.form() !== formBefore

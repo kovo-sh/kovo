@@ -23,7 +23,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { refuseWhileScanning, UncheckedScansError } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { earlierKovo } from './install-behind.mjs'
+import { earlierKovo, isBeforeInstaller } from './install-behind.mjs'
 import { checkHealth, resolveHome } from './rpc.mjs'
 import { olderNeedsFolders, usersFilesInMachine } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
@@ -82,13 +82,22 @@ async function onDatabase(ctx, config, action) {
 }
 
 /**
+ * The state with the server that runs. A release from before the installer writes down its tag only, and leaves what is there about a
+ * server as it was: nothing, or null after a way back.
+ * @param {Record<string, any>} state @returns {Record<string, any>}
+ */
+const withFirstServer = state => (!state.server && isBeforeInstaller(state.tag ?? '')
+  ? { ...state, server: { pinned: { kind: 'release', tag: state.tag } } }
+  : state)
+
+/**
  * Before the server of another version starts: refuse one that would not open the database, or has no room for the copy, while the
  * server from before is still untouched; and remember that one. The pin file names the new image already, and the state does not yet.
  * @param {object} ctx @param {StackConfig} config @param {(line: string) => void} say
  */
 export async function beforeNewServer(ctx, config, say) {
   const { home } = config
-  const before = readState(home)
+  const before = withFirstServer(readState(home))
   if (before.tag === undefined) return
   const healthy = await healthyServer(ctx, config)
   const isHere = isDeepStrictEqual(before.server?.pinned, config.pin)
@@ -299,22 +308,27 @@ const isUpdated = ({ home }, { own, opens }, form) =>
  */
 async function installEarlier(ctx, config, flags, pin) {
   const start = kovoCommand(['up', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
+  if (pin !== undefined && isDeepStrictEqual(pin, config.pin)) {
+    const { name } = earlierKovo(ctx, pin)
+    return { text: `This is ${name}, which fits: start it with \`${start}\`.`, fixes: [{ text: 'Start Kovo', command: start }] }
+  }
+  const { kind, name, command: line } = earlierKovo(ctx, pin)
+  const command = kind === 'installs' ? line : `${line}${start.slice('kovo up'.length)}`
+  const then = kind === 'installs' ? `, then \`${start}\`.` : ', which starts it too.'
+  const stays = kind === 'runs_beside'
+    ? ` This newer Kovo stays installed, and its next start would update Kovo and its database again. Once ${name} works, \`kovo uninstall\` ` +
+      `removes this one and keeps the data. That stops the server, so run the line of ${name} once more after it.`
+    : ''
   if (pin === undefined) {
     const images = await dockerLine(ctx, config, ['image', 'ls', KOVO_IMAGE_REPOSITORY])
     return {
-      text: `Kovo does not know which version that was: \`${images}\` lists those that are still there. Install the version you had ` +
-        `before, then run \`${start}\`.`,
+      text: `Kovo does not know which version that was: \`${images}\` lists those that are still there. Put the number of the ` +
+        `version you had before in place of <version>, and run \`${command}\`${then}${stays}`,
       fixes: [{ text: 'See which versions of Kovo ran here', command: images }],
     }
   }
-  const { name, command, starts } = earlierKovo(ctx, pin)
-  if (isDeepStrictEqual(pin, config.pin)) {
-    return { text: `This is ${name}, which fits: start it with \`${start}\`.`, fixes: [{ text: 'Start Kovo', command: start }] }
-  }
-  const install = { text: `Install ${name}`, command: starts ? `${command}${start.slice('kovo up'.length)}` : command }
-  const text = `To install ${name}, run \`${install.command}\``
-  if (starts) return { text: `${text}, which starts it too.`, fixes: [install] }
-  return { text: `${text}, then \`${start}\`.`, fixes: [install, { text: 'Then start it', command: start }] }
+  const fixes = [{ text: `Install ${name}`, command }, ...(kind === 'installs' ? [{ text: 'Then start it', command: start }] : [])]
+  return { text: `To install ${name}, run \`${command}\`${then}${stays}`, fixes }
 }
 
 /** {@link installEarlier} for the version to go back to with this form, and for another one that may open the database too. */

@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { npmProgram } from './npm-program.mjs'
 import { commandOnPath } from './util.mjs'
-import { CLI_VERSION, INSTALL_DIR, installedRelease, installSource, isNpxRun, isPlaced } from './version.mjs'
+import { CLI_VERSION, compareVersions, INSTALL_DIR, installedRelease, installSource, isNpxRun, isPlaced } from './version.mjs'
 
 const SHOWN_MARKER = '.install-behind-shown'
 
@@ -97,21 +97,32 @@ export function updateWay(ctx, newer = 'unknown') {
 }
 
 /**
- * The line that installs the Kovo of an earlier server pin, the way this one was installed, and that Kovo's name. After it `kovo up`
- * starts the server (`starts: false`); `npx` runs the older CLI at once, and its line starts the server too.
- * @param {InstallCtx} ctx @param {import('./version.mjs').ServerPin} pin @returns {{ name: string, command: string, starts: boolean }}
+ * Is this the tag of a release from before v0.0.7-rc.1? Those have no installer script, and do not write down which server they started.
+ * @param {string} tag
+ */
+export const isBeforeInstaller = tag => /^v\d+\.\d+\.\d+/.test(tag) && compareVersions(tag, '0.0.7') < 0
+
+/**
+ * The line that gets the Kovo of an earlier server pin, the way this one was installed where that Kovo can be, and that Kovo's name.
+ * `installs`: in place of this one, and `kovo up` starts the server then; `runs`: npx runs it at once, and the line starts the server
+ * too; `runs_beside`: the same, and this Kovo stays installed.
+ * @param {InstallCtx} ctx @param {import('./version.mjs').ServerPin | undefined} pin undefined: nobody knows it, so the line has
+ *   `<version>` in its place @returns {{ kind: 'installs' | 'runs' | 'runs_beside', name: string, command: string }}
  */
 export function earlierKovo(ctx, pin) {
-  if (pin.kind !== 'release') {
+  if (pin !== undefined && pin.kind !== 'release') {
     const commit = pin.kind === 'exact' ? pin.commit : (pin.cliCommit ?? pin.imageCommit)
-    return { name: `the Kovo of commit ${commit.slice(0, 12)}`, command: reinstallCommand(ctx, commit), starts: false }
+    return { kind: 'installs', name: `the Kovo of commit ${commit.slice(0, 12)}`, command: reinstallCommand(ctx, commit) }
   }
-  const name = `Kovo ${pin.tag}`
-  const { kind } = updateWay(ctx)
-  const version = `@kovo-sh/cli@${pin.tag.replace(/^v/, '')}`
-  if (kind === 'npm_global') return { name, command: `${npmProgram(ctx, 'npm')} install -g ${version}`, starts: false }
-  if (kind === 'npx_run') return { name, command: `${npmProgram(ctx, 'npx')} ${version} up`, starts: true }
-  return { name, command: reinstallCommand(ctx, pin.tag), starts: false }
+  const name = pin === undefined ? 'that version' : `Kovo ${pin.tag}`
+  const way = updateWay(ctx).kind
+  const version = `@kovo-sh/cli@${pin === undefined ? '<version>' : pin.tag.replace(/^v/, '')}`
+  if (way === 'npm_global') return { kind: 'installs', name, command: `${npmProgram(ctx, 'npm')} install -g ${version}` }
+  const isNpx = way === 'npx_run'
+  if (!isNpx && pin !== undefined && !isBeforeInstaller(pin.tag)) {
+    return { kind: 'installs', name, command: reinstallCommand(ctx, pin.tag) }
+  }
+  return { kind: isNpx ? 'runs' : 'runs_beside', name, command: `${npmProgram(ctx, 'npx')} ${version} up` }
 }
 
 /** How an install that names one commit or release gets another Kovo. @param {string} what */
