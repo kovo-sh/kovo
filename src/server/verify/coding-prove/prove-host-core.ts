@@ -31,6 +31,7 @@ import { sandboxPersonaViewOf } from './sandbox-persona-view.ts'
 import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
   hostPersonaSessionSend,
+  hostPersonaSessionWs,
   roundPersonasOf,
   roundExternalSignInsOf,
   sendablePersonasOf,
@@ -336,6 +337,10 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
   )
   allowedSet.add(targetOrigin)
   const hostPersonaSessions: HostPersonaSessions = new Map()
+  const hopCustody = {
+    evidence: opts.evidence,
+    onCounter: (name: string) => opts.onCounter?.(name),
+  }
   // One run-scoped HMAC key per host (released with the host): fingerprints never compare across runs.
   const wireCustody = new BrokerWireAuthCustody()
   return {
@@ -347,10 +352,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     uncoveredOrigins: new Set(opts.uncoveredOrigins),
     guestEntryPages: opts.guestEntryPages ?? (() => []),
     // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.
-    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, {
-      evidence: opts.evidence,
-      onCounter: name => opts.onCounter?.(name),
-    }),
+    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, hopCustody),
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     sourceRepo: opts.sourceRepo,
@@ -387,7 +389,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),
     outOfRootReadbacks: new Map(),
-    ws: opts.sendWebsocket,
+    ws: hostPersonaSessionWs(opts.sendWebsocket, hostPersonaSessions, hopCustody),
     credentialVault: opts.credentialVault,
     bindWireValue: value => wireCustody.bind(opts.runId, value),
     runLedger: new RunLedger(),
@@ -431,20 +433,18 @@ export function nonceRecipientOf(core: ProveHostCore, persona: string): NonceRec
 
 /**
  * The credential fingerprint one recorded exchange of `persona` carries: the exchange's own broker attestation (also
- * remembered as the persona's latest), else the persona's configured attestation; a transport that attests no credential
- * of its own (`ws` upgrade) also takes the persona's run-observed wire attestation. Unauthenticated => `null`. An
+ * remembered as the persona's latest), else the persona's configured attestation; a `ws` upgrade its broker port
+ * attested nothing for also takes the persona's run-observed wire attestation. Unauthenticated => `null`. An
  * authenticated exchange with no attestation fails closed (`credential_fingerprint_unattested`), never synthesized.
  */
 export function exchangeCredentialFingerprintOf(
   core: ProveHostCore,
   persona: string,
-  channel:
-    | { readonly kind: 'http'; readonly attested: string | undefined }
-    | { readonly kind: 'ws' },
+  channel: { readonly kind: 'http' | 'ws'; readonly attested: string | undefined },
 ): Result<string | null, NoAnswer> {
   const pInfo = personaInfoOf(core, persona)
   if (!pInfo.authenticated) return ok(null)
-  if (channel.kind === 'http' && channel.attested) {
+  if (channel.attested) {
     core.attestedCredentials.set(pInfo.id, channel.attested)
     return ok(channel.attested)
   }
@@ -454,7 +454,7 @@ export function exchangeCredentialFingerprintOf(
   core.onCounter?.('coding_prove.credential_fingerprint_unattested')
   const why =
     channel.kind === 'ws'
-      ? 'a WebSocket upgrade attests no credential of its own: send one user.fetch as this persona first'
+      ? 'the upgrade carried no credential the broker could attest: send one user.fetch as this persona first'
       : 'unattested transport or credential-less wire'
   return err(
     noAnswer(
