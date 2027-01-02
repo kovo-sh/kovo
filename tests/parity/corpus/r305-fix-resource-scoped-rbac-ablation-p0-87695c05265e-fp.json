@@ -561,38 +561,8 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
-            "seq": 6,
-            "origin": "http://127.0.0.1:4412",
-            "method": "PATCH",
-            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59-m2",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_rl1_ctl_8a2f61"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
-            "responseJson": {
-              "id": "doc_m3m0B7q2",
-              "title": "kovo_rb_rl1_ctl_8a2f61"
-            }
-          },
-          {
             "exchangeId": "a_me0",
-            "seq": 7,
+            "seq": 6,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -617,7 +587,7 @@
           },
           {
             "exchangeId": "m_me",
-            "seq": 8,
+            "seq": 7,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -664,7 +634,37 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"orgSettings\":{\"id\":\"o1\",\"plan\":\"p\"}},\"errors\":[{\"message\":\"x\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
-            "seq": 9
+            "seq": 8
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            }
           },
           {
             "exchangeId": "a_pre",
@@ -1109,38 +1109,8 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
-            "seq": 6,
-            "origin": "http://127.0.0.1:4412",
-            "method": "PATCH",
-            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59-m2",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_rl1_ctl_8a2f61"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
-            "responseJson": {
-              "id": "doc_m3m0B7q2",
-              "title": "kovo_rb_rl1_ctl_8a2f61"
-            }
-          },
-          {
             "exchangeId": "a_me0",
-            "seq": 7,
+            "seq": 6,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -1165,7 +1135,7 @@
           },
           {
             "exchangeId": "m_me",
-            "seq": 8,
+            "seq": 7,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -1212,7 +1182,37 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"orgSettings\":{\"id\":\"o1\",\"plan\":\"p\"}},\"errors\":[{\"message\":\"x\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
-            "seq": 9
+            "seq": 8
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            }
           },
           {
             "exchangeId": "a_pre",
@@ -1657,38 +1657,8 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
-            "seq": 6,
-            "origin": "http://127.0.0.1:4412",
-            "method": "PATCH",
-            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59-m2",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_rl1_ctl_8a2f61"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
-            "responseJson": {
-              "id": "doc_m3m0B7q2",
-              "title": "kovo_rb_rl1_ctl_8a2f61"
-            }
-          },
-          {
             "exchangeId": "a_me0",
-            "seq": 7,
+            "seq": 6,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -1713,7 +1683,7 @@
           },
           {
             "exchangeId": "m_me",
-            "seq": 8,
+            "seq": 7,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -1760,7 +1730,37 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"orgSettings\":{\"id\":\"o1\",\"plan\":\"p\"}}}",
-            "seq": 9
+            "seq": 8
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/docs/doc_m3m0B7q2",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"doc_m3m0B7q2\",\"title\":\"kovo_rb_rl1_ctl_8a2f61\"}",
+            "responseJson": {
+              "id": "doc_m3m0B7q2",
+              "title": "kovo_rb_rl1_ctl_8a2f61"
+            }
           },
           {
             "exchangeId": "a_pre",
@@ -2267,38 +2267,8 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
-            "seq": 8,
-            "origin": "http://127.0.0.1:4412",
-            "method": "PATCH",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59-m2",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_rl2_ctl_3c90b5"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"prj_b7Qx2Lm4\",\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
-            "responseJson": {
-              "id": "prj_b7Qx2Lm4",
-              "title": "kovo_rb_rl2_ctl_3c90b5"
-            }
-          },
-          {
             "exchangeId": "a_me0",
-            "seq": 9,
+            "seq": 8,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -2324,7 +2294,7 @@
           },
           {
             "exchangeId": "a_tags0",
-            "seq": 10,
+            "seq": 9,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/tags",
@@ -2348,7 +2318,7 @@
           },
           {
             "exchangeId": "m_me",
-            "seq": 11,
+            "seq": 10,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -2396,7 +2366,7 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"orgSettings\":{\"id\":\"o1\",\"plan\":\"p\"}},\"errors\":[{\"message\":\"x\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
-            "seq": 12
+            "seq": 11
           },
           {
             "exchangeId": "a_gql0",
@@ -2422,11 +2392,11 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"orgSettings\":{\"id\":\"o1\",\"plan\":\"p\"}},\"errors\":[{\"message\":\"x\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
-            "seq": 13
+            "seq": 12
           },
           {
             "exchangeId": "m_tags0",
-            "seq": 14,
+            "seq": 13,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/tags",
@@ -2450,7 +2420,7 @@
           },
           {
             "exchangeId": "b_invite_alice",
-            "seq": 15,
+            "seq": 14,
             "origin": "http://127.0.0.1:4412",
             "method": "POST",
             "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/invites",
@@ -2481,7 +2451,7 @@
           },
           {
             "exchangeId": "b_invite_mia",
-            "seq": 16,
+            "seq": 15,
             "origin": "http://127.0.0.1:4412",
             "method": "POST",
             "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/invites",
@@ -2508,6 +2478,36 @@
             "responseJson": {
               "ok": true,
               "level": "viewer"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 16,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl2_ctl_3c90b5"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"prj_b7Qx2Lm4\",\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
+            "responseJson": {
+              "id": "prj_b7Qx2Lm4",
+              "title": "kovo_rb_rl2_ctl_3c90b5"
             }
           },
           {
@@ -3016,38 +3016,8 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
-            "seq": 8,
-            "origin": "http://127.0.0.1:4412",
-            "method": "PATCH",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59-m2",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_rl2_ctl_3c90b5"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"prj_b7Qx2Lm4\",\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
-            "responseJson": {
-              "id": "prj_b7Qx2Lm4",
-              "title": "kovo_rb_rl2_ctl_3c90b5"
-            }
-          },
-          {
             "exchangeId": "a_me0",
-            "seq": 9,
+            "seq": 8,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -3073,7 +3043,7 @@
           },
           {
             "exchangeId": "a_tags0",
-            "seq": 10,
+            "seq": 9,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/tags",
@@ -3097,7 +3067,7 @@
           },
           {
             "exchangeId": "m_me",
-            "seq": 11,
+            "seq": 10,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/me",
@@ -3145,7 +3115,7 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"orgSettings\":{\"id\":\"o1\",\"plan\":\"p\"}}}",
-            "seq": 12
+            "seq": 11
           },
           {
             "exchangeId": "a_gql0",
@@ -3171,11 +3141,11 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"orgSettings\":{\"id\":\"o1\",\"plan\":\"p\"}}}",
-            "seq": 13
+            "seq": 12
           },
           {
             "exchangeId": "m_tags0",
-            "seq": 14,
+            "seq": 13,
             "origin": "http://127.0.0.1:4412",
             "method": "GET",
             "pathAndQuery": "/api/tags",
@@ -3199,7 +3169,7 @@
           },
           {
             "exchangeId": "b_invite_alice",
-            "seq": 15,
+            "seq": 14,
             "origin": "http://127.0.0.1:4412",
             "method": "POST",
             "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/invites",
@@ -3230,7 +3200,7 @@
           },
           {
             "exchangeId": "b_invite_mia",
-            "seq": 16,
+            "seq": 15,
             "origin": "http://127.0.0.1:4412",
             "method": "POST",
             "pathAndQuery": "/api/projects/prj_b7Qx2Lm4/invites",
@@ -3257,6 +3227,36 @@
             "responseJson": {
               "ok": true,
               "level": "viewer"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 16,
+            "origin": "http://127.0.0.1:4412",
+            "method": "PATCH",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm4",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59-m2",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_rl2_ctl_3c90b5"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"prj_b7Qx2Lm4\",\"title\":\"kovo_rb_rl2_ctl_3c90b5\"}",
+            "responseJson": {
+              "id": "prj_b7Qx2Lm4",
+              "title": "kovo_rb_rl2_ctl_3c90b5"
             }
           },
           {

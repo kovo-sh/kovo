@@ -100,6 +100,7 @@ import {
   contentBody,
   frameResponseWireBody,
   isRevalidationCandidate,
+  isRevalidationValidator,
   revalidatedBody,
   type ResponseFrame,
   decodeRawWireJson,
@@ -445,7 +446,7 @@ function sealView(
   excluded: ReadonlyMap<string, UnobservedRejectSuffix>,
   auth: ReadonlyMap<string, SealedWireAuthCustody>,
 ): EvidenceView {
-  const exchanges = inheritRevalidatedContent(sealed)
+  const exchanges = inheritRevalidatedContent(sealed, custody)
   const slots = new WeakMap<object, Slot>()
   const byId = new Map<string, AttestedExchangeRef>()
   for (const x of exchanges) {
@@ -463,7 +464,7 @@ function sealView(
     slots.set(ref, {
       kind: 'exchange',
       x,
-      arm: { seq: x.seq, hostOrder: hostOrderOf(x.sent, x.done) },
+      arm: windowArm(x),
       req: 'request' in x ? observedRequest(x.request) : null,
       wire: 'wire' in x ? x.wire : null,
       auth: auth.get(x.exchangeId) ?? null,
@@ -480,26 +481,7 @@ function sealView(
     if (slot?.kind !== 'exchange') throw new EvidenceViewForeignRefError(operation)
     return slot
   }
-  /**
-   * Same-epoch arms only. Live custody needs every arm stamped; legacy host-window custody needs all or none stamped
-   * (a partially stamped comparison is unordered); offline snapshots keep host-window's own seq fallback.
-   */
-  const orderable = (arms: readonly Placed[]): boolean => {
-    if (!arms.every(p => p.x.epoch.id === arms[0]?.x.epoch.id)) return false
-    const stamped = arms.filter(p => p.arm.hostOrder !== null).length
-    // R3-05: a malformed stamp (one side only, `sent >= done`) is still a stamp, never a licence for the seq fallback.
-    const unstamped = arms.filter(p => p.x.sent === null && p.x.done === null).length
-    switch (custody) {
-      case 'live_custody':
-        return stamped === arms.length
-      case 'legacy_host_window':
-        return unstamped === arms.length || stamped === arms.length
-      case 'offline_snapshot':
-        return true
-      default:
-        return assertNeverCustody(custody)
-    }
-  }
+  const orderable = (arms: readonly Placed[]): boolean => orderableArms(custody, arms)
   const read = <T>(att: Attested<T>): T => {
     const slot = slots.get(att)
     if (slot?.kind !== 'value') throw new EvidenceViewForeignRefError('read')
@@ -750,22 +732,77 @@ const windowArm = (x: SealInput): WindowArm => ({
   seq: x.seq,
   hostOrder: hostOrderOf(x.sent, x.done),
 })
+type OrderArm = Pick<Placed, 'x' | 'arm'>
+/**
+ * Same-epoch arms only. Live custody needs every arm stamped; legacy host-window custody needs all or none stamped
+ * (a partially stamped comparison is unordered); offline snapshots keep host-window's own seq fallback.
+ */
+function orderableArms(custody: Custody, arms: readonly OrderArm[]): boolean {
+  if (!arms.every(p => p.x.epoch.id === arms[0]?.x.epoch.id)) return false
+  const stamped = arms.filter(p => p.arm.hostOrder !== null).length
+  // R3-05: a malformed stamp (one side only, `sent >= done`) is still a stamp, never a licence for the seq fallback.
+  const unstamped = arms.filter(p => p.x.sent === null && p.x.done === null).length
+  switch (custody) {
+    case 'live_custody':
+      return stamped === arms.length
+    case 'legacy_host_window':
+      return unstamped === arms.length || stamped === arms.length
+    case 'offline_snapshot':
+      return true
+    default:
+      return assertNeverCustody(custody)
+  }
+}
+
+const sameEpochTarget = (x: SealInputCarriedExchange, y: SealInput): boolean =>
+  y.epoch.id === x.epoch.id &&
+  y.target === x.target &&
+  (!('request' in y) || y.request.origin === x.request.origin)
+
+/** The `304` asked for the same representation: equal non-credential request headers apart from its own validators. */
+function sameSelection(x: SealInputCarriedExchange, y: SealInputCarriedExchange): boolean {
+  const plane = (e: SealInputCarriedExchange) => {
+    const lines = (e.wire.requestHeaders ?? []).filter(([n]) => !isRevalidationValidator(n))
+    const names = new Set(lines.map(([n]) => n.trim().toLowerCase()))
+    // A repeated header is two readings: it compares equal to nothing.
+    if (e.wire.requestHeaders === null || names.size !== lines.length) return null
+    return {
+      requestHeaders: Object.fromEntries(lines),
+      attestedAuthHeaders: e.request.attestedAuthHeaders,
+    }
+  }
+  const [a, b] = [plane(x), plane(y)]
+  return a !== null && b !== null && nonCredHeadersMatch(a, b)
+}
+
 /**
  * Resolves every `304` frame's issuer over the sealed exchanges (raw custody reads stay inside the seal): the one
- * candidate that surely completed before the `304` was sent and after every other such candidate; concurrent or
- * unordered candidates leave no issuer, so the `304` stays blind.
+ * candidate that surely completed before the `304` was sent and after every other such candidate. The `304` stays blind
+ * when candidates are unordered, or when any same-target exchange (a concurrent `403`, a write) is not surely before or
+ * after it under the view's own custody: a malformed or missing stamp never falls back to `seq`.
  */
-function inheritRevalidatedContent(sealed: readonly SealInput[]): readonly SealInput[] {
-  const carried = sealed.filter((x): x is SealInputCarriedExchange => 'wire' in x)
-  return sealed.map(x => {
+function inheritRevalidatedContent(
+  sealed: readonly SealInput[],
+  custody: Custody,
+): readonly SealInput[] {
+  const arms = sealed.map(x => ({ x, arm: windowArm(x) }))
+  const before = (a: OrderArm, b: OrderArm): boolean =>
+    orderableArms(custody, [a, b]) && precedes(a.arm, b.arm)
+  return arms.map(at => {
+    const { x } = at
     if (!('wire' in x) || x.responseBody.kind !== 'framed_no_content') return x
-    const before = carried.filter(
-      y => isRevalidationCandidate(x, y) && precedes(windowArm(y), windowArm(x)),
+    const peers = arms.filter(y => y !== at && sameEpochTarget(x, y.x))
+    if (peers.some(y => !before(y, at) && !before(at, y))) return x
+    const earlier = peers.flatMap(y =>
+      'wire' in y.x && isRevalidationCandidate(x, y.x) && before(y, at)
+        ? [{ x: y.x, arm: y.arm }]
+        : [],
     )
-    const latest = before.find(c =>
-      before.every(d => d === c || precedes(windowArm(d), windowArm(c))),
-    )
-    const issuer = latest === undefined ? null : { exchange: latest, body: latest.responseBody }
+    const latest = earlier.find(c => earlier.every(d => d === c || before(d, c)))?.x
+    const issuer =
+      latest !== undefined && sameSelection(x, latest)
+        ? { exchange: latest, body: latest.responseBody }
+        : null
     const responseBody = revalidatedBody(x.responseBody, x, issuer)
     return responseBody === x.responseBody ? x : { ...x, responseBody }
   })

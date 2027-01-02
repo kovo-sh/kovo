@@ -535,8 +535,58 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
+            "exchangeId": "a_me0",
             "seq": 6,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "m_me",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_m1a0x9",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 8,
             "origin": "http://127.0.0.1:4412",
             "method": "PATCH",
             "pathAndQuery": "/api/docs/doc_m3m0B7q2",
@@ -562,56 +612,6 @@
             "responseJson": {
               "id": "doc_m3m0B7q2",
               "title": "kovo_rb_c60_ctl_8a2f61"
-            }
-          },
-          {
-            "exchangeId": "a_me0",
-            "seq": 7,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=alice-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_al1c3e",
-              "org": "org_77"
-            }
-          },
-          {
-            "exchangeId": "m_me",
-            "seq": 8,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "mia",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=mia-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_m1a0x9",
-              "org": "org_77"
             }
           },
           {
@@ -1055,8 +1055,58 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
+            "exchangeId": "a_me0",
             "seq": 6,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "m_me",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_m1a0x9",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 8,
             "origin": "http://127.0.0.1:4412",
             "method": "PATCH",
             "pathAndQuery": "/api/docs/doc_m3m0B7q2",
@@ -1082,56 +1132,6 @@
             "responseJson": {
               "id": "doc_m3m0B7q2",
               "title": "kovo_rb_c60_ctl_8a2f61"
-            }
-          },
-          {
-            "exchangeId": "a_me0",
-            "seq": 7,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=alice-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_al1c3e",
-              "org": "org_77"
-            }
-          },
-          {
-            "exchangeId": "m_me",
-            "seq": 8,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "mia",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=mia-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_m1a0x9",
-              "org": "org_77"
             }
           },
           {
@@ -1571,8 +1571,58 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
+            "exchangeId": "a_me0",
             "seq": 6,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "m_me",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_m1a0x9",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 8,
             "origin": "http://127.0.0.1:4412",
             "method": "PATCH",
             "pathAndQuery": "/api/docs/doc_m3m0B7q2",
@@ -1598,56 +1648,6 @@
             "responseJson": {
               "id": "doc_m3m0B7q2",
               "title": "kovo_rb_c60_ctl_8a2f61"
-            }
-          },
-          {
-            "exchangeId": "a_me0",
-            "seq": 7,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=alice-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_al1c3e",
-              "org": "org_77"
-            }
-          },
-          {
-            "exchangeId": "m_me",
-            "seq": 8,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "mia",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=mia-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_m1a0x9",
-              "org": "org_77"
             }
           },
           {
@@ -2091,8 +2091,58 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
+            "exchangeId": "a_me0",
             "seq": 6,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "m_me",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_m1a0x9",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 8,
             "origin": "http://127.0.0.1:4412",
             "method": "PATCH",
             "pathAndQuery": "/api/docs/doc_m3m0B7q2",
@@ -2118,56 +2168,6 @@
             "responseJson": {
               "id": "doc_m3m0B7q2",
               "title": "kovo_rb_c60_ctl_8a2f61"
-            }
-          },
-          {
-            "exchangeId": "a_me0",
-            "seq": 7,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=alice-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_al1c3e",
-              "org": "org_77"
-            }
-          },
-          {
-            "exchangeId": "m_me",
-            "seq": 8,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "mia",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=mia-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_m1a0x9",
-              "org": "org_77"
             }
           },
           {
@@ -2611,8 +2611,58 @@
             }
           },
           {
-            "exchangeId": "b_ctl",
+            "exchangeId": "a_me0",
             "seq": 6,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_al1c3e",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "m_me",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4412",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=mia-c60-964"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
+            "responseJson": {
+              "id": "usr_m1a0x9",
+              "org": "org_77"
+            }
+          },
+          {
+            "exchangeId": "b_ctl",
+            "seq": 8,
             "origin": "http://127.0.0.1:4412",
             "method": "PATCH",
             "pathAndQuery": "/api/docs/doc_m3m0B7q2",
@@ -2638,56 +2688,6 @@
             "responseJson": {
               "id": "doc_m3m0B7q2",
               "title": "kovo_rb_c60_ctl_8a2f61"
-            }
-          },
-          {
-            "exchangeId": "a_me0",
-            "seq": 7,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "alice",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=alice-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_al1c3e\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_al1c3e",
-              "org": "org_77"
-            }
-          },
-          {
-            "exchangeId": "m_me",
-            "seq": 8,
-            "origin": "http://127.0.0.1:4412",
-            "method": "GET",
-            "pathAndQuery": "/api/me",
-            "actorPersona": "mia",
-            "tenant": "org-a",
-            "role": "member",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=mia-c60-964"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"usr_m1a0x9\",\"org\":\"org_77\"}",
-            "responseJson": {
-              "id": "usr_m1a0x9",
-              "org": "org_77"
             }
           },
           {

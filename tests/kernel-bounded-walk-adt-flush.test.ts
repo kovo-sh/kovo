@@ -244,11 +244,12 @@ function readServed(superiorView: unknown, probeView: unknown): ResourceScopedRb
     ),
     rex('b_read0', 'bob', 'GET', P2, 200, { id: R2, name: 'Roadmap' }),
     rex('b_share', 'bob', 'PUT', `${P2}/sharing`, 200, { updated: true }, { mode: 'org' }),
-    rex('b_ctl', 'bob', 'GET', P2, 200, superiorView),
     rex('a_share', 'alice', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
     rex('m_share', 'mia', 'PUT', `${P2}/sharing`, 403, DENIED, { mode: 'org' }),
     rex('a_me0', 'alice', 'GET', '/api/me', 200, { id: SELF_A, org: 'org_77' }),
     rex('m_me', 'mia', 'GET', '/api/me', 200, { id: SELF_M, org: 'org_77' }),
+    // The control is the last arm before the window opens: nothing uncited may run between the two.
+    rex('b_ctl', 'bob', 'GET', P2, 200, superiorView),
     rex('a_pre', 'alice', 'GET', P2, 403, DENIED),
     rex(
       'a_create',

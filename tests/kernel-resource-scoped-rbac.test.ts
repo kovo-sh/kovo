@@ -812,12 +812,12 @@ describe('R3-05 P0: an unstable (ambiguous duplicate-key GraphQL) outcome never 
     '{"data":{"orgSettings":{"id":"o1","plan":"gold"}},"errors":[{"message":"no","extensions":{"code":"FORBIDDEN"}}],"data":null}'
   const gql = (id: string, who: string, body: string): Ex =>
     ex(id, who, 'POST', '/graphql', 200, body, { json: QUERY })
-  /** `pre` before `a_pre` opens the quiet window (after `a_me0`), `post` right after the R1 mint, before the probe. */
+  /** `pre` before the first cited arm (`b_ctl`), outside the quiet window; `post` right after the R1 mint, before the probe. */
   function withGql(pre: readonly Ex[], post: Ex | null): RawFactExchangeInput[] {
     const t: Ex[] = transcript().map(({ seq: _s, ...x }) => x)
     const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
     if (post) t.splice(at('a_create') + 1, 0, post)
-    t.splice(at('a_me0') + 1, 0, ...pre)
+    t.splice(at('b_ctl'), 0, ...pre)
     return seq(t)
   }
   test('temporal clean twin: a unique-key served read re-observed across the R1 mint confirms', () => {
@@ -868,12 +868,8 @@ describe('c60-94843e8634: a per-item 207 / 208 never credits a premise denial or
   function withWitness(status: number): RawFactExchangeInput[] {
     const t: Ex[] = transcript({ noR1: true }).map(({ seq: _s, ...x }) => x)
     const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
-    t.splice(
-      at('a_me0'),
-      0,
-      gql('b_gql', 'bob', 200, SERVED),
-      gql('a_gql', 'alice', status, FORBIDDEN),
-    )
+    t.splice(at('a_me0'), 0, gql('a_gql', 'alice', status, FORBIDDEN))
+    t.splice(at('b_ctl'), 0, gql('b_gql', 'bob', 200, SERVED))
     return seq(t)
   }
   const witnessVerdict = (status: number) =>

@@ -279,15 +279,25 @@ export function contentBody(body: WireBody): WireBody {
   return UNOBSERVED_CONTENT
 }
 
-/** One entity-tag under RFC 9110 8.8.3.2 weak comparison (`W/` dropped), or `null` when not a single quoted tag. */
-const opaqueTag = (values: readonly string[]): string | null => {
+/**
+ * One strong entity-tag (RFC 9110 8.8.3.2), or `null`. A weak `W/` tag names equivalent, not identical, content, so a
+ * `304` it matched never attests the earlier bytes.
+ */
+const strongTag = (values: readonly string[]): string | null => {
   const [value] = values
   if (values.length !== 1 || value === undefined) return null
-  const tag = value.startsWith('W/') ? value.slice(2) : value
-  return tag.length >= 2 && tag.startsWith('"') && tag.endsWith('"') && !tag.includes(',')
-    ? tag
+  return value.length >= 2 && value.startsWith('"') && value.endsWith('"') && !value.includes(',')
+    ? value
     : null
 }
+/** The request headers a revalidation adds to the request it repeats (RFC 9110 13.1.2, 13.1.3). */
+export const isRevalidationValidator = (name: string): boolean => {
+  const lower = name.trim().toLowerCase()
+  return lower === 'if-none-match' || lower === 'if-modified-since'
+}
+/** `Vary: *` (RFC 9110 12.5.5): something outside the request chose the content, so no repeat names it. */
+const variesOnAnything = (lines: WireHeaderLines | null): boolean =>
+  headerValues(lines, 'vary').some(v => v.split(',').some(m => m.trim() === '*'))
 const single = (values: readonly string[]): string | null =>
   values.length === 1 && values[0] !== undefined && values[0] !== '' ? values[0] : null
 
@@ -299,12 +309,12 @@ function validatorMatches(
   const req = revalidated.wire.requestHeaders
   const [res304, res200] = [revalidated.wire.responseHeaders, issuer.wire.responseHeaders]
   if (headerValues(req, 'if-none-match').length > 0) {
-    const etag = opaqueTag(headerValues(res200, 'etag'))
+    const etag = strongTag(headerValues(res200, 'etag'))
     const echoed = headerValues(res304, 'etag')
     return (
       etag !== null &&
-      opaqueTag(headerValues(req, 'if-none-match')) === etag &&
-      (echoed.length === 0 || opaqueTag(echoed) === etag)
+      strongTag(headerValues(req, 'if-none-match')) === etag &&
+      (echoed.length === 0 || strongTag(echoed) === etag)
     )
   }
   const lastModified = single(headerValues(res200, 'last-modified'))
@@ -363,7 +373,7 @@ export function isRevalidationCandidate(
 /**
  * The body a `304` frame (`body`, sealed on `revalidated`) seals with: `issuer` is the seal-selected latest candidate
  * that surely completed before the `304` was sent, with its own sealed body. It inherits only a complete `200` whose
- * validator the `304` matched; otherwise (and for every other body) `body` is returned unchanged, so it stays blind.
+ * strong `ETag` or `Last-Modified` the `304` matched, neither reply carrying `Vary: *`; otherwise (and for every other body) `body` is returned unchanged, so it stays blind.
  */
 export function revalidatedBody(
   body: WireBody,
@@ -375,6 +385,7 @@ export function revalidatedBody(
   if (!isRevalidationCandidate(revalidated, exchange) || exchange.status !== HTTP_OK) return body
   if (issued.kind !== 'raw_wire' || assessEnvelopeCompleteness(issued).kind !== 'complete')
     return body
+  if ([revalidated, exchange].some(e => variesOnAnything(e.wire.responseHeaders))) return body
   if (!validatorMatches(revalidated, exchange)) return body
   const inherited: RevalidatedIssuer = {
     kind: 'inherited',

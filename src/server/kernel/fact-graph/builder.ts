@@ -75,6 +75,7 @@ import {
   requestWireJson,
   type RequestWireBody,
 } from '../support/typed-outcome.ts'
+import { statusRefusesWrite } from '../../protocol/wire-outcome.ts'
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
@@ -226,7 +227,7 @@ export function gqlPartialSurvivingData(
 export function mutationMayHaveCommitted(f: FactExchange): boolean {
   const s = f.status
   if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
-  if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && decodesDenied(f))) return false
+  if (statusRefusesWrite(s) || (s >= 300 && s < 400 && decodesDenied(f))) return false
   if (s < 200 || s >= 300 || !f.hasTypedDenialError || f.semanticOutcome === 'error') return true
   // QA-CF0E-A (Leak 6): a `data` root, tRPC / JSON-RPC `result` or REST record served beside the typed refusal in ANY
   // sealed reading or batch member is a commit.
@@ -407,39 +408,46 @@ function extractObjectIds(
   for (const id of collectObjectIds([req, res, dec], isObjectIdKey).ids) add(id)
   return Object.freeze([...ids])
 }
+/** The delimiters around one whole value in JSON, CSV, markup, a URL or prose. */
+const VALUE_SPLIT = /[\s"'`<>()[\]{},;|\\/?#&]+/
 const VETO_TOKEN_SPLITS: readonly RegExp[] = [
   /[/?#]+/,
   /[^\w-]+/,
   /(?:%[0-9a-f]{2}|[^\w-])+/i,
-  /[\s"'`<>()[\]{},;|\\/?#&]+/,
+  VALUE_SPLIT,
 ]
+/** `addObjectId` drops this value, and without whitespace it may be an id rather than prose. */
+const isDroppedId = (v: string): boolean => v.trim().length > 128 && !/\s/.test(v.trim())
 const BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
-// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request/JSON-family-or-decoded response bodies, link/disposition headers, path/query tokens. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) hid a link source, so it counts as linked.
+// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / response bodies of any media type, link/disposition headers, path/query tokens. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget, the id length bound) or a cut capture hid a link source, so it counts as linked.
 function publicVetoObjectIds(
   ex: FactExchange,
   roots: readonly unknown[],
-  oversizedJson: boolean,
 ): { readonly objectIds: readonly string[]; readonly linksTruncated: boolean } {
   const ids = new Set(ex.objectIds)
+  let linksTruncated =
+    carriesBrokerCutMark(ex.responseHeaders) || ex.responseBinary?.truncated === true
   const addText = (val: string, nested: boolean): void => {
-    for (const s of new Set([val, canonicalizeReflectionText(val).text]))
+    for (const s of new Set([val, canonicalizeReflectionText(val).text])) {
+      if (!nested && s.split(VALUE_SPLIT).some(isDroppedId)) linksTruncated = true
       for (const t of new Set([s, ...VETO_TOKEN_SPLITS.flatMap(re => s.split(re))])) {
         for (const u of [t, t.slice(t.indexOf('=') + 1)]) addObjectId(ids, u)
         if (!nested && t !== s) addText(t, true)
       }
+    }
   }
-  const add = (v: string | number | boolean): void =>
-    typeof v === 'string' ? addText(v, false) : addObjectId(ids, String(v))
-  add(ex.pathAndQuery)
+  /** One whole value (a JSON scalar or key, a query name or value), which may itself be the id. */
+  const add = (v: string | number | boolean): void => {
+    if (typeof v !== 'string') return addObjectId(ids, String(v))
+    if (isDroppedId(v)) linksTruncated = true
+    addText(v, false)
+  }
+  addText(ex.pathAndQuery, false)
   new URLSearchParams(splitPathQuery(ex.pathAndQuery)[1]).forEach((v, k) => (add(k), add(v)))
   const rh = ex.responseHeaders,
     ct = (rh['content-type'] ?? '').split(';', 1)[0]!.toLowerCase(),
-    textLinked = ct.includes('json') || ct === 'text/event-stream', // C91 SG-6: SSE `data:` lines are records
-    resSrc =
-      roots[1] !== undefined || roots[2] !== undefined || oversizedJson || textLinked
-        ? ex.responseBody
-        : null,
+    resSrc = ex.responseBody, // FP-14: a CSV, HTML, XML or plain-text reply names objects like a JSON one
     rawCut = resSrc !== null && resSrc.length > MAX_WIRE_BODY_CHARS,
     raw = [ex.requestBody, rawCut ? null : resSrc, rh.link],
     // C91-W1 veto polarity: dispatched events + trailing fragment link; a broker cut / trailing fragment counts as linked.
@@ -448,10 +456,10 @@ function publicVetoObjectIds(
         ? sseVetoLinkScan(resSrc, carriesBrokerCutMark(rh) ? BROKER_CUT : COMPLETE_EOF)
         : null
   for (const v of [...raw, rh['content-location'], rh.location, rh['content-disposition']])
-    if (v) add(v)
-  for (const t of sse?.texts ?? []) add(t)
+    if (v) addText(v, false)
+  for (const t of sse?.texts ?? []) addText(t, false)
   const visit = leafVisitor(add, { onEntry: k => (add(k), 'descend') })
-  let linksTruncated = rawCut || sse?.linksTruncated === true
+  if (rawCut || sse?.linksTruncated === true) linksTruncated = true
   for (const root of roots)
     if (walkJsonBounded(root, visit).kind === 'budget_exhausted') linksTruncated = true
   return { objectIds: Object.freeze([...ids]), linksTruncated }
@@ -809,11 +817,7 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         freeze({
           ...base,
           transport: ex.transport,
-          ...publicVetoObjectIds(
-            norm?.vetoLinks.fact ?? ex,
-            norm?.vetoLinks.roots ?? [],
-            oversized,
-          ),
+          ...publicVetoObjectIds(norm?.vetoLinks.fact ?? ex, norm?.vetoLinks.roots ?? []),
           isSubstantive: ex.isSubstantive || gqlAnonData || anonSub,
         }),
       )

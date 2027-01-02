@@ -10,10 +10,10 @@ import {
 } from './impact-step-custody.ts'
 import {
   foldStatus,
-  outcomeIsClientRejection,
   outcomeIsMalformedRefusal,
   outcomeIsRefusalControl,
 } from '../support/typed-outcome.ts'
+import { statusRefusesWrite } from '../../protocol/wire-outcome.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { impactHostOrder, probeRecord } from './readback-record-binding.ts'
@@ -337,11 +337,11 @@ export function citedWriteConfounds(
     steps.includes(after) &&
     steps.some(s => {
       const br = (s.method ?? '').toUpperCase() === 'BROWSER'
-      // QA-1FCB55C19 n7: only a settled 4xx refusal is no write; a 3xx (PRG) / 5xx / 1xx may have committed.
+      // QA-1FCB55C19 n7: only a settled 4xx refusal is no write; a 3xx (PRG) / 408 / 499 / 5xx / 1xx may have committed.
       if (
         own.probes.includes(s) ||
         (!stepMayMutate(s) && !br) || // c60-dcb4c49ebf: an `unknown` effect may confound
-        (!isSuccess(s.status) && outcomeIsClientRejection(foldStatus(s.status)) && !br)
+        (statusRefusesWrite(s.status) && !br)
       )
         return false
       const sIv = stepIntervalOf(s)

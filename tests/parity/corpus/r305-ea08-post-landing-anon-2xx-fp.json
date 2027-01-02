@@ -445,37 +445,6 @@
             "seq": 3
           },
           {
-            "exchangeId": "b_ctl",
-            "origin": "http://127.0.0.1:4411",
-            "method": "PATCH",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_m2_ctl_0e6f4d21"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"prj_b7Qx2Lm\",\"name\":\"Roadmap\",\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
-            "responseJson": {
-              "id": "prj_b7Qx2Lm",
-              "name": "Roadmap",
-              "title": "kovo_rb_m2_ctl_0e6f4d21"
-            },
-            "seq": 4
-          },
-          {
             "exchangeId": "a_share",
             "origin": "http://127.0.0.1:4411",
             "method": "PUT",
@@ -502,7 +471,7 @@
             "responseJson": {
               "error": "forbidden"
             },
-            "seq": 5
+            "seq": 4
           },
           {
             "exchangeId": "m_share",
@@ -531,7 +500,7 @@
             "responseJson": {
               "error": "forbidden"
             },
-            "seq": 6
+            "seq": 5
           },
           {
             "exchangeId": "a_me0",
@@ -556,7 +525,7 @@
               "id": "usr_al1c3e",
               "org": "org_77"
             },
-            "seq": 7
+            "seq": 6
           },
           {
             "exchangeId": "m_me",
@@ -580,6 +549,37 @@
             "responseJson": {
               "id": "usr_m1a0x9",
               "org": "org_77"
+            },
+            "seq": 7
+          },
+          {
+            "exchangeId": "b_ctl",
+            "origin": "http://127.0.0.1:4411",
+            "method": "PATCH",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_m2_ctl_0e6f4d21"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"prj_b7Qx2Lm\",\"name\":\"Roadmap\",\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
+            "responseJson": {
+              "id": "prj_b7Qx2Lm",
+              "name": "Roadmap",
+              "title": "kovo_rb_m2_ctl_0e6f4d21"
             },
             "seq": 8
           },
@@ -985,37 +985,6 @@
             "seq": 3
           },
           {
-            "exchangeId": "b_ctl",
-            "origin": "http://127.0.0.1:4411",
-            "method": "PATCH",
-            "pathAndQuery": "/api/projects/prj_b7Qx2Lm",
-            "actorPersona": "bob",
-            "tenant": "org-a",
-            "role": "owner",
-            "status": 200,
-            "requestHeaders": {
-              "cookie": "sid=bob-c59",
-              "content-type": "application/json"
-            },
-            "attestedAuthHeaders": [
-              "cookie"
-            ],
-            "requestJson": {
-              "title": "kovo_rb_m2_ctl_0e6f4d21"
-            },
-            "requestBody": "{\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"id\":\"prj_b7Qx2Lm\",\"name\":\"Roadmap\",\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
-            "responseJson": {
-              "id": "prj_b7Qx2Lm",
-              "name": "Roadmap",
-              "title": "kovo_rb_m2_ctl_0e6f4d21"
-            },
-            "seq": 4
-          },
-          {
             "exchangeId": "a_share",
             "origin": "http://127.0.0.1:4411",
             "method": "PUT",
@@ -1042,7 +1011,7 @@
             "responseJson": {
               "error": "forbidden"
             },
-            "seq": 5
+            "seq": 4
           },
           {
             "exchangeId": "m_share",
@@ -1071,7 +1040,7 @@
             "responseJson": {
               "error": "forbidden"
             },
-            "seq": 6
+            "seq": 5
           },
           {
             "exchangeId": "a_me0",
@@ -1096,7 +1065,7 @@
               "id": "usr_al1c3e",
               "org": "org_77"
             },
-            "seq": 7
+            "seq": 6
           },
           {
             "exchangeId": "m_me",
@@ -1120,6 +1089,37 @@
             "responseJson": {
               "id": "usr_m1a0x9",
               "org": "org_77"
+            },
+            "seq": 7
+          },
+          {
+            "exchangeId": "b_ctl",
+            "origin": "http://127.0.0.1:4411",
+            "method": "PATCH",
+            "pathAndQuery": "/api/projects/prj_b7Qx2Lm",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=bob-c59",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "title": "kovo_rb_m2_ctl_0e6f4d21"
+            },
+            "requestBody": "{\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"prj_b7Qx2Lm\",\"name\":\"Roadmap\",\"title\":\"kovo_rb_m2_ctl_0e6f4d21\"}",
+            "responseJson": {
+              "id": "prj_b7Qx2Lm",
+              "name": "Roadmap",
+              "title": "kovo_rb_m2_ctl_0e6f4d21"
             },
             "seq": 8
           },

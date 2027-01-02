@@ -44,9 +44,9 @@ export interface FactCustodyView {
   /** `a` surely completed before `b` was sent. */
   readonly before: (a: FactExchange, b: FactExchange) => boolean
   /**
-   * BH83: `x` may have taken effect inside the window `open`..`close` whose other cited arms are `cited`. A wholly
-   * unstamped window holds only a sealed unstamped `x` strictly inside it; a malformed stamp is a stamp (L9-02); a partially stamped window, or a stamped one
-   * with an unstamped or unsealed `x`, holds it; a wholly stamped window holds every `x` not before or after all arms.
+   * BH83: `x` may have taken effect inside the window `open`..`close` whose other cited arms are `cited`: every `x` not
+   * surely before all arms or surely after all arms. Wholly unstamped arms order by completion seq, wholly stamped ones
+   * by stamp; a mixed or malformed stamp (L9-02) or an unsealed exchange orders nothing, so the window holds `x`.
    */
   readonly mayLieIn: (
     x: FactExchange,
@@ -129,12 +129,6 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
   }
   const mayLieIn: FactCustodyView['mayLieIn'] = (x, open, close, cited) => {
     const arms = [open, close, ...cited]
-    if (arms.every(c => c.hostOrderStamp === 'unstamped')) {
-      const [rx, ro, rc] = [refOf(x), refOf(open), refOf(close)]
-      if (x.hostOrderStamp !== 'unstamped' || rx === null || ro === null || rc === null) return true
-      return view.placeIn(rx, { open: ro, close: rc }) === 'inside'
-    }
-    if (x.hostOrder === null || arms.some(c => c.hostOrder === null)) return true
     return !arms.every(c => before(x, c)) && !arms.every(c => before(c, x))
   }
   const requestPayload = (f: FactExchange): SealedRequestBody => sealedRequestPayload(view, f)

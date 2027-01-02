@@ -542,6 +542,13 @@ export const outcomeIsClientRejection = (o: TypedOutcome): boolean =>
   o.kind === 'refused' ||
   o.kind === 'throttled' ||
   (o.kind === 'ambiguous' && o.band === 'client')
+/** 408 Request Timeout and 499 Client Closed Request: the exchange ended early, which says nothing of the write. */
+const ABANDONED_STATUS: ReadonlySet<number> = new Set([408, 499])
+/** A status that settles a write as refused: a `4xx` other than an abandoned exchange, whose write may have landed. */
+export const statusRefusesWrite = (status: number | null | undefined): boolean => {
+  const o = foldStatus(status)
+  return outcomeIsClientRejection(o) && o.status !== null && !ABANDONED_STATUS.has(o.status)
+}
 /**
  * Business-logic refusal control (single-use / limit enforcement): forbidden, conflict, well-formed validation
  * refusal, or throttling — never an anonymous 401, a not-found, a malformed-request 400, or a precondition miss.
