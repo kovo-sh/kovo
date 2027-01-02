@@ -17,10 +17,10 @@ import type {
   FactCheckAnswer,
   FactCheckPrompt,
   SentBackVerdict,
-  OwnVerdict,
+  ReviewConclusion,
   RecordedVerdict,
 } from './post-loop-verdict-records.ts'
-import { ownVerdictOf } from './post-loop-verdict-records.ts'
+import { reviewConclusionOf } from './post-loop-verdict-records.ts'
 import {
   NOT_RECORDED,
   type NotRecorded,
@@ -137,9 +137,9 @@ function decidedByOf(
   recordsVerdicts: boolean,
 ): SecondReview['decidedBy'] {
   if (!restsOnVerdict(result.kind)) return null
-  const concludedIn = (records: readonly ReviewBody[]): OwnVerdict | null => {
+  const concludedIn = (records: readonly ReviewBody[]): ReviewConclusion | null => {
     const last = lastOf(records, 'verdict_given')
-    return last === undefined ? null : ownVerdictOf(last.verdict)
+    return last === undefined ? null : reviewConclusionOf(last.verdict)
   }
   if (result.kind === 'no_violation') {
     if (!recordsVerdicts) return 'not_recorded'
@@ -151,7 +151,7 @@ function decidedByOf(
   const checked = lastOf(secondRecords, 'fact_check_ended')?.outcome.kind ?? 'consistent'
   const stands =
     given !== undefined &&
-    ownVerdictOf(given) === 'violation' &&
+    reviewConclusionOf(given) === 'violation' &&
     given.citations.every(({ check }) => check?.kind === 'verified') &&
     checked === 'consistent'
   return stands ? 'second' : 'first'

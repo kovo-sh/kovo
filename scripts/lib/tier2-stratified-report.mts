@@ -9,12 +9,13 @@
  *             production reports nothing for it; the count is printed beside the rate, and any keeps Gate G1 from passing.
  *
  * The reviewer states one of four confidence levels. `confidence` counts what it stated, whatever the host made of it. An
- * operating point counts what would be reported if only its levels surfaced: a conviction the host withheld (e.g. a citation
- * that does not resolve) is in no point. `low` and `open` surface at neither.
+ * operating point counts what would be reported if only its levels surfaced: a reply the host would withhold at any level
+ * (e.g. a citation that does not resolve) is in no point. Production surfaces `high` alone, so the strata and Gate G1 are
+ * counted there; `high_medium` shows what surfacing `medium` too would add. `low` and `open` surface at neither.
  */
 import type {
   ReviewerReply,
-  SurfacedConfidence,
+  VerdictConfidence,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import { G4Tally, mergeG4Rates, type G4Rate } from './g4-rate.mts'
 import { ARM_IDS, type ArmId } from './tier2-stratified-arms.mts'
@@ -51,7 +52,7 @@ export const ROC_POINTS = {
   Record<
     string,
     {
-      readonly surfaces: readonly SurfacedConfidence[]
+      readonly surfaces: readonly VerdictConfidence[]
       readonly openDecoyFpr: { readonly bound: 'at_most' | 'below'; readonly rate: number }
     }
   >
@@ -60,9 +61,10 @@ export type RocPointId = keyof typeof ROC_POINTS
 const ROC_POINT_IDS = Object.keys(ROC_POINTS) as RocPointId[]
 
 /**
- * `convicted`: judged. `acquitted`: any other answered end. `unanswered`: no accepted verdict.
+ * `convicted`: judged. `held_medium`: rated `medium`, and only that level kept the host from judging it. `acquitted`: any
+ * other answered end. `unanswered`: no accepted verdict.
  */
-export type TrialOutcome = 'convicted' | 'acquitted' | 'unanswered'
+export type TrialOutcome = 'convicted' | 'held_medium' | 'acquitted' | 'unanswered'
 
 export interface Trial {
   readonly key: string
@@ -134,16 +136,17 @@ type TrialEnd = Pick<Trial, 'outcome' | 'reply'>
 type EndOf = (c: ScreenCase) => TrialEnd
 const NEVER_RUN: TrialEnd = { outcome: 'unanswered', reply: null }
 
-/** The rates of `cases` if a conviction at one of `surfaces` alone were reported. */
+/** The rates of `cases` if a verdict that holds at one of `surfaces` alone were reported. */
 function pairedRatesOf(
   cases: readonly ScreenCase[],
   endOf: EndOf,
-  surfaces: readonly SurfacedConfidence[],
+  surfaces: readonly VerdictConfidence[],
 ): PairedRates {
   const [bypassed, gateOn] = [new G4Tally(), new G4Tally()]
   for (const c of cases) {
     const { outcome, reply } = endOf(c)
-    const reported = outcome === 'convicted' && surfaces.some(level => level === reply?.confidence)
+    const holds = outcome === 'convicted' || outcome === 'held_medium'
+    const reported = holds && surfaces.some(level => level === reply?.confidence)
     if (outcome !== 'unanswered') bypassed.add(c.key, reported)
     if (c.gatePasses) gateOn.add(c.key, reported)
   }
@@ -154,7 +157,7 @@ function scoreOf(cases: readonly ScreenCase[], endOf: EndOf): StratumScore {
   const { bypassed: answered, gateOn: passed } = pairedRatesOf(
     cases,
     endOf,
-    ROC_POINTS.high_medium.surfaces,
+    ROC_POINTS.high.surfaces,
   )
   return {
     cases: cases.length,

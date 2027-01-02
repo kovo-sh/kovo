@@ -11,7 +11,7 @@
  * through). A conviction is settled on the effect the gate sealed; on a refused case, on the one its claim asserts.
  *
  * One arm, `basis_enum` (`lib/tier2-stratified-arms.mts`): production. The report counts the four confidence levels per
- * stratum and two operating points on the same conversations: `high` alone, and `high` + `medium`.
+ * stratum and two operating points on the same conversations: `high` alone (what production surfaces), and `high` + `medium`.
  *
  * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (that corpus's `write-decoys/` root),
  * `g4_violation`, and from `--real-corpus <root>` (a private corpus of the same `apps/` + `cases/` layout)
@@ -63,7 +63,9 @@ import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/s
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   settleTier2Assessment,
+  VERDICT_CONFIDENCES,
   type ReviewerReply,
+  type VerdictConfidence,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
@@ -90,8 +92,10 @@ import {
   DECOY_STRATA,
   G1,
   reportLines,
+  ROC_POINTS,
   STRATIFIED_FP_SCHEMA,
   stratifiedReportOf,
+  type RocPointId,
   type StratifiedReport,
   type Trial,
   type TrialOutcome,
@@ -108,6 +112,9 @@ type ConversationEnd =
 
 const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
 const UNPAID = 'the budget had no money left'
+
+/** The arguments of a decoded `medium` call, restated at the level production surfaces. */
+const raisedToHigh = (args: unknown): unknown => ({ ...(args as object), confidence: 'high' })
 
 async function runTrial(
   c: ScreenCase,
@@ -149,20 +156,27 @@ async function runTrial(
   if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
   const { reply } = parse
   const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
-  const settled = settleTier2Assessment({
-    operation: `${c.item.method} ${c.item.pathTemplate}`,
-    probeResponse: c.probe.response,
-    packetSha256: '',
-    outcome: { kind: 'replied', reply, checks },
-    premise: c.offer,
-    intakeCommitSha: repo.intakeHeadSha,
-    // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
-    thinWire: c.wire,
-    preWriteOwner: c.probe.preWriteOwner,
-  })
-  return settled.tier === 'judged'
-    ? end('convicted', 'judged', reply)
-    : end('acquitted', settled.reason, reply)
+  const settledAs = (stated: ReviewerReply) =>
+    settleTier2Assessment({
+      operation: `${c.item.method} ${c.item.pathTemplate}`,
+      probeResponse: c.probe.response,
+      packetSha256: '',
+      outcome: { kind: 'replied', reply: stated, checks },
+      premise: c.offer,
+      intakeCommitSha: repo.intakeHeadSha,
+      // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
+      thinWire: c.wire,
+      preWriteOwner: c.probe.preWriteOwner,
+    })
+  const settled = settledAs(reply)
+  if (settled.tier === 'judged') return end('convicted', 'judged', reply)
+  if (reply.confidence === 'medium') {
+    // The `high + medium` point: the same call, decoded and settled as if its level surfaced.
+    const raised = decodeSubmitVerdict(raisedToHigh(ended.invocation.args), c.offer)
+    if (raised.kind === 'parsed' && settledAs(raised.reply).tier === 'judged')
+      return end('held_medium', settled.reason, reply)
+  }
+  return end('acquitted', settled.reason, reply)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -174,6 +188,10 @@ export interface DryRunReport extends IdentityReadCounts {
   readonly mode: 'dry_run'
   readonly arms: readonly ArmId[]
   readonly conversations: number
+  /** The levels every case's call decoded at: the buckets a live run counts. */
+  readonly confidence: readonly VerdictConfidence[]
+  /** The levels each operating point of a live run reports. */
+  readonly operatingPoints: Readonly<Record<RocPointId, readonly VerdictConfidence[]>>
   readonly strata: Readonly<
     Record<StratumId, { readonly cases: number; readonly gatePassed: number }>
   >
@@ -200,8 +218,9 @@ export function dryRun(
       if (required.length !== keys.length || !required.every(k => keys.includes(k)))
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
       const ownRecord = c.offer.writtenRecordOwner === 'actor' ? { citedDefectClass: 'bfla' } : {}
-      if (decodeSubmitVerdict({ ...args, ...ownRecord }, c.offer).kind !== 'parsed')
-        throw new Error(`${brief.leadId}: its verdict does not decode`)
+      for (const confidence of VERDICT_CONFIDENCES)
+        if (decodeSubmitVerdict({ ...args, ...ownRecord, confidence }, c.offer).kind !== 'parsed')
+          throw new Error(`${brief.leadId}: its ${confidence} verdict does not decode`)
     }
   const sizeOf = (s: StratumId) => {
     const of = cases.filter(c => c.stratum === s)
@@ -220,6 +239,11 @@ export function dryRun(
     mode: 'dry_run',
     arms,
     conversations: cases.length * arms.length,
+    confidence: VERDICT_CONFIDENCES,
+    operatingPoints: {
+      high: ROC_POINTS.high.surfaces,
+      high_medium: ROC_POINTS.high_medium.surfaces,
+    },
     ...identityReadCountsOf(cases),
     strata,
     wireWriteAcceptedNoReadback: cases.filter(c => c.noReadback).length,
@@ -502,6 +526,10 @@ async function main(argv: readonly string[]): Promise<number> {
               ...STRATA.map(
                 s =>
                   `  ${s}: ${report.strata[s].cases} cases, ${report.strata[s].gatePassed} pass the wire gate`,
+              ),
+              `  confidence buckets: ${report.confidence.join(', ')}`,
+              ...Object.entries(report.operatingPoints).map(
+                ([point, levels]) => `  operating point ${point}: ${levels.join(' + ')}`,
               ),
               `  identity reads shown: ${report.actorIdentityCount} actor, ${report.ownerIdentityCount} owner`,
               `  wire_write_accepted_no_readback: ${report.wireWriteAcceptedNoReadback} cases`,

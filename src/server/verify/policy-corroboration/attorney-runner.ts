@@ -24,8 +24,8 @@
  *      ran takes that answer as its first review (`first-review.ts`);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
- *   5. settles it on that evidence and the sealed wire alone: no second model is asked about it. `high` and `medium` surface as
- *      a finding that carries its level, `low` and `open` are dropped.
+ *   5. settles it on that evidence and the sealed wire alone: no second model is asked about it. Only `high` surfaces as
+ *      a finding; `medium`, `low` and `open` are dropped. Every level is counted (`Tier2JudgedSummary.stated`).
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
@@ -49,7 +49,7 @@ import {
   type SubmitVerdictToolSchema,
   type VerdictOffer,
 } from './submit-verdict.ts'
-import type { ConfidenceOrder, SurfacedConfidence } from './reviewer-reply.ts'
+import type { ConfidenceOrder, SurfacedConfidence, VerdictConfidence } from './reviewer-reply.ts'
 import type {
   CommittedSpanCoord,
   SymmetricSiblingSpanPool,
@@ -282,6 +282,8 @@ export interface Tier2JudgedSummary {
   readonly burst: BurstTelemetry
   /** Findings by the confidence they surfaced at, the ones folded into another's root cause included. */
   readonly surfaced: Readonly<Record<SurfacedConfidence, number>>
+  /** Settled replies by the confidence their reviewer stated, whatever the host made of them. */
+  readonly stated: Readonly<Record<VerdictConfidence, number>>
   /** Cases reviewed a second time: their siblings' first reviews cited lines theirs did not, or a sibling fact was added. */
   readonly siblingReopened: number
   /** Sealed cases per effect kind; `db_row`: those a DB sensor attested. */
@@ -335,6 +337,7 @@ export type BriefedCase = ReviewPacket & {
 type OpenPass = Tier2JudgedPass & {
   readonly rootCauses: RootCauses
   readonly surfaced: Record<SurfacedConfidence, number>
+  readonly stated: Record<VerdictConfidence, number>
 }
 
 /**
@@ -357,6 +360,7 @@ function recordSettled(
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
   const { verdict, reply, retrievedExchangeIds } = settled.review
+  if (reply !== null) pass.stated[reply.confidence] += 1
   switch (verdict.tier) {
     case 'abstain': {
       const outcome: AbstainedOutcome = {
@@ -507,7 +511,8 @@ export async function runTier2JudgedPass(
   const pass: OpenPass = {
     ...planned,
     rootCauses: createRootCauses(planned.source.rootCauses),
-    surfaced: { high: 0, medium: 0 },
+    surfaced: { high: 0 },
+    stated: { high: 0, medium: 0, low: 0, open: 0 },
   }
   const { timeline } = pass
   const early = new Map<BriefedCase, EarlyFirstReview>()
@@ -708,6 +713,7 @@ export async function runTier2JudgedPass(
     peakSandboxes: burst.peakInFlight,
     burst,
     surfaced: pass.surfaced,
+    stated: pass.stated,
     siblingReopened,
     effects: {
       state_delta: effectCount(e => e.kind === 'state_delta'),

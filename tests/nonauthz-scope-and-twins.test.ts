@@ -152,8 +152,8 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
 const TEXTS = [defenseAttorneySystemPromptOf(), JSON.stringify(submitVerdictTool(offerOf(LABELS)))]
 
 describe('reviewer contract', () => {
-  // These texts replaced the fact table with four confidence levels. Their false-positive rates, for `high` alone and for
-  // `high` and `medium` together, await a live run on held-out decoys, and they are held for it before they merge.
+  // These texts replaced the fact table with four confidence levels. A live run on 115 open decoys measured them: `high` alone
+  // convicted 3 (2.6%), so it alone surfaces (TIER2-CONFIDENCE-SHIP). An edit here needs that run again.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [

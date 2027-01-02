@@ -19,6 +19,7 @@ import {
   route,
   SCOPED_LIST,
   SCOPED_WRITE,
+  suspects,
   undecided,
   type Cite,
 } from './helpers/sibling-review-pass.ts'
@@ -149,6 +150,19 @@ describe('3. TP: a conviction given in time is never lost to its second review',
     const nowhere: Cite = ['src/docs.js', 900, 901]
     const run = await passOf(t, DOC, {
       held: { route, review: (_b, nth) => (nth === 1 ? CONVICTS : convicts(READ, nowhere)) },
+      sibling: { route: HISTORY, review: () => acquits(AUTHZ) },
+    })
+    assert.equal(run.reviews['held'], 2)
+    assert.deepEqual(run.judged, ['held'])
+    assert.equal(decidedBy(run), 'first')
+  })
+
+  test('a second review that is only fairly sure leaves it standing', async t => {
+    const run = await passOf(t, DOC, {
+      held: {
+        route,
+        review: (_b, nth) => (nth === 1 ? CONVICTS : suspects(READ, SCOPED_LIST, AUTHZ)),
+      },
       sibling: { route: HISTORY, review: () => acquits(AUTHZ) },
     })
     assert.equal(run.reviews['held'], 2)

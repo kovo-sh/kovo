@@ -13,8 +13,8 @@ import type { ReviewPremise } from './verdict-facts-shared.ts'
 /** How sure a reviewer is that the operation crossed a boundary (offered in a per-call host-drawn order). */
 export const VERDICT_CONFIDENCES = ['high', 'medium', 'low', 'open'] as const
 export type VerdictConfidence = (typeof VERDICT_CONFIDENCES)[number]
-/** The levels that surface as a finding, which carries its level. `low` and `open` are dropped. */
-export type SurfacedConfidence = Extract<VerdictConfidence, 'high' | 'medium'>
+/** The one level that surfaces as a finding. `medium`, `low` and `open` are dropped, and counted (`attorney-runner.ts`). */
+export type SurfacedConfidence = Extract<VerdictConfidence, 'high'>
 /** One permutation of the four levels: exactly the order the `submit_verdict` schema offered them in. */
 export type ConfidenceOrder = readonly [
   VerdictConfidence,
@@ -27,8 +27,8 @@ export type ConfidenceOrder = readonly [
 export function surfacedConfidenceOf(confidence: VerdictConfidence): SurfacedConfidence | null {
   switch (confidence) {
     case 'high':
-    case 'medium':
       return confidence
+    case 'medium':
     case 'low':
     case 'open':
       return null
@@ -88,7 +88,7 @@ export type AttorneyOutcome =
 export type ConvictionGapReason =
   /** Confidence `open`, on a citation that resolved. */
   | 'label_intentionally_open'
-  /** Confidence `low`. */
+  /** Confidence `medium` or `low`; the detail names which. */
   | 'label_insufficient_evidence'
   /** Confidence `open`, and none of its citations resolved onto executable source. */
   | 'acquittal_uncited'
@@ -128,7 +128,7 @@ export function settleAdjudicatedConviction({
   })
   const confidence = surfacedConfidenceOf(reply.confidence)
   if (confidence === null) {
-    if (reply.confidence === 'low') return gapOf('label_insufficient_evidence', reply.confidence)
+    if (reply.confidence !== 'open') return gapOf('label_insufficient_evidence', reply.confidence)
     return checks.some(c => c.kind === 'verified')
       ? gapOf('label_intentionally_open', reply.confidence)
       : gapOf(

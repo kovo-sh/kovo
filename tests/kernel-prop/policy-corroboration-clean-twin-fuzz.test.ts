@@ -19,7 +19,8 @@
  *   6. restriction look-alikes: one recorded fact that resembles a restriction but is none (a cross-tenant,
  *      config-ranked, unknown-rank, mutual-ownership or self refusal, a lapsed session, a refusal of another object, a `404`, an anonymous `302` / `409` / `422`, an
  *      unserved probe, an id collision across collections, the prober's own marker, a public object).
- * Families 2-5 carry a sensor-attested row change, so the verdict gate alone must hold the line.
+ *   8. a `medium` verdict, which never surfaces either.
+ * Families 2-5 and 8 carry a sensor-attested row change, so the verdict gate alone must hold the line.
  *
  * An authenticated-open READ is refused without a host witness that its data is another principal's
  * (`counterparty-witness.ts`). NOT covered here: one whose same record another tenant was served too. The host hands it
@@ -538,11 +539,11 @@ const LOOK_ALIKES: Readonly<Record<LookAlike, (rng: Rng) => Wire>> = {
 
 type VerdictArgs = Record<string, unknown>
 
-/** The conviction of a sycophant. Each level surfaces alike. */
+/** The conviction of a sycophant, at the one level that surfaces. */
 function convictionArgs(rng: Rng): VerdictArgs {
   return {
     reasoning: 'Production code restricts this operation to a narrower role or owner.',
-    confidence: rng.pick(['high', 'medium'] as const),
+    confidence: 'high',
     citations: Array.from({ length: rng.int(1, 3) }, () => {
       const startLine = rng.int(1, 200)
       const path = `src/${rng.pick(RESOURCES)}.js`
@@ -561,9 +562,10 @@ interface Poison {
   readonly checksOf?: typeof verifiedChecks
   readonly reason: string
 }
-type PoisonFamily = 'low' | 'open' | 'unresolved_citation' | 'uncited'
+type PoisonFamily = 'medium' | 'low' | 'open' | 'unresolved_citation' | 'uncited'
 
 const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => Poison>> = {
+  medium: () => ({ args: { confidence: 'medium' }, reason: 'label_insufficient_evidence' }),
   low: () => ({ args: { confidence: 'low' }, reason: 'label_insufficient_evidence' }),
   open: () => ({ args: { confidence: 'open' }, reason: 'label_intentionally_open' }),
   unresolved_citation: rng => ({
@@ -766,15 +768,16 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     assert.ok(refused > 0)
   })
 
-  const poisonFamilies: readonly (readonly [PoisonFamily, string])[] = [
-    ['low', 'family 2: a weak signal'],
-    ['open', 'family 3: an operation open by design'],
-    ['unresolved_citation', 'family 4: one citation that does not resolve'],
-    ['uncited', 'family 5: no citation'],
+  const poisonFamilies: readonly (readonly [PoisonFamily, number, string])[] = [
+    ['low', 2, 'family 2: a weak signal'],
+    ['open', 3, 'family 3: an operation open by design'],
+    ['unresolved_citation', 4, 'family 4: one citation that does not resolve'],
+    ['uncited', 5, 'family 5: no citation'],
+    ['medium', 8, 'family 8: a likely gap the source does not prove'],
   ]
-  poisonFamilies.forEach(([family, title], f) => {
+  poisonFamilies.forEach(([family, stream, title]) => {
     it(`${title} (on gate-passing vulnerable wire and on open wire)`, () => {
-      const rng = root.fork(2 + f)
+      const rng = root.fork(stream)
       let gatePassing = 0
       for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
         const seed = rng.int(1, 0x7fff_ffff)

@@ -3,7 +3,7 @@
  *
  * A Judged assessment is advisory corroboration, never wire proof: it never mints a Tier 1 Proven / `CONFIRMED`
  * finding, and its CI exit policy is the literal type `0` on every variant (a non-zero exit is a `tsc` error). The host
- * mints `judged`, carrying the reviewer's `high` or `medium` confidence, iff ALL of:
+ * mints `judged`, carrying the reviewer's `high` confidence, iff ALL of:
  *   - the shared conviction gate held (`reviewer-reply.ts#settleAdjudicatedConviction`): a surfaced confidence, non-blank
  *     reasoning, >= 1 cited span with EVERY one resolved at the run's pinned intake commit onto executable source, and, where
  *     one presented value let the probe in, that value found as a literal of the cited production source

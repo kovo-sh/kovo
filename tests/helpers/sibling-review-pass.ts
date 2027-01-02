@@ -52,6 +52,7 @@ const answer = (confidence: VerdictConfidence, cites: readonly Cite[]): Attorney
   },
 })
 export const acquits = (...cites: Cite[]) => answer('open', cites)
+export const suspects = (...cites: Cite[]) => answer('medium', cites)
 export const undecided = (...cites: Cite[]) => answer('low', cites)
 export const convicts = (...cites: Cite[]) => answer('high', cites)
 

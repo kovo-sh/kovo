@@ -68,6 +68,7 @@ import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
 import { NO_FIRST_REVIEWS, type FirstReviews } from '../verify/policy-corroboration/first-review.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
+import { VERDICT_CONFIDENCES } from '../verify/policy-corroboration/reviewer-reply.ts'
 import { sealedAbstainDetailOf } from '../verify/policy-corroboration/attorney-outcomes.ts'
 import {
   oneReviewPerProbeExchange,
@@ -199,7 +200,7 @@ export const convictedLeadIdsOf = ({ graph, run }: Tier2JudgedSession): Readonly
 
 /**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, and
- * the findings it surfaced, by confidence.
+ * the findings it surfaced, and every settled reply by the confidence it stated.
  */
 function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { trace } = session.graph
@@ -239,7 +240,8 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
     )
   trace.count('policy.review.peak_sandboxes', summary.peakSandboxes)
   trace.count('policy.review.surfaced.high', summary.surfaced.high)
-  trace.count('policy.review.surfaced.medium', summary.surfaced.medium)
+  for (const level of VERDICT_CONFIDENCES)
+    trace.count(`policy.review.stated.${level}`, summary.stated[level])
   trace.count('policy.review.sibling_spans.reopened', summary.siblingReopened)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
 }

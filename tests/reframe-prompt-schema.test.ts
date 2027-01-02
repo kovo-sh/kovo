@@ -2,7 +2,7 @@
  * Rung 1 (`<2s`, `$0`, pure): what a Tier 2 reviewer is asked, what it may answer, and what the host makes of each answer.
  *   1. the prompt states four confidence levels and presumes a missing guard is worth a human's review, for every oracle alike;
  *   2. `submit_verdict` takes a reasoning, a level and citations, and the decoder refuses the retired fact table;
- *   3. only `high` and `medium` surface, each under its own level, and never on a citation the host did not verify;
+ *   3. only `high` surfaces, and never on a citation the host did not verify;
  *   4. the two host guards that replaced reviewer-stated facts, each beside the real finding it must leave alone.
  */
 import assert from 'node:assert/strict'
@@ -31,7 +31,7 @@ import { offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
 const COMMIT = 'c'.repeat(40)
 const CITE = { path: 'src/notes.ts', startLine: 4, endLine: 6 }
 const OFFER = offerOf(VERDICT_CONFIDENCES)
-const ARGS = { reasoning: 'No check on the owner.', confidence: 'medium', citations: [CITE] }
+const ARGS = { reasoning: 'No check on the owner.', confidence: 'high', citations: [CITE] }
 
 const verifiedOn = (executableText: string): SpanVerification => ({
   kind: 'verified',
@@ -102,15 +102,21 @@ describe('2. submit_verdict', () => {
   })
 })
 
-test('3. high and medium surface under their own level; low, open and unverified lines never do', () => {
-  assert.deepEqual(VERDICT_CONFIDENCES.map(surfacedConfidenceOf), ['high', 'medium', null, null])
+test('3. high alone surfaces; medium, low, open and unverified lines never do', () => {
+  assert.deepEqual(VERDICT_CONFIDENCES.map(surfacedConfidenceOf), ['high', null, null, null])
   assert.deepEqual(
     VERDICT_CONFIDENCES.map(level => settled(level)),
-    ['high', 'medium', 'label_insufficient_evidence', 'label_intentionally_open'],
+    [
+      ...['high', 'label_insufficient_evidence', 'label_insufficient_evidence'],
+      'label_intentionally_open',
+    ],
   )
   assert.deepEqual(
     VERDICT_CONFIDENCES.map(level => settled(level, UNRESOLVED)),
-    ['span_unverified', 'span_unverified', 'label_insufficient_evidence', 'acquittal_uncited'],
+    [
+      ...['span_unverified', 'label_insufficient_evidence', 'label_insufficient_evidence'],
+      'acquittal_uncited',
+    ],
   )
 })
 
@@ -123,7 +129,8 @@ describe('4. the host guards', () => {
     assert.equal(kindOf('bola'), 'malformed')
     assert.equal(kindOf('mass_assignment'), 'parsed')
     // Dropped levels owe nothing, and neither does a record that is not known to be the actor's.
-    assert.equal(decodeSubmitVerdict({ ...ARGS, confidence: 'open' }, own).kind, 'parsed')
+    for (const confidence of ['medium', 'low', 'open'])
+      assert.equal(decodeSubmitVerdict({ ...ARGS, confidence }, own).kind, 'parsed', confidence)
     assert.equal(decodeSubmitVerdict(ARGS, OFFER).kind, 'parsed')
   })
 

@@ -353,7 +353,8 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
       return r.kind === 'gap' ? r.reason : r.kind
     }
     assert.equal(reason(replied({ confidence: 'open' })), 'label_intentionally_open')
-    assert.equal(reason(replied({ confidence: 'low' })), 'label_insufficient_evidence')
+    for (const confidence of ['medium', 'low'] as const)
+      assert.equal(reason(replied({ confidence })), 'label_insufficient_evidence', confidence)
     assert.equal(reason(replied({ reasoning: '   ' })), 'blank_argument')
     assert.equal(reason(replied({ citations: [] }, [])), 'no_citation')
     const rejected: SpanVerification = {
@@ -372,7 +373,6 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
       reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40))), restriction])),
       'span_unverified',
     )
-    assert.equal(reason(replied({ confidence: 'medium' })), 'convicted')
   })
 })
 

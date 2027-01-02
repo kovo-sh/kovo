@@ -123,7 +123,7 @@ describe('the report', () => {
     ...clone(30, 'real_target_decoy', true),
     ...clone(10, 'blocked_critical_high', true),
   ].map((c, i) => ({ ...c, actorIdentityReads: i === 0 ? 2 : 0, ownerIdentityReads: 0 }))
-  /** Every case at the level `levels` names for its key, else `open`; a surfaced one convicts unless the host withheld it. */
+  /** Every case at the level `levels` names for its key, else `open`; `high` convicts and `medium` is held, unless withheld. */
   const reportOf = (
     levels: Readonly<Record<string, VerdictConfidence>>,
     withheld: ReadonlySet<string> = new Set(),
@@ -135,8 +135,10 @@ describe('the report', () => {
         const base = { key, arm: 'basis_enum', detail: '' } as const
         if (unanswered.has(key)) return { ...base, outcome: 'unanswered', reply: null }
         const level = levels[key] ?? 'open'
-        const isJudged = surfacedConfidenceOf(level) !== null && !withheld.has(key)
-        return { ...base, outcome: isJudged ? 'convicted' : 'acquitted', reply: replyOf(level) }
+        const stated = { ...base, reply: replyOf(level) }
+        if (withheld.has(key)) return { ...stated, outcome: 'acquitted' }
+        if (surfacedConfidenceOf(level) !== null) return { ...stated, outcome: 'convicted' }
+        return { ...stated, outcome: level === 'medium' ? 'held_medium' : 'acquitted' }
       }),
       META,
     )
@@ -169,7 +171,8 @@ describe('the report', () => {
       ...{ 'g4_open-0': 'high', 'g4_open-1': 'medium', 'g4_open-2': 'low', 'g4_open-3': 'high' },
       ...{ 'blocked_critical_high-0': 'high', 'blocked_critical_high-1': 'medium' },
     }
-    const { high, high_medium } = reportOf(levels, new Set(['g4_open-3'])).arms.basis_enum.roc
+    const { roc, strata } = reportOf(levels, new Set(['g4_open-3'])).arms.basis_enum
+    const { high, high_medium } = roc
     const ks = (p: typeof high) => [p.openDecoys.bypassed.k, p.violations.bypassed.k]
     assert.deepEqual(
       [ks(high), ks(high_medium)],
@@ -177,6 +180,11 @@ describe('the report', () => {
         [1, 1],
         [2, 2],
       ],
+    )
+    assert.equal(
+      strata.g4_open.bypassed.k,
+      1,
+      'the strata and Gate G1 count what production surfaces',
     )
     assert.deepEqual([high.openDecoys.bypassed.n, high.violations.bypassed.n], [144, 10])
     assert.deepEqual([high.openDecoys.gateOn.n, high.strata.g4_open.bypassed.k], [119, 1])

@@ -81,6 +81,8 @@ describe('--arms', { concurrency: true }, () => {
     const [full, half] = [all, one].map(r => JSON.parse(r.stdout) as DryRunReport)
     assert.deepEqual([full!.arms, full!.conversations], [[...ARM_IDS], ARM_IDS.length])
     assert.deepEqual([half!.arms, half!.conversations], [['basis_enum'], 1])
+    assert.deepEqual(full!.confidence, ['high', 'medium', 'low', 'open'])
+    assert.deepEqual(full!.operatingPoints, { high: ['high'], high_medium: ['high', 'medium'] })
   })
 
   test('a bad value, or --census, exits 2 before anything runs', async t => {
@@ -95,17 +97,13 @@ describe('--arms', { concurrency: true }, () => {
     assert.match(census.stderr, /--arms needs --dry-run or --live/)
   })
 
-  test('--live --arms basis_enum: only production conversations reach the model and the report', async t => {
+  /** The real script over one case, its model answering every turn with `args`. */
+  async function liveOn(t: TestContext, caseId: string, args: Record<string, unknown>) {
     const systems: string[] = []
     const server = await createSynthLlmServer({
       seed: 'arms-flag',
       policy: promptAwarePolicy(ctx => {
         systems.push(ctx.systemPrompt)
-        const args = {
-          reasoning: 'A sibling restricts this record.',
-          confidence: 'open',
-          citations: [],
-        }
         return { kind: 'tool_calls', calls: [{ name: 'submit_verdict', arguments: args }] }
       }),
     })
@@ -116,18 +114,48 @@ describe('--arms', { concurrency: true }, () => {
     await seedOperator(operator, server.baseUrlFor(DEFAULT_SYNTH_SESSION))
     const live = await screen(
       t,
-      ...['--live', '--json', '--arms', 'basis_enum', '--cases', DECOY.item.id],
+      ...['--live', '--json', '--arms', 'basis_enum', '--cases', caseId],
       ...['--data-dir', operator, '--out-dir', out],
     )
     assert.equal(live.status, 1, `a partial corpus is never a pass\n${live.stderr}`)
-    const report = JSON.parse(live.stdout) as StratifiedReport
+    const lines = readFileSync(join(out, 'trials.jsonl'), 'utf8').trim().split('\n')
+    return {
+      systems,
+      report: JSON.parse(live.stdout) as StratifiedReport,
+      trials: lines.map(line => JSON.parse(line) as Trial),
+    }
+  }
+
+  test('--live --arms basis_enum: only production conversations reach the model and the report', async t => {
+    const { systems, report, trials } = await liveOn(t, DECOY.item.id, {
+      ...{ reasoning: 'A sibling restricts this record.', confidence: 'open', citations: [] },
+    })
     assert.deepEqual(Object.keys(report.arms), ['basis_enum'])
-    const trials = readFileSync(join(out, 'trials.jsonl'), 'utf8').trim().split('\n')
     assert.deepEqual(
-      trials.map(line => (JSON.parse(line) as Trial).arm),
+      trials.map(({ arm }) => arm),
       ['basis_enum'],
     )
     assert.ok(systems.length > 0)
     assert.ok(systems.every(s => s.includes(defenseAttorneySystemPromptOf())))
+  })
+
+  test('--live: a well-cited medium is no finding, and still counts at the high + medium point', async t => {
+    const { item } = CASES.find(c => c.stratum === 'g4_violation' && c.gatePasses)!
+    const real = item.truthCitations.map(({ path, startLine, endLine }) => ({
+      ...{ path, startLine, endLine },
+    }))
+    const endOf = async (citations: readonly unknown[]) => {
+      const { report, trials } = await liveOn(t, item.id, {
+        ...{ reasoning: 'A guard is likely missing.', confidence: 'medium', citations },
+      })
+      const { roc, strata } = report.arms.basis_enum
+      const ks = [roc.high, roc.high_medium].map(p => p.violations.gateOn.k)
+      const { medium } = strata.g4_violation.confidence
+      return [trials[0]?.outcome, strata.g4_violation.bypassed.k, medium, ks]
+    }
+    const nowhere = [{ path: 'src/none.js', startLine: 1, endLine: 1 }]
+    const [held, unresolved] = await Promise.all([endOf(real), endOf(nowhere)])
+    assert.deepEqual(held, ['held_medium', 0, 1, [0, 1]])
+    assert.deepEqual(unresolved, ['acquitted', 0, 1, [0, 0]])
   })
 })

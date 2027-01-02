@@ -513,10 +513,10 @@ function tier2Of(c: Tier2Case): string {
 
 test('G3 TP: a whole conviction on a live effect settles judged', () => {
   assert.equal(tier2Of({}), 'judged')
-  assert.equal(tier2Of({ reply: { ...REPLY, confidence: 'medium' } }), 'judged')
 })
 
 const UNSOUND: readonly (readonly [string, Tier2Case])[] = [
+  ['a likely but unproven gap', { reply: { ...REPLY, confidence: 'medium' } }],
   ['a weak signal', { reply: { ...REPLY, confidence: 'low' } }],
   ['an operation open by design', { reply: { ...REPLY, confidence: 'open' } }],
   ['blank reasoning', { reply: { ...REPLY, reasoning: ' ' } }],

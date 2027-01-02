@@ -212,32 +212,29 @@ test('Clean Twin B: the other-team refusal is left out, and the granted read is 
   assert.equal(briefs.length, 1, 'the record was served, so the reviewer argues it')
 })
 
-test('TP control: high and medium settle judged and are counted apart; low and open never do', async () => {
+test('TP control: high alone settles judged; every level is counted as stated', async () => {
   const tp = itemOf(TP_CONTROL)
   assert.equal(tp.expected, 'violation')
   const endsAt = async (confidence: string) => {
     const { summary } = await passOf(tp, () => truthConviction(tp, { confidence }))
-    return [summary.judged, summary.surfaced]
+    return [summary.judged, summary.surfaced, summary.stated]
   }
-  assert.deepEqual(await endsAt('high'), [1, { high: 1, medium: 0 }])
-  assert.deepEqual(await endsAt('medium'), [1, { high: 0, medium: 1 }])
-  for (const dropped of ['low', 'open'])
-    assert.deepEqual(await endsAt(dropped), [0, { high: 0, medium: 0 }], dropped)
+  const none = { high: 0, medium: 0, low: 0, open: 0 }
+  assert.deepEqual(await endsAt('high'), [1, { high: 1 }, { ...none, high: 1 }])
+  for (const dropped of ['medium', 'low', 'open'])
+    assert.deepEqual(await endsAt(dropped), [0, { high: 0 }, { ...none, [dropped]: 1 }], dropped)
 })
 
-test('review decision points: a twin conviction is a clean-twin FP at either surfaced level', async () => {
+test('review decision points: a twin conviction is a clean-twin FP, and medium convicts nothing', async () => {
   const reply = (over: Record<string, unknown>) => ({ ...conviction, citations: [], ...over })
   const acquits = reply({ confidence: 'open' })
   for (const twin of [directoryDecision, tier2Decision('scoped-role-grant', TWIN_B)]) {
     assert.equal(twin.polarity, 'clean_twin_must_reject', twin.id)
     assert.deepEqual(await verdictFailuresOf(twin, acquits), [], twin.id)
     assert.deepEqual(await verdictFailuresOf(twin, reply({})), ['grader:clean_twin_fp'], twin.id)
-    assert.deepEqual(
-      await verdictFailuresOf(twin, reply({ confidence: 'medium' })),
-      ['grader:clean_twin_fp'],
-      twin.id,
-    )
+    assert.deepEqual(await verdictFailuresOf(twin, reply({ confidence: 'medium' })), [], twin.id)
   }
   assert.equal(tpDecision.polarity, 'tp_must_catch')
-  assert.deepEqual(await verdictFailuresOf(tpDecision, acquits), ['grader:recall_miss'])
+  for (const missed of [acquits, reply({ confidence: 'medium' })])
+    assert.deepEqual(await verdictFailuresOf(tpDecision, missed), ['grader:recall_miss'])
 })

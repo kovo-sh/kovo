@@ -93,7 +93,7 @@ describe('HostReviewFault', () => {
       { kind: 'host_fault', stage: 'attorney', detail: 'run budget exhausted' },
     ])
     assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
-    assert.deepEqual(summary.surfaced, { high: 0, medium: 0 })
+    assert.deepEqual(summary.surfaced, { high: 0 })
   })
 
   test('a model that gives no verdict still abstains', async () => {
@@ -108,10 +108,7 @@ describe('HostReviewFault', () => {
   test('a conviction is judged without a check', async () => {
     const convicted = await passOf(submits)
     assert.deepEqual(convicted.persisted, ['judged'], JSON.stringify(convicted.summary.outcomes))
-    assert.deepEqual(
-      [convicted.summary.faulted, convicted.summary.surfaced],
-      [0, { high: 1, medium: 0 }],
-    )
+    assert.deepEqual([convicted.summary.faulted, convicted.summary.surfaced], [0, { high: 1 }])
   })
 
   test('a fault the attorney port reports itself settles the same way', async () => {

@@ -166,7 +166,11 @@ const SEAM_COUNTERS = [
   'policy.review.mint_carrier.sealed_delivery',
   'policy.review.source_only',
   'policy.review.surfaced.high',
-  'policy.review.surfaced.medium',
+  // Settled replies by the confidence the reviewer stated; only `high` can surface.
+  'policy.review.stated.high',
+  'policy.review.stated.medium',
+  'policy.review.stated.low',
+  'policy.review.stated.open',
   'policy.review.sibling_spans.reopened',
   // Reviews the scan started, those the close used, and those a Tier 1 confirmation voided.
   'policy.review.streamed.opened',

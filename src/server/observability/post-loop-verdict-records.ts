@@ -68,17 +68,18 @@ const recordedVerdictSchema = z.union([verdictSchema, labelledVerdictSchema])
 export type RecordedVerdict = z.infer<typeof recordedVerdictSchema>
 
 /** What a reviewer concluded. `other`: a label this reader does not know. */
-export type OwnVerdict = 'violation' | 'no_violation' | 'not_enough_evidence' | 'other'
+export type ReviewConclusion = 'violation' | 'no_violation' | 'not_enough_evidence' | 'other'
 
-export function ownVerdictOf(verdict: RecordedVerdict): OwnVerdict {
+/** What the page says of a recorded answer: `medium` and `low` settle nothing (`reviewer-reply.ts#surfacedConfidenceOf`). */
+export function reviewConclusionOf(verdict: RecordedVerdict): ReviewConclusion {
   switch ('confidence' in verdict ? verdict.confidence : verdict.label) {
     case 'high':
-    case 'medium':
     case 'EXPLICIT_RESTRICTION_VIOLATED':
       return 'violation'
     case 'open':
     case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
       return 'no_violation'
+    case 'medium':
     case 'low':
     case 'INSUFFICIENT_EVIDENCE':
       return 'not_enough_evidence'
