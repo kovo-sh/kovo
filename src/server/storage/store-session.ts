@@ -341,6 +341,7 @@ export function toSpecSummary(spec: ProjectSpec): ProjectSpecSummary {
     kind: spec.kind,
     origin: spec.origin,
     bytes: Buffer.byteLength(spec.content, 'utf8'),
+    // kovo-cap: render:spec preview display width
     preview: spec.content.slice(0, 400),
     createdAt: spec.createdAt,
   }

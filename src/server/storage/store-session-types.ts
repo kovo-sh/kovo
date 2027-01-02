@@ -399,13 +399,7 @@ export type StoreDb = ReturnType<typeof drizzle>
 
 /** An answer of the model is stored only with its secrets hidden. What the operator typed is stored as typed. */
 export type MessageArgs =
-  | [
-      runId: string,
-      threadId: string,
-      role: 'coordinator',
-      content: HiddenText,
-      replyTo: string,
-    ]
+  | [runId: string, threadId: string, role: 'coordinator', content: HiddenText, replyTo: string]
   | [
       runId: string,
       threadId: string,
