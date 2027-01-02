@@ -28,10 +28,8 @@ import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { wasSent } from './method-sibling-frontier.ts'
 import { schemaParamNameOf } from '../../protocol/param-name.ts'
 import { PARAM_DECLARATION_SOURCES, PARAM_PLANES } from '../../protocol/param-name-types.ts'
-import { declaredNamesReader, undeclaredSentCountOf } from './param-frontier.ts'
+import { declaredNamesReader } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
-import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
-import { testedInputsOf } from './unproved-operations.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { decodeOptionalRow, sqlText, type RowCodec } from '../../storage/repos/decode-row.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
@@ -306,8 +304,8 @@ const operationFields = {
   declaredParams: z.array(declaredParam).readonly().default([]),
   sentParams: z.array(sentParam).readonly().default([]),
   unreadRequests: z.number().int().nonnegative().default(0),
-  /** How many untested sent names were left out because nothing declares them; an older row never counted them. */
-  undeclaredSentCount: z.number().int().nonnegative().default(0),
+  /** Read, never written: an older row may hold this retired count, which `parseSurfaceCheckpoint` drops. */
+  undeclaredSentCount: z.number().int().nonnegative().optional(),
 }
 const mounts = z.array(
   z.strictObject({
@@ -358,18 +356,12 @@ export type SurfaceCheckpointRead =
 
 export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   const declaredNamesOf = declaredNamesReader(s.operations)
-  const mountsOn = signInMountsOf(s.mounts)
   return {
     version: 4,
     operations: s.operations.map(o => {
       const { identity, sources, spelledInSource, handlers, guardNotes, answers } = o
       const { declaredParams, unreadRequests } = o
       const { sentParams, proofs } = declaredNamesOf(o)
-      const undeclaredSentCount = undeclaredSentCountOf(
-        o,
-        sentParams,
-        testedInputsOf(o, mountsOn(identity.origin)),
-      )
       return {
         origin: identity.origin,
         op: identity.operation.key,
@@ -380,7 +372,6 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
         ...(declaredParams.length > 0 ? { declaredParams: [...declaredParams] } : {}),
         ...(sentParams.length > 0 ? { sentParams: [...sentParams] } : {}),
         ...(unreadRequests > 0 ? { unreadRequests } : {}),
-        ...(undeclaredSentCount > 0 ? { undeclaredSentCount } : {}),
         answers: [...answers],
         proofs: [...proofs],
       }
@@ -418,7 +409,7 @@ export function parseSurfaceCheckpoint(
     return { kind: 'invalid', reason: `${issue?.path.join('.') ?? ''}: ${issue?.code ?? ''}` }
   }
   const operations: SurfaceOperationRecord[] = []
-  for (const { origin, op, ...facts } of parsed.data.operations) {
+  for (const { origin, op, undeclaredSentCount: _retired, ...facts } of parsed.data.operations) {
     const identity = identityOf(origin, op)
     if (identity === null) return { kind: 'invalid', reason: 'operation_not_canonical' }
     const named = [...facts.answers, ...facts.proofs]
@@ -522,7 +513,6 @@ export const asPriorRun = ({ operations, mounts }: RestorableSurface): Restorabl
     proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' as const })),
     sentParams: [],
     unreadRequests: 0,
-    undeclaredSentCount: 0,
   })),
   mounts,
 })

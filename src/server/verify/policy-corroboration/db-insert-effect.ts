@@ -35,6 +35,7 @@ import { bracketMutationsOf, changedTablesOf } from '../../runtime/lab/lab-db-mu
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isCredentialFree } from './credential-free.ts'
+import { unreadCauseOf } from './wire-answer.ts'
 import {
   isAnonymousKisFact,
   outcomeExchangeOf,
@@ -181,7 +182,7 @@ function ownerSees(f: KisFact, id: string): 'held' | 'missing' | 'neither' {
   return shown.leaves.some(([, v]) => carriesToken(String(v), id)) ? 'held' : 'missing'
 }
 
-/** An error that carries `id` among its words. */
+/** An error that carries `id` among the words that were read; `unreadCauseOf` says whether all of them were. */
 function errorNames(f: KisFact, id: string): boolean {
   const words = responseLeavesOf(f)
   return (
@@ -193,14 +194,16 @@ function errorNames(f: KisFact, id: string): boolean {
 /** Whether the stranger's answer `f` may have shown the row `id` the probe made. */
 function mayShowStranger(f: KisFact, id: string, probe: KisFact): boolean {
   const shown = stateLeavesOf(f)
+  // What was not read hides nothing only when the answer surely ended before the probe made the row.
+  const mayHide = (): boolean => !inOrder([f, probe])
   switch (shown.kind) {
     case 'state':
       return shown.leaves.some(([, v]) => carriesToken(String(v), id))
     case 'no_state':
-      return errorNames(f, id)
+      // An answer can state errors alone and still be too large for its words to be read to the end.
+      return errorNames(f, id) || (unreadCauseOf(f) !== null && mayHide())
     case 'unread':
-      // It hides nothing only when it surely ended before the probe made the row.
-      return !inOrder([f, probe])
+      return mayHide()
     default:
       return assertNever(shown, 'StateReading')
   }

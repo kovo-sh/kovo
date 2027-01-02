@@ -3,8 +3,8 @@
  * them on the batch's tip after its gate, so a branch that breaks one used to be found inside a shared batch, whose
  * healthy members were then split and gated again.
  *
- * Only a diff that triggers a suite runs one (`run_docker_fidelity` decides, the same function as at landing): any other
- * branch costs a `git diff`, no checkout. They run last, once every cheaper check passed. A missing node, daemon or
+ * Only a diff that triggers a suite runs one (`run_docker_fidelity` asks docker-suite-pick.mts, as at landing): any other
+ * branch costs a few git reads, no checkout. They run last, once every cheaper check passed. A missing node, daemon or
  * image is no verdict: the ticket is deferred to the merge gate, whose landing check still runs them.
  * A landing whose own suites run or wait goes first, even when the job is `critical`: that landing holds the merge lock
  * this branch needs next. The check then starts no suite and stops those it runs, on their nodes too. When that is all that

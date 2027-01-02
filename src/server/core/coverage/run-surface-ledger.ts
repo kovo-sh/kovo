@@ -77,7 +77,6 @@ const paramsOf = (e: ParamEntry | undefined): OperationParams => ({
   declaredParams: [...(e?.declared.values() ?? [])],
   sentParams: [...(e?.sent.values() ?? [])],
   unreadRequests: e?.unreadRequests ?? 0,
-  undeclaredSentCount: e?.undeclaredSentCount ?? 0,
 })
 
 /** Facts read back from a checkpoint: an earlier session's, unless they were already another run's. */
@@ -580,7 +579,6 @@ export class RunSurfaceLedger {
       declaredParams,
       sentParams,
       unreadRequests,
-      undeclaredSentCount,
     } of prior.operations) {
       const entry = this.entryOf(identity)
       for (const param of declaredParams)
@@ -588,8 +586,6 @@ export class RunSurfaceLedger {
       for (const param of sentParams)
         this.recordSentParams(identity.key, { names: [param], unread: false }, param.explored)
       if (unreadRequests > 0) this.paramEntryOf(identity.key).unreadRequests += unreadRequests
-      if (undeclaredSentCount > 0)
-        this.paramEntryOf(identity.key).undeclaredSentCount += undeclaredSentCount
       for (const at of handlers) entry.handlers.add(at)
       for (const note of guardNotes) entry.guardNotes.add(note)
       for (const s of sources) this.addSource(entry, s)
@@ -672,7 +668,6 @@ export class RunSurfaceLedger {
       declared: new Map(),
       sent: new Map(),
       unreadRequests: 0,
-      undeclaredSentCount: 0,
     }
     this.params.set(key, entry)
     return entry

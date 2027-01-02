@@ -130,8 +130,6 @@ export type Grant = {
   scopeRevision?: number
   /** Explicit operator-approved non-default target ports (e.g. 8080/8443) for authorized staging origins. */
   allowedPorts?: number[]
-  /** H-3: Host-confirmed GraphQL endpoints for read-only GraphQL exceptions. */
-  confirmedGraphqlEndpoints?: readonly string[]
   storage?: SecondOrderStore
   canaryBroker?: CanaryBroker
   mintCanary?: (purpose: string, origin?: string) => { httpUrl?: string; url?: string } | null

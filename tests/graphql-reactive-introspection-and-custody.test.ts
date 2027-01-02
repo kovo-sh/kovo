@@ -549,27 +549,26 @@ describe('CE-2: a read-only GraphQL document to a confirmed path is admitted as 
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     t.after(() => env[Symbol.dispose]())
     const { origin } = await listenDisposable(t, (_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{}}')
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end('{"data":{"__typename":"Query"}}')
     })
     const broker = new RequestBroker({ rejectUnauthorized: false })
     t.after(() => broker.closeTransport())
-    const send = (
+    const ask = (
       over: Partial<Grant>,
-      query = READ,
-      hopCustody: BrokerHttpRequest['hopCustody'] = 'host_choreography',
+      request: Pick<BrokerHttpRequest, 'method'> & Partial<BrokerHttpRequest>,
     ) =>
       broker
         .executeHttp(
           {
-            ...{ origin, method: 'POST', pathAndQuery: '/graphql', hopCustody },
+            ...{ origin, pathAndQuery: '/graphql', hopCustody: 'host_choreography' },
             egress: { plane: 'script_http', roundId: null },
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ query }),
+            ...request,
           },
           {
             ...{ origin, tier: 1, allowLocalLab: true, personas: new Map() },
             ...{ canRead: (o: string) => o === origin, audit: () => undefined },
-            confirmedGraphqlEndpoints: [`${origin}/graphql`],
             ...over,
           },
           AbortSignal.timeout(4_000),
@@ -578,19 +577,34 @@ describe('CE-2: a read-only GraphQL document to a confirmed path is admitted as 
           res => res.status,
           (err: Error) => err.name,
         )
-    return { origin, send }
+    const send = (
+      over: Partial<Grant>,
+      query = READ,
+      hopCustody: BrokerHttpRequest['hopCustody'] = 'host_choreography',
+    ) =>
+      ask(over, {
+        ...{ method: 'POST', hopCustody, body: JSON.stringify({ query }) },
+        headers: { 'content-type': 'application/json' },
+      })
+    /** The path answers a query sent by `GET` as GraphQL. */
+    const confirm = () =>
+      ask({}, { method: 'GET', pathAndQuery: '/graphql?query=%7B__typename%7D' })
+    return { send, confirm }
   }
 
   it('in every tier', async t => {
-    const { send } = await sender(t)
+    const { send, confirm } = await sender(t)
+    assert.equal(await confirm(), 200)
     for (const tier of [1, 2, 3] as const) assert.equal(await send({ tier }), 200, `lab ${tier}`)
     const neverApproves = { tier: 3, isStateChangeApproved: () => assert.fail('asked') } as const
     assert.equal(await send(neverApproves, READ, 'shared_explore'), 200)
   })
 
   it('a mutation, and a read to a path nothing confirmed, stay refused', async t => {
-    const { send } = await sender(t)
+    const { send, confirm } = await sender(t)
+    assert.equal(await send({}), 'BrokerDenied')
+    assert.equal(await confirm(), 200)
+    assert.equal(await send({}), 200)
     assert.equal(await send({}, 'mutation { emptyProjectTrash }'), 'BrokerDenied')
-    assert.equal(await send({ confirmedGraphqlEndpoints: [] }), 'BrokerDenied')
   })
 })

@@ -1,6 +1,6 @@
 // `kovo setup` resumable step machine: Kovo (not the coding agent) owns progress in `<kovoHome>/setup-state.json`.
 // Pure transitions (`applyOutcome`, `nextStep`, `statusData`) plus atomic owner-only persistence (`load`, `advance`,
-// `reset`, `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
+// `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -74,6 +74,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
  *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace, usedModels?:import('./model-providers.mjs').UsedModels, setupId?:string,
+ *   isFirst?:true,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -88,6 +89,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
  *   `namedApp` is the app an option named, until the app step has run;
+ *   `isFirst`: the first setup in this home, which a reset ends and an uninstall does not (`serverMayHaveKey` in `model-key-state.mjs`);
  *   `setupId` names this setup together with the server it has ({@link withNewId}); absent for the first one
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
@@ -244,6 +246,7 @@ export function validateSetupState(value) {
   if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
+  if (value.isFirst !== undefined && value.isFirst !== true) return 'invalid isFirst'
   if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
   if (value.usedModels !== undefined && !(isObj(value.usedModels) && Object.values(value.usedModels).every(isStr))) return 'invalid usedModels'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
@@ -378,7 +381,7 @@ export function loadSetupState(kovoHome, nowMs) {
   try {
     raw = readPrivateFile(path)
   } catch (error) {
-    if (error && error.code === 'ENOENT') return initialSetupState(nowMs)
+    if (error && error.code === 'ENOENT') return { ...initialSetupState(nowMs), isFirst: true }
     throw new CliError(`Cannot read ${path}: ${error.message}`, {
       hint: 'kovo setup --reset --json',
     })
@@ -439,46 +442,27 @@ export function advance(kovoHome, step, outcome, nowMs, workedMs = null) {
 }
 
 /**
- * Reset setup. With no `from`, deletes all progress. With `from`, that step and every later one return to pending
- * (the app selection is cleared when `app` is reset) so a step can be redone without repeating earlier ones.
- * @param {string} kovoHome @param {number} nowMs @param {SetupStep} [from] @returns {SetupState}
- */
-export function reset(kovoHome, nowMs, from) {
-  if (from === undefined) {
-    rmSync(setupStatePath(kovoHome), { force: true })
-    return initialSetupState(nowMs)
-  }
-  assertStep(from)
-  const state = loadSetupState(kovoHome, nowMs)
-  const idx = SETUP_STEPS.indexOf(from)
-  const steps = { ...state.steps }
-  for (const step of SETUP_STEPS.slice(idx)) steps[step] = { status: 'pending' }
-  const appReset = idx <= SETUP_STEPS.indexOf('app')
-  const { restart, ...rest } = state
-  const next = { ...rest, steps, restartPending: false, app: appReset ? null : state.app }
-  saveSetupState(kovoHome, next)
-  return next
-}
-
-/**
  * Forget setup's progress after an uninstall that kept Kovo's data, but not what a later install would ask for again: the saved
- * key, which is in that data, or the "later" the user answered, and with `sandboxKept` which Linux sandbox Kovo ran on, because
+ * key, which is in that data, or whose key the user has refused, or their "later", and with `sandboxKept` which Linux sandbox Kovo ran on, because
  * a later install must not choose the other one. The data decides then, so a fallback to native Docker is kept like a choice of it.
  * @param {string} kovoHome @param {number} nowMs @param {boolean} sandboxKept
  */
 export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
   const before = loadSetupState(kovoHome, nowMs)
-  const next = reset(kovoHome, nowMs)
   const key = before.steps.model_key
-  const keptKey = key.status === 'done' ? key.details : before.keptKey
+  const { declinedKeyPlace } = before
+  const keptKey = declinedKeyPlace !== undefined ? undefined : key.status === 'done' ? key.details : before.keptKey
   const engine = linuxEngine(before)
   const answers = {
     ...(before.modelKeyChoice === 'skip' ? { modelKeyChoice: before.modelKeyChoice } : {}),
     ...(keptKey === undefined ? {} : { keptKey }),
+    ...(declinedKeyPlace === undefined ? {} : { declinedKeyPlace }),
     ...(before.usedModels === undefined ? {} : { usedModels: before.usedModels }),
     ...(sandboxKept && (before.runtime !== undefined || isPassed(before.steps.runtime)) ? { runtime: { setting: engine, engine } } : {}),
   }
-  if (Object.keys(answers).length > 0) saveSetupState(kovoHome, { ...next, ...answers })
+  // With nothing to keep the home is as before setup, also for `kovo up`. That it was not the first is then in `noteKeyWord` alone.
+  if (Object.keys(answers).length === 0) rmSync(setupStatePath(kovoHome), { force: true })
+  else saveSetupState(kovoHome, { ...initialSetupState(nowMs), isFirst: before.isFirst, ...answers })
 }
 
 /**

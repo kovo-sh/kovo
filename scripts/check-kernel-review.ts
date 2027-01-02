@@ -23,6 +23,8 @@
  *   3. Verifies `<case-id>` resolves to a rejecting FP corpus case
  *      (`tests/parity/corpus/*.json` with `expected.confirmed === false` and `side === "fp"`, read at HEAD)
  *      added or updated in the diff.
+ *   4. Counts a trailer only for the kernel files as they stood at its commit (`lib/kernel-review-coverage.mts`): a later
+ *      kernel edit in the same range, such as one of a branch cut from the reviewed branch, needs a review of its own.
  *
  * Compiler-proven exemptions (no independent review, no trailer needed):
  *   - Format-equivalent kernel files (`lib/kernel-format-equivalence.ts`: head === main's pinned oxfmt(base)
@@ -56,6 +58,7 @@ import { parseKernelReviewCli } from './lib/kernel-review-cli.ts'
 import {
   isKernelReviewProtectedFile,
   type KernelManifestInfo,
+  type KernelReviewRange,
   type KernelReviewRangeOptions,
   loadConfirmationKernelManifest,
   normalizePath,
@@ -84,6 +87,7 @@ import type { ReviewedByTrailer } from './lib/override-attestation.ts'
 import { kernelDeltaLineCount, type MemoSpawnSync } from './lib/kernel-review-memo.mts'
 import { deltaSessionChainProblems, readReviewerSessions, reviewChainGit } from './lib/kernel-reviewer-sessions.mts'
 import { checkTpTwinRepo, formatTpTwinReport, tpTwinsOfRange } from './lib/kernel-review-tp-twin-range.ts'
+import { unreviewedKernelEdits } from './lib/kernel-review-coverage.mts'
 import { acceptedReviewPassLine } from './lib/kernel-review-pass-summary.mts'
 
 export { extractModelFamily, isConcreteReviewerModelId, isKernelReviewProtectedFile, loadConfirmationKernelManifest }
@@ -256,6 +260,25 @@ function validateBypassCaseId(opts: {
   }
 }
 
+type CorpusInDiff = Omit<Parameters<typeof validateBypassCaseId>[0], 'caseId'>
+
+/** One trailer judged: `problem` null = accepted; `bypass` null = refused before its case was looked up. */
+function judgeReview(
+  review: ReviewedByTrailer,
+  corpus: CorpusInDiff,
+): { bypass: BypassCaseValidation | null; problem: string | null } {
+  if (review.reviewerFamily === 'invalid' || !isConcreteReviewerModelId(review.reviewerModelId)) {
+    return {
+      bypass: null,
+      problem: `Reviewed-by reviewer model "${review.reviewerModelId}" is invalid, a placeholder, or not a concrete `
+        + 'versioned model ID; specify the concrete reviewer model ID (e.g. claude-opus-5-6, gemini-4-neon-high).',
+    }
+  }
+  const bypass = validateBypassCaseId({ caseId: review.bypassCaseId, ...corpus })
+  if (bypass.ok) return { bypass, problem: null }
+  return { bypass, problem: bypass.reason ?? `Bypass case "${review.bypassCaseId}" validation failed.` }
+}
+
 export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelReviewEvalResult {
   const startedAt = performance.now()
   let manifest: KernelManifestInfo
@@ -386,21 +409,14 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   const candidateErrors: string[] = []
 
   for (const review of reviewedByTrailers) {
-    if (review.reviewerFamily === 'invalid' || !isConcreteReviewerModelId(review.reviewerModelId)) {
-      candidateErrors.push(
-        `Reviewed-by reviewer model "${review.reviewerModelId}" is invalid, a placeholder, or not a concrete versioned model ID; specify the concrete reviewer model ID (e.g. claude-opus-5-6, gemini-4-neon-high).`,
-      )
-      continue
-    }
-    const bypass = validateBypassCaseId({
-      caseId: review.bypassCaseId,
+    const { bypass, problem } = judgeReview(review, {
       corpusFilesInDiff,
       rootDir: opts.rootDir,
       corpusFileContents: opts.corpusFileContents,
     })
-    lastBypassValidation = bypass
-    if (!bypass.ok) {
-      candidateErrors.push(bypass.reason ?? `Bypass case "${review.bypassCaseId}" validation failed.`)
+    lastBypassValidation = bypass ?? lastBypassValidation
+    if (problem !== null) {
+      candidateErrors.push(problem)
       continue
     }
     acceptedReview = review
@@ -480,6 +496,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     corpusFileContents,
     kernelFilesOverride: protectedFiles,
   })
+  const later = evalRes.ok ? laterEditViolations(read.range, evalRes.kernelFilesTouched, corpusFileContents) : []
   const twins = tpTwinsOfRange(read.range, () => ({
     behavioral: evalRes.kernelFilesTouched,
     exempt: [
@@ -494,11 +511,32 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
       : deltaChainViolations(rootDir, baseRef, opts.deltaSession, protectedFiles, evalRes.kernelFilesTouched)
   return {
     ...evalRes,
-    ok: evalRes.ok && chain.length === 0 && twins.violations.length === 0,
-    violations: [...evalRes.violations, ...chain, ...twins.violations],
+    ok: evalRes.ok && later.length === 0 && chain.length === 0 && twins.violations.length === 0,
+    violations: [...evalRes.violations, ...later, ...chain, ...twins.violations],
     manifestSource: manifest.source,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   }
+}
+
+/** Kernel edits made after every accepted review of the range: each needs a review of its own. */
+function laterEditViolations(
+  range: KernelReviewRange,
+  kernelFiles: readonly string[],
+  corpusFileContents: ReadonlyMap<string, string>,
+): string[] {
+  const corpus = { corpusFilesInDiff: range.addedOrModifiedCorpusFiles, corpusFileContents }
+  const accepts = (values: readonly string[]) =>
+    parseReviewedByTrailers(values.map(v => `Reviewed-by: ${v}`).join('\n')).parsed.some(
+      review => judgeReview(review, corpus).problem === null,
+    )
+  const commitsOf = new Map<string, string[]>()
+  for (const { file, commit } of unreviewedKernelEdits(range, kernelFiles, accepts))
+    commitsOf.set(file, [...(commitsOf.get(file) ?? []), commit.slice(0, 12)])
+  return [...commitsOf].map(
+    ([file, commits]) =>
+      `Kernel edit of ${file} in ${commits.join(', ')} was made after the accepted review: a "Reviewed-by:" trailer `
+      + 'covers the kernel files only as they stood at its own commit, so this edit needs a review of its own.',
+  )
 }
 
 /** `--delta-session`: the host-custody delta re-review chain of a proposed record (kernel-reviewer-sessions.mts). */

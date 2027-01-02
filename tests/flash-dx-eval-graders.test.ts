@@ -442,7 +442,7 @@ await kovo.probe(() => go(m.expr))`
 
   /** The scorecard of one `tp_must_catch` trial that was graded `verdict`. */
   const reportOf = (verdict: GraderVerdict): EvalReport => ({
-    ...{ model: 'm', trials: 1, scenarioIds: ['s'], totalCostUsd: 0, wallMs: 0 },
+    ...{ model: 'm', modelPreset: null, trials: 1, scenarioIds: ['s'], totalCostUsd: 0, wallMs: 0 },
     ...{ callsWithoutCost: 0, transportErrors: 0, budgetRefusals: 0, providerRefusals: 0 },
     arms: [{ id: 'a', label: 'a', letter: 'A' }],
     decisionPoints: [{ id: 's', role: 'prover', polarity: 'tp_must_catch' }],

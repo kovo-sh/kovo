@@ -1,7 +1,7 @@
 /**
  * An operation that owes `input_execution` on undeclared fields still owes it after a pause (Rung 1, hermetic, `$0`): hops
- * through the surface adapter, verdicts on the ledger, and the real checkpoint row between sessions. The checkpoint holds
- * how many untested undeclared fields it dropped, never their names. No internal mock.
+ * through the surface adapter, verdicts on the ledger, and the real checkpoint row between sessions. The checkpoint never
+ * holds their names. No internal mock.
  */
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,12 +10,11 @@ import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger
 import type { ProbedInput } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
-  asPriorRun,
-  parseSurfaceCheckpoint,
   readSurfaceCheckpoint,
   surfaceCheckpointOf,
   writeSurfaceCheckpoint,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { FRONTIER_ITEMS_TABLE } from '../src/server/storage/schema-control-plane.ts'
 import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { CREDENTIAL_SLOT } from './helpers/closed-schema.ts'
@@ -41,10 +40,8 @@ function session(declared: readonly string[] = [], ledger = new RunSurfaceLedger
   )
   if (declared.length > 0)
     adapter.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/notes', paramSlots } as never])
-  const savedCount = () =>
-    surfaceCheckpointOf(ledger.snapshot()).operations.map(o => o.undeclaredSentCount)
   return {
-    ...{ ledger, savedCount },
+    ledger,
     send: (fields: Record<string, unknown>) => {
       const headers = { 'content-type': 'application/json' }
       const hop = tappedHop({
@@ -103,10 +100,8 @@ describe('undeclared fields across a checkpoint', () => {
     assert.equal(first.owes(), true)
     const second = first.resume('title', 'callback')
     assert.equal(second.owes(), true)
-    assert.deepEqual(second.savedCount(), [2])
     const third = second.resume('title', 'callback')
     assert.equal(third.owes(), true)
-    assert.deepEqual(third.savedCount(), [2])
   })
 
   it('one beside a declared field stays open once a verdict named the declared one', () => {
@@ -137,36 +132,38 @@ describe('undeclared fields across a checkpoint', () => {
     }
   })
 
-  it('counts leaves only, less the tested ones, and adds what a later session drops', () => {
+  it('nested ones stay open once a verdict named another and a later session sent one more', () => {
     const s = session()
     s.send({ meta: { region: 'v', locale: 'v' }, title: 'v' })
-    assert.deepEqual(s.savedCount(), [3])
     s.refute(named('title'))
-    assert.deepEqual(s.savedCount(), [2])
     const resumed = s.resume('region', 'locale', 'title')
     resumed.send({ callback: 'v' })
-    assert.deepEqual(resumed.savedCount(), [3])
     assert.equal(resumed.owes(), true)
   })
 
-  it('writes no count when nothing was dropped; an older row and another run hold none', () => {
-    const clean = session(['title'])
-    clean.send({ title: 'v' })
-    assert.deepEqual(clean.savedCount(), [undefined])
+  it('a saved scan that holds the retired count still loads, and the next save leaves it out', () => {
     const s = session()
     s.send({ title: 'v', callback: 'v' })
-    const body = JSON.parse(JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot())))
-    const read = parseSurfaceCheckpoint(body)
-    assert.ok(read.kind === 'loaded')
-    assert.deepEqual(
-      asPriorRun(read.surface).operations.map(o => o.undeclaredSentCount),
-      [0],
-    )
-    delete body.operations[0].undeclaredSentCount
-    const older = parseSurfaceCheckpoint(body)
+    const options = { db, runId: 'older' }
+    writeSurfaceCheckpoint(options, s.ledger.snapshot())
+    const current = readSurfaceCheckpoint(options)
+    assert.ok(current.kind === 'loaded')
+    const readWithCount = (count: number) => {
+      const body = surfaceCheckpointOf(s.ledger.snapshot())
+      const operations = body.operations.map(o => ({ ...o, undeclaredSentCount: count }))
+      const { changes } = db
+        .prepare(`UPDATE ${FRONTIER_ITEMS_TABLE} SET payload_json = ? WHERE run_id = ?`)
+        .run(JSON.stringify({ ...body, operations }), options.runId)
+      assert.equal(changes, 1)
+      return readSurfaceCheckpoint(options)
+    }
+    const older = readWithCount(2)
+    assert.deepEqual(older, current)
     assert.ok(older.kind === 'loaded')
-    assert.equal(older.surface.operations[0]?.undeclaredSentCount, 0)
-    body.operations[0].undeclaredSentCount = -1
-    assert.equal(parseSurfaceCheckpoint(body).kind, 'invalid')
+    const next = new RunSurfaceLedger()
+    next.restore(older.surface)
+    const saved = JSON.stringify(surfaceCheckpointOf(next.snapshot()))
+    assert.ok(!saved.includes('undeclaredSentCount'))
+    assert.equal(readWithCount(-1).kind, 'invalid')
   })
 })

@@ -104,8 +104,8 @@ test(
     chmodSync(noBrowser, 0o755)
     chmodSync(join(noBrowser, 'index.js'), 0o644)
     for (const [name, version] of [
-      ['older', 'v0.0.6'],
-      ['newer', 'v0.0.7'],
+      ['older', 'v0.0.8'],
+      ['newer', 'v0.0.9'],
     ] as const) {
       writeFileSync(
         join(context, 'Dockerfile'),
@@ -144,7 +144,7 @@ test(
       const cli = join(dir, version, '.kovo', 'cli')
       cpSync(join(ROOT, 'packages', 'cli'), cli, { recursive: true })
       const manifest = join(cli, 'package.json')
-      const release = version === 'older' ? '0.0.6' : '0.0.7'
+      const release = version === 'older' ? '0.0.8' : '0.0.9'
       writeFileSync(
         manifest,
         JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), version: release }),
@@ -234,7 +234,7 @@ test(
     assert.deepEqual(databases(), { 'kovo.sqlite': changed, [copy]: old })
     // The record of this version, from before its first start.
     const { servers } = JSON.parse(readFileSync(join(home, 'kovo-cli.json'), 'utf8'))
-    const pin = { kind: 'release', tag: 'v0.0.7' }
+    const pin = { kind: 'release', tag: 'v0.0.9' }
     assert.deepEqual(servers.at(-1), {
       pin,
       reads: STORE_SCHEMA_VERSION,
@@ -252,7 +252,7 @@ test(
     assert.equal(question.status, 'needs_human', JSON.stringify(question))
     const back = await kovo('newer', 'upgrade', '--back', '--force', '--yes')
     assert.equal(back.status, 'ok', JSON.stringify(back))
-    assert.match(back.remediation[0].command, /KOVO_INSTALL_REF=v0\.0\.6/)
+    assert.match(back.remediation[0].command, /KOVO_INSTALL_REF=v0\.0\.8/)
     assert.deepEqual(databases(), { 'kovo.sqlite': old, [back.data.kept]: changed })
     const readable = onVolume('sh', '-c', `stat -c %a:%u ${session} && cat ${session}`)
     assert.equal(readable, '600:10001\n{"v":3,"session":{}}')

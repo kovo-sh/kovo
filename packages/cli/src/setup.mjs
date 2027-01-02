@@ -6,7 +6,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
-import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
+import { keyPlace, keyReceived, keyReceivedText, noteKeyWord, withReceivedKey } from './model-key-state.mjs'
 import {
   aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace, withoutAnyWish,
 } from './model-providers.mjs'
@@ -25,7 +25,6 @@ import {
   modelKeyChoice,
   nextStep,
   recordDriver,
-  reset,
   saveSetupState,
   SETUP_STEPS,
   statusData,
@@ -139,6 +138,8 @@ import { explicitApp, setupDeps } from './setup-deps.mjs'
 /** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
+/** The options that say something about a key. Noted at the door of setup: the call can end long before it has its turn. */
+const KEY_WORDS = ['key-stdin', 'key-prompt', 'model-key', 'found-key', 'skip-model-key', 'model-provider', 'browser-signin', 'reset']
 /** @typedef {import('./agent-envelope.mjs').AgentStatus} Status */
 
 /** @param {object} overrides setup port overrides for hermetic flow tests */
@@ -233,6 +234,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       const isForStep = code === '' || codeEnd?.kind === 'key' || codeEnd?.kind === 'failed' || !hasKey(ctx, home)
       flags = { ...flags, 'signin-code': '', ...(isForStep ? { 'model-key': true } : {}) }
     }
+    if (KEY_WORDS.some(flag => flags[flag] !== undefined)) noteKeyWord(home)
     /** Keep the key given to a call that ends here, without a turn at setup. @returns the answer when it was not kept, else null */
     const keepWithoutTurn = async () => {
       if (!flags['key-stdin']) return null
@@ -407,7 +409,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     // What jobs have reported is about the setup before.
-    saveSetupState(home, withNewId(reset(home, ctx.now())))
+    saveSetupState(home, withNewId(initialSetupState(ctx.now())))
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
     if (left !== null) hasLeft(home)
@@ -770,10 +772,16 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
-  } else if (state.modelProvider !== undefined) {
-    const settled = await settleRegionWish(ctx, home, state, deps)
-    if (settled.state !== state) saveSetupState(home, (state = settled.state))
-    tellLabWarnings(settled.warnings)
+  } else {
+    // Setup goes on with the key it has saved: this yes takes back a no to that one. With an open step it still has to know whose key was
+    // refused, until there is another.
+    if (flags['found-key'] === 'yes' && state.steps.model_key.status === 'done' && state.declinedKeyPlace !== undefined)
+      saveSetupState(home, (state = { ...state, declinedKeyPlace: undefined }))
+    if (state.modelProvider !== undefined) {
+      const settled = await settleRegionWish(ctx, home, state, deps)
+      if (settled.state !== state) saveSetupState(home, (state = settled.state))
+      tellLabWarnings(settled.warnings)
+    }
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
