@@ -29,10 +29,11 @@ import {
   logOf,
   olderCopy,
   PLACED,
-  RAW,
   ranFirst,
+  RAW,
   RC,
   RELEASE,
+  threeVersions,
   TOKEN,
   updated,
   wordsOf,
@@ -587,7 +588,7 @@ test('a refusal names the version before only after an update that left the data
     [`Kovo's server did not start. ${logged.message}`, []],
   )
   const { message } = (await full.json({ back: true, yes: true })).data
-  assert.match(message, /cannot open the database either before its disk has room/)
+  assert.match(message, /No version of Kovo opens the database before its disk has room/)
   assert.ok(!message.includes(EARLIER), message)
 
   const runs = await updated(t)
@@ -602,6 +603,25 @@ test('a refusal names the version before only after an update that left the data
   assert.equal(blind.named[0], EARLIER)
   assert.doesNotMatch(blind.said, /did not change/)
   assert.match(blind.said, /If that version cannot open the database, go on with this one: nothing/)
+})
+
+test('the question of --back names the disk, when an earlier version fits the database but not before its log does', async t => {
+  const pc = await threeVersions(t)
+  pc.reset(STORE_SCHEMA_VERSION - 1, STORE_SCHEMA_VERSION, STORE_SCHEMA_VERSION)
+  for (const update of [pc.second, pc.third]) assert.equal((await update.json()).status, 'ok')
+  const path = join(pc.docker.data, 'kovo.sqlite')
+  const { size } = statSync(path)
+  const client = openSqliteDatabase(path)
+  t.after(() => client.close())
+  client.exec(`PRAGMA wal_autocheckpoint = 0; CREATE TABLE more AS SELECT zeroblob(${size}) AS x`)
+  pc.docker.room = 0
+  const { status, data } = await pc.third.json({ back: true, force: true }, { serverUp: true })
+  assert.equal(status, 'needs_human')
+  assert.match(
+    data.message,
+    /can open the database as it is, with nothing lost, once its disk has room\. No version of Kovo opens/,
+  )
+  assert.doesNotMatch(data.message, /To install/)
 })
 
 const UP = 'up'

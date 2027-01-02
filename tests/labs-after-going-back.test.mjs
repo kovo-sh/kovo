@@ -237,6 +237,17 @@ test('when Docker does not list the labs, neither --back nor a failed update say
   readyForOlder(pc, said)
 })
 
+test('--back that makes a lab ready also says that the log of the database does not fit on the disk', async t => {
+  const pc = await sickUpdate(t)
+  Object.assign(pc.data, { refusal: 'The disk is too full.', logFits: false })
+  const { envelope, said } = await back(pc)
+  assert.equal(envelope.status, 'ok', said)
+  assert.match(
+    envelope.data.message,
+    /No version of Kovo opens the database before its disk has room/,
+  )
+})
+
 test('when Docker does not show one lab, a failed update names --back first, which can still make that lab ready', async t => {
   const pc = await sickUpdate(t)
   const { runner } = pc.world
@@ -273,7 +284,8 @@ test('a failed update names the labs that stay held, also when --back has nothin
   namesHeld(pc, message)
   const [install] = commandsOf(envelope)
   assert.ok(install !== undefined && !install.includes('--back'), said)
-  assert.match(message, /Inspect `kovo logs/)
+  // A long message is cut at its end: the labs come after the advice.
+  assert.match(message, /Inspect `kovo logs.* stays off, because/)
 
   // The same when the new server refused the update.
   pc.data.refusal = 'The disk is too full for that update.'

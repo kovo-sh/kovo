@@ -435,8 +435,8 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
   if (!isOpenIn(serversHere(config, { kind: 'none' }))) return new CliError(`${failure}.`, { hint: inspect })
   const back = backCommand(ctx, flags)
   // With a hint, `kovo up --json` would have that in place of the commands.
-  const named = (/** @type {string} */ message, /** @type {{ code: string, message: string, command: string }[]} */ remediation) =>
-    new CliError(`${message} ${inspect}`, { remediation })
+  const named = (/** @type {string} */ message, /** @type {{ code: string, message: string, command: string }[]} */ remediation,
+    /** @type {string[]} */ rest = []) => new CliError([message, inspect, ...rest].join(' '), { remediation })
   const next = (/** @type {string} */ message, /** @type {string} */ command) =>
     ({ code: 'next_step', message, command: flags.json ? withJsonFlag(command) : command })
   // Who cannot read its log cannot know that it is not in the middle of a long change.
@@ -516,8 +516,9 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
     : ''
   const orBack = so === '' ? [`If that version cannot open the database, run \`${back}\` with this one first.${lost}`] : []
   const ifNot = way.kind === 'unseen' ? [GO_ON] : orBack
-  const message = [`${failure}.`, server, `${seen}${so}.`, `${text}${further}`, ...ifNot, ...held].join(' ')
-  return named(message, remediation)
+  const message = [`${failure}.`, server, `${seen}${so}.`, `${text}${further}`, ...ifNot].join(' ')
+  // The labs come last: a long message is cut at its end.
+  return named(message, remediation, held)
 }
 
 /** The command that runs now, once more. @param {object} ctx @param {string} command @param {Record<string, any>} flags as typed */
@@ -562,6 +563,9 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const way = wayAsked(config, servers, look)
   if (way.kind === 'no_copy') throw new CliError(`Kovo ${did}. ${noCopy(way)}`)
   const copy = way.kind === 'copy' || way.kind === 'either' ? way.copy : null
+  const full = look.kind === 'database' && look.logFits === false
+    ? "No version of Kovo opens the database before its disk has room: finished work is still in the database's log."
+    : ''
   const older = way.kind === 'unknown' ? null : way.older
   const opens = look.kind === 'database' && (await needsFolders(ctx, config, servers, (copy ?? look).form))
   const again = backCommand(ctx, flags)
@@ -584,9 +588,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
     const { text } = isBefore ? await installBefore(ctx, config, flags, servers, look.form) : { text: '' }
     const isItself = look.kind === 'database' && isThisOne(config, servers, look.form)
     const which = isItself ? ` ${capital(NO_OTHER)}.` : way.kind === 'unseen' ? '' : ' The version before can open the database as it is.'
-    const earlier = look.kind === 'database' && look.logFits === false
-      ? " The version before cannot open the database either before its disk has room: finished work is still in the database's log."
-      : text === '' ? '' : `${which} ${text}${way.kind === 'unseen' ? ` ${GO_ON}` : ''}`
+    const earlier = full !== '' ? ` ${full}` : text === '' ? '' : `${which} ${text}${way.kind === 'unseen' ? ` ${GO_ON}` : ''}`
     if (isOpen) {
       try {
         await refuseWhileScanning(ctx, config, flags, stopping)
@@ -626,7 +628,8 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
     if (await isChangedSince(ctx, config, look.form)) return cmdBack(ctx, flags, emit, overrides, STOPPED_LATE)
     if (!isHalf) leaveDatabaseAlone(config, servers, look.form)
     const keys = isHalf && !isLeftAlone(config) ? look : null
-    return leaveToEarlier(ctx, config, flags, emit, servers, { form: look.form, copy: null, older, keys, opens, files })
+    const said = [full, files.trim()].filter(Boolean).join(' ')
+    return leaveToEarlier(ctx, config, flags, emit, servers, { form: look.form, copy: null, older, keys, opens, files: said })
   }
 
   const [earlier, last] = [copy.form, look.form].map(servers.opens)
@@ -639,11 +642,12 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const isSame = way.kind === 'either' && !needsNone && !isItself && servers.own?.form === look.form
   // The way that loses nothing comes first. Who has taken this update back already, and asks once more, means the copy.
   const isFirst = (isUnseen && !isItself) || isSame || (needsNone && servers.own !== null)
-  const first = !opens && !labs.due && isFirst
+  const first = !opens && !labs.due && isFirst && full === ''
     ? await installBefore(ctx, config, flags, servers, look.form)
     : { text: '', fixes: [] }
   const other = needsNone && (!isUnseen || first.text === '')
-    ? ` ${capital(earlierKovo(ctx, last).name)} can open the database as it is, with nothing lost. ${first.text}`.trimEnd()
+    ? ` ${capital(earlierKovo(ctx, last).name)} can open the database as it is, with nothing lost${full === '' ? '' : ', once its disk has room'}. ` +
+      `${full}${first.text}`.trimEnd()
     : ''
   const tryFirst = first.text === '' ? '' : ` First try the version before: nothing is lost with that. ${first.text} ` +
     'Only if that version cannot open the database, go back with this one.'
