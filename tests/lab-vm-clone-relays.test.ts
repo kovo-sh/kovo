@@ -12,9 +12,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
-import {
-  listenDisposableStream,
-} from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { resolveLabContainerCgroup } from '../src/server/runtime/lab/lab-cgroup-resolver.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'

@@ -199,8 +199,7 @@ export async function openCloneRelays(
     })
     scope.defer(() => dir.remove())
     const forwards: VmGuestForward[] = []
-    const forward = (service: keyof typeof VM_GUEST_RELAY_PORTS, socketPath: string): void => {
-      const guestPort = VM_GUEST_RELAY_PORTS[service]
+    const forward = (guestPort: number, socketPath: string): void => {
       forwards.push({ guestIp: VM_GUEST_RELAY_IP, guestPort, socketPath })
     }
 
@@ -209,7 +208,7 @@ export async function openCloneRelays(
       const socketPath = dir.socketPath(SINKHOLE_SOCKET_FILE)
       const sinkhole = await bindVmCloneSinkholeHost({ clone, sinkholeIp, socketPath, emit })
       scope.defer(() => sinkhole.close())
-      forward('sinkhole', socketPath)
+      forward(VM_GUEST_RELAY_PORTS.sinkhole, socketPath)
     }
 
     if (ext !== null) {
@@ -221,7 +220,9 @@ export async function openCloneRelays(
       const cloneScope = await ext.host.openCloneScope(clone, sockets)
       scope.defer(() => cloneScope.close())
       scope.defer(ext.services.bindClone(cloneScope))
-      for (const service of ['oidc', 'smtp', 'http'] as const) forward(service, sockets[service])
+      forward(VM_GUEST_RELAY_PORTS.oidc, sockets.oidc)
+      forward(VM_GUEST_RELAY_PORTS.smtp, sockets.smtp)
+      forward(VM_GUEST_RELAY_PORTS.http, sockets.http)
       const { containerId } = clone
       emit('lab.ext_mock.vm_clone_scoped', `External services scoped to ${containerId}`, {
         by: 1,
@@ -233,8 +234,7 @@ export async function openCloneRelays(
       return { target, guestPort, socketPath: dir.socketPath(`peer-${guestPort}.sock`) }
     })
     const endHelpers = await servePeers(scope, input, rows)
-    for (const { guestPort, socketPath } of rows)
-      forwards.push({ guestIp: VM_GUEST_RELAY_IP, guestPort, socketPath })
+    for (const { guestPort, socketPath } of rows) forward(guestPort, socketPath)
     return {
       clone,
       socketDir: dir.dir,
