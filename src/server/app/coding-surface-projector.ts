@@ -81,6 +81,8 @@ export interface RouteIrProjection {
   readonly incompleteBodies: number
   /** Why some declared servers were not fully read (their routes may sit under the wrong prefix). */
   readonly serverMountGaps: RouteIRDiagnostics['serverMountGaps']
+  /** `paths` keys refused as malformed routes. */
+  readonly refusedPathKeys: number
 }
 
 export interface ProjectCodingSurfaceResult {
@@ -221,5 +223,6 @@ function routeIrProjection(t: SurfaceTopology): RouteIrProjection {
     unresolvedPathRefs: ir.diagnostics.unresolvedPathRefs,
     incompleteBodies: ir.diagnostics.incompleteBodies,
     serverMountGaps: ir.diagnostics.serverMountGaps,
+    refusedPathKeys: ir.diagnostics.refusedPathKeys,
   }
 }

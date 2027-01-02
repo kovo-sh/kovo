@@ -10,6 +10,7 @@ import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { changesAuthorityOn } from '../policy-corroboration/authority-gain.ts'
 import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
+import { dbInsertEffectOf } from '../policy-corroboration/db-insert-effect.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
 import { landedOnReadback } from '../policy-corroboration/readback-delta.ts'
 import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
@@ -59,8 +60,9 @@ function committedRedirectOf(s: KernelInputSnapshotV1, probe: KisFact): Committe
 
 /**
  * A live Post-Redirect-Get mutation: a committed `302`/`303` (`committedRedirectOf`) answering a non-read probe. One sent
- * without a credential counts only by what it changed for a signed-in principal (`anonymousWriteEffectOf`). A sealed state delta proves by itself that the write landed, wherever anyone was
- * redirected. A redirect that is only acknowledged may still be an auth bounce, so it also needs an anonymous fact
+ * without a credential counts only by what it changed for a signed-in principal (`anonymousWriteEffectOf`, or the row the
+ * host read in the database, `dbInsertEffectOf`). A sealed state delta proves by itself that the write landed, wherever
+ * anyone was redirected. A redirect that is only acknowledged may still be an auth bounce, so it also needs an anonymous fact
  * refused on the same operation (401/403 or a redirect), and a redirect target that differs from every anonymous one in
  * origin, path or literal query (a bounce sends both to the same place, maybe under another id or token; an unreadable
  * target fails closed).
@@ -73,7 +75,10 @@ export function isLivePrgProbe(
   // `anon` carries the probe itself when it was sent without a host credential.
   if (isReplaySafeReadMethod(probe.method)) return false
   if (anon.includes(probe))
-    return isPostRedirect(probe) && anonymousWriteEffectOf(s, probe) !== null
+    return (
+      isPostRedirect(probe) &&
+      (anonymousWriteEffectOf(s, probe) !== null || dbInsertEffectOf(s, probe) !== null)
+    )
   const committed = committedRedirectOf(s, probe)
   if (committed.kind === 'none') return false
   if (committed.kind === 'state_delta') return true

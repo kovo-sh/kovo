@@ -85,7 +85,6 @@
     "src/server/core/url/static-route-literal.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/coverage-category.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/discovery/graph/world-graph-openapi.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/discovery/workspace-file-budget.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/engine/deep-entity-ids.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/engine/live-bootstrap.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/engine/live-seam-helpers.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
@@ -120,7 +119,6 @@
     "src/server/runtime/sandbox/worker-backend-docker.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/runtime/sandbox/worker-backend.ts": { "ARBITRARY-SLICE": 5 },
     "src/server/safe-regex.ts": { "COUNT-CAP-CONST": 10 },
-    "src/server/static-workspace-snapshot.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/storage/oob-relay-ip.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/storage/oob-relay.ts": { "COUNT-CAP-CONST": 7 },
     "src/server/storage/repos/findings.ts": {

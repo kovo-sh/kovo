@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it, type TestContext } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   createSeamSurface,
   OPENAPI_ROUTES_DOC,
@@ -319,6 +318,7 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
           parseFailures: 1,
           unresolvedPathRefs: 0,
           incompleteBodies: 0,
+          refusedPathKeys: 0,
           serverMountGaps: [],
         },
       },
@@ -329,7 +329,6 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       timeline: UNRECORDED_TURN0,
-      runtime: liveHostRuntime,
       repoRoot,
       origins: ['http://127.0.0.1:9'],
       externalReport: null,
