@@ -10,10 +10,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { runStatementJournalPort } from '../src/server/orchestration/run-session.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
-import {
-  mintLabFsSentinel,
-  removeLabFsSentinel,
-} from '../src/server/runtime/lab/oss-onboarder.ts'
+import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { LabSqliteStatementLog } from '../src/server/runtime/lab/lab-sqlite-statement-log.ts'
 import '../src/server/storage/oob-relay.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
@@ -105,7 +102,10 @@ function sqliteJournal(stream: 'whole' | 'loses_records') {
     { statementLogsFor: () => [], sqliteStatementLogFor: () => log },
     LOOPBACK_RUN_ID,
   )
-  return { port, onRequest: () => (stream === 'loses_records' ? log.gap('sqlite_sensor_lost') : undefined) }
+  return {
+    port,
+    onRequest: () => (stream === 'loses_records' ? log.gap('sqlite_sensor_lost') : undefined),
+  }
 }
 
 /** A lab that mounts a sentinel dir, whose forks were launched with `fsSentinel`. */

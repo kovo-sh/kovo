@@ -39,7 +39,10 @@ import {
   sensorFrame,
   type LoopbackSensorOptions,
 } from './helpers/kovo-sensor-bpf-loopback.ts'
-import { loopbackProveHost, type LoopbackProveHostPorts } from './helpers/universal-prove-loopback.ts'
+import {
+  loopbackProveHost,
+  type LoopbackProveHostPorts,
+} from './helpers/universal-prove-loopback.ts'
 
 const EPOCH = 'epoch-p70-2b-sqlite' as OrderEpochId
 const RUN_A = 'Qw7ZkP2mXv9LtR4b'

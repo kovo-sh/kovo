@@ -233,7 +233,10 @@ function dbPlaneOf(core: ProveHostCore, state: RoundState): DbPlaneReading {
   return {
     kind: 'provisioned',
     plane: dbPlaneNameOf(db),
-    reads: state.dbRowSnapshots.snapshots.map(({ phase, fact }) => ({ phase, capture: fact.capture })),
+    reads: state.dbRowSnapshots.snapshots.map(({ phase, fact }) => ({
+      phase,
+      capture: fact.capture,
+    })),
   }
 }
 
