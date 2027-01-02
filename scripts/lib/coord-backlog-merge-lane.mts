@@ -7,11 +7,15 @@ import type { TicketPriority } from './merge-train-priority.mts'
 
 const QA_ROOM = 'qa-bug-hunt-hygiene-ops'
 
-export function mergeLaneFields(
-  i: Pick<BacklogItem, 'source' | 'originRooms' | 'priority' | 'defect'>,
-): { mergePriority?: TicketPriority } {
-  const filedByQa = i.source === QA_ROOM || i.originRooms?.includes(QA_ROOM) === true
-  return filedByQa && i.priority !== 'p0' && i.defect !== 'wrong_confirmation'
-    ? { mergePriority: 'low' }
-    : {}
-}
+type Filed = Pick<BacklogItem, 'source' | 'originRooms'>
+type Ranked = Filed & Pick<BacklogItem, 'priority' | 'defect'>
+
+export const filedByQa = (i: Filed): boolean =>
+  i.source === QA_ROOM || i.originRooms?.includes(QA_ROOM) === true
+
+/** A QA-room row that gives way to other work: neither a P0 nor a wrong confirmation. */
+export const yieldsAsQa = (i: Ranked): boolean =>
+  filedByQa(i) && i.priority !== 'p0' && i.defect !== 'wrong_confirmation'
+
+export const mergeLaneFields = (i: Ranked): { mergePriority?: TicketPriority } =>
+  yieldsAsQa(i) ? { mergePriority: 'low' } : {}

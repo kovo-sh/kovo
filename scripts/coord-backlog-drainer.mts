@@ -86,6 +86,7 @@ const USAGE =
   '         and the war room then plans drum rows (proof-gt / recall / kernel-refactor) first, and\n' +
   '         backfills every other p1 row last while cluster headroom > 40%.\n' +
   '  Every open p0 / p1 pull row can start, whatever its track; p2 / p3 rows start only as jobs of an approved wave.\n' +
+  '  Rows the QA room filed wait while another of its tickets is in work or waiting to land (not p0 / wrong confirmation).\n' +
   '  Inside a lane, a row that names a failing test on a local branch starts before one that does not.\n' +
   '  Admission follows live pool-scheduler headroom alone; --max-wip (or KOVO_DRAINER_MAX_WIP) is an optional operator\n' +
   '  coding-WIP ceiling (default: none). Coding WIP never counts gate / pre-enqueue / kernel-review leases.\n' +

@@ -30,6 +30,15 @@ export type ActiveP0 =
     }
 
 const LIVE_TICKET = new Set(['queued', 'in_flight'])
+const liveTickets = (tickets: readonly object[]) =>
+  tickets
+    .map(ticket => ticket as Record<string, unknown>)
+    .filter(row => LIVE_TICKET.has(String(row.state)))
+const ticketStream = (row: Record<string, unknown>) => streamKeyOf(String(row.stream || row.branch))
+
+/** The streams with a queued or in-flight merge-train ticket. */
+export const liveTicketStreams = (tickets: readonly object[]): Set<string> =>
+  new Set(liveTickets(tickets).map(ticketStream))
 
 /**
  * Live P0 streams from the backlog rows, the raw merge-train tickets, and the streams with a live DAG / starting job.
@@ -40,10 +49,7 @@ export function activeP0Streams(
   tickets: readonly object[],
   liveStreams: ReadonlySet<string>,
 ): ActiveP0[] {
-  const live = tickets
-    .map(ticket => ticket as Record<string, unknown>)
-    .filter(row => LIVE_TICKET.has(String(row.state)))
-  const ticketed = new Set(live.map(row => streamKeyOf(String(row.stream || row.branch))))
+  const ticketed = liveTicketStreams(tickets)
   const rows: ActiveP0[] = backlog
     .filter(item => item.status === 'claimed' && item.priority === 'p0')
     .filter(item => liveStreams.has(item.id) || ticketed.has(item.id))
@@ -52,11 +58,11 @@ export function activeP0Streams(
       stream: item.id,
       files: item.files,
     }))
-  const train: ActiveP0[] = live
+  const train: ActiveP0[] = liveTickets(tickets)
     .filter(row => entryPriority(row) === 'critical')
     .map(row => ({
       source: 'train',
-      stream: streamKeyOf(String(row.stream || row.branch)),
+      stream: ticketStream(row),
       kernel: row.nonKernel !== true,
     }))
   return [...rows, ...train]
