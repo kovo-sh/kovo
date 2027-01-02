@@ -447,7 +447,7 @@ test('broker refusals are catchable script errors and surface a structured reaso
         try { await kovo.user('anonymous').fetch('http://203.0.113.9/api') } catch (e) { codes.push(e.reasonCode) }
         const stranger = ['mal', 'lory'].join('')
         try { await kovo.user(stranger).fetch('/api/health') } catch (e) { codes.push(e.reasonCode) }
-        try { await kovo.ws({ url: '/ws' }) } catch (e) { codes.push(e.code) }
+        try { await kovo.ws('anonymous', { url: '/ws' }) } catch (e) { codes.push(e.code) }
         return codes
       `,
     })
@@ -690,8 +690,8 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     const out = await host.runExploreScript({
       args: { bearer: BEARER },
       script: `
-        const r = await kovo.ws({
-          url: '/graphql', persona: 'alice', protocol: 'graphql-transport-ws',
+        const r = await kovo.ws('alice', {
+          url: '/graphql', protocol: 'graphql-transport-ws',
           initMessage: { type: 'connection_init' },
           subscribeMessage: {
             id: '1', type: 'subscribe',
@@ -699,7 +699,9 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
           },
         })
         let refused = null
-        try { await kovo.ws({ url: '/graphql', persona: 'mallory', protocol: 'graphql-transport-ws', subscribeMessage: 'subscription { a }' }) }
+        const stranger = ['mal', 'lory'].join('')
+        try { await kovo.ws(stranger, {
+          url: '/graphql', protocol: 'graphql-transport-ws', subscribeMessage: 'subscription { a }' }) }
         catch (e) { refused = e.reasonCode }
         const text = JSON.stringify(r.frames)
         const last = r.frames.filter(f => f.direction === 'received').map(f => JSON.parse(f.data).type).at(-1)

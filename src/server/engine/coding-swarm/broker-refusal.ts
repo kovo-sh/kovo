@@ -10,7 +10,6 @@ export const SEAM_BROKER_REFUSAL_CODES = [
   'BROKER_CIRCUIT_OPEN',
   'PRINCIPAL_SCOPE_DENIED',
   'UNKNOWN_PERSONA',
-  'SKIP_ORIGIN_UNSUPPORTED',
 ] as const
 export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 
