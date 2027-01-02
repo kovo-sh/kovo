@@ -10,6 +10,10 @@ export const CHROMIUM_PROFILE_NAME = 'kovo-chromium-userns'
 export const CHROMIUM_PROFILE_PATH = `/etc/apparmor.d/${CHROMIUM_PROFILE_NAME}`
 export const APPARMOR_RESTRICT_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
 
+/** How to allow the sandbox on a Linux host, for `kovo doctor`; the server's reports repeat it (`src/shared/browser-starts.ts`). */
+export const CHROMIUM_USERNS_HINT = 'Run `kovo setup --json`: it writes ~/.kovo/run/enable-sandbox.sh with the scoped '
+  + `${CHROMIUM_PROFILE_PATH} AppArmor profile (the restriction stays on for everything else); run that script once as root.`
+
 /** docs/DOCKER.md fix 1 verbatim: userns only for the Playwright headless shell inside the kovo image. */
 export function chromiumProfile() {
   return [
