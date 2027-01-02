@@ -76,7 +76,12 @@ import {
   type LeadWireRow,
 } from './lead-wire-answer.ts'
 import type { PolicySealFact } from './policy-seal-facts.ts'
-import { leadsSealedBy, PolicySealLedger, replayPolicySealToLead } from './policy-sealed-leads.ts'
+import {
+  isWorkedOn,
+  leadsSealedBy,
+  PolicySealLedger,
+  replayPolicySealToLead,
+} from './policy-sealed-leads.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -258,12 +263,14 @@ export class BoardLeadLifecycle {
   /** The unrouted lead `attachRoute` is posting the routed form of: that post is born in its place. */
   private attaching: { readonly row: BoardLeadRow; readonly state: LiveLeadState } | null = null
 
-  /** `announceSeal` posts the board event of a new access-control seal. */
+  /** `announceSeal` posts the board event of a new access-control seal on an operation somebody may be at work on. */
   constructor(count: (name: string) => void, announceSeal: (seal: PolicySealFact) => void) {
     this.count = count
     this.seals = new PolicySealLedger(this.routes, seal => {
+      if (!isWorkedOn(seal, this.routes, this.unsettledRows(), this.frontierLeases())) return false
       this.count('board.policy_seal_posted')
       announceSeal(seal)
+      return true
     })
   }
 

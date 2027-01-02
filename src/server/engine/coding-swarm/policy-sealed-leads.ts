@@ -24,6 +24,7 @@ import {
   routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { refusedPersonasOf } from './access-settlement.ts'
+import type { FrontierLease } from './active-frontier.ts'
 import type { BoardLeadRow, ObservedProof } from './board-lead-lifecycle.ts'
 import { canRunOnCleanCopy, type ReportedDrop, type SealedProof } from './dropped-cases.ts'
 import { withoutPageFilters } from './lead-page-filter.ts'
@@ -107,6 +108,19 @@ const accessClaimsOf = (outcome: ObservedProof): readonly string[] =>
     claim => proofFamiliesOf(claim).includes('authz'),
   )
 
+/** Whether an `unsettled` lead, or a row another worker holds, is on a sealed operation: else nobody is left to tell. */
+export const isWorkedOn = (
+  seal: PolicySealFact,
+  routes: LeadRouteReader,
+  unsettled: readonly BoardLeadRow[],
+  leases: readonly FrontierLease[],
+): boolean =>
+  unsettled.some(({ lead }) => routes.isOnRoute(lead, seal)) ||
+  leases.some(
+    ({ claim, workerId }) =>
+      claim.kind === 'operation' && workerId !== seal.workerId && routes.isOnRoute(claim, seal),
+  )
+
 /** One exact operation, as the open work names it. */
 type SealedPlace = Pick<SentOperation, 'origin'> & { readonly route: CanonicalOperationKey }
 
@@ -130,11 +144,16 @@ export class PolicySealLedger {
     { readonly sent: SentOperation; readonly seals: SealedOpRecord[] }
   >()
   private readonly routes: LeadRouteReader
-  private readonly announce: (seal: PolicySealFact) => void
+  private readonly announce: (seal: PolicySealFact) => boolean
+  /** The rounds whose seal the board told of. */
+  private readonly told = new Set<string>()
   private onSealed: () => void = () => {}
 
-  /** `announce` posts the board event of each access-control seal that says something no standing one does. */
-  constructor(routes: LeadRouteReader, announce: (seal: PolicySealFact) => void) {
+  /**
+   * `announce` is offered each access-control seal that says something no standing one it posted does, and returns whether it
+   * posted this one (nobody may be at work there).
+   */
+  constructor(routes: LeadRouteReader, announce: (seal: PolicySealFact) => boolean) {
     this.routes = routes
     this.announce = announce
   }
@@ -164,8 +183,10 @@ export class PolicySealLedger {
     on.seals.push(seal)
     this.byOperation.set(at, on)
     const standing = this.onOperation({ origin, route: operationKey })
-    const isSaid = standing.some(s => s !== seal && sealSubjectOf(s) === sealSubjectOf(seal))
-    if (standing.includes(seal) && !isSaid) this.announce(fact)
+    const isSaid = standing.some(
+      s => this.told.has(s.roundId) && sealSubjectOf(s) === sealSubjectOf(seal),
+    )
+    if (standing.includes(seal) && !isSaid && this.announce(fact)) this.told.add(roundId)
     this.onSealed()
   }
 
@@ -245,6 +266,7 @@ export class PolicySealLedger {
 
   clear(): void {
     this.proofs.length = 0
+    this.told.clear()
     this.dropped.clear()
     this.byOperation.clear()
     this.onSealed = () => {}

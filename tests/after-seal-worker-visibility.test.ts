@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { parseCanonicalOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import {
@@ -18,7 +19,6 @@ import {
 } from '../src/server/engine/coding-swarm/root-session.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { renderSwarmBoardEvent } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import {
   crossScript,
@@ -230,6 +230,7 @@ describe('a seal reaches the workers still on the operation', () => {
 
   it('posts one event per operation, persona and claims, however often it is sealed again', async t => {
     const h = await harness(t)
+    h.lead('w5', 'no token on it', '--oracle', 'csrf_bypass')
     h.seal('w2')
     h.seal('w2', 'p2')
     h.seal('w3')
@@ -247,12 +248,37 @@ describe('a seal reaches the workers still on the operation', () => {
     assert.equal(h.sealEvents().length, 2, 'the earlier ones were dropped: this one is news')
   })
 
+  it('posts none while nobody works there, and one to the holder of its row or the first lead on it', async t => {
+    const idle = await harness(t)
+    idle.seal('w2')
+    assert.equal(idle.board.head, 0)
+    idle.lead('w5', 'no token on it', '--oracle', 'csrf_bypass')
+    idle.seal('w3')
+    assert.equal(idle.sealEvents().length, 1, 'the seal nobody was told of does not hide this one')
+    for (const [holder, told] of [
+      ['w3', 1],
+      ['w2', 0],
+    ] as const) {
+      const h = await harness(t)
+      h.answer('mia', 200)
+      h.ok(holder, 'claim', REPORT)
+      h.seal('w2')
+      assert.equal(h.sealEvents().length, told, `row held by ${holder}`)
+    }
+  })
+
   it('gives the Root no board line, which reads it as a foothold', async t => {
     const h = await harness(t)
+    h.lead('w5', 'no token on it', '--oracle', 'csrf_bypass')
     h.seal('w2')
+    assert.equal(h.sealEvents().length, 1)
     const role = { kind: 'root', orchestrator: null as never, brief: '' } satisfies SwarmSessionRole
     const seen = unseenBoardEvents({ board: h.board, workerId: 'coordinator', role }, 0, () => {})
-    assert.deepEqual(seen.events.map(renderSwarmBoardEvent), [])
+    assert.deepEqual(
+      seen.events.map(e => e.kind),
+      ['note'],
+      'the lead alone',
+    )
     assert.equal(h.board.leads.sealedFootholds.length, 1)
   })
 
@@ -295,14 +321,14 @@ describe('a refusal and a standing seal', () => {
     ] as const) {
       const h = await harness(t)
       h.seal('w2')
-      const at = { origin: null, route: h.sealEvents()[0]!.operationKey }
+      const at = { origin: null, route: parseCanonicalOperationKey(REPORT) }
       assert.equal(h.board.leads.seals.onLead(at).length, 1)
       h.answer(refused, 403)
       assert.equal(h.board.leads.seals.onLead(at).length, isStanding ? 1 : 0, refused)
       // The lead may be about getting past that very refusal, which no other persona's seal answers.
       h.lead('w1', 'past the refusal', '--oracle', ORACLE)
       assert.deepEqual(h.states(), ['open'], refused)
-      assert.equal(h.ok('w3', 'claim', '2').includes(SEALED), isStanding, refused)
+      assert.equal(h.ok('w3', 'claim', '1').includes(SEALED), isStanding, refused)
     }
   })
 
