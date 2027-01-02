@@ -33,7 +33,7 @@ import { keepHeldInUpdate, labsHeldInUpdate } from './lab-folders.mjs'
 import { giveLabsBack } from './lab-stop.mjs'
 import { whyOldOff } from './nested-labs.mjs'
 import { labsInTheWay, leaveSandbox, whyNotNow } from './sandbox-folders.mjs'
-import { databaseWork, refusalBefore, stopFailedServer } from './server-refusal.mjs'
+import { databaseWork, refusalBefore, RefusedError, stopFailedServer } from './server-refusal.mjs'
 import { healthyServer } from './server-pin.mjs'
 import { isUnproven, isUpdateOpen, serversOf, withoutOwn, withStartOf } from './server-worked.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
@@ -136,7 +136,17 @@ export function refusedStart(home, command) {
   const what = !isUnproven(readState(home))
     ? 'Kovo is not running: its server did not start.'
     : 'An update of Kovo is not finished: its new server did not start.'
-  return `${what} ${refusal} Once this is solved, \`${command}\` goes on.`
+  const before = versionBefore(home)
+  return `${what} ${refusal} Once this is solved, \`${command}\` goes on.${before === null ? '' : ` ${before.text}`}`
+}
+
+/**
+ * How to use the version before again, when the last start ended an update with a refusal and left the database alone; else null.
+ * @param {string} home @returns {VersionBefore | null}
+ */
+export function versionBefore(home) {
+  const state = readState(home)
+  return refusalBefore(home) !== null && isUnproven(state) ? state.versionBefore ?? null : null
 }
 
 /**
@@ -193,9 +203,49 @@ export async function orLabsAsBefore(ctx, flags, start) {
   } catch (error) {
     // That failure is what the user has to know. What Docker does not give back now is still on record for the next try and for `--back`.
     await labsAsBefore(ctx, flags).catch(() => {})
-    throw error
+    // Only now, as a lab can be in the way of the version before. When Docker fails here, the refusal is still what the user has to know.
+    throw error instanceof RefusedError ? await orVersionBefore(ctx, flags, error).catch(() => error) : error
   }
 }
+
+/** @param {object} ctx @param {{ dir?: string, json?: boolean }} flags @param {RefusedError} error @returns {Promise<CliError>} */
+async function orVersionBefore(ctx, flags, error) {
+  const { config, isStopped } = error
+  if (!isOpenIn(serversHere(config, { kind: 'none' }))) return error
+  const before = await findVersionBefore(ctx, config, flags, await onDatabase(ctx, config, 'look'), isStopped)
+  if (before === null) return error
+  writeState(config.home, { versionBefore: before })
+  return new CliError(`${error.message} ${error.hint} ${before.text}`, { remediation: nextSteps(before.fixes, flags) })
+}
+
+/**
+ * {@link versionBefore} after a refusal. Its line comes at once when nothing else is to be done first: `--back` would change nothing and
+ * name that same line. Null when an earlier start of this update has changed the database, or no other version opens it.
+ * @typedef {{ text: string, fixes: { text: string, command: string }[] }} VersionBefore
+ * @param {object} ctx @param {StackConfig} config @param {{ dir?: string }} flags @param {Look | Failed} look @param {boolean} isStopped
+ * @returns {Promise<VersionBefore | null>}
+ */
+async function findVersionBefore(ctx, config, flags, look, isStopped) {
+  const servers = serversHere(config, look)
+  const { kind } = wayBack(config, servers, look)
+  const form = look.kind === 'database' ? look.form : servers.own?.form ?? null
+  if ((kind !== 'as_it_is' && kind !== 'unknown') || isThisOne(config, servers, form)) return null
+  const labs = await labsOfThisOne(ctx, config, servers, form, false)
+  const isFree = labs.kind === 'read' && !labs.due && labs.stay.length === 0
+  const back = backCommand(ctx, flags)
+  const { text, fixes } = isStopped && isFree && !(await needsFolders(ctx, config, servers, form))
+    ? await installBefore(ctx, config, flags, servers, form)
+    : { text: `For that, run \`${back}\`.`, fixes: [{ text: 'Take the update back', command: back }] }
+  const can = 'Until that is solved, you can use the version before again'
+  const said = kind === 'as_it_is'
+    ? `${can} with nothing lost, because the update did not change Kovo's database. ${text}`
+    : `${can}. ${text} ${GO_ON}`
+  return { text: said, fixes }
+}
+
+/** @param {{ text: string, command: string }[]} fixes @param {{ json?: boolean }} flags */
+const nextSteps = (fixes, flags) => fixes.map(({ text, command }) =>
+  ({ code: 'next_step', message: text, command: flags.json ? withJsonFlag(command) : command }))
 
 /** @param {object} ctx @param {{ dir?: string }} flags */
 async function labsAsBefore(ctx, flags) {
@@ -411,8 +461,10 @@ export async function unhealthyError(ctx, config, command, flags, failure, inspe
   // What is seen now may not last. Only an older copy is known to be the wrong one whatever the server does.
   if (!isStopped && (way.kind === 'copy' || (way.kind === 'as_it_is' && way.older === null))) return takeBack('')
   if (isStopped && isRefused) {
-    writeState(config.home, { refusal: look.refusal })
-    return new CliError(`${failure}. ${server} ${look.refusal}`, { hint: inspect })
+    const before = await findVersionBefore(ctx, config, flags, look, isStopped)
+    writeState(config.home, { refusal: look.refusal, versionBefore: before })
+    const said = `${failure}. ${server} ${look.refusal}${before === null ? '' : ` ${before.text}`}`
+    return new CliError(said, { hint: inspect, remediation: nextSteps(before?.fixes ?? [], flags) })
   }
   const twice = `\`${back}\` twice. The second time`
   if (way.kind === 'copy') {

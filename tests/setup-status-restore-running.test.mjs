@@ -267,11 +267,21 @@ test('status names the update whose server refused to start, why, and what goes 
     ),
     out.data.message,
   )
+  const fix = { text: 'Install Kovo v0.0.1', command: 'npx @kovo-sh/cli@0.0.1 up' }
+  writeState(h.home, { versionBefore: { text: 'Until then, v0.0.1 works.', fixes: [fix] } })
+  const withBack = await h.status()
+  assert.ok(withBack.data.message.includes(`\`${SETUP}\` goes on. Until then, v0.0.1 works.`))
+  assert.deepEqual(
+    withBack.envelope.remediation.map(({ command }) => command),
+    [SETUP, fix.command],
+  )
   writeState(h.home, { formerServers: { from: null, byForm: {} } })
+  const over = await h.status()
   assert.match(
-    (await h.status()).data.message,
+    over.data.message,
     /^Kovo is not running: its server did not start\. The disk got full\./,
   )
+  assert.doesNotMatch(over.stdout, /0\.0\.1/)
   writeState(h.home, { refusal: null })
   assert.match(
     (await h.status()).data.message,
