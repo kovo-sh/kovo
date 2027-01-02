@@ -19,7 +19,7 @@ import { prefetchScanStartRepoSync } from './startup-parallel.ts'
 import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
 import { shownRunError } from './run-secrets.ts'
-import { hiddenText } from '../core/redact/hidden-text.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '../run-actor.ts'
 
 const defaultEngineMaxRequests = 1800
@@ -180,7 +180,8 @@ export function needsLoginPersonaAuth(ctx: ExecutionContext, run: Run): boolean 
 export function recordPersonasWithoutSignIn(ctx: ExecutionContext, run: Run): void {
   if (ctx.runAuthStarted.has(run.id)) return // the sign-in preflight recorded them
   try {
-    const timeline = new StepAttempt(ctx.storage, run.id, 'persona_auth')
+    // Nothing was read before: why an account cannot be loaded still shows.
+    const timeline = new StepAttempt(ctx.storage, run.id, 'persona_auth', text => hideSecrets(text, []))
     loadRunPersonas(timeline, ctx.storage, run.projectId, run.approvedPersonaIds)
   } catch {
     // The timeline holds the failure; the session resolves the same personas and reports it.

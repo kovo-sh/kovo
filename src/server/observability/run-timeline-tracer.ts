@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { liveHostRuntime, type HostRuntime } from '../core/fx/host-runtime.ts'
+import type { HiddenText } from '../core/redact/hidden-text.ts'
 import { redact } from '../redact.ts'
 import { LoopReader, type LoopPhase } from './loop-timeline-reader.ts'
 import { LOOP_EVENT_KINDS } from './loop-timeline.ts'
@@ -319,8 +320,6 @@ interface TracedCall<T, K extends AtomicKind> {
   readonly succeeded: (value: Awaited<T>) => DetailOf<K>
   /** What is known about a step that failed; null when nothing is. */
   readonly failed: () => DetailOf<K> | null
-  /** Removes the caller's known secrets from error text before it reaches the event writer. */
-  readonly scrub: (text: string) => string
 }
 
 /** One attempt at one step. A resumed run opens another, so its rows never overwrite these. */
@@ -329,17 +328,23 @@ export class StepAttempt<S extends Turn0StepKey> {
   private lostWrites = 0
   private readonly sink: RunTimelineSink
   private readonly runId: string
+  private readonly hide: (text: string) => HiddenText
   private readonly clock: Pick<HostRuntime, 'wallNow' | 'monotonicNow'>
 
-  /** `_step` only fixes which atomic kinds `trace` accepts. */
+  /**
+   * `_step` only fixes which atomic kinds `trace` accepts. `hide` is asked for each error text, so it must read the run's
+   * secrets then; the text is withheld when it throws.
+   */
   constructor(
     sink: RunTimelineSink,
     runId: string,
     _step: S,
+    hide: (text: string) => HiddenText,
     clock: Pick<HostRuntime, 'wallNow' | 'monotonicNow'> = liveHostRuntime,
   ) {
     this.sink = sink
     this.runId = runId
+    this.hide = hide
     this.clock = clock
   }
 
@@ -373,7 +378,7 @@ export class StepAttempt<S extends Turn0StepKey> {
     const fail = (error: unknown): void =>
       end(() => ({
         kind: 'failed',
-        error: describeError(error, call.scrub),
+        error: describeError(error, this.hide),
         detail: call.failed(),
       }))
 

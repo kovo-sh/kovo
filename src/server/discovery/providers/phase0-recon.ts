@@ -77,7 +77,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     ceiling: resolvePrepassRequestCeiling({ runBudgetRequests: params.budgetRequests })?.ceiling ?? Number.POSITIVE_INFINITY,
     truncations: [],
   }
-  const declared: DeclaredSurfaceSummary = await timeline.attempt.trace({
+  const declared: DeclaredSurfaceSummary = await timeline.trace({
     atom: { kind: 'declared_surface_loaded' },
     run: () => ingestDeclaredSurface({
       storage, runId, scopeRevision: params.scopeRevision, origins, grant: params.grant, reposDir: params.reposDir, mountedRepos, signal,
@@ -91,7 +91,6 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       },
     }),
     failed: () => null,
-    scrub: timeline.scrub,
   })
   const counts = (): Phase0Counts => ({
     origins: origins.length, requestsUsed: ledger.requestsUsed,
@@ -159,7 +158,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     rootServiceDescPathsByOrigin: Object.fromEntries(rootServiceDescPathsByOrigin),
   })
   if (signal.aborted) return { skippedDeadHosts, activeDiscovery: handoff({}) }
-  const surface = timeline.attempt.trace({
+  const surface = timeline.trace({
     atom: { kind: 'endpoint_map_saved' },
     run: () => {
       const saved = finalizePhase0DiscoverySurface({
@@ -178,7 +177,6 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       },
     }),
     failed: () => null,
-    scrub: timeline.scrub,
   })
   return { skippedDeadHosts, activeDiscovery: handoff(surface.spi.endpointsByOrigin) }
 }

@@ -18,6 +18,7 @@ import { isDeclaredSpecPath } from '../src/server/discovery/route-ir/walker.ts'
 import { stageCodeGraph } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
+import { hideSecrets } from '../src/server/core/redact/hidden-text.ts'
 import { StepAttempt } from '../src/server/observability/run-timeline-tracer.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { resolveDataAccessObligationScanBudgets } from '../src/server/run-safety-budgets.ts'
@@ -133,7 +134,7 @@ async function phase0(t: TestContext, reposDir: string, importedSpec: string | n
       budgetRequests: 0,
       reposDir,
       broker,
-      timeline: { attempt: new StepAttempt(storage, runId, 'surface_map'), scrub: String },
+      timeline: new StepAttempt(storage, runId, 'surface_map', text => hideSecrets(text, [])),
       grant,
       signal: AbortSignal.timeout(4_000),
       assignmentId: 'asg-phase0',

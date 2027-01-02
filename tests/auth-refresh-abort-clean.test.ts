@@ -23,7 +23,7 @@ import type {
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,7 +35,7 @@ import {
   isBrowserRefreshAbortedError,
   isPersonaRefreshCancellation,
 } from '../src/server/boundary/auth/refresh-abort.ts'
-import { createBrowserSessionPersona } from '../src/server/boundary/custody/vault.ts'
+import { createBrowserSessionPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
@@ -82,14 +82,19 @@ function isListening(server: string | undefined): Promise<boolean> {
 
 const tick = (ms = 5) => new Promise<void>(r => setTimeout(r, ms))
 
-type GotoMode = 'ok' | 'hang-until-closed' | 'timeout'
+type GotoMode = 'ok' | 'hang-until-closed' | 'timeout' | { readonly failsWith: string }
 
 /**
  * Fake Chromium mirroring Playwright teardown semantics: an in-flight `goto` rejects with a
  * closed-target error once its page closes. Each close() is asynchronous so any concurrent
  * (non-serialized) teardown would interleave in `log`.
  */
-function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Promise<void> }) {
+function createFakeChromium(opts: {
+  gotoMode: () => GotoMode
+  contextGate?: Promise<void>
+  /** The session cookie the app issues at each sign-in. */
+  cookie?: () => string
+}) {
   const log: string[] = []
   const proxyAliveAtCloseEnd: Record<string, boolean> = {}
   let proxyServer: string | undefined
@@ -116,6 +121,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
         gotoCalls += 1
         notifyGoto?.()
         const mode = opts.gotoMode()
+        if (typeof mode === 'object') throw new Error(mode.failsWith)
         if (mode === 'timeout') throw new Error('page.goto: Timeout 20000ms exceeded.')
         if (mode === 'ok') {
           currentUrl = url
@@ -141,7 +147,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
   const makeContext = (options?: Record<string, unknown>): AuthBrowserContextFake => {
     const proxy = options?.proxy as { server?: string } | undefined
     proxyServer = proxy?.server
-    let state = seedStorageState()
+    let state = seedStorageState(opts.cookie?.())
     return {
       async newPage() { return makePage() },
       browser: idleBrowserCdp,
@@ -454,4 +460,52 @@ test('browser_session refresh rejection is surfaced once without a duplicate re-
   assert.equal(await mgr.requestReauthOutcome('user-a', PERIODIC, runId).then(reauthSucceeded), true)
   assert.equal(fake.launchCalls - okBefore, 1)
   assert.equal(refreshFailedEvents(storage, runId).length, 1)
+})
+
+/** A run whose account got two sessions after it began; nothing was hidden in between. */
+async function renewedTwice(t: { after(fn: () => void | Promise<void>): void }) {
+  const { storage, projectId, personaId, runId } = setupRun(t)
+  // Made up, and of a shape no pattern names a secret.
+  const issued = ['harbor7Q2north9Lk4tide', 'orchard5M8south3Wz6vale'] as const
+  let cookie: string | undefined
+  let mode: GotoMode = 'ok'
+  const fake = createFakeChromium({ gotoMode: () => mode, cookie: () => cookie ?? 'first3Rk8window6Tp1lane' })
+  const mgr = new PersonaAuthManager({
+    resolveHost,
+    killSwitch: new GlobalKillSwitch(),
+    launchBrowserSession: fake.launchBrowser,
+    sessionPoolOptions: { minRefreshIntervalMs: 0, failureBackoffBaseMs: 0 },
+  })
+  t.after(() => mgr.stopAll())
+  await mgr.startRunRefreshers(storage, runId, projectId, [personaId])
+  const renew = () => mgr.requestReauthOutcome('user-a', PERIODIC, runId).then(reauthSucceeded)
+  for (cookie of issued) assert.equal(await renew(), true)
+  const account = resolveRunPersonas(storage, projectId, [personaId]).get('user-a')
+  const failWith = async (said: string) => {
+    mode = { failsWith: said }
+    assert.equal(await renew(), false)
+    const events = refreshFailedEvents(storage, runId)
+    assert.equal(events.length, 1)
+    for (const value of issued)
+      assert.equal(JSON.stringify(events).includes(value), false, 'the event shows a session of the account')
+    return events[0]!.message
+  }
+  return { issued, sessionPath: account?.sessionPath, failWith }
+}
+
+test('a failed renewal shows no session the account got after the run began', async t => {
+  const { issued, failWith } = await renewedTwice(t)
+  // The second one sits across the cut at 320 characters: cutting first would leave a part of it.
+  const filler = 'word '.repeat(56)
+  const said = await failWith(`The app refused ${issued[0]} ${filler}${issued[1]}`)
+  assert.match(said, /The app refused \[persona:user-a:secret\] word/)
+  assert.equal(said.includes(issued[1].slice(0, 6)), false, 'a part of the second session is shown')
+})
+
+test('a failed renewal is still told when the secrets to hide in it cannot be read', async t => {
+  const { issued, sessionPath, failWith } = await renewedTwice(t)
+  assert.ok(sessionPath)
+  chmodSync(sessionPath, 0o644)
+  const said = await failWith(`The app refused ${issued[1]}`)
+  assert.match(said, /Session refresh warning for persona user-a: .*withheld/)
 })

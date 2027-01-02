@@ -35,7 +35,7 @@ export interface ExecVerifyHost extends ExecCoreServices {
     job: Active,
     run: Run,
     permittedAtAdmission: ReadonlySet<string>,
-  ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
+  ) => { grant: Grant; currentSecrets: () => NamedSecret[] }
   /** The secrets of the run's accounts as they are now; an error when they cannot be read. */
   runSecrets: (run: Run) => Result<NamedSecret[], { readonly errorName: string }>
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }

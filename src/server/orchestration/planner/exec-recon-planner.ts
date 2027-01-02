@@ -13,8 +13,7 @@ import {
   type PlannerRunState,
 } from './exec-recon-planner-state.ts'
 import { recordSkippedSurfaceMap } from '../../discovery/providers/phase0/surface-map-trace.ts'
-import { hideSecrets } from '../../core/redact/hidden-text.ts'
-import { redact } from '../../redact.ts'
+import { hiddenText } from '../../core/redact/hidden-text.ts'
 import {
   claimThreatModelWorker,
   openSurfaceMapTimeline,
@@ -55,7 +54,7 @@ export class ExecReconPlanner {
   async prepareRunForV9(run: Run, task: CoordinatorTask, approvedOrigins: ReadonlySet<string>): Promise<ReturnType<Store['run']>> {
     const skip = this.phase0SkipReason(run)
     if (skip === null) await this.runPhase0IfNeeded(run, task, approvedOrigins)
-    else this.recordPhase0Skipped(run.id, skip)
+    else this.recordPhase0Skipped(run, skip)
     const fresh = this.host.storage.run(run.id)
     if (taskHoldsRun(task, fresh)) return fresh
     task.controller.abort()
@@ -84,8 +83,8 @@ export class ExecReconPlanner {
     return unmappedPersonaOrigin ? null : 'declared_surface_covers_target'
   }
 
-  private recordPhase0Skipped(runId: string, reason: Phase0SkipReason): void {
-    recordSkippedSurfaceMap(openSurfaceMapTimeline(this.host.storage, runId, redact), reason)
+  private recordPhase0Skipped(run: Run, reason: Phase0SkipReason): void {
+    recordSkippedSurfaceMap(openSurfaceMapTimeline(this.host.storage, run), reason)
   }
 
   /** Phase-0 surface discovery (`runPhase0InWorker`) in its own `threat_model` worker; it asks only what `runTargetsOf` answered. */
@@ -93,23 +92,24 @@ export class ExecReconPlanner {
     const { host } = this
     const freshRun = host.storage.run(run.id)
     const approvedAssets = freshRun.candidates.filter(c => freshRun.approved.includes(c.id) && approvedOrigins.has(c.origin))
-    if (freshRun.phase0CompletedAt) return this.recordPhase0Skipped(run.id, 'already_mapped')
+    if (freshRun.phase0CompletedAt) return this.recordPhase0Skipped(freshRun, 'already_mapped')
     if (approvedAssets.length === 0) return
     using scope = new DisposableStack()
     const { claimed, job } = claimThreatModelWorker(scope, host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
       `Map the deterministic surface (endpoints, JS, forms) of ${approvedAssets.length} approved hosts before planning.`)
-    const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
+    const { grant, currentSecrets } = host.buildGrant(job, freshRun, approvedOrigins)
     const mount = host.readReposMount(freshRun.projectId)
     // A folder that cannot be read is still handed over: the walk of it records why.
     const { reposDir } = isErr(mount) ? mount.error : mount.value
-    const ctx = { job, claimed, approvedOrigins, reposDir, grant, secrets }
-    const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
+    const ctx = { job, claimed, approvedOrigins, reposDir, grant, currentSecrets }
+    await runPhase0InWorker(host, this.state, freshRun, task, ctx)
     if (host.storage.worker(claimed.id).status !== 'running') return
     const latest = host.storage.run(freshRun.id)
     const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
-    host.completeWorker(claimed, latest, hideSecrets(latest.phase0CompletedAt
-      ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
-      : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', outcome.secrets), [])
+    const mapped = endpoints >= 250 ? hiddenText`${endpoints}+` : hiddenText`${endpoints}`
+    host.completeWorker(claimed, latest, latest.phase0CompletedAt
+      ? hiddenText`Phase-0 surface discovery mapped ${mapped} endpoints across ${approvedOrigins.size} approved hosts.`
+      : hiddenText`Phase-0 surface discovery did not complete; planning continues from the approved roots.`, [])
   }
 
   startCoordinator(run: Run, profiles: readonly ResolvedModelProfile[]) {

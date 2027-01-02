@@ -9,6 +9,7 @@ import type {
   HiddenText,
   hideSecrets,
 } from '../../src/server/core/redact/hidden-text.ts'
+import type { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import type { noteLifecycleWarning } from '../../src/server/orchestration/planner/lifecycle-warning.ts'
 import type { recordVerificationOrRetestFailure } from '../../src/server/run-actor.ts'
 import type { agentTurn, UnansweredTurn } from '../../src/server/runtime/agent/agent-session.ts'
@@ -31,6 +32,9 @@ declare const worker: Assignment
 declare const run: Run
 declare const recordFailure: typeof recordVerificationOrRetestFailure
 declare const warn: typeof noteLifecycleWarning
+declare const Attempt: typeof StepAttempt
+declare const brief: StepAttempt<'root_brief'>
+declare const unhidden: (text: string) => string
 
 // --- The store takes an answer of the model only with its secrets hidden ---
 store.message('run', 'thread', 'coordinator', hidden, 'question')
@@ -79,6 +83,17 @@ warn(store, 'run', 'hook', hidden)
 warn(store, 'run', 'hook', plain)
 // @ts-expect-error an error is not shown as it is
 warn(store, 'run', 'hook', new Error(plain))
+
+// --- So is the error of a step of the timeline: its attempt hides the secrets ---
+new Attempt(store, 'run', 'root_brief', text => hide(text, []))
+// @ts-expect-error a function that gives plain text hid nothing
+new Attempt(store, 'run', 'root_brief', unhidden)
+// @ts-expect-error nobody hides the secrets
+new Attempt(store, 'run', 'root_brief')
+const read = { atom: { kind: 'surface_snapshot_read' }, run: () => 1, failed: () => null } as const
+brief.trace({ ...read, succeeded: () => ({ kind: 'surface_snapshot_read' }) })
+// @ts-expect-error a traced call has no way of its own to hide them
+brief.trace({ ...read, succeeded: () => ({ kind: 'surface_snapshot_read' }), scrub: unhidden })
 
 // --- Ways to make one ---
 store.message('run', 'thread', 'coordinator', hide(plain, []), 'question')

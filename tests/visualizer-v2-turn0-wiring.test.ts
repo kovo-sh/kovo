@@ -14,6 +14,7 @@ import { LoginRequestLog } from '../src/server/boundary/auth/login-request-log.t
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { hideSecrets } from '../src/server/core/redact/hidden-text.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import type { SwarmLlmRequest } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -77,8 +78,8 @@ async function openRun(t: TestContext, repoDir: string | null) {
   // The harness binds a bridge of its own, which is no session of this run.
   const harnessEvents = store.eventsOfKinds(run.id, RUN_TIMELINE_EVENT_KINDS).length
 
-  /** One session up to the Root's first turn, where the run is stopped. */
-  const session = async (): Promise<SwarmLlmRequest['messages']> => {
+  /** One session up to the Root's first turn, where the run is stopped; no message when it ended before. */
+  const openSession = async (runScratchDir: string): Promise<SwarmLlmRequest['messages']> => {
     const pool = createWorkerShellPool({
       ...{ assignmentId: 'a1', runId: run.id, reposDir: SOURCE_REPO_DIR, capacity: 1 },
       onCloseFailed: error => assert.fail(String(error)),
@@ -88,7 +89,7 @@ async function openRun(t: TestContext, repoDir: string | null) {
     const bridge = buildCodingSwarmRuntimeFromSeam(
       {
         ...seam,
-        swarmRuntime: { ...seam.swarmRuntime!, workerShellPool: pool, runScratchDir: scratch },
+        swarmRuntime: { ...seam.swarmRuntime!, workerShellPool: pool, runScratchDir },
       },
       { id: run.id },
     )
@@ -99,7 +100,7 @@ async function openRun(t: TestContext, repoDir: string | null) {
       complete: async (request: SwarmLlmRequest) => {
         opening = structuredClone(request.messages)
         // The Root opens beside the build; the timeline under test is the finished one.
-        await codeGraphSettled(join(scratch, 'shared'))
+        await codeGraphSettled(join(runScratchDir, 'shared'))
         stop.abort(new Error('the test saw the first turn'))
         throw stop.signal.reason
       },
@@ -111,6 +112,10 @@ async function openRun(t: TestContext, repoDir: string | null) {
       .catch(() => undefined)
     await bridge.close()
     await pool.close()
+    return opening
+  }
+  const session = async (): Promise<SwarmLlmRequest['messages']> => {
+    const opening = await openSession(scratch)
     assert.ok(opening.length > 0, 'the Root was served its opening message')
     return opening
   }
@@ -148,7 +153,7 @@ async function openRun(t: TestContext, repoDir: string | null) {
     return manager.startRunRefreshers(store, run.id, run.projectId, personaIds)
   }
   return {
-    ...{ store, run, scratch, session, signIn },
+    ...{ store, run, scratch, openSession, session, signIn },
     events: () => store.eventsOfKinds(run.id, RUN_TIMELINE_EVENT_KINDS).slice(harnessEvents),
   }
 }
@@ -284,6 +289,21 @@ test('a failed code graph is recorded as failed and the run goes on to the Root'
   assert.ok(state.kind === 'recorded' && state.outcome === 'succeeded')
 })
 
+test('a step that fails at the start of the scan shows no secret its error quotes', async t => {
+  const { store, run, scratch, openSession, events } = await openRun(t, null)
+  // A file where the folder should be: the error names its path, and with it the token of the account.
+  const blocked = join(scratch, TOKEN)
+  writeFileSync(blocked, '')
+  assert.deepEqual(await openSession(blocked), [], 'the session ends before the first turn')
+  const failed = turn0(events())
+    .step('workspace')
+    .steps.flatMap(({ state }) => (state.kind === 'failed' ? [state.error.message] : []))
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0]!.includes(scratch), true, 'the reason is shown')
+  for (const event of store.eventsAfter(run.id, 0, 10_000))
+    assert.equal(JSON.stringify(event).includes(TOKEN), false, `${event.kind} shows the token`)
+})
+
 test('an older run says its sign-in requests and steps were not recorded', () => {
   const older = {
     ...{ v: 1, stepId: 's1', attemptId: 'a1', kind: 'persona_login', name: 'user_a login' },
@@ -334,16 +354,17 @@ test('the Root receives byte-identical messages with the timeline on, off, and f
       throw new Error('database is locked')
     },
   }
+  const hide = (text: string) => hideSecrets(text, [])
   const off = await runRootOverCorpus(repo, finish)
   const on = await runRootOverCorpus(
     repo,
     finish,
-    openTurn0Timeline(sink, 'run-1', null, liveHostRuntime),
+    openTurn0Timeline(sink, 'run-1', null, hide, liveHostRuntime),
   )
   const failing = await runRootOverCorpus(
     repo,
     finish,
-    openTurn0Timeline(broken, 'run-1', null, liveHostRuntime),
+    openTurn0Timeline(broken, 'run-1', null, hide, liveHostRuntime),
   )
   assert.equal(JSON.stringify(on.seen), JSON.stringify(off.seen))
   assert.equal(JSON.stringify(failing.seen), JSON.stringify(off.seen))
