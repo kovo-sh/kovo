@@ -444,7 +444,9 @@ function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRe
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
  * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution, and the mint of
- * the token the probe rode, and both refusals beside a gated credential. `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
+ * the token the probe rode, and both refusals beside a gated credential.
+ * `preWriteId`: the exchange that states whose record the probe wrote, shown even when only the run-wide timeline holds it.
+ * `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
@@ -460,6 +462,7 @@ export function reviewerFactsOf(
     acceptedWrite: 'none',
   },
   gatedCredential: GatedCredentialRefs | null = null,
+  preWriteId: string | null = null,
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
@@ -478,6 +481,7 @@ export function reviewerFactsOf(
   const shown = new Set([
     ...suspectedGrants,
     ...presentedValueSources,
+    ...(preWriteId === null ? [] : [preWriteId]),
     ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),

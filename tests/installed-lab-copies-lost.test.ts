@@ -200,6 +200,7 @@ test('a proof whose first round was on a copy gets no second one on the lab, and
     ...{ forkUniverse, targetOrigin: gate.at.origin, onCounter: () => {} },
     allowedOrigins: new Set([gate.at.origin]),
     statementJournal: { kind: 'unavailable', reason: 'none' } as const,
+    oobCustody: { kind: 'unavailable', reason: 'none' } as const,
     forkRoleWitnesses: { kind: 'unavailable', reason: 'none' } as const,
   }
   const round = (earlierRounds: RoundState['earlierRounds']) => ({

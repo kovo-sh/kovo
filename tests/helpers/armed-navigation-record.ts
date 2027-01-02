@@ -13,10 +13,8 @@ import {
   type LiveWitnessSelection,
 } from '../../src/server/verify/coding-prove/prove-browser-exec-live-witness.ts'
 import { sweptRecordOf } from '../../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import {
-  scopedRenderSweepPort,
-  type RenderSweepVisit,
-} from '../../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
+import { type RenderSweepVisit } from '../../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
 import type {
   BrowserAttestationRecord,
   RoundState,
@@ -107,11 +105,11 @@ export async function sweptNavigation(
   const visit = await sweepVisit(runtime, nav, timeoutMs)
   assert.ok(visit.kind === 'loaded', JSON.stringify(visit))
   const { persona, url, nonce, role } = nav
-  const { documentLoad, startedAtMs, endedAtMs, attestation, finalUrl } = visit
+  const { documentLoad, startedAtMs, endedAtMs, attestation, finalUrl, subresources } = visit
   return sweptRecordOf(
     armedState(nonce),
     {
-      ...{ persona, url, documentLoad, startedAtMs, endedAtMs, attestation },
+      ...{ persona, url, documentLoad, startedAtMs, endedAtMs, attestation, subresources },
       ...{ attestationNonce: nonce, finalPageUrl: finalUrl, priorExchangeCount: 0 },
     },
     role,

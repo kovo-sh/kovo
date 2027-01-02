@@ -3,7 +3,7 @@
  * dial, fact log and untouched kernel over a 127.0.0.1 app per fork. The lab's checkout and restart (the container
  * boundary) are the scripted edge: a restart closes the app's listener and starts it again on the same port with the
  * memory a new process has.
- *   (1) an app that keeps its ended sessions in memory confirms: refused, restarted, served again;
+ *   (1) an app that keeps its ended sessions in memory confirms: on a real copy, in `seam-private-copy-to-proof.test.ts`;
  *   (2) clean twins reject: a stored list, an app that came back without its sign-in check, a public control;
  *   (3) fail closed: no fork, a restart that failed, a second restart, a missing arm, another oracle;
  *   (4) a template clone has no container to restart: the round is replayed once on a fork that has.
@@ -61,23 +61,6 @@ async function prove(t: TestContext, lab: Lab, script = scriptOf()) {
 }
 
 describe('a revocation the app forgets when it restarts', () => {
-  it('in-memory list: refused, restarted, served again: confirms in both rounds', async t => {
-    const r = await prove(t, { app: 'memory' })
-    assert.equal(r.out.confirmed, true, r.brief)
-    assert.equal(r.out.oracle, 'temporal_revocation')
-    assert.equal(r.forks.length, 2)
-    for (const fork of r.forks) {
-      assert.equal(fork.boots(), 2)
-      const reads = fork.hops.filter(h => h.includes('alice GET /api/me'))
-      assert.deepEqual(
-        reads.map(h => h.split(' ').at(-1)),
-        ['200', '401', '200'],
-      )
-    }
-    assert.equal(r.counters.get('coding_prove.cold_restart.restarted'), 2)
-    assert.ok(r.counters.get('coding_prove.cold_restart.auto_reauth_disabled'))
-  })
-
   it('a template clone is outgrown: the round is replayed on a fork with its own container', async t => {
     const r = await prove(t, { app: 'memory', fresh: 'template_clone' })
     assert.equal(r.out.confirmed, true, r.brief)

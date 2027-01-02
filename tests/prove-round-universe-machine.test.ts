@@ -33,7 +33,7 @@ const EVENTS = {
   Pinned: On.Pinned({ plan: CANONICAL_FORK_PLAN }),
   CheckoutStarted: On.CheckoutStarted({ checkout }),
   ProofForkInstalled: On.ProofForkInstalled({
-    ...{ entry: 'auto', fork, dial, roles, epochs, installedAt: 0 },
+    ...{ entry: 'auto', fork, dial, roles, epochs, installedAt: 0, peers: fork.oobPeers },
   }),
   ExploreForkInstalled: On.ExploreForkInstalled(on),
   JoinedByScript: On.JoinedByScript(),

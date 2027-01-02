@@ -287,13 +287,18 @@ export abstract class LabRunnerBase {
     return this.supervisor.getActiveRun(this.ownLabOf(runId))?.handle as LabTargetHandle | undefined
   }
 
+  /** The lab a patch of the run is tried on: its own, else the one it adopted. */
+  getBackingTarget(runId: string): LabTargetHandle | undefined {
+    return this.getTarget(this.labOf(runId))
+  }
+
   /** Stops the run's lab, a boot under way included, and lets go of all the run holds besides it. */
   abstract stopLabTarget(runId: string): Promise<void>
 
   /** Scan run id -> the lab run (a CLI boot id) whose target it adopted; dropped when either run's lab stops. */
   protected readonly adoptedLabTargets = new Map<string, LabRunId>()
 
-  /** Bind the lab booted under `bootRunId` to `runId`: its logs, topology, sensors and forks; never its lifecycle. */
+  /** Bind the lab booted under `bootRunId` to `runId`: its logs, topology, sensors, forks and patch trials; never its stop. */
   adoptLabTarget(runId: string, bootRunId: string): void {
     this.adoptedLabTargets.set(runId, this.ownLabOf(bootRunId))
   }
@@ -306,7 +311,7 @@ export abstract class LabRunnerBase {
     return adopted !== undefined && this.supervisor.getActiveRun(adopted) ? adopted : own
   }
 
-  /** The lab `runId` itself boots, rebuilds or stops: an adopter must never end the lab it adopted. */
+  /** The lab `runId` itself boots or stops: an adopter must never end the lab it adopted. */
   protected ownLabOf(runId: string): LabRunId {
     return runId as LabRunId
   }
@@ -341,7 +346,8 @@ export abstract class LabRunnerBase {
   /**
    * Apply `patchDiff` and swap the run's lab container under the per-run lab exclusivity lease, so no Verify-Fix
    * retest can replay mid-swap. Reentrant: a Gate-6 trial already holding the lease (apply → retest → rollback)
-   * rebuilds without re-queueing, and Verify-Fix retests stay blocked until its rollback completes.
+   * rebuilds without re-queueing, and Verify-Fix retests stay blocked until its rollback completes. The lease goes by the
+   * id of the run that asks, as theirs does; what is rebuilt is the lab that backs it, adopted or its own.
    *
    * Seeded state goes through the one {@link rebuildLabWithPatch} path: a seed-bound primary is `volume`-backed by
    * default, is quiesced, and the patched container boots on a fresh clone of the run's frozen pre-patch baseline
@@ -350,15 +356,15 @@ export abstract class LabRunnerBase {
    * `lab.patch_rebuild.state_reset`).
    */
   async rebuildWithPatch(
-    ownRunId: string,
+    askingRunId: string,
     patchDiff: string,
     signal?: AbortSignal,
   ): Promise<LabTargetHandle> {
     assertLocalLabAllowed('local-lab')
-    validateLabRunId(ownRunId)
-    const runId = this.ownLabOf(ownRunId)
+    validateLabRunId(askingRunId)
+    const runId = this.labOf(askingRunId)
     return withLabExclusiveLease(
-      runId,
+      askingRunId,
       'patch_trial',
       async () => {
         const state = this.supervisor.getActiveRun(runId)

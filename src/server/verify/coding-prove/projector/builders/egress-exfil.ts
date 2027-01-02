@@ -21,6 +21,7 @@ import {
   type OobRoundDrain,
   type OobRoundDrainIncomplete,
 } from '../../oob/custody-session.ts'
+import { roundOobPortOf } from '../../oob/fork-target-scope.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints-nonauthz.ts'
 import {
@@ -221,7 +222,7 @@ const armOf = ({ exchangeId, token }: BoundArm) => ({ exchangeId, token })
 export function egressRoundOf(ctx: ProjectorSettlementContext): EgressRound {
   const { core, state, input } = ctx
   const sentinelMode = input.mode === FS_SENTINEL_EGRESS_MODE
-  const { oobCustody: port } = core
+  const port = roundOobPortOf(core.oobCustody, state.fork)
   const factLog = evidenceFactLog(core.evidence)
   if (port.kind === 'unavailable')
     return gap('verify_backend_unavailable', `No OOB broker: ${port.reason}.`)

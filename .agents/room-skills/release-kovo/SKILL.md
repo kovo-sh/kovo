@@ -77,8 +77,8 @@ Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`)
 git checkout -b release/vX.Y <pinned-sha-or-released-tag>
 git cherry-pick -x --keep-redundant-commits <fix-sha-already-on-main>
 node scripts/check-kernel-review.ts --base <pinned-sha-or-released-tag>
-# Only after the user says yes:
-git push origin release/vX.Y
+# Only after the user says yes (kovo-devbox only; takes the full commit):
+kovo-release-push "$(git rev-parse HEAD)" release/vX.Y
 ```
 
 Land the fix on `main` first, then cherry-pick it. The branch name is `release/v…` with no further slash. Its tip becomes `TARGET_SHA` once `Verify Kovo` is green on it, and every other Stage 1 check still applies. Start `release.yml` from `main` as usual, with `publish_latest=false` when a newer version is already out.

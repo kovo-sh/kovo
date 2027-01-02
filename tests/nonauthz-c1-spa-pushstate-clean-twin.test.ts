@@ -141,6 +141,7 @@ async function round({ sink = 'vulnerable', path, routed, control }: RoundOpts) 
         return {
           kind: 'loaded',
           hydration: QUIESCED_HYDRATION,
+          subresources: null,
           documentLoad: { finalUrl: served, status: 200 },
           startedAtMs: atMs,
           endedAtMs: atMs + 1,
@@ -226,7 +227,7 @@ describe('plain replay of a client-routed probe (page model)', () => {
   it('a page that never routed itself still needs a control of its own', async () => {
     const { verdict, replays } = await round({ path: byHistory.path, routed: same })
     assert.deepEqual(verdict, [false, 'browser_exec_clean_twin_missing'])
-    assert.deepEqual(replays, [])
+    assert.deepEqual(replays, ['unrun.document_unread'])
   })
 
   it('an input in one path segment: a silent recorded control of the plain path is the same page', async () => {

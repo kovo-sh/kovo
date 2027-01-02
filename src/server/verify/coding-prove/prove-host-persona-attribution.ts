@@ -47,9 +47,19 @@ export function attributeHostPersonaHop(
   res: RuntimeHttpResponse,
   attribution: HostPersonaAttribution,
 ): boolean {
-  const factLog = evidenceFactLog(evidence)
   // Host-stamped by the recording transport over the target's own headers (never a target-authored id).
   const id = headerOf(res.headers, EXCHANGE_ID_HEADER)
+  return attributeHostPersonaFact(evidence, sent, id, attribution)
+}
+
+/** {@link attributeHostPersonaHop} by the fact's own host id (a `kovo.ws` conversation's is minted before its send). */
+export function attributeHostPersonaFact(
+  evidence: ProveEvidenceBinding,
+  sent: Pick<RuntimeHttpRequest, 'method' | 'url'>,
+  id: string | undefined,
+  attribution: HostPersonaAttribution,
+): boolean {
+  const factLog = evidenceFactLog(evidence)
   const fact = factLog === undefined || id === undefined ? undefined : factLog.getExchange(id)
   if (fact === undefined || FACT_HOST_PERSONA.has(fact)) return false
   const sentOrigin = URL.canParse(sent.url) ? new URL(sent.url).origin : null

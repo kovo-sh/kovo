@@ -11,11 +11,11 @@
  *
  * Which Macs: those with `dockerVm` in the compute pool (pool-registry.mts); none of them, and nothing here starts. A landing
  * takes none that is `gateDisabled`. The group has its Mac to itself (pool-scheduler `alone`) under one lease, renewed while
- * it runs and given back once the VM is clean and stopped (mac-docker-vm.mts). When none is free, the group waits up to
- * MAC_GROUP_WAIT_MS for the next one that is given back, and not at all when every Mac is gone (mac-docker-wait.mts). The
- * suites' runners wait with it: their own time starts on the machine that runs them. A released Mac goes to a landing
- * before a pre-queue check, and a landing goes first as on the workers: while one of its suites stands
- * (docker-landing-stand.mts), the lane stops a pre-queue check, this process included.
+ * it runs and given back once the VM is stopped or the Mac cannot be reached (mac-docker-vm.mts); the log says which. When
+ * none is free, the group waits up to MAC_GROUP_WAIT_MS for the next one that is given back, and not at all when every Mac
+ * is gone (mac-docker-wait.mts). The suites' runners wait with it: their own time starts on the machine that runs them. A
+ * released Mac goes to a landing before a pre-queue check, and a landing goes first as on the workers: while one of its
+ * suites stands (docker-landing-stand.mts), the lane stops a pre-queue check, this process included.
  *
  *   node scripts/lib/mac-docker-group.mts --lane <landing|pre-queue> --repo <dir> --base <sha> --tip <sha> --answers <dir> <suite>...
  *   node scripts/lib/mac-docker-group.mts --try <node> [--vm <name>] [<suite>...]
@@ -33,6 +33,7 @@ import { giveMacAnswer, type MacAnswer } from './mac-docker-answer.mts'
 import { plainDockerSuites } from './mac-docker-suites.mts'
 import { macForGroup, REAL_CLOCK } from './mac-docker-wait.mts'
 import { type Commit, type MacVm, openVm, type VmSuite } from './mac-docker-vm.mts'
+import { suiteRecordsOf } from './merge-batch-known-red-container.mts'
 import { type DockerLane, isLane, LANE_PRIORITY } from './merge-docker-suite.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { leasesDisabled } from './pool-leases.mjs'
@@ -153,7 +154,8 @@ async function runGroup(g: Group): Promise<void> {
       if (!g.stop.aborted) toLinux()
       return `not_used: ${quoteUntrustedLines(why)}`
     } finally {
-      await vm.close()
+      const how = quoteUntrustedLines(await vm.close()).trimEnd()
+      say(`mac-docker-group: the lease of ${name} ends: ${how}`)
     }
   }
   const end = await holdShardLease(pick.leaseId, work, say)
@@ -209,7 +211,9 @@ function groupOf(argv: readonly string[], stop: AbortSignal): Group | null {
   const answer = (suite: string, a: MacAnswer) => giveMacAnswer(answers, suite, a)
   const plain = plainDockerSuites(repo, [base, tip])
   const suites = new Map<string, readonly string[]>()
+  const records = suiteRecordsOf(process.env)
   for (const suite of positionals) {
+    if (records?.settled(suite)) continue // its runner waits for no answer
     const images = plain.get(suite)
     if (images) suites.set(suite, images)
     else answer(suite, { kind: 'linux' })

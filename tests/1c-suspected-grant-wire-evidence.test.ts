@@ -33,6 +33,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { shownEventsOf } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -163,7 +164,7 @@ describe('TP: an earlier grant is shown, not dropped', () => {
     assert.ok(!projectDefenseCaseFile(doc).includes('may be active grants'))
   })
 
-  test('the structured fact keeps the raw event, its exchange id and its fork scope', () => {
+  test('the structured fact keeps its exchange id, which names the raw event, and its fork scope', () => {
     const told: SuspectedGrantFact[] = []
     const onSuspected = (g: SuspectedGrantFact): void => void told.push(g)
     const authority: RunAuthority = {
@@ -174,10 +175,12 @@ describe('TP: an earlier grant is shown, not dropped', () => {
     assert.deepEqual(told, [
       {
         code: SEALED_GRANT_BEFORE_PROBE,
-        events: ['POST /api/folders/31/shares -> 201'],
         forkScope: ['live_target'],
         exchangeIds: ['g'],
       },
+    ])
+    assert.deepEqual(shownEventsOf(round([grant()]), told[0]!), [
+      'POST /api/folders/31/shares -> 201',
     ])
     // Read on its own, with no run around it, the capsule is refused for nothing the host only suspects.
     assert.equal(statePollutionOf(round([grant()]), NO_RUN_AUTHORITY), null)
@@ -295,7 +298,7 @@ describe('CLEAN: what the host itself proves still keeps the lead out of review'
       assert.ok(entry.kind === 'excluded' && entry.reason === 'state_pollution', entry.kind)
       assert.deepEqual(entry.pollution, [
         {
-          ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+          ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event] },
           scope: 'principal_authority',
           causes: { kind: 'exchanges', ids: ['w'] },
         },

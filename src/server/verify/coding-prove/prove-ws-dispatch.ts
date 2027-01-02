@@ -78,6 +78,7 @@ import {
 } from './prove-ws-external.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
 import {
+  wsAttestedFingerprintOf,
   wsFrameTexts,
   wsUpgradeRequestHeaders,
   wsUnattestedCustodyOf,
@@ -330,7 +331,10 @@ function recordWebsocketExchange(
 ): Result<RecordedRoundExchange, NoAnswer> {
   const unattested = unattestedConversationOf(core, persona, res)
   if (unattested !== null) return err(unattested)
-  const fingerprint = exchangeCredentialFingerprintOf(core, persona, { kind: 'ws' })
+  const fingerprint = exchangeCredentialFingerprintOf(core, persona, {
+    kind: 'ws',
+    attested: wsAttestedFingerprintOf(res),
+  })
   if (isErr(fingerprint)) return fingerprint
   const doneOrder = nextHostTick(state)
   const [sentFrames, receivedFrames] = [wsFrameTexts(res, 'sent'), wsFrameTexts(res, 'received')]

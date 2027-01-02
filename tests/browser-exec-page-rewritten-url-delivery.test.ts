@@ -12,7 +12,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { carriesNonceOf } from '../src/server/verify/coding-prove/prove-browser-exec-judged-class.ts'
 import { observedLiveRecordOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
 import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,

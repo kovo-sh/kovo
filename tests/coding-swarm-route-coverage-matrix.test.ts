@@ -292,7 +292,7 @@ describe('the unsent lists of the tally', () => {
     const names = () => s.unsent().map(r => r.op)
     assert.deepEqual(names(), ['DELETE /items/:id', 'GET /items'])
     assert.deepEqual([...s.open()].sort(), [...names()].sort(), 'both lists name the same work')
-    assert.equal(s.adapter.tally().getOnlyPaths, 0, 'this run sent no GET')
+    assert.deepEqual(s.adapter.tally().siblings.getOnlyPaths, [], 'this run sent no GET')
 
     s.send('GET /items', 403)
     agree()

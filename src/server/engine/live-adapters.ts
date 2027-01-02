@@ -67,7 +67,6 @@ import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts
 import { shareScanDispatches } from '../verify/scan-dispatch-feed.ts'
 import { listSignIns } from '../verify/scan-sign-in-marks.ts'
 import { deferRunCleanup } from '../run-disposers.ts'
-import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
 import type { HostPassiveIntrospectBinding, V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {
   bootstrapV9Routes,
@@ -98,7 +97,7 @@ import {
   type V9WebSocketTransport,
 } from './live-egress.ts'
 import { createV9TurnDriver } from './live-turn-driver.ts'
-import type { NonProbeArm, Option7RunResult } from './engine-contracts.ts'
+import type { Option7RunResult } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import { phase0MountedRepos } from '../discovery/providers/phase0/repo-files.ts'
 import { projectReposDir } from '../remediation/github-connector.ts'
@@ -273,10 +272,9 @@ export function buildV9LiveSeam(
   })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
-  const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
-  const nonProbeArms = new Map<string, NonProbeArm>()
-  const seedLedger = seedHostMintLedgerFromGrant(grant.personas)
-  const { mints: hostMintLedger, dropped: droppedSeedMarkers, labelFallbacks } = seedLedger
+  const { dropped: droppedSeedMarkers, labelFallbacks } = seedHostMintLedgerFromGrant(
+    grant.personas,
+  )
   // Persona tenants still parsed from role-label text (no typed tenantRef): counted, never silent.
   if (labelFallbacks.length > 0)
     onEvent('v9.persona_tenancy.label_fallback', 'Persona tenants parsed from role labels.', {
@@ -307,9 +305,6 @@ export function buildV9LiveSeam(
   deferRunCleanup(run.id, `sign_in_marks:${randomUUID()}`, listSignIns(run.id, grant, factLog))
   deferRunCleanup(run.id, `scan_dispatches:${randomUUID()}`, shareScanDispatches(run.id, factLog))
   const breaker = host.originBudgetBreaker
-  const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(
-    principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]),
-  )
   const egress: V9EgressCtx = {
     host,
     run,
@@ -318,13 +313,9 @@ export function buildV9LiveSeam(
     secrets,
     metrics,
     recordedExchanges,
-    exchangeMeta,
-    nonProbeArms,
-    principalTiers,
     breaker,
     factLog,
     wireCatalog,
-    hostMintLedger,
     liveRoleDenial: { ledger: session.liveRoleDenialLedger },
     disposableObjects: session.disposableObjects,
     // live: broker run-limit checks honor the stall credit; in-flight proof hops keep the stop gate's settle grace

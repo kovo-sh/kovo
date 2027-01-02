@@ -11,9 +11,7 @@ import { readFileSync } from 'node:fs'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import { responseLeaves, type Entry } from '../src/server/kernel/authz/owner-planted-wire.ts'
 import { jsonText, readResponseJson } from '../src/server/kernel/support/response-json.ts'
-import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
 import { extractResponseScope } from '../src/server/kernel/oracles/family-1.ts'
-import { evaluateStateDeltaAndConservation } from '../src/server/kernel/oracles/family-3.ts'
 import {
   literalWireValues,
   readBodyJson,
@@ -40,36 +38,14 @@ describe('c60-7ffe3e1256: readbackStateFingerprint reads the cut mark and never 
     assert.equal(readbackStateFingerprint({ body: 'plain text page' }), 'text:plain text page')
   })
 
-  const SIG = 'host-sig-r4a-0123456789abcdef'
-  const rec = (id: string, ts: number, o: Partial<HostSignedRecord> = {}): HostSignedRecord => ({
-    id,
-    hostSignature: SIG,
-    timestampMs: ts,
-    status: 200,
-    method: 'GET',
-    route: '/v1/resource',
-    actorId: 'member_a',
-    ...o,
-  })
-  const actions = [rec('act', 200, { method: 'PATCH', json: { ok: true } })]
-  const delta = (baseline: HostSignedRecord, final: HostSignedRecord) =>
-    evaluateStateDeltaAndConservation({
-      baselineReadback: baseline,
-      actions,
-      finalReadback: final,
-      structuralOnly: true,
-    })
-
-  test('a cut baseline against a full readback is unread_state_readback, never a persisted delta', () => {
-    const fin = rec('fin', 300, { body: '{"id":"42","role":"admin"}' })
-    const cut = delta(rec('base', 100, { body: DOC, responseHeaders: CUT }), fin)
-    assert.equal(cut.satisfied, false)
-    assert.equal(cut.reason, 'unread_state_readback')
-    const cutFinal = delta(rec('base', 100, { body: DOC }), { ...fin, responseHeaders: CUT })
-    assert.equal(cutFinal.reason, 'unread_state_readback')
-    // Noisy TP twin: the same whole baseline differs from the readback and credits the persisted delta.
-    const whole = delta(rec('base', 100, { body: DOC }), fin)
-    assert.equal(whole.satisfied, true, whole.reason)
+  test('a whole baseline differs from the changed readback; a cut on either side has no state', () => {
+    const fin = '{"id":"42","role":"admin"}'
+    assert.equal(readbackStateFingerprint({ body: fin, responseHeaders: CUT }), null)
+    assert.notEqual(readbackStateFingerprint({ body: fin }), null)
+    assert.notEqual(
+      readbackStateFingerprint({ body: DOC }),
+      readbackStateFingerprint({ body: fin }),
+    )
   })
 })
 

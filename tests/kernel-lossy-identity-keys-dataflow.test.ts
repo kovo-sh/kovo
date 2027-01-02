@@ -9,7 +9,7 @@
  *       key never anchors the canary (`exactNumerals` veto);
  *   (c) `credential-provenance.ts` `canonicalFullQuery`: a denied control on `?id=7%26scope%3Dorg` (one pair) never
  *       binds a probe on `?id=7&scope=org` (two pairs), nor a malformed escape;
- *   (d) `family-3.ts` `evaluateStateDeltaAndConservation`: a readback repeating the quantity key is ambiguous.
+ *   (d) `hydrate-5.ts` economic operands: an order readback repeating its state key is ambiguous.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -27,8 +27,11 @@ import {
   canAllowCredentiallessRootWithoutAuthHop,
   KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
 } from '../src/server/kernel/invariants/credential-provenance.ts'
-import { evaluateStateDeltaAndConservation } from '../src/server/kernel/oracles/family-3.ts'
-import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
+import {
+  evaluateLegacyEquationConservation,
+  type LegacyEquationConservationInput,
+} from '../src/server/v8-oracle-families.ts'
+import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 
 /** A 20-digit numeral and the distinct numeral its IEEE-754 double prints as. */
 const WIRE_CODE = '12345678901234567891'
@@ -226,44 +229,57 @@ describe('(c) credential-provenance: an encoded query never collides with its de
   })
 })
 
-describe('(d) family-3: a repeated quantity key is an ambiguous conservation operand', () => {
+describe('(d) hydrate-5: a repeated order state key is an ambiguous conservation operand', () => {
   const SIG = 'host-sig-lossy-identity'
-  const rec = (id: string, ts: number, o: Partial<HostSignedRecord> = {}): HostSignedRecord => ({
-    id,
+  const entry = (id: string, seq: number, method: string, body: string): HydratableEntry => ({
+    exchangeId: id,
+    seq,
+    timestampMs: 1000 + seq * 100,
+    actorPersona: 'member_a',
     hostSignature: SIG,
-    timestampMs: ts,
-    status: 200,
-    method: 'GET',
-    route: '/v1/workspace',
-    actorId: 'member_a',
-    ...o,
+    step: {
+      arm: 'probe',
+      method,
+      pathAndQuery: method === 'GET' ? '/v1/orders/1' : '/v1/orders/1/checkout',
+      route: method === 'GET' ? '/v1/orders/1' : '/v1/orders/1/checkout',
+      status: 200,
+      actor: { handle: 'member_a', role: 'member', tenant: 'org_a' },
+      json: JSON.parse(body) as unknown,
+      body,
+    },
   })
-  const actions = [1, 2, 3].map(i =>
-    rec(`inv-${i}`, 200 + i, {
-      method: 'POST',
-      route: '/v1/workspace/invites',
-      json: { invited: true },
-    }),
-  )
-  const evaluate = (baselineBody: string) =>
-    evaluateStateDeltaAndConservation({
-      baselineReadback: rec('base', 100, { body: baselineBody }),
-      actions,
-      finalReadback: rec('fin', 300, { body: '{"seatsUsed":8}' }),
-      quantitySelector: '$.seatsUsed',
-      controlDelta: 0,
-    })
+  const evaluate = (baselineBody: string) => {
+    const es = [
+      entry('base', 1, 'GET', baselineBody),
+      entry('act', 2, 'POST', '{"status":"paid"}'),
+      entry('fin', 3, 'GET', '{"amount_paid":50,"order_total":100,"status":"paid"}'),
+    ]
+    const hydrated = hydrateV8OracleInput(
+      'economic_conservation',
+      {
+        equation: 'underpaid_fulfillment',
+        baselineReadback: 'base',
+        actions: ['act'],
+        finalReadback: 'fin',
+      },
+      { entriesById: new Map(es.map(e => [e.exchangeId, e])) },
+      SIG,
+    )
+    return evaluateLegacyEquationConservation(
+      hydrated as unknown as LegacyEquationConservationInput,
+    )
+  }
 
-  test('FP pin: a baseline repeating the quantity key never proves a violation', () => {
-    const d = evaluate('{"seatsUsed":9,"seatsUsed":5}')
+  test('FP pin: a baseline repeating the order state key never proves a violation', () => {
+    const d = evaluate('{"order_total":100,"status":"paid","status":"pending"}')
     assert.equal(d.satisfied, false)
-    assert.equal(d.reason, 'ambiguous_conservation_quantity')
+    assert.equal(d.reason, 'baseline_settlement_unobserved')
   })
 
-  test('clean twin: the single-key baseline still proves the violation', () => {
-    const d = evaluate('{"seatsUsed":5}')
+  test('TP twin: the single-key baseline still proves the violation', () => {
+    const d = evaluate('{"order_total":100,"status":"pending"}')
     assert.equal(d.satisfied, true, d.reason)
-    assert.equal(d.evidence?.observedDelta, 3)
+    assert.equal(d.evidence?.shortfall, 50)
   })
 })
 
