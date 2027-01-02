@@ -196,7 +196,13 @@ async function prove(t: TestContext, app: App, script: string, options: Lab = {}
     send: run.send,
     personas: attestedPersonas(
       USERS.map(id => ({
-        ...{ id, tenant: 't-a', role: options.role ?? 'member', authenticated: true, routingHeaders: {} },
+        ...{
+          id,
+          tenant: 't-a',
+          role: options.role ?? 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
       })),
     ),
     browserPort: {

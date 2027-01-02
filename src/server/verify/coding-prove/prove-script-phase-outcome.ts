@@ -13,6 +13,7 @@ import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { postProbeMutationOf } from './prove-round-lifecycle.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { TappedCausalEvaluation } from './prove-settlement-tenancy-tap.ts'
+import { withHintLine } from './settlement-result.ts'
 
 /**
  * `refused`: the host ended the round or refused one of its calls (quiet window, withheld page write, no fork to hold,
@@ -22,8 +23,6 @@ export type ScriptPhaseOutcome =
   | { readonly kind: 'completed' }
   | { readonly kind: 'script_fault'; readonly result: RoundExecutionResult }
   | { readonly kind: 'refused'; readonly result: RoundExecutionResult }
-
-export type FailedScriptPhase = Exclude<ScriptPhaseOutcome, { readonly kind: 'completed' }>
 
 /** What the host settles: the whole round, only the payload a faulted script had stored, or nothing. */
 export type SettlementDue =
@@ -38,7 +37,7 @@ export type SettlementDue =
 /** `input` narrowed to its `xss_stored` claim (`null`: it makes no such claim). */
 function storedClaimOf(input: ProofScriptInput): ProofScriptInput | null {
   if (!isUniversalProveOracle(input.oracle))
-    return resolveOracleRoute(input.oracle)?.canonical === XSS_STORED ? input : null
+    return resolveOracleRoute(input.oracle)?.settlement === 'browser_exec' ? input : null
   const called = input.onlyClaims ?? [
     { oracle: XSS_STORED, settledAs: { kind: 'mode', mode: null } } as const,
   ]
@@ -94,6 +93,8 @@ export function recoveredVerdictOf(
     stored.some(r => r.sinkCustody.probe.bindingInvoked)
   if (!isJudged) return fault
   if (settled.confirmed) return settled
-  const died = `the script failed after its stored write (${fault.reasonCode}): ${fault.hint ?? ''}`
-  return { ...settled, hint: settled.hint ? `${settled.hint}\n${died}` : died }
+  return withHintLine(
+    settled,
+    `the script failed after its stored write (${fault.reasonCode}): ${fault.hint ?? ''}`,
+  )
 }

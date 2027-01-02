@@ -456,7 +456,9 @@ async function judgeRound(
   // Nothing judged the stored execution: the script's own failure stays the round's.
   if (due.kind === 'stored_execution') {
     const isJudged = settled !== due.fault && settled.errorClass === undefined
-    core.onCounter?.(`coding_prove.script_fault.stored_execution.${isJudged ? 'judged' : 'unjudged'}`)
+    core.onCounter?.(
+      `coding_prove.script_fault.stored_execution.${isJudged ? 'judged' : 'unjudged'}`,
+    )
     if (!isJudged) return unsettled(due.fault)
   }
   const quiet = quietLeaseAskOf(
