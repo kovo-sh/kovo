@@ -307,8 +307,9 @@ const review = machineIn<Review, OnReview>(
     events: {
       Decide: [{ decision: 'dismissed' }, { decision: 'reverify_requested' }],
       Replace: [{ findingId: 'f1' }, { findingId: 'f2' }],
+      Reopen: plain,
     },
-    ends: { Replaced: [] },
+    ends: { Replaced: ['Reopen'] },
     reload: state => {
       const [operator_disposition, superseded_by_finding_id] = saveReview(state)
       const row = { operator_disposition, superseded_by_finding_id }
@@ -329,14 +330,19 @@ const review = machineIn<Review, OnReview>(
       everyStep(
         'The first finding replaces the lead, and what the operator had said stays known',
         s => {
-          if (s.from.kind === 'Replaced') return s.answer !== 'moved'
+          if (s.from.kind === 'Replaced') return s.event.kind === 'Reopen' || s.answer !== 'moved'
           if (s.event.kind !== 'Replace') return s.to.kind !== 'Replaced'
           const names = s.to.kind === 'Replaced' && s.to.findingId === s.event.findingId
           return names && saveReview(s.to)[0] === saveReview(s.from)[0]
         },
       ),
+      everyStep('Only Reopen moves a replaced lead, back to what the operator had said', s => {
+        if (s.event.kind !== 'Reopen') return s.from.kind !== 'Replaced' || s.answer !== 'moved'
+        if (s.from.kind !== 'Replaced') return s.answer === 'ignored'
+        return s.to.kind !== 'Replaced' && saveReview(s.to)[0] === saveReview(s.from)[0]
+      }),
       neverIgnored('Decide'),
-      neverRefused('Replace'),
+      neverRefused('Replace', 'Reopen'),
     ],
   }),
 )
