@@ -334,7 +334,8 @@ function recordedLabelGap(forgery: HostForgery): string | null {
  *
  * U-20a: `sentAs` is the arm whose target and body the exchange states. For a slot control it is the probe, so the
  * exact-target parity compares everything but the slot ({@link slotInvalidControlGap} proved the rest byte-identical).
- * A `Content-Length` that states the arm's own body is restated too; any other one stays, and the parity refuses it.
+ * A `Content-Length` is restated with the body, and only when it states the arm's own: any other one is a framing fault
+ * (`null`), also when it happens to state the probe's body.
  */
 function sealExchangeOf(
   p: FactEvidenceProjection,
@@ -348,12 +349,12 @@ function sealExchangeOf(
   if (ownBody === null || requestBody === null || responseBody === null) return null
   const f = arm.fact
   const byteLength = (text: string) => String(new TextEncoder().encode(text).length)
+  const isLength = (name: string) => name.toLowerCase() === 'content-length'
+  const headers = Object.entries(f.requestHeaders)
+  const isRestated = ownBody !== requestBody
+  if (isRestated && headers.some(([n, v]) => isLength(n) && v !== byteLength(ownBody))) return null
   const requestHeaders = Object.fromEntries(
-    Object.entries(f.requestHeaders).map(([name, value]) =>
-      name.toLowerCase() === 'content-length' && value === byteLength(ownBody)
-        ? [name, byteLength(requestBody)]
-        : [name, value],
-    ),
+    headers.map(([n, v]) => [n, isRestated && isLength(n) ? byteLength(requestBody) : v]),
   )
   return {
     exchangeId: f.exchangeId,

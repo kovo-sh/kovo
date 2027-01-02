@@ -98,8 +98,6 @@ interface RaceOperation {
   readonly stated: readonly Pick<SlotAtom, 'value'>[]
   /** The idempotency keys its headers carry, on its host span ({@link twinReplaysKey}). */
   readonly keyed: KeyedRequest
-  /** The sealed whole request body (`null`: lossy), read by {@link bodiesMisnamed}. */
-  readonly body: string | null
   /** The request names several list elements, or no plane grammar reads it: it may tell objects apart by position. */
   readonly listed: boolean
   /** The operation on its exact target (`operationKey` folds id segments and reads no query, body or header value). */
@@ -204,7 +202,6 @@ function raceOperation(
     headers,
     stated: [...atoms, ...beside.map(v => ({ value: statedValue(v) }))],
     keyed: keyedRequest(arm),
-    body,
     listed,
     exact: JSON.stringify([
       fact.origin,
@@ -280,18 +277,14 @@ const sameSender = (b: RaceOperation, t: RaceOperation): boolean =>
     )
   })
 
-/** `other` is `value` with nothing but renamed objects changed, read word by word. */
-function sameWords(value: string, other: string, to: Renaming['to']): boolean {
-  const [xs, ys] = [wordsOf(value), wordsOf(other)]
-  return xs.gaps === ys.gaps && xs.words.every((v, i) => renamedWord(v, ys.words[i]!, to))
-}
-
 /** Both requests send the same headers, a renamed object read word by word (`Referer: /shifts/7`). */
 function sameHeaders(b: RaceOperation, t: RaceOperation, to: Renaming['to']): boolean {
   if (b.headers === null || t.headers === null || b.headers.size !== t.headers.size) return false
   return [...b.headers].every(([name, value]) => {
     const other = t.headers?.get(name)
-    return other !== undefined && sameWords(value, other, to)
+    if (other === undefined) return false
+    const [xs, ys] = [wordsOf(value), wordsOf(other)]
+    return xs.gaps === ys.gaps && xs.words.every((v, i) => renamedWord(v, ys.words[i]!, to))
   })
 }
 
@@ -980,31 +973,6 @@ function slotNeverFirst(burst: readonly RaceOperation[], relations: readonly Ren
 }
 
 /**
- * U-20b: a conserved-quantity round whose runs send different bodies, where more than fresh ids differs. No canary marks
- * its slots, so a changed amount would move the quantity by itself. Every renamed value must be fresh, no number (an
- * amount may equal a fresh numeric id), and renamed in every twin (the burst's own request id sent again is answered from
- * the app's store); every other byte of each body stays the same.
- */
-function bodiesMisnamed(
-  relations: readonly Renaming[],
-  isFresh: (i: number, x: string, y: string) => boolean,
-): boolean {
-  if (relations.every(({ ops }) => ops.every(([b, t]) => b.body !== null && b.body === t.body)))
-    return false
-  return !relations.every(
-    ({ to, ops }, i) =>
-      [...to].every(
-        ([x, y]) =>
-          !readsAsNumber(x) &&
-          !readsAsNumber(y) &&
-          isFresh(i, x, y) &&
-          relations.every(r => r.to.has(x)),
-      ) &&
-      ops.every(([b, t]) => b.body !== null && t.body !== null && sameWords(b.body, t.body, to)),
-  )
-}
-
-/**
  * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets (path,
  * query or body values), those are distinct operations too: every twin must send the burst's own targets, and each
  * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A twin on its own
@@ -1036,7 +1004,6 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
   const isFresh = (i: number, x: string, y: string) =>
     freshSlot(burstSetup.writes, setupOf(i).writes, x, y) !== null
   const diverge = (relations: readonly Renaming[], judged: (i: number) => boolean) => {
-    if (inv.kind === 'conserved_quantity' && bodiesMisnamed(relations, isFresh)) return true
     const inStep = movesInStepOver(relations)
     return relations.some(
       (known, i) =>

@@ -1,7 +1,8 @@
 /**
- * @kernel Two Tier 1 recall unlocks, each beside the clean twins that must still be refused.
+ * @kernel One Tier 1 recall unlock and one refused one, each beside its twins.
  *   - U-20a: an app that answers a garbage token in a query or body slot with a redirect to its login page denied it.
- *   - U-20b: a conserved-quantity race whose runs each send their own fresh request ids is still one race.
+ *   - U-20b: a conserved-quantity race whose runs each send their own fresh ids stays refused: a fresh id may name a
+ *     locked price or expire before the later sequential request, and no wire fact tells that safe app from a race.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -70,6 +71,14 @@ for (const [name, s] of [
       assert.equal(v.confirmed, true, v.reason)
       const cut = { ...redirect('/login'), ...length('control', '3') }
       assert.equal(jwtCausalVerdict(slotRound(s, { probe, control: cut })).confirmed, false)
+      // The probe's length on the garbage body is a framing fault too, though it matches the probe's own body.
+      const probeLength = bytes(request.ledger.find(e => e.exchangeId === 'probe')!['requestBody'])
+      const copied = { ...redirect('/login'), ...length('control', probeLength) }
+      const isSameLength = probeLength === bytes(s.at(GARBAGE_TOKEN).body)
+      assert.equal(
+        jwtCausalVerdict(slotRound(s, { probe, control: copied })).confirmed,
+        isSameLength,
+      )
     })
     it('FP: a bare 400, a 404, a 500, or a redirect that is no login challenge', () => {
       for (const status of [400, 404, 422, 500]) notDenied({ status })
@@ -274,8 +283,20 @@ describe('U-20b conserved quantity with fresh request ids (@kernel)', () => {
   it('TP: every run sends the same bodies', () => {
     confirmed({ ids: A }, { ids: A }, { ids: A, ...last })
   })
-  it('TP: every slot of every run sends its own minted request id', () => {
-    confirmed({ ids: A }, { ids: B }, { ids: C, ...last })
+  it('TP: a client that numbers its requests in send order sends the same two bodies in every run', () => {
+    const numbered = (order: readonly Op[]) => (op: Op) =>
+      JSON.stringify({ amount: '50', requestId: `order-${'ab'[order.indexOf(op)]}` })
+    const body = numbered(['withdraw', 'transfer'])
+    confirmed(
+      { ids: A, body },
+      { ids: A, body },
+      { ids: A, body: numbered(['transfer', 'withdraw']), ...last },
+    )
+  })
+  it('FP: every run sends its own minted id, which may be a price quote or may have expired', () => {
+    unbound({ ids: A }, { ids: B }, { ids: C, ...last })
+    const quoted = (_: Op, quoteId: string | number) => JSON.stringify({ quoteId })
+    unbound({ ids: A, body: quoted }, { ids: B, body: quoted }, { ids: C, body: quoted, ...last })
   })
   it('FP: a twin that sends another amount, with or without fresh ids', () => {
     const small = send('1')
