@@ -113,7 +113,7 @@ if (a[0] === 'ps') {
 if (a[0] === 'info') ok(JSON.stringify({ Name: require('node:os').hostname(), DockerRootDir: '/var/lib/docker' }) + '\\n')
 if (a[0] === 'inspect' && !a.includes('--format') && a.slice(3).join() === ID) ok(JSON.stringify([DOC]) + '\\n')
 if (a[0] === 'inspect' && a.at(-1) === ID) {
-  if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+  if (fmt.startsWith('[{{json .ID}},{{json .NetworkSettings.Ports}}'))
     ok(JSON.stringify([ID, PORTS, { 'com.docker.compose.project': PROJECT }]) + '\\n')
   if (fmt === '{{json .Config.Healthcheck}}') ok('null\\n')
   if (fmt === '{{json .}}')
@@ -138,7 +138,7 @@ if (a[0] === 'run' && a.includes('dev.kovo.role=attach-proxy')) {
 }
 if (fmt === '{{.Name}}\\t{{.State.Status}}')
   ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
-if (fmt.startsWith('[{{json .Id}},{{json .State.StartedAt}}'))
+if (fmt.startsWith('[{{json .ID}},{{json .State.StartedAt}}'))
   ok(JSON.stringify(['e'.repeat(64), '2026-01-01T00:00:00Z']) + '\\n')
 const argv = a
 ${shimListings(['/data/app.db'])}

@@ -32,6 +32,7 @@ import {
 import { fromTest } from './disposable.ts'
 import { loopbackApp, serveForkSocket, type ForkSocketServer } from './fork-ingress-engine.ts'
 import { ATTACH_SCRIPT, shimReply } from './process-container-shim.ts'
+import { templateKey } from './go-json-template.ts'
 import { tetheredArgs } from './spawn-async.ts'
 
 const WORKER_BRIDGE = fileURLToPath(new URL('../../worker/bridge.ts', import.meta.url))
@@ -193,7 +194,10 @@ function renderTemplate(format: string, doc: Readonly<Record<string, unknown>>):
     path
       .split('.')
       .filter(Boolean)
-      .reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], doc)
+      .reduce<unknown>(
+        (v, k) => (v as Record<string, unknown> | undefined)?.[templateKey(v ?? {}, k)],
+        doc,
+      )
   return format.replace(/\{\{(.*?)\}\}/g, (_all, raw: string) => {
     const [head = '', ...args] = raw.trim().split(/\s+/)
     const quoted = JSON.parse(args.at(-1)?.startsWith('"') ? args.at(-1)! : '""') as string

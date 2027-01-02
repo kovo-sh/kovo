@@ -244,7 +244,7 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
       const name = args[args.length - 1]
       const entry = live.get(name)
       if (!entry) throw new Error(`Error: No such container: ${name}`)
-      if (format === '{{.Id}}') return entry.id
+      if (format === '{{.ID}}') return entry.id
       if (format.includes('NetworkSettings')) return '172.18.0.10'
       if (format.includes('Labels')) return entry.runId
       return 'running exit=0'

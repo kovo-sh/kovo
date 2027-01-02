@@ -65,7 +65,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
     if (verb === 'exec' && args.at(-1) === '-u') return `${ids.uid}\n`
     if (verb === 'exec' && args.at(-1) === '-g') return `${ids.gid}\n`
-    if (verb === 'inspect' && format?.startsWith('[{{json .Id}}')) {
+    if (verb === 'inspect' && format?.startsWith('[{{json .ID}}')) {
       const labels = { 'com.docker.compose.project': 'app-a' }
       return [
         JSON.stringify([PRIMARY_ID, published('18080'), labels]),

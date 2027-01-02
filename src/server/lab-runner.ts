@@ -464,7 +464,7 @@ export class LabRunner extends LabRunnerBase {
       named = true
       await this.docker(runArgs, signal)
       this.supervisor.recordContainerRow(storage, runId, containerName, imageName, 'running')
-      const containerId = (await this.docker(['inspect', '-f', '{{.Id}}', containerName], signal)).trim()
+      const containerId = (await this.docker(['inspect', '-f', '{{.ID}}', containerName], signal)).trim()
       const rawIp = (await this.docker(
         ['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', containerName],
         signal,

@@ -47,7 +47,7 @@ function readerWith(t: { after(fn: () => Promise<void>): void }, faults: Partial
       assertSandboxRuleArgv(argv, 'lab')
       const container = argv.at(-1) ?? ''
       let out = ''
-      if (argv.includes('{{.Id}}')) out = idOf(container)
+      if (argv.includes('{{.ID}}')) out = idOf(container)
       else if (argv.includes('{{json .Mounts}}')) out = '[]\n'
       else if (argv[0] === 'inspect') out = noDriver.includes(container) ? 'none\n' : 'json-file\n'
       else if (argv[0] === 'logs')
