@@ -118,7 +118,7 @@ interface HostAnswer {
 export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionBase {
   /**
    * Route-scope, target-class and run telemetry for the hop, then the admission-bounded slot lease
-   * (`ctx.hop.release`). The wire deadline restarts after admission. Returns the pinned address and its dial ticket.
+   * (`ctx.hop.release`). The wire deadline restarts when its turn has come and after admission. Returns the address + ticket.
    */
   protected async leaseExchangeSlot(
     s: ExchangeHopState,
@@ -168,6 +168,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
+    s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // its turn has come: the wait for it cost no time
     if (!s.quiesceAdmitted) {
       s.quiesceAdmitted = true
       req.onQuiesceAdmitted?.(personaHandle) // before slot admission and the wire write (a conservative, earlier mark)
