@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { parseSeedRecipe, type SeedRecipeStep } from '../src/domain/seed-recipe.ts'
-import { ok } from '../src/server/core/fx/result.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import {
   createSeedSymbolicRecorder,
@@ -28,7 +28,6 @@ import {
   type SeedSynthTurnResult,
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { err, ok } from '../src/server/core/fx/result.ts'
 import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
