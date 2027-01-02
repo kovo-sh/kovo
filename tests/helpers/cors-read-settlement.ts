@@ -10,7 +10,12 @@ import { corsReadWitnessOf } from '../../src/server/verify/coding-prove/prove-co
 
 type CorsRead = Parameters<typeof corsReadWitnessOf>
 
-export async function settleCorsRead(core: CorsRead[0], state: CorsRead[1], arms: CorsRead[2], universeOf: CorsRead[3] = async () => ok(CANONICAL_LOGIN)) {
+export async function settleCorsRead(
+  core: CorsRead[0],
+  state: CorsRead[1],
+  arms: CorsRead[2],
+  universeOf: CorsRead[3] = async () => ok(CANONICAL_LOGIN),
+) {
   const minted = await corsReadWitnessOf(core, state, arms, universeOf)
   const browserExecWitness = minted.kind === 'cors_read' ? minted.witness : null
   const input: HeaderContractInput = { mode: 'cors_credentialed_read', ...arms, browserExecWitness }

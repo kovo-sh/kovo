@@ -299,7 +299,10 @@ describe(
       const { out, count, uploads } = await prove({ ...QUIET, variantLateMs: 600 }, 'breaks')
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'fs_async_control_watch_short')
-      assert.match(JSON.stringify(out), /on a fresh fork: user\.fetch: fork_unavailable — not_started/)
+      assert.match(
+        JSON.stringify(out),
+        /on a fresh fork: user\.fetch: fork_unavailable — not_started/,
+      )
       assert.deepEqual([count('control_hold.replay'), count('control_hold.no_fork')], [1, 1])
       assert.equal(uploads(), 2, 'the first attempt alone reached the original target')
     })

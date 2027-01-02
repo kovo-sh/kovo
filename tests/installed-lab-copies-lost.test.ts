@@ -18,7 +18,10 @@ import {
 import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { InstalledLabCopies } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
-import { copyDialError, proveAutoForkDialOf } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
+import {
+  copyDialError,
+  proveAutoForkDialOf,
+} from '../src/server/verify/coding-prove/prove-auto-fork.ts'
 import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'

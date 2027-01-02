@@ -181,7 +181,10 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     await releaseRoundFork(h.state, h.core)
     assert.deepEqual(activeDialOf(h.state.fork), { kind: 'canonical' })
     assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
-    assert.deepEqual(failureOf(await openPageDialOf(h.core, h.state)), { kind: 'copy_left' })
+    assert.deepEqual(failureOf(await openPageDialOf(h.core, h.state)), {
+      kind: 'scope_on_copy',
+      entry: 'a browser page',
+    })
     for (const [url, refusal] of [
       ['/late', /fork_unavailable — the explore round already released/],
       [`${SECOND}/late`, /fork_scope_unsupported/],

@@ -21,7 +21,10 @@ import {
 } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
 import type { ProveCorsReadPort } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { openPageDialOf, releaseRoundFork } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import {
+  openPageDialOf,
+  releaseRoundFork,
+} from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
