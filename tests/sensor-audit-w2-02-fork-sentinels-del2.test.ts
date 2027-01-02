@@ -26,6 +26,7 @@ import {
   newRoundForkLedger,
   roundMarkerSiteOf,
 } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bootedForkLab, type LabSensors } from './helpers/booted-fork-lab.ts'
@@ -171,7 +172,7 @@ describe('the sentinel a fork mounts', () => {
     const enter = (onCounter: (name: string) => void) =>
       installProveFork(
         testProveHostCore({ onCounter }),
-        { fork: ledger, hostClock: { tick: 0 } },
+        { fork: ledger, hostClock: newRoundOrderClock() },
         out,
         'auto',
       )

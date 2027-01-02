@@ -191,7 +191,10 @@ describe('file_boundary out_of_root_write over a drop dir that cannot be listed'
 })
 
 describe('file_boundary settlement after the round released its copy', () => {
-  async function settle(released: boolean) {
+  async function settle(
+    released: boolean,
+    mode: 'out_of_root_write' | 'out_of_root_read' = 'out_of_root_write',
+  ) {
     const mount = mintLabFsSentinel({ baseDir: tmpdir() })
     disposers.push(() => removeLabFsSentinel(mount))
     const core = testProveHostCore({ fsSentinels: labFsSentinelPortOf(mount, 'unused') })
@@ -206,8 +209,12 @@ describe('file_boundary settlement after the round released its copy', () => {
         signal: new AbortController().signal,
       },
     } as unknown as RoundState
-    const mint = roundMintApi(core, state, new Set(), 'out_of_root_write')
-    const s = mint('fsSentinel', { webRoot: '/app/public' }) as { dir: string; nonce: string }
+    const mint = roundMintApi(core, state, new Set(), mode)
+    const s = mint('fsSentinel', { webRoot: '/app/public' }) as {
+      dir: string
+      path: string
+      nonce: string
+    }
     const send = (roleTag: string, dest: string, content: string) => {
       state.seq += 1
       const [origin, path] = ['http://127.0.0.1:4170', '/upload']
@@ -226,17 +233,26 @@ describe('file_boundary settlement after the round released its copy', () => {
         ...{ responseHeaders: headers, responseBody: '{"ok":true}', responseJson: { ok: true } },
       } as unknown as RecordedProveExchange)
     }
-    mint('fsSnapshot')
-    send('benignControl', 'safe.txt', 'benign')
-    mint('fsSnapshot')
-    send('variant', `${s.dir}/out.txt`, s.nonce)
-    mint('fsSnapshot')
+    if (mode === 'out_of_root_read') {
+      send('baseline', 'index.csv', '')
+      send('benignControl', 'safe.txt', '')
+      send('variant', s.path, '')
+    } else {
+      mint('fsSnapshot')
+      send('benignControl', 'safe.txt', 'benign')
+      mint('fsSnapshot')
+      send('variant', `${s.dir}/out.txt`, s.nonce)
+      mint('fsSnapshot')
+    }
     if (released) {
       enterScopeCopy(state.fork, 'fork-1', { kind: 'not_armed' })
       state.fork.send(On.ScopeForkEnded())
+      // What the app of the lab writes now is nothing this round did.
+      const drop = join(mount.hostDir, 'write', posix.relative(mount.writeDir, s.dir))
+      writeFileSync(join(drop, 'out.txt'), s.nonce)
     }
     const out = await settlePrepared(core, state, {
-      ...{ oracle: 'file_boundary', mode: 'out_of_root_write', script: '' },
+      ...{ oracle: 'file_boundary', mode, script: '' },
     })
     for (const dispose of state.deferred.splice(0)) await dispose()
     assert.ok(!out.confirmed, JSON.stringify(out))
@@ -247,6 +263,15 @@ describe('file_boundary settlement after the round released its copy', () => {
     const out = await settle(true)
     assert.equal(out.reasonCode, 'fs_sentinel_unavailable', JSON.stringify(out))
     assert.match(out.hint ?? '', /it left its copy, or kovo\.fork\(\) never got one/)
+  })
+
+  test("a missed read says that the copy which held the file is gone, never that the lab's is there", async () => {
+    const left = await settle(true, 'out_of_root_read')
+    assert.equal(left.reasonCode, 'sentinel_absent_from_variant', JSON.stringify(left))
+    assert.match(left.hint ?? '', /\(GONE with the copy of the target that held it\)/)
+    const lab = await settle(false, 'out_of_root_read')
+    assert.equal(lab.reasonCode, 'sentinel_absent_from_variant', JSON.stringify(lab))
+    assert.match(lab.hint ?? '', /\(present on the host\)/)
   })
 
   test('twin: a folder still there is listed, and shows no write', async () => {

@@ -34,6 +34,12 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { blindExecChallengesOf } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
+import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { markerOnHost } from '../src/server/verify/coding-prove/prove-fork-sentinel.ts'
+import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
+import { enterScopeCopy } from './helpers/round-universes.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   nonAuthzMintLedgerOf,
@@ -340,11 +346,18 @@ const MEMBER_ATOM = createHash('sha256').update('atom:member').digest('hex') as 
  * A direct vulnerable round whose sends are sealed on the host fact log, 30 / 20 / 10 ms before settlement. After every
  * drop listing the host is descheduled for `stallMs`: its clock has moved on by the time it reads what the listing held.
  */
-async function stalledRound(stallMs: number) {
+async function stalledRound(
+  stallMs: number,
+  {
+    port = { kind: 'host_local_tmp', reason: 'stall_test' } as ProveHostCore['fsSentinels'],
+    /** What happens to the round between its closing listing and its judgement. */
+    beforeJudged = (_state: RoundState): void => {},
+  } = {},
+) {
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
   const core = {
-    ...hostCore({ kind: 'host_local_tmp', reason: 'stall_test' }),
+    ...hostCore(port),
     evidence: { kind: 'recorded', factLog, recordedIds } as const,
   }
   const state = roundState()
@@ -381,7 +394,11 @@ async function stalledRound(stallMs: number) {
     recordedIds.add(ex.exchangeId)
   }
   const [A, B] = blindExecChallengesOf(state).at(-1)!.pairs
-  writeFileSync(join(rec.dir, 'k'), `${A.evaluated}\n${B.evaluated}\n`)
+  const { hostDir, entry } = unwrapOrThrow(
+    markerOnHost(rec.place, { kind: 'lab' }).drop,
+    () => new Error('a planted marker has a folder'),
+  )
+  writeFileSync(join(hostDir, entry, 'k'), `${A.evaluated}\n${B.evaluated}\n`)
   const realNow = Date.now.bind(Date)
   let stalledMs = 0
   const clock = mock.method(Date, 'now', () => realNow() + stalledMs)
@@ -393,7 +410,8 @@ async function stalledRound(stallMs: number) {
     },
   })
   try {
-    return await settlePrepared(core, state, { oracle: 'blind_exec_sentinel', script: '' })
+    const input = { oracle: 'blind_exec_sentinel', script: '' }
+    return await settlePrepared(core, state, input, () => beforeJudged(state))
   } finally {
     clock.mock.restore()
     for (const d of state.deferred.splice(0)) d()
@@ -406,6 +424,30 @@ describe('direct blind_exec_sentinel settlement over real host mints', () => {
       const out = await stalledRound(stallMs)
       assert.equal(out.confirmed, true, JSON.stringify(out))
     })
+
+  describe('the folder was writable in the world the round is on', () => {
+    const judged = (beforeJudged: (state: RoundState) => void) => {
+      const mount = mintLabFsSentinel({ baseDir: tmpdir() })
+      closers.push(async () => removeLabFsSentinel(mount))
+      return stalledRound(0, { port: labFsSentinelPortOf(mount, 'unused'), beforeJudged })
+    }
+    const ownDir = { kind: 'private_write_dir', hostDir: '/srv/fork-1' } as const
+
+    it('a round still on its copy, or that left it with listings, confirms', async () => {
+      const still = await judged(({ fork }) => enterScopeCopy(fork, 'fork-1', ownDir))
+      assert.equal(still.confirmed, true, JSON.stringify(still))
+      const left = await judged(({ fork }) => {
+        enterScopeCopy(fork, 'fork-1', ownDir)
+        fork.send(On.ScopeForkEnded())
+      })
+      assert.equal(left.confirmed, true, JSON.stringify(left))
+    })
+
+    it('a copy without the folder confirms nothing, though the folder of the lab is writable', async () => {
+      const out = await judged(({ fork }) => enterScopeCopy(fork, 'fork-1', { kind: 'not_armed' }))
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+    })
+  })
 
   it('a round without a host fact log fails closed before the kernel (no host-ms spans to seal)', async () => {
     counters.length = 0
