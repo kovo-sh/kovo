@@ -1,16 +1,11 @@
 /**
- * Settle claimed rows from the dispatcher's outcomes. A landed or unnecessary fix closes the row. An empty transient
- * exit reopens it, as do requests for more files and kernel refusals with instructions for the next try.
+ * Settle claimed rows from the dispatcher's outcomes. An unnecessary fix closes the row, and never names a fix commit: no
+ * ending here proves one. An empty transient exit reopens it, as do requests for more files and kernel refusals with
+ * instructions for the next try.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  type BacklogItem,
-  briefSource,
-  doneItems,
-  dropItem,
-  releaseItems,
-} from './coord-backlog.mts'
+import { type BacklogItem, briefSource, dropItem, releaseItems } from './coord-backlog.mts'
 import { CLAIMED_BY } from './coord-backlog-drainer.mts'
 import { briefItem, neutralizeSecurityBriefText } from './coord-backlog-drainer-brief.mts'
 import { type DagSummaryRow, neverRan } from './coord-backlog-drainer-requeue.mts'
@@ -20,7 +15,6 @@ import { reviewRejectsDir, savedRejects } from './kernel-review-reject-log.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { parseJobLog, readJobLog, readJobResult } from './kovo-dispatch-job-log.mts'
 import { decideLeaseWiden } from './kovo-dispatch-lease-widen.mts'
-import { commitInHistory, spawnGitRun } from './landed-on-main.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { assertNever, INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import {
@@ -38,7 +32,6 @@ const LOG_LINE = /^\[kovo-dispatch\] LOG path=(.+)$/m
 /** `log` is the most exact one there is: that of the job, else of its dispatch. */
 export type Ending = { readonly log: string } & (
   | { readonly kind: 'nothing_to_change'; readonly reason: string }
-  | { readonly kind: 'already_on_main'; readonly sha: string }
   | { readonly kind: 'retry' }
   | { readonly kind: 'needs_files'; readonly added: readonly string[] }
   | { readonly kind: 'kernel_refused'; readonly report: string; readonly brief: NextBrief }
@@ -113,16 +106,6 @@ function refusalOf(item: BacklogItem, o: Where): Refusal {
   return { report, brief: { path: join(o.stateDir, BRIEFS_DIR, newest.name), text } }
 }
 
-function citedLanding(detail: string, repoDir: string): string | null {
-  const citation = citedBeforeBase(detail)
-  if (citation === null) return null
-  return commitInHistory(
-    citation.claim,
-    [citation.base, 'refs/remotes/origin/main'],
-    spawnGitRun(repoDir),
-  )
-}
-
 function noResultOrRescuedCommit(jobLog: string | null): boolean {
   if (jobLog === null) return true
   const log = readJobLog(jobLog)
@@ -146,16 +129,18 @@ export function endingOf(item: BacklogItem, end: JobEnd, o: Where): Ending {
     if ('why' in refusal) return person(`${detail}: ${refusal.why}`)
     return { kind: 'kernel_refused', ...refusal, log }
   }
+  // Only the worker says that nothing is left to do. That is not enough to close what holds a release back.
+  const workersWord = (): Ending =>
+    item.defect === 'wrong_confirmation'
+      ? person(detail)
+      : { kind: 'nothing_to_change', reason: detail, log }
   const outcome = noCommitsKindOfDetail(detail)
   switch (outcome) {
     case 'already_on_main':
       return { kind: 'nothing_to_change', reason: ALREADY_ON_MAIN_DETAIL, log }
     case 'non_repro_or_fp_guard':
     case 'unverified':
-      // Only the worker says so. That is not enough to close what holds a release back.
-      return item.defect === 'wrong_confirmation'
-        ? person(detail)
-        : { kind: 'nothing_to_change', reason: detail, log }
+      return workersWord()
     case 'blocked_lease': {
       const asked = { stream: item.id, mode: 'implement', detail, log: jobLog }
       const deps = { repo: o.repoDir, readResult: readJobResult, inLease: fileInLease }
@@ -163,10 +148,9 @@ export function endingOf(item: BacklogItem, end: JobEnd, o: Where): Ending {
       if (wider.kind === 'widen') return { kind: 'needs_files', added: wider.added, log }
       return person(`${detail} (${wider.kind}${'reason' in wider ? `: ${wider.reason}` : ''})`)
     }
-    case 'empty_unexpected': {
-      const sha = citedLanding(detail, o.repoDir)
-      return sha === null ? person() : { kind: 'already_on_main', sha, log }
-    }
+    case 'empty_unexpected':
+      // The host refused the cited commit as proof: it is no fix to record, only the worker's word.
+      return citedBeforeBase(detail) ? workersWord() : person()
     case null:
       if (
         exit === String(INFRA_FAULT_EXIT) &&
@@ -200,8 +184,6 @@ export function settleEnding(
       const why = `Nothing to change: ${ending.reason} (log: ${ending.log})`
       return items.map(i => (i === row ? dropItem(i, why, now) : i))
     }
-    case 'already_on_main':
-      return doneItems(items, [id], ending.sha, now).items
     case 'retry':
       return releaseItems(items, [id], CLAIMED_BY, now).items
     case 'needs_files':
