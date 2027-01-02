@@ -6,11 +6,9 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { npmProgram } from './npm-program.mjs'
 import { commandOnPath } from './util.mjs'
-import { CLI_VERSION, INSTALL_DIR, installSource, isNpxRun, isPlaced } from './version.mjs'
+import { CLI_VERSION, INSTALL_DIR, installedRelease, installSource, isNpxRun, isPlaced } from './version.mjs'
 
 const SHOWN_MARKER = '.install-behind-shown'
-
-const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /**
  * @typedef {{ platform: string, env: Record<string, string | undefined>, installDir?: string,
@@ -48,7 +46,8 @@ function pinnedTo(source) {
   const names = /^[0-9a-f]{40}$/.test(ref) || (/^[0-9a-f]{7,}$/.test(ref) && source.commit?.startsWith(ref))
   if (names) return `commit ${ref.slice(0, 12)}`
   // A release whose images were late got an older commit: installing it again does bring the newer one.
-  return RELEASE_REF_RE.test(source.ref) && source.behind === null ? `release ${source.ref}` : null
+  const release = installedRelease(source)
+  return release === null ? null : `release ${release}`
 }
 
 /**
