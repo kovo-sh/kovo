@@ -102,7 +102,13 @@ function train(t: TestContext, sc: Scenario) {
     const like = q.entries[0]!
     for (const min of [10, 20, 30]) {
       const at = new Date(Date.now() - min * 60_000).toISOString()
-      const landed = { state: 'landed', status: 'MERGED', claimedAt: at, updatedAt: at, attempts: 1 }
+      const landed = {
+        state: 'landed' as const,
+        status: 'MERGED',
+        claimedAt: at,
+        updatedAt: at,
+        attempts: 1,
+      }
       q.entries.push({ ...like, ...landed, branch: `agents/old-${min}`, sha: `${min}`.repeat(20) })
     }
   })
