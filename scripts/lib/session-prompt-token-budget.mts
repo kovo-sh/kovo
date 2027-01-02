@@ -23,7 +23,7 @@ export const SESSION_PROMPT_TOKEN_CEILINGS: Readonly<Record<SwarmSessionKind, nu
   root: 2437,
   root_solo: 3703,
   child_auditor: 564,
-  child_prover: 2288,
+  child_prover: 2289,
 }
 
 /** Any runtime renders the same run-invariant head: one synthetic origin, persona and the full oracle registry. */

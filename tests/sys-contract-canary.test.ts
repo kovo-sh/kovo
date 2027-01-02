@@ -2379,6 +2379,7 @@ test('Check 36b: the one-sided cross-site refusal shows a script kovo.d.ts accep
     {
       run: async () => ran,
       attribute: () => exchange,
+      isStagedProbe: () => false,
       misuse: problem => new Error(problem),
       ledger: newRoundPhaseLedger(),
     },
