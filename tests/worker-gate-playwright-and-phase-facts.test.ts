@@ -21,7 +21,7 @@ const STRICT =
 const timeoutOf = (call: string) => new errors.TimeoutError(`${call}: Timeout 50ms exceeded.`)
 
 const unvisited = async () => assert.fail('no page renders here')
-const rendered = withRenderedLivePages({ visitPage: unvisited, runSession: unvisited })
+const rendered = withRenderedLivePages({ visitPage: unvisited })
 
 /** Live pages on which `button` is ambiguous and nothing else ever appears. */
 const runtime: ScopedBrowserRuntime = {
