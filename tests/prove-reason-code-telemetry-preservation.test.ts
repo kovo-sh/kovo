@@ -20,10 +20,8 @@ import { fileURLToPath } from 'node:url'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import {
-  MACHINE_CODE_SHAPE,
-  machineCode,
-} from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { MACHINE_CODE_SHAPE } from '../src/server/core/ports/reject-reason-codes.ts'
+import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { writeRecallCorpusManifest } from './helpers/recall-corpus-manifest.ts'
 import {
   loopbackBrokerSend,

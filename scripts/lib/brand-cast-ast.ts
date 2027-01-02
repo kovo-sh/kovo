@@ -20,8 +20,6 @@ export type BrandCastVector =
   | 'ts-directive'
   | 'escape-cast-ratchet'
 export interface BrandCastViolation {
-  /** The sealed type a cast makes. */
-  readonly type?: SealedType
   readonly file: string
   readonly line: number
   readonly vector: BrandCastVector
@@ -196,21 +194,13 @@ export function scanSourceFile(rel: string, sf: ts.SourceFile, ctx: ScanContext)
     for (const range of ranges ?? []) comments.set(range.pos, range)
   }
   let escapeCasts = 0
-  const report = (
-    node: ts.Node,
-    vector: BrandCastVector,
-    detail: string,
-    type?: SealedType,
-  ): void => {
+  const report = (node: ts.Node, vector: BrandCastVector, detail: string): void => {
     const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-    violations.push({ file: rel, line, vector, detail, ...(type === undefined ? {} : { type }) })
+    violations.push({ file: rel, line, vector, detail })
   }
   const checkType = (node: ts.Node, type: ts.Node | undefined, vector: BrandCastVector): void => {
-    for (const sealed of sealedIn(type, names)) {
-      const { name, ownerFile } = sealed
-      if (ownerFile !== rel)
-        report(node, vector, `produces ${name} outside its owner ${ownerFile}`, sealed)
-    }
+    for (const { name, ownerFile } of sealedIn(type, names))
+      if (ownerFile !== rel) report(node, vector, `produces ${name} outside its owner ${ownerFile}`)
   }
   const outsideBrandsFile = rel !== ctx.brandsFile
   const visit = (node: ts.Node): void => {
@@ -268,9 +258,9 @@ export function scanSourceFile(rel: string, sf: ts.SourceFile, ctx: ScanContext)
     }
     for (const fn of exportedFunctions(node)) {
       const made = bareCastOf(fn, names)
-      if (made === undefined) continue
+      if (made === undefined || !ctx.brands.has(made.name)) continue
       const detail = `exported minter returns a bare brand cast of its parameter (${made.name})`
-      report(fn, 'bare-cast-minter', detail, made)
+      report(fn, 'bare-cast-minter', detail)
     }
     ts.forEachChild(node, visit)
   }

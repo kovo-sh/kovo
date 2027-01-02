@@ -3,7 +3,7 @@
  * browser state of a sign-in (identity-provider cookies included) and is read only by the owner-only store and the
  * headless refresher; `allowlist_scoped` is what the persona's own origins may use, and the only scope probes see.
  */
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CustodyHeaderMap, PersonaOriginAttachment, TokenHolder } from './vault-bundle.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import type {
@@ -28,12 +28,12 @@ export function epochMs(value: unknown): EpochMs | null {
 /** The time now. */
 export const nowEpochMs = (): EpochMs => Date.now() as EpochMs
 
-/** Mint a {@link CanonicalOrigin}; `null` for anything but a plain http(s) origin (a glob is a rule, not an origin). */
+/** The {@link CanonicalOrigin} of `raw`; `null` for anything but a plain http(s) origin (a glob is a rule, not an origin). */
 export function canonicalOrigin(raw: unknown): CanonicalOrigin | null {
   const url = typeof raw === 'string' ? URL.parse(raw.trim()) : null
   if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null
   if (url.username || url.password || url.hostname.includes('*')) return null
-  return url.origin as CanonicalOrigin
+  return toCanonicalOrigin(url.origin)
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>

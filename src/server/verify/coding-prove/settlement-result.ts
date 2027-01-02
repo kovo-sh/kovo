@@ -7,7 +7,7 @@ import {
   type MachineReasonCode,
   type RejectReasonCode,
   type KernelReasonToken,
-  isRejectReasonCode,
+  readMachineReason,
 } from '../../core/ports/reject-reason-codes.ts'
 import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
@@ -61,9 +61,6 @@ export type TerminalSettlementResult = RoundOutcomeArm & {
   readonly hint?: string | undefined
 }
 
-/** Shape every `reasonCode` / `failedStage` must satisfy: a stable machine token, never a prose sentence. */
-export const MACHINE_CODE_SHAPE = /^[a-z0-9_.:-]+$/
-
 /**
  * The first candidate that is a machine-code-shaped string, else the host-minted literal `fallback` (kept as its
  * literal type, so a typed slot such as `TerminalSettlementResult.reasonCode` only admits a closed `RejectReasonCode`
@@ -76,8 +73,8 @@ export function machineCode<const F extends string>(
   ...candidates: readonly unknown[]
 ): F | RejectReasonCode | KernelReasonToken {
   for (const c of candidates) {
-    if (typeof c !== 'string' || !MACHINE_CODE_SHAPE.test(c)) continue
-    return isRejectReasonCode(c) ? c : (c as KernelReasonToken)
+    const reason = readMachineReason(c)
+    if (reason !== null) return reason
   }
   return fallback
 }

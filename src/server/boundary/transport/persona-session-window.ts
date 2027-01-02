@@ -9,7 +9,7 @@
  * Order is the broker's own counter, never a wall clock: two hops of one millisecond stay ordered.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaSessionStamp, SessionGap } from '../../core/ports/persona-session-stamp.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import { personaVerifyPathOn } from '../custody/persona-verify-path.ts'
@@ -80,7 +80,7 @@ function answerOfMatch(match: IdentityMatch): CheckAnswer {
 }
 
 function checkAnswerOf({ s, x, isExpired, reads }: CheckHop): CheckAnswer {
-  const page = personaVerifyPathOn(x.persona, s.initialOrigin as CanonicalOrigin)
+  const page = personaVerifyPathOn(x.persona, s.initialOrigin)
   if (page === null || x.pathAndQuery !== page || x.origin !== s.initialOrigin) return 'silent'
   if (x.method.toUpperCase() !== 'GET' || !vaultCarried(x)) return 'silent'
   if (s.companionProof !== null && s.companionProof.rides !== 'renewed') return 'silent'
@@ -261,7 +261,8 @@ export class PersonaSessionWindows {
     // Only an account without a check page is asked about the served page itself.
     const { roundMints: mints } = req
     if (x.method.toUpperCase() !== 'GET' || mints === undefined) return
-    if (personaVerifyPathOn(x.persona, x.origin as CanonicalOrigin) !== null) return
+    const origin = toCanonicalOrigin(x.origin)
+    if (origin !== null && personaVerifyPathOn(x.persona, origin) !== null) return
     const body = readCompleteBrokerBody(s.response)
     const canaries =
       body.kind === 'complete' ? mints.filter(m => m !== '' && body.text.includes(m)) : []

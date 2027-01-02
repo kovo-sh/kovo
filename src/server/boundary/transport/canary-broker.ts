@@ -106,8 +106,9 @@ function parsePort(explicit: number | undefined, envKey = 'KOVO_CANARY_PORT'): n
   return 0
 }
 
-function isFullStore(s: Store | SecondOrderStore | undefined): s is Store {
-  return Boolean(s && 'boundaryRows' in s && (s as Store).boundaryRows)
+/** The storage when it is the full facade, else `null` (only the second-order ledger, or none). */
+function fullStoreOf(s: Store | SecondOrderStore | undefined): Store | null {
+  return s && 'boundaryRows' in s && s.boundaryRows ? s : null
 }
 
 export class CanaryBroker extends CanaryBrokerLedgerBase {
@@ -133,7 +134,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     this.adoptPublicBaseUrl(configuredPublic)
     this.dnsDomain = inferDnsDomain(options.dnsDomain, configuredPublic)
     this.configuredImdsBaseUrl = canaryImdsBaseUrl()
-    const directory = options.oobDirectory ?? (isFullStore(options.storage) ? options.storage.directory : undefined)
+    const directory = options.oobDirectory ?? fullStoreOf(options.storage)?.directory
     if (options.oobRelay) this.oobRelayInstance = options.oobRelay
     else {
       const { OobRelay } = oobRelayModulePort()
@@ -175,10 +176,11 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     // Run every promotion step (each is idempotent) and report the first fault, so one failing
     // sink never starves the others.
     let firstFault: StageFailure | null = null
-    if (minted && isFullStore(storage)) {
+    const fullStore = fullStoreOf(storage)
+    if (minted && fullStore) {
       const detail = { ...hit, hitCount, hits }
       const updated = attempt('canary.promote_oob.canary_row',
-        () => storage.boundaryRows.markCanaryTriggered(minted.rowId, detail, hit.timestamp), CANARY_BUSY_RETRY)
+        () => fullStore.boundaryRows.markCanaryTriggered(minted.rowId, detail, hit.timestamp), CANARY_BUSY_RETRY)
       if (updated.status === 'fault') firstFault ??= updated.failure
     }
 
@@ -510,9 +512,10 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       assignmentId: options?.assignmentId ?? 'canary-broker',
     })
 
-    if (isFullStore(storage)) {
+    const fullStore = fullStoreOf(storage)
+    if (fullStore) {
       const purpose = (origin ? `${label} (${origin})` : label).slice(0, 200)
-      storage.boundaryRows.insertCanary({
+      fullStore.boundaryRows.insertCanary({
         id,
         runId: validRunId,
         assignmentId: options?.assignmentId ?? 'canary-broker',
@@ -600,9 +603,10 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const storage = options?.storage ?? meta?.storage ?? this.defaultStorage
     const runId = options?.runId ?? meta?.runId
 
+    const fullStore = fullStoreOf(storage)
     let row: CanaryRow | undefined
-    if (isFullStore(storage)) {
-      const lookup = attempt('canary.check_row', () => storage.boundaryRows.findCanary(normalized, runId), CANARY_BUSY_RETRY)
+    if (fullStore) {
+      const lookup = attempt('canary.check_row', () => fullStore.boundaryRows.findCanary(normalized, runId), CANARY_BUSY_RETRY)
       // Degrade to in-memory hits only, visibly (never an unreported "not found").
       if (lookup.status === 'fault') reportCanaryStageFailure(storage, runId ?? null, lookup)
       else row = lookup.value
@@ -614,11 +618,11 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const memHits = ownedByRequestedRun ? [...(this.hitsByToken.get(normalized) ?? [])] : []
 
     const latest = memHits.at(-1)
-    if (row && latest !== undefined && !row.triggered && isFullStore(storage)) {
+    if (row && latest !== undefined && !row.triggered && fullStore) {
       const rowId = row.id
       const detail = { ...latest, hitCount: memHits.length, hits: memHits.slice(-10) }
       const backfill = attempt('canary.check_backfill',
-        () => storage.boundaryRows.markCanaryTriggered(rowId, detail, latest.timestamp), CANARY_BUSY_RETRY)
+        () => fullStore.boundaryRows.markCanaryTriggered(rowId, detail, latest.timestamp), CANARY_BUSY_RETRY)
       if (backfill.status === 'fault') reportCanaryStageFailure(storage, runId ?? null, backfill)
     }
 

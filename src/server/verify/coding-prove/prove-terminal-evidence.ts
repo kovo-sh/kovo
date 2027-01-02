@@ -52,7 +52,6 @@ import {
 } from './settlement-result.ts'
 export {
   type TerminalSettlementResult,
-  MACHINE_CODE_SHAPE,
   machineCode,
   type SettlementRejection,
   type SettlementConfirmation,

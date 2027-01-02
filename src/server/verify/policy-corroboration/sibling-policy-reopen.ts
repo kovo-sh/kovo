@@ -22,11 +22,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
-import type {
-  CommittedSpanCoord,
-  SymmetricSiblingSpanPool,
-  WithholdsPriorJudgment,
-} from './blindness.ts'
+import type { CommittedSpanCoord, WithholdsPriorJudgment } from './blindness.ts'
 import { namesSameResource } from './denial-object-binding.ts'
 import type { ConvictionGapReason, ReviewerReply } from './reviewer-reply.ts'
 import type { CaseLead, RoutedCaseLead } from './sibling-facts.ts'
@@ -72,6 +68,14 @@ const order = (a: CommittedSpanCoord, b: CommittedSpanCoord): number =>
   (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
   a.startLine - b.startLine ||
   a.endLine - b.endLine
+
+declare const symmetricPoolBrand: unique symbol
+/**
+ * What every first review of one resource cited, whatever it concluded: the only thing one review may learn from another.
+ * Minted here alone, from all of them alike (`verifierSpans` stays withheld).
+ */
+export type SymmetricSiblingSpanPool = readonly CommittedSpanCoord[] &
+  WithholdsPriorJudgment & { readonly [symmetricPoolBrand]: true }
 
 /** The one mint of the pool: each coordinate once, in the order of its own fields (every field is named, none is spread). */
 export function symmetricSiblingSpanPoolOf(

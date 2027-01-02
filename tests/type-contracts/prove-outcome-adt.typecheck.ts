@@ -7,7 +7,7 @@
  */
 import type { RejectWitness } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RegisteredProofScriptOutcome } from '../../src/server/verify/coding-prove/prove-round-state.ts'
-import type { RegisteredRejectCode } from '../../src/server/verify/leads/reject-codes/types.ts'
+import type { RegisteredRejectCode } from '../../src/server/verify/leads/reject-lattice.ts'
 
 declare const rawString: string
 declare const code: RegisteredRejectCode

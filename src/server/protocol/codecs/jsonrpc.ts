@@ -153,7 +153,7 @@ export function jsonRpcArgsDecodable(bodyJson: unknown): boolean {
  */
 export function decodeJsonRpcRequest(
   req: ProtocolRequestView,
-): (CodecRequestMatch<'jsonrpc'> & { readonly opId: WireOpId }) | null {
+): CodecRequestMatch<'jsonrpc'> | null {
   const bodyJson = bodyJsonOf(req.body)
   const isBatch = Array.isArray(bodyJson)
   const all: readonly unknown[] = isBatch ? bodyJson : [bodyJson]
@@ -190,9 +190,9 @@ export function decodeJsonRpcRequest(
   }
 }
 
-/** The sub-operation id of one decoded call, which {@link decodeJsonRpcRequest} made (`jsonrpc:+invalid` for an undecodable member). */
-export const rpcCallOpId = (c: JsonRpcDecodedCall): WireOpId =>
-  c.kind === 'call' ? (c.opId as WireOpId) : wireOpId.rpcInvalidMember
+/** The sub-operation id of one decoded call (`jsonrpc:+invalid` for an undecodable member). */
+export const rpcCallOpId = (c: JsonRpcDecodedCall): string =>
+  c.kind === 'call' ? c.opId : wireOpId.rpcInvalidMember
 
 /** A batch that keeps no exact member list refuses its whole reply. */
 export const rpcBatchRefused = (

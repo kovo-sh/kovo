@@ -159,11 +159,8 @@
     "SealedWsHandle": {
       "ownerFile": "src/server/verify/coding-prove/prove-cross-site-cswsh.ts"
     },
-    "RegisteredRejectCode": {
-      "ownerFile": "src/server/verify/leads/reject-lattice.ts"
-    },
-    "SymmetricSiblingSpanPool": {
-      "ownerFile": "src/server/verify/policy-corroboration/sibling-policy-reopen.ts"
+    "HostTick": {
+      "ownerFile": "src/server/boundary/egress/gateway-sse.ts"
     }
   }
 }

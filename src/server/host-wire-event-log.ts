@@ -2,7 +2,7 @@
  * C91 M1: `HostWireEventLog` — one run's wire events on ONE host order axis.
  *
  * Every wire observation the host makes for a run (HTTP exchange, WS open / frame, SSE open / event / close) is
- * recorded as a frozen, sealed {@link WireEvent}. The log is the sole minter of its `HostTick`s: each record takes the
+ * recorded as a frozen, sealed {@link WireEvent}. The log is the sole minter of its `WireLogTick`s: each record takes the
  * next tick, so ticks are strictly increasing in true host record order across every transport, all under the log's single timeline epoch (ticks of two epochs are never ordered).
  *
  * Custody: each event is sealed with HMAC-SHA256 under the run's signing key over its canonical body. The key is
@@ -22,6 +22,13 @@ import {
 
 /** Hex HMAC-SHA256 seal of one wire event under the run's signing key. */
 export type WireEventSeal = string & { readonly __brand: 'WireEventSeal' }
+
+declare const wireLogTickBrand: unique symbol
+/**
+ * Place of an event on one log's axis. A number at run time; the type does not say so, because the gateway counts its
+ * `HostTick`s by itself: comparing the two, or a log tick with any other number, does not compile.
+ */
+export type WireLogTick = { readonly [wireLogTickBrand]: true }
 
 /** The log's timeline custody epoch (structurally a kernel `TimelineEpoch`). */
 export interface WireEventEpoch {
@@ -84,7 +91,7 @@ export type WireEventKind = WireEventPayload['kind']
 export type WireEvent = WireEventPayload & {
   readonly runId: string
   readonly epoch: WireEventEpoch
-  readonly tick: HostTick
+  readonly tick: WireLogTick
   readonly seal: WireEventSeal
 }
 
@@ -104,7 +111,7 @@ const COUNTER_OF = {
   sse_event: 'wire_event_log.recorded.sse_event',
   sse_close: 'wire_event_log.recorded.sse_close',
 } as const satisfies Record<WireEventKind, string>
-export type WireEventCounterName = (typeof COUNTER_OF)[WireEventKind]
+export type WireEventCounterName = (typeof COUNTER_OF)[keyof typeof COUNTER_OF]
 
 const SEAL_DOMAIN = 'kovo-wire-event:v1\0'
 
@@ -162,13 +169,14 @@ export class HostWireEventLog {
 
   #record(payload: WireEventPayload): WireEvent {
     this.#lastTick += 1
+    const tick: unknown = this.#lastTick
     const body = {
       ...payload,
       runId: this.runId,
       epoch: this.epoch,
-      tick: this.#lastTick as HostTick,
+      tick: tick as WireLogTick,
     }
-    const event = Object.freeze({ ...body, seal: this.#sealOf(body) }) as WireEvent
+    const event: WireEvent = Object.freeze({ ...body, seal: this.#sealOf(body) })
     this.#events.push(event)
     const counter = COUNTER_OF[payload.kind]
     this.#counters.set(counter, (this.#counters.get(counter) ?? 0) + 1)

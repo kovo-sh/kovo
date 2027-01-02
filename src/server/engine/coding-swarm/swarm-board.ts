@@ -787,7 +787,7 @@ export class SwarmBoard {
 
   private append(input: EventInput): SwarmBoardEvent {
     this.assertLive()
-    const event = Object.freeze({ ...input, seq: this.log.length + 1 }) as SwarmBoardEvent
+    const event: SwarmBoardEvent = Object.freeze({ ...input, seq: this.log.length + 1 })
     this.log.push(event)
     this.leads.observe(event)
     this.listener?.(event)

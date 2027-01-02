@@ -154,5 +154,18 @@ declare const kernelReasonTokenBrand: unique symbol
 /** A machine-shaped kernel verdict token forwarded verbatim (not host-minted, so outside the closed union). */
 export type KernelReasonToken = string & { readonly [kernelReasonTokenBrand]: true }
 
+/** Shape every `reasonCode` / `failedStage` must satisfy: a stable machine token, never a prose sentence. */
+export const MACHINE_CODE_SHAPE = /^[a-z0-9_.:-]+$/
+
+/**
+ * `text` as a machine reason: a code of the closed table, else any other text of the machine shape as a token; `null` for
+ * prose. A token is not held against a list of the kernel's codes: one nobody registered is recorded as it is, is read as
+ * an open claim and never confirms or refutes one.
+ */
+export function readMachineReason(text: unknown): RejectReasonCode | KernelReasonToken | null {
+  if (typeof text !== 'string' || !MACHINE_CODE_SHAPE.test(text)) return null
+  return isRejectReasonCode(text) ? text : (text as KernelReasonToken)
+}
+
 /** Every value a prove verdict's machine `reasonCode` slot can hold. */
 export type MachineReasonCode = RejectReasonCode | StageRejectedCode | KernelReasonToken

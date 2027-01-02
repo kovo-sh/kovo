@@ -12,7 +12,8 @@
  *   2. angle-bracket assertions `<Brand>expr`;
  *   3. user type predicates `x is Brand` / `asserts x is Brand`;
  *   4. explicit brand type arguments on generic calls `fn<Brand>(...)`;
- *   5. exported bare-cast minters inside the owner file (`return param as Brand` with no validation);
+ *   5. exported makers of a brand of the brands file that only cast their parameter (`return param as Brand`). Any
+ *      other sealed type may have one, because for an id that may be any text there is nothing to check;
  *   6. re-declared names / tags of the brands file outside it (another sealed type is told from a type of the same
  *      name by the import, so its name is not reserved), and any reference to a
  *      registered kernel-only minter outside its manifest (`allowedCallersManifest`);
@@ -48,18 +49,6 @@ const TRIVIA = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)+`
 const ESCAPE_TEXT_RE = new RegExp(String.raw`\bas${TRIVIA}(?:any|unknown${TRIVIA}as)\b|<any>`, 'g')
 const IDENT_RE = /^[A-Za-z_$][\w$]*$/
 const BRAND_TAG_RE = /\[\s*[A-Za-z]+Tag\s*\]/
-
-/**
- * Not enforced yet, only printed: casts to the types these directories declare, and exported makers that check nothing.
- * Repair what the NOTE lines name, then delete the directory. A type with a registry entry is always enforced.
- */
-const REPORTED_ONLY_DIRS = ['http', 'ids', 'ports', 'receipts'].map(d => `src/server/core/${d}/`)
-const isReportedOnly = ({ vector, type }: BrandCastViolation, ctx: ScanContext): boolean => {
-  if (type === undefined || ctx.brands.has(type.name)) return false
-  if (vector === 'bare-cast-minter') return true
-  const { declaredIn, ownerFile } = type
-  return declaredIn === ownerFile && REPORTED_ONLY_DIRS.some(dir => declaredIn.startsWith(dir))
-}
 
 export interface BrandCastBaseline {
   readonly version: 1
@@ -205,10 +194,7 @@ export function checkBrandCasts(
     }
     const scan = scanSourceFile(rel, trees.get(rel) ?? parse(abs, utf8(file)), ctx)
     parsed += 1
-    for (const v of needsAst ? scan.violations : []) {
-      if (isReportedOnly(v, ctx)) notes.push(`${v.file}:${v.line} ${v.detail} (not enforced yet)`)
-      else violations.push(v)
-    }
+    if (needsAst) violations.push(...scan.violations)
     if (scan.escapeCasts > 0) escapeCasts[rel] = scan.escapeCasts
   }
   for (const [file, count] of Object.entries(escapeCasts)) {

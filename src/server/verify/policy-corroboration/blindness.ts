@@ -88,14 +88,6 @@ export interface CommittedSpanCoord extends WithholdsPriorJudgment {
   readonly endLine: number
 }
 
-declare const symmetricPoolBrand: unique symbol
-/**
- * What every first review of one resource cited, whatever it concluded: the only thing one review may learn from another.
- * Minted by `sibling-policy-reopen.ts` alone, from all of them alike (`verifierSpans` stays withheld).
- */
-export type SymmetricSiblingSpanPool = readonly CommittedSpanCoord[] &
-  WithholdsPriorJudgment & { readonly [symmetricPoolBrand]: true }
-
 /** Neutral exchange slots (kernel claim names are never emitted); `prior`: a run-wide state change touching the probe. */
 export type ShownSlot =
   | 'setup'

@@ -14,7 +14,7 @@ import {
   type BoardMessageKind,
 } from '../../../domain.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
-import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { isCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import type { Run } from '../store-session.ts'
@@ -116,15 +116,12 @@ export function writeBoardLeadRoute(
   if (Number(changes) !== 1) throw new Error(`Board lead ${messageId} has no stored row to route.`)
 }
 
-const sqlCanonicalOrigin: ColumnGuard<CanonicalOrigin> = (value): value is CanonicalOrigin =>
-  typeof value === 'string' && toCanonicalOrigin(value) === value
-
 const boardLeadCodec: RowCodec<StoredBoardLead> = {
   source: 'board_messages.source_leads',
   columns: {
     id: sqlText,
     area: sqlText,
-    origin: sqlNullable(sqlCanonicalOrigin),
+    origin: sqlNullable(isCanonicalOrigin),
     route: sqlNullable(sqlText),
     routePath: sqlNullable(sqlText),
     oracle: sqlNullable(sqlText),

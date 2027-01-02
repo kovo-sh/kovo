@@ -299,13 +299,58 @@ test('a registry entry moves the owner away from the tag, and is refused when it
   )
 })
 
-test('a cast that is not enforced yet is printed, never silent', t => {
-  const port = 'src/server/core/ports/ticket-id.ts'
-  const use = `import type { TicketId } from '../core/ports/ticket-id.ts'\nexport const a = '' as TicketId\n`
-  const root = tree(t, { [port]: TICKET_ID, [USER]: use })
-  const report = checkBrandCasts(root, BASELINE)
-  assert.deepEqual(report.violations, [])
-  assert.deepEqual(report.notes, [
-    `${USER}:2 produces TicketId outside its owner ${port} (not enforced yet)`,
-  ])
+test('real process: no folder is left out, a cast to a type under core/ids fails as well', t => {
+  const declared = 'src/server/core/ids/ticket-id.ts'
+  const use = `import type { TicketId } from '../core/ids/ticket-id.ts'\nexport const a = '' as TicketId\n`
+  const root = tree(t, { [declared]: TICKET_ID, [USER]: use })
+  const run = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' })
+  assert.equal(run.status, 1, run.stderr)
+  assert.match(run.stderr, /\[as-cast\] src\/server\/engine\/user\.ts:2 produces TicketId outside/)
+  assert.doesNotMatch(run.stdout, /NOTE/)
+})
+
+test('a maker that only casts its parameter: refused for a brand of the brands file, free for other ids', t => {
+  const owner = 'src/server/core/ids/job-id.ts'
+  const brandsFile = {
+    'src/shared/brands.ts':
+      'declare const jobTag: unique symbol\nexport type JobId = string & { readonly [jobTag]: true }\n',
+  }
+  const maker = (body: string) =>
+    `import type { JobId } from '../../../shared/brands.ts'\nexport const jobIdOf = (x: string): JobId | null => ${body}\n`
+  const brands = { JobId: { ownerFile: owner } }
+  const hits = (body: string) => refused(t, { ...brandsFile, [owner]: maker(body) }, brands)
+  assert.deepEqual(hits('x as JobId'), [`bare-cast-minter ${owner}:2`])
+  assert.deepEqual(hits("x === '' ? null : (x as JobId)"), [])
+  const anyText = `${TICKET_ID}export const anyTicket = (x: string) => x as TicketId\n`
+  assert.deepEqual(refused(t, { [ID]: anyText }), [])
+})
+
+test('the brands file alone declares its names and tags, and a hidden type error is refused', t => {
+  const brandsFile = {
+    'src/shared/brands.ts':
+      'declare const jobTag: unique symbol\nexport type JobId = string & { readonly [jobTag]: true }\n',
+    'src/server/job.ts': 'export {}\n',
+  }
+  const brands = { JobId: { ownerFile: 'src/server/job.ts' } }
+  const hits = (source: string) => refused(t, { ...brandsFile, [USER]: source }, brands)
+  assert.deepEqual(hits('export type JobId = string\n'), [`redeclaration ${USER}:1`])
+  assert.deepEqual(hits('declare const jobTag: unique symbol\n'), [`redeclaration ${USER}:1`])
+  assert.deepEqual(
+    hits('export type OtherId = string\ndeclare const otherTag: unique symbol\n'),
+    [],
+  )
+  const directive = ['@ts', 'ignore'].join('-')
+  assert.deepEqual(hits(`// ${directive}\nexport const a = 1\n`), [`ts-directive ${USER}:1`])
+  assert.deepEqual(hits(`export const a = '// ${directive}'\n`), [])
+})
+
+test('a file may hold no more escape casts than its baseline says', t => {
+  const root = tree(t, { [USER]: 'export const a = (x: string) => x as unknown as number\n' })
+  const hits = (allowed: number) =>
+    checkBrandCasts(root, { ...BASELINE, escapeCasts: { [USER]: allowed } }).violations
+  assert.deepEqual(
+    hits(0).map(v => v.vector),
+    ['escape-cast-ratchet'],
+  )
+  assert.deepEqual(hits(1), [])
 })
