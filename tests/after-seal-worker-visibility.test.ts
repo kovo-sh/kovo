@@ -10,21 +10,24 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import { unseenBoardEvents } from '../src/server/engine/coding-swarm/root-session.ts'
+import {
+  unseenBoardEvents,
+  type SwarmSessionRole,
+} from '../src/server/engine/coding-swarm/root-session.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { renderSwarmBoardEvent } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  deliverBoardDelta,
-  freshTurnBoundary,
-} from '../src/server/engine/coding-swarm/turn-boundary.ts'
+import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import {
   crossScript,
   proveOnForks,
   TWO_WORKSPACES,
   useAuthzLoopbackHost,
 } from './helpers/authz-core-loopback.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
+import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 useAuthzLoopbackHost()
@@ -43,6 +46,20 @@ const sealedRead = (): Promise<ProofScriptOutcome> =>
     assert.equal(out.reasonCode, 'effect_policy_open', why)
     return out
   }))
+
+type Call = readonly [name: string, args: object]
+const bash = (command: string): Call => ['bash', { command }]
+let calls = 0
+const reply = (...called: readonly Call[]): SwarmLlmResponse => ({
+  text: 'on it',
+  toolCalls: called.map(([name, args]) => ({
+    ...{ id: `c${++calls}`, type: 'function' },
+    function: { name, arguments: JSON.stringify(args) },
+  })),
+  finishReason: called.length > 0 ? 'tool_calls' : 'stop',
+  usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
+  model: 'fixture',
+})
 
 async function harness(t: TestContext) {
   const out = await sealedRead()
@@ -83,79 +100,132 @@ async function harness(t: TestContext) {
     seal: (workerId: string, round = 'p1') => board.leads.observeProof(workerId, [round], out),
     states: () => board.leads.rows().map(r => r.state.kind),
     sealEvents: () => board.readDeltaSince(0).events.filter(e => e.kind === 'policy_sealed'),
-    /** A session of `workerId`: each call is its next turn boundary, and returns the messages that turn was given. */
-    session: (
-      workerId: string,
-      role: object = { kind: 'subworker', duty: 'prover', brief: 'x' },
-    ) => {
-      let given: string[] = []
-      const deps = {
-        o: { board, workerId, role },
-        session: {
-          seenSeq: board.head,
-          append: async (m: { content: string }) => void given.push(m.content),
-        },
-        swarmCounter: () => {},
-        readWire: boardLeadHost().readWire,
-      } as unknown as Parameters<typeof deliverBoardDelta>[0]
-      const state = freshTurnBoundary()
-      return async () => {
-        given = []
-        await deliverBoardDelta(deps, state)
-        return given
-      }
-    },
   }
 }
 
 describe('a seal reaches the workers still on the operation', () => {
-  it('tells the holder of a claimed lead once, by a board event and beside its lead, and leaves it the lead', async t => {
+  it('through the production engine: holder, late claimer and poster are told once, sealer and auditor never', async () => {
+    const out = await sealedRead()
+    const [posted, sealed, told] = [0, 1, 2].map(() => Promise.withResolvers<void>())
+    const shown = new Map<string, readonly string[]>()
+    /** The board number of the lead whose text is `text`, as session `id` last read it. */
+    const numberOf = (id: string, text: string): string => {
+      const line = shown
+        .get(id)!
+        .join('\n')
+        .split('\n')
+        .findLast(l => l.includes(' lead (') && l.endsWith(text))
+      return /#(\d+) lead/.exec(line ?? '')?.[1] ?? assert.fail(`${id} read no lead '${text}'`)
+    }
+    const lead = (text: string, ...flags: string[]) =>
+      bash(['kovo-board lead src', `--route '${REPORT}'`, ...flags, text].join(' '))
+    const spawn = (duty: string): Call => ['spawn_worker', { duty, area: 'src', brief: 'go on' }]
+    const scripts: Readonly<Record<string, readonly (() => unknown)[]>> = {
+      coordinator: [
+        () => reply(spawn('prover'), spawn('prover'), spawn('prover'), spawn('auditor')),
+        () => reply(),
+      ],
+      // Holds a lead while w2 seals the operation.
+      w1: [
+        () => reply(lead('held', `--oracle ${ORACLE}`)),
+        () => reply(bash('kovo-board leads')),
+        () => reply(bash(`kovo-board claim ${numberOf('w1', 'held')}`)),
+        () => {
+          posted!.resolve()
+          return sealed!.promise.then(() => reply(bash('kovo-board leads')))
+        },
+        () => reply(bash('kovo-board leads --open')),
+        () => reply(bash('kovo-board leads')),
+      ],
+      w2: [
+        () => posted!.promise.then(() => reply(bash(`kovo-run --prove ${ORACLE} -e 'return 1'`))),
+        () => {
+          sealed!.resolve()
+          return told!.promise.then(() => reply(bash('kovo-board leads')))
+        },
+      ],
+      // Posts after the seal, on no oracle, and claims it.
+      w3: [
+        () => sealed!.promise.then(() => reply(lead('unnamed'))),
+        () => reply(bash('kovo-board leads')),
+        () => reply(bash(`kovo-board claim ${numberOf('w3', 'unnamed')}`)),
+        () => reply(lead('repeated', `--oracle ${ORACLE}`)),
+        () => reply(bash('kovo-board leads')),
+        () => {
+          told!.resolve()
+          return reply()
+        },
+      ],
+      w4: [() => told!.promise.then(() => reply(bash('kovo-board leads'))), () => reply()],
+    }
+    const { rt, c } = chaosRuntime({
+      ...{ runId: 'after-seal', target: 'http://app-a.test' },
+      llm: endsByTask({
+        ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
+        complete: async req => {
+          const { id, turn } = req.conversation!
+          shown.set(
+            id,
+            req.messages.map(m => String(m.content ?? '')),
+          )
+          const step = scripts[id]?.[turn]
+          if (step) return (await step()) as SwarmLlmResponse
+          return id === 'coordinator'
+            ? reply(['finish_scan', { disposition: 'inconclusive', summary: 'done' }])
+            : reply()
+        },
+      }),
+      kernel: { runProofScript: async () => out },
+    })
+    await codingSwarmEngine.run(rt, {
+      ...{ target: 'http://app-a.test', budgetUsd: 50, deadlineMs: undefined },
+      concurrencyTopology: { explicitOverride: 5 },
+      signal: AbortSignal.timeout(8_000),
+    })
+    const why = JSON.stringify([...shown], null, 1)
+    const linesOf = (id: string, mark: string) =>
+      shown
+        .get(id)!
+        .filter(m => m.startsWith(mark))
+        .flatMap(m => m.split('\n').slice(1))
+    const eventsOf = (id: string) =>
+      linesOf(id, 'Board update').filter(l => l.includes(' policy_sealed '))
+    const notices = (id: string) => linesOf(id, '[host seal]')
+    const held = numberOf('w1', 'held')
+    assert.equal(eventsOf('w1').length, 1, why)
+    assert.match(
+      eventsOf('w1')[0]!,
+      /^#\d+ policy_sealed access control on GET http:\S+ by w2: mia:tenancy_canary\(w2:p1\)$/,
+    )
+    assert.deepEqual(notices('w1'), [`#${held} [claimed by w1] ${SEALED}`], why)
+    assert.match(
+      shown.get('w1')!.join('\n'),
+      /^held by you: .* sealed=mia:tenancy_canary\(w2:p1\) #/m,
+    )
+    const [unnamed, repeated] = ['unnamed', 'repeated'].map(text => numberOf('w3', text))
+    assert.equal(notices('w3').length, 2, why)
+    assert.ok(notices('w3')[0]!.startsWith(`#${unnamed} [`), why)
+    assert.match(
+      notices('w3')[1]!,
+      new RegExp(`^#${repeated} \\[sealed for policy review by proof w2:p1`),
+    )
+    assert.match(
+      shown.get('w3')!.join('\n'),
+      new RegExp(`^claimed #${unnamed} observed_wire=unprobed sealed=mia:tenancy_canary`, 'm'),
+    )
+    for (const id of ['w2', 'w4', 'coordinator'])
+      assert.deepEqual([eventsOf(id), notices(id)], [[], []], `${id} ${why}`)
+    assert.equal(c('board.policy_seal_posted'), 1)
+    assert.equal(c('board.seal_feedback_delivered'), 3)
+  })
+
+  it('a seal leaves a claimed lead with its holder', async t => {
     const h = await harness(t)
     h.lead('w1', 'a foreign report opens', '--oracle', ORACLE)
     h.ok('w3', 'claim', '1')
-    const [holder, sealer, auditor] = [
-      h.session('w3'),
-      h.session('w2'),
-      h.session('w4', { kind: 'subworker', duty: 'auditor', brief: 'x' }),
-    ]
-    assert.deepEqual(await holder(), [])
     h.seal('w2')
-    const [event, notice, ...more] = await holder()
-    assert.match(
-      event!,
-      /^Board update .*\n#2 policy_sealed access control on GET http:\S+ by w2: /,
-    )
-    assert.ok(event!.endsWith('mia:tenancy_canary(w2:p1)'), event)
-    assert.equal(notice!.split('\n')[1], `#1 [claimed by w3] ${SEALED}`)
-    assert.deepEqual(more, [])
-    assert.deepEqual(await holder(), [], 'said once')
-    assert.deepEqual(h.states(), ['claimed'], 'nobody takes the lead away')
-    assert.deepEqual(await sealer(), [], 'it knows of its own seal')
-    assert.deepEqual(await auditor(), [], 'it proves nothing')
-    assert.equal(h.counters.get('board.policy_seal_posted'), 1)
+    assert.deepEqual(h.states(), ['claimed'])
     assert.equal(h.board.confirmedCount, 0)
-  })
-
-  it('tells a worker that claims after the seal, and the poster whose open lead the seal settled', async t => {
-    const h = await harness(t)
-    h.lead('w1', 'names no oracle')
-    h.lead('w5', 'a foreign report opens', '--oracle', ORACLE)
-    const [late, poster] = [h.session('w3'), h.session('w5')]
-    h.seal('w2')
-    assert.equal((await late()).length, 1, 'the board event alone: it follows no lead')
-    assert.ok(h.ok('w3', 'claim', '1').startsWith(`claimed #1 observed_wire=unprobed ${SEALED}\n`))
-    assert.match(
-      h.ok('w3', 'leads', '--open'),
-      /^held by you: .* sealed=mia:tenancy_canary\(w2:p1\) #1 lead/,
-    )
-    const [notice] = await late()
-    assert.equal(notice!.split('\n')[1], `#1 [claimed by w3] ${SEALED}`)
-    h.lead('w6', 'settles the open one too', '--oracle', ORACLE)
-    assert.equal(h.states()[1], 'settled_policy_sealed')
-    assert.match(
-      (await poster()).at(-1)!,
-      /\n#2 \[sealed for policy review by proof w2:p1 .*\] sealed=/,
-    )
   })
 
   it('posts one event per operation, persona and claims, however often it is sealed again', async t => {
@@ -180,12 +250,8 @@ describe('a seal reaches the workers still on the operation', () => {
   it('gives the Root no board line, which reads it as a foothold', async t => {
     const h = await harness(t)
     h.seal('w2')
-    const reader = { board: h.board, workerId: 'root', role: { kind: 'root' } }
-    const seen = unseenBoardEvents(
-      reader as unknown as Parameters<typeof unseenBoardEvents>[0],
-      0,
-      () => {},
-    )
+    const role = { kind: 'root', orchestrator: null as never, brief: '' } satisfies SwarmSessionRole
+    const seen = unseenBoardEvents({ board: h.board, workerId: 'coordinator', role }, 0, () => {})
     assert.deepEqual(seen.events.map(renderSwarmBoardEvent), [])
     assert.equal(h.board.leads.sealedFootholds.length, 1)
   })
