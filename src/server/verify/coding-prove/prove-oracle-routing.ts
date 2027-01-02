@@ -26,11 +26,12 @@ import {
   type RouteOracleSpec,
   type RoutePolicy,
 } from './oracle-spec-compile.ts'
-import type {
-  ProofFamily,
-  PublicServeBearing,
-  RouteEffectPlane,
-  RouteRow,
+import {
+  isAccessFamily,
+  type ProofFamily,
+  type PublicServeBearing,
+  type RouteEffectPlane,
+  type RouteRow,
 } from './oracle-spec-row-helpers.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
@@ -63,7 +64,7 @@ export interface ProveOracleRoute extends RoutePolicy {
  * otherwise throws at module load (never a silently mis-leased or mis-tallied route). So does an AuthZ row on the
  * `sink_boundary` effect plane: its claim rests on served data, changed state or a cross-site page, never on a sink. So does a non-AuthZ
  * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them. So does a `proofFamily` its effect plane
- * cannot show, and an `authz` one on a non-AuthZ row.
+ * cannot show, and an access-control one ({@link isAccessFamily}) on a non-AuthZ row.
  */
 function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy & Pick<RouteRow, 'proofFamily'> {
   const row = GENERATED_ROUTE_SPECS[spec.canonicalName]
@@ -87,7 +88,7 @@ function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy & Pick<RouteRow,
     )
   const { proofFamily } = row
   if (
-    (proofFamily === 'authz' && (spec.nonAuthz || spec.effectPlane !== 'state')) ||
+    (isAccessFamily(proofFamily) && (spec.nonAuthz || spec.effectPlane !== 'state')) ||
     (proofFamily === 'input_execution' && spec.effectPlane !== 'sink_boundary') ||
     (proofFamily === 'cross_site') !== (spec.effectPlane === 'cross_site_boundary')
   )
@@ -158,7 +159,7 @@ export const CANONICAL_PROVE_ORACLES: readonly string[] = Object.freeze(
  * the `nonAuthz` route flag.
  */
 export const NON_AUTHZ_PROVING_PATHS: string = describeOracles()
-  .filter(r => r.proofFamily !== 'authz')
+  .filter(r => !isAccessFamily(r.proofFamily))
   .map(r => r.canonical)
   .join(', ')
 
@@ -504,7 +505,7 @@ export function proofFamiliesOf(label: string): readonly ProofFamily[] {
 /** Whether every route the sealed claim speaks for proves an access-control defect (a claim no route names does not). */
 export function isAuthzClaim(claim: string): boolean {
   const families = proofFamiliesOf(claim)
-  return families.length > 0 && families.every(f => f === 'authz')
+  return families.length > 0 && families.every(isAccessFamily)
 }
 
 /**

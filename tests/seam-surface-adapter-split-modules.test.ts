@@ -132,6 +132,7 @@ describe('surface readings', () => {
       unprovedHeaderContractCount: 1,
       unprovedCrossSiteCount: 0,
       unprovedProtocolStateCount: 0,
+      unprovedDisclosureCount: 0,
       untriedInputExecutionWritesCount: 0,
       untriedHeaderContractWritesCount: 0,
       unplacedGraphqlCount: 0,

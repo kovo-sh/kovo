@@ -65,12 +65,17 @@ export interface TestedParam extends DeclaredParam {
 
 /**
  * What the run knows of one row's parameters. `undeclared`: no spec, schema or form the host could read names one or says
- * there is none, so the handler may read any. `declared`: how far the run got on the ones declared; every list empty means
+ * there is none, so the handler may read any; `sentCount` distinct names were sent there all the same (counted, never named:
+ * a sent name may be data), and `unreadRequests` requests whose names the host could not all read. `declared`: how far the run got on the ones declared; every list empty means
  * a spec or schema declares none beside path ids and credentials. Where only a form or a
  * worker's source reading declares them, the handler may still read others ({@link ParamContract}).
  */
 export type ParamKnowledge =
-  | { readonly kind: 'undeclared' }
+  | {
+      readonly kind: 'undeclared'
+      readonly sentCount: number
+      readonly unreadRequests: number
+    }
   | {
       readonly kind: 'declared'
       readonly unsent: UnsentParams
@@ -217,7 +222,8 @@ export class ParamFrontier {
     proved: readonly ProvedParam[],
   ): ParamKnowledge {
     const named = sourceIdentityOf({ origin, ...spelledOperation(route) })
-    if (named.kind === 'rejected') return { kind: 'undeclared' }
+    if (named.kind === 'rejected')
+      return { kind: 'undeclared', sentCount: 0, unreadRequests: 0 }
     const at = this.ledger.paramsAt(named.identity.key)
     const declared = new Map<string, DeclaredParam>()
     for (const param of [
@@ -235,7 +241,10 @@ export class ParamFrontier {
     if (declared.size === 0) {
       const contract = this.contractOf(declaredBy)
       const isNoneDeclared = contract.kind === 'authoritative_schema' && contract.read === 'whole'
-      if (!isNoneDeclared) return { kind: 'undeclared' }
+      if (!isNoneDeclared) {
+        const { sentParams, unreadRequests } = at
+        return { kind: 'undeclared', sentCount: sentParams.length, unreadRequests }
+      }
     }
     const objects = new Set([...declared.keys()].flatMap(key => [...parentsOf(key)]))
     const stateOf = coverageStateReader(at.sentParams, proved)

@@ -115,6 +115,8 @@ export interface SurfaceWorkCounts {
   /** Every operation an answer of which asks that family, still open there (`askedProofFamiliesOf`). */
   readonly unprovedCrossSiteCount: number
   readonly unprovedProtocolStateCount: number
+  /** Every read answered `2xx` whose disclosure claim is still open. */
+  readonly unprovedDisclosureCount: number
   /** The writes with an open input or header claim on which no prove round of that family reached a verdict. */
   readonly untriedInputExecutionWritesCount: number
   readonly untriedHeaderContractWritesCount: number
@@ -145,6 +147,7 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
     counted('unproved_header_contract', c.unprovedHeaderContractCount),
     counted('unproved_cross_site', c.unprovedCrossSiteCount),
     counted('unproved_protocol_state', c.unprovedProtocolStateCount),
+    counted('unproved_disclosure', c.unprovedDisclosureCount),
     counted('untried_input_execution_writes', c.untriedInputExecutionWritesCount),
     counted('untried_header_contract_writes', c.untriedHeaderContractWritesCount),
     counted('unplaced_graphql_ops', c.unplacedGraphqlCount),

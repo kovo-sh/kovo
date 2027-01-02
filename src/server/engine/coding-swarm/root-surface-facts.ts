@@ -34,6 +34,7 @@ import {
 } from './root-open-work-lines.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import {
+  type AskedProofFamily,
   namedOpenRowsOf,
   openActedOf,
   type OpenOperationRow,
@@ -54,8 +55,8 @@ export interface RootFrontier {
   /** Every write answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
   readonly untriedServedWrites: readonly string[]
   /**
-   * Every other such write with a family no prove round reached a verdict on, and those families:
-   * `PATCH /a/:id (input_execution,header_contract)`.
+   * Every such write with a family beside access control no prove round reached a verdict on, and those families, whether
+   * or not its access claim is untried too: `PATCH /a/:id (input_execution,header_contract)`.
    */
   readonly untriedFamilyWrites: readonly string[]
   /** Every read answered `2xx` whose access claim is still open. */
@@ -173,9 +174,13 @@ export function rootFooterFactsOf(s: RootSurface, surface: RouteLedgerTally): Ro
   }
 }
 
+/** `families` beside access control (`authz`). */
+const besideAuthz = (families: readonly AskedProofFamily[]): readonly AskedProofFamily[] =>
+  families.filter(family => family !== 'authz')
+
 /** The families still open on a row beside access control. */
-const nonAuthzFamiliesOf = (r: OpenOperationRow): readonly string[] =>
-  r.outstandingProofFamilies.filter(family => family !== 'authz')
+const nonAuthzFamiliesOf = (r: OpenOperationRow): readonly AskedProofFamily[] =>
+  besideAuthz(r.outstandingProofFamilies)
 
 /** {@link RootFrontier.unprovedNonAuthzOps}. The ledger already dropped each family a verdict settled, so no code is read here. */
 function unprovedNonAuthzOf({
@@ -220,12 +225,11 @@ export function rootFrontierOf({
   tracedSinks,
 }: RouteLedgerTally): RootFrontier {
   const untried = namedOpenRowsOf(untriedWritesOf(open))
-  const isAccessUntried = (r: OpenOperationRow): boolean => r.untriedProofFamilies.includes('authz')
-  const otherwiseUntried = untried.filter(r => !isAccessUntried(r))
+  const familyUntried = untried.filter(r => besideAuthz(r.untriedProofFamilies).length > 0)
   return {
-    untriedServedWrites: opNamesOf(untried.filter(isAccessUntried)),
-    untriedFamilyWrites: opNamesOf(otherwiseUntried).map(
-      (name, i) => `${name} (${otherwiseUntried[i]!.untriedProofFamilies.join(',')})`,
+    untriedServedWrites: opNamesOf(untried.filter(r => r.untriedProofFamilies.includes('authz'))),
+    untriedFamilyWrites: opNamesOf(familyUntried).map(
+      (name, i) => `${name} (${besideAuthz(familyUntried[i]!.untriedProofFamilies).join(',')})`,
     ),
     unprovedServedReads: opNamesOf(
       namedOpenRowsOf(
