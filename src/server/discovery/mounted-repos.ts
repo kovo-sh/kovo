@@ -2,9 +2,6 @@
 import { lstatSync, readdirSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 
-/** Characters that would end the host path early in a bind-mount option list. */
-const MOUNT_PATH_BREAKERS: readonly string[] = ['\0', ',', '\r', '\n']
-
 /** A real (non-symlink), non-hidden directory whose name can be one mount path segment. */
 function isMountSegment(entry: Dirent): boolean {
   if (entry.name.startsWith('.') || !entry.isDirectory() || entry.isSymbolicLink()) return false
@@ -28,7 +25,8 @@ function entriesIfPresent(dir: string): Dirent[] {
  * Empty only when nothing is there: a folder that cannot be read throws its file-system error.
  */
 export function listMountedRepos(reposDir: string): string[] {
-  if (!reposDir || MOUNT_PATH_BREAKERS.some(ch => reposDir.includes(ch))) return []
+  // @syntactic-regex: rfc RFC 4180 §2 — comma, CR and LF delimit a `--mount` option list; NUL ends a path
+  if (!reposDir || /[\0,\r\n]/.test(reposDir)) return []
   if (!lstatSync(reposDir, { throwIfNoEntry: false })?.isDirectory()) return []
 
   const mounted: string[] = []
