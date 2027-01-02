@@ -126,15 +126,12 @@ function jsonPathsOf(
   identities: ReadonlySet<string>,
 ): readonly (readonly string[])[] {
   const paths: (readonly string[])[] = []
-  const stack: (readonly [Readonly<Record<string, unknown>>, readonly string[]])[] = [
-    [root, []],
-  ]
+  const stack: (readonly [Readonly<Record<string, unknown>>, readonly string[]])[] = [[root, []]]
   for (let next = stack.pop(); next; next = stack.pop()) {
     const [node, at] = next
     for (const [key, value] of Object.entries(node)) {
       if (isRecord(value)) stack.push([value, [...at, key]])
-      else if (isNonEmptyScalar(value) && identities.has(String(value)))
-        paths.push([...at, key])
+      else if (isNonEmptyScalar(value) && identities.has(String(value))) paths.push([...at, key])
     }
   }
   return paths

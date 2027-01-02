@@ -252,8 +252,7 @@ function forkLossOf(core: ProveHostCore, state: RoundState, twins: RoundTwins): 
 }
 
 /** The serial twin's two read-backs, as the reject text names them. */
-const READBACK_NAMES = { before: 'before', after: 'settled after' } as const
-type ReadbackSide = keyof typeof READBACK_NAMES
+type ReadbackSide = 'before' | 'settled after'
 
 /** The numbers that moved between two read-backs, or the first read-back the host did not read whole, and why. */
 type MovedLeaves =
@@ -280,13 +279,13 @@ function conservedLeafOf(
     }
     case 'cut_off': {
       const detail =
-        `the serial twin's ${READBACK_NAMES[moved.side]} readback was cut off, so the balance may stand past the cut; ` +
+        `the serial twin's ${moved.side} readback was cut off, so the balance may stand past the cut; ` +
         'read ONE smaller surface whose only moving number is the conserved balance'
       return { kind: 'none', detail }
     }
     case 'read_in_part': {
       const detail =
-        `the serial twin's ${READBACK_NAMES[moved.side]} readback could be read only in part (for example, it repeats a ` +
+        `the serial twin's ${moved.side} readback could be read only in part (for example, it repeats a ` +
         'key or holds more values than the host lists), so the balance may be among the unread values; read ONE smaller ' +
         'surface whose only moving number is the conserved balance'
       return { kind: 'none', detail }
@@ -304,7 +303,7 @@ function movedNumericLeavesOf(
   const [pre, post] = [responseWireLeaves(before), responseWireLeaves(after)]
   for (const [side, ex, { kind, truncated }] of [
     ['before', before, pre],
-    ['after', after, post],
+    ['settled after', after, post],
   ] as const) {
     if (!truncated) continue
     const isCut = kind === 'opaque_cut' || carriesBrokerCutMark(ex.responseHeaders)

@@ -87,8 +87,7 @@ describe('economic_conservation: a balance read that was not read whole', () => 
     const wallets: number[] = []
     return (_who, method, path) => {
       const [, , id, action] = path.split('/')
-      if (path === '/wallets' && method === 'POST')
-        return json(201, { id: `w${wallets.push(20)}` })
+      if (path === '/wallets' && method === 'POST') return json(201, { id: `w${wallets.push(20)}` })
       const at = Number(id?.slice(1)) - 1
       const balance = wallets[at]
       if (balance === undefined) return NOT_FOUND
