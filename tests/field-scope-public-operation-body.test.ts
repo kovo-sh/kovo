@@ -1,4 +1,4 @@
-/** A field anyone may read is no leak, also when the host cannot build the anonymous request that would show it. */
+/** A field anyone may read is no leak: the visitor's request is sent for a text body and for a binary one. */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 
@@ -56,9 +56,9 @@ const script = (body: string): string => `
   await kovo.control('afterRead', () => b.fetch(doc))`
 
 describe('field_scope_rls: the alternate operation is public', () => {
-  for (const [name, body, builds] of [
-    ['text body', `'icon ' + kovo.mint('mutationCanary')`, true],
-    ['binary body', `Buffer.concat([png, Buffer.from(kovo.mint('mutationCanary')), png])`, false],
+  for (const [name, body] of [
+    ['text body', `'icon ' + kovo.mint('mutationCanary')`],
+    ['binary body', `Buffer.concat([png, Buffer.from(kovo.mint('mutationCanary')), png])`],
   ] as const)
     it(`${name}: confirms nothing`, async t => {
       const { rt, icons } = await docsApp(t)
@@ -67,7 +67,7 @@ describe('field_scope_rls: the alternate operation is public', () => {
       })
       const why = JSON.stringify({ out, icons, counters: rt.counters() })
       assert.ok(icons.includes('bob'), why)
-      assert.equal(icons.includes(null), builds, why)
+      assert.ok(icons.includes(null), why)
       assert.equal(out.confirmed, false, why)
     })
 })
