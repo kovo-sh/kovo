@@ -5,7 +5,8 @@
  * the untouched `evaluateBrowser*` kernels -> a real `Store` (findings and kernel capsules).
  *
  * Each vulnerable twin confirms under its own oracle; each public twin (the anonymous arm has the same effect) never
- * confirms and is sealed `kernel_direct`, so its `target_safe` reading refutes. A script with no recording, one with a
+ * confirms and is sealed as the kernel's own verdict (a replayable capsule for `browser_csrf`, else `kernel_direct`), so
+ * its `target_safe` reading refutes. A script with no recording, one with a
  * `kovo.probe` call, and one whose pages prove script execution never reach a cross-site oracle. The live cases skip on a
  * node without Playwright Chromium; the routing cases run everywhere.
  */
@@ -27,6 +28,7 @@ import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-b
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import {
   bindLiveSeamBrowser,
@@ -346,6 +348,19 @@ before(async () => {
   }
 })
 
+/** How an evaluation of `oracle` is accounted for: `browser_csrf` through its own codec, the others by id. */
+const SEALED_AS = (oracle: CrossSiteOracle): string =>
+  oracle === 'browser_csrf'
+    ? 'kis.projector.browser_cross_site_captured'
+    : 'kis.direct.browser_cross_site_evaluated'
+const assertReplays = (s: KernelInputSnapshotV1): void => {
+  const replay = evaluateSnapshot(s)
+  assert.deepEqual(
+    [replay?.confirmed, replay?.reasonCode],
+    [s.verdict.confirmed, s.verdict.reasonCode],
+  )
+}
+
 describe('a bare --prove settles an explicit kovo.crossSite recording (real Chromium)', () => {
   const VULN_CLASS: Record<CrossSiteOracle, string> = {
     browser_csrf: 'csrf',
@@ -362,9 +377,22 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
   for (const oracle of ORACLES)
     test(`${oracle}: the vulnerable twin confirms through judgeKernelWithKis and persists`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
-      const { out, counters, recorded, dump } = await proveUniversal(t, 'session', SCRIPTS[oracle])
+      const run = await proveUniversal(t, 'session', SCRIPTS[oracle])
+      const { out, counters, recorded, capsules, dump } = run
       assert.equal(out.confirmed, true, dump)
-      assert.ok(counters.includes('kis.direct.browser_cross_site_evaluated'), dump)
+      assert.ok(counters.includes(SEALED_AS(oracle)), dump)
+      if (oracle === 'browser_csrf') {
+        assert.deepEqual(
+          capsules.map(s => [s.oracle, s.custody, s.verdict.confirmed]),
+          // A confirmation is reproduced: one capsule per round.
+          [
+            [oracle, undefined, true],
+            [oracle, undefined, true],
+          ],
+        )
+        for (const s of capsules) assertReplays(s)
+        assert.equal(JSON.stringify(capsules).includes(SESSION), false)
+      }
       assert.ok(
         counters.some(c => c.startsWith(`coding_prove.${oracle}.confirmed`)),
         dump,
@@ -386,16 +414,17 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
     ['browser_clickjacking', 'clickjacking_unauth_twin_changed_state'],
     ['browser_cswsh', 'cswsh_unauth_twin_disclosed'],
   ] as const)
-    test(`${oracle}: the public twin is a kernel_direct target_safe refutation (0 FP)`, async t => {
+    test(`${oracle}: the public twin is a kernel-judged target_safe refutation (0 FP)`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
       const run = await proveUniversal(t, 'public', SCRIPTS[oracle])
       assert.equal(run.out.confirmed, false, run.dump)
       assert.equal(run.out.reasonCode, reasonCode, run.dump)
-      assert.ok(run.counters.includes('kis.direct.browser_cross_site_evaluated'), run.dump)
+      assert.ok(run.counters.includes(SEALED_AS(oracle)), run.dump)
       assert.deepEqual(
         run.capsules.map(s => [s.oracle, s.custody, s.reasonCode]),
-        [[oracle, 'kernel_direct', reasonCode]],
+        [[oracle, oracle === 'browser_csrf' ? undefined : 'kernel_direct', reasonCode]],
       )
+      if (oracle === 'browser_csrf') assertReplays(run.capsules[0]!)
       assert.deepEqual(refutationOfCapsule(run.capsules[0]!), { reach: 'own_oracle', alone: true })
       assert.equal(run.recorded.outcomes.length, 0)
     })
@@ -421,7 +450,8 @@ describe('a bare --prove settles an explicit kovo.crossSite recording (real Chro
     const run = await proveUniversal(t, 'session', script)
     assert.equal(run.out.confirmed, false, run.dump)
     assert.equal(run.out.reasonCode, 'universal_no_candidate', run.dump)
-    assert.equal(run.counters.includes('kis.direct.browser_cross_site_evaluated'), false, run.dump)
+    for (const oracle of ORACLES)
+      assert.equal(run.counters.includes(SEALED_AS(oracle)), false, run.dump)
   })
 })
 

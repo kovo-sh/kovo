@@ -1,10 +1,10 @@
 /**
- * pmr-7c23bfb55dcc (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target -> run close): a codec-less kernel
- * rejection that only misses a premise keeps its Tier 2 review lead.
+ * pmr-7c23bfb55dcc (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target -> run close): a directly called
+ * kernel's rejection that only misses a premise keeps its Tier 2 review lead.
  *   - TP: a member's write persists a restricted value, no host-verified premise names the field: the
  *     `restricted_premise_missing` round is sealed once and `settleRunSessionLeads` admits its lead;
  *   - clean twin: the server drops the restricted value, so the kernel refutes the round: its capsule opens no lead;
- *   - every rejection is sealed under `kernel_direct` custody, whatever its reject class.
+ *   - a rejection no codec holds is sealed under `kernel_direct` custody, whatever its reject class.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -106,7 +106,7 @@ async function proveAndClose(twin: Twin) {
   }
 }
 
-describe('a codec-less kernel rejection and its review lead', () => {
+describe('a directly called kernel rejection and its review lead', () => {
   it('TP: a premise-gap rejection of a persisted restricted write keeps its lead', async () => {
     const { out, capsules, leads, counters } = await proveAndClose('vuln')
     assert.equal(out.confirmed, false)
@@ -115,8 +115,8 @@ describe('a codec-less kernel rejection and its review lead', () => {
       'authority_twin_mass_assign_restricted_premise_missing',
       JSON.stringify(out),
     )
-    assert.ok((counters['kis.direct.protocol_state_evaluated'] ?? 0) > 0)
-    assert.equal(counters['kis.kernel_direct.captured'], 1)
+    assert.ok((counters['kis.projector.protocol_state_captured'] ?? 0) > 0)
+    assert.equal(counters['kis.kernel_direct.captured'] ?? 0, 0)
     assert.equal(capsules, 1)
     assert.deepEqual(
       leads.map(l => [l.method, l.pathTemplate]),
@@ -132,7 +132,8 @@ describe('a codec-less kernel rejection and its review lead', () => {
       'authority_twin_mass_assign_restricted_not_persisted',
       JSON.stringify(out),
     )
-    assert.equal(counters['kis.kernel_direct.captured'], 1)
+    assert.ok((counters['kis.projector.protocol_state_captured'] ?? 0) > 0)
+    assert.equal(counters['kis.kernel_direct.captured'] ?? 0, 0)
     assert.equal(counters['kis.host_gap.captured'] ?? 0, 0)
     assert.equal(capsules, 1)
     assert.deepEqual(leads, [])

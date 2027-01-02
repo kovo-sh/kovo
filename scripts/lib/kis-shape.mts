@@ -157,6 +157,11 @@ function scenarioFlawShapeOf(c: KisScenarioCapsule): FlawShape {
       }
     case 'query_differential':
     case 'field_scope_rls':
+    // The closed vocabulary names no defect of a directly called oracle.
+    case 'protocol_state':
+    case 'auth_state_machine':
+    case 'browser_csrf':
+    case 'terminal':
       return unmapped('defect')
     default:
       return assertNever(c)

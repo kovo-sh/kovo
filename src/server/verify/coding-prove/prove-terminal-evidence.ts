@@ -49,6 +49,7 @@ import {
   type SettlementConfirmation,
   type SettlementRejection,
   type TerminalSettlementResult,
+  terminalRejectCodeOf,
 } from './settlement-result.ts'
 export {
   type TerminalSettlementResult,
@@ -345,13 +346,7 @@ function settled(
     })
   }
   const failedStage = failedKernelStage ?? 'terminal_oracle'
-  const specific = [res.evidence?.['rejectedBy']].filter(c => c !== failedStage)
-  const reasonCode = machineCode(
-    `${failedStage}_rejected` as const,
-    ...specific,
-    res.reason,
-    res.singleHop?.failureCode,
-  )
+  const reasonCode = terminalRejectCodeOf(res, failedKernelStage)
   const hint =
     res.reason ||
     `Kernel ${failedStage} stage rejected ${oracle} (${reasonCode}); compare the recorded trace with the oracle ` +

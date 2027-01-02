@@ -23,7 +23,6 @@ import {
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
 import type { SelfRoleGrantInput } from '../../kernel/oracles/self-grant/types.ts'
-import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
 import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
@@ -64,6 +63,14 @@ import {
   type KisArm,
   type KisArmHolder,
 } from './kis-capsule-arms.ts'
+import { headerBagOf, orderOf } from './kis-fact-planes.ts'
+import {
+  isRecordedCall,
+  recordedCallFamilyOf,
+  recordedCallParses,
+  replayRecordedCall,
+  type KisRecordedCallCapsule,
+} from './kis-recorded-call-capsules.ts'
 import { causalCapsuleCanaries } from './kis-causal-canaries.ts'
 import { withSealedProberIdentity } from './kis-causal-prober-identity.ts'
 import {
@@ -109,9 +116,10 @@ export type KisScenarioCapsule =
     }
   | { readonly family: 'field_scope_rls'; readonly input: KisFieldScopeInput }
   | { readonly family: 'self_role_grant'; readonly input: SelfRoleGrantInput }
+  | KisRecordedCallCapsule
 export type KisScenarioFamily = KisScenarioCapsule['family']
 
-/** A `schemaVersion: 1` scenario capsule (`oracle` = its family, discriminated by `scenario`). */
+/** A `schemaVersion: 1` scenario capsule (`oracle` = its family, or a recorded call's claim). */
 export interface KisScenarioSnapshotV1 extends KisSnapshotEnvelope {
   readonly scenario: KisScenarioCapsule
   readonly custody?: never
@@ -472,7 +480,9 @@ export function captureHeaderContractSnapshot(
 // ------------------------------------------------------------------------------------------------
 
 /** Exhaustive over {@link KisScenarioFamily}: a new capsule family without a row is a `tsc` error. */
-const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
+const SCENARIO_FAMILIES: Readonly<
+  Record<Exclude<KisScenarioFamily, KisRecordedCallCapsule['family']>, true>
+> = {
   cross_account_enrollment: true,
   same_tenant_refused_then_done: true,
   economic_conservation: true,
@@ -487,8 +497,11 @@ export const isKisScenarioFamily = (oracle: string): oracle is KisScenarioFamily
  * scenario body (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
  */
 export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boolean {
-  if (!isKisScenarioFamily(String(v.oracle))) return v.scenario === undefined
   const c = v.scenario
+  // A recorded call is sealed under its round's claim (a sub-oracle, a terminal route), never under its codec's family.
+  const family = isRec(c) ? recordedCallFamilyOf(c.family) : null
+  if (isRec(c) && family !== null) return isRec(c.input) && recordedCallParses(family, c.input)
+  if (!isKisScenarioFamily(String(v.oracle))) return c === undefined
   // A `query_differential` row older than its codec carries no round: readable, but `evaluateSnapshot` has nothing to
   // replay (`null`), so its recorded verdict is never trusted. Refusing it would fail the whole run's leads closed.
   if (v.oracle === 'query_differential' && c === undefined) return true
@@ -527,6 +540,7 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
 /** The captured native kernel request (conservation witnesses re-minted, every wire exchange re-sealed). */
 export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioRequest {
   const c = s.scenario
+  if (isRecordedCall(c)) return c
   if (c.family === 'cross_account_enrollment')
     return {
       family: c.family,
@@ -552,6 +566,7 @@ export type ScenarioReplayKernel = Pick<
   | 'evaluateUniversalImpact'
   | 'evaluateFieldScopeRls'
   | 'evaluateSelfRoleGrant'
+  | 'evaluateTerminalOracle'
 >
 
 /** Re-evaluate a scenario capsule against the unchanged kernel. */
@@ -560,6 +575,7 @@ export function evaluateScenarioSnapshot(
   s: KisScenarioSnapshotV1,
 ): KisKernelResult {
   const r = hydrateScenarioRequest(s)
+  if (isRecordedCall(r)) return replayRecordedCall(kernel, r)
   if (r.family === 'cross_account_enrollment') {
     const v = evaluateCrossAccountEnrollmentOracle(r.input)
     const reasonCode = v.confirmed ? null : v.rejectedBy
@@ -600,32 +616,6 @@ export function splitPathAndQuery(
   const repeats = new Set(pairs.map(([name]) => name)).size < pairs.length
   return repeats ? { path, queryPairs: pairs } : { path, query: Object.fromEntries(pairs) }
 }
-
-/**
- * A recorded wire header map as a single-value `HeaderBag`: a list value is combined with `, ` (RFC 9110 field
- * combination), except a repeated singleton `Location` (an ambiguous redirect target), which is left out (fail closed).
- * An unrecorded value stays a `null` marker. `KisFact` declares strings, like the kernel's own exchange inputs, whose
- * readers check each value at run time and take a non-string one as a partly recorded plane: hence the cast.
- */
-function headerBagOf(h: WireHeadersLike | null | undefined): KisFact['requestHeaders'] {
-  if (h === null || h === undefined) return undefined
-  const out = new Map<string, string | null>()
-  for (const [name, value] of Object.entries(h)) {
-    if (typeof value === 'string') out.set(name, value)
-    else if (!Array.isArray(value) || value.some(x => typeof x !== 'string')) out.set(name, null)
-    else if (value.length === 1 || name.toLowerCase() !== 'location')
-      out.set(name, value.join(', '))
-  }
-  return Object.fromEntries(out) as KisFact['requestHeaders']
-}
-
-const orderOf = (e: {
-  readonly sentOrder?: number | null | undefined
-  readonly doneOrder?: number | null | undefined
-}) => ({
-  ...(typeof e.sentOrder === 'number' ? { sentOrder: e.sentOrder } : {}),
-  ...(typeof e.doneOrder === 'number' ? { doneOrder: e.doneOrder } : {}),
-})
 
 /** A sealed raw ledger arm as a `KisFact` (`null`: no origin, status or absolute path recorded). */
 function rawLedgerFactOf(a: KisRawLedgerArm, schema: ArmIdentitySchema): KisFact | null {
@@ -726,9 +716,8 @@ export function capsuleFactById(
   id: string,
   armsOf: (isWanted: (arm: KisArm) => boolean) => readonly KisArm[],
 ): KisFact | null {
-  const isDerived =
-    s.causal !== undefined || s.headerContract !== undefined || s.scenario !== undefined
-  for (const arm of armsOf(a => kisArmIdOf(a) === id && !(isDerived && a.kind === 'fact'))) {
+  const isDerived = holdsDerivedFacts(s)
+  for (const arm of armsOf(a => kisArmIdOf(a) === id && (a.kind === 'fact') !== isDerived)) {
     const fact = factOfArm(arm, schema)
     if (fact !== null) return fact
   }
@@ -738,6 +727,12 @@ export function capsuleFactById(
 /** The kernel input of a capsule whose `facts` are only a derived view. */
 type CapsuleBody = Pick<KisArmHolder, 'causal' | 'headerContract' | 'scenario'>
 
+/** Whether `facts` is derived from the kernel input on read; a recorded call keeps its round's own facts. */
+const holdsDerivedFacts = ({ causal, headerContract, scenario }: CapsuleBody): boolean =>
+  causal !== undefined ||
+  headerContract !== undefined ||
+  (scenario !== undefined && !isRecordedCall(scenario))
+
 /**
  * The Tier 2 fact view (`facts`) of a capsule whose kernel input is not exchange facts, derived on read from the ONE
  * persisted copy of each arm (`kis-capsule-arms.ts`: a causal request's sealed ledger and run-wide exchanges, a
@@ -746,11 +741,9 @@ type CapsuleBody = Pick<KisArmHolder, 'causal' | 'headerContract' | 'scenario'>
  * Never persisted (capture writes `facts: []`): two copies of one exchange would drift. `null`: an exchange-fact family
  * (flow / tenancy / RBAC), whose `facts` ARE its kernel input.
  */
-export function capsuleFactViewOf(
-  { causal, headerContract, scenario }: CapsuleBody,
-  schema: ArmIdentitySchema,
-): KisFact[] | null {
-  if (causal === undefined && headerContract === undefined && scenario === undefined) return null
+export function capsuleFactViewOf(body: CapsuleBody, schema: ArmIdentitySchema): KisFact[] | null {
+  if (!holdsDerivedFacts(body)) return null
+  const { causal, headerContract, scenario } = body
   const out = new Map<string, KisFact>()
   for (const arm of kisArmsOf({
     ...(causal ? { causal } : {}),

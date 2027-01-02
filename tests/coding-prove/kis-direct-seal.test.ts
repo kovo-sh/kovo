@@ -1,9 +1,10 @@
 /**
  * Gate G2 (<5s, `$0`, unmocked: prove host -> broker -> 127.0.0.1 target): a round a codec-less kernel oracle judged is
  * never sealed as a `custody: 'host_gap'` capsule.
- *   - clean twins of `protocol_state`, `file_boundary` and `auth_state_machine` reject with the kernel's own code and are
- *     sealed once under `custody: 'kernel_direct'`; their verdict links that capsule;
- *   - a clean `field_scope_rls` twin rejects the same way and links the replayable capsule of its own codec;
+ *   - a clean `file_boundary` twin rejects with the kernel's own code and is sealed once under `custody: 'kernel_direct'`;
+ *     its verdict links that capsule;
+ *   - clean `protocol_state`, `auth_state_machine` and `field_scope_rls` twins reject the same way and link the replayable
+ *     capsule of their own codec;
  *   - the vulnerable twins of the first two and of `field_scope_rls` still confirm;
  *   - a rejected `timing_dose` and `terminal` round is a kernel verdict the same way;
  *   - a round the host rejected before any kernel ran is still sealed once.
@@ -15,8 +16,9 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { judgeKernelWithKis } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
+import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import { boundKernelSnapshotTestPort } from '../helpers/prove-host-test-ports.ts'
 import {
   createSeamScanRuntimeOnHost,
@@ -176,10 +178,25 @@ async function prove(twin: Twin, claim: Claim) {
     const directs = host.storage
       .listKernelInputSnapshots(runId)
       .filter(r => r.snapshotJson.includes('"custody":"kernel_direct"'))
+    const replays = host.storage.listKernelInputSnapshots(runId).flatMap(r => {
+      const read = readKernelInputSnapshot(r.snapshotJson, id =>
+        host.storage.readKisExchange(runId, id),
+      )
+      assert.ok(read.ok, JSON.stringify(read))
+      const replay = evaluateSnapshot(read.snapshot)
+      return replay === null ? [] : [{ live: read.snapshot, replay }]
+    })
     const linkage = host.storage
       .eventsAfter(runId, 0)
       .filter(e => e.kind === 'v9.option7.verify_result_linkage')
-    return { out, gaps, directs, counters: rt.counters(), linkage: JSON.stringify(linkage) }
+    return {
+      out,
+      gaps,
+      directs,
+      replays,
+      counters: rt.counters(),
+      linkage: JSON.stringify(linkage),
+    }
   } finally {
     await rt.dispose()
   }
@@ -212,7 +229,6 @@ const CASES: readonly CleanClaim[] = [
   },
 ]
 
-/** Judged through its own KIS codec: its round leaves a replayable capsule, never a `kernel_direct` row. */
 const FIELD_SCOPE: CleanClaim = {
   oracle: 'field_scope_rls',
   mode: 'differential_mask',
@@ -266,17 +282,22 @@ const REJECTED: readonly (Claim & { readonly family: string })[] = [
   },
 ]
 
+const [STEP_UP, FILE_BOUNDARY] = CASES as readonly [CleanClaim, CleanClaim]
+/** Judged through a KIS codec of its own: the round leaves a replayable capsule, never a `kernel_direct` row. */
+const CODEC: readonly (CleanClaim & { readonly family: string })[] = [
+  { ...STEP_UP, family: 'protocol_state' },
+  { ...AUTH_STATE_MACHINE, family: 'auth_state_machine' },
+  { ...FIELD_SCOPE, family: 'field_scope_rls' },
+]
+
 describe('codec-less kernel evaluations over the production seam', () => {
-  for (const c of [...CASES, AUTH_STATE_MACHINE])
+  for (const c of [FILE_BOUNDARY])
     it(`${c.oracle}: the clean twin is a kernel verdict, never a host gap`, async () => {
       const clean = await prove('clean', c)
       assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
       assert.equal(clean.out.receiptId, undefined)
       assert.equal(clean.out.reasonCode, c.cleanReason, JSON.stringify(clean.out))
-      // The seal counts the kernel family that judged it: every sub-oracle of a settlement shares its family.
-      const family =
-        resolveOracleRoute(c.oracle)?.settlement === 'protocol_state' ? 'protocol_state' : c.oracle
-      assert.ok((clean.counters[`kis.direct.${family}_evaluated`] ?? 0) > 0)
+      assert.ok((clean.counters[`kis.direct.${c.oracle}_evaluated`] ?? 0) > 0)
       assert.equal(clean.counters['kis.kernel_direct.captured'], 1)
       assert.equal(clean.directs.length, 1)
       assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
@@ -285,25 +306,35 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
     })
 
-  it('field_scope_rls: the clean twin is a replayable capsule, never a codec-less row or a host gap', async () => {
-    const clean = await prove('clean', FIELD_SCOPE)
-    assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
-    assert.equal(clean.out.receiptId, undefined)
-    assert.equal(clean.out.reasonCode, FIELD_SCOPE.cleanReason, JSON.stringify(clean.out))
-    assert.ok((clean.counters['kis.projector.field_scope_rls_captured'] ?? 0) > 0)
-    assert.equal(clean.counters['kis.direct.field_scope_rls_evaluated'] ?? 0, 0)
-    assert.equal(clean.counters['kis.kernel_direct.captured'] ?? 0, 0)
-    assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
-    assert.equal(clean.directs.length, 0)
-    assert.equal(clean.gaps.length, 0)
-    assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
-  })
+  for (const c of CODEC)
+    it(`${c.oracle}: the clean twin is a replayable capsule, never a codec-less row or a host gap`, async () => {
+      const clean = await prove('clean', c)
+      assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
+      assert.equal(clean.out.receiptId, undefined)
+      assert.equal(clean.out.reasonCode, c.cleanReason, JSON.stringify(clean.out))
+      assert.ok((clean.counters[`kis.projector.${c.family}_captured`] ?? 0) > 0)
+      assert.equal(clean.counters[`kis.direct.${c.family}_evaluated`] ?? 0, 0)
+      assert.equal(clean.counters['kis.kernel_direct.captured'] ?? 0, 0)
+      assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
+      assert.equal(clean.directs.length, 0)
+      assert.equal(clean.gaps.length, 0)
+      assert.ok(clean.linkage.includes('"kind":"linked"'), clean.linkage)
+      assert.ok(clean.replays.length > 0, 'the capsule replays')
+      for (const { live, replay } of clean.replays)
+        assert.deepEqual([replay.confirmed, replay.reasonCode], [false, live.verdict.reasonCode])
+    })
 
   for (const c of [...CASES, FIELD_SCOPE])
     it(`${c.oracle}: the vulnerable twin still confirms`, async () => {
       const vuln = await prove('vuln', c)
       assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
       assert.equal(vuln.gaps.length, 0)
+      const isCodec = CODEC.some(({ oracle }) => oracle === c.oracle)
+      assert.equal(
+        vuln.replays.some(r => r.replay.confirmed),
+        isCodec,
+        'a confirmation replays exactly where a codec holds its input',
+      )
     })
 
   for (const c of REJECTED) {
