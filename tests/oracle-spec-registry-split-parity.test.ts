@@ -186,7 +186,9 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
   ['route:jwt_oauth_bypass', '6861fa47a82fec27'],
-  ['route:csrf_bypass', '7f47f7e5a26839af'],
+  // FP-26: the `csrf_bypass.route.ts` example probe also sends `Sec-Fetch-Site: cross-site` and
+  // `Sec-Fetch-Mode: navigate`, which the kernel now requires of a cross-site form POST.
+  ['route:csrf_bypass', 'a051892e686ad0b2'],
   ['route:serial_twin_race', '49241b2358693c6f'],
   ['route:mixed_op_race', '75933041a1c8b2cf'],
   ['route:authority_twin_mass_assign', '41c81d7a963310a0'],
@@ -212,7 +214,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '2bde524a0928e7e9989d1f9b605eadabc2ac361d0e72d2257db07c360b27f6ac'
+const PRE_SPLIT_REGISTRY_SHA256 = 'c3ac0e83a771bf87603824fb5cceb2d99e53f3cb31820797b9ac2db2de380730'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
