@@ -40,7 +40,12 @@
  * sentinel's slot custody and calculator-grammar vetoes.
  */
 import { createHash } from 'node:crypto'
-import type { OrderEpochId, SensorFactEnvelope } from '../../../core/ports/kernel-host-ports.ts'
+import {
+  ANONYMOUS_PERSONA,
+  canonicalPersonaId,
+  type OrderEpochId,
+  type SensorFactEnvelope,
+} from '../../../core/ports/kernel-host-ports.ts'
 import { echoViews } from '../../support/compute-expr-wire.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
 import {
@@ -456,16 +461,16 @@ function actorFault(
   i: BlindExecEffectInput,
 ): 'actor_boundary_missing' | 'privileged_actor_exec_only' | null {
   const b: BlindExecActorBoundary | undefined = i.actorBoundary
-  switch (b?.actor) {
-    case 'privileged':
-      return lowerTierExecutes(i, b.lowerReplay) ? null : 'privileged_actor_exec_only'
-    // Every declared tier below `privileged`: its own round already crosses the boundary.
-    case 'anon':
+  if (b === undefined) return 'actor_boundary_missing'
+  if (b.actor === 'privileged')
+    return lowerTierExecutes(i, b.lowerReplay) ? null : 'privileged_actor_exec_only'
+  // Every declared tier below `privileged` already crosses the boundary in its own round; a blank or unknown one rejects.
+  switch (canonicalPersonaId(b.actor)) {
+    case ANONYMOUS_PERSONA:
     case 'low':
     case 'undeclared':
       return null
     default:
-      b satisfies undefined
       return 'actor_boundary_missing'
   }
 }
