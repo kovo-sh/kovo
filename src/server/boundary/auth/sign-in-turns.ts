@@ -45,6 +45,7 @@ function throttledOf(failure: SignInFailure): Throttled | null {
     case 'session_ended':
     case 'session_undecided':
     case 'session_unchecked':
+    case 'renewal_held':
       return null
     default:
       return assertNever(failure)

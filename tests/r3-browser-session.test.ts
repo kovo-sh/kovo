@@ -15,13 +15,12 @@ import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import {
-  BrowserSessionRefreshBlockedError,
   formatChromiumSandboxLaunchError,
   isVerifyPathModifiedByRun,
   startInteractiveLoginCapture,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { buildChromiumLaunchArgs, buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
-import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
+import { isHeldFor, refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   PlaywrightStorageState,
@@ -549,7 +548,7 @@ test('R3-H-3: refreshBrowserSession refuses automated refresh on run-modified pa
       launchBrowser: countingLauncher,
       resolveHost: async () => ['93.184.216.34'],
     }),
-    err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
+    isHeldFor('check_page_changed'),
   )
   assert.equal(launched, false, 'Chromium must NOT be launched when verifyPath was modified by the run')
 

@@ -71,7 +71,6 @@ export {
 export type { AdmittedRefreshTarget } from './browser-session-auth-refresh.ts'
 export type {
   BrowserSessionChromiumLaunchOptions,
-  BrowserSessionRefreshBlockedCode,
   CaptureSessionState,
   CaptureStreamEvent,
   CaptureSummary,
@@ -82,7 +81,6 @@ export type {
   RefreshedBrowserSession,
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
-export { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
 
 export interface StartInteractiveCaptureOptions {
   projectId: string

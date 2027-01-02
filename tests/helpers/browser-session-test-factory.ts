@@ -21,7 +21,8 @@ import type { RefreshTargetCandidate } from '../../src/server/boundary/auth/brow
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { globalKillSwitch } from '../../src/server/kill-switch.ts'
 import type { ScopePolicy } from '../../src/server/core/scope/policy.ts'
-import { succeeded } from './sign-in-result.ts'
+import type { HeldRenewal } from '../../src/server/boundary/auth/session-liveness-refusal.ts'
+import { SignInFailed, succeeded } from './sign-in-result.ts'
 
 export type TestRefreshBrowserSessionOptions = Omit<
   RefreshBrowserSessionOptions,
@@ -61,13 +62,21 @@ export function createTestBrowserRefreshOptions(
     timers: liveHostRuntime,
     beginWrites: () => () => undefined,
     containment: { killSwitch: globalKillSwitch, tenantId: null },
-    target: admitRefreshTarget({
+    target: succeeded(admitRefreshTarget({
       ...{ targetOrigin, scopePolicy, verifyPath, livenessCalibration },
       allowLocalLab: allowLocalLab ?? false,
       modifiedPaths: modifiedPaths ?? [],
-    }),
+    })),
   }
 }
+
+/** Whether an error of `succeeded` is a renewal that Kovo held back for `why`. */
+export const isHeldFor =
+  (why: HeldRenewal['why']) =>
+  (error: unknown): boolean =>
+    error instanceof SignInFailed &&
+    error.failure.kind === 'renewal_held' &&
+    error.failure.why === why
 
 /** The refreshed session; a refresh that failed throws `SignInFailed` with its failure. */
 export async function refreshBrowserSessionForTest(

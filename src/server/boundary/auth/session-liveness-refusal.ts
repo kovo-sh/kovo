@@ -32,9 +32,19 @@ export type UnprovenSession = (
   readonly evidence: SessionLivenessEvidence
 }
 
+/** Kovo itself held a renewal back before any browser started: nobody was asked, and nothing was learned of the account. */
+export interface HeldRenewal {
+  readonly kind: 'renewal_held'
+  /** `check_page_changed`: an active run changed the page, which may now hold something that run stored there. */
+  readonly why: 'check_page_changed' | 'no_check_page'
+  readonly message: string
+  readonly observation: null
+}
+
 /** Why a captured browser session was not shown to live. */
 export type FailedSessionCheck =
   | UnprovenSession
+  | HeldRenewal
   /** The app or its provider gave no answer, so nobody judged the session. */
   | { readonly kind: 'session_unchecked'; readonly message: string; readonly observation: null }
 

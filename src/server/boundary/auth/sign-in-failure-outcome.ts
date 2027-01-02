@@ -47,6 +47,7 @@ export function checkedSignInOf(
     case 'session_undecided':
       throw new Error(describeSessionLivenessRefusal(failure))
     case 'session_unchecked':
+    case 'renewal_held':
       throw new Error(failure.message)
     default:
       return assertNever(failure)
@@ -70,6 +71,7 @@ function codeOf(failure: SignInFailure): PersonaAuthErrorCode {
     case 'session_ended':
     case 'session_undecided':
     case 'session_unchecked':
+    case 'renewal_held':
       return 'AUTH_FAILED'
     default:
       return assertNever(failure)

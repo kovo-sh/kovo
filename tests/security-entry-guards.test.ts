@@ -35,7 +35,6 @@ import {
 } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   admitRefreshTarget,
-  BrowserSessionRefreshBlockedError,
   isVerifyPathModifiedByRun,
   refreshBrowserSession,
   registerBrowserSessionPersonaFromAction,
@@ -62,7 +61,7 @@ import {
 } from '../scripts/check-security-optional.ts'
 import { EMPTY_MOVE_LEDGER } from '../scripts/lib/path-aliases.ts'
 import { cacheDelta } from './helpers/static-check-cache-delta.ts'
-import { buildTestBrowserRefreshScopePolicy } from './helpers/browser-session-test-factory.ts'
+import { buildTestBrowserRefreshScopePolicy, isHeldFor } from './helpers/browser-session-test-factory.ts'
 import { insertWorker } from './helpers/place-worker.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
 
@@ -147,16 +146,16 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       verifyPath: '/settings',
       livenessCalibration: undefined,
     }
-    const blocked = (code: string) => (err: unknown) => err instanceof BrowserSessionRefreshBlockedError && err.code === code
+    const NO_PATHS = { name: 'TypeError', message: /modifiedPaths is required/ }
     const without = (field: 'scopePolicy' | 'modifiedPaths') => ({ ...candidate, [field]: undefined }) as unknown as typeof candidate
 
-    assert.throws(() => admitRefreshTarget(without('scopePolicy')), blocked('SCOPE_POLICY_REQUIRED'))
+    assert.throws(() => admitRefreshTarget(without('scopePolicy')), { name: 'TypeError', message: /without a host-derived ScopePolicy/ })
     // Missing modifiedPaths MUST fail closed (never treated as empty).
-    assert.throws(() => admitRefreshTarget(without('modifiedPaths')), blocked('VERIFY_PATH_MODIFIED'))
-    assert.throws(() => admitRefreshTarget({ ...candidate, modifiedPaths: ['/settings'] }), blocked('VERIFY_PATH_MODIFIED'))
+    assert.throws(() => admitRefreshTarget(without('modifiedPaths')), NO_PATHS)
+    assert.throws(() => succeeded(admitRefreshTarget({ ...candidate, modifiedPaths: ['/settings'] })), isHeldFor('check_page_changed'))
 
     // Neither an absent target nor a copy of an admitted one is admitted.
-    const admitted = admitRefreshTarget(candidate)
+    const admitted = succeeded(admitRefreshTarget(candidate))
     for (const target of [undefined, null, { ...admitted }, { ...candidate }]) {
       await assert.rejects(
         () => refreshBrowserSession({
@@ -166,14 +165,14 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
           storageState: { cookies: [], origins: [] },
           launchBrowser: makeStubBrowser(capture),
         } as unknown as RefreshBrowserSessionOptions),
-        blocked('TARGET_NOT_ADMITTED'),
+        { name: 'TypeError', message: /was not admitted by admitRefreshTarget/ },
       )
     }
 
     // Direct isVerifyPathModifiedByRun with nullish modifiedPaths fails closed (no `if (!modifiedPaths) return false`).
     assert.throws(
       () => isVerifyPathModifiedByRun('/dashboard', 'https://app.northstar.example', undefined as unknown as readonly string[]),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
+      NO_PATHS,
     )
     assert.equal(capture.launches, 0, 'Chromium must NEVER launch when required security inputs are missing')
   })
@@ -286,7 +285,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
 
     await assert.rejects(
       () => authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id).then(succeeded),
-      err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
+      isHeldFor('check_page_changed'),
     )
     assert.equal(capture.launches, 1, 'Browser must not relaunch once verifyPath is mutated by the active run')
   })
