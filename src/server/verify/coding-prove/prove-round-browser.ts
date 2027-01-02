@@ -13,9 +13,9 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { BrowserRequestGuard } from '../../boundary/browser/wire-tap-request-guard.ts'
 import type {
   ScopedBrowserLivePageOptions,
-  ScopedBrowserRuntime,
   ScopedBrowserVisitOptions,
 } from '../../boundary/browser/scoped-browser-grant.ts'
+import type { RuntimeBrowserVisitResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostScopedLivePage } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
 import type { ForkHopDial, HopDial } from './prove-fork-round-ledger.ts'
@@ -34,7 +34,16 @@ export type RoundLivePageOptions = Omit<
   readonly jar: 'round' | 'lease'
 }
 
-export interface RoundBrowserPort extends Pick<ScopedBrowserRuntime, 'visitPage'> {
+/** A visit's options as a round's caller states them: its universe and admission are the opener's. */
+export type RoundVisitOptions = Omit<ScopedBrowserVisitOptions, 'universe' | 'quiesceOf'>
+
+export interface RoundBrowserPort {
+  /** A property, not a method: its parameters are compared strictly, so the run's raw browser is no round browser. */
+  readonly visitPage: (
+    persona: string,
+    url: string,
+    opts: RoundVisitOptions,
+  ) => Promise<RuntimeBrowserVisitResult>
   readonly openLivePage: (
     persona: string,
     opts: RoundLivePageOptions,
@@ -99,8 +108,12 @@ export function roundBrowserOf(core: ProveHostCore, state: RoundState): RoundBro
   }
   const visitOptions = (
     page: Awaited<ReturnType<typeof pageOf>>,
-    opts: ScopedBrowserVisitOptions,
-  ): ScopedBrowserVisitOptions => ({ ...opts, requestGuard: page.guarded(opts.requestGuard) })
+    opts: RoundVisitOptions,
+  ): ScopedBrowserVisitOptions => ({
+    ...opts,
+    universe: page.universe,
+    requestGuard: page.guarded(opts.requestGuard),
+  })
   return {
     kind: 'bound',
     port: Object.freeze<RoundBrowserPort>({

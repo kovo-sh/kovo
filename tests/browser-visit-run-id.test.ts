@@ -16,6 +16,7 @@ import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import type { PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
@@ -189,7 +190,11 @@ function sharedHost(t: TestContext, loads: readonly PageLoad[]) {
       path: string,
       { persona = 'alice', signal }: { persona?: string; signal?: AbortSignal } = {},
     ): Promise<OpenedContext> => {
-      await runtime.visitPage(persona, APP + path, { requestGuard: UNGUARDED_REQUESTS, signal })
+      await runtime.visitPage(persona, APP + path, {
+        universe: CANONICAL_LOGIN,
+        requestGuard: UNGUARDED_REQUESTS,
+        signal,
+      })
       return opened.at(-1)!
     }
     return { runId: run.id, visit }

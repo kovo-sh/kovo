@@ -241,7 +241,11 @@ test('a page of a scan saves, whatever it does with itself meanwhile', async t =
         'ada',
         `${app.origin}/at-once?${encodeURIComponent(code)}`,
         {
-          ...{ signal: AbortSignal.timeout(30_000), requestGuard: UNGUARDED_REQUESTS },
+          ...{
+            signal: AbortSignal.timeout(30_000),
+            universe: CANONICAL_LOGIN,
+            requestGuard: UNGUARDED_REQUESTS,
+          },
           attestationNonce: 'buttonsReviewNonce0123456789abcdefABC',
         },
       )
@@ -309,7 +313,11 @@ test('a page of a scan saves, whatever it does with itself meanwhile', async t =
     await page.close()
     const consulted: BrowserRequestGuard = { kind: 'guarded', consult: () => 'proceed' }
     await run.runtime.visitPage('ada', `${app.origin}/at-once?${encodeURIComponent(forms)}`, {
-      ...{ signal: AbortSignal.timeout(30_000), requestGuard: consulted },
+      ...{
+        signal: AbortSignal.timeout(30_000),
+        universe: CANONICAL_LOGIN,
+        requestGuard: consulted,
+      },
       attestationNonce: 'buttonsReviewNonce0123456789abcdefABC',
     })
     await pause(100)
