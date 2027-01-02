@@ -36,12 +36,12 @@ export const standingRootCausesOf = (
 export const foldedConvictionKeysOf = (
   { run, graph }: RunStore,
   foldedKind: string,
-): readonly string[] =>
+): readonly { readonly key: string; readonly leadId: string }[] =>
   graph.storage.client
     .prepare(
-      `SELECT json_extract(e.detail, '$.convictionKey') AS key
+      `SELECT json_extract(e.detail, '$.convictionKey') AS key, json_extract(e.detail, '$.leadId') AS leadId
        FROM events e ${standingRowAt('$.reviewedAs')}
        WHERE e.run_id = ? AND e.kind = ? AND json_extract(e.detail, '$.convictionKey') IS NOT NULL`,
     )
     .all(run.id, foldedKind)
-    .map(({ key }) => String(key))
+    .map(({ key, leadId }) => ({ key: String(key), leadId: String(leadId) }))

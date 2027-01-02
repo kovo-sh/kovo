@@ -2,7 +2,7 @@
  * Where a run stands, for the dashboard, `kovo runs`, `kovo wait` and `kovo status`: the parts of a scan with the time each took and
  * the limit of the one at work. All of it is read from what the run recorded, on this server's clock; what was not recorded is null.
  */
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Phase, RunStatus } from '../../../domain.ts'
 import { assertNever, isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { TIER2_JUDGED_EVENT } from '../../orchestration/run-session-judged.ts'
@@ -234,7 +234,12 @@ function partProgress(
 function toJudgeOf(db: Store, runId: string, clock: PartClock): number | null {
   if (clock.at?.part !== 'judging' || clock.judging === null || clock.judging.leads === null)
     return null
-  const { events } = tables
+  const { events, policyCorroboratedAssessments: a, verificationLeads: l } = tables
+  const standing = db.db
+    .select({ leadId: a.leadId })
+    .from(a)
+    .innerJoin(l, and(eq(l.id, a.leadId), eq(l.runId, a.runId)))
+    .where(and(eq(a.runId, runId), isNull(l.supersededByFindingId)))
   const row = db.db
     .select({ judged: sql<number>`count(DISTINCT json_extract(${events.detail}, '$.leadId'))` })
     .from(events)
@@ -242,7 +247,14 @@ function toJudgeOf(db: Store, runId: string, clock: PartClock): number | null {
       and(
         eq(events.runId, runId),
         inArray(events.kind, [TIER2_JUDGED_EVENT.leadJudged, TIER2_JUDGED_EVENT.leadAbstained]),
-        sql`${events.id} > ${clock.judging.eventId}`,
+        or(
+          gt(events.id, clock.judging.eventId),
+          // The scan stored this verdict before the judging began, and it stands.
+          and(
+            eq(events.kind, TIER2_JUDGED_EVENT.leadJudged),
+            inArray(sql`json_extract(${events.detail}, '$.leadId')`, standing),
+          ),
+        ),
       ),
     )
     .get()

@@ -4,7 +4,10 @@
  * was read off it (`per-fact-memo.ts`) hold for every capsule and every reading of the run.
  *
  * Two facts are one only when every recorded field is equal: the same exchange under another persona, header, body or
- * universe stays a fact of its own. Everything is held until the owner drops this object.
+ * universe stays a fact of its own.
+ *
+ * A fact holds whole recorded bodies, so none is held here: it lives as long as a reader of it does. One that was let go of is
+ * read from the run store again, and is then the run's one object for it.
  */
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -24,23 +27,23 @@ export interface SharedFacts {
 }
 
 export function createSharedFacts(): SharedFacts {
-  const byExchange = new Map<string, KisFact[]>()
+  const byExchange = new Map<string, readonly WeakRef<KisFact>[]>()
   /** What each fact became under the row universe it was last read with. */
-  const attested = new Map<
+  const attested = new WeakMap<
     KisFact,
     { readonly row: ReturnType<RowUniverseReader>; fact: KisFact }
   >()
 
   const sharedOf = (f: KisFact): KisFact => {
-    const known = byExchange.get(f.exchangeId)
-    if (known === undefined) {
-      byExchange.set(f.exchangeId, [f])
-      return f
-    }
-    if (known.includes(f)) return f
-    const same = known.find(k => isDeepStrictEqual(k, f))
-    if (same === undefined) known.push(f)
-    return same ?? f
+    const held = (byExchange.get(f.exchangeId) ?? []).flatMap(ref => {
+      const fact = ref.deref()
+      return fact === undefined ? [] : [{ ref, fact }]
+    })
+    if (held.some(({ fact }) => fact === f)) return f
+    const same = held.find(({ fact }) => isDeepStrictEqual(fact, f))
+    if (same !== undefined) return same.fact
+    byExchange.set(f.exchangeId, [...held.map(({ ref }) => ref), new WeakRef(f)])
+    return f
   }
 
   const share = (facts: readonly KisFact[]): readonly KisFact[] => {

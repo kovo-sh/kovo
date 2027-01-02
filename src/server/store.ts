@@ -634,8 +634,8 @@ export class Store {
   readKisExchange(runId: string, sha256: string): string | null { return readStoredKisExchange(this, runId, sha256) }
   /** The pass-scoped memoized form of `readKisExchange` (see `KisExchangeReader`); the caller disposes it. */
   createKisExchangeReader(runId: string): KisExchangeReader { return createStoredKisExchangeReader(this, runId) }
-  listKernelInputSnapshots(runId?: string, afterAttempt?: number): KernelInputSnapshotRow[] {
-    return listStoredKernelInputSnapshots(this, runId, afterAttempt)
+  listKernelInputSnapshots(runId?: string, afterAttempt?: number, throughAttempt?: number): KernelInputSnapshotRow[] {
+    return listStoredKernelInputSnapshots(this, runId, afterAttempt, throughAttempt)
   }
   searchExchanges(...args: Parameters<FindingsRepository['searchExchanges']>) { return this.findingsRepo.searchExchanges(...args) }
   pruneExchanges(...args: Parameters<FindingsRepository['pruneExchanges']>) { return this.findingsRepo.pruneExchanges(...args) }

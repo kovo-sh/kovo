@@ -319,6 +319,19 @@ export class PolicyCorroboratedAssessmentsRepository {
     )
   }
 
+  /** Drop the row of a verdict that no longer counts, so a later one on the lead is stored whole. */
+  withdrawPolicyCorroboratedAssessment(runId: string, leadId: string): void {
+    const t = policyCorroboratedAssessments
+    this.source.transaction(
+      () =>
+        void this.source.db
+          .delete(t)
+          .where(and(eq(t.runId, runId), eq(t.leadId, leadId)))
+          .run(),
+      { behavior: 'immediate' },
+    )
+  }
+
   listPolicyCorroboratedAssessmentsForRun(runId: string): StoredPolicyCorroboratedAssessment[] {
     return this.assessmentsWhere(runId)
   }

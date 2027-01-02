@@ -9,6 +9,7 @@ import { keep } from '../interlock/memory.ts'
 import type { ReviewTimeline } from '../observability/post-loop-review.ts'
 import type { AttorneyBurstPacer } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { BriefedCase } from '../verify/policy-corroboration/attorney-runner.ts'
+import { reviewedCaseOf } from '../verify/policy-corroboration/conviction-cache.ts'
 import {
   argueFirstReview,
   type AnsweredFirstReview,
@@ -18,6 +19,7 @@ import type { PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { canonicalSealedEffectKeyOf } from '../verify/policy-corroboration/sealed-effect-claims.ts'
 import { Early, earlyReview, type EarlyReview, isPaid, On } from './early-review-machine.ts'
+import type { JudgedVerdicts } from './judged-verdicts.ts'
 import type { Tier2AttorneyBinding } from './run-session-judged.ts'
 
 export type BoundAttorney = Extract<Tier2AttorneyBinding, { readonly kind: 'bound' }>
@@ -50,6 +52,7 @@ async function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T
 
 export function createEarlyReviews({
   money,
+  verdicts,
   timeline,
   trace,
   stream,
@@ -57,6 +60,8 @@ export function createEarlyReviews({
   onFault,
 }: {
   readonly money: Pick<JudgingAccount, 'tryOpen' | 'ended'>
+  /** Where a conviction is stored as soon as it is given. */
+  readonly verdicts: Pick<JudgedVerdicts, 'recordEarly' | 'withdraw'>
   readonly timeline: ReviewTimeline
   readonly trace: Pick<SeamTrace, 'count'>
   /** Every conversation answers to it. */
@@ -87,6 +92,15 @@ export function createEarlyReviews({
       const now = states.read(leadId)
       return 'review' in now ? [now] : []
     })
+
+  /** A store fault is reported, and leaves the verdict to the close. */
+  const stored = (write: () => void): void => {
+    try {
+      write()
+    } catch (error) {
+      onFault(error)
+    }
+  }
 
   const argue = async (
     sealed: BriefedCase,
@@ -123,10 +137,15 @@ export function createEarlyReviews({
         return null
       })
       .then(answered => {
-        const isConviction = answered?.review.verdict.tier === 'judged'
-        const answer = answered === null ? 'none' : isConviction ? 'conviction' : 'other'
+        const verdict = answered?.review.verdict
+        const answer =
+          verdict === undefined ? 'none' : verdict.tier === 'judged' ? 'conviction' : 'other'
         step(leadId, On.Ended({ answer }))
         const now = states.read(leadId)
+        if ('review' in now) now.review.sealed = reviewedCaseOf(sealed)
+        // One the close took over is settled there, on the final evidence.
+        if (now.kind === 'Convicted' && now.recordedBy === 'scan' && verdict?.tier === 'judged')
+          stored(() => verdicts.recordEarly(now.review.sealed, verdict, repo.intakeHeadSha))
         if (now.kind === 'GivenUp' && now.recordedBy === 'scan')
           timeline.settled(
             sealed,
@@ -180,7 +199,12 @@ export function createEarlyReviews({
         step(leadId, On.NotStarted())
         return bound.error
       }
-      const review = { sealed, canonicalEffectKey, ...begin(sealed, repo, bound.value) }
+      const review = {
+        sealed,
+        requestBytes,
+        canonicalEffectKey,
+        ...begin(sealed, repo, bound.value),
+      }
       step(leadId, On.Started({ review }))
       return { kind: 'under_review' }
     },
@@ -191,6 +215,7 @@ export function createEarlyReviews({
       for (const { kind, review } of all()) {
         if (kind === 'GivenUp' || !isProven(review)) continue
         step(review.sealed.leadId, On.Confirmed())
+        stored(() => verdicts.withdraw(review.sealed.leadId))
         trace.count('policy.review.streamed.superseded')
         review.cut.abort(new Error('Tier 1 confirmed the operation'))
       }
