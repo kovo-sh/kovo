@@ -164,17 +164,13 @@ export async function startPersonaRunRefreshers(
     throw abortError(signal)
   }
 
-  /** Empty until they are loaded, as no secret was read before: why an account cannot be loaded still shows. */
-  let resolved: ReadonlyMap<string, ResolvedPersona> = new Map()
   /**
-   * Asked for each text. The accounts of the start keep what an edit replaced since; reading them anew gives every session
-   * stored since, also in another file. Throws when they cannot be read.
+   * The accounts by credential file; an edit gives an account another file, and the old one's secrets stay hidden too.
+   * Empty until they are loaded, as no secret was read before: why an account cannot be loaded still shows.
    */
-  const hide = (text: string): HiddenText => {
-    const ids = [...resolved.values()].map(({ id }) => id)
-    const now = resolveRunPersonas(storage, projectId, ids)
-    return hideSecrets(text, [...personaSecrets(resolved), ...personaSecrets(now)])
-  }
+  const accounts = new Map<string, ResolvedPersona>()
+  /** Each text reads the session files again, so it also hides what a renewal stored. Throws when it cannot read them. */
+  const hide = (text: string): HiddenText => hideSecrets(text, personaSecrets(accounts))
   /** For a record that is stored in any case. */
   const shown = (text: string): string =>
     unwrapOr(
@@ -185,7 +181,8 @@ export async function startPersonaRunRefreshers(
       TEXT_WITHHELD,
     )
   const timeline = new StepAttempt(storage, runId, 'persona_auth', hide)
-  resolved = loadRunPersonas(timeline, storage, projectId, approvedPersonaIds)
+  const resolved = loadRunPersonas(timeline, storage, projectId, approvedPersonaIds)
+  for (const account of resolved.values()) accounts.set(account.credentialId, account)
   const loginPersonas = [...resolved.values()].filter(p => p.authKind === 'login')
   if (!loginPersonas.length) return []
 
@@ -250,8 +247,11 @@ export async function startPersonaRunRefreshers(
             let renewer: AuthenticateResult['refresh']
             /** The file that sign-in stores its session in. */
             let signedInFile: string | undefined
-            const accountNow = () =>
-              resolveRunPersonas(storage, projectId, [persona.id]).get(persona.handle)
+            const accountNow = () => {
+              const now = resolveRunPersonas(storage, projectId, [persona.id]).get(persona.handle)
+              if (now && !accounts.has(now.credentialId)) accounts.set(now.credentialId, now)
+              return now
+            }
             let inUse = new AbortController()
             /** One sign-in by the form. Once it worked, its page replaces the one before. */
             const signIn = async (
