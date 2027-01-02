@@ -40,6 +40,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { confirmedSettlement, rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
@@ -230,6 +231,8 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
   if (prepared.kind === 'gap') return reject(prepared.code, prepared.path, prepared.why)
   const { round, watch } = prepared
   const { path, literal, pairs, custody } = round
+  const { state } = ctx
+  adjudicateRoundProbe(state, pairs[0], state.exchanges)
   if (watch.kind === 'exec_closed') count(`exec_observer.${watch.close.kind}`)
   const armer = armerOf(ctx, round, watch)
   if ('unlisted' in armer) return reject('missing_fs_snapshots', path, armer.unlisted)
@@ -241,11 +244,12 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
       ? { kind: 'settled' as const, result: evaluatePair(core, arming.request) }
       : arming
   })
-  for (const s of settled) {
+  for (const [i, s] of settled.entries()) {
     if (s.kind === 'unarmed')
       return reject('custody_oracle_rejected', path, `causal blind_exec unarmed: ${s.reason}`)
     const r = s.result
     if (!r.ok) {
+      adjudicateRoundProbe(state, pairs[i]!, state.exchanges)
       count(`rejected.${r.rejectCode}`)
       const miss = causalMissRejection(path, r, STAGE)
       return custody.kind === 'fs_sentinel_drop'

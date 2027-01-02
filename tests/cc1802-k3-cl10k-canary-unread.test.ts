@@ -93,12 +93,15 @@ describe('exported_artifact_read: a refused round names every check it failed', 
         kernel: { evaluateCausalProof: settleCausalProofRequest },
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       } as unknown as Parameters<typeof settlePreparedExportedArtifact>[0]
-      const settled = settlePreparedExportedArtifact(core, {
+      const state = { exchanges: [], probeAdjudication: null } as unknown as Parameters<
+        typeof settlePreparedExportedArtifact
+      >[1]
+      const settled = settlePreparedExportedArtifact(core, state, {
         kind: 'claimed',
         mode: 'sub_capability',
-        probePath: '/api/records/42/export.csv',
+        probe: { exchangeId: 'probe', path: '/api/records/42/export.csv' },
         arming: { kind: 'armed', request: pinned(id), unreadableExport: null },
-      } as unknown as Parameters<typeof settlePreparedExportedArtifact>[1])
+      } as unknown as Parameters<typeof settlePreparedExportedArtifact>[2])
       assert.equal(settled.confirmed, false)
       return settled.hint ?? ''
     }

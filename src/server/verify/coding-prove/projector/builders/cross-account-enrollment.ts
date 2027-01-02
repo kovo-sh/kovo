@@ -538,14 +538,8 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
       kind: 'codec',
       seal: snapshots =>
         snapshots.onProjectorSettled(
-          captureScenarioSnapshot(
-            {
-              family: ORACLE,
-              input: round,
-              verdict,
-            },
-            { opId: ref('enrollment').exchangeId },
-          ),
+          // No `opId`: the store resolves the operation of the enrollment request itself (`resolvedOpIdOf`).
+          captureScenarioSnapshot({ family: ORACLE, input: round, verdict }),
         ),
     }),
   }).verdict
