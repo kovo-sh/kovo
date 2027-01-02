@@ -16,14 +16,10 @@ import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completen
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { argumentReadingsOf, exactReplyLeaves } from './exact-object-args.ts'
 import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { leadClaimOf, publicServeBearingOfClaim } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
-import { publicServeBearingOf } from '../coding-prove/prove-oracle-routing.ts'
 import { isCredentialFree, withholdingRefusalOf } from './anonymous-read-corroboration.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
@@ -137,14 +133,14 @@ export const servesWithoutCredential = (snapshot: KernelInputSnapshotV1, f: KisF
 /**
  * Whether an anonymous 2xx refutes the capsule's claim: an access-control / tenancy one (an object served to anonymous is
  * public there), never one that stands on its own custody (a header contract, browser execution, OOB or protocol state) or
- * IS the anonymous serve (missing authentication). Read off the route rows (`publicServeBearingOf`), for a kernel capsule
+ * IS the anonymous serve (missing authentication). Read off the route rows (`publicServeBearingOfClaim`), for a kernel capsule
  * and a host gap alike. Not the `ReviewQuestion` scope: a missing-authentication review is `access_control` and an
  * economic one a `defect`, and a cross-site claim keeps this veto whichever scope it is reviewed in. An unknown name,
  * like an exchange-fact capsule (flow / tenancy / RBAC), stays refutable (fail closed).
  */
 export function publicServeRefutes(s: KernelInputSnapshotV1): boolean {
   if (kisPayloadOf(s).kind === 'exchange_facts') return true
-  const bearing = publicServeBearingOf(kisOracleIdentityOf(s))
+  const bearing = publicServeBearingOfClaim(leadClaimOf(s))
   switch (bearing) {
     case 'refutes':
       return true

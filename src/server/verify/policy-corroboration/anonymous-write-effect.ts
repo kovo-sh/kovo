@@ -14,13 +14,9 @@
  * design (a contact form, a mailed code) looks the same on the wire, so it stays the reviewer's question.
  */
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isCredentialFree } from './anonymous-read-corroboration.ts'
 import {
   actedObjectOf,
@@ -31,7 +27,6 @@ import {
   type ReadWindow,
 } from './readback-delta.ts'
 import { mayRideSessionOfReader } from './session-holder.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
@@ -54,14 +49,8 @@ export interface AnonymousWriteRefs {
 }
 
 /** The claim is that the anonymous request itself should have been refused: a public answer never refutes it. */
-function claimsAnonymousAccess(snapshot: KernelInputSnapshotV1): boolean {
-  const oracle = kisOracleIdentityOf(snapshot)
-  return (
-    factScopeOf(oracle) === 'access_control' &&
-    routeEffectPlaneOf(oracle) === 'state' &&
-    !publicServeRefutes(snapshot)
-  )
-}
+const claimsAnonymousAccess = (snapshot: KernelInputSnapshotV1): boolean =>
+  claimsAccessOverState(leadClaimOf(snapshot)) && !publicServeRefutes(snapshot)
 
 const servedAnonymously = (snapshot: KernelInputSnapshotV1, read: KisFact): boolean =>
   snapshot.facts.some(

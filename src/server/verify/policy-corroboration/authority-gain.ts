@@ -19,13 +19,9 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import {
   askedKeyOf,
@@ -61,7 +57,6 @@ import {
 import { leafKeyOf } from './referent-names.ts'
 import { sharesAccount } from './shared-account.ts'
 import { issuesCredential, isSignInAnswer } from './sign-in-answer.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,
@@ -282,10 +277,8 @@ function isOwnStepUp(
 
 /** The claim is of access control over state, and its probe is a signed-in write that may have landed. */
 function isAuthorityWrite(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
-  const oracle = kisOracleIdentityOf(snapshot)
   return (
-    factScopeOf(oracle) === 'access_control' &&
-    routeEffectPlaneOf(oracle) === 'state' &&
+    claimsAccessOverState(leadClaimOf(snapshot)) &&
     probe.actorPersona !== null &&
     !isAnonymousKisFact(snapshot, probe) &&
     !decodedRequestOf(probe).isReadOperation &&

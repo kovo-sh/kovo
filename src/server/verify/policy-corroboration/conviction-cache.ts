@@ -26,6 +26,7 @@ type ReviewedEntry = Pick<
   ReviewEntry,
   | 'lead'
   | 'question'
+  | 'claim'
   | 'shownDenials'
   | 'shownIdentityKeys'
   | 'suspectedGrantIds'
@@ -52,13 +53,13 @@ export type ReviewedCase = ReviewPacket &
 /** `c` without the bodies its conversation alone needed. */
 export function reviewedCaseOf(c: BriefedCase): ReviewedCase {
   const { packetSha256, leadId, lead, question, shownDenials, shownIdentityKeys, shown } = c
-  const { suspectedGrantIds, claims, storedSink, disclosedMintSeal } = c.entry
+  const { claim, suspectedGrantIds, claims, storedSink, disclosedMintSeal } = c.entry
   const { effect, bearing, doc } = c.entry.case
   const asked = { lead, question, shownDenials, shownIdentityKeys }
   return {
     ...{ packetSha256, leadId, ...asked, shown, effect: c.effect },
     entry: {
-      ...{ ...asked, suspectedGrantIds, claims, storedSink, disclosedMintSeal },
+      ...{ ...asked, claim, suspectedGrantIds, claims, storedSink, disclosedMintSeal },
       case: { effect, bearing, doc: { preWriteOwner: doc.preWriteOwner } },
     },
     brief: { system: c.brief.system, caseFile: c.brief.caseFile },

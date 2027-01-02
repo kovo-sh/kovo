@@ -26,18 +26,13 @@ import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   isDataFreeRefusal,
   isTypedForbiddenFact,
@@ -433,9 +428,7 @@ export function withholdingRefusalOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): KisFact | null {
-  const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
-    return null
+  if (!claimsAccessOverState(leadClaimOf(snapshot))) return null
   if (isActorlessKisFact(probe)) return null
   if (!decodedRequestOf(probe).isReadOperation)
     return guardedDisclosureOf(snapshot, probe)?.refusedRead ?? null

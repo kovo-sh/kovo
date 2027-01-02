@@ -152,6 +152,8 @@ test('FindingSink.confirm rolls back artifact + replay spec when the finding ups
       upsertEndpoint: store.upsertEndpoint.bind(store),
       supersedeVerificationLeadByOperation: store.supersedeVerificationLeadByOperation.bind(store),
       transaction: store.transaction.bind(store),
+      client: store.client,
+      createKisExchangeReader: store.createKisExchangeReader.bind(store),
     },
     run,
     assignment,

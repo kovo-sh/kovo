@@ -31,6 +31,7 @@ import {
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { sealedClaim } from './helpers/sealed-claim.ts'
 
 type Twin = 'vulnerable' | 'clean'
 
@@ -201,7 +202,7 @@ describe('a confirmed proof whose decisive probe is a kovo.ws conversation', () 
     assert.equal(proved.operationKey, 'WS /ws/rooms/:id')
     assert.equal(more.length, 0)
     const handshake = { origin: proved.origin, operationKey: 'GET /ws/rooms/:id' }
-    assert.ok(confirmationCovers(proved, handshake, 'bola'))
+    assert.ok(confirmationCovers(proved, handshake, sealedClaim('bola')))
     const curl = formatExchangeAsCurl({
       ...{ method: target.method ?? '', origin: target.origin },
       pathAndQuery: target.pathAndQuery ?? '/',

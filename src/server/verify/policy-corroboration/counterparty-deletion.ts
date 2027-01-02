@@ -14,13 +14,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { SealedEffectWitness } from '../../core/ports/sealed-effect-witness.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { wireAuthDenialOf } from '../coding-prove/support/wire-reading.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import { collectionChangeOf, emptiesList, vanishedEntryOf } from './collection-delta.ts'
 import { dbRowDeletionOf } from './db-row-effect.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
@@ -37,7 +33,6 @@ import {
   showsCounterpartyState,
   type ReadWindow,
 } from './readback-delta.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
 import { isSameOperation, outcomeExchangeOf, probeReachOf, type ProbeReach } from './wire-facts.ts'
 
 type StateDelta = Extract<SealedEffectWitness, { kind: 'state_delta' }>
@@ -112,9 +107,7 @@ export function counterpartyDeletionOf(
   probe: KisFact,
   readbackOnly?: (before: KisFact, after: KisFact) => boolean,
 ): StateDelta | null {
-  const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
-    return null
+  if (!claimsAccessOverState(leadClaimOf(snapshot))) return null
   const { exchangeId: probeExchangeId } = probe
   const row = readbackOnly === undefined ? dbRowDeletionOf(snapshot) : null
   if (row?.kind === 'db_row_mutation' && row.probeExchangeId === probeExchangeId)

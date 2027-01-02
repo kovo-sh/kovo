@@ -38,11 +38,8 @@ import {
 } from '../../protocol/wire-outcome.ts'
 import { wireBodyOf } from '../../protocol/wire-payload.ts'
 import type { ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimScopeOf, leadClaimOf } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   attestsPostRead,
   type KisZeroMutationPostPlane,
@@ -68,7 +65,6 @@ import { surelyBefore } from './recorded-window.ts'
 import { mayRideSessionOfReader } from './session-holder.ts'
 import { jsonViewOf, measuredDriftOf, scalarsWithinCeiling } from './settled-view.ts'
 import { sentIdTieOf, type ObjectTie } from './wire-prior-run.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   allStateLeavesOf,
   claimReferencedIds,
@@ -416,7 +412,7 @@ export function readbackDeltaOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): ReadbackDelta | null {
-  const scope = factScopeOf(kisOracleIdentityOf(snapshot))
+  const scope = claimScopeOf(leadClaimOf(snapshot))
   switch (scope) {
     case 'access_control':
       return (

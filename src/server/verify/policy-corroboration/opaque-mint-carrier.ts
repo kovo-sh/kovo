@@ -19,13 +19,8 @@ import { singleHeader } from '../../core/http/rfc-transport-headers.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { archiveFormat, archiveMembers } from '../../kernel/wire-archive-leaves.ts'
 import { foldStatus, isPlainOkStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
-import { factScopeOf } from './verdict-facts-shared.ts'
+import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import { mintsOf } from './wire-prior-run.ts'
 import { decodedRequestOf, requestTextOf } from './wire-request.ts'
 
@@ -91,9 +86,7 @@ export function opaqueMintCarrierOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): OpaqueMintCarrier | null {
-  const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
-    return null
+  if (!claimsAccessOverState(leadClaimOf(snapshot))) return null
   if (!outcomeIsOk(foldStatus(probe.status)) || !decodedRequestOf(probe).isReadOperation)
     return null
   const body = completeBinaryOf(probe)

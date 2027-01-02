@@ -29,11 +29,8 @@ import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import { claimScopeOf, leadClaimOf, questionOfClaim, type LeadClaim } from '../leads/lead-claim.ts'
+import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { isWitnessedEffect } from './accepted-write.ts'
@@ -82,12 +79,7 @@ import {
   type ThinWireSettlement,
   type WitnessSettlement,
 } from './thin-wire-effect.ts'
-import {
-  factScopeOf,
-  settledQuestionOf,
-  type ReviewPremise,
-  type ReviewQuestion,
-} from './verdict-facts-shared.ts'
+import { type ReviewPremise, type ReviewQuestion } from './verdict-facts-shared.ts'
 import { dominatesOnWire, reviewedOperationOf } from './wire-facts.ts'
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */
@@ -144,6 +136,8 @@ export type ReviewIntake =
       readonly storedSink: StoredSinkRoute | 'none'
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
       readonly question: ReviewQuestion
+      /** What the argued witness claims: host routing too, never shown and no part of the acquittal key. */
+      readonly claim: LeadClaim
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
       readonly shownDenials: readonly string[]
       /** The keys of the identity reads the case shows (`shownIdentityKeysOf`). */
@@ -298,7 +292,7 @@ const admitClassOf = ({ admitClass }: StoredVerificationLead): LeadAdmitClass | 
  */
 const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
   if (wire.kind !== 'refused' || wire.reason !== 'probe_not_served') return false
-  if (factScopeOf(kisOracleIdentityOf(snapshot)) !== 'not_access_control') return false
+  if (claimScopeOf(leadClaimOf(snapshot)) !== 'not_access_control') return false
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   return probe !== undefined && wireReachabilityOf(probe).kind === 'sink_reached_non_2xx'
 }
@@ -416,7 +410,7 @@ function provesNoRoleGap(
 ): boolean {
   const probe = personaProbeOf(snapshot)
   if (wire.kind !== 'live_effect' || denied || probe === null) return false
-  const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
+  const question = questionOfClaim(leadClaimOf(snapshot))
   return (
     question.kind === 'access_control' &&
     question.actor === 'same_tenant' &&
@@ -563,7 +557,7 @@ const reviewRefOf = (
   { witness, observedDenials, shown, settled, storedSink }: ArguedChoice,
 ): SealedReviewRef => ({
   ...{ lead, storedSink },
-  question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
+  question: questionOfClaim(leadClaimOf(witness.snapshot)),
   shownDenials: shownDenialKeysOf(
     { lead: witness.caseLead, snapshot: witness.snapshot, observedDenials },
     shown,
@@ -600,6 +594,7 @@ function decideLead(
   return {
     kind: 'review',
     ...review,
+    claim: leadClaimOf(snapshot),
     shownIdentityKeys: shownIdentityKeysOf(shown),
     ...{ route: caseRouteOf(caseLead), suspectedGrantIds, claims },
     disclosedMintSeal: disclosedMintSealOf(snapshot, effect),
