@@ -114,7 +114,7 @@ function exportStored(t: TestContext, stored: StoredFinding) {
       runId,
       assetId: asset.id,
       goalRevision: 0,
-      checkId: 'claim',
+      checkId: 'chain',
       caseId: `case-${findingId}`,
       findingKind: 'multi_step_chain',
       replaySpecId: specId,
