@@ -163,9 +163,9 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))
       .filter(e => (!criticalOnly || inCriticalScope(e, criticalOnly)) && admit(e))
-      .filter(e => !joins.length || size.mayJoinRetest(e))
+      .filter(e => !joins.length || size.mayJoinRetest(e, dirname(file)))
     const { drum, overdue, sel, bound, solo, ready } = composeBatch(q, queued, {
-      ...{ max, now, soloSlots, env },
+      ...{ max, now, soloSlots, env, queueDir: dirname(file) },
       joined: joins.length,
     })
     if (overdue.kind === 'unreadable') log(overdue.line)
@@ -210,7 +210,7 @@ export function dequeueReadyBatch({
  * tickets, oldest first, then the riders, cut to their pass-rate lane's own batch size and to `max`, less the
  * `joined` tickets already in it. A batch of its own (no `joined`) is led by its overdue P0 fixes (`overdue`).
  */
-function composeBatch(q, tickets, { max, now, soloSlots, env, joined }) {
+function composeBatch(q, tickets, { max, now, soloSlots, env, joined, queueDir }) {
   const queued = [...tickets].sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
   const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
   const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
@@ -223,7 +223,7 @@ function composeBatch(q, tickets, { max, now, soloSlots, env, joined }) {
       ? lane.leadWithOverdueP0(usual, overdue.tickets, aging, activeDrum)
       : usual
   const bound = size.sizeReadyBatch(q, soloSlots, now(), sel.picked) // its pass-rate lane's own size
-  const solo = size.isolateUnverified(sel.picked, q.lastClaim?.isSolo === true) // a check that ran to no verdict gates alone
+  const solo = size.isolateUnverified(sel.picked, q.lastClaim?.isSolo === true, queueDir) // which tickets gate alone
   const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joined))
   return { drum, overdue, sel, bound, solo, ready }
 }
@@ -250,7 +250,7 @@ export function fitsNextBatch({
 } = {}) {
   const q = readQueue(file)
   const waiting = claimableIn(q).filter(e => admit(e))
-  const head = { max, now, soloSlots, env, joined: 0 }
+  const head = { max, now, soloSlots, env, joined: 0, queueDir: dirname(file) }
   return composeBatch(q, waiting, head).ready.length === waiting.length
 }
 /**

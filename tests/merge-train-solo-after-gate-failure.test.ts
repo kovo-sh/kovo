@@ -14,10 +14,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { noteWholePass } from '../scripts/lib/branch-failure-record.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import {
   batchPassRate,
@@ -68,14 +69,22 @@ const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
   prevSettledAt: new Date(NOW - 35 * 60_000).toISOString(),
 })
 const settleRow = (cause: string) => ({ ...enqueueRow(cause, 'INFRA'), prevState: 'in_flight' })
+/** A queue dir without a failure record (branch-failure-record.mts). */
+const NO_RECORDS = join(tmpdir(), 'kovo-solo-after-fail-no-records')
+/** A queue dir in which the head of `gatesSolo`'s lead passed a whole check after every failure its rows show. */
+const PASSED_SINCE = mkdtempSync(join(tmpdir(), 'kovo-solo-after-fail-passed-'))
+after(() => rmSync(PASSED_SINCE, { recursive: true, force: true }))
+const inAMinute = () => new Date(Date.now() + 60_000).toISOString()
+noteWholePass(PASSED_SINCE, 'agents/lead', { sha: sha(1), at: inAMinute() })
 /** Does a claim led by `t` take it alone, with a verified ticket waiting behind it? */
 const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown }): boolean =>
   isolateUnverified(
     [
-      { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
-      { branch: 'agents/v', preEnqueue: VERIFIED },
+      { ...t, branch: 'agents/lead', sha: sha(1), preEnqueue: VERIFIED },
+      { branch: 'agents/v', sha: sha(2), preEnqueue: VERIFIED },
     ],
     false,
+    PASSED_SINCE,
   ).isSolo
 const FAILED_ONCE = [enqueueRow('repair')]
 const REARMED = [enqueueRow('repair'), enqueueRow('repair')]
@@ -114,6 +123,9 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
     file,
     JSON.stringify({ schema: q.readQueue(join(dir, 'absent.json')).schema, entries }),
   )
+  // A `verified` head passed a whole check since the failures its rows show.
+  for (const e of entries)
+    if (e.preEnqueue === VERIFIED) noteWholePass(dir, e.branch, { sha: e.sha, at: inAMinute() })
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   return { dir, file, env }
 }
@@ -363,6 +375,7 @@ test('a repaired head that nothing checked never rides in a batch; one whose che
       recordPreEnqueueVerdict(f.dir, {
         ...{ branch, sha: s },
         result: PASS,
+        askedAt: new Date().toISOString(),
       })
     enq('agents/x', sha(11))
     const first = q.dequeueReadyBatch({ ...at, soloSlots: 4 })
@@ -583,7 +596,7 @@ test('tickets no node checked share a batch, also while their re-check is to com
     assert.deepEqual(checkedFirst(lead).branches, ['agents/v0', 'agents/v1', 'agents/v2'])
   // None of them joins the retest of a red batch.
   for (const preEnqueue of [neverRan, rechecking(neverRan)])
-    assert.equal(mayJoinRetest({ preEnqueue }), false)
+    assert.equal(mayJoinRetest({ branch: 'agents/w', sha: sha(9), preEnqueue }, NO_RECORDS), false)
   // A check that ran to no verdict, and an unchecked ticket re-armed after two failures, still gate alone.
   const solo = (row: object) =>
     claim(queueOf(t, [{ branch: 'agents/x', ...row }, { branch: 'agents/v1' }])).branches
@@ -611,8 +624,9 @@ test('tickets whose container suites alone gave way group like checked ones, as 
   const rearmed = { branch: 'agents/rearmed', preEnqueue, requeues: REARMED }
   assert.deepEqual(claim(queueOf(t, [rearmed, { branch: 'agents/v' }])).branches, [rearmed.branch])
   // The retest of a red batch takes one too, but not the re-armed one.
-  assert.equal(mayJoinRetest({ preEnqueue }), true)
-  assert.equal(mayJoinRetest({ preEnqueue, requeues: REARMED }), false)
+  const waiting = { branch: 'agents/w', sha: sha(9), preEnqueue }
+  assert.equal(mayJoinRetest(waiting, NO_RECORDS), true)
+  assert.equal(mayJoinRetest({ ...waiting, requeues: REARMED }, NO_RECORDS), false)
 })
 
 test('a critical ticket left queued is never passed by a normal rider', t => {

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import * as trainQueue from '../scripts/lib/merge-train-queue.mjs'
 import { enqueueBranch, readQueue } from '../scripts/lib/merge-train-queue-store.mts'
 import { type FastLaneDeps, runFastLane } from '../scripts/lib/merge-train-stall.mts'
 import { branchAdmission } from '../scripts/lib/merge-train-operator.mts'
@@ -139,4 +140,61 @@ test('real daemon --fast-lane skips a branch whose tip moved past its ticket sha
     e => e.branch === BRANCH,
   )
   assert.equal(ticket?.state, 'queued', 'the ticket stays queued for the train')
+})
+
+const X = 'agents/x'
+/** Read by the claim, absent from its JSDoc type. */
+const SLOTS: object = { soloSlots: 4 }
+
+/** The docs lane starts this same fast lane by itself. Real daemon, merge-batch and queue. */
+test('a head whose fast-lane gate failed does not share the next group', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rv-pilot-fast-lane-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const [state, repo] = [join(dir, 'state'), join(dir, 'repo')]
+  mkdirSync(state)
+  mkdirSync(repo)
+  const env: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_|NODE_TEST)/.test(k)),
+    ),
+    ...{ KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state, KOVO_TMPDIR: join(dir, 'tmp') },
+    ...{ KOVO_MERGE_NO_PUSH: '1', KOVO_NO_OPUS_REVIEW: '1', KOVO_NO_REMOTE_SYNC: '1' },
+    ...{ KOVO_MERGE_WARM_SLOTS: '0', KOVO_MERGE_BATCH_GATE_CMD: 'echo "not ok 1"; exit 1' },
+    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }),
+    ...{ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    ...{ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid' },
+    ...{ GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' },
+  }
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  git('init', '-q', '-b', 'main')
+  mkdirSync(join(repo, 'scripts'))
+  const manifest = '{"version":1,"files":["src/server/kernel/k.ts"]}\n'
+  writeFileSync(join(repo, 'scripts/kernel-manifest.json'), manifest)
+  writeFileSync(join(repo, 'README.md'), 'base\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'base')
+  git('switch', '-q', '-c', X)
+  writeFileSync(join(repo, 'README.md'), 'changed\n')
+  git('commit', '-q', '-am', 'docs')
+  const sha = git('rev-parse', 'HEAD')
+  git('switch', '-q', 'main')
+  const file = join(state, 'merge-train-queue.json')
+  enqueueBranch({ branch: X, sha, nonKernel: true }, { file, env })
+
+  const args = [DAEMON, '--fast-lane', X, '--repo', repo, '--no-push', '--remote-gate', 'local']
+  const r = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' })
+  const out = `${r.stdout}\n${r.stderr}`
+  assert.match(out, /FAST_LANE branch=agents\/x status=GATE_FAILED/, out)
+  assert.equal(readQueue(file).entries[0]?.state, 'queued', 'control: the train claims it next')
+
+  for (const [k, branch] of ['agents/v1', 'agents/v2'].entries())
+    enqueueBranch({ branch, sha: String(k + 1).repeat(40), nonKernel: true }, { file, env })
+  const claimed = (trainQueue.dequeueReadyBatch({ file, ...SLOTS }) as { branch: string }[]).map(
+    c => c.branch,
+  )
+  assert.ok(!claimed.includes(X) || claimed.length === 1, `claimed together: ${claimed.join(', ')}`)
 })

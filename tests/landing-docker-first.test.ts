@@ -4,7 +4,7 @@
  * merge-stream.sh in processes of their own, the check through `thenDockerSuites`, over one pool state with the real suite
  * runners and scheduler. Stand-ins: `ssh`, `scp`, `docker`, the probes, the pause between two picks, a suite's command.
  * The second group of cases takes what such a check gave through the real ledger, enqueue and claim: a branch with a failure
- * on record shares no batch until its container suites have passed once.
+ * on record shares a batch only on a whole check of its own head.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -350,7 +350,7 @@ function queue(t: TestContext) {
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   const at = { file, env }
   const record = (branch: string, s: string, result: PreEnqueueResult) =>
-    recordPreEnqueueVerdict(dir, { branch, sha: s, result })
+    recordPreEnqueueVerdict(dir, { branch, sha: s, result, askedAt: new Date().toISOString() })
   const enqueue = (branch: string, s: string) =>
     q.enqueueBranch({ branch, sha: s, nonKernel: true }, at)
   const claim = () => q.dequeueReadyBatch({ ...at, soloSlots: 4 })

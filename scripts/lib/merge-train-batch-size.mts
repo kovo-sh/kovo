@@ -32,8 +32,9 @@
  * (on 2027-01-02 twenty of them waited 47 minutes behind re-checks that found no node again), and never one with checked
  * tickets: that day 5 of 16 broke their batch, and no checked one of 9 did. A `containers_left` ticket
  * (every part of its check passed but the container suites, which gave way to a landing's) is not `unverified`: any number
- * of them group like `verified` ones, since the landing check runs the group's container suites. With a failure on the
- * branch's record it is admitted as `unverified` instead. An unverified one never holds the train: while it gates,
+ * of them group like `verified` ones, since the landing check runs the group's container suites. Once a gate or a
+ * container suite of a branch failed, a head of it groups only on a whole check of its own (branch-failure-record.mts),
+ * read at the claim. An unverified one never holds the train: while it gates,
  * a speculative batch or a critical ticket stacks on its candidate like on any head (merge-train-speculative.mts),
  * discarded if it fails. A ticket whose
  * check ran to no verdict and re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never
@@ -49,6 +50,11 @@
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
+import {
+  GATE_FAILURES as FAIL,
+  mayShareGroup,
+  readBranchFailures,
+} from './branch-failure-record.mts'
 import { checkNeverRan, isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
@@ -66,7 +72,6 @@ import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 export const PASS_RATE_WINDOW_MS = 60 * 60 * 1000
 
 const PASS: readonly string[] = [MERGE_STATUS.MERGED, MERGE_STATUS.PASS]
-const FAIL: readonly string[] = [MERGE_STATUS.GATE_FAILED, MERGE_STATUS.FAIL]
 
 /** Queue-entry fields the estimator reads (merge-train-queue.mjs entries carry all of them once settled). */
 export interface SettledTicket {
@@ -133,24 +138,6 @@ export function earlierGateFailure(
   if (!cur || cur.state === 'landed') return null
   const g = gateFailure(cur.failure)
   return g && g.sha !== sha ? cur.failure : null
-}
-
-/**
- * Did a gate fail an EARLIER head than `sha` of this unlanded ticket? Its `failure` holds the latest rejecting verdict only,
- * so a later conflict hides a gate failure there; the `requeues` rows keep every one until the branch lands.
- */
-export function earlierHeadFailedGate(
-  cur:
-    | { readonly state: unknown; readonly failure?: unknown; readonly requeues?: unknown }
-    | undefined,
-  sha: string,
-): boolean {
-  if (!cur || cur.state === 'landed') return false
-  if (earlierGateFailure({ state: cur.state, failure: cur.failure }, sha) !== null) return true
-  const rows = Array.isArray(cur.requeues) ? (cur.requeues as readonly Partial<RequeueRow>[]) : []
-  return rows.some(
-    r => r.prevState === 'failed' && FAIL.includes(String(r.prevStatus)) && r.prevSha !== sha,
-  )
 }
 
 /** `lane`'s first-try pass rate over tickets settled in (nowMs - windowMs, nowMs]. */
@@ -579,34 +566,42 @@ function lastGateHadNoVerdict(t: { readonly requeues?: unknown }): boolean {
   return last === ('infra_retry' satisfies SettleRequeueKind)
 }
 
+/** What a claim reads of a ticket to group it. */
+interface GroupableTicket {
+  readonly branch: string
+  readonly sha: string
+  readonly preEnqueue?: unknown
+  readonly requeues?: unknown
+  readonly priority?: unknown
+}
+
 /** Why a claim isolates a ticket (closed). */
 type SoloReason =
   | { readonly kind: 'pre_enqueue_no_verdict' }
   | { readonly kind: 'critical_gate_no_verdict' }
+  | { readonly kind: 'branch_failed'; readonly because: string }
   | Extract<GateFailureStanding, { readonly kind: 'rearmed_after_failure' }>
 
 /**
- * Why a claim isolates `t` wherever it stands (null: it groups): its pre-enqueue check ran to no verdict, or it was
- * re-armed after a failure. A ticket whose check never ran groups with its like (`isolateUnverified`).
+ * Why a claim isolates `t` wherever it stands (null: it groups): its pre-enqueue check ran to no verdict, its branch
+ * failed and this head has not passed a whole check since (`queueDir` holds the record), or it was re-armed after two
+ * failures. A ticket whose check never ran groups with its like (`isolateUnverified`) unless its branch failed before.
  */
-function soloReason(t: {
-  readonly preEnqueue?: unknown
-  readonly requeues?: unknown
-  readonly priority?: unknown
-}): SoloReason | null {
+function soloReason(t: GroupableTicket, queueDir: string): SoloReason | null {
   if (isUnverifiedTicket(t) && !checkNeverRan(t)) return { kind: 'pre_enqueue_no_verdict' }
+  const standing = mayShareGroup(readBranchFailures(queueDir, t.branch), t.sha)
+  if (standing.kind === 'alone') return { kind: 'branch_failed', because: standing.because }
   if (entryPriority(t) === 'critical') return null
   const g = gateFailureStanding(t)
   return g.kind === 'rearmed_after_failure' ? g : null
 }
 
 /**
- * Why the claim's lead `t` gates alone: `soloReason`, or it is a critical ticket whose last gate reached no verdict
+ * Why the claim's lead `t` gates alone: `why`, its `soloReason`, or it is a critical ticket whose last gate reached no verdict
  * (FIRST-P90-1225-10 a). Lead only: behind another critical lead such a ticket still groups, because leaving it queued
  * would let the batch's normal riders gate ahead of it.
  */
-function leadSoloReason(t: Parameters<typeof soloReason>[0]): SoloReason | null {
-  const why = soloReason(t)
+function leadSoloReason(t: GroupableTicket, why: SoloReason | null): SoloReason | null {
   if (why !== null || entryPriority(t) !== 'critical' || !lastGateHadNoVerdict(t)) return why
   return { kind: 'critical_gate_no_verdict' }
 }
@@ -617,6 +612,8 @@ function soloDetail(r: SoloReason): string {
       return 'reason=pre_enqueue_no_verdict (pre-enqueue check reached no verdict)'
     case 'critical_gate_no_verdict':
       return 'reason=critical_gate_no_verdict (its last gate reached no verdict)'
+    case 'branch_failed':
+      return `reason=branch_failed (${r.because})`
     case 'rearmed_after_failure':
       return (
         `reason=rearmed_after_failure failed=${r.failedSha.slice(0, 12)} status=${r.failedStatus} ` +
@@ -628,20 +625,20 @@ function soloDetail(r: SoloReason): string {
 }
 
 /** Does a claim isolate `t` wherever it stands, so that the next group never takes it (`soloReason`)? */
-export function gatesAlone(t: Parameters<typeof soloReason>[0]): boolean {
-  return soloReason(t) !== null
+export function gatesAlone(t: GroupableTicket, queueDir: string): boolean {
+  return soloReason(t, queueDir) !== null
 }
 
 /**
  * May waiting ticket `e` join the retest of a red batch (merge-batch-top-up.mts)? Only one that a claim would have grouped
  * with its checked members: not critical, nothing that gates alone.
  */
-export function mayJoinRetest(e: Parameters<typeof soloReason>[0]): boolean {
+export function mayJoinRetest(e: GroupableTicket, queueDir: string): boolean {
   return (
     entryPriority(e) !== 'critical' &&
-    soloReason(e) === null &&
     !isUnverifiedTicket(e) &&
-    !checkNeverRan(e)
+    !checkNeverRan(e) &&
+    soloReason(e, queueDir) === null
   )
 }
 
@@ -655,28 +652,23 @@ export function mayJoinRetest(e: Parameters<typeof soloReason>[0]): boolean {
  * The first groupable ticket decides whether the batch takes checked tickets or ones whose check never ran; the others
  * stay queued for the next claim, which stacks on this one. Critical tickets ride with either.
  */
-export function isolateUnverified<
-  T extends {
-    readonly branch: string
-    readonly preEnqueue?: unknown
-    readonly requeues?: unknown
-    readonly priority?: unknown
-  },
->(
+export function isolateUnverified<T extends GroupableTicket>(
   tickets: readonly T[],
   lastWasSolo: boolean,
+  queueDir: string,
 ): {
   readonly tickets: readonly T[]
   readonly line: string | null
   readonly isSolo: boolean
 } {
+  const own = tickets.map(t => ({ t, why: soloReason(t, queueDir) }))
   const lead = tickets[0]
-  const why = lead ? leadSoloReason(lead) : null
+  const why = lead ? leadSoloReason(lead, own[0]!.why) : null
   const givesWay =
     lastWasSolo &&
     lead !== undefined &&
     entryPriority(lead) !== 'critical' &&
-    tickets.some(t => soloReason(t) === null)
+    own.some(o => o.why === null)
   if (lead && why !== null && !givesWay)
     return {
       isSolo: true,
@@ -686,10 +678,9 @@ export function isolateUnverified<
           ? `CLAIM_SOLO_UNVERIFIED branch=${lead.branch} ${soloDetail(why)}`
           : null,
     }
-  const reasons = tickets.map(t => ({ t, why: soloReason(t) }))
-  const left = reasons.filter(r => r.why !== null)
+  const left = own.filter(r => r.why !== null)
   const criticalLeft = left.some(r => entryPriority(r.t) === 'critical')
-  const groupable = reasons.filter(r => r.why === null).map(r => r.t)
+  const groupable = own.filter(r => r.why === null).map(r => r.t)
   const isUnchecked = groupable[0] !== undefined && checkNeverRan(groupable[0])
   const grouped = groupable.filter(
     t => entryPriority(t) === 'critical' || (!criticalLeft && checkNeverRan(t) === isUnchecked),
