@@ -235,6 +235,7 @@ export function runOobTargetScope(
   if (lab === undefined) return OOB_DIRECT_TARGET
   return {
     kind: 'lab',
+    labRunId: lab.labRunId,
     origins: new Set(lab.origins.map(o => o.toLowerCase())),
     targetContainers: () => new Set(lab.targetContainerIds()),
     relay: lab.egressRelay,
