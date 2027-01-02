@@ -43,14 +43,12 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
 
 - **Breach → card (same turn), one cause per card:** whenever Merge Ops sees any SLO-table breach, it **must** post a `<pino-action>` proposal card in the same turn (not just log or narrate the breach). A card covers one cause: every new `SLO_BREACH` alert (still breached after an hour, a new leading cause, or 50% worse) needs a fresh diagnosis and card in the same turn. Two exceptions: a cause that already has a picked fix in flight (say so in one line), and a cause the act-first rule (§3) lets you fix in-lease (fix it now, then report it with a launch card).
 - **Monitor contract:** the monitor (`scratch/merge-ops/bin/mo-devbox-monitor.sh`) emits `SLO_BREACH <why>: SLO gate_p50=..s gate_p90=..s e2l_p50=..m e2l_p90=..m wait_p50=..m queued=N arrivals_1h=N landed_1h=N leading=<metric> x<ratio>` once a breach holds 15 min, then hourly, on a new leading cause, or when 50% worse; `SLO_OK` follows recovery, and `DEVBOX_CONSUMER_DOWN` fires if the systemd consumer `kovo-merge-queue-daemon.service` stays down for 2+ min. Queue truth: `merge-queue-daemon.mjs --status` (`TRAIN_STALL reasons=… holder=…`, `standing_consumer: pid=… | -`).
-- **Post-merge P0 auto-ownership (`≤ 3 min` claim SLA):** when a post-merge review records a P0,
-  `scripts/lib/post-merge-p0-dispatch.mts` automatically takes a single-owner PID claim (`<state>/post-merge-p0/<id>.pid`)
-  and dispatches one `fix-p0-<id>` fix-forward worker (`POST_MERGE_P0_OWNED` on confirmed start; any failure releases the
-  claim, ledgers `p0_dispatch_error`, and logs `POST_MERGE_P0_UNOWNED` to `<state>/merge-logs/post-merge-p0.log`).
-  `merge-queue-daemon.mjs --status` reports every open P0's age, owner stream, claim state, and `last_error`. Landing a
-  fix-forward commit with the `Fixes-post-merge: <id>` trailer auto-closes the P0 (`POST_MERGE_P0_CLOSED`); The consumer
-  retries unowned, dead and stalled claims with backoff (`P0_RETRY id=… next_in=…`). Merge Ops steps in when a P0
-  shows `next_in=never` or `claim=needs_owner`, or approaches `60 min` open age.
+- **Post-merge P0 auto-ownership (`≤ 3 min` claim SLA):** `scripts/lib/post-merge-p0-dispatch.mts` claims each P0 that
+  a review records and dispatches one `fix-p0-<id>` worker. A failed start logs `POST_MERGE_P0_UNOWNED` to
+  `<state>/merge-logs/post-merge-p0.log`, and the consumer retries unowned, dead and stalled claims with backoff
+  (`P0_RETRY id=… next_in=…`). `merge-queue-daemon.mjs --status` shows each open P0's age, owner, claim and `last_error`.
+  A landed `Fixes-post-merge: <id>` trailer closes the P0. Merge Ops steps in when a P0 shows `next_in=never` or
+  `claim=needs_owner`, or approaches `60 min` open age.
 
 ## 2. Operate loop (every tick)
 
