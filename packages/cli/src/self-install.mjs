@@ -33,7 +33,7 @@ import { CLI_VERSION, compareVersions, docsAddress, INSTALL_DIR, installSource, 
 
 /**
  * @typedef {{ kind: 'none' } | { kind: 'release', version: string } | { kind: 'git', ref: string, commit: string | null }} Present
- *   the Kovo in `~/.kovo/cli`; `none` also when its main files are missing
+ *   the Kovo in `~/.kovo/cli`; `none` also when its main files are missing, or its package.json is cut short: then it is replaced
  * @typedef {{ kind: 'installed', version: string }
  *   | { kind: 'updated', version: string, from: string }
  *   | { kind: 'repaired', version: string }
@@ -50,12 +50,24 @@ import { CLI_VERSION, compareVersions, docsAddress, INSTALL_DIR, installSource, 
 /** Without these a folder is no Kovo: what the installers check. */
 const MAIN_FILES = Object.freeze(['package.json', join('bin', 'kovo.mjs'), join('src', 'cli.mjs')])
 
+/** What the package in `cliDir` says of its version; null: its package.json is damaged, say by a power cut. @param {string} cliDir */
+function packageVersion(cliDir) {
+  const text = readFileSync(join(cliDir, 'package.json'), 'utf8')
+  try {
+    return String(JSON.parse(text).version)
+  } catch {
+    return null
+  }
+}
+
 /** @param {string} cliDir @returns {Present} */
 function presentKovo(cliDir) {
   if (!MAIN_FILES.every(file => existsSync(join(cliDir, file)))) return { kind: 'none' }
+  const version = packageVersion(cliDir)
+  if (version === null) return { kind: 'none' }
   const source = installSource(cliDir)
   if (source.kind === 'installed') return { kind: 'git', ref: source.ref, commit: source.commit }
-  return { kind: 'release', version: String(JSON.parse(readFileSync(join(cliDir, 'package.json'), 'utf8')).version) }
+  return { kind: 'release', version }
 }
 
 /** Every file under `dir`, relative to it. @param {string} dir @param {string} [under] @returns {string[]} */
@@ -518,7 +530,11 @@ function refuseOtherGlobal(ctx, argv) {
 export function installedDoes(ctx, flags, command, argv) {
   return onboardingCommand(ctx, flags, command, async emit => {
     const isSetup = command === 'setup'
-    if (!isSetup && presentKovo(join(ctx.homedir, '.kovo', 'cli')).kind === 'none') {
+    const kovoDir = join(ctx.homedir, '.kovo')
+    const cliDir = join(kovoDir, 'cli')
+    // An update that was cut off while it replaced the folder leaves only the launcher: that Kovo is installed again.
+    const isInstalled = [cliDir, launcherFile(ctx, join(kovoDir, 'bin'))].some(isTaken)
+    if (!isSetup && !isInstalled) {
       refuseOtherGlobal(ctx, argv)
       return null
     }
@@ -526,8 +542,6 @@ export function installedDoes(ctx, flags, command, argv) {
     if (process.getuid?.() === 0) {
       throw new CliError('Kovo is installed for one user, never for root.', { hint: 'Run the same line as your normal user, without sudo.' })
     }
-    const kovoDir = join(ctx.homedir, '.kovo')
-    const cliDir = join(kovoDir, 'cli')
     const endTurn = await takeTurn(join(kovoDir, 'run', 'install.lock'), ctx.sleep, () => {})
     let result
     try {

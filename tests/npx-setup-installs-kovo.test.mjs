@@ -895,6 +895,27 @@ esac
     assert.deepEqual([data.kind, data.cli.kind, data.cli.from], ['upgraded', 'updated', RELEASE])
   })
 
+  test('npx upgrade installs Kovo again when an update was cut off: its folder is gone, or its package.json cut short', async t => {
+    const cuts = [
+      cli => rmSync(cli, { recursive: true }),
+      cli => writeFileSync(join(cli, 'package.json'), ''),
+      cli => writeFileSync(join(cli, 'package.json'), '{"name":"@kovo-sh/cli","ver'),
+    ]
+    for (const cut of cuts) {
+      const home = homeWith(RELEASE)
+      const server = await serverIn(t, home, RELEASE)
+      cut(join(home, '.kovo', 'cli'))
+      const { status, data } = envelope(await npxAgain(t, home, NEWER, UPGRADE, server.env))
+      assert.deepEqual([status, data.cli?.kind], ['ok', 'installed'], data.message)
+      assert.equal(server.serverVersion(), NEWER)
+      assert.equal((await kovo(t, home, ['--version'])).stdout, `${NEWER}\n`)
+    }
+    const home = homeWith(RELEASE)
+    writeFileSync(join(home, '.kovo', 'cli', 'package.json'), '')
+    await npxAgain(t, home, NEWER, SETUP)
+    assert.equal((await kovo(t, home, ['--version'])).stdout, `${NEWER}\n`)
+  })
+
   test('npx upgrade during a scan updates the installed Kovo only, and both the same line and the installed one go on', async t => {
     for (const isForced of [true, false]) {
       const home = homeWith(RELEASE)
