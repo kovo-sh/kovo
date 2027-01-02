@@ -45,6 +45,7 @@ import type {
   WitnessDispatchOrder,
 } from '../../src/server/verify/coding-prove/prove-host-order.ts'
 import { TEST_SOURCE_REPO } from './source-repo.ts'
+import { valueOf } from './result-arms.ts'
 
 /** Round-end jar disposal of a test host whose transport keeps no round jars. */
 export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
@@ -362,13 +363,13 @@ export async function enterBarrierLikeTransport(
   const mutating = !PASSIVE_METHODS.has(req.method.toUpperCase())
   if (req.leaseToken !== undefined) {
     const base = { origin, leaseToken: req.leaseToken, workerId, signal }
-    const hop = await barrier.enterHop({ ...base, mode: 'EXCLUSIVE_PROVE', mutating })
+    const hop = valueOf(await barrier.enterHop({ ...base, mode: 'EXCLUSIVE_PROVE', mutating }))
     return () => hop.release()
   }
   const leaseToken = barrier.openLease({ origin, workerId: `${workerId}:hop` })
   const mode = mutating ? 'EXPLORE_MUTATION' : 'PASSIVE_READ'
   const base = { origin, leaseToken, workerId: `${workerId}:hop`, signal }
-  const hop = await barrier.enterHop({ ...base, mode })
+  const hop = valueOf(await barrier.enterHop({ ...base, mode }))
   return () => (hop.release(), barrier.releaseLease(leaseToken))
 }
 

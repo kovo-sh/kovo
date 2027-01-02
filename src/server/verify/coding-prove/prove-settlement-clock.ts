@@ -13,17 +13,20 @@
  * and phase end aborts any straggler. A hold the round lost (revoked, or a lease whose deadline cannot be read) arms
  * a zero budget: settlement never runs and the round rejects (fail closed), never settling an unquiesced window.
  */
-import type { OriginQuiesceHoldDeadline } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type {
+  LeaseGone,
+  OriginQuiesceHoldDeadline,
+} from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 
 type Counter = ((name: string, delta?: number) => void) | undefined
 
-/** One held round lease's deadline read: the barrier's answer, or the barrier error code that refused the read. */
+/** One held round lease's deadline read: the barrier's answer, or why the lease is gone. */
 export type SettlementHoldRead =
   | OriginQuiesceHoldDeadline
-  | { readonly kind: 'unreadable'; readonly code: string }
+  | { readonly kind: 'unreadable'; readonly code: LeaseGone['code'] }
 
 /**
  * The settlement phase's budget: the operator timeout, a shorter remaining exclusive hold, or `hold_lost` (a held lease

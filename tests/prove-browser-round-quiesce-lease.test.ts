@@ -44,6 +44,7 @@ import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const RUN = 'run-browser-round-lease'
 const ROUND_WORKER = 'prove-round-worker'
@@ -247,7 +248,7 @@ describe('browser proof subrequests ride the round quiesce lease', () => {
     assert.deepEqual(h.wire, ['POST /api/notes/query'])
     // The visit rides no session jar, yet its hop is judged and latched with the round's own.
     assert.deepEqual(h.roundIds, [roundSessionBrokerHandle(state.session)])
-    const snap = h.broker.snapshotQuiesceLease(RUN, hold.leaseToken)
+    const snap = valueOf(h.broker.snapshotQuiesceLease(RUN, hold.leaseToken))
     assert.equal(
       snap.holdsExclusive,
       true,
