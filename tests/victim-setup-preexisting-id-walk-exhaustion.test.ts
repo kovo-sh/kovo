@@ -142,7 +142,7 @@ interface TranscriptOpts {
   readonly setupText?: string
 }
 
-/** An unrelated principal's 2xx feed read before setup, then victim setup, anon control and principal_b read. */
+/** An unrelated principal's 2xx feed read before setup, then victim setup, and principal_b refused once, then served. */
 function transcript(id: string | number, o: TranscriptOpts = {}): HostTranscriptEntry[] {
   const path = `/api/notes/${id}`,
     resource = { id, ownerId: 'user_a', ...CREATE_BODY }
@@ -177,11 +177,11 @@ function transcript(id: string | number, o: TranscriptOpts = {}): HostTranscript
       arm: 'control',
       method: 'GET',
       pathAndQuery: path,
-      status: 401,
+      status: 403,
       timestampMs: 1500,
-      actor: null,
-      tenant: null,
-      json: { error: 'unauthorized' },
+      actor: 'user_b',
+      tenant: 'tenant_b',
+      json: { error: 'forbidden' },
     }),
     entry('ex_probe', {
       arm: 'probe',

@@ -46,6 +46,7 @@ export interface GatePlan {
   readonly mode: string
   readonly reason: string
   readonly scopedTestFiles: string[]
+  readonly runStrictScope: boolean
 }
 
 export interface GateLaneFixture {

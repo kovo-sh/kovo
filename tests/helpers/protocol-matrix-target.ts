@@ -505,7 +505,7 @@ const WEBSOCKET: WireProtocol = {
   prelude: `
   let wsId = 0
   const call = (who, method, params) =>
-    kovo.ws(who, '/ws', { messages: [{ jsonrpc: '2.0', id: ++wsId, method, params }] })
+    kovo.ws(who, { url: '/ws', messages: [{ jsonrpc: '2.0', id: ++wsId, method, params }] })
   const idOf = async r => JSON.parse(r.frames.find(f => f.direction === 'received').data).result.id
 `,
   decodeHttp: () => null,

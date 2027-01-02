@@ -531,6 +531,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       provisionLabPersonasAndCustody({
         runId,
         seeded: seededPersonas,
+        seededStanding: seedGeneration.standing,
+        operatorAccounts: parsedPersonas.length,
         ...(scanSentinel.mount ? { fsSentinel: scanSentinel.mount } : {}),
         emit: (kind, message, detail) => storage.event(runId, kind, message, detail),
       })

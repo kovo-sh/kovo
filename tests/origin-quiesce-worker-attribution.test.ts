@@ -43,6 +43,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { ok as answer } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'https://app.worker-attribution.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -100,7 +101,10 @@ function seamHarness() {
         const { brokerReq } = toBrokerRequest(egress, req, () => {})
         sent.push(brokerReq)
         const res = await broker.executeHttp(brokerReq, grant, AbortSignal.timeout(4_000))
-        return { status: res.status, exchangeId: `ex-${sent.length}`, headers: {}, bodyText: '' }
+        return answer({
+          ...{ status: res.status, exchangeId: `ex-${sent.length}` },
+          ...{ headers: {}, bodyText: '' },
+        })
       },
       v9ProveRoundBroker: { workerId: SESSION, broker },
     }),

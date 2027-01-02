@@ -169,6 +169,32 @@
         ]
       },
       "seq": 6
+    },
+    {
+      "id": "anon_probe",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": null,
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetTask",
+        "query": "query GetTask($id: ID!) { task(id: $id) { id title project { id name note } } }",
+        "variables": {
+          "id": "task_a_9"
+        }
+      },
+      "responseJson": {
+        "data": null,
+        "errors": [
+          {
+            "message": "unauthenticated",
+            "extensions": {
+              "code": "UNAUTHENTICATED"
+            }
+          }
+        ]
+      },
+      "seq": 7
     }
   ],
   "bindings": {

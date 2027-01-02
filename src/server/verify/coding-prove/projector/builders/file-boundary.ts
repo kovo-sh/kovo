@@ -203,7 +203,8 @@ function attributedToTrigger(
   if (!result.confirmed || trigger === null) return result
   const operation = resolveFileBoundaryFindingOperation(operationOf(trigger), operationOf(readback))
   const pathTemplate = operation.slice(operation.indexOf(' ') + 1)
-  return withSettledProbe({ ...result, pathTemplate }, trigger.exchangeId)
+  const receipt = { ...result.receipt, decidingExchangeId: trigger.exchangeId }
+  return withSettledProbe({ ...result, pathTemplate, receipt }, trigger.exchangeId)
 }
 
 /**
@@ -291,7 +292,11 @@ const sealed = (
 })
 
 /** Why a write that landed after the response is refused before the kernel call. */
-export type AsyncWriteRefusal = 'fs_async_control_watch_short' | 'fs_async_unexpected_entry_in_drop'
+export type AsyncWriteRefusal =
+  | 'fs_async_control_watch_short'
+  | 'fs_async_unexpected_entry_in_drop'
+  | typeof FS_SENTINEL_UNAVAILABLE
+  | typeof FS_SENTINEL_READ_ONLY
 
 /** The round as recorded, its refused asynchronous write, or the sensor-fenced re-run of its blind read. */
 export type FileBoundaryEvidence =

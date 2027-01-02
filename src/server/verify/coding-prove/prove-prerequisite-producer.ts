@@ -165,6 +165,7 @@ export function shapePrerequisiteOmission(
   return {
     request: { family: 'protocol_state', input: { oracle: 'prerequisite_omission', input } },
     cited,
+    probe: oTerminal,
     vulnClass: 'business_logic',
     ...(boundary.premiseGap ? { premiseGap: boundary.premiseGap } : {}),
   }

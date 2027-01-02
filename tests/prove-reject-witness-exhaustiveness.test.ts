@@ -54,6 +54,7 @@ const KINDS = {
   session_cookie_custody_gap: true,
   grant_window_intruder: true,
   canary_echo_exchanges: true,
+  phase_attribution_gap: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 const ALL_ROUND_REJECT_KINDS = Object.keys(KINDS) as RoundRejectKind[]
@@ -239,6 +240,8 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         kind,
         echoes: [{ exchangeId: 'hx-3', persona: 'anon', method: 'PUT', path: 'T/records/1' }],
       }
+    case 'phase_attribution_gap':
+      return { kind, phase: 'probe', refusal: { kind: 'mixed_jar_lineage', jars: ['T-a', 'T-b'] } }
     case 'unwitnessed':
       return { kind }
     default:
@@ -264,8 +267,8 @@ const roleGap: RolePremiseGapFacts = {
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 34 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 34)
+  it('the closed union has exactly 35 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 35)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

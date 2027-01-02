@@ -79,7 +79,10 @@ const json = { 'content-type': 'application/json' }
 await kovo.control(() => post(victim, 'ctl-name-1', ${notes.control}, { ...json, 'x-csrf-token': token }))
 await kovo.control('unauthControl', () => post(kovo.users.anon, 'anon-name-1', ${notes.anon}, json))
 await kovo.probe(
-  () => post(victim, mark, ${notes.probe}, { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }),
+  () => post(victim, mark, ${notes.probe}, {
+    origin: 'https://fixture-d.invalid', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+    'content-type': 'text/plain',
+  }),
   { observe: () => victim.fetch('/profile') },
 )`
 

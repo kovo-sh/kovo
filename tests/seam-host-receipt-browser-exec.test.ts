@@ -219,7 +219,6 @@ describe('2-round reflected browser_exec receipt persistence', () => {
     })
     assert.ok(h.persist(receipt({})), 'the admissible shape persists')
     for (const target of [
-      { kind: 'last_cited_exchange' },
       { kind: 'probe_exchange', exchangeId: 'r2-recorded' },
       { kind: 'unattributed' },
     ] as const) {

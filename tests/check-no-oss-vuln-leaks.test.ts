@@ -1,5 +1,5 @@
 // `scripts/check-no-oss-vuln-leaks.mts` real process against a throwaway git repo (<2s): commit messages of
-// `merge-base(--base, HEAD)..HEAD` come from ONE `git log -z` (HEAD alone when the range is empty), and an untracked
+// `merge-base(--base, HEAD)..HEAD` are read (HEAD alone when the range is empty), and an untracked
 // (unignored) `plans/` file fails exactly like a tracked one.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -60,6 +60,23 @@ test('every commit message in the branch range is scanned, not only HEAD', t => 
   assert.doesNotMatch(r.stderr, new RegExp(`commit ${git('rev-parse', 'HEAD').slice(0, 12)}`))
 })
 
+test('what one commit of the branch adds and a later one deletes is still a hit in that commit', t => {
+  const { dir, git, run } = repo(t)
+  git('checkout', '-q', '-b', 'feat')
+  mkdirSync(join(dir, 'plans'))
+  writeFileSync(join(dir, 'plans', 'x.md'), 'ledger\n')
+  writeFileSync(join(dir, 'a.ts'), `export const a = 1\n// ${CASE_ID}\n`)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'add')
+  git('rm', '-q', '-r', 'plans', 'a.ts')
+  git('commit', '-q', '-m', 'remove')
+  const r = run()
+  assert.equal(r.status, 1, r.stdout)
+  const at = `FAIL commit ${git('rev-parse', 'HEAD~1').slice(0, 12)} added`
+  assert.ok(r.stderr.includes(`${at} a.ts:2: disclosure-id ${CASE_ID.slice(2)}`), r.stderr)
+  assert.ok(r.stderr.includes(`${at} plans/x.md:0: plans`), r.stderr)
+})
+
 test('an untracked plans/ file fails closed; an ignored one does not', t => {
   const { dir, run } = repo(t)
   mkdirSync(join(dir, 'plans'))
@@ -76,11 +93,28 @@ test('--private-targets checks a multi-part name in both its dash-joined and com
   const targets = join(dir, '.git', 'private-targets.txt')
   writeFileSync(targets, '# synthetic\nZork Quux\n')
   assert.equal(run('--private-targets', targets).status, 0)
-  for (const spelling of ['zork-quux', 'zorkquux', 'ZorkQuux']) {
+  for (const spelling of ['zork-quux', 'zorkquux', 'ZorkQuux', 'Zork Quux']) {
     writeFileSync(join(dir, 'notes.md'), `see ${spelling} here\n`)
     git('add', 'notes.md')
     const r = run('--private-targets', targets)
     assert.equal(r.status, 1, `${spelling}: ${r.stdout}`)
     assert.match(r.stderr, /notes\.md:1 target-token zork/)
   }
+})
+
+test('bytes that are no text are no words, in the tree and in a commit', t => {
+  const { dir, git, run } = repo(t)
+  const targets = join(dir, '.git', 'private-targets.txt')
+  writeFileSync(targets, 'q7z\n')
+  git('checkout', '-q', '-b', 'feat')
+  const png = [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13]
+  const bytes = Buffer.from([...png, 0xf1, 0x02, 0x51, 0x37, 0x7a, 0x9c, 0x00, 0xe4])
+  writeFileSync(join(dir, 'shot.png'), bytes)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'add an image')
+  const clean = run('--private-targets', targets)
+  assert.equal(clean.status, 0, clean.stderr)
+  writeFileSync(join(dir, 'shot.txt'), 'see q7z\n')
+  git('add', '-A')
+  assert.equal(run('--private-targets', targets).status, 1)
 })

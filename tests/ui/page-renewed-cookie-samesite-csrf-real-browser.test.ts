@@ -72,7 +72,7 @@ function csrfProof(origin: string, sameSite: string | null) {
     beforeReadback: readback(4, 'ctl'),
     crossOriginProbe: arm(5, 'POST', 200, {
       ...{ ...victim, credentialCarrier: 'cookie', csrfToken: 'missing', requestOrigin: cross },
-      ...{ requestHeaders: { origin: cross, ...form } },
+      ...{ requestHeaders: { origin: cross, 'sec-fetch-site': 'cross-site', ...form } },
       ...{ requestJson: { name: CANARY }, responseJson: { ok: true } },
     }),
     afterReadback: readback(6, CANARY),

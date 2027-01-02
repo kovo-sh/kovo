@@ -49,9 +49,9 @@ export class SessionPins {
   }
 
   /** Pin (LRU-refresh) a session; the pin age restarts only when the session moves to a different provider. */
-  pin(key: string, providerId: string, now: number): void {
+  pin(key: string, profileId: string, now: number): void {
     const prior = this.entries.get(key)
-    const pinnedAtMs = prior?.providerId === providerId ? prior.pinnedAtMs : now
+    const pinnedAtMs = prior?.providerId === profileId ? prior.pinnedAtMs : now
     this.entries.delete(key)
     while (this.entries.size >= this.maxSessions) {
       const oldest = this.entries.keys().next()
@@ -59,7 +59,7 @@ export class SessionPins {
       this.entries.delete(oldest.value)
     }
     const shiftedForSaturation = prior?.shiftedForSaturation ?? false
-    this.entries.set(key, { providerId, pinnedAtMs, shiftedForSaturation })
+    this.entries.set(key, { providerId: profileId, pinnedAtMs, shiftedForSaturation })
   }
 
   /** Unpin a session. */

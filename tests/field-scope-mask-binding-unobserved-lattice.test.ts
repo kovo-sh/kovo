@@ -9,6 +9,7 @@ import test from 'node:test'
 import { buildEvidenceFactGraph, evaluateFieldScopeRls } from '../src/server/kernel/index.ts'
 import type { FieldScopeRlsClaim, RawFactExchangeInput } from '../src/server/kernel/index.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_bh64_7c2e9a4f1b6d3e80c5'
 const OBJ = 'emp-42'
@@ -75,7 +76,7 @@ const CLAIM: FieldScopeRlsClaim = {
 const run = (exchanges: readonly Ex[]) =>
   evaluateFieldScopeRls({
     graph: buildEvidenceFactGraph({
-      exchanges,
+      exchanges: withAnonControl(exchanges, 'bypass'),
       mintedCanaries: [
         {
           value: C,

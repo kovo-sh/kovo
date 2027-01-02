@@ -167,6 +167,32 @@
         ]
       },
       "seq": 6
+    },
+    {
+      "id": "anon_probe",
+      "method": "POST",
+      "path": "/graphql",
+      "persona": null,
+      "status": 200,
+      "requestBody": {
+        "operationName": "GetProject",
+        "query": "query GetProject($id: ID!) { project(id: $id) { id name owner { id email } } }",
+        "variables": {
+          "id": "prj_a_5120"
+        }
+      },
+      "responseJson": {
+        "data": null,
+        "errors": [
+          {
+            "message": "unauthenticated",
+            "extensions": {
+              "code": "UNAUTHENTICATED"
+            }
+          }
+        ]
+      },
+      "seq": 7
     }
   ],
   "bindings": {

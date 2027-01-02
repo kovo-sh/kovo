@@ -70,6 +70,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { beside } from './settlement-result.ts'
 
 const FAMILY = 'temporal_revocation'
 const MODE = 'same_surface_reuse'
@@ -379,7 +380,7 @@ export function settleTemporalSameSurface(
 ): RoundExecutionResult {
   const settled = settleSameSurface(core, state, input, ablation)
   return !settled.confirmed && ablation.kind === 'candidate'
-    ? { ...settled, temporalSubsetCandidate: ablation.subset }
+    ? beside(settled, { temporalSubsetCandidate: ablation.subset })
     : settled
 }
 
@@ -454,6 +455,7 @@ function settleSameSurface(
   )
   if (custodyGap !== null) return reject(custodyGap.code, custodyGap.hint)
   const arm = (role: TemporalRole): RecordedRoundExchange => arms.get(role)!
+  const marked = probeSlotOf([...arms.values()])
   const replayPath = normalizePathTemplate(arm('postRevokeReplay').path)
   const scoped = temporalRevocationScopeOf(revocationKind, r => arms.get(r)?.exchangeId)
   if (scoped.kind === 'refused')
@@ -490,6 +492,8 @@ function settleSameSurface(
         credentialAblation: credentials.kind,
         ...(boundary === null ? {} : { coldRestart: boundary.restart }),
       },
+      // The arm the script marked as its probe, else the revocation the round turns on.
+      decidingExchangeId: (marked.kind === 'one' ? marked.probe : revocation).exchangeId,
       exchangeIds: [...new Set([...arms.values(), ...ablationArms, ...boundaryArms])].map(
         a => a.exchangeId,
       ),

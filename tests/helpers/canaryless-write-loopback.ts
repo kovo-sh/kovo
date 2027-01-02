@@ -13,6 +13,10 @@ import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transpo
 import { responseWireRequestAttestationOf } from '../../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
+import {
+  type AccountStanding,
+  incompleteStanding,
+} from '../../src/server/runtime/lab/account-standing.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
@@ -101,7 +105,13 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
   } as ResolvedPersona
 }
 
-export async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string) {
+/** `accountStanding`: the run's record of who belongs where; without one the host knows nothing, as in most runs. */
+export async function prove(
+  t: Pick<TestContext, 'after'>,
+  twin: Twin,
+  script: string,
+  accountStanding: AccountStanding = incompleteStanding('no_set_up_record'),
+) {
   const origin = await startApp(t, twin)
   const grant: Grant = {
     origin,
@@ -121,6 +131,7 @@ export async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: s
   const counters = new Map<string, number>()
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    accountStanding,
     runId: 'run-r4d-08',
     targetOrigin: origin,
     onCounter: (name: string, delta = 1) =>

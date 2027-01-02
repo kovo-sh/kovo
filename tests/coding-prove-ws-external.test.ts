@@ -224,9 +224,8 @@ test('kovo.ws carries a script-composed graphql-transport-ws conversation with p
       oracle: 'tenancy_canary',
       script: `
         const tag = kovo.mint('victimCanary')
-        const r = await kovo.ws({
+        const r = await kovo.ws('alice', {
           url: kovo.args.wsUrl,
-          persona: 'alice',
           protocol: 'graphql-transport-ws',
           initMessage: { type: 'connection_init' },
           subscribeMessage: {
@@ -290,17 +289,16 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
       script: `
         // The broker attests alice's wire credential on an HTTP hop; the WS upgrade carries none of its own.
         await kovo.user('alice').fetch('/attest')
-        const r = await kovo.ws({
+        const r = await kovo.ws('alice', {
           url: '/graphql',
-          persona: 'alice',
           protocol: 'graphql-transport-ws',
           initMessage: { type: 'connection_init' },
           subscribeMessage: { id: '1', type: 'subscribe', payload: { query: 'subscription OnEvent { onEvent { n } }' } },
         })
         let offScope = 'none'
-        try { await kovo.ws({ url: 'ws://127.0.0.2:9/graphql', persona: 'alice' }) } catch (e) { offScope = e.code }
+        try { await kovo.ws('alice', { url: 'ws://127.0.0.2:9/graphql' }) } catch (e) { offScope = e.code }
         let badSubprotocol = 'dialed'
-        try { await kovo.ws({ url: '/graphql', persona: 'alice', protocol: 'a b' }) } catch { badSubprotocol = 'refused' }
+        try { await kovo.ws('alice', { url: '/graphql', protocol: 'a b' }) } catch { badSubprotocol = 'refused' }
         await kovo.user('alice').fetch('/report', { method: 'POST', json: {
           types: r.frames.filter(f => f.direction === 'received').map(f => JSON.parse(f.data).type),
           connected: r.connected,
@@ -376,7 +374,7 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
   const portless = hostFor(lb.origin, reportingSend([]), { onCounter: n => counted.push(n) })
   const scripted = await portless.runProofScript({
     oracle: 'tenancy_canary',
-    script: `await kovo.ws({ url: '/graphql', protocol: 'graphql-ws', subscribeMessage: 'subscription { a }' })`,
+    script: `await kovo.ws('anonymous', { url: '/graphql', protocol: 'graphql-ws', subscribeMessage: 'subscription { a }' })`,
   })
   assert.equal(scripted.confirmed, false)
   assert.equal(scripted.reasonCode, 'script_error')

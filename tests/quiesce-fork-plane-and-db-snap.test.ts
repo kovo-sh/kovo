@@ -45,6 +45,7 @@ import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -78,7 +79,7 @@ async function harness(t: TestContext, gate: number) {
   const runId = run.run.id
   const egress = realEgressContext(run)
   const { factLog } = egress
-  const transport = createV9BrokerTransport(egress)
+  const transport = answering(createV9BrokerTransport(egress))
   const forkDials = forks.map((f, i): RuntimeForkDial => ({
     ...{
       forkId: `kovo_fork_${i}`,

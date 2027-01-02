@@ -10,7 +10,7 @@ import { assertValidRunId } from '../../run-context.ts'
 import { CanaryBrokerListenerBase } from './canary-broker-listeners.ts'
 import { reportCanaryStageFailure } from './canary-broker-second-order.ts'
 import { dnsCallbackTokenOf, dnsTypeNameOf } from './canary-broker-dns.ts'
-import { callbackCaptureNotices } from './canary-broker-egress-capture.ts'
+import { callbackCaptureNotices, labRunIdOfScan } from './canary-broker-egress-capture.ts'
 import type { AttestedLabDnsQuery, LabDnsSink } from './canary-broker-lab-dns.ts'
 import { captureEvaluatedProductHit } from './canary-broker-product-witness.ts'
 import type {
@@ -316,12 +316,15 @@ export abstract class CanaryBrokerLedgerBase
   }
 
   /**
-   * Record one container-attested lab DNS query naming a token this broker minted for the peer's own run. An `inert` control is skipped: its
-   * `https://<token>.invalid/` URL exists to be looked up and go nowhere, so the lookup alone is not a callback.
+   * Record one container-attested lab DNS query naming a token this broker minted for a run that the peer's lab backs
+   * (booted or adopted). An `inert` control is skipped: its `https://<token>.invalid/` URL exists to be looked up and go
+   * nowhere, so the lookup alone is not a callback.
    */
   recordLabDnsQuery(query: AttestedLabDnsQuery): void {
     const token = dnsCallbackTokenOf(query.canonicalQname)
-    if (token === null || this.callbackRunId(token) !== query.peer.runId) return
+    const tokenRunId = token === null ? null : this.callbackRunId(token)
+    if (token === null || tokenRunId === null || labRunIdOfScan(tokenRunId) !== query.peer.runId)
+      return
     if (this.minted.get(token)?.carrierRole === 'inert') return
     const hit = captureEvaluatedProductHit(
       {
@@ -329,7 +332,7 @@ export abstract class CanaryBrokerLedgerBase
         ...{ peer: { kind: 'attested', ...query.peer }, plans: this.responsePlans },
         ...{ remoteIp: query.peerIp, receivedAtMs: this.now() },
       },
-      query.peer.runId,
+      tokenRunId, // the run that holds the token's plans and watched secrets, never the lab's id
     )
     this.appendHit(hit)
   }

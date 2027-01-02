@@ -18,6 +18,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
+import { PrincipalCustodyStore } from '../src/server/boundary/custody/principal.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
@@ -60,8 +61,10 @@ test('HostFactLog: buildWorkerView scrubs secrets via EgressSanitizer without mu
     allowedOrigins: [ORIGIN],
   })
   const sanitizer = createEgressSanitizer({
-    secrets: [{ value: 'vault_persona_secret_abc123', placeholder: '[persona:alice]' }],
-    capabilityVaults: [vault],
+    secrets: [
+      { value: 'vault_persona_secret_abc123', placeholder: '[persona:alice]' },
+      ...new PrincipalCustodyStore({ runId: 'run-immut-test', vault }).scrubDescriptors(),
+    ],
   })
 
   const factLog = new HostFactLog({ sanitizer })

@@ -4,17 +4,24 @@
  * engine with the app (`helpers/booted-lab-engine.ts`, reached through a `docker` on `PATH`) and the kernel's sensor daemon.
  *
  *   - Statements: what the sensor daemon saw SQLite prepare decides a query proof.
- *   - Callbacks: one from the target's container counts, one from another container of the lab does not.
+ *   - Callbacks: one from the target's container counts, one from another container of the lab or from another lab does
+ *     not. A name that the target looks up is recorded for the run, and tagged with the watched secret it carries.
  *   - Copies: a run that adopted the lab records their launches, and the sensors watch each before the run gets it.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, test, type TestContext } from 'node:test'
+import {
+  labEgressPreambleHeaderLine,
+  registerWatchedRunSecret,
+} from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
+import { dnsQnameForms } from '../src/server/boundary/transport/canary-broker-dns.ts'
+import { bridgeLabDnsQuery } from '../src/server/boundary/transport/canary-broker-lab-dns.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
@@ -23,6 +30,7 @@ import { sessionSeamRunFields } from '../src/server/orchestration/run-session-tu
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
+import { SINKHOLE_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
 import {
   bootedLabEngine,
@@ -34,22 +42,25 @@ import { fromTest } from './helpers/disposable.ts'
 import { dockerOnPath } from './helpers/docker-on-path.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loopback.ts'
+import { dnsQueryMessage } from './helpers/lab-dns-sinkhole.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { realRunStore, type RealRunStore } from './helpers/real-run-store.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 type Hook = Pick<TestContext, 'after'>
 
-/**
- * The run the lab is booted under, as the app does it; another one adopts the lab, as the CLI does it. Callbacks are proved on
- * the first alone: today none counts for a run that adopted its lab, whose egress listener signs them for the boot's id.
- */
+/** The run the lab is booted under, as the app does it; another one adopts the lab, as the CLI does it. */
 const OWNER = randomUUID()
+/** An adopter: `kovo scan` boots its lab under an id of its own and scans under another. */
+const ADOPTER = randomUUID()
 /** The sensors tell containers apart by their Linux control groups. */
 const skip = process.platform !== 'linux'
 const SESSION_HEADER = 'X-App-Session'
 let engine: BootedLabEngine
 let origin = ''
+/** Where the lab stores its own events, each under the id it was booted under. */
+let labStore: RealRunStore
 /** Where the callback listener of the run is; a relay outside Kovo forwards to it what the lab's egress listener lets out. */
 let callbackPort = 0
 /** What the app does with a request, and what it answers with in `said`; each test sets its own. */
@@ -100,7 +111,8 @@ before(async () => {
     env[Symbol.dispose]()
     rmSync(dir, { recursive: true, force: true })
   })
-  origin = (await startWebLab(runner, dir, { runId: OWNER })).origin
+  labStore = realRunStore(end => ofFile.after(end), { runs: [OWNER] })
+  origin = (await startWebLab(runner, dir, { runId: OWNER, storage: labStore.store })).origin
 })
 
 /** Drives the session of `runId` on the lab, its sensors and services bound as a scan binds them. */
@@ -141,6 +153,35 @@ async function scan<R>(
   }
 }
 
+/** Looks `name` up the way the app in `from` does: the lab's sinkhole relays the query with the address it saw. */
+const lookUp = (from: Launched, name: string): Promise<void> =>
+  new Promise((done, failed) => {
+    const [endpoint] = from.endpoints.values()
+    const query = dnsQueryMessage(name)
+    const head = Buffer.alloc(11)
+    head.set([1, ...(endpoint?.ip ?? '').split('.').map(Number)])
+    for (const [i, n] of [40_000, 53, query.length].entries()) head.writeUInt16BE(n, 5 + 2 * i)
+    const { Source: dir } = engine.relayOf('net-sinkhole').mounts[0] ?? {}
+    const socket = connect(join(String(dir), SINKHOLE_SOCKET_FILE))
+    socket.on('connect', () => socket.write(Buffer.concat([head, query])))
+    socket.on('data', () => socket.end()).on('error', failed)
+    socket.on('close', () => done())
+  })
+
+/** A container with the same id in the lab booted under `labRunId`: that lab's listener signs what it sends. */
+const inLab = (self: Launched, labRunId: string): Launched => ({
+  ...self,
+  fetchOut: async url => {
+    const line = labEgressPreambleHeaderLine({ runId: labRunId, containerId: self.id, connId: 'c' })
+    const [name = '', value = ''] = line.trim().split(': ')
+    const { pathname } = new URL(url)
+    const answer = await fetch(`http://127.0.0.1:${callbackPort}${pathname}`, {
+      headers: { [name]: value },
+    })
+    return `HTTP/1.1 ${answer.status}\r\n\r\n${await answer.text()}`
+  },
+})
+
 /** The runtime an engine gets for `session`. */
 function boundSession(
   session: RunSession,
@@ -153,14 +194,16 @@ function boundSession(
   return { session, daemon, bridge: buildCodingSwarmRuntimeFromSeam(seam, session.run) }
 }
 
-describe('a proof on the lab itself', () => {
+const proofsOnTheLabBy = (runId: string) => () => {
+  /** One session shows the sensor's log; the callbacks are signed for a run, so each proves its own. */
+  const isCallbacksOnly = skip || runId !== OWNER
   let at: ReturnType<typeof boundSession>
   let finish: () => void = () => {}
   let scanned: Promise<unknown>
 
   before(async () => {
     await new Promise<void>((opened, failed) => {
-      scanned = scan(ofFile, { runId: OWNER, kind: 'null' }, async now => {
+      scanned = scan(ofFile, { runId, kind: 'null' }, async now => {
         at = now
         const { canaryBroker } = now.session.graph
         const { port } = await canaryBroker.startListener({ host: '127.0.0.1', port: 0 })
@@ -208,14 +251,18 @@ describe('a proof on the lab itself', () => {
     })
   }
 
-  test('a statement that the sensor saw the input break out of confirms', { skip }, async t => {
-    const sqlOf = (q: string) => `SELECT id FROM items WHERE title = '${q}'`
-    const out = await search(t, q => ({ sql: sqlOf(q), bind: [] }))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.match(JSON.stringify(out.receipt), /statement_journal/)
-  })
+  test(
+    'a statement that the sensor saw the input break out of confirms',
+    { skip: isCallbacksOnly },
+    async t => {
+      const sqlOf = (q: string) => `SELECT id FROM items WHERE title = '${q}'`
+      const out = await search(t, q => ({ sql: sqlOf(q), bind: [] }))
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.match(JSON.stringify(out.receipt), /statement_journal/)
+    },
+  )
 
-  test('clean twin: a bound statement does not', { skip }, async t => {
+  test('clean twin: a bound statement does not', { skip: isCallbacksOnly }, async t => {
     const out = await search(t, q => ({ sql: 'SELECT id FROM items WHERE title = ?', bind: [q] }))
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
@@ -249,7 +296,7 @@ describe('a proof on the lab itself', () => {
     return out
   }
 
-  test('a callback from the container of the target confirms', async () => {
+  test('TP twin: a callback from the container of the target confirms', async () => {
     const out = await preview(self => self)
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
@@ -259,7 +306,58 @@ describe('a proof on the lab itself', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'oob_self_hit')
   })
-})
+
+  test('clean twin: a callback that another lab signed does not', async () => {
+    const out = await preview(self => inLab(self, randomUUID()))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'oob_self_hit')
+
+    const { canaryBroker } = at.session.graph
+    const { token, httpUrl } = canaryBroker.mintCanary(runId, 'another lab')
+    await inLab(engine.containerOf('web'), randomUUID()).fetchOut(httpUrl)
+    const peers = canaryBroker.checkCanary(token, { runId }).hits.map(hit => hit.peerAttestation)
+    assert.deepEqual(peers, [{ kind: 'unattested', reason: 'foreign_run' }])
+  })
+
+  test('a name that the target looks up is a callback of the run, unless another lab saw it', async () => {
+    const { canaryBroker } = at.session.graph
+    const { token } = canaryBroker.mintCanary(runId, 'lookup')
+    const hits = () => canaryBroker.checkCanary(token, { runId }).hits
+    const web = engine.containerOf('web')
+    const name = `${token}.callback.example`
+    const peer = { runId: randomUUID(), containerId: web.id, connId: 'c' }
+    bridgeLabDnsQuery({ ...dnsQnameForms(name), peer, peerIp: '10.88.0.9', qtype: 1 })
+    assert.deepEqual(hits(), [], 'another lab')
+
+    await lookUp(web, name)
+    const [hit, ...more] = hits()
+    assert.deepEqual(more, [])
+    assert.equal(hit?.protocol, 'dns')
+    assert.ok(hit.peerAttestation?.kind === 'attested', JSON.stringify(hit))
+    assert.equal(hit.peerAttestation.runId, OWNER)
+    assert.equal(hit.peerAttestation.containerId, web.id)
+  })
+
+  test('a looked-up name that carries a secret the run watches is tagged, and the secret cut out', async t => {
+    const secretOf = (owner: string) => {
+      const value = `s${randomUUID().replaceAll('-', '')}`
+      t.after(registerWatchedRunSecret(owner, { secretKind: 'fs_sentinel', value }))
+      return value
+    }
+    const [mine, others] = [secretOf(runId), secretOf(randomUUID())]
+    const seen = labStore.events('lab.net_sinkhole.witness').length
+    await lookUp(engine.containerOf('web'), `${mine}.${others}.example`)
+    const [witness, ...more] = labStore.events('lab.net_sinkhole.witness').slice(seen)
+    assert.deepEqual(more, [])
+    const secretSha256 = createHash('sha256').update(mine).digest('hex')
+    assert.deepEqual(witness?.detail.watchedSecrets, [{ secretKind: 'fs_sentinel', secretSha256 }])
+    assert.equal(witness.detail.runId, OWNER)
+    const stored = JSON.stringify(witness)
+    assert.ok(!stored.includes(mine) && !stored.includes(others), stored)
+  })
+}
+describe('a proof on the lab itself', proofsOnTheLabBy(OWNER))
+describe('a proof on a lab the run adopted', proofsOnTheLabBy(ADOPTER))
 
 test('the copies of an adopted lab are watched before the run gets them, and their launches recorded', async t => {
   onRequest = async () => {}

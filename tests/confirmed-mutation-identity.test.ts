@@ -101,7 +101,7 @@ async function harness(t: TestContext) {
       reasonCode: 'kernel_confirmed',
       exchangeIds: ids,
       oobEventIds: [],
-      target: { kind: 'last_cited_exchange' },
+      target: { kind: 'probe_exchange', exchangeId: ids.at(-1)! },
       settlement: 'two_round',
     })
     assert.ok(ref)

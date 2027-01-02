@@ -365,6 +365,7 @@ export class IsolatedSessionCache {
             personaHandle: input.personaHandle,
             origin: input.origin,
             headers: entry.headers,
+            loginObserved: generation.loginObserved,
             mintedAt: entry.mintedAt,
           })
         }
@@ -582,6 +583,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
         personaHandle,
         origin: initialOrigin,
         headers: refreshedHeaders,
+        loginObserved: [], // the re-login itself registered them
         mintedAt,
       })
     }

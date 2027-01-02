@@ -46,6 +46,7 @@ import type {
   LabPlantIdentityRefusalReason,
   LabPlantPersona,
 } from './lab-db-plant-startup.ts'
+import type { OrganisationReading } from './lab-db-account-organisations.ts'
 import { resolveTenantRoots } from './lab-db-plant-tenant-root.ts'
 
 export type IdentityOutcome =
@@ -633,6 +634,16 @@ export async function resolveIdentities(
   personas: readonly LabPlantPersona[],
   signal: AbortSignal,
 ): Promise<IdentityOutcome[]> {
+  return (await readIdentities(plant, graph, personas, signal)).outcomes
+}
+
+/** Each persona's identity outcome with the organisations the same walk read (both aligned with `personas`). */
+export async function readIdentities(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  personas: readonly LabPlantPersona[],
+  signal: AbortSignal,
+): Promise<{ outcomes: IdentityOutcome[]; organisations: OrganisationReading[] }> {
   const principals = [
     ...new Set(
       [...graph.tables.values()].flatMap(t =>
@@ -642,10 +653,10 @@ export async function resolveIdentities(
   ].sort()
   // No declared FK anywhere: no table is a principal, so nothing is attributable (never a soft-FK guess on key shapes).
   if (principals.length === 0)
-    return personas.map((): IdentityOutcome => ({
-      kind: 'refused',
-      reason: 'no_declared_fk_graph',
-    }))
+    return {
+      outcomes: personas.map(() => ({ kind: 'refused', reason: 'no_declared_fk_graph' })),
+      organisations: personas.map(() => ({ kind: 'ambiguous' })),
+    }
   const all = personas.map((_, persona) => persona)
   const principal = await resolveExact(plant, graph, principals, personas, all, valuesOf, signal)
   const credential = await resolveCredentials(plant, graph, principals, personas, signal)
@@ -665,7 +676,11 @@ export async function resolveIdentities(
     signal,
   )
   const walkOf = new Map(rows.map(({ at }, i) => [at, walked[i]!]))
-  return staged.map((o, at): IdentityOutcome => {
+  const organisations = staged.map((o, at): OrganisationReading => {
+    if (o.kind === 'row') return walkOf.get(at)!.organisations
+    return { kind: o.reason === 'identity_unresolved' ? 'unresolved' : 'ambiguous' }
+  })
+  const identities = staged.map((o, at): IdentityOutcome => {
     if (o.kind === 'refused') return o
     const walk = walkOf.get(at)!
     return walk.kind === 'shared'
@@ -676,4 +691,5 @@ export async function resolveIdentities(
         }
       : { kind: 'row', row: o.row, facets: o.facets, tenantRoots: walk.roots }
   })
+  return { outcomes: identities, organisations }
 }

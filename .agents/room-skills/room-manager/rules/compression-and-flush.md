@@ -33,7 +33,7 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
   3. **Auto-diagnose the first completed `FN`** immediately via read-only forensics (`file:line` + failure class) without waiting for a wave barrier.
 - **If** selecting a model/provider tier for verification, **then** climb this order (preserving `0.0%` clean-twin FP, R3-05, Bitter-Lesson, and off-`local` benchmarks):
   1. `$0` (Rung 1 loopback guards and kernel fuzzer, Rung 2 cassette replay) — for `<20s` wall-clock speed
-  2. Healthy free-tier priority pool (`Azure -> OpenScale -> ...`, DeepSeek Flash)
+  2. Healthy free DeepSeek Flash endpoints
   3. Cheap OpenRouter DeepSeek Flash: on any stall or timeout, also mid-run, fail over at once (another healthy free endpoint, else this tier) with deadline credit, so stall wait never consumes execution budget
 - **If** launching micro-apps or benchmark sweeps, **then** **never run them on `local`** — always schedule off-`local` onto headless remote pool workers (via `scripts/run-micro-exercises.ts --remote auto` / `scripts/pool-scheduler.mjs`).
 
