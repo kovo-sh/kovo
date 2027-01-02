@@ -2,7 +2,7 @@
 // say which program it is (no `ps`, a PowerShell that fails), Kovo must leave that program alone.
 // Windows and macOS are played here by the answer of their own question program; the records, programs and signals are real.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
@@ -10,8 +10,11 @@ import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { signalJob } from '../packages/cli/src/background-job.mjs'
+import { startForTest } from './helpers/spawn-async.ts'
 
-const MODULE = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '../packages/cli/src/background-job.mjs')).href
+const MODULE = pathToFileURL(
+  join(dirname(fileURLToPath(import.meta.url)), '../packages/cli/src/background-job.mjs'),
+).href
 
 /** Runs in its own process, because the CLI reads the platform once, when it is loaded. */
 const COMMAND = `
@@ -56,15 +59,28 @@ const groupRuns = pid => {
 function signalledBy(t, { platform, ending, answer, recorded, late = '' }) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-stranger-'))
   // With a program of its own, as a job has docker and compose.
-  const program = spawn('sh', ['-c', 'sleep 300 & wait'], { detached: true, stdio: 'ignore' })
-  t.after(() => {
-    if (groupRuns(program.pid)) process.kill(-program.pid, 'SIGKILL')
-    rmSync(dir, { recursive: true, force: true })
-  })
+  const own = { cwd: tmpdir(), env: process.env }
+  const { child: program } = startForTest(t, 'sh', ['-c', 'sleep 300 & wait'], own)
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const asks = join(dir, SYSTEMS[platform].asks)
-  writeFileSync(asks, answer === null ? '#!/bin/sh\necho "not available" >&2\nexit 1\n' : `#!/bin/sh\n${late}\necho "${answer}"\n`)
+  writeFileSync(
+    asks,
+    answer === null
+      ? '#!/bin/sh\necho "not available" >&2\nexit 1\n'
+      : `#!/bin/sh\n${late}\necho "${answer}"\n`,
+  )
   chmodSync(asks, 0o700)
-  const args = ['--input-type=module', '-e', COMMAND, '--', platform, ending, join(dir, 'home'), String(program.pid), recorded]
+  const args = [
+    '--input-type=module',
+    '-e',
+    COMMAND,
+    '--',
+    platform,
+    ending,
+    join(dir, 'home'),
+    String(program.pid),
+    recorded,
+  ]
   const env = { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir }
   const run = spawnSync(process.execPath, args, { encoding: 'utf8', env })
   assert.equal(run.status, 0, run.stderr)
@@ -83,13 +99,27 @@ for (const [platform, { started, earlier }] of Object.entries(SYSTEMS))
         while (groupRuns(pid)) await delay(5, undefined, { signal: t.signal })
       })
       test('another program that has the pid now is left alone when the system says so', t => {
-        const { signalled } = signalledBy(t, { platform, ending, answer: started, recorded: earlier })
+        const { signalled } = signalledBy(t, {
+          platform,
+          ending,
+          answer: started,
+          recorded: earlier,
+        })
         assert.deepEqual(signalled, [])
       })
       test('another program that has the pid now is left alone when the system does not answer', t => {
-        const { signalled, answer, waited, left } = signalledBy(t, { platform, ending, answer: null, recorded: earlier })
+        const { signalled, answer, waited, left } = signalledBy(t, {
+          platform,
+          ending,
+          answer: null,
+          recorded: earlier,
+        })
         assert.deepEqual(signalled, [])
-        assert.deepEqual([waited, left], [0, 'running'], 'nothing is waited for, and the record stays')
+        assert.deepEqual(
+          [waited, left],
+          [0, 'running'],
+          'nothing is waited for, and the record stays',
+        )
         if (ending === 'one job') assert.equal(answer.kind, 'outlived')
         else assert.deepEqual(answer.stopped, [])
         assert.match(String(answer.unsure), /the system does not say whose process that is/)

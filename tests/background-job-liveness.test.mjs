@@ -159,7 +159,11 @@ test('a recycled pid reads crashed: the pid answers but names a process with ano
     { kill: p => signalled.push(p), isAlive: () => true },
     'by the test',
   )
-  assert.deepEqual([stopped, signalled], [{ stopped: [], unsure: [] }, []], 'the unrelated process is never signalled')
+  assert.deepEqual(
+    [stopped, signalled],
+    [{ stopped: [], unsure: [] }, []],
+    'the unrelated process is never signalled',
+  )
 })
 
 test('the end of a job of another version gives way to a new job, and its told mark hides no end of this one', async t => {
