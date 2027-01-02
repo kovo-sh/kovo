@@ -32,6 +32,8 @@ interface OffLoopDeps {
   readonly env: NodeJS.ProcessEnv
   readonly say: Say
   readonly abort: { readonly children: Set<ChildProcess> }
+  /** What MERGE_START names instead of `branch=<branch>`. */
+  readonly label?: string
 }
 interface LandingPlan {
   readonly repoRoot?: string
@@ -40,7 +42,7 @@ interface LandingPlan {
 }
 
 /**
- * One `merge-stream.sh <branch>` re-merge (the `--target-branch` lander) as an ASYNC child in its own process
+ * One `merge-stream.sh <branch>` run (the `--target-branch` re-merge, a `--promote-main`) as an ASYNC child in its own process
  * group: the dispatcher's event loop (pool-lease heartbeats, SIGTERM) keeps running for the whole gate, and the
  * child joins `abort.children` so a DAG abort kills its group. The finished result is parsed by the ONE
  * merge-stream outcome path (`mergeStreamOutcome`, fed by the shared async collector `spawnCollect`).
@@ -48,9 +50,9 @@ interface LandingPlan {
  */
 export async function runMergeStreamOffLoop(
   branch: string,
-  { repoRoot, env, say, abort }: OffLoopDeps,
+  { repoRoot, env, say, abort, label }: OffLoopDeps,
 ): Promise<MergeStreamOutcome> {
-  const [file, args, opts] = mergeStreamSpawnArgs(branch, { repoRoot, env, say })
+  const [file, args, opts] = mergeStreamSpawnArgs(branch, { repoRoot, env, say, label })
   let child: ChildProcess | null = null
   const onChild = (c: ChildProcess) => abort.children.add((child = c))
   const r = await spawnCollect(file, args, { ...opts, detached: true, onChild })

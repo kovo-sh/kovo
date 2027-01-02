@@ -114,6 +114,7 @@ describe('(1) persona order: a flat elevated tier orders on the wire only', () =
   })
   const port = (witnesses: ReturnType<typeof witness>[], labels: Record<string, string> = raw) =>
     createPersonaRankPort({
+      vetoWitnesses: [],
       roleOf: p => roles[p] ?? null,
       rawRoleOf: p => labels[p] ?? null,
       witnesses,

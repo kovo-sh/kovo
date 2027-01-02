@@ -2,7 +2,10 @@
  * Two real parts of a prove host (`testProveHostCore`) whose round was recorded ahead of the test: the run's fact log, and its
  * ledger of who was refused what another account of the same tenant was served.
  */
-import { createRoleWitnessPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
+import {
+  createForkRoleWitnessPort,
+  createRoleWitnessPort,
+} from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../../src/server/host-fact-log.ts'
 import type {
@@ -29,9 +32,11 @@ export interface RecordedDenial {
   readonly refused: string
 }
 
-/** The role witnesses of a run whose ledger saw these denials, and nothing else. */
-export function recordedDenials(denials: readonly RecordedDenial[] = []): ProveRoleWitnessPort {
-  const ledger = new LiveRoleDenialLedger({})
+/** `ledger` sees both hops of each denial, in this order. */
+export function feedDenials(
+  ledger: LiveRoleDenialLedger,
+  denials: readonly RecordedDenial[],
+): void {
   denials.forEach(({ tenant, origin, path, served, refused }, i) => {
     const hop = {
       ...{ tenant, origin, method: 'GET', pathAndQuery: path },
@@ -46,7 +51,29 @@ export function recordedDenials(denials: readonly RecordedDenial[] = []): ProveR
       ...{ status: 403, responseBody: '{"error":"forbidden"}' },
     })
   })
+}
+
+/** The role witnesses of a run whose ledger saw these denials, and nothing else. */
+export function recordedDenials(denials: readonly RecordedDenial[] = []): ProveRoleWitnessPort {
+  const ledger = new LiveRoleDenialLedger({})
+  feedDenials(ledger, denials)
   return createRoleWitnessPort(ledger)
+}
+
+/** The role witnesses of a round on its own fork: `fork` happened there, `live` on the live target. */
+export function forkRecordedDenials(
+  live: readonly RecordedDenial[],
+  fork: readonly RecordedDenial[],
+): ProveRoleWitnessPort {
+  const ledger = new LiveRoleDenialLedger({})
+  feedDenials(ledger, live)
+  const port = createForkRoleWitnessPort(ledger)
+  if (port.kind !== 'bound') throw new Error(port.reason)
+  const { witnesses } = port.open('fork-1')
+  const own = ledger.forks.ledgerOf('fork-1')
+  if (own === null) throw new Error('fork-1 has no ledger')
+  feedDenials(own, fork)
+  return witnesses
 }
 
 /** `fact` of a persona whose session cookies the target had first handed to a guest: the broker stamped them as a guest's. */

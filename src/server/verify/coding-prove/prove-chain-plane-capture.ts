@@ -38,6 +38,11 @@ import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { sha256Hex } from '../../composite-receipt.ts'
 import type { CausalEdgeBinding, HopReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { HostOobCallbackFact } from '../../host-fact-log.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import { asJson, repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
 import { formRecordOf } from '../../protocol/request-body-encoder.ts'
@@ -194,6 +199,26 @@ function bodyDocumentOf(doc: DeliveryDocument, where: string): unknown {
   return doc.body
 }
 
+/**
+ * The text of the scalar at `segs` of `doc`, the host reading of `wireText`. A number that is no safe integer (a 64-bit id)
+ * keeps the digits it crossed the wire with: the double in `doc` is already rounded, so its text would name another
+ * object. A document whose wire text gives no single spelling of that number refuses, never binds the rounded one.
+ */
+export function bindableScalarAt(doc: unknown, wireText: string, segs: readonly string[]): string {
+  const leaf = getJsonAtPath(doc, segs)
+  if (typeof leaf !== 'number' || !Number.isFinite(leaf) || Number.isSafeInteger(leaf))
+    return chainScalarOf(leaf)
+  const wire = parseWireJsonText(wireText.trim())
+  const tagged = wire.kind === 'unique' ? getJsonAtPath(spelledJsonReading(wire), segs) : undefined
+  const spelled = typeof tagged === 'string' ? readSpelledLeaf(tagged) : null
+  if (spelled?.valueType === 'json_number' && Number(spelled.spelling) === leaf)
+    return spelled.spelling
+  throw misuse(
+    'kovo.bindFromHop: chain_value_inexact_number: the value is a number too large or too precise to read exactly, and ' +
+      'the body is not one unambiguous JSON value that spells it',
+  )
+}
+
 /** The scalar at a structural delivery pointer (`''`: the address holds no single scalar). */
 function deliveryLeafOf(doc: DeliveryDocument, segs: readonly string[], where: string): string {
   const [root, ...rest] = segs
@@ -201,7 +226,7 @@ function deliveryLeafOf(doc: DeliveryDocument, segs: readonly string[], where: s
     const values = doc.headers.get(rest[0]!.toLowerCase()) ?? []
     return values.length === 1 ? values[0]! : ''
   }
-  if (root === 'body') return chainScalarOf(getJsonAtPath(bodyDocumentOf(doc, where), rest))
+  if (root === 'body') return bindableScalarAt(bodyDocumentOf(doc, where), doc.body, rest)
   if (root === 'links' && doc.links !== null && (rest.length === 1 || rest.length === 2)) {
     const index = Number(rest[0])
     const link = Number.isInteger(index) && index >= 0 ? doc.links()[index] : undefined

@@ -15,9 +15,11 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
+import { mergeLaneFields } from './coord-backlog-merge-lane.mts'
 import { moveRow, On } from './coord-backlog-row.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
+import type { TicketPriority } from './merge-train-priority.mts'
 import { generatedRawFactsLine, touchesRawFactsScope } from './raw-facts-justification.mts'
 import { WORKER_SELF_CHECK_VERIFICATION_LINE } from './worker-self-check-contract.mts'
 
@@ -83,6 +85,8 @@ export interface DagJob {
   why: string
   allowKernel?: true
   kernelReview?: true
+  /** The merge train's lane for the fix; absent = the dispatcher's default (`mergeLaneFields`). */
+  mergePriority?: TicketPriority
 }
 export interface CompiledDag {
   manifest: { title: string; jobs: DagJob[] }
@@ -745,6 +749,7 @@ export function compileDag(
       why: `coord-backlog ${i.id} from ${i.source} (${i.track} ${i.priority}/${i.urgency}${i.ref ? `, ref ${i.ref}` : ''})`,
       ...(kernel || i.allowKernel ? { allowKernel: true as const } : {}),
       ...(kernel ? { kernelReview: true as const } : {}),
+      ...mergeLaneFields(i),
     }
   })
   return { manifest: { title, jobs }, briefs }

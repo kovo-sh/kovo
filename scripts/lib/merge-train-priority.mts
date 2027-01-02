@@ -25,7 +25,8 @@
  * It never passes a ticket that waited longer: while an older one, lifted by its age boost, ranks above that lane, the
  * highest lane leads as usual (on 2026-12-26 tickets of 5 to 15 minutes gated twice ahead of `high` ones of 40).
  * `low` never takes that turn from a higher lane (a burst of background fixes would lead every other batch while
- * `high` waits): it fills spare slots, leads when nothing higher is ready, and its age boost lifts it to `normal`.
+ * `high` waits): it fills spare slots and leads when nothing higher is ready. Waiting never lifts a `low` ticket: who sets
+ * it asks to land after everyone else.
  *
  * Overdue P0 lead (P0-FIX-ORDER a): with no ticket enqueued `critical` waiting, a ready ticket that claims an OPEN,
  * non-deferred post-merge P0 past its 60 min resolve target leads the next batch, head or stacked, oldest P0 first, ahead of the
@@ -39,7 +40,8 @@
  * Fleet lanes (FLEET-PRIORITY-LANES): `p0|p1|p2|p3` (any case) alias `critical|high|normal|low` everywhere a priority
  * is accepted (kovo-dispatch `--priority` / `--merge-priority`, DAG `priority` / `mergePriority`, the queue CLI,
  * run-batch job `priority`). Age boost: a ticket/job that has waited `KOVO_PRIORITY_AGE_BOOST_SEC` (default 20m;
- * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood.
+ * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood. A `low`
+ * ticket of this queue does not climb (see above); a P3 job in the pool does.
  *
  * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue-store.mts `enqueueBranch`): a branch whose
  * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` trailers) is floored to `high`,
@@ -208,11 +210,12 @@ export function queueClockMs(entries: readonly QueuedTicket[]): number {
   }, Number.NaN)
 }
 
-/** Effective (age-boosted) lane of a queued ticket under `aging`, waiting since its `queueAgeStart`. */
+/** Effective (age-boosted) lane of a queued ticket under `aging`, waiting since its `queueAgeStart`. `low` stays `low`. */
 export function ticketLane(e: QueuedTicket, aging: LaneAging): TicketPriority {
   const at = Date.parse(queueAgeStart(e))
   const waited = Number.isFinite(at) && Number.isFinite(aging.nowMs) ? aging.nowMs - at : 0
-  return agedPriority(entryPriority(e), waited, aging.boostMs)
+  const own = entryPriority(e)
+  return own === 'low' ? own : agedPriority(own, waited, aging.boostMs)
 }
 
 type DrumTagged = QueuedTicket & { readonly drum?: unknown; readonly laneAdmission?: unknown }

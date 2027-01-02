@@ -5,6 +5,7 @@
  * fails on a previously authenticated account, degrades and fences the account (`persona_degraded`).
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   KeeperRefreshResult,
   PersonaSessionKeeper,
@@ -25,6 +26,7 @@ import { personaLoginKey } from './broker-session-generations.ts'
 import type { ForkBounce, ForkCarryKey, ForkLoginLatches } from '../auth/fork-session-contracts.ts'
 import { callerCarrierRejected } from './persona-caller-carrier.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
+import { siblingMintEscrow } from './persona-sibling-escrow.ts'
 
 /** A shared persona whose broker-wide re-auth reported no replayable refresh: its death is unrecoverable. */
 const NO_REFRESH_HANDLER: PersonaReauth = {
@@ -169,8 +171,11 @@ export async function runPersonaSessionSentinel(
     if (flight.kind === 'aborted') return { kind: 'aborted' }
     const result = flight.result
     const ok = result.kind === 'recovered'
-    if (ok && isolated && !flight.joined)
-      await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
+    if (ok && isolated && !flight.joined) {
+      const origin = requireCanonicalOrigin(x.initialOrigin)
+      const escrow = siblingMintEscrow(exchange.persona, origin, result.rebuilt)
+      await custody.probeSessionConcurrency(exchange, mintStartedAt, host, escrow)
+    }
     if (isolated) custody.isolatedRelogin(exchange, result, host)
     if (ok || isolated) return result
     if (result.kind === 'session_lives') return result

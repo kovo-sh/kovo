@@ -140,13 +140,12 @@ const ITEMS = {
     work: 'Straightforward per language: bundle the Tree-sitter grammar and map AST field roles.',
   },
   closedsrc: {
-    title: 'Closed-Source / No Repo Mount',
+    title: 'Apps Without Source Code',
     tier: 'none',
-    status: 'Unsupported for Tier 2 · High Recall Drop',
-    effort: 'Intentional / XL',
-    impact:
-      'Black-box scans still run Tier 1 proofs, but lose source-guided discovery and 100% of Tier 2 policy review (which requires live executable code citations).',
-    work: 'Tier 2 cannot cite policy code it cannot read. Black-box runs stay strictly on Tier 1.',
+    status: 'Not Supported · By Design',
+    effort: 'Intentional',
+    impact: 'Every scan reads the source code of your app. Kovo does not scan an app from its address alone.',
+    work: 'None planned. The source code lets Kovo start a private copy, find the routes, and review the intended access rules.',
   },
   extpolicy: {
     title: 'External Policy (Gateway / IaC)',
@@ -203,13 +202,13 @@ const ITEMS = {
     work: 'In local labs: Playwright virtual WebAuthn + seeded TOTP support. Live CAPTCHAs and anti-bot gates are intentionally never bypassed.',
   },
   prod: {
-    title: 'Production Live Scans',
+    title: 'Staging & Production Addresses',
     tier: 'none',
-    status: 'Read-Only Guardrail · High Recall Drop',
+    status: 'Refused · By Design',
     effort: 'Intentional Safety Boundary',
     impact:
-      'Production scans run strictly read-only, refuse state-changing proofs, cap at 10 RPS, pause for human approval on risky writes, and have zero DB sensors, private copies, or mocks.',
-    work: 'Deliberate safety guardrail ("won’t break prod"). Run an offline local lab or ephemeral staging clone for full recall.',
+      'Kovo tests a private copy of your app on your computer, never your live app. Bugs that exist only in the live setup, such as a wrong setting at your host, are not found.',
+    work: 'None planned. Start the lab from the same code that you deploy.',
   },
   grpc: {
     title: 'gRPC / Protobuf / Binary RPCs',
@@ -276,7 +275,7 @@ const ROWS = [
     full: [['graph10', 'TS/JS · Py · Java · Go · PHP · Rb · Rs · C# · C++']],
     part: [['langgap', 'Kotlin / Swift / Elixir / Scala / Dart']],
     none: [
-      ['closedsrc', 'Closed-Source (no repo)'],
+      ['closedsrc', 'No Source Code'],
       ['extpolicy', 'External Policy (IaC / WAF)'],
     ],
   },
@@ -291,7 +290,7 @@ const ROWS = [
     ],
     none: [
       ['webauthn', 'WebAuthn / MFA / CAPTCHA'],
-      ['prod', 'Production Live Scans'],
+      ['prod', 'Staging / Production'],
       ['grpc', 'gRPC / Binary RPCs'],
       ['wasmcrypto', 'Client WASM / E2EE'],
       ['asyncjobs', 'Async Crons / Batch'],
@@ -322,7 +321,7 @@ export class KovoCoverageMatrix extends HTMLElement {
           <div class="h-surf">Surface</div>
           <div class="h-full">Supported Today</div>
           <div class="h-part">Partial / In Progress</div>
-          <div class="h-none">On Roadmap (Not Yet Supported)</div>
+          <div class="h-none">Not Supported Today</div>
         </div>
         ${ROWS.map(
           r => `
