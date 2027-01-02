@@ -308,15 +308,13 @@ test('an agent shows it at the start, when a part ended, at the first finding, a
   assert.equal(isNew(9 * MINUTE, { spentUsd: 9 }), false, 'time and money alone are nothing new')
   assert.equal(isNew(9 * MINUTE, undefined, { findings: [FINDING] }), true)
   assert.equal(isNew(9 * MINUTE, undefined, { findings: [FINDING, FINDING] }), false)
-  const approval = id => ({
-    findings: [FINDING],
-    approvals: [{ id, status: 'pending', rationale: 'secret' }],
-  })
-  assert.equal(isNew(9 * MINUTE, undefined, approval('a')), true)
-  assert.equal(isNew(9 * MINUTE, undefined, approval('a')), false)
-  assert.equal(isNew(9 * MINUTE, undefined, approval('b')), true)
+  const spent = budgetUsd => ({ status: 'budget_paused', spentUsd: budgetUsd, budgetUsd })
+  const found = { findings: [FINDING] }
+  assert.equal(isNew(9 * MINUTE, spent(25), found), true)
+  assert.equal(isNew(9 * MINUTE, spent(25), found), false)
+  assert.equal(isNew(9 * MINUTE, spent(50), found), true)
   assert.equal(
-    isNew(9 * MINUTE, undefined, { findings: [FINDING] }),
+    isNew(9 * MINUTE, { ...RUNNING, budgetUsd: 100 }, found),
     false,
     'the user has answered',
   )
