@@ -49,8 +49,10 @@ export {
   isTypedForbiddenFact,
   isRefusedProbe,
   statesDataFreeRefusal,
+  stateLeavesOf,
   leafCarries,
 } from './wire-answer.ts'
+export type { StateReading } from './wire-answer.ts'
 export {
   servesAnonymously,
   servesWithoutCredential,

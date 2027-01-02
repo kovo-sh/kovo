@@ -5,7 +5,6 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { mayTargetAction } from '../../core/http/action-method.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
-import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
@@ -23,7 +22,12 @@ import { jsonScalarsIn } from './json-scalars.ts'
 import { perFact } from './per-fact-memo.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { settledQuestionOf } from './verdict-facts-shared.ts'
-import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
+import {
+  responseLeavesOf,
+  statusMayHaveLanded,
+  unreadCauseOf,
+  type UnreadCause,
+} from './wire-answer.ts'
 import { dominatesOnWire, isRestrictedOnWire } from './wire-peer-rank.ts'
 import { decodedRequestOf, principalOf } from './wire-request.ts'
 
@@ -214,25 +218,31 @@ const requestNamesOf = (f: KisFact): readonly NamedValue[] => [
   ...sentNamesOf(f),
 ]
 
-/**
- * What an answer names. `unread`: part of it was never read, so it may name anything besides what it still shows
- * (`shown`). `cut_off`: the host kept or walked only its start; `undecodable`: its bytes are no text the host reads.
- */
+/** What an answer names. `unread`: part of it was never read, so it may name anything besides what it still shows (`shown`). */
 type AnswerNames =
   | { readonly kind: 'read'; readonly names: readonly NamedValue[] }
   | {
       readonly kind: 'unread'
-      readonly why: 'cut_off' | 'undecodable'
+      readonly why: UnreadCause
       readonly shown: readonly NamedValue[]
     }
 
-/**
- * Whether the body of `f`, kept whole, was all read as text: a binary one only through an export codec, whose leaves carry a
- * `!` key. A body of no bytes is. A text with U+FFFD in it stands for bytes that were no text.
- */
-function isDecodedWhole(f: KisFact, leaves: ReadonlyMap<string, string>): boolean {
-  if (f.responseBinary === undefined) return !(f.responseBody ?? '').includes('\uFFFD')
-  return f.responseBinary.bodyBase64 === '' || [...leaves.keys()].some(key => key.startsWith('!'))
+/** Every value the leaves of an answer show (`answerNamesOf`). */
+function shownNamesOf(f: KisFact): readonly NamedValue[] {
+  const answer = responseLeavesOf(f)
+  switch (answer.kind) {
+    case 'json': {
+      const made: Referent = { ...pathNamesOf(f).bareId, reading: 'stated' }
+      return [...answer.leaves].map(([path, value]) => namedAt(f, path, value, made))
+    }
+    case 'markup':
+      return [...answer.leaves.values()].map(value => ({ value, ...UNNAMED }))
+    case 'undecodable':
+    case 'truncated':
+      return []
+    default:
+      return assertNever(answer, 'ResponseLeaves')
+  }
 }
 
 /**
@@ -241,29 +251,9 @@ function isDecodedWhole(f: KisFact, leaves: ReadonlyMap<string, string>): boolea
  * `{"ok":true}`) names nothing.
  */
 const answerNamesOf = perFact((f): AnswerNames => {
-  const answer = responseLeavesOf(f)
-  const isCut = carriesBrokerCutMark(f.responseHeaders)
-  const namesOf = (names: readonly NamedValue[], isWhole: boolean): AnswerNames => {
-    if (isCut) return { kind: 'unread', why: 'cut_off', shown: names }
-    return isWhole ? { kind: 'read', names } : { kind: 'unread', why: 'undecodable', shown: names }
-  }
-  switch (answer.kind) {
-    case 'json': {
-      const made: Referent = { ...pathNamesOf(f).bareId, reading: 'stated' }
-      const names = [...answer.leaves].map(([path, value]) => namedAt(f, path, value, made))
-      return namesOf(names, true)
-    }
-    case 'markup': {
-      const names = [...answer.leaves.values()].map(value => ({ value, ...UNNAMED }))
-      return namesOf(names, isDecodedWhole(f, answer.leaves))
-    }
-    case 'undecodable':
-      return namesOf([], isDecodedWhole(f, new Map()))
-    case 'truncated':
-      return { kind: 'unread', why: 'cut_off', shown: [] }
-    default:
-      return assertNever(answer, 'ResponseLeaves')
-  }
+  const names = shownNamesOf(f)
+  const why = unreadCauseOf(f)
+  return why === null ? { kind: 'read', names } : { kind: 'unread', why, shown: names }
 })
 
 /** The unread part of the answer of `f`, a served state change, may name anything (`AnswerNames`). */

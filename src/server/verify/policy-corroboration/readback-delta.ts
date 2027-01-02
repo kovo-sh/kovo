@@ -72,7 +72,6 @@ import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,
-  emptyJsonRootOf,
   graphqlDocumentsOf,
   isAnonymousKisFact,
   isAnonymousLoginBounce,
@@ -86,7 +85,9 @@ import {
   probeReachOf,
   requestTextOf,
   responseLeavesOf,
+  stateLeavesOf,
   statusMayHaveLanded,
+  type StateReading,
 } from './wire-facts.ts'
 
 /**
@@ -322,19 +323,6 @@ function isHeldByActedContainer(
   )
 }
 
-/**
- * The typed scalars a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf
- * ceiling. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: `[]`, not `null`.
- */
-export function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
-  if (carriesBrokerCutMark(f.responseHeaders)) return null
-  if (f.responseJson !== undefined) return scalarsWithinCeiling(f.responseJson)
-  const leaves = responseLeavesOf(f)
-  if (leaves.kind === 'json' || leaves.kind === 'markup')
-    return [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
-  return emptyJsonRootOf(f) === null ? null : []
-}
-
 /** The leaves every one of `still` shows with one value and every one of `moved` with another one (never a clock). */
 function movedLeavesOf(
   still: readonly (readonly ScalarLeaf[])[],
@@ -552,12 +540,31 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
 /** What a read that turned to gone shows of the probe's object: `part`, only a sub-resource of it (`showsPartOf`). */
 type GoneObject = ActedObject | 'part'
 
-/** What `before` served, by the names of its leaves; a whole binary body has none. `[]`: nothing that can be read whole. */
-export const servedStateOf = (
-  before: KisFact,
-  was: readonly ScalarLeaf[] | null,
-): readonly string[] =>
-  was?.map(([path]) => path.join('.')) ?? (completeBinaryOf(before) === null ? [] : ['$binary'])
+/** What `before` served, by the names of its leaves. `[]`: no record, or nothing that can be read whole. */
+export function servedStateOf(before: KisFact): readonly string[] {
+  const was = stateLeavesOf(before)
+  switch (was.kind) {
+    case 'state':
+      return was.leaves.map(([path]) => path.join('.'))
+    case 'no_state':
+      return []
+    case 'unread':
+      // A whole binary body is served state too, though it shows no leaf.
+      return completeBinaryOf(before) === null ? [] : ['$binary']
+    default:
+      return assertNever(was, 'StateReading')
+  }
+}
+
+/** What an answer that served something shows; `null`: the read was refused, or its record is gone. */
+const servedReadingOf = (f: KisFact): StateReading | null =>
+  outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null
+
+/** The leaves of every one of `reads`; `null`: one of them shows no state, so together they show no change. */
+function allLeavesOf(reads: readonly KisFact[]): readonly (readonly ScalarLeaf[])[] | null {
+  const views = reads.map(servedReadingOf)
+  return views.every(view => view?.kind === 'state') ? views.map(view => view.leaves) : null
+}
 
 /**
  * The object the probe acted on is gone. One it only named by an id it sent, or whose part alone was read, must have stood
@@ -631,6 +638,8 @@ export function quietViewsOf(
   if (!quiet(before, after)) return null
   const earlier = befores.filter(f => f !== before && quiet(f, after))
   if (!earlier.some(f => precedes(f, before))) return null
+  // The errors of an answer without data are no list of records.
+  if ([before, after].some(f => stateLeavesOf(f).kind === 'no_state')) return null
   const [shown, changed] = [jsonViewOf(before), jsonViewOf(after)]
   if (shown === undefined || changed === undefined) return null
   const drift = measuredDriftOf(shown, earlier.map(jsonViewOf))
@@ -715,13 +724,12 @@ export function firstDeltaOf(
     const deltaOf = (): readonly string[] => {
       if (isGone(after)) {
         const isPart = isAlone && acted === 'unnamed' && showsPartOf(before, probe)
-        return isDeleted(isPart ? 'part' : acted, window) ? servedStateOf(before, was) : []
+        return isDeleted(isPart ? 'part' : acted, window) ? servedStateOf(before) : []
       }
-      if (was === null) return []
-      const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
-      if (now === null) return []
+      const now = servedReadingOf(after)
+      if (was.kind !== 'state' || now?.kind !== 'state') return []
       // A value that only changed its place was there before: a new order is the probe's only over quiet reads, below.
-      const written = isNamed && newOrder === null ? writtenLeavesOf(was, now, credited) : []
+      const written = isNamed && newOrder === null ? writtenLeavesOf(was.leaves, now.leaves, credited) : []
       if (written.length > 0 || (acted === 'unnamed' && !isHeld)) return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
@@ -729,12 +737,14 @@ export function firstDeltaOf(
       const earlier = quietWith(before, befores)
       if (!earlier.some(f => precedes(f, before))) return []
       const later = quietWith(after, afters)
-      const agree = (near: KisFact, others: readonly KisFact[]): boolean =>
-        others.every(f => isDeepStrictEqual(jsonViewOf(f), jsonViewOf(near)))
+      // Two reads nobody could compare do not agree.
+      const agree = (near: KisFact, others: readonly KisFact[]): boolean => {
+        const shown = jsonViewOf(near)
+        return shown !== undefined && others.every(f => isDeepStrictEqual(jsonViewOf(f), shown))
+      }
       if (newOrder !== null && !(agree(before, earlier) && agree(after, later))) return []
-      const viewsOf = (fs: readonly KisFact[]) =>
-        fs.map(f => (outcomeIsOk(foldStatus(f.status)) ? stateLeavesOf(f) : null) ?? [])
-      return movedLeavesOf([was, ...viewsOf(earlier)], [now, ...viewsOf(later)])
+      const [still, moved] = [allLeavesOf([before, ...earlier]), allLeavesOf([after, ...later])]
+      return still === null || moved === null ? [] : movedLeavesOf(still, moved)
     }
     const [first, ...rest] = deltaOf()
     if (first !== undefined) return { before, after, changed: [first, ...rest] }

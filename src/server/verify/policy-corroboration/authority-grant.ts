@@ -39,7 +39,9 @@ const foldedText = (value: unknown): string => String(value).trim().toLowerCase(
  */
 function madeEmptyRole(f: KisFact, probe: KisFact, authority: ReadonlySet<number>): boolean {
   const written = segmentsNamedBy(f)
-  if (madeIdsOf(f).length === 0 || sentLeavesOf(f)?.length !== 0) return false
+  const made = madeIdsOf(f)
+  // An answer that was not read may have made anything but an empty role.
+  if (made.kind === 'unread' || made.ids.length === 0 || sentLeavesOf(f)?.length !== 0) return false
   if (authority.size !== 1 || !authority.has(written.length - 1)) return false
   const probed = segmentsNamedBy(probe)
   return written.slice(0, -1).every((seg, i) => seg === probed[i] || isPrivilegePath(`/${seg}`))
@@ -86,7 +88,9 @@ export function authorityGrantReaderOf(
   const replaysProbe = (f: KisFact): boolean => isSameOperation(f, probe, snapshot.opId)
   /** A write that may have run before the probe, neither it nor a replay of it, names the role `f` made. */
   const isMadeRoleUsed = (f: KisFact): boolean => {
-    const names = new Set(madeIdsOf(f))
+    const made = madeIdsOf(f)
+    if (made.kind === 'unread') return true
+    const names = new Set(made.ids)
     return snapshot.facts.some(r => {
       if (r === f || isSafeMethod(r.method) || replaysProbe(r) || isBefore(probe, r)) return false
       const sent = sentLeavesOf(r)

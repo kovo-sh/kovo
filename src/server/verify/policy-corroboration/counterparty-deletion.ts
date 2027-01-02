@@ -35,7 +35,6 @@ import {
   readWindowsOf,
   servedStateOf,
   showsCounterpartyState,
-  stateLeavesOf,
   type ReadWindow,
 } from './readback-delta.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -99,7 +98,7 @@ function goneStateOf(
   const { before } = window
   if (flipped(window, isServed, isGone))
     return namesObjectOf(snapshot, before, probe, reach)
-      ? servedStateOf(before, stateLeavesOf(before))
+      ? servedStateOf(before)
       : []
   const views = quietViewsOf(snapshot, probe, window)
   if (views === null) return []
