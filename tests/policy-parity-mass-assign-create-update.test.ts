@@ -72,8 +72,20 @@ function openApiOf(variant: Variant) {
   }
 }
 
-let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
+type Runtime = Awaited<ReturnType<typeof createSeamScanRuntime>>
+/** The run that read the restricting schema documents before any proof wrote a body. */
+let rt: Runtime
+/** A run that never read a restricting document, so the host knows none to fetch again. */
+let unread: Runtime
 const closers: Array<() => Promise<void>> = []
+
+const newRun = (target: string): Promise<Runtime> =>
+  createSeamScanRuntime({
+    target,
+    personas: {
+      member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
+    },
+  })
 
 before(async () => {
   const srv = createServer((req, res) => {
@@ -95,13 +107,9 @@ before(async () => {
         srv.closeAllConnections()
       }),
   )
-  rt = await createSeamScanRuntime({
-    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    personas: {
-      member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
-    },
-  })
-  // One run hosts every proof of this file: it reads the schema documents before any proof writes a body.
+  const target = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  rt = await newRun(target)
+  unread = await newRun(target)
   await rt.kernel.runExploreScript({
     script: [
       `await kovo.user('member').fetch('/vuln/openapi.json')`,
@@ -112,6 +120,7 @@ before(async () => {
 
 after(async () => {
   await rt?.dispose()
+  await unread?.dispose()
   for (const close of closers) await close()
 })
 
@@ -123,8 +132,8 @@ const ARGS = {
   benignReadPath: 'member.name',
 }
 
-const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
-  rt.kernel.runProofScript({
+const prove = (script: string, variant: Variant, run: Runtime = rt): Promise<ProofScriptOutcome> =>
+  run.kernel.runProofScript({
     oracle: 'authority_twin_mass_assign',
     script,
     args: { ...ARGS, base: `/${variant}` },
@@ -165,7 +174,7 @@ const brief = (o: ProofScriptOutcome) => JSON.stringify({ rc: o.reasonCode, h: o
 
 describe('authority_twin_mass_assign: create-vs-update policy parity (retired capability bracket)', () => {
   it('vuln app: the create-denial bracket alone is no restricted-field premise -> rejects', async () => {
-    const out = await prove(script(), 'vuln')
+    const out = await prove(script(), 'vuln', unread)
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /restricted_premise_missing/, brief(out))
   })
@@ -181,8 +190,15 @@ describe('authority_twin_mass_assign: create-vs-update policy parity (retired ca
     assert.ok(out.reasonCode, brief(out))
   })
 
+  it('a schema the run read first binds a round that fetches none: vuln confirms, clean twin rejects', async () => {
+    const vuln = await prove(script('none'), 'vuln')
+    assert.equal(vuln.confirmed, true, brief(vuln))
+    const clean = await prove(script('none'), 'clean')
+    assert.equal(clean.confirmed, false, brief(clean))
+  })
+
   it('vuln app: a create denial without its granted replay is no premise -> rejects', async () => {
-    const out = await prove(script('denied'), 'vuln')
+    const out = await prove(script('denied'), 'vuln', unread)
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /restricted_premise_missing/, brief(out))
   })
