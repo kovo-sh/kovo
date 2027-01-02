@@ -134,6 +134,7 @@ describe('setup phase: the owner canary planting write maps onto victimSetup', (
       view: recorded => recorded.exchangeId,
       isOwnerCanary: handle => owned.has(handle),
       isSinkHandle: () => false,
+      isBlindExecHandle: () => false,
       afterControl: async () => {},
       observesBeforeProbe: () => true,
       afterProbe: async () => {},

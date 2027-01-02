@@ -1,20 +1,21 @@
 /**
  * The gate worker health ledger (lib/gate-worker-health.mts) stays under its read ceiling: an append that would pass it
- * keeps what `computeHealth` and `computeBreaker` still count and drops the rest, so later reads say nothing. A read
+ * keeps what `computeBreaker` still counts and drops the rest, so later reads say nothing. A read
  * that really misses rows still says so.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { createGateHealthRecorder } from '../scripts/lib/gate-worker-health-evidence.mts'
 import {
   GATE_HEALTH_LEDGER_READ_BYTES,
   appendHealthRows,
   compactHealthRows,
   computeBreaker,
-  computeHealth,
+  drainUnhealthyGateNodes,
   gateWorkerHealthPath,
   readHealthRows,
   type HealthRow,
@@ -31,24 +32,16 @@ const run = (node: string, m: number, hostSpecific: string[] = []): HealthRow =>
   ...{ kind: 'gate_run', at: at(m), node },
   ...{ hostSpecific, real: [] },
 })
-const probe = (node: string, m: number, ok: boolean): HealthRow => ({
-  ...{ kind: 'probe', at: at(m), node },
-  ...{ file: 'tests/x.test.ts', pass: ok },
-})
 
-/** Old and recent rows of every kind: `a` is unhealthy, `b` was restored by a probe, `c` trips the breaker. */
+/** Old and recent rows of every kind: only `c` trips the breaker. */
 const HISTORY: HealthRow[] = [
   ...Array.from({ length: 40 }, (_, i) => run(i % 2 ? 'b' : 'c', 9000 - i)),
   ...[800, 700, 600].map(m => run('b', m, ['tests/b.test.ts'])),
-  probe('b', 500, true),
   ...[400, 300, 200].map(m => run('a', m, [`tests/a${m}.test.ts`])),
-  probe('a', 150, false),
-  probe('d', 140, true),
   ...[120, 110, 100].map(m => infra('a', m)),
   run('b', 90),
   pass('b', 29),
   run('a', 20, ['tests/last.test.ts']),
-  probe('b', 15, true),
   ...[12, 8, 4].map(m => infra('c', m)),
 ]
 
@@ -68,14 +61,12 @@ const filler = (bytes: number) => {
   return Array<HealthRow>(Math.ceil(bytes / (JSON.stringify(row).length + 1))).fill(row)
 }
 
-test('compaction keeps every health and breaker result, now and after a second compaction', () => {
-  assert.equal(computeHealth(HISTORY).find(h => h.node === 'a')?.unhealthy, true)
+test('compaction keeps every breaker result, now and after a second compaction', () => {
   assert.equal(computeBreaker(HISTORY, NOW).find(b => b.node === 'c')?.tripped, true)
   const once = compactHealthRows(HISTORY, NOW)
   assert.ok(once.length < HISTORY.length / 2, `${once.length} rows`)
   for (const now of [NOW, NOW + 10 * 60_000, NOW + 24 * 3_600_000]) {
     for (const rows of [once, compactHealthRows(once, now)]) {
-      assert.deepEqual(computeHealth(rows), computeHealth(HISTORY))
       assert.deepEqual(computeBreaker(rows, now), computeBreaker(HISTORY, now))
     }
   }
@@ -95,8 +86,41 @@ test('an append at the ceiling compacts without losing a counted row, and no lat
   const rows = readHealthRows(l.dir, l.say)
   assert.deepEqual(l.said, [])
   assert.ok(statSync(l.file).size < GATE_HEALTH_LEDGER_READ_BYTES / 2)
-  assert.deepEqual(computeHealth(rows), computeHealth(HISTORY))
   assert.equal(computeBreaker(rows, NOW).find(b => b.node === 'c')?.tripped, true)
+})
+
+test('old `probe` and `gate_run_total` rows are read without a message, shut nobody out and go at the next compaction', t => {
+  const file = 'tests/x.test.ts'
+  const old = [3, 2, 1].flatMap(m => [
+    { kind: 'gate_run_total', at: at(m), node: 'a', runs: 9, hostSpecific: 9, lastFile: file },
+    { kind: 'probe', at: at(m), node: 'a', file, pass: false },
+  ])
+  const text = old.map(r => `${JSON.stringify(r)}\n`).join('')
+  const l = ledger(t, [])
+  // As full as a ledger gets before an append compacts it.
+  const max = GATE_HEALTH_LEDGER_READ_BYTES
+  writeFileSync(l.file, text.repeat(Math.floor(max / text.length)).padEnd(max, '\n'))
+  const nodes = ['a', 'b'].map(name => ({ name, host: name, online: true }))
+  const env = { KOVO_GATE_STATE_DIR: l.dir }
+  assert.deepEqual(drainUnhealthyGateNodes(nodes, { env, say: l.say, now: NOW }), nodes)
+  assert.deepEqual([readHealthRows(l.dir, l.say), l.said], [[], []])
+  // The next merge batch: `file` fails an assertion on `a` and passes on `b`.
+  const logPath = join(l.dir, 'gate.log')
+  const log = [
+    '==== shard 1/1 @ a (exit 1)',
+    `  FAIL ${file} (1 unlisted / 1 cases, 9ms) — x — boom`,
+    '==== shard 1/1 @ b (exit 0)',
+    `GATE_FILE_MS ${JSON.stringify({ [file]: 9 })}`,
+  ]
+  writeFileSync(logPath, log.join('\n'))
+  const recorder = createGateHealthRecorder({
+    ...{ stateDir: l.dir, dryRun: false, now: () => NOW, say: l.say },
+    nodes: () => nodes,
+  })
+  recorder.gate({ host: 'sharded:a+b', sha: 'c'.repeat(40), logPath, unavailable: false })
+  recorder.flush()
+  assert.deepEqual(l.said, [`GATE_HOST_SPECIFIC node=a files=${file} (passed on another host)`])
+  assert.equal(readFileSync(l.file, 'utf8'), `${JSON.stringify(run('a', 0, [file]))}\n`)
 })
 
 test('a ledger already past the ceiling reports the truncation until one append compacts it', t => {
@@ -112,7 +136,7 @@ test('a ledger already past the ceiling reports the truncation until one append 
   const after = status()
   assert.equal(after.status, 0, after.stderr)
   assert.doesNotMatch(after.stderr, /GATE_WORKER_HEALTH/)
-  assert.match(after.stdout, /node=b runs=1 /)
+  assert.match(after.stdout, /^GATE_WORKER_HEALTH no gate events window_ms=1800000$/m)
 })
 
 test('rows that still count and do not fit are a real truncation: the message stays', t => {

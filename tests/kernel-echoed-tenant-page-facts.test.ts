@@ -2,7 +2,7 @@
  * @kernel The answer repeats the tenant name from the request path above the caller's own rows. No other tenant's row is
  * ever served, so nothing was disclosed, whether or not the request also names the caller's own tenant.
  *
- * Ordinary `kovo.chain()` and single-request scripts run on a REAL proof host over a 127.0.0.1 app.
+ * Ordinary multi-step and single-request scripts run on a REAL proof host over a 127.0.0.1 app.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -63,11 +63,9 @@ describe("an echoed tenant name, the caller's own rows and ordinary page facts (
       return [200, { tenant_id: named, invoices: [invoice(rowsOf(named))], ...extra }]
     }
   const script = `
-kovo.chain()
 const start = await kovo.users.anon.fetch('/api/start')
-kovo.hop(start)
-const token = kovo.bindFromHop(start, '/cursor')
-kovo.hop(await kovo.user('ann').fetch('/api/tenants/org-b/invoices?token=' + token))`
+const token = (await start.json()).cursor
+await kovo.user('ann').fetch('/api/tenants/org-b/invoices?token=' + token)`
   const extras: Record<string, object> = {
     nothing: {},
     total: { total: 1 },

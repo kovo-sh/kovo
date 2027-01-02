@@ -5,7 +5,7 @@
  * The engine-neutral, run-constant Script API core (byte-identical across runs, sessions and engines: KV-cache prefix
  * stable): only the rules the generated SDK cannot express, the core member and manifest-rendered mint lists, and the
  * phase blocks `kovo.setup` / `kovo.control` / `kovo.probe` (no oracle menu, no slot names: a marked probe settles through
- * the one oracle its sealed facts admit), whose probe may be the last hop of a `kovo.chain()`, with their exact
+ * the one oracle its sealed facts admit), whose probe may carry a value an earlier answer leaked, with their exact
  * signature, one class-neutral syntax shape (never a per-class recipe: those bias the hunt toward their class), the user
  * lookup idiom and every typed witness kind inline, so the target model never has to open the SDK docs to write a
  * type-checking script. Signatures beyond it, the oracle catalog and per-oracle choreography are read on demand from the
@@ -47,15 +47,14 @@ const mintKinds = (optsRequired: boolean): string =>
     .join(' | ')
 
 /**
- * The 1-line host-primitive recipe `kovo-run --help` prints (`kovo-run-render.ts`): the multi-hop chain (`kovo.chain` /
- * `kovo.hop` / `kovo.bindFromHop`). The KV-shared session prompt carries the same composition (`Recipes`).
+ * The 1-line recipe `kovo-run --help` prints (`kovo-run-render.ts`): a probe that carries a value another answer leaked. The
+ * KV-shared session prompt carries the same composition (`Recipes`).
  */
 export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
-  'chain (multi-hop): kovo.chain(); const a = await anon.fetch(url); kovo.hop(a); ' +
-    "const v = kovo.bindFromHop(a, '/token'); await kovo.probe(async () => { const r = await alice.fetch(next + v); " +
-    'kovo.hop(r); return r }) — the host sends a decoy-first ablation per carried value (anon hops included) and ' +
-    'settles the composite under your oracle; a bare run needs the last hop in kovo.probe, which names its candidates; ' +
-    'hops act as anon / low personas or a user.loginAs external-flow persona',
+  'leaked token (multi-step): const { token } = await (await anon.fetch(url)).json(); await kovo.probe(() => ' +
+    'alice.fetch(next + token)) — plain fetch, nothing to declare: after the script the host asks the read again with a ' +
+    "made-up token, and its refusal is the control; a mailed token: kovo.delivery('smtp', { to: inbox }).links; a leaked " +
+    'signing key: kovo.probe(() => kovo.forgeSession({ ... }).fetch(url))',
 ]
 
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
@@ -73,10 +72,11 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
   keep other bytes identical across arms.
-- Recipes: when the probe must carry a token or id another response handed out, chain both (else the blocks below alone):
-  kovo.chain(); const a = await kovo.users.anon.fetch(url); kovo.hop(a); const v = kovo.bindFromHop(a, '/token')
-  await kovo.probe(async () => { const r = await alice.fetch(next + v); kovo.hop(r); return r })
-  The host first sends that probe with a decoy v: its refusal is the control.
+- Recipes: a probe may carry a token another answer leaked, by plain fetch:
+  const { token } = await (await kovo.users.anon.fetch(url)).json()
+  await kovo.probe(() => alice.fetch(next + token))
+  The host then asks that read again with a made-up one; its refusal is the control.
+  Mailed to inbox = kovo.mint('mutationCanary', { format: 'email' }): kovo.delivery('smtp', { to: inbox }).links
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
 Proofs: mark the ONE probe once, in awaited blocks that run in this order, no oracle or slot names:

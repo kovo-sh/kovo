@@ -213,7 +213,10 @@ describe('transitionLead', () => {
       reproduced: { kind: 'reproduced_unadmitted', roundId: 'w1:r1' },
       routed,
     },
-    acquitted: { proof_confirmed: confirmed },
+    acquitted: {
+      claimed: { kind: 'claimed', workerId: 'w1', wireCursor: 7 },
+      proof_confirmed: confirmed,
+    },
     reproduced_unadmitted: { proof_confirmed: confirmed },
     settled_policy_sealed: { proof_confirmed: confirmed, review_dropped: reopened },
     routed: {},

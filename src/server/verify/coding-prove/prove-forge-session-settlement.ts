@@ -12,6 +12,7 @@ import { isHttpDeniedOrNotFound } from '../../kernel/fact-graph/predicates.ts'
 import { isHighEntropyTenancyCanary } from '../../kernel/support/value-provenance.ts'
 import { canonicalPersonaId, toAuthenticatedPersona } from './persona-aliases.ts'
 import { settleJwtOauthBypassCausal, type JwtCausalArms } from './prove-causal-jwt-producer.ts'
+import type { WireChain } from './prove-chain-types.ts'
 import type { ForgedSessionHopRecord } from './prove-forge-session-ledger.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -42,9 +43,9 @@ function forgedSessionRecordOf(
  */
 export function resolveForgedChainHops(
   state: RoundState,
-  hops: readonly RecordedProveExchange[],
+  hops: WireChain['hops'],
   byId: ReadonlyMap<string, RecordedProveExchange>,
-): readonly RecordedProveExchange[] {
+): WireChain['hops'] {
   const replacements = new Map<string, RecordedProveExchange>()
   for (const hop of hops) {
     const rec = forgedSessionRecordOf(state, hop.exchangeId)
@@ -53,7 +54,9 @@ export function resolveForgedChainHops(
     if (readback !== undefined) replacements.set(rec.producerId, readback)
   }
   if (replacements.size === 0) return hops
-  return hops.map(h => replacements.get(h.exchangeId) ?? h)
+  const replaced = (h: RecordedProveExchange) => replacements.get(h.exchangeId) ?? h
+  const [first, ...rest] = hops
+  return [replaced(first), ...rest.map(replaced)]
 }
 
 /**

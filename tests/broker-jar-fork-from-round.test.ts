@@ -131,6 +131,7 @@ function diffRunner(pageScope: () => WireTapBrokerScope) {
     view: () => null,
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
+    isBlindExecHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
