@@ -740,7 +740,8 @@ export function makeFetch(
           headers: { 'content-type': 'text/event-stream' },
         })
       } catch (error) {
-        if (error instanceof EgressDeniedError) attempt.egressDenied = error
+        if (error instanceof EgressDeniedError)
+          attempt.egressDenied = { code: error.code, reason: error.message }
         // Fetch stalled/aborted before any response: no stream finalize will run, so record the prompt spend once here.
         const isCutOff = firstEventController.signal.aborted || totalSignal.aborted
         const spent = awaitingResponse && isCutOff ? emitPreStreamAbortUsage() : { costUsd: 0 }

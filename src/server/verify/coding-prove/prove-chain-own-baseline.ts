@@ -17,6 +17,7 @@ import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import { tenantNamesOf } from '../../kernel/invariants/baseline-disclosure.ts'
 import { readBodyJson } from '../../kernel/support/json-leaves.ts'
 import { ownRecordsReadingOf } from '../../kernel/support/own-tenant-baseline.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import type { WireChain } from './prove-chain-types.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -33,6 +34,8 @@ import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { hostReasonCodeOf, type RoundState } from './prove-round-state.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { sendableOf } from './prove-sendable-request.ts'
+import { noAnswerError } from './prove-transport-error.ts'
 import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
 import { liveTenantOf, withHostSendFailure } from './support/prove-armer-helpers.ts'
 
@@ -211,8 +214,9 @@ export async function sendChainOwnBaseline(
   const due = baselineDueOf(core, chain)
   if (due === null) return { kind: 'complete' }
   const { terminal, ownUrl } = due
-  const request = { ...replayRequestOf(terminal), role: CHAIN_OWN_BASELINE_ROLE }
   const sent = await withHostSendFailure(async () => {
+    const source = unwrapOrThrow(sendableOf(terminal), noAnswerError)
+    const request = { ...replayRequestOf(source), role: CHAIN_OWN_BASELINE_ROLE }
     for (const url of [ownUrl, ownUrl, request.url]) {
       const prepared = await prepareExchange(
         core,

@@ -37,7 +37,7 @@ import { THIS_COMPUTER, canPrint, kovoCommand } from './user-command.mjs'
  * } PersonaCoverage `covered`: `notApplicable` lists the pairs the set shows the app has no use for (`cross_tenant`
  *   when every account shares one tenant and roles cover `privilege`); `hint` says that and any duplicate, unconfirmed
  *   or not working accounts ('' when there is nothing to say)
- * @typedef {{ kind: 'planned', approvedIds: string[], tier: 1 | 2 | 3 | undefined,
+ * @typedef {{ kind: 'planned', approvedIds: string[],
  *     summary: { approved: string[], available: PersonaView[], coverage: PersonaCoverage } }
  *   | { kind: 'usage', message: string, hint: string }} ScanPersonaPlan
  */
@@ -424,18 +424,16 @@ function distinctAccounts(personas, sent) {
 }
 
 /**
- * `kovo scan --persona …`: the persona ids to approve and the capability tier to request. Signing in needs tier 2 or 3
- * (the server drops personas below tier 2), so personas raise an unset tier to 2 like the dashboard does, and an
- * explicit `--tier 1` with personas is refused instead of silently scanning signed out.
- * @param {{ projectId: string | null, detail: any, refs: string[], tier: number | undefined }} input
+ * `kovo scan --persona …`: the persona ids to approve. Signing in needs tier 2 or 3 (the server drops personas below
+ * tier 2), so `--tier 1` with personas is refused instead of silently scanning signed out.
+ * @param {{ projectId: string | null, detail: any, refs: string[], tier: import('./scan-level.mjs').ScanLevel }} input
  * @param {{ platform: string }} [ctx] the shell its commands are for
  * @returns {ScanPersonaPlan}
  */
 export function planScanPersonas({ projectId, detail, refs, tier }, ctx = THIS_COMPUTER) {
   const available = personaViews(detail)
-  const asTier = /** @type {1 | 2 | 3 | undefined} */ (tier)
   if (!refs.length) {
-    return { kind: 'planned', approvedIds: [], tier: asTier, summary: { approved: [], available, coverage: personaCoverage([], projectId, {}, ctx) } }
+    return { kind: 'planned', approvedIds: [], summary: { approved: [], available, coverage: personaCoverage([], projectId, {}, ctx) } }
   }
   if (projectId === null) {
     return {
@@ -464,7 +462,6 @@ export function planScanPersonas({ projectId, detail, refs, tier }, ctx = THIS_C
   return {
     kind: 'planned',
     approvedIds: resolved.personas.map(p => p.id),
-    tier: asTier ?? 2,
     summary: { approved: resolved.personas.map(p => p.handle), available, coverage: personaCoverage(resolved.personas, projectId, {}, ctx) },
   }
 }

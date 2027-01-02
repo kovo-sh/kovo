@@ -35,6 +35,7 @@ import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
 /** The broker fields of one hop's host cookie custody (`{}`: none), its frozen fork source on its broker handle. */
 export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody | undefined): {
   readonly rawCookieCustody?: true
+  readonly hostCookiesAlone?: true
   readonly hostCookieSlotSwap?: { readonly name: string; readonly value: string }
   readonly frozenForkFromJarId?: string
   readonly pinnedJarSnapshot?: RuntimeJarSnapshotHandle
@@ -47,6 +48,8 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
   switch (custody.kind) {
     case 'raw_cookie':
       return { rawCookieCustody: true }
+    case 'cookies_alone':
+      return { hostCookiesAlone: true }
     case 'slot_swap':
       return {
         rawCookieCustody: true,
@@ -318,6 +321,7 @@ export function hostCustodyFactStamps(
     }
     case undefined:
     case 'raw_cookie':
+    case 'cookies_alone':
     case 'slot_swap':
     case 'jar_snapshot':
     case 'vault_atom':

@@ -346,7 +346,7 @@ function write(
   status: number,
   acceptance: WriteAcceptance | null,
 ): RecordedProveExchange {
-  const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+  const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent')
   if (acceptance !== null) hop.stampAcceptance(acceptance)
   const fields = {
     ...{ exchangeId: 'w1', seq: 1, origin: APP, method, status },

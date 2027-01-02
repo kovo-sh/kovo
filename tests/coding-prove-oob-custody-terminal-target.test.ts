@@ -58,6 +58,7 @@ import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 type TargetMode = 'vulnerable' | 'delayed' | 'prefetch' | 'clean' | 'blind'
 
@@ -322,8 +323,8 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('mints a routable loopback broker callback URL (and a non-routable .invalid inert twin URL)', async () => {
     const port = bindBrokerOobCustody(broker, 'oob-mint-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
-    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
-    const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
+    const live = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
+    const inert = valueOf(port.mintOobCallback('inert', SECRET_READBACK_REPLY))
     assert.match(live.value, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{32}$/)
     assert.ok(live.value.endsWith(live.token))
     assert.equal(inert.value, `https://${inert.token}.invalid/`)

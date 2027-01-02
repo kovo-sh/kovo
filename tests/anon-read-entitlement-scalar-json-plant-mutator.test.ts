@@ -10,12 +10,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import { assessMissingAuthenticationDifferential } from '../src/server/kernel/index.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import {
-  verifyReceipt,
-  type ProofReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import type { ProofReceipt, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
@@ -131,7 +128,17 @@ const subjectOf = (t: Transcript): FuzzSubject => ({
   oracle: RECEIPT_TRANSCRIPT_ORACLE,
   input: t,
 })
-const verdict = ({ receipt, entries }: Transcript) => verifyReceipt(receipt, { entries })
+/** The live rule over the transcript; the receipt is only the shape the mutator edits. */
+const verdict = ({ receipt, entries }: Transcript) => {
+  const armId = (arm: ImpactStep['arm']) => entries.find(e => e.step.arm === arm)?.exchangeId ?? ''
+  return assessMissingAuthenticationDifferential({
+    entries,
+    controlId: armId('control'),
+    probeId: armId('probe'),
+    target: receipt.target,
+    hostMints: [],
+  })
+}
 const plantOf = (t: Transcript): ReceiptTranscriptEntry => {
   const hit = t.entries.find(e => e.exchangeId.endsWith('__r305_ah_plant'))
   assert.ok(hit, 'mutant carries no planting write')

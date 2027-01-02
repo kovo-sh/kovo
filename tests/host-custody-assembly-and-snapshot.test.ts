@@ -29,6 +29,7 @@ import {
   replayKernelRecord,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const DRAIN_MS = 1_500
@@ -98,7 +99,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     assert.equal(port.kind, 'bound')
     if (port.kind !== 'bound') return
-    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const live = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
     assert.equal((await fetch(live.value)).status, 200)
     const started = Date.now()
     const drainWindow = openOobDrainWindow(new AbortController().signal)
@@ -116,7 +117,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const runId = 'custody-drain-cancelled'
     const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     if (port.kind !== 'bound') assert.fail('expected a bound port')
-    const silent = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const silent = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
     const round = new AbortController()
     round.abort(new Error('round cancelled'))
     const drain = openOobDrainWindow(round.signal)
@@ -130,9 +131,9 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const runId = 'custody-atomic-snapshot'
     const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     if (port.kind !== 'bound') assert.fail('expected a bound port')
-    const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
-    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
-    const unsent = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const inert = valueOf(port.mintOobCallback('inert', SECRET_READBACK_REPLY))
+    const live = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
+    const unsent = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
     const facts = trace(runId, inert.value, live.value).orderedExchanges()
     const tokens = [inert.token, live.token, unsent.token]
     const before = port.snapshot(tokens, facts)
@@ -158,8 +159,8 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const runId = 'custody-watch-clock'
     const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     if (port.kind !== 'bound') assert.fail('expected a bound port')
-    const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
-    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const inert = valueOf(port.mintOobCallback('inert', SECRET_READBACK_REPLY))
+    const live = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
     const log = trace(runId, inert.value, live.value)
     const watch = port.snapshot([], log.orderedExchanges()).custodyOf(live.token)
     assert.ok(watch.kind === 'held')
@@ -172,8 +173,8 @@ describe('assembled oob_custody kernel input replays losslessly through the KIS 
     const runId = 'custody-kis-roundtrip'
     const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     if (port.kind !== 'bound') assert.fail('expected a bound port')
-    const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
-    const live = port.mintOobCallback('json', SECRET_READBACK_REPLY)
+    const inert = valueOf(port.mintOobCallback('inert', SECRET_READBACK_REPLY))
+    const live = valueOf(port.mintOobCallback('json', SECRET_READBACK_REPLY))
     const log = trace(runId, inert.value, live.value)
     assert.equal((await fetch(live.value)).status, 200)
     const collector = port.snapshot([], log.orderedExchanges())

@@ -4,9 +4,16 @@
  */
 import { assertNever } from '../../run-status.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { HostHop, withHostHop, type HostHopSpan, type WriteAcceptance } from './prove-host-hop.ts'
+import {
+  HostHop,
+  withHostHop,
+  type HostHopSpan,
+  type KeptRequestText,
+  type WriteAcceptance,
+} from './prove-host-hop.ts'
 import { recordHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { KeptPageRequest } from './prove-mint-scrub.ts'
 import { hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
 import {
   attributeCanaryMints,
@@ -46,10 +53,12 @@ export type RoundExchangeCommit = {
 } & (
   | (HostStamped &
       PersonaSent & {
-        readonly channel: 'http' | 'page'
         readonly recorderExchangeId: string | null
         readonly status: number
-      })
+      } & (
+        | { readonly channel: 'http' }
+        | (Pick<KeptPageRequest, 'keptText'> & { readonly channel: 'page' })
+      ))
   | (HostStamped &
       PersonaSent & {
         readonly channel: 'ws'
@@ -57,7 +66,7 @@ export type RoundExchangeCommit = {
         readonly acceptance: Exclude<WriteAcceptance, { readonly kind: 'http' }>
       })
   | (HostStamped & { readonly channel: 'handshake' | 'unanswered' })
-  | { readonly channel: 'cdp_observed' }
+  | (Pick<KeptPageRequest, 'keptText'> & { readonly channel: 'cdp_observed' })
 )
 
 /** Subscribe to every committed round exchange whose response rotated a jar (`Set-Cookie`); returns unsubscribe. */
@@ -130,6 +139,23 @@ const hopSpanOf = (c: RoundExchangeCommit): HostHopSpan =>
     ? { kind: 'unstamped', reason: 'cdp_observed' }
     : { kind: 'stamped', sentOrder: c.sentOrder, doneOrder: c.doneOrder }
 
+/** How a commit kept its request text: a page's recorder says it, a sign-in's is always masked. */
+function keptTextOf(c: RoundExchangeCommit): KeptRequestText {
+  switch (c.channel) {
+    case 'http':
+    case 'ws':
+    case 'unanswered':
+      return 'can_be_sent'
+    case 'page':
+    case 'cdp_observed':
+      return c.keptText
+    case 'handshake':
+      return 'credentials_masked'
+    default:
+      return assertNever(c, 'RoundExchangeCommit')
+  }
+}
+
 /**
  * THE round exchange ledger commit of every channel that records into a round: one `seq`, one exchange id, canary
  * attribution, the hop's host plane (`HostHop`) and its host order, the ledger append, then jar-rotation listeners (a round-bound page re-mirrors the round jar
@@ -142,7 +168,7 @@ export function commitRoundExchange(
 ): RecordedRoundExchange {
   const seq = ++state.seq
   const exchangeId = commitIdOf(core, state, c, seq)
-  const hop = new HostHop(hopSpanOf(c))
+  const hop = new HostHop(hopSpanOf(c), keptTextOf(c))
   if (c.channel === 'http' || c.channel === 'page' || c.channel === 'ws') {
     const acceptance: WriteAcceptance =
       c.channel === 'ws' ? c.acceptance : { kind: 'http', status: c.status }

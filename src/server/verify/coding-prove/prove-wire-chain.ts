@@ -42,7 +42,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
-import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { flatMapResult, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import { isHighEntropyBindingToken } from '../../kernel/receipts/composite-terminal-1.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
@@ -67,7 +67,12 @@ import {
   type ChainHandoff,
   type WireChain,
 } from './prove-chain-types.ts'
-import { type HandleSwap, replayFailureError, swappedRequestOf } from './prove-control-replay.ts'
+import {
+  type HandleSwap,
+  type ReplayFailure,
+  replayFailureError,
+  swappedRequestOf,
+} from './prove-control-replay.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   dispatchPreparedExchange,
@@ -85,6 +90,8 @@ import { replayableReadOf } from './prove-replayable-read.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { sentInScriptPhase } from './prove-round-probe.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { sendableOf } from './prove-sendable-request.ts'
 import { noAnswerError } from './prove-transport-error.ts'
 import { withHostSendFailure } from './support/prove-armer-helpers.ts'
 
@@ -369,6 +376,15 @@ function visitorHeadersOf(
   return { ...headers, ...Object.fromEntries(carriers) }
 }
 
+/** `of` with its values swapped; one not sent again, or whose body cannot carry the swap, throws: `withHostSendFailure`. */
+const swappedOrThrow = (of: RecordedProveExchange, swaps: readonly HandleSwap[]) =>
+  unwrapOrThrow(
+    flatMapResult(sendableOf(of), (source): Result<ProveHttpRequest, ReplayFailure> =>
+      swappedRequestOf(source, valueSwaps(swaps)),
+    ),
+    replayFailureError,
+  )
+
 /**
  * Asks the terminal once with the real values as a visitor without an account, on a cookie jar of its own (the script may
  * have signed in on the anonymous one). Its answer is on the record for the kernel; returned is why there is none, or `null`.
@@ -382,7 +398,7 @@ async function askAsVisitor(
   const sent = real.map(([was]) => was)
   const asVisitor = { ...terminal, rawRequestHeaders: visitorHeadersOf(core, terminal, sent) }
   const visitor = await withHostSendFailure(async () => {
-    const swapped = unwrapOrThrow(swappedRequestOf(asVisitor, valueSwaps(real)), replayFailureError)
+    const swapped = swappedOrThrow(asVisitor, real)
     const request = { ...swapped, role: CHAIN_VISITOR_ROLE }
     return unwrapOrThrow(await sendAnonControl(core, state, request, 'absent'), noAnswerError)
   })
@@ -399,16 +415,13 @@ async function ablateHandoffs(
   const producers = new Set(handoffs.map(h => h.producer))
   if (producers.size + 1 > MAX_CHAIN_HOPS)
     return { kind: 'refused', code: 'chain_hop_ceiling', detail: `${producers.size} producers` }
-  // A body that cannot carry the swap is not sent: `withHostSendFailure` refuses the chain.
-  const swapped = (of: RecordedProveExchange, swaps: readonly HandleSwap[]) =>
-    unwrapOrThrow(swappedRequestOf(of, valueSwaps(swaps)), replayFailureError)
   const ask = async (
     of: RecordedProveExchange,
     swaps: readonly HandleSwap[],
     role: string,
     pins: Partial<PreparedExchange> = {},
   ): Promise<RecordedProveExchange> => {
-    const request = { ...swapped(of, swaps), role }
+    const request = { ...swappedOrThrow(of, swaps), role }
     const prepared = await prepareExchange(core, state, of.actorPersona, request, false)
     // A refused ask is the answer: it never signs the sender in again.
     return dispatchPreparedExchange(core, state, { ...prepared, disableAutoReauth: true, ...pins })
@@ -439,7 +452,7 @@ async function ablateHandoffs(
     const decoy = synthesizeChainDecoy(now.value)
     return decoy === null ? [] : [[was, decoy]]
   })
-  const { url, headers, body } = swapped(terminal, decoys)
+  const { url, headers, body } = swappedOrThrow(terminal, decoys)
   const spelled = JSON.stringify([url, headers, body])
   const isLeft = live.some(
     ({ was }) => spelled.includes(was) || spelled.includes(encodeURIComponent(was)),

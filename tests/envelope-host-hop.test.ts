@@ -71,7 +71,9 @@ function commit(state: RoundState, channel: Channel, method = 'GET', handles: st
       responseHeaders: {},
       responseBody: '{}',
     }) as RecordedProveExchange
-  if (channel === 'cdp_observed') return commitRoundExchange(core, state, { channel, build })
+  const keptText = 'can_be_sent' as const
+  if (channel === 'cdp_observed')
+    return commitRoundExchange(core, state, { channel, build, keptText })
   const order = { sentOrder: nextHostTick(state), doneOrder: nextHostTick(state) }
   if (channel === 'handshake') return commitRoundExchange(core, state, { channel, build, ...order })
   const sender = { persona: 'alice', usedHandles: new Set(handles), roleTag: null }
@@ -81,7 +83,7 @@ function commit(state: RoundState, channel: Channel, method = 'GET', handles: st
         ...{ exchangeId: 'ws-1', acceptance: { kind: 'ws_conversation' as const } },
       })
     : commitRoundExchange(core, state, {
-        ...{ channel, build, ...order, ...sender },
+        ...{ channel, build, keptText, ...order, ...sender },
         ...{ recorderExchangeId: null, status: 200 },
       })
 }
@@ -139,6 +141,7 @@ test('every copy of a hop keeps the jar snapshot it presented, write-once; a reb
   for (const copy of [ex, bound]) assert.equal(hostHopOf(copy)?.jarSnapshot, first)
   const replay = commitRoundExchange(core, state, {
     channel: 'cdp_observed',
+    keptText: 'can_be_sent',
     build: stamp => ({ ...bound, ...stamp }),
   })
   assert.equal(hostHopOf(replay)?.jarSnapshot, null)
@@ -150,6 +153,7 @@ test('a rebuilt hop never inherits the plane of the exchange it was copied from'
   recordExchangeHostSpan(first, { sent: 1, done: 2 })
   const replay = commitRoundExchange(core, state, {
     channel: 'cdp_observed',
+    keptText: 'can_be_sent',
     build: stamp => ({ ...first, ...stamp }),
   })
   assert.equal(exchangeHostSpanOf(replay), null)

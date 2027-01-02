@@ -32,7 +32,7 @@ import type {
   RouteEffectPlane,
   RouteRow,
 } from './oracle-spec-row-helpers.ts'
-import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
+import { ORACLE_SPEC_REGISTRY, ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
 import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
@@ -268,6 +268,14 @@ export function resolveOracleRoute(name: unknown): ProveOracleDescriptor | null 
   return ROUTE_BY_NAME.get(normalized) ?? nearMissRouteOf(normalized)?.route ?? null
 }
 
+/**
+ * Whether `name` is one declared oracle `kovo-run --oracle` settles: a route name ({@link resolveOracleRoute}), a kernel v8
+ * family by its exact id (most have no route row), or the kernel's inbound `webhook` rule. The prove host's preflight
+ * (`isRoutableOracle`) also takes the universal proof's id, which names no oracle a lead could be about.
+ */
+export const namesDeclaredOracle = (name: string): boolean =>
+  resolveOracleRoute(name) !== null || isKernelFamily(name) || settlesOnWebhookRule(name)
+
 /** Whether `name` resolves to a route every mode of which requires a `kind` mint. */
 export function everyModeMints(name: unknown, kind: ProveMintKind): boolean {
   return resolveOracleRoute(name)?.dialects.every(d => d.mintKinds.includes(kind)) === true
@@ -472,7 +480,7 @@ export function oracleNotRoutableHint(name: unknown): string {
   }
   return (
     `"${shown}" is not a routable oracle. Use kovo-run --prove <oracle> with one of: ` +
-    `[${CANONICAL_PROVE_ORACLES.join(', ')}]; kovo-run --help lists every oracle and alias.`
+    `[${ORACLE_SPEC_REGISTRY.map(s => s.canonicalName).join(', ')}]; kovo-run --help lists every oracle and alias.`
   )
 }
 

@@ -71,7 +71,7 @@ function recordScript(script: string): RecordedProveExchange[] {
   const out: RecordedProveExchange[] = []
   const file = proveScriptFilenameOf(1)
   function send(): void {
-    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent')
     const ex = withHostHop(exchange(out.length + 1, 403), hop)
     stampScriptCall(ex, captureScriptCall(send, file, 'user.fetch'))
     out.push(ex)

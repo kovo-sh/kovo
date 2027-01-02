@@ -18,11 +18,14 @@ import {
 import { toReadbackJsonUrl } from '../../../boundary/transport/canary-broker-listeners.ts'
 import type { ReadbackReplyBody } from '../../../boundary/transport/canary-broker-types.ts'
 import type { OobAddressClassAttestation } from '../../../kernel/support/oob-custody-trigger.ts'
+import { err, isErr, ok, type Result } from '../../../core/fx/result.ts'
 import { assertNever } from '../../../run-status.ts'
 import { sinkNoncePlaneMayCarry } from '../../../core/http/sink-nonce-plane.ts'
 import { extractHandles, replaceHandlesRaw } from '../prove-handle-subst.ts'
 import type {
   InternalSentinelPort,
+  NoCallbackAddress,
+  NoCarrierBase,
   ProveOobCarrier,
   ProveOobCustodyPort,
   ProveOobMint,
@@ -102,12 +105,30 @@ type SentinelIssue = { readonly sentinelBaseUrl: string } | null
 /** Operator knob naming the broker's isolated internal metadata base (the `carrier: 'imds'` prerequisite). */
 const IMDS_BASE_ENV = 'KOVO_OOB_IMDS_BASE_URL'
 const INTERNAL_BASE_FIX = `(set ${IMDS_BASE_ENV} to a private/internal listener URL); use carrier: 'json' / readback`
-/** A carrier this run's broker cannot mint: API misuse naming the missing base and the fix. */
-const noMintBase = (carrier: ProveOobCarrier, base: string, fix: string): Error =>
-  new ProveSandboxApiMisuseError(
-    `kovo.mint("oobCanary", { carrier: '${carrier}' }): this run's canary broker has no ${base} ${fix} instead.`,
-    OOB_MINT_USAGE,
-  )
+const noBase = (carrier: ProveOobCarrier, base: NoCarrierBase['base']) =>
+  err<NoCarrierBase>({ kind: 'no_base', carrier, base })
+
+/** A missing callback address as its reader sees it: API misuse naming what the run lacks and the fix. */
+export function noCallbackAddressError(failure: NoCallbackAddress): ProveSandboxApiMisuseError {
+  switch (failure.kind) {
+    case 'no_base': {
+      const { carrier, base } = failure
+      const fix =
+        base === 'TLS listener' ? '(a public base fronts it); use live' : INTERNAL_BASE_FIX
+      return new ProveSandboxApiMisuseError(
+        `kovo.mint("oobCanary", { carrier: '${carrier}' }): this run's canary broker has no ${base} ${fix} instead.`,
+        OOB_MINT_USAGE,
+      )
+    }
+    case 'unbacked':
+      return new ProveSandboxApiMisuseError(
+        `no host OOB broker backs this round (${failure.reason})`,
+        OOB_MINT_USAGE,
+      )
+    default:
+      return assertNever(failure, 'NoCallbackAddress')
+  }
+}
 
 /**
  * A live readback token carried under a fresh IMDS sentinel (`/i/<sentinel>/<token>/latest/meta-data/...`): one per
@@ -117,14 +138,14 @@ function mintImdsCarrier(
   broker: ProveOobBroker,
   runId: string,
   targetOrigin: string | undefined,
-): ProveOobMint {
+): Result<ProveOobMint, NoCarrierBase> {
   const t = broker.issueImdsCarrierSentinel(runId, 'coding-prove-oob-imds-sentinel', targetOrigin)
-  if (t === null || !t.credentialsUrl.startsWith(`${t.metadataBaseUrl}/`)) {
-    throw noMintBase('imds', 'isolated internal metadata base', INTERNAL_BASE_FIX)
-  }
+  if (t === null) return noBase('imds', 'isolated internal metadata base')
+  if (!t.credentialsUrl.startsWith(`${t.metadataBaseUrl}/`))
+    throw new Error('the metadata sentinel credentials URL is not under its own base')
   const m = broker.issueReadbackToken(runId, 'coding-prove-oob-imds', targetOrigin)
   const subpath = t.credentialsUrl.slice(t.metadataBaseUrl.length)
-  return { token: m.token, carrier: 'imds', value: `${t.metadataBaseUrl}/${m.token}${subpath}` }
+  return ok({ token: m.token, carrier: 'imds', value: `${t.metadataBaseUrl}/${m.token}${subpath}` })
 }
 
 /**
@@ -137,7 +158,7 @@ function mintInternalCarrier(
   runId: string,
   targetOrigin: string | undefined,
   carrier: Extract<ProveOobCarrier, 'internal' | 'internal_https' | 'internal_tcp'>,
-): ProveOobMint {
+): Result<ProveOobMint, NoCarrierBase> {
   const label = 'coding-prove-oob-internal-sentinel'
   const tcpCarrier =
     carrier === 'internal_tcp'
@@ -148,12 +169,10 @@ function mintInternalCarrier(
     : carrier === 'internal_https'
       ? broker.issueInternalHttpsSentinel(runId, label, targetOrigin)
       : broker.issueInternalSentinel(runId, label, targetOrigin)
-  if (t === null) {
-    throw noMintBase(carrier, 'isolated internal base', INTERNAL_BASE_FIX)
-  }
+  if (t === null) return noBase(carrier, 'isolated internal base')
   const m =
     tcpCarrier ?? broker.issueReadbackToken(runId, 'coding-prove-oob-internal', targetOrigin)
-  return { token: m.token, carrier, value: `${t.sentinelBaseUrl}/${m.token}` }
+  return ok({ token: m.token, carrier, value: `${t.sentinelBaseUrl}/${m.token}` })
 }
 
 /**
@@ -179,49 +198,43 @@ export function bindBrokerOobCustody(
           OOB_MINT_USAGE,
         )
       }
-      const declare = (m: ProveOobMint): ProveOobMint => {
-        if (reply.kind === 'secret' || broker.declareReadbackReply(m.token, runId, reply)) return m
-        throw new ProveSandboxApiMisuseError(
-          'kovo.mint("oobCanary"): the canary broker refused the declared reply',
-          OOB_MINT_USAGE,
-        )
-      }
-      return declare(mintBrokerCarrier(carrier))
+      const minted = mintBrokerCarrier(carrier)
+      if (isErr(minted) || reply.kind === 'secret') return minted
+      if (broker.declareReadbackReply(minted.value.token, runId, reply)) return minted
+      throw new ProveSandboxApiMisuseError(
+        'kovo.mint("oobCanary"): the canary broker refused the declared reply',
+        OOB_MINT_USAGE,
+      )
     },
     drainOobEvents: (tokens, bound) => awaitBrokerCallbacks(broker, runId, tokens, bound),
     snapshot: (roundTokens, facts) =>
       hostOobCollectorFromBroker(broker, runId, () => facts, targetScope, nowMs, roundTokens),
   }
 
-  function mintBrokerCarrier(carrier: ProveOobCarrier): ProveOobMint {
+  function mintBrokerCarrier(carrier: ProveOobCarrier): Result<ProveOobMint, NoCarrierBase> {
     switch (carrier) {
       case 'live':
       case 'json': {
         const m = broker.issueReadbackToken(runId, 'coding-prove-oob', targetOrigin)
-        return {
-          token: m.token,
-          carrier,
-          value: carrier === 'json' ? toReadbackJsonUrl(m.httpUrl) : m.httpUrl,
-        }
+        const value = carrier === 'json' ? toReadbackJsonUrl(m.httpUrl) : m.httpUrl
+        return ok({ token: m.token, carrier, value })
       }
       case 'inert': {
         const m = broker.issueInertToken(runId, 'coding-prove-oob-inert', targetOrigin)
-        return { token: m.token, carrier, value: m.url }
+        return ok({ token: m.token, carrier, value: m.url })
       }
       case 'https': {
         const m = broker.issueHttpsReadbackToken(runId, 'coding-prove-oob-https', targetOrigin)
-        if (m === null) {
-          throw noMintBase(carrier, 'TLS listener', '(a public base fronts it); use live')
-        }
-        return { token: m.token, carrier, value: m.httpUrl }
+        if (m === null) return noBase(carrier, 'TLS listener')
+        return ok({ token: m.token, carrier, value: m.httpUrl })
       }
       case 'imds':
         return mintImdsCarrier(broker, runId, targetOrigin)
       case 'redirect': {
         // Only the external callback URL reaches the script: the 3xx target sentinel stays host-held.
         const m = broker.issueRedirectCarrier(runId, 'coding-prove-oob-redirect', targetOrigin)
-        if (m === null) throw noMintBase(carrier, 'isolated internal base', INTERNAL_BASE_FIX)
-        return { token: m.token, carrier, value: m.httpUrl }
+        if (m === null) return noBase(carrier, 'isolated internal base')
+        return ok({ token: m.token, carrier, value: m.httpUrl })
       }
       case 'internal':
       case 'internal_https':
@@ -256,22 +269,17 @@ export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined):
   return carrier
 }
 
-/** A round's broker canary, or the reason no broker backs the host (the mint is then an opaque handle). */
-export type RoundOobMint =
-  | { readonly kind: 'minted'; readonly mint: ProveOobMint }
-  | { readonly kind: 'unbacked'; readonly reason: string }
-
 /** Mint a real broker canary for a round (an explore round only observes its callbacks). */
 export function mintRoundOobCanary(
   port: ProveOobCustodyPort,
   carrier: ProveOobCarrier,
   reply: ReadbackReplyBody,
-): RoundOobMint {
+): Result<ProveOobMint, NoCallbackAddress> {
   switch (port.kind) {
     case 'bound':
-      return { kind: 'minted', mint: port.mintOobCallback(carrier, reply) }
+      return port.mintOobCallback(carrier, reply)
     case 'unavailable':
-      return { kind: 'unbacked', reason: port.reason }
+      return err({ kind: 'unbacked', reason: port.reason })
     default:
       return assertNever(port, 'ProveOobCustodyPort')
   }

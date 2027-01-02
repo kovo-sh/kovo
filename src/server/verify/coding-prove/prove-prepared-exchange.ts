@@ -95,7 +95,8 @@ export function routeStampOf(
   state: RoundState,
   p: PreparedExchange,
 ): { readonly routeStamp?: RuntimeRouteStamp } {
-  if (p.wireArm !== 'hop' || p.hostCookieCustody.kind !== 'none') return {}
+  const { kind } = p.hostCookieCustody
+  if (p.wireArm !== 'hop' || (kind !== 'none' && kind !== 'cookies_alone')) return {}
   const { origin, pathname: path } = p.resolvedUrl
   const wireRoute = wireRouteOf({ rawRequestUrl: p.rawReq.url, origin, path })
   return { routeStamp: { round: state.round, wireRoute } }

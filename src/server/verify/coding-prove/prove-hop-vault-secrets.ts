@@ -16,6 +16,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-custody.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   PLAIN_CARRIER,
@@ -27,6 +28,7 @@ import {
   type SecretCarrier,
   type SecretPlaceholderCustody,
   type SecretPlaneKind,
+  type SecretRefused,
 } from './prove-secret-placeholders.ts'
 
 /** How a prepared hop treats round secret placeholders (chosen by the host API that sends it, never the script). */
@@ -63,7 +65,15 @@ export const NO_HOP_VAULT_SECRETS: HopVaultSecrets = Object.freeze({ kind: 'none
 export const JAR_VAULT_SECRET_SUBSTITUTED_COUNTER = 'coding_prove.auth_jar.vault_secret_substituted'
 
 const JAR_SECRET_USAGE =
-  "jar.fetch('/login', { method: 'POST', json: { email: owner.secret('email'), password: owner.secret('password') } })"
+  "kovo.jar().fetch(url, { method: 'POST', json: { email: user.secret('email'), password: user.secret('password') } }) " +
+  '// an HTML form login: `form: { ... }` in place of `json`'
+
+const RAW_CREDENTIAL_USAGE =
+  `${JAR_SECRET_USAGE}; or a new signed-in user: anon.loginAs({ label, steps: [{ request: { method: 'POST', url, ` +
+  "json: { email: user.secret('email'), password: user.secret('password') } }, capture: { kind: 'set_cookie' } }] })"
+
+const DISPOSABLE_USAGE =
+  "const account = kovo.users.disposable(); await kovo.jar().fetch(signupUrl, { method: 'POST', json: account })"
 
 const FACTOR_USAGE =
   "user.fetch(url, { method: 'POST', json: { otp: kovo.mint('stepUpFactor', { persona: user.id }) } })"
@@ -94,6 +104,53 @@ const hopSecretMisuse = (plane: SecretPlaneKind, problem: string): ProveSandboxA
     plane === 'factors_only' ? FACTOR_USAGE : JAR_SECRET_USAGE,
     'secret_placeholder_unsubstituted',
   )
+
+/** The refusal of a raw hop that carries a credential placeholder, whichever check of the hop meets it. */
+export const rawCredentialMisuse = (): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(
+    'user.fetch: the request carries a user.secret() / kovo.users.disposable() placeholder, which user.fetch never ' +
+      'substitutes, so nothing was sent. Send it from a kovo.jar(), which keeps its own cookies: a request that needs ' +
+      'both a session and the secret signs in on that jar first',
+    RAW_CREDENTIAL_USAGE,
+    'secret_placeholder_unsubstituted',
+  )
+
+/** What the script does about a placeholder that resolves to no value at the hop's origin. */
+function unresolvedMisuse(
+  plane: SecretPlaneKind,
+  refused: Exclude<SecretRefused, { reason: 'factor_step_spent' }>,
+  origin: string,
+): ProveSandboxApiMisuseError {
+  if (refused.reason === 'secret_foreign_origin')
+    return hopSecretMisuse(
+      plane,
+      `secret_foreign_origin: the placeholder never resolves at ${origin}, so nothing was sent; send this request to ` +
+        `an origin its account signs in on (${refused.acceptedOrigins.join(', ') || 'none in scope'})`,
+    )
+  switch (refused.placeholderKind) {
+    case 'ephemeral':
+      return new ProveSandboxApiMisuseError(
+        `${surfaceOf(plane)}: secret_retired: this kovo.users.disposable() account has ended (its round is over or a ` +
+          '429 retired it), so nothing was sent; call kovo.users.disposable() again and sign the new account up first',
+        DISPOSABLE_USAGE,
+        'secret_placeholder_unsubstituted',
+      )
+    case 'vault':
+      return hopSecretMisuse(
+        plane,
+        'secret_retired: the host no longer holds the value of this user.secret() slot, so nothing was sent; use ' +
+          'another slot or user',
+      )
+    case 'factor':
+      return hopSecretMisuse(
+        plane,
+        'secret_retired: the host no longer holds the second factor of this user, so nothing was sent; use a user ' +
+          'whose factor it holds',
+      )
+    default:
+      return assertNever(refused.placeholderKind)
+  }
+}
 
 /** The hop's mint-resolved carriers (placeholders still opaque) the substitution reads. */
 export interface HopSecretCarriers {
@@ -173,13 +230,16 @@ export function substituteHopVaultSecrets(
   if (holds(hop.resolvedHref)) {
     throw hopSecretMisuse(
       kind,
-      'fetch refuses a user.secret() / stepUpFactor value in the URL; send it in a header or the body',
+      'a user.secret() / kovo.users.disposable() / stepUpFactor placeholder in the URL is never substituted, so nothing ' +
+        'was sent; move it to a header or the `json` / `form` body',
     )
   }
   if (hop.wireBodyCarrier !== undefined && holds(hop.wireBodyCarrier)) {
     throw hopSecretMisuse(
       kind,
-      'fetch substitutes user.secret() / stepUpFactor values only in headers and string / JSON bodies',
+      'a multipart (FormData) or binary body holds a user.secret() / kovo.users.disposable() / stepUpFactor ' +
+        'placeholder, which the host substitutes only in headers and string / JSON bodies, so nothing was sent; send the ' +
+        'field as `json` or `form`',
     )
   }
   let slots = 0
@@ -192,12 +252,8 @@ export function substituteHopVaultSecrets(
     if (out.kind === 'refused') {
       if (out.reason === 'factor_step_spent')
         throw new FactorStepSpentError(surfaceOf(kind), out.retryAfterMs)
-      throw hopSecretMisuse(
-        kind,
-        out.reason === 'secret_not_factor'
-          ? 'fetch never substitutes a user.secret() / kovo.users.disposable() placeholder'
-          : `fetch refused a secret placeholder value (${out.reason}) at ${hop.origin}`,
-      )
+      if (out.reason === 'secret_not_factor') throw rawCredentialMisuse()
+      throw unresolvedMisuse(kind, out, hop.origin)
     }
     slots += out.slots
     masks.push(...out.used)

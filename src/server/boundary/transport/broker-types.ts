@@ -244,6 +244,12 @@ export interface BrokerHttpRequest {
    * subresource only those the like request would carry (`broker-token-alone.ts`).
    */
   readonly hostCrossSite?: 'navigation' | 'post_navigation' | 'subresource'
+  /**
+   * Host-only (the cross-site request of a `csrf_bypass` proof; never on the caller plane): of its persona's login the hop
+   * carries the cookies, and none of the headers the host adds (`broker-document-navigation.ts`). A login that holds no
+   * cookie rides whole: its header is the one proof of who the user is, and no other site can send that.
+   */
+  readonly hostCookiesAlone?: true
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string

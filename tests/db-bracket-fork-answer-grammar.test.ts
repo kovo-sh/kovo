@@ -321,7 +321,7 @@ describe("an earlier round's own hop is set aside only when its answer was read 
         responseHeaders: {},
       })
       return (['mint', 'probe'] as const).map(name => {
-        const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+        const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent')
         const roleTag = name === 'probe' ? name : undefined
         const row = withHostHop({ exchangeId: `r${r}-${name}`, roleTag }, hop)
         stampScriptCall(

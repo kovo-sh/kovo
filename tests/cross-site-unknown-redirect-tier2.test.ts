@@ -140,7 +140,7 @@ function ledger(origin: string) {
     } as unknown as RecordedProveExchange
     const isHosts = hop.tag !== CROSS_SITE_CDP_TAG
     const order = { kind: 'stamped', sentOrder: at, doneOrder: at + 10 } as const
-    const stamped = new HostHop(order)
+    const stamped = new HostHop(order, 'can_be_sent')
     if (isHosts) {
       recordHostOrder(state, fields.exchangeId, at, at + 10)
       stamped.stampCallSpan({ sent: at, done: at + 10 })

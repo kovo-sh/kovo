@@ -26,6 +26,7 @@ import {
   isSmallIntFkId,
   mapFkLeaves,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-leaves.ts'
+import { committedRow, sendableRow } from './helpers/committed-row.ts'
 
 function exchange(over: Partial<RecordedProveExchange> = {}): RecordedProveExchange {
   return {
@@ -224,9 +225,12 @@ describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
   const redirect = (over: Partial<RecordedProveExchange>) =>
     exchange({ method: 'GET', path: '/go', exchangeId: 'ex-variant', roleTag: 'variant', ...over })
 
+  const planTwin = (ex: RecordedProveExchange, to: string) =>
+    planRedirectBenignTwin(sendableRow(committedRow(ex)), to)
+
   test('every query parameter carrying the canary host becomes "/", every other raw byte kept', () => {
     const pq = `/go?next=${encodeURIComponent(`${canary}/landing`)}&lang=en%20GB`
-    const plan = planRedirectBenignTwin(redirect({ pathAndQuery: pq }), canary)
+    const plan = planTwin(redirect({ pathAndQuery: pq }), canary)
     assert.ok(plan.kind === 'send', JSON.stringify(plan))
     assert.equal(plan.request.url, 'http://127.0.0.1:4000/go?next=%2F&lang=en%20GB')
     assert.equal(plan.request.role, 'control')
@@ -235,7 +239,7 @@ describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
 
   test('a url-encoded form field carrying the canary is rewritten in the body', () => {
     const body = `return_to=${encodeURIComponent(canary)}&x=1`
-    const plan = planRedirectBenignTwin(
+    const plan = planTwin(
       redirect({
         method: 'POST',
         pathAndQuery: '/go',
@@ -249,14 +253,14 @@ describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
   })
 
   test('a canary in the path, a header or no parameter at all sends no twin (fail closed)', () => {
-    const inPath = planRedirectBenignTwin(
+    const inPath = planTwin(
       redirect({
         pathAndQuery: `/go/${encodeURIComponent(canary)}?next=${encodeURIComponent(canary)}`,
       }),
       canary,
     )
     assert.deepEqual(inPath, { kind: 'skipped', reason: 'canary_residual' })
-    const inHeader = planRedirectBenignTwin(
+    const inHeader = planTwin(
       redirect({
         pathAndQuery: `/go?next=${encodeURIComponent(canary)}`,
         rawRequestHeaders: { 'x-to': canary },
@@ -264,9 +268,9 @@ describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
       canary,
     )
     assert.deepEqual(inHeader, { kind: 'skipped', reason: 'canary_residual' })
-    const unplaced = planRedirectBenignTwin(redirect({ pathAndQuery: '/go?next=%2Fhome' }), canary)
+    const unplaced = planTwin(redirect({ pathAndQuery: '/go?next=%2Fhome' }), canary)
     assert.deepEqual(unplaced, { kind: 'skipped', reason: 'canary_unplaced' })
-    const invalid = planRedirectBenignTwin(redirect({ pathAndQuery: '/go?next=x' }), 'not a url')
+    const invalid = planTwin(redirect({ pathAndQuery: '/go?next=x' }), 'not a url')
     assert.deepEqual(invalid, { kind: 'skipped', reason: 'canary_origin_invalid' })
   })
 })

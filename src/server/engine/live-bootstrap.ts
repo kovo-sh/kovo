@@ -125,7 +125,8 @@ export interface LiveRunSessionClose {
   readonly workerOutcome: string
   readonly turnsUsed: number
   readonly partialReport: boolean
-  readonly runStatus: 'complete' | 'failed' | 'budget_paused' | null
+  /** `paused`: the server stopped under the run, which can be resumed. */
+  readonly runStatus: 'complete' | 'failed' | 'budget_paused' | 'paused' | null
   /** `rank_hosts`: the report ranks each approved host by the run's stored confirmed findings. */
   readonly threatModel: 'rank_hosts' | null
   readonly sweep: {

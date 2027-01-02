@@ -74,7 +74,6 @@ import { drainOobRound, type OobDrainWindow } from './round-drain.ts'
 export {
   attestOobRoundWithHostArms,
   escalateOobArms,
-  type OobArmMint,
   type OobEscalationPort,
   type OobHostArmPort,
 } from './host-arms.ts'

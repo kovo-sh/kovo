@@ -15,6 +15,10 @@ export interface RunEnd {
   readonly message: string | null
 }
 
+/** What the report of a run says that the server's own stop cut off; a resumed run takes it back (`recordedGapsOf`). */
+export const CUT_OFF_BY_SERVER_STOP =
+  'The scan was cut off when the Kovo server stopped. What it had not reached by then is untested.'
+
 const early = (reason: RunEnd['reason'], why: string): RunEnd => ({
   reason,
   message: `The scan ended early: ${why}. What it had not reached by then is untested.`,

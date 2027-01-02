@@ -39,7 +39,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { computeDelta } from './lib/bug-hunt-git.mts'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
-import { classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mts'
+import { baseApp, classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mts'
 import { admitFnHunt, collectFnHunt } from './lib/auto-fn-hunt-gate.mts'
 import { autoBlAudit, collectBlAuditCandidates, recordBlAudit } from './lib/bl-audit-ledger.mts'
 import { fail, isObj, jsonObject } from './lib/fingerprint-ledger.mjs'
@@ -66,7 +66,7 @@ import {
   snoozeTopic,
   TRAJECTORY_AUDIT_TOPIC,
 } from './lib/next-council-ledger.mjs'
-import { baseApp, homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
+import { homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 import { canonicalFleet } from './lib/warm-farm-topology.mjs'
 import { renderSummary } from './next-council-summary.mts'
 import { pendingSignoffsPath } from './pending-signoffs.mts'

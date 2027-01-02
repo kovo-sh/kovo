@@ -61,6 +61,7 @@ import type { WebauthnMintRecord } from './prove-webauthn-mint.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { machineCode, type RoundOutcomeArm } from './settlement-result.ts'
 import { type NonceEgressLedger, wireSwapMint } from './prove-handle-subst.ts'
+import { scrubMints } from './prove-mint-scrub.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { newRoundOrderClock, type RoundOrderClock } from './prove-host-order.ts'
@@ -767,19 +768,7 @@ export function scrubMintedSecretsFromBody(
   state: Pick<RoundState, 'mints' | 'mathChallenges'>,
 ): string {
   if (typeof body !== 'string') return ''
-  let out = body
-  for (const entry of state.mints.values()) {
-    if (entry.plaintext.length >= 4) out = wireSwapMint(out, entry.plaintext, entry.handle)
-  }
-  for (const mc of state.mathChallenges) {
-    if (mc.expected.length >= 4 && out.includes(mc.expected)) {
-      out = out.split(mc.expected).join(`[MINT_RESULT:${mc.id}]`)
-    }
-    if (out.includes(mc.expr)) {
-      out = out.split(mc.expr).join(mc.exprHandle)
-    }
-  }
-  return out
+  return scrubMints(body, state).text
 }
 
 /** A tenancy kernel verdict as a round result (rejections carry the kernel's machine code + reason). */

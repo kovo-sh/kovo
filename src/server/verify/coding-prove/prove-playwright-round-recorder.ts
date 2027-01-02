@@ -105,7 +105,8 @@ import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { keptPageRequestOf, scrubMints } from './prove-mint-scrub.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
 import type { ProveWireBody } from './prove-http-body.ts'
@@ -183,17 +184,17 @@ function maskedRequestOf(
   hop: Pick<LiveRoundPendingHop, 'url' | 'headers'>,
   body: PageHopBody,
 ) {
-  const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
-  const url = mask(hop.url.href)
-  const headers = Object.fromEntries(Object.entries(hop.headers).map(([k, v]) => [k, mask(v)]))
-  const maskedScan = body.scan === undefined ? undefined : mask(body.scan)
+  // Raw bytes stay a digest (a replay sends the sealed bytes): only their handles are read.
+  const text = body.wire ? undefined : body.scan
+  const kept = keptPageRequestOf({ url: hop.url.href, headers: hop.headers, body: text }, state)
+  const { url, headers, keptText } = kept
+  const maskedScan = body.wire ? scrubMints(body.scan ?? '', state).text : kept.body
   const usedHandles = new Set([
     ...extractHandles(url, state.mints),
     ...extractHandles(maskedScan, state.mints),
     ...Object.values(headers).flatMap(v => extractHandles(v, state.mints)),
   ])
-  // Raw bytes stay a digest: only their handles are read.
-  return { url, headers, body: body.wire ? body.text : maskedScan, usedHandles }
+  return { url, headers, body: body.wire ? body.text : kept.body, keptText, usedHandles }
 }
 
 /**
@@ -411,6 +412,7 @@ export function openPlaywrightRoundRecorder(
       )
       const recorded = commitRoundExchange(core, state, {
         channel: 'page',
+        keptText: masked.keptText,
         recorderExchangeId: hop.exchangeRef,
         persona,
         usedHandles,
