@@ -121,6 +121,7 @@ import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi, logsOfRound } from './prove-logs.ts'
 import { bindDiffPageResponse, inDiffProbePhase, type KovoDiffDeps } from './prove-diff.ts'
 import { createKovoPhaseBlocks, divertRaceProbe } from './prove-fork-blocks.ts'
+import { settlesSentinelRead } from './prove-fs-sentinel-read-probe.ts'
 import { withFsControlHold } from './prove-fs-snapshot-poll.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
@@ -617,6 +618,10 @@ export function openRoundSandbox(
       return kind === 'browserExecNonce' || kind === 'oobCanary' || kind === 'blindExecChallenge'
     },
     isBlindExecHandle: handle => state.mints.get(handle)?.kind === 'blindExecChallenge',
+    readsFsSentinel: () => settlesSentinelRead(state, input),
+    onStagedSentinelRead: () => {
+      state.usedStagedSentinelRead = true
+    },
     record: () => {}, // settlement reads the phase ledger (`state.phases`), never this per-call tap
     afterControl: (control, slot) =>
       protocolStateDiffAfterControl(sendCore, state, input, control, slot),

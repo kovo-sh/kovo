@@ -205,7 +205,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Dose-0 delay literal sent in ONE request; the host replays it over a randomized 0 / u / 2u schedule.',
   },
   passwordCanary: {
-    opts: '{ persona: string }',
+    opts: '{ persona: KovoUser | KovoPersonaId }',
     optsRequired: true,
     returns:
       "{ readonly kind: 'armed'; readonly persona: string; readonly value: KovoMintHandle } | " +
@@ -225,7 +225,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       '`field_scope_rls` `membership` false arm. Send it where the canary goes; the host seals the pairing.',
   },
   stepUpFactor: {
-    opts: '{ persona: string; decoy?: boolean }',
+    opts: '{ persona: KovoUser | KovoPersonaId; decoy?: boolean }',
     optsRequired: true,
     returns: 'KovoMintHandle',
     doc:
@@ -433,7 +433,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `user.fetch`) every registered',
     `interval (${PROVE_SETTLE_POLL_INTERVAL_MS}ms) until two consecutive reads' last responses match (status + ` +
-      'normalized body) or, with `until`, `until(value)` returns true (a queued job reads `queued` twice; ' +
+      'normalized body) or, with `until`, `until(value)` is truthy (`undefined` is refused; a queued job reads `queued` twice; ' +
       '`res.json()` / `res.text()` / `res.clone()` stay repeatable there), the window (default ' +
       `${OOB_CUSTODY_GRACE_DEFAULT_MS}ms, max ${OOB_CUSTODY_GRACE_MAX_MS}ms, clamped to the round clock) ends, or ` +
       'the round halts. Returns EVERY read in order; the host seals the series for settlement.',

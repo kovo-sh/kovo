@@ -11,6 +11,11 @@ type Env = Readonly<Record<string, string | undefined>>
 const JOB_GATE_FAILURES_ENV = 'KOVO_JOB_GATE_FAILURES'
 export const WORKER_GATE_FAILURES_ENV = 'KOVO_WORKER_GATE_FAILURES'
 
+/** `no-common-history`: the branch's changed files cannot be told, so neither can the failures it overlaps. */
+type JobGateFailures =
+  | { readonly kind: 'lines'; readonly lines: string[] }
+  | { readonly kind: 'no-common-history' }
+
 /**
  * Coordinator: the job-command lines exporting the recorded gate failures for `branch` (none when nothing is recorded).
  * `tip` is an existing branch's tip: its diff against `main` also promotes the open failures it overlaps.
@@ -22,12 +27,16 @@ export function jobGateFailureLines(o: {
   readonly main: string
   readonly tip: string | null
   readonly git: Git
-}): string[] {
-  const changed = o.tip === null ? [] : forkDiff(o.git, o.repoRoot, o.main, o.tip).changed
+}): JobGateFailures {
+  const fork = o.tip === null ? null : forkDiff(o.git, o.repoRoot, o.main, o.tip)
+  if (fork?.kind === 'no-common-history') return fork
+  const changed = fork?.diff.changed ?? [] // no branch yet: nothing is changed
   const sent = resolveSentGateFailures(o.repoRoot, o.env, o.branch, changed)
-  if (sent.overlap.length + sent.recent.length + sent.recentOnce.length === 0) return []
+  if (sent.overlap.length + sent.recent.length + sent.recentOnce.length === 0)
+    return { kind: 'lines', lines: [] }
   const value = shellQuote(JSON.stringify(sent))
-  return [`${JOB_GATE_FAILURES_ENV}=${value}; export ${JOB_GATE_FAILURES_ENV}`]
+  const line = `${JOB_GATE_FAILURES_ENV}=${value}; export ${JOB_GATE_FAILURES_ENV}`
+  return { kind: 'lines', lines: [line] }
 }
 
 /** worker-exec: the worker env entry carrying the dispatcher's history (every `KOVO_JOB_*` is dropped at the spawn). */

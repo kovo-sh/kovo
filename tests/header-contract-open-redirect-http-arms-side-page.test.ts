@@ -16,7 +16,7 @@ import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
-const FORM = { 'content-type': 'text/plain', origin: 'null' }
+const FORM = { 'content-type': 'text/plain', origin: 'null', 'sec-fetch-site': 'cross-site' }
 
 const exchangeOf = (id: string, role: 'variant' | 'control', seq: number, next: string) => {
   const body = `next=${encodeURIComponent(next)}`

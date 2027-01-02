@@ -220,7 +220,7 @@ interface KovoProveResult {
 }
 
 /** \`kovo.settle\` options: the window (ms) and \`until\`, a stop-hint that must send no request. */
-interface KovoSettleOptions<R> { windowMs?: number; until?: (value: R) => boolean | Promise<boolean> }
+interface KovoSettleOptions<R> { windowMs?: number; until?: (value: R) => unknown }
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */
 interface KovoSettleResult<R> {
   readonly outcome: 'converged' | 'until_met' | 'budget_exhausted' | 'aborted'
