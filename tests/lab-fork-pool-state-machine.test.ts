@@ -23,6 +23,7 @@ import {
   openForkLifetime,
   readForkVitality,
 } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { LabForkRssLedger, measureForkSetRss } from '../src/server/runtime/lab/lab-fork-memory.ts'
 import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
 import type {
@@ -384,7 +385,7 @@ test('a search for SQLite files ends with the fork, as every other call to its e
       run: async () => assert.fail('a search is no plain command'),
       listSqliteFiles: async ({ argv }, signal) => {
         await delay(60_000, null, { signal }).catch(() => ends.push(argv))
-        return signal.reason instanceof Error ? Promise.reject(signal.reason) : []
+        return signal.reason instanceof Error ? Promise.reject(signal.reason) : ok([])
       },
       readSession: HERMETIC_READS,
     },
