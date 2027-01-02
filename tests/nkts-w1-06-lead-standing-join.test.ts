@@ -5,6 +5,7 @@
  *   - clean twin: a lead a later close retracted, or a Tier 1 finding superseded, takes its reviewed row with it.
  */
 import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
+import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -105,7 +106,7 @@ async function harness(t: TestContext) {
     storage.supersedeVerificationLeadByOperation(
       runId,
       ORIGIN,
-      `GET ${path}`,
+      canonicalLeadOperationKey('GET', path),
       storedFindingIdOf({ id: findingId }),
       () => true,
     )
@@ -210,7 +211,7 @@ test('Tier 3: a row an older build reviewed from an unproved explore lead still 
   storage.supersedeVerificationLeadByOperation(
     runId,
     ORIGIN,
-    'GET /proved',
+    canonicalLeadOperationKey('GET', '/proved'),
     storedFindingIdOf({ id: 'finding-1' }),
     () => true,
   )

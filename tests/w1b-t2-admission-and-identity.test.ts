@@ -14,10 +14,10 @@ import { describe, test } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import {
-  canonicalizeLeadOperationKey,
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
   parseCanonicalOperationKey,
+  splitLeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import {
@@ -145,7 +145,8 @@ describe('1. query-dispatched handlers', () => {
       const key = canonicalLeadOperationKey(method, `${path}&id=7`)
       assert.equal(key, op)
       assert.equal(key as string, parseCanonicalOperationKey(`${op}&id=7`) as string)
-      assert.equal(canonicalizeLeadOperationKey(key), key, 'reading it back changes nothing')
+      const read = splitLeadOperationKey(key)
+      assert.equal(canonicalLeadOperationKey(read.method, read.path), key, 'reading it back changes nothing')
     }
     const [edit, view] = ['edit', 'view'].map(a =>
       canonicalLeadOperationKey('POST', `/index.php?action=${a}`),

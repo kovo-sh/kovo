@@ -1,6 +1,6 @@
 /**
  * BH16-04 lead operation identity guards (< 1s, $0, no network): the pre-close wire selector (save), the leads
- * repository supersede (cross-session, minted finding keys), and the run session's confirmed-operation suppression
+ * repository supersede (cross-session), and the run session's confirmed-operation suppression
  * all agree on ONE canonical key — `{param}` / `:param` template segments fold to `:id`, and a multiplexed protocol
  * opId (`#gql:…`) stays part of the identity so one confirmed GraphQL operation never supersedes another.
  */
@@ -11,11 +11,9 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import {
-  canonicalizeLeadOperationKey,
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
 } from '../src/server/core/url/lead-operation-key.ts'
-import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 import type { LeadToSettle } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -73,7 +71,6 @@ test('canonical lead key: template params fold to :id and the protocol opId stay
   assert.equal(canonicalLeadOperationKey('POST', `/graphql#${CREATE}`), `POST /graphql#${CREATE}`)
   // REST opIds never suffix a REST key.
   assert.equal(canonicalLeadOperationKey('GET', '/users/12', 'getUser'), 'GET /users/:id')
-  assert.equal(canonicalizeLeadOperationKey('GET /orgs/{orgId}/members'), 'GET /orgs/:id/members')
   assert.ok(!leadOperationKeyCovers(`POST /graphql#${CREATE}`, `POST /graphql#${DELETE}`))
   assert.ok(!leadOperationKeyCovers(`POST /graphql#${CREATE}`, 'POST /graphql'))
   assert.ok(
@@ -81,14 +78,13 @@ test('canonical lead key: template params fold to :id and the protocol opId stay
   )
 })
 
-test('cross-session supersede: a minted `{orgId}` finding key supersedes the `:id` lead the tap saved', async t => {
+test('cross-session supersede: a finding on a concrete or `{orgId}` path supersedes the `:id` lead the tap saved', async t => {
   const { storage, run, origin, lead, state } = await storeHarness(t)
   const saved = lead('GET', '/orgs/org-1/members/{memberId}')
   const other = lead('GET', '/orgs/{orgId}/billing')
   // `org-1` is a prefixed concrete id: it folds like every other runtime id segment.
   assert.equal(saved.operationKey, 'GET /orgs/:id/members/:id')
-  const findingKey = mintOperationKey({ method: 'GET', endpoint: '/orgs/org-1/members/{memberId}' })
-  assert.equal(findingKey, 'GET /orgs/org-1/members/{memberId}')
+  const findingKey = canonicalLeadOperationKey('GET', '/orgs/org-1/members/{memberId}')
   assert.equal(
     storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, by('f_1'), isBola),
     1,
@@ -100,7 +96,7 @@ test('cross-session supersede: a minted `{orgId}` finding key supersedes the `:i
   const n = storage.supersedeVerificationLeadByOperation(
     run.id,
     origin,
-    'GET /orgs/{orgId}/members',
+    canonicalLeadOperationKey('GET', '/orgs/{orgId}/members'),
     by('f_2'),
     isBola,
   )
@@ -113,7 +109,7 @@ test('multiplexed GraphQL isolation: confirming #createWidget supersedes ONLY th
   const create = lead('POST', '/graphql', CREATE)
   const del = lead('POST', '/graphql', DELETE)
   const bare = lead('POST', '/graphql')
-  const findingKey = mintOperationKey({ method: 'POST', endpoint: '/graphql', opId: CREATE })
+  const findingKey = canonicalLeadOperationKey('POST', '/graphql', CREATE)
   assert.equal(
     storage.supersedeVerificationLeadByOperation(run.id, origin, findingKey, by('f_c'), isBola),
     1,
@@ -127,7 +123,7 @@ test('multiplexed GraphQL isolation: confirming #createWidget supersedes ONLY th
     storage.supersedeVerificationLeadByOperation(
       run.id,
       origin,
-      'DELETE /users/:id',
+      canonicalLeadOperationKey('DELETE', '/users/:id'),
       by('f_r'),
       isBola,
     ),

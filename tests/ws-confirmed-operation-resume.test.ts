@@ -34,8 +34,17 @@ import { placeRun } from './helpers/place-run.ts'
 import { sourceDirOf } from './helpers/source-repo.ts'
 import { sealedClaim } from './helpers/sealed-claim.ts'
 
-/** Confirm one `bola` finding on `method pathAndQuery`; the live ledger's operations and the ones a resume reads back. */
-async function confirmOn(t: TestContext, method: string, pathAndQuery: string, sent = '') {
+/**
+ * Confirm one `bola` finding on `method pathAndQuery`; the live ledger's operations and the ones a resume reads back.
+ * `boardRoutes`: each has a stored `GET` lead before the confirm; `openRoutes` are those still open after it.
+ */
+async function confirmOn(
+  t: TestContext,
+  method: string,
+  pathAndQuery: string,
+  sent = '',
+  boardRoutes: readonly string[] = [],
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-ws-resume-'))
   const storage = new Store(dir)
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
@@ -101,6 +110,11 @@ async function confirmOn(t: TestContext, method: string, pathAndQuery: string, s
     ...{ runId, oracle: 'tenancy_canary', opId: null, outcome: 'confirmed', reasonCode: null },
     ...{ snapshotJson: JSON.stringify(capsule), exchanges: [] },
   })
+  for (const pathTemplate of boardRoutes)
+    storage.upsertVerificationLead({
+      ...{ runId, origin: ORIGIN, method: 'GET', pathTemplate, vulnClass: 'bola', oracle: 'bola' },
+      operationKey: canonicalLeadOperationKey('GET', pathTemplate),
+    })
   const persist = bindHostReceiptPersistence({ sink: session.findingSink, factLog, secrets: [] })
   const ref = persist({
     oracle: 'cross_tenant_read',
@@ -116,6 +130,7 @@ async function confirmOn(t: TestContext, method: string, pathAndQuery: string, s
   return {
     live: session.confirmedOperations.operations(),
     resumed: priorConfirmedOperationsOf(storage, runId),
+    openRoutes: storage.listVerificationLeadsForRun(runId).map(l => l.pathTemplate),
   }
 }
 
@@ -157,6 +172,21 @@ test('one message type proved on a socket leaves the endpoint and its other mess
   assert.ok(settles(resumed, 'GET /ws#msg:rename'))
   assert.ok(!settles(resumed, 'GET /ws#msg:delete'))
   assert.ok(!settles(resumed, 'GET /ws'))
+})
+
+test('a stored lead on the handshake of a confirmed conversation is replaced, and no other', async t => {
+  const routes = ['/ws/rooms/{id}', '/ws/lobbies/{id}']
+  const { live, resumed, openRoutes } = await confirmOn(t, 'WS', '/ws/rooms/7', '', routes)
+  assert.deepEqual(openRoutes, ['/ws/lobbies/{id}'])
+  for (const proved of [live, resumed])
+    assert.deepEqual(
+      routes.map(route => settles(proved, `GET ${route}`)),
+      [true, false],
+    )
+  const sent = '{"type":"rename","id":7}'
+  const renamed = await confirmOn(t, 'WS', '/ws', sent, ['/ws', '/ws#msg:rename'])
+  assert.deepEqual(renamed.openRoutes, ['/ws'], 'one message proves nothing of the bare endpoint')
+  assert.ok(!settles(renamed.resumed, 'GET /ws'))
 })
 
 test('a plain HTTP finding keeps its key, and a GET finding never hides a conversation', async t => {

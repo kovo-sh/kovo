@@ -11,10 +11,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import {
-  canonicalizeLeadOperationKey,
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
   objectBoundOperationKey,
+  splitLeadOperationKey,
   withoutObjectSelector,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -139,7 +139,7 @@ const leadsOf = (...attempts: readonly KernelInputSnapshotV1[]) =>
 const keysOf = (...attempts: readonly KernelInputSnapshotV1[]): string[] =>
   leadsOf(...attempts).map(l => l.operationKey)
 
-const PLAIN = `POST ${PAGE}`
+const PLAIN = canonicalLeadOperationKey('POST', PAGE)
 const byDoc = attempt('p-doc', { doc_id: DOC_ID, sort: 'name' }, DOC_ID)
 const byFile = attempt('p-file', { file_id: FILE_ID }, FILE_ID)
 
@@ -277,12 +277,13 @@ describe('PARAM: the sealed object selector is part of the operation', () => {
       [rest, doc, edit],
       ['GET /open', 'GET /open?doc_id=:id', 'POST /index.php?action=edit&id=:id'],
     )
-    for (const [key, plain] of [
-      [doc, rest],
-      [edit, page],
+    for (const [key, plain, selector] of [
+      [doc, rest, 'doc_id'],
+      [edit, page, 'id'],
     ] as const) {
-      assert.equal(canonicalizeLeadOperationKey(key), key)
       assert.equal(withoutObjectSelector(key), plain)
+      const { method, path } = splitLeadOperationKey(withoutObjectSelector(key))
+      assert.equal(objectBoundOperationKey(canonicalLeadOperationKey(method, path), selector), key)
       assert.ok(leadOperationKeyCovers(plain, key) && leadOperationKeyCovers(key, plain))
     }
     assert.equal(leadOperationKeyCovers(doc, file), false)
