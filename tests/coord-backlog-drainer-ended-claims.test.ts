@@ -15,9 +15,16 @@ import { claimSettler } from '../scripts/lib/coord-backlog-drainer-claims.mts'
 import { persistReviewReject, reviewRejectsDir } from '../scripts/lib/kernel-review-reject-log.mts'
 import { formatDagSummary } from '../scripts/lib/kovo-dispatch-dag-run.mts'
 import { RESULT_MARKER } from '../scripts/lib/kovo-dispatch-job-log.mts'
+import { jobDoneHeavyRunner } from '../scripts/lib/job-done-offload.mts'
+import { spawnGitRun } from '../scripts/lib/landed-on-main.mts'
+import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { formatSummary } from '../scripts/lib/kovo-dispatch-results.mjs'
 import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
-import { noCommitsResult, type NoCommitsOutcome } from '../scripts/lib/no-commits-outcome.mts'
+import {
+  classifyNoCommits,
+  noCommitsResult,
+  type NoCommitsOutcome,
+} from '../scripts/lib/no-commits-outcome.mts'
 import { loadPendingSignoffs, pendingSignoffsPath } from '../scripts/pending-signoffs.mts'
 import { compileCacheEnv, runNode } from './helpers/drainer-fixture.ts'
 
@@ -55,9 +62,9 @@ function fixture(t: TestContext, first: BacklogItem = claimed()) {
     ...{ KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'), KOVO_WARM_FARM_AUTO_PAUSE: '0' },
   }
   const jobLog = join(dir, 'job.log')
-  /** The job ends with `detail`; `said` is the final text of its worker. `short`: the output leaves the job's row out. */
+  /** The job ends with `detail` and optional final worker text. `short` leaves the job's row out of the output. */
   const ends = (r: { exit: number; detail: string }, said = '', short = false) => {
-    const result = `${RESULT_MARKER}${Buffer.from(said).toString('base64')}\n`
+    const result = said === '' ? '' : `${RESULT_MARKER}${Buffer.from(said).toString('base64')}\n`
     writeFileSync(jobLog, result)
     put(`${DRAINER}/${ID}/wave.dag.json`, JSON.stringify({ jobs: [{ stream: ID }] }))
     const job = { ...r, stream: ID, mode: 'implement', model: 'opus', log: jobLog }
@@ -207,6 +214,15 @@ describe('the kernel review refused it', { concurrency: 2 }, () => {
   })
 })
 
+test('a transient job with no result reopens its claim on the next tick', { timeout }, async t => {
+  const f = fixture(t)
+  f.ends({ exit: INFRA_FAULT_EXIT, detail: 'job-log-infra-fault' })
+  const [said] = await f.tick()
+  assert.equal(said.ending, 'retry')
+  assert.equal(f.row().status, 'open')
+  assert.equal(f.row().claimedBy, undefined)
+})
+
 /** In this process, over a repository of its own: what holds an ended job back, and how often it is told. */
 describe('the settler', () => {
   const settler = (f: ReturnType<typeof fixture>, branch: string) => {
@@ -216,6 +232,7 @@ describe('the settler', () => {
       const who = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
       const r = spawnSync('git', ['-C', repoDir, ...who, ...args], { encoding: 'utf8' })
       assert.equal(r.status, 0, r.stderr)
+      return r.stdout.trim()
     }
     git('init', '-q', '-b', 'main')
     git('commit', '-q', '--allow-empty', '-m', 'start')
@@ -223,8 +240,70 @@ describe('the settler', () => {
     const events: unknown[] = []
     const settle = claimSettler(event => events.push(event))
     const asked = { env: f.env, backlog: f.backlog, repoDir, stateDir: f.dir, running: new Set('') }
-    return { events, settle: () => settle(asked) }
+    return { events, git, repoDir, settle: () => settle(asked) }
   }
+
+  test('an already-on-main citation from before dispatch closes the row at the cited commit', async t => {
+    const f = fixture(t)
+    const branch = `agents/${ID}`
+    const s = settler(f, branch)
+    const sha = s.git('rev-parse', 'HEAD')
+    s.git('commit', '-q', '--allow-empty', '-m', 'advance main')
+    const baseSha = s.git('rev-parse', 'HEAD')
+    s.git('branch', '-f', branch, baseSha)
+    const said = `ALREADY_ON_MAIN: ${sha.slice(0, 12)}`
+    const job = { branch, baseSha, promptFile: null, lease: null, alreadyFixedAfterSha: null }
+    const git = spawnGitRun(s.repoDir)
+    const outcome = await classifyNoCommits(job, said, {
+      repoRoot: s.repoDir,
+      git: (_cwd, args) => {
+        const { status, stdout } = git(args)
+        return { code: status ?? 1, stdout }
+      },
+      env: f.env,
+      inLease: () => false,
+      say: () => {},
+      runHeavy: jobDoneHeavyRunner(),
+    })
+    assert.equal(outcome.kind, 'empty_unexpected')
+    f.stops(outcome, said)
+
+    assert.equal(s.settle(), true)
+    assert.deepEqual([f.row().status, f.row().landedSha], ['done', sha])
+    assert.deepEqual(s.events, [
+      {
+        status: 'claim-ended',
+        id: ID,
+        ending: 'already_on_main',
+        source: 'room-filer',
+        originRooms: [],
+        sha,
+        log: f.jobLog,
+      },
+    ])
+  })
+
+  test('a transient exit reopens an empty branch claim and preserves an unpublished commit', t => {
+    for (const hasCommit of [false, true]) {
+      const f = fixture(t)
+      const s = settler(f, `agents/${ID}`)
+      if (hasCommit) {
+        s.git('switch', '-q', `agents/${ID}`)
+        s.git('commit', '-q', '--allow-empty', '-m', 'unpublished')
+      }
+      f.ends({ exit: INFRA_FAULT_EXIT, detail: 'job-log-infra-fault' })
+      assert.equal(s.settle(), !hasCommit)
+      assert.equal(f.row().status, hasCommit ? 'claimed' : 'open')
+    }
+  })
+
+  test('a transient exit with a final result stays claimed', t => {
+    const f = fixture(t)
+    f.ends({ exit: INFRA_FAULT_EXIT, detail: 'job-log-infra-fault' }, 'Worker left a result.')
+    const s = settler(f, 'other')
+    assert.equal(s.settle(), false)
+    assert.equal(f.row().status, 'claimed')
+  })
 
   test('a refused branch of its own does not hold the row; a follow-up does', t => {
     for (const [branch, status] of [

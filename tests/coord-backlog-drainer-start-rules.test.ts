@@ -173,8 +173,13 @@ function repoFixture(t: TestContext) {
     ...{ hasClaude: true, hasDocker: true, load1: 0, load5: 0, nproc: 64, diskAvailGb: 500 },
     ...{ memTotalKb: 256 * GB_KB, memAvailKb: 240 * GB_KB, heavyProcs: { total: 0 } },
   } as unknown as ProbedNode
-  const plan = async (rows: BacklogItem[], maxWip: number, waves: StartingWave[] = []) => {
-    const fleet = readDrainerFleet(env, waves, repo)
+  const plan = async (
+    rows: BacklogItem[],
+    maxWip: number,
+    waves: StartingWave[] = [],
+    startedThisTick?: ReadonlySet<string>,
+  ) => {
+    const fleet = readDrainerFleet(env, waves, repo, startedThisTick)
     const config = { maxWip, stateDir: dir, repoDir: repo, probe: async () => [node] }
     const decision = await planWave(rows, fleet, config)
     assert.ok(decision.status === 'planned', JSON.stringify(decision))
@@ -248,7 +253,11 @@ describe('rows the QA room filed start one wave at a time', () => {
   async function planBeside(
     t: TestContext,
     earlier: BacklogItem,
-    { ticket, running = false }: { ticket?: string; running?: boolean } = {},
+    {
+      ticket,
+      starting = false,
+      started = false,
+    }: { ticket?: string; starting?: boolean; started?: boolean } = {},
   ) {
     const { dir, env, plan } = repoFixture(t)
     const rows = [...WAITING, ...UNAFFECTED]
@@ -263,7 +272,12 @@ describe('rows the QA room filed start one wave at a time', () => {
       writeFileSync(path, JSON.stringify({ schema: 'kovo.merge-train-queue/v1', entries }))
     }
     const job = { stream: earlier.id, files: earlier.files, demand: REMOTE_DEMAND }
-    const wave = await plan(rows, 99, running ? [{ pid: process.pid, jobs: [job] }] : [])
+    const wave = await plan(
+      rows,
+      99,
+      starting ? [{ pid: process.pid, jobs: [job] }] : [],
+      new Set(started ? [earlier.id] : []),
+    )
     const held = wave.skippedBriefLint.filter(s => s.reason.startsWith('qa_hygiene_in_flight: '))
     return { started: ids(wave.items), held }
   }
@@ -271,9 +285,9 @@ describe('rows the QA room filed start one wave at a time', () => {
   const done = { status: 'done' } as const
 
   const holding = [
-    ['claimed', qa('qa-earlier', claimed), {}],
-    ['a claimed p0', qa('qa-earlier', { ...claimed, priority: 'p0' }), {}],
-    ['running', qa('qa-earlier'), { running: true }],
+    ['starting', qa('qa-earlier', claimed), { starting: true }],
+    ['a starting p0', qa('qa-earlier', { ...claimed, priority: 'p0' }), { starting: true }],
+    ['finished in this tick', qa('qa-earlier', done), { started: true }],
     ['queued to land', qa('qa-earlier', done), { ticket: 'queued' }],
     ['landing', qa('qa-earlier', done), { ticket: 'in_flight' }],
   ] as const
@@ -286,9 +300,12 @@ describe('rows the QA room filed start one wave at a time', () => {
     })
 
   const free = [
+    ['an idle drainer claim', qa('qa-earlier', claimed), {}],
+    ['an idle human claim', qa('qa-earlier', { ...claimed, claimedBy: 'operator' }), {}],
+    ['an idle p0 claim', qa('qa-earlier', { ...claimed, priority: 'p0' }), {}],
     ['landed', qa('qa-earlier', done), { ticket: 'landed' }],
     ['only open', qa('qa-earlier'), {}],
-    ["another room's", row('other-earlier', claimed), { ticket: 'queued', running: true }],
+    ["another room's", row('other-earlier', claimed), { ticket: 'queued', starting: true }],
   ] as const
   for (const [what, earlier, work] of free)
     test(`they start together when the earlier one is ${what}`, async t => {

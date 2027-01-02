@@ -248,6 +248,7 @@ export function readDrainerFleet(
   env: Env,
   waves: readonly StartingWave[] = [],
   repoDir: string,
+  startedThisTick: ReadonlySet<string> = new Set(),
 ): FleetState {
   if (shouldRelayDispatchToHost(env))
     throw new Error('run the backlog drainer on the dispatcher host')
@@ -272,7 +273,7 @@ export function readDrainerFleet(
   // The typed ticket surface omits the claim fields; merge-queue-daemon `--status` feeds the same raw rows.
   const held = heldBranches(queueDoc)
   const { stalled, reasons } = collectTrainStall(repoDir, tickets.map(stallEntry), held)
-  const liveStreams = new Set([...busyJobs, ...starting].flatMap(job => job.stream ?? []))
+  const liveOrStartingStreams = new Set([...busyJobs, ...starting].flatMap(job => job.stream ?? []))
   return {
     red,
     trainStall: { stalled, reasons },
@@ -281,8 +282,12 @@ export function readDrainerFleet(
     starting,
     unleased: starting.filter(job => !leased.has(key(job))),
     pool,
-    p0Streams: activeP0Streams(backlog, tickets, liveStreams),
-    qaInFlight: qaInFlight(backlog, liveStreams, liveTicketStreams(tickets)),
+    p0Streams: activeP0Streams(backlog, tickets, liveOrStartingStreams),
+    qaInFlight: qaInFlight(
+      backlog,
+      new Set([...liveOrStartingStreams, ...startedThisTick]),
+      liveTicketStreams(tickets),
+    ),
     sprintLock: readRecallSprintLock(paths.stateDir),
     subsystemLocks: drainerLocks(env, CLAIMED_BY),
   }
