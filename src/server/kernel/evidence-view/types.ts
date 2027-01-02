@@ -459,7 +459,8 @@ export interface EvidenceView extends EvidenceViewSeal {
   isUnnarrowedArgs(x: AttestedExchangeRef): boolean
   /**
    * Whether sealed broker custody attests that the request carried no credential at all. Fails closed (`false`):
-   * unattested custody, a repeated (ambiguous) atom, a bound persona, or a hop whose credential the broker withheld.
+   * unattested custody, a repeated (ambiguous) atom, a bound persona, a hop whose credential the broker withheld, or a
+   * recorded credential header custody lists no atom for.
    */
   isAttestedCredentialFree(x: AttestedExchangeRef): boolean
   /**

@@ -219,12 +219,14 @@ function isLoginBounceHop(view: EvidenceView, hop: SightingExchange, reads: Fork
  * Whether `hop` is a credential-free request for one of the round's own targets that the app refused outright. A cookie
  * set beside that refusal (a fresh guest session, a CSRF seed) belongs to a caller holding no session, so it cannot move
  * the owner's or the prober's. Broker custody attests the missing credential, never the hop's `null` label alone, and
- * both credential header planes were recorded empty; an unobserved plane, a `Location` or a `Refresh` fails closed.
+ * both credential header planes were recorded empty. Beyond that the hop sends what the locator sends: any other header
+ * (an app's own session or invite header) may name a caller custody does not know. An unobserved plane, a `Location` or a
+ * `Refresh` fails closed.
  */
 function isAnonymousTargetRefusal(
   view: EvidenceView,
   { ref, principal, request }: SightingExchange,
-  { locatorTarget, controlTarget, probeTarget }: ForkRoundReads,
+  { locator, locatorTarget, controlTarget, probeTarget }: ForkRoundReads,
 ): boolean {
   const hasNo = (plane: 'request' | 'response', name: string): boolean => {
     const lines = view.wireHeaders(ref, plane, name)
@@ -235,6 +237,7 @@ function isAnonymousTargetRefusal(
     view.isAttestedCredentialFree(ref) &&
     hasNo('request', 'cookie') &&
     hasNo('request', 'authorization') &&
+    !('kind' in view.bind(locator.ref, ref, ['requestPlane'], { baseline: null })) &&
     [locatorTarget, controlTarget, probeTarget].includes(request.target) &&
     outcomeIsDeniedOrNotFound(foldStatus(view.read(view.status(ref)))) &&
     view.envelope(ref).kind === 'complete' &&

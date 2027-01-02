@@ -307,9 +307,14 @@ function custodyAtoms(c: AttestedAuth) {
   }
   return atoms
 }
-/** Broker custody attests a request with no credential (`isAttestedCredentialFree`); anything unattested is `false`. */
-const attestedCredentialFree = (c: SealedWireAuthCustody): boolean =>
+/**
+ * Broker custody attests a request with no credential (`isAttestedCredentialFree`); anything unattested is `false`. The
+ * recorded headers must show none either: custody lists no atom for a credential header no vault attested (`private-token`).
+ */
+const attestedCredentialFree = ({ auth: c, req }: Placed): boolean =>
   c !== null &&
+  req !== null &&
+  credentialHeaderEntries(headerPlane(req)).length === 0 &&
   c.livenessAblatedAtomHmac === null &&
   c.hostPersonaBinding.kind === 'unbound' &&
   custodyAtoms(c)?.length === 0
@@ -694,7 +699,7 @@ function sealView(
       return !decoded.ok || Object.values(decoded.value.args).some(isStructuredValue)
     },
     isAttestedCredentialFree: (handle: AttestedExchangeRef): boolean =>
-      attestedCredentialFree(placed(handle, 'isAttestedCredentialFree').auth),
+      attestedCredentialFree(placed(handle, 'isAttestedCredentialFree')),
   }
   const view = {
     ref: (exchangeId: string): AttestedExchangeRef | UnobservedFact =>
