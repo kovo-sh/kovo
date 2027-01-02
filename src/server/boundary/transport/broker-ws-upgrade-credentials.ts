@@ -88,7 +88,10 @@ function upgradeRequestOf(
 
 /** WebSocket credential layer of `RequestBroker`. */
 export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
-  /** Resolve what `personaHandle`'s upgrade to `url` presents; `vaultHeaders` is its admitted shared credential. */
+  /**
+   * Resolve what `personaHandle`'s upgrade to `url` presents; `vaultHeaders` is its admitted shared credential. `deny`
+   * refuses the dial when that session is another persona's.
+   */
   protected async bindWsUpgradeCredentials(
     req: BrokerWebsocketSend,
     grant: Grant,
@@ -96,6 +99,7 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     personaHandle: string | undefined,
     vaultHeaders: Record<string, string> | undefined,
     signal: AbortSignal,
+    deny: (reason: string) => never,
   ): Promise<WsUpgradeCredentials> {
     if (personaHandle === undefined || vaultHeaders === undefined) {
       this.captureS0Vault(req.custody.kind === 'run' ? { runId: req.custody.runId } : {}, grant)
@@ -121,7 +125,7 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     const riding = Object.entries(held).filter(([name]) => ridesAt(place, name))
     const headers = new Map(hostCredentialHeadersOf(Object.fromEntries(riding)))
     const jarCookies = place === 'token' ? [] : [...(jar?.cookies.values() ?? [])]
-    const { binding } = mergeHopCookies({
+    const { binding, vaultCookies } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
       ...{
         personaCookieRaw: headers.get('cookie'),
@@ -132,6 +136,10 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
       ...{ url, isCrossSiteHop: req.originAttestation?.kind === 'host_minted_cross_site' },
       activeMethod: 'GET',
     })
+    const refusal = this.personaSessionRefusal(hop, grant, {
+      ...{ url, persona: personaHandle, cookies: vaultCookies, login },
+    })
+    if (refusal !== null) return deny(refusal)
     const cookie = [...binding.mergedCookies].map(([k, v]) => `${k}=${v}`).join('; ')
     if (cookie === '') headers.delete('cookie')
     else headers.set('cookie', cookie)
