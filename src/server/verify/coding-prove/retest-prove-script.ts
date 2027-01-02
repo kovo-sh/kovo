@@ -61,7 +61,11 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { antiForgeryGapOf, type RetestDoubt, type RetestHop } from '../replay/retest-broker-request.ts'
+import {
+  antiForgeryGapOf,
+  type RetestDoubt,
+  type RetestHop,
+} from '../replay/retest-broker-request.ts'
 import {
   isGuessLimitCode,
   isLimitRefusal,

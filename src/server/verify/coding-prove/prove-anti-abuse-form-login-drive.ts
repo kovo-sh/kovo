@@ -33,7 +33,7 @@ import { roundEphemeralJarSessionKey } from '../../broker-session-isolation.ts'
 import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
 import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
-import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType, type HeaderBag, headerCI } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import {
@@ -373,7 +373,7 @@ function withoutCallerAntiForgery(body: string): string {
  * for another account (`null`: no such field).
  */
 export function accountSlotOf(
-  headers: Readonly<Record<string, string>>,
+  headers: HeaderBag,
   body: string,
   name: string,
 ): CredentialSlot | null {

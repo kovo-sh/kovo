@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { commitPersonaSessionSnapshot } from '../../src/server/boundary/custody/session-snapshot-store.ts'
 import type { ProofScriptInput } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamKernelPort } from '../../src/server/engine/coding-swarm/seam-kernel-port.ts'
@@ -31,6 +32,8 @@ const OTHER_EMAIL = 'other@app-a.example'
 export const PASSWORD = 'correct-horse-battery-7'
 const LIMIT = 2
 const LOCKED_AFTER = 5
+/** A sign-in hashes the password. The host paces its guesses by this time, so a busy computer does not upset them. */
+const HASH_MS = 15
 const FORM =
   '<form method="post" action="/login"><input name="email"><input type="password" name="password"></form>'
 
@@ -45,7 +48,11 @@ interface Hit {
  * `account_others_broken`: an account, and the sign-in of every other account fails.
  */
 type SignInLimit =
-  'account' | 'cookie' | 'address' | 'address_until_next_account' | 'account_others_broken'
+  | 'account'
+  | 'cookie'
+  | 'address'
+  | 'address_until_next_account'
+  | 'account_others_broken'
 
 /** What the app answers the `nth` upload (from 1) since the last confirmed proof. */
 type UploadAnswer = (
@@ -72,7 +79,12 @@ export const keepFile: UploadAnswer = file => ({ status: 200, body: file })
 async function startApp(t: TestContext) {
   const state = {
     ...{ isRepaired: false, isSignInLimited: false, isProfileLimited: false },
-    ...{ isReportShut: false, storeStatus: 201, isWorkerSlow: false, signInLimit: 'account' as SignInLimit },
+    ...{
+      isReportShut: false,
+      storeStatus: 201,
+      isWorkerSlow: false,
+      signInLimit: 'account' as SignInLimit,
+    },
     upload: runFile,
   }
   let stored = ''
@@ -124,6 +136,7 @@ async function startApp(t: TestContext) {
       case 'GET /login':
         return reply(200, FORM, { 'set-cookie': `visit=${randomBytes(8).toString('hex')}; Path=/` })
       case 'POST /login': {
+        await delay(HASH_MS)
         const form = new URLSearchParams(raw)
         const email = form.get('email') ?? ''
         const isRight = email === EMAIL && form.get('password') === PASSWORD

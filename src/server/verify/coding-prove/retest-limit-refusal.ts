@@ -32,7 +32,9 @@ export function isRequestLimitReachedHere(
   const first = hops.findIndex(hop => hop.status === RATE_LIMITED_STATUS)
   return hops
     .slice(0, Math.max(0, first))
-    .some(({ persona, status }) => persona === hops[first]?.persona && status >= 200 && status <= 299)
+    .some(
+      ({ persona, status }) => persona === hops[first]?.persona && status >= 200 && status <= 299,
+    )
 }
 
 /** `code` is a request-limit proof's own rejection, and a `429` of the limited operation is what caused it. */

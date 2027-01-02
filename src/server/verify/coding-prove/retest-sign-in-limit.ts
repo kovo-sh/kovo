@@ -25,10 +25,16 @@ export interface SentRequest {
 
 /** Why the `429` is no proof of a limit of the guessed account. */
 export type SignInLimitDoubt =
-  'used_up_before' | 'no_second_account' | 'ends_with_session' | 'shared' | 'unclear'
+  | 'used_up_before'
+  | 'no_second_account'
+  | 'ends_with_session'
+  | 'shared'
+  | 'unclear'
 
-export interface SignInLimitInput
-  extends Pick<CodingProveHostOptions, 'send' | 'endSession' | 'personas' | 'onCounter'> {
+export interface SignInLimitInput extends Pick<
+  CodingProveHostOptions,
+  'send' | 'endSession' | 'personas' | 'onCounter'
+> {
   /** Every sign-in request of the round, in order. */
   readonly signIns: readonly SentRequest[]
   /** `undefined`: the time of one proof round. */
@@ -52,7 +58,9 @@ function accountsOf(
 }
 
 /** `null`: the limit belongs to the guessed account. */
-export async function signInLimitDoubtOf(input: SignInLimitInput): Promise<SignInLimitDoubt | null> {
+export async function signInLimitDoubtOf(
+  input: SignInLimitInput,
+): Promise<SignInLimitDoubt | null> {
   const { signIns, send, endSession, personas, onCounter, timeoutMs } = input
   const firstRefused = signIns.findIndex(s => s.status === RATE_LIMITED_STATUS)
   const taken = signIns[firstRefused - 1]
