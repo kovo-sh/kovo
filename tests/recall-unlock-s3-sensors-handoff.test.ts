@@ -269,7 +269,7 @@ async function scanHandoff(
         labRunAttachScope(false, ORIGIN),
         new AbortController().signal,
       )
-    return { planes: runner.extPlaneCapturesFor(runId).kind, runner }
+    return { planes: runner.extPlaneCapturesFor(runId, null).kind, runner }
   } finally {
     if (handoff.kind === 'opened') await handoff.close()
     await runner.stopAll()

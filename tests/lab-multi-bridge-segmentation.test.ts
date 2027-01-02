@@ -7,6 +7,7 @@ import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   bridgeMirroring,
   forkEndpointsOf,
@@ -289,7 +290,8 @@ async function segmentedRelays(t: TestContext) {
   })
   const open = async (transports: Readonly<Record<string, ClonePeerTransport>>) => {
     const relays = await openCloneRelays({
-      ...{ runId: 'run-multi', vmId: 'f1', sinkholeIp: null, ext: null, emit: () => {} },
+      ...{ runId: 'run-multi', vm: { kind: 'copy', forkId: labForkIds.of('f1') } },
+      ...{ sinkholeIp: null, ext: null, emit: () => {} },
       ...{ socketBaseDir: scratch(t, '/var/tmp'), overlayDir: scratch(t, '/var/tmp') },
       env: { PATH: process.env.PATH },
       peers: [FRONTEND, BACKEND, OOB].map(peerOn),

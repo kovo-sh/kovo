@@ -16,6 +16,7 @@ import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
 import { containerOpenPorts } from '../src/server/runtime/lab/lab-container-processes.ts'
 import type { ContainerOpenPorts } from '../src/server/runtime/lab/lab-container-processes.ts'
@@ -200,7 +201,8 @@ it(
     const { peers, peerTransports } = out.plan.relayed
     const base = scratch(t, '/var/tmp')
     const clone = await openCloneRelays({
-      ...{ runId: 'run-ports', vmId: 'f1', socketBaseDir: base, env: {}, emit: () => undefined },
+      ...{ runId: 'run-ports', vm: { kind: 'copy', forkId: labForkIds.of('f1') } },
+      ...{ socketBaseDir: base, env: {}, emit: () => undefined },
       ...{ overlayDir: join(scratch(t, '/var/tmp'), 'o'), sinkholeIp: null, ext: null },
       ...{ peers, peerTransports },
     })
