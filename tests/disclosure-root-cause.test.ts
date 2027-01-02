@@ -20,7 +20,6 @@ const causeOf = (operationKey: string, question: ReviewQuestion = CROSS_TENANT):
   disclosureRootCauseOf(
     { lead: { origin: 'https://app-a.test', operationKey }, question, disclosedMintSeal: 'seal' },
     { citedSpans: [SPAN] } as unknown as Pick<JudgedAssessment, 'citedSpans'>,
-    [{ role: 'unguarded_path' }],
   )
 
 const rest = (method: string, path: string): string =>

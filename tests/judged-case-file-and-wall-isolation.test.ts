@@ -12,7 +12,6 @@
  */
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -21,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
@@ -48,8 +47,7 @@ import {
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { VERDICT_CONFIDENCES } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
@@ -110,15 +108,9 @@ const lead = (id: string): StoredVerificationLead =>
 const violation = {
   kind: 'submitted' as const,
   args: {
-    violationCase: 'Key rotation may be admin-only.',
-    steelmanDefense: 'Members may be intended to rotate keys.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'src/keys.js', startLine: 2, endLine: 2 }),
+    reasoning: 'Key rotation may be admin-only.',
+    confidence: 'high',
+    citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
   },
 }
 
@@ -171,19 +163,16 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   const { repo } = await pinnedRepo(t)
   const wall = new AbortController()
   const recorded: string[] = []
-  let checks = 0
+  let given = 0
   const attorney: AttorneyPort = {
-    spanClaims: {
-      verify: (...claim) => {
-        checks += 1
-        // Both convictions are given, and wait for the hanging sibling, when the wall comes.
-        if (checks === 2) setImmediate(() => wall.abort(new Error('wall')))
-        return SCRIPTED_SPAN_CLAIMS.verify(...claim)
-      },
-    },
     // `hang` ignores its signal entirely: the pass must still settle at the wall.
-    argue: brief =>
-      brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
+    argue: brief => {
+      if (brief.leadId === 'hang') return new Promise(() => undefined)
+      given += 1
+      // Both convictions are given, and wait for the hanging sibling, when the wall comes.
+      if (given === 2) setImmediate(() => wall.abort(new Error('wall')))
+      return Promise.resolve(violation)
+    },
   }
   const pass = runTier2JudgedPass({
     timeline: UNRECORDED_REVIEW,
@@ -324,7 +313,6 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
 
   // A lead that never returns cannot hold the pass past its wall, nor erase the sibling's verdict.
   const attorney: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief =>
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
@@ -612,8 +600,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     base.reasonCode!,
   ])
     assert.ok(!text.includes(leak), `case file leaks ${leak}`)
-  for (const label of DEFENSE_ATTORNEY_LABELS)
-    assert.ok(!text.includes(label), `case file leaks ${label}`)
+  assert.doesNotMatch(text, /confidence|verdict|violation/i, 'the case file names no outcome')
   assert.ok(
     !projectDefenseCaseFile(docOf(base, [])).includes('observed denials'),
     'no denials: no section',
@@ -675,31 +662,6 @@ test('6b. a denial party is a handle and a tenant: no privilege tier and no role
   )
   assert.deepEqual(fact?.refused.persona, { handle: 'member_a', tenantRef: 'tenant-a' })
   assert.deepEqual(fact?.served.persona, { handle: 'owner_a', tenantRef: null }, 'unprovisioned')
-})
-
-test('7. the two-pillar standard names its clean-twin acquittals in the attorney system prompt', () => {
-  for (const surface of [defenseAttorneySystemPromptOf()].map(s => s.replace(/\s+/g, ' '))) {
-    for (const acquittal of [
-      'public resources',
-      'read-open / write-restricted',
-      'capability/share token',
-      'isPublic/visibility',
-      "self-scoping to the caller's own records",
-    ])
-      assert.ok(surface.includes(acquittal), `acquits ${acquittal}`)
-    assert.match(surface, /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*same entity/)
-    assert.match(
-      surface,
-      /BOTH the unguarded handler AND the guarding\/filtering sibling or shared policy/,
-    )
-    assert.match(surface, /violationCase[^]*steelmanDefense/)
-  }
-  assert.match(defenseAttorneySystemPromptOf(), /never\s+tests, comments, docs, or OpenAPI text/)
-  assert.match(
-    defenseAttorneySystemPromptOf(),
-    /POLICY TEXT below is the one exception, and it never supports a violation/,
-    'document text can only ever back an acquittal',
-  )
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

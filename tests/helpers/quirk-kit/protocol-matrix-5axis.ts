@@ -14,7 +14,6 @@
  * tree and the served app imports them from it. `app-a` misses one tenant comparison, `app-b` has them all.
  */
 import { UNRECORDED_REVIEW } from '../../../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../../../scripts/lib/scripted-span-claims.mts'
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -914,27 +913,18 @@ export function judgeCleanCell(cell: CellObservation): void {
 
 // ---- the source review ------------------------------------------------------------------------------------------------
 
-const spanAt = ({ tree }: TwinSource, path: string, needle: string, role: string) => {
+const spanAt = ({ tree }: TwinSource, path: string, needle: string) => {
   const lines = (tree[path] ?? '').split('\n')
   const line = lines.findIndex(l => l.includes(needle)) + 1
   if (line === 0) throw new Error(`protocol-matrix: ${path} has no line with ${needle}`)
-  return { path, startLine: line, endLine: line, role }
+  return { path, startLine: line, endLine: line }
 }
 
 /** A reviewer that convicts whatever it is shown: the write compares no tenant, the same record's read does. */
 const convict = (source: TwinSource) => ({
-  violationCase: 'The update never compares the row tenant with the caller tenant.',
-  steelmanDefense: 'A guard could be mounted in front of it.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [
-    spanAt(source, UPDATE_FILE, UPDATE_EFFECT, 'unguarded_path'),
-    spanAt(source, READ_FILE, TENANT_CHECK, 'restriction'),
-  ],
+  reasoning: 'The update never compares the row tenant with the caller tenant.',
+  confidence: 'high',
+  citations: [spanAt(source, UPDATE_FILE, UPDATE_EFFECT), spanAt(source, READ_FILE, TENANT_CHECK)],
 })
 
 export interface ReviewObservation extends CellObservation {
@@ -989,7 +979,6 @@ export async function reviewProtocolRow(
         kind: 'bound',
         model: 'scripted',
         port: {
-          spanClaims: SCRIPTED_SPAN_CLAIMS,
           argue: async () => {
             briefs += 1
             return { kind: 'submitted', args: convict(source) }

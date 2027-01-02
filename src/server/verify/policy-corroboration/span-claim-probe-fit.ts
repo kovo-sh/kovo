@@ -219,7 +219,7 @@ function cutProbeJsonOf(
       timeline: probe.timeline.map(t =>
         'same_as_top_level_probe' in t
           ? t
-          : cutSides(t, t.slot === 'prior' || t.slot === 'omitted' ? chars : claimChars, citedIn),
+          : cutSides(t, t.slot === 'prior' ? chars : claimChars, citedIn),
       ),
       actorIdentity: probe.actorIdentity.map(read => cutSides(read, identityChars, citedIn)),
       ownerIdentity: probe.ownerIdentity.map(read => cutSides(read, identityChars, citedIn)),

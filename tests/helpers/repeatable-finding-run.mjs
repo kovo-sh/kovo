@@ -131,7 +131,11 @@ export async function repeatableRun(t, origin = APP) {
       lead,
       {
         ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-        ...{ steelmanDefense: 'Notes may be shared by design.', packetSha256: digest },
+        ...{
+          confidence: 'high',
+          reasoning: 'Notes may be shared by design.',
+          packetSha256: digest,
+        },
         citedSpans: [
           { ...span, commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
         ],
@@ -139,7 +143,7 @@ export async function repeatableRun(t, origin = APP) {
       null,
     )
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
-      ...{ leadId: lead.id, packetSha256: digest, violationCase },
+      ...{ leadId: lead.id, packetSha256: digest, reasoning: violationCase, confidence: 'high' },
       effect: { probeExchangeId: exchangeIds[0], kind: 'disclosure' },
     })
     return row

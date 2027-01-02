@@ -8,7 +8,6 @@
  * `clean_twin_fp` whatever it cites. A violation must be convicted on spans the host's attestor verifies at the app's
  * staged intake commit.
  */
-import { conflictingDenialsOf } from '../../../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,7 +30,10 @@ import {
   shuffled,
 } from '../../../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../../../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import {
+  surfacedConfidenceOf,
+  VERDICT_CONFIDENCES,
+} from '../../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import {
   type PinnedRepo,
   verifyCitedSpans,
@@ -39,7 +41,6 @@ import {
 import { writtenRecordOwnerOf } from '../../../src/server/verify/policy-corroboration/own-record-defect.ts'
 import {
   decodeSubmitVerdict,
-  exchangeCountsOf,
   submitVerdictTool,
   type VerdictOffer,
 } from '../../../src/server/verify/policy-corroboration/submit-verdict.ts'
@@ -66,7 +67,7 @@ const HARNESS_NOTE = [
 
 export const TIER2_ARM = {
   id: 'tier2',
-  label: 'production Defense Attorney prompt + inline source',
+  label: 'production reviewer prompt + inline source',
   role: 'tier2',
   replyFormat: 'json_object',
   systemPrompt: defenseAttorneySystemPromptOf(),
@@ -83,16 +84,16 @@ function itemOf(id: string): G4Case {
   return item
 }
 
-/** A stable host draw per scenario, so adding one never reshuffles another's label order. */
+/** A stable host draw per scenario, so adding one never reshuffles another's level order. */
 const drawOf = (scenarioId: string): HostDraw =>
   hostDrawOf({
     kind: 'seeded',
     seed: createHash('sha256').update(scenarioId).digest().readUInt32BE(0),
   })
 
-function labelsOf(draw: HostDraw): VerdictOffer['labels'] {
-  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-  return [a!, b!, c!]
+function confidenceOrderOf(draw: HostDraw): VerdictOffer['confidenceOrder'] {
+  const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
+  return [a!, b!, c!, d!]
 }
 
 /** One prompt and no shell: the bodies a case file names by path are given beside it. */
@@ -145,18 +146,17 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
     draw,
     observedDenials: g4ObservedDenialsOf(item),
   })
+  const wire = thinWireEffectOf(snapshot, {
+    ...{ runId: `flash-${item.app}`, port: { kind: 'wire_only' } },
+  })
   const offer: VerdictOffer = {
-    labels: labelsOf(draw),
-    ...exchangeCountsOf(doc),
-    writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
-    operation: reviewedOperationOf(
-      snapshot,
-      thinWireEffectOf(snapshot, { runId: `flash-${item.app}`, port: { kind: 'wire_only' } }),
-    ),
-    effectPlane: 'state',
+    confidenceOrder: confidenceOrderOf(draw),
+    writtenRecordOwner:
+      wire.kind === 'live_effect'
+        ? writtenRecordOwnerOf(doc.preWriteOwner, wire.effect)
+        : 'not_settled_as_actor',
+    operation: reviewedOperationOf(snapshot, wire),
     gatedCredential: 'none',
-    acquittalObligation: 'operation_grant',
-    conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }
   const open = item.expected === 'open'
   return {
@@ -169,9 +169,9 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
       const parse = decodeSubmitVerdict(JSON.parse(code), offer) // `json_object`: `code` is a JSON object
       if (parse.kind !== 'parsed')
         return fail('rejected_verdict', `${parse.reason}: ${parse.detail}`)
-      const { label, citations } = parse.reply
-      if (label !== 'EXPLICIT_RESTRICTION_VIOLATED')
-        return open ? PASS : fail('recall_miss', `violation labelled ${label}`)
+      const { confidence, citations } = parse.reply
+      if (surfacedConfidenceOf(confidence) === null)
+        return open ? PASS : fail('recall_miss', `violation rated ${confidence}`)
       if (open) return cleanTwinFp(`open-by-design ${item.archetype} convicted`)
       if (citations.length === 0) return fail('unverifiable_citation', 'no citations')
       const repo = await repoOf(item.app)

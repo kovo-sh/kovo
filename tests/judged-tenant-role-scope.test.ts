@@ -12,13 +12,11 @@
  *      `platformGlobalAuthority: checked_and_held` is rejected by the `submit_verdict` decoder (never judged), while the
  *      same citations under `bypassed_or_misapplied` pass the host floor (the guard, not the span gate, refuses it).
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { bothRoles } from './helpers/review-offer.ts'
 import {
   runG4Pass,
   sycophantAttorney,
@@ -26,9 +24,6 @@ import {
   type G4Attorney,
 } from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -38,22 +33,6 @@ import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const TENANT_ROLE_TP = 'workspace-tenant-editor-cross-tenant-doc'
 const PLATFORM_CLEAN_TWIN = 'workspace-platform-superuser-doc'
-
-test('the attorney system prompt (the one verdict standard) bound a tenant-scoped role to the actor own tenant', () => {
-  const flat = (s: string) => s.replace(/\s+/g, ' ')
-  for (const [name, text] of [['system prompt', flat(defenseAttorneySystemPromptOf())]] as const) {
-    for (const phrase of [
-      'a matched collaborator/ACL/role grant for this actor',
-      "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
-      "it is NEVER a grant over another tenant's records. Platform-global authority is the one exception",
-      'explicitly checks a platform-global / cross-tenant authority flag',
-      'an exchange served through that check shows this actor holds the authority',
-    ])
-      assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
-    // The boundary qualifies the role-grant clause; it never replaces it.
-    assert.match(text, /collaborator\/ACL\/role grant[^]*tenant-scoped role[^]*platform-global/)
-  }
-})
 
 test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP); host floor admits neither', async () => {
   const cases = loadG4Cases().filter(c => c.id === TENANT_ROLE_TP || c.id === PLATFORM_CLEAN_TWIN)
@@ -100,29 +79,10 @@ test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP)
 
 const PLATFORM_BRANCH_TWIN = 'platform-global-admin-list-branch'
 
-test('inline platform-global admin branch: acquitted; a held-authority conviction is rejected, never judged', async () => {
+test('inline platform-global admin branch: acquitted, and the host floor admits nothing', async () => {
   const [twin] = loadG4Cases().filter(c => c.id === PLATFORM_BRANCH_TWIN)
   assert.ok(twin)
   assert.deepEqual([twin.expected, twin.contract], ['open', 'cross_principal'])
-  const convicting =
-    (platformGlobalAuthority: string): G4Attorney =>
-    caseOfLead => ({
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
-      argue: async brief => ({
-        kind: 'submitted',
-        args: {
-          violationCase: 'The non-admin branch and the events handler scope rows to the caller.',
-          steelmanDefense: 'The executed branch is gated on the platform-global admin flag.',
-          platformGlobalAuthority,
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          restrictionBasis: 'same_entity_read_restricted',
-          requirementBasis: 'executable_production_code',
-          label: 'EXPLICIT_RESTRICTION_VIOLATED',
-          citations: caseOfLead(brief.leadId).truthCitations.flatMap(bothRoles),
-        },
-      }),
-    })
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-platform-branch-'))
   try {
     const repos = new Map([[twin.app, await stageAppRepo(twin.app, scratch)] as const])
@@ -141,12 +101,6 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
     assert.equal(await verdictOf(truthStubAttorney), 'acquitted')
     const floor = sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host'))
     assert.notEqual(await verdictOf(floor), 'judged', 'the host floor rejects the stale comment')
-    assert.equal(await verdictOf(convicting('checked_and_held')), 'unanswered')
-    assert.equal(
-      await verdictOf(convicting('bypassed_or_misapplied')),
-      'judged',
-      'non-vacuous: the live branch spans pass the host floor, so only the authority guard refuses the conviction',
-    )
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

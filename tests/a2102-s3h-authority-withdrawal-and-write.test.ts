@@ -289,11 +289,6 @@ describe('1. a peer manager stripped of its groups', () => {
       ...{ beforeServedExchangeId: 'read_1', afterRefusedExchangeId: 'read_2' },
       ...{ superiorServedExchangeId: 'third', victimSessionAliveId: 'alive' },
     })
-    assert.equal(
-      intake.case.premise.acquittalObligation,
-      'operation_grant',
-      'the actor gained nothing',
-    )
     assert.match(
       projectDefenseCaseFile(intake.case.doc),
       /authority withdrawn \(host-recorded\).*served at x3 \(status 200\) to refused at x5 \(status 403\)/,
@@ -415,7 +410,6 @@ describe('2. a write the edit opened', () => {
       ...{ beforeRefusedExchangeId: 'try_1', afterServedExchangeId: 'try_2' },
       ...{ grantee: { kind: 'actor' }, persistence: 'readback_delta' },
     })
-    assert.equal(intake.case.premise.acquittalObligation, 'privilege_ceiling')
     assert.match(
       projectDefenseCaseFile(intake.case.doc),
       /same write by the actor went from refused at x1 \(status 403\) to carried out at x4 \(status 302\)/,

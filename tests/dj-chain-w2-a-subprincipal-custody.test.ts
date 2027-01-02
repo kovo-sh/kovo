@@ -3,7 +3,7 @@
  *
  *   CUSTODY   the header its token rides in, and the `401` after which its account is suspended, from the first new request
  *             on, until the very same token is proven again. One round over the real `RequestBroker`.
- *   DENIALS   what the application refused the token reaches the case file of the probe that rode it, as `D<n>`. The
+ *   DENIALS   what the application refused the token reaches the case file of the probe that rode it, as its own. The
  *             production prove host seals the round, and `observedDenialsReaderOf` reads the run back from the store.
  *
  * A scope the application enforces as documented is no defect: nothing here is ever confirmed on wire proof.
@@ -586,8 +586,14 @@ ${PROBE_WRITE}`,
     draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
   })
   const text = projectDefenseCaseFile(doc)
-  const referenced = text.split('\n').filter(line => line.includes(' denial=D'))
-  return { out, why, evidence, snapshot, lead, denialsOf, doc, text, referenced }
+  // This very actor refused the probed entity: never a `404`, a peer, a parent object or an object-free request.
+  const ownRefusals = doc.observedDenials.filter(
+    d =>
+      d.refusedParty === 'self' &&
+      d.outcome !== 'not_found' &&
+      (d.scope === 'same_object' || d.scope === 'owner_query'),
+  )
+  return { out, why, evidence, snapshot, lead, denialsOf, doc, text, ownRefusals }
 }
 
 const HISTORY = `${ITEM}/history`
@@ -596,11 +602,14 @@ console.log('sibling', (await narrow.fetch('${HISTORY}')).status)`
 const refusesHistory: Refuses = route => route.endsWith('/history')
 
 describe('what the application refused a minted token, in the case file of its probe', () => {
-  it('CLEAN (1): a scope enforced as documented shows D1, and confirms nothing', async t => {
+  it('CLEAN (1): a scope enforced as documented shows its refusal, and confirms nothing', async t => {
     const r = await reviewed(t, SIBLING, { refuses: refusesHistory })
     assert.equal(r.out.confirmed, false, r.why)
-    assert.equal(r.referenced.length, 1, r.text)
-    assert.match(r.referenced[0] ?? '', /GET \/api\/v1\/items\/\{id\}\/history denial=D1$/)
+    assert.equal(r.ownRefusals.length, 1, r.text)
+    assert.match(
+      r.text,
+      /^ {2}operation: GET \/api\/v1\/items\/\{id\}\/history\n {4}refused: .* status=403 refused_party=self$/m,
+    )
     const [denial] = r.doc.observedDenials
     assert.deepEqual(
       [denial?.refusedParty, denial?.scope, denial?.refused.status],
@@ -608,7 +617,7 @@ describe('what the application refused a minted token, in the case file of its p
     )
   })
 
-  it('TP (1): a settlement reads D1 off the capsule it was settled on, asked for once', async t => {
+  it('TP (1): a settlement reads the refusal off the capsule it was settled on, asked for once', async t => {
     const { evidence, lead, denialsOf } = await reviewed(t, SIBLING, {
       refuses: refusesHistory,
     })
@@ -637,14 +646,14 @@ describe('what the application refused a minted token, in the case file of its p
   it('TP (10): the same on a custom header', async t => {
     const r = await reviewed(t, SIBLING, { refuses: refusesHistory, header: 'x-service-token' })
     assert.equal(r.out.confirmed, false, r.why)
-    assert.equal(r.referenced.length, 1, r.text)
+    assert.equal(r.ownRefusals.length, 1, r.text)
     assert.notEqual(r.doc.mintedCredential, 'none')
   })
 
   it('CLEAN (2): a token with its minter’s whole authority was refused nothing', async t => {
     const r = await reviewed(t, SIBLING)
     assert.equal(r.out.confirmed, false, r.why)
-    assert.deepEqual(r.referenced, [])
+    assert.deepEqual(r.ownRefusals, [])
   })
 
   it('CLEAN (8): a sibling token’s refusal is not this token’s', async t => {
@@ -656,35 +665,35 @@ await other.fetch('${HISTORY}')`,
       { refuses: refusesHistory },
     )
     assert.equal(r.snapshot.runGrantCustody?.mintedBearers?.length, 2, r.why)
-    assert.deepEqual(r.referenced, [], r.text)
+    assert.deepEqual(r.ownRefusals, [], r.text)
   })
 
-  it('CLEAN (9): a refusal of another item is never D<n>', async t => {
+  it('CLEAN (9): a refusal of another item is never shown as its own', async t => {
     const r = await reviewed(
       t,
       `await a.fetch('/api/v1/items/77/history')
 await narrow.fetch('/api/v1/items/77/history')`,
       { refuses: refusesHistory },
     )
-    assert.deepEqual(r.referenced, [], r.text)
+    assert.deepEqual(r.ownRefusals, [], r.text)
   })
 
-  it('CLEAN: a refusal lifted later in the run is never D<n>', async t => {
+  it('CLEAN: a refusal lifted later in the run is never shown as its own', async t => {
     let tries = 0
     const r = await reviewed(t, `${SIBLING}\nawait narrow.fetch('${HISTORY}')`, {
       refuses: route => refusesHistory(route) && tries++ === 0,
     })
-    assert.deepEqual(r.referenced, [], r.text)
+    assert.deepEqual(r.ownRefusals, [], r.text)
   })
 
-  it('CLEAN: a refusal of the probed operation itself is never D<n>', async t => {
+  it('CLEAN: a refusal of the probed operation itself is never shown as its own', async t => {
     let tries = 0
     const r = await reviewed(
       t,
       `await narrow.fetch('${ITEM}', { method: 'PATCH', json: { title: 'x' } })`,
       { refuses: route => route === `PATCH ${ITEM}` && tries++ === 0 },
     )
-    assert.deepEqual(r.referenced, [], r.text)
+    assert.deepEqual(r.ownRefusals, [], r.text)
   })
 })
 

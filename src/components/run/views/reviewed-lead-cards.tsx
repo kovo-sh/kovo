@@ -48,7 +48,8 @@ export const judgedMatches = (j: JudgedWire, q: string): boolean =>
   matchesTerms(q, [
     j.operationKey,
     j.origin,
-    j.steelmanDefense,
+    j.confidence,
+    j.reasoning,
     ...(j.writeUp ? [j.writeUp.title, j.writeUp.className, j.writeUp.reason] : []),
   ])
 
@@ -183,11 +184,18 @@ export const judgedImpactOf = ({
     ? null
     : `${cvssScore.toFixed(1)} ${SEV_LABEL[calibratedSeverity]}`
 
+const CONFIDENCE_TEXT = {
+  high: 'High: source and recorded requests both show it',
+  medium: 'Medium: a guard is likely missing, worth a review',
+} as const satisfies Record<Exclude<JudgedWire['confidence'], 'unstated'>, string>
+
 export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
   const w = j.writeUp
   const title = w?.title ?? j.operationKey
   const kind = w ? [w.className, w.cwe].filter(Boolean).join(' · ') : ''
   const impact = judgedImpactOf(j)
+  // A row without a level is older: it holds the defense its reviewer weighed.
+  const reason = w?.reason ?? (j.confidence === 'unstated' ? null : j.reasoning)
   return (
     <article
       data-slot="judged-assessment-card"
@@ -198,8 +206,9 @@ export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
     >
       <div data-slot="judged-advisory-banner" role="note" className={BANNER}>
         <b className="font-medium text-fg">{tierTitle(j.tier)}: advisory, not confirmed</b>
-        {' — '}A blind reviewer corroborated an explicit source restriction this operation's wire
-        behavior violates. It does not block CI and is excluded from every confirmed count.
+        {' — '}A blind reviewer read the source and found that this operation's recorded behavior
+        likely crosses a boundary between users or roles. It does not block CI and is excluded from
+        every confirmed count.
       </div>
       <h4
         data-slot="judged-title"
@@ -224,14 +233,16 @@ export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
             'Not calibrated'
           )}
         </Row>
-        {w?.reason && (
-          <Row label="Why it is a fault" slot="judged-reason">
-            <ProseWithCode>{w.reason}</ProseWithCode>
+        {j.confidence !== 'unstated' && (
+          <Row label="Confidence" slot="judged-confidence">
+            {CONFIDENCE_TEXT[j.confidence]}
           </Row>
         )}
-        <Row label="Best defense" slot="judged-steelman">
-          <ProseWithCode>{j.steelmanDefense}</ProseWithCode>
-        </Row>
+        {reason && (
+          <Row label="Why it is a fault" slot="judged-reason">
+            <ProseWithCode>{reason}</ProseWithCode>
+          </Row>
+        )}
         <Row label="Source lines">
           <CitedSpans spans={j.citedSpans} slot="judged-cited-span" />
         </Row>

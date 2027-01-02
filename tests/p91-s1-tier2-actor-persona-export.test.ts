@@ -29,7 +29,7 @@ const PACKET = 'd'.repeat(64)
 /** SYNTHETIC: the shape the Tier 2 gate mints. */
 const JUDGED = {
   ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-  steelmanDefense: 'Notes may be shared.',
+  reasoning: 'Notes may be shared.',
   citedSpans: [
     {
       ...{ spanId: 's1', path: 'src/notes.js', startLine: 1, endLine: 2 },
@@ -76,7 +76,7 @@ async function judgedLead(t: TestContext, firstSender: string | null = 'ann') {
 
   const judgedOn = (probeExchangeId: string, kind = 'state_delta', packetSha256 = PACKET) =>
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
-      ...{ leadId: lead.id, packetSha256, violationCase: 'Only an editor may change a note.' },
+      ...{ leadId: lead.id, packetSha256, reasoning: 'Only an editor may change a note.' },
       effect: { kind, probeExchangeId, changed: [] },
     })
   /** The one persona every surface names, read off the serialized files a grader opens. */

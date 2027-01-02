@@ -9,7 +9,6 @@
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -30,10 +29,7 @@ import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  runTier2JudgedPass,
-  type AttorneyPort,
-} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BoardLeadPost } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
@@ -54,34 +50,20 @@ import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/stat
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { placeRun } from './helpers/place-run.ts'
 
-const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
-const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
+const VIOLATED = 'high'
+const OPEN = 'open'
+const UNSETTLED = 'low'
 
 type Cite = { readonly path: string; readonly startLine: number; readonly endLine: number }
 
 /** The submitted verdict. */
 const verdictArgs = (label: string, cites: readonly Cite[]) => {
   return {
-    violationCase: 'The handler runs with no check.',
-    steelmanDefense: 'A router could check first.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: cites.flatMap(c =>
-      ['unguarded_path', 'restriction'].map(role => ({
-        path: c.path,
-        startLine: c.startLine,
-        endLine: c.endLine,
-        role,
-      })),
-    ),
+    reasoning: 'The handler runs with no check.',
+    confidence: label,
+    citations: cites.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
   }
 }
-const CONSISTENT: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS
 
 /** One sealed access-control effect answered `label`, beside a source-only kernel reject of `siblingClass`. */
 async function siblingRun(
@@ -121,7 +103,6 @@ async function siblingRun(
         const answer = brief.leadId === sealed.id ? label : VIOLATED
         return { kind: 'submitted', args: verdictArgs(answer, item.truthCitations) }
       },
-      spanClaims: CONSISTENT,
     },
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,
@@ -140,11 +121,11 @@ const post = (id: string, oracle: string | null): BoardLeadPost => ({
   ...{ id, area: 'src', route: null, origin: null, routePath: null, oracle, text: `claim ${id}` },
 })
 
-/** How the sealed review of each label settles, and its conversations: a cited `UNSETTLED` alone earns a second. */
+/** How the sealed review of each label settles in its one conversation. */
 const SETTLED = [
   [VIOLATED, 'judged', ['sealed']],
   [OPEN, 'abstain.label_intentionally_open', ['sealed']],
-  [UNSETTLED, 'abstain.label_insufficient_evidence', ['sealed', 'sealed']],
+  [UNSETTLED, 'abstain.label_insufficient_evidence', ['sealed']],
 ] as const
 
 test('a served-only sibling is never argued, whatever its class and whatever the live effect settled', async t => {
@@ -212,7 +193,6 @@ test('a lead is argued on the live witness it has, own or alternate, and on none
             args: verdictArgs(VIOLATED, item.truthCitations),
           }
         },
-        spanClaims: CONSISTENT,
       },
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

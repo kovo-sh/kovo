@@ -23,7 +23,6 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import { recordedPrincipalIdsOf } from '../src/server/verify/policy-corroboration/prober-recipient.ts'
 import {
   spanClaimProbeOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
   type SpanClaimProbe,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
@@ -376,17 +375,6 @@ describe('4. the claim check keeps who a party is', () => {
     assert.deepEqual(identity.shown.response, base.response)
     const all = fitted({ ...base, response: huge.response })
     assert.equal(all.shown.response.kind, 'cut')
-  })
-
-  test('the check is told that an identity read alone never exposes auth material', () => {
-    const prompt = SPAN_CLAIM_SYSTEM_PROMPT
-    assert.ok(
-      prompt
-        .replace(/\s+/g, ' ')
-        .includes(
-          "that only an actorIdentity, ownerIdentity or slot=setup body holds the datum while the probe's own exchange neither exposes nor changes it",
-        ),
-    )
   })
 })
 

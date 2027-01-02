@@ -22,12 +22,7 @@ import {
   judgedSpanClaimMessagesOf,
   liveSpanClaimCheckOf,
 } from '../src/server/orchestration/run-session-span-claims.ts'
-import {
-  NOTHING_OMITTED,
-  omittedCatalogOf,
-} from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import type { DefenseCaseDoc } from '../src/server/verify/policy-corroboration/case-doc.ts'
-import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   decodeSpanClaimReport,
   PROBE_GUIDE,
@@ -35,36 +30,13 @@ import {
   spanClaimProbeOf,
   type SpanClaimCheckInput,
   type SpanClaimProbe,
-  withRetrievedExchanges,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   fitProbe,
   requestBytesOf,
 } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
-import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  decodeSubmitVerdict,
-  selfContradictionOf,
-  submitVerdictRejectionText,
-  submitVerdictTool,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
-} from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import {
-  basisConvicts,
-  type ReviewPremise,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
-import {
-  NOTHING_READ,
-  BARE_PROBE,
-  bothRoles,
-  offerOf,
-  WRITE_PREMISE,
-} from './helpers/review-offer.ts'
+import { DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
+import { NOTHING_READ, BARE_PROBE } from './helpers/review-offer.ts'
 
 const FILLER = '<li>row</li>\n'.repeat(8_000)
 const CITED = '"visibility":"tenant_b_only"'
@@ -79,22 +51,13 @@ const paged = (text: string): SpanClaimProbe => ({
   hostMints: [MINT],
 })
 
-const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput => ({
-  review: { kind: 'sealed_effect', probe },
-  violationCase: `The reply holds ${CITED}, a record of the other tenant.`,
-  steelmanDefense: 'The report may be shared.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  kind: 'conviction',
-  effectDataClass: 'metadata',
-  readImpact: 'settled_by_wire',
-  citedSpans: [
-    { path: 'src/a.js', startLine: 3, endLine: 3, role: 'unguarded_path', text: 'return rows\n' },
-  ],
-})
+const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput =>
+  disclaimerInputOf({
+    review: { kind: 'sealed_effect', probe },
+    violationCase: `The reply holds ${CITED}, a record of the other tenant.`,
+    steelmanDefense: 'The report may be shared.',
+    citedSpans: [{ path: 'src/a.js', startLine: 3, endLine: 3, text: 'return rows\n' }],
+  })
 
 interface ShownCut {
   readonly kind: 'cut'
@@ -184,31 +147,23 @@ describe('1b. the recorded response type stands beside each recorded body', () =
       ],
       observedDenials: [],
     }) as unknown as DefenseCaseDoc
-  const omittedOf = (type: string | null) =>
-    omittedCatalogOf([
-      {
-        ...{ exchangeId: 'r1', seq: 1, afterStep: 0, method: 'GET', target: '/notes/2' },
-        ...recorded(type),
-      } as unknown as Parameters<typeof omittedCatalogOf>[0][number],
-    ])
-  const shownProbe = (types: readonly [string | null, string | null, string | null]) => {
+  const shownProbe = (types: readonly [string | null, string | null]) => {
     const bare = spanClaimProbeOf(docOf(types[0], types[1]))
     assert.ok(bare)
-    const probe = withRetrievedExchanges(bare, omittedOf(types[2]), ['r1'])
-    return shownOf(judgedSpanClaimMessagesOf(inputOf(probe), 'standard').user)
+    return shownOf(judgedSpanClaimMessagesOf(inputOf(bare), 'standard').user)
   }
 
-  test('the probe, a timeline step and a read exchange each state their own, and a missing one is null', () => {
-    const shown = shownProbe(['text/plain', 'text/html', 'application/json'])
+  test('the probe and a timeline step each state their own, and a missing one is null', () => {
+    const shown = shownProbe(['text/plain', 'text/html'])
     const typeOf = (s: object) => ('responseContentType' in s ? s.responseContentType : 'absent')
     assert.equal(shown.responseContentType, 'text/html')
     // The probe's own step repeats nothing of the top level.
-    assert.deepEqual(shown.timeline.map(typeOf), ['text/plain', 'absent', 'application/json'])
+    assert.deepEqual(shown.timeline.map(typeOf), ['text/plain', 'absent'])
     assert.ok(!JSON.stringify(shown).includes('text/x-sent'), 'the response type alone')
 
-    const untyped = shownProbe([null, null, null])
+    const untyped = shownProbe([null, null])
     assert.equal(untyped.responseContentType, null)
-    assert.deepEqual(untyped.timeline.map(typeOf), [null, 'absent', null])
+    assert.deepEqual(untyped.timeline.map(typeOf), [null, 'absent'])
     assert.match(PROBE_GUIDE, /responseContentType: the\s+response's recorded Content-Type header/)
   })
 
@@ -217,8 +172,7 @@ describe('1b. the recorded response type stands beside each recorded body', () =
     const messages = (type: string) => {
       const bare = spanClaimProbeOf(docOf(type, type))
       assert.ok(bare)
-      const probe = withRetrievedExchanges(bare, omittedOf(type), ['r1'])
-      return judgedSpanClaimMessagesOf(inputOf(probe), 'standard')
+      return judgedSpanClaimMessagesOf(inputOf(bare), 'standard')
     }
     const [plain, noted] = [messages('text/html'), messages(note)]
     assert.equal(noted.system, plain.system)
@@ -265,7 +219,7 @@ describe('2. a contradiction quotes what the check was shown', () => {
     const quote = '"owner":"tenant_b"'
     const input = {
       ...inputOf(paged(`${head}${quote}${FILLER}`)),
-      violationCase: `It says ${quote}.`,
+      reasoning: `It says ${quote}.`,
     }
     const { quotable } = judgedSpanClaimMessagesOf(input, 'standard')
     const contradictions = [{ claim: 'c', opposingQuote: quote, line: 'response' }]
@@ -274,110 +228,7 @@ describe('2. a contradiction quotes what the check was shown', () => {
   })
 })
 
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
-const READ: ReviewPremise = { ...WRITE_PREMISE, operation: { kind: 'decoded', effect: 'read' } }
-const SINK: ReviewPremise = { ...WRITE_PREMISE, effectPlane: 'stored_sink_execution' }
-const WRITE_BASIS = 'same_entity_same_operation_restricted'
-const conviction = (over: object = {}) => ({
-  violationCase: 'The list handler filters by tenant; this one does not.',
-  steelmanDefense: 'The report may be shared.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/a.js', startLine: 1, endLine: 2 }),
-  ...over,
-})
-
-describe('3. the offered bases follow the premise', () => {
-  const OPEN = [
-    ...['explicit_read_grant_or_write_only', 'narrower_dedicated_surface'],
-    ...['other_operation_kind_only', 'different_entity_only', 'none'],
-  ]
-  const offeredOn = (premise: ReviewPremise): readonly string[] => {
-    const { properties } = submitVerdictTool(offerOf(LABELS, premise)).parameters as {
-      properties: { restrictionBasis: { enum: readonly string[] } }
-    }
-    return properties.restrictionBasis.enum
-  }
-
-  test('each review offers what convicts on it, and every description of open access', () => {
-    const READ_BASES = ['same_entity_read_restricted', 'cross_principal_auth_material']
-    assert.deepEqual(offeredOn(READ), [...READ_BASES, ...OPEN])
-    assert.deepEqual(offeredOn(WRITE_PREMISE), [
-      ...[READ_BASES[0], WRITE_BASIS, READ_BASES[1], 'self_privilege_elevation'],
-      ...OPEN,
-    ])
-    assert.deepEqual(offeredOn(SINK), ['unescaped_stored_sink', ...OPEN])
-    assert.equal(basisConvicts(WRITE_BASIS, READ), false)
-  })
-
-  test('a basis of another premise is not offered, under any label, and its rejection lists the offered ones', () => {
-    for (const [premise, basis] of [
-      [READ, WRITE_BASIS],
-      [WRITE_PREMISE, 'unescaped_stored_sink'],
-      [SINK, 'same_entity_read_restricted'],
-    ] as const)
-      for (const label of LABELS) {
-        const offer = offerOf(LABELS, premise)
-        const decoded = decodeSubmitVerdict(conviction({ label, restrictionBasis: basis }), offer)
-        assert.deepEqual(decoded, {
-          ...{ kind: 'fact_rejected', fault: 'not_offered' },
-          ...{ reason: 'restriction_basis_not_offered', detail: basis },
-        })
-        assert.equal(selfContradictionOf(decoded), null)
-        assert.ok(decoded.kind === 'fact_rejected')
-        const text = submitVerdictRejectionText(decoded, offer)
-        assert.ok(text.includes(`must be exactly one of ${offeredOn(premise).join(', ')}.`))
-        assert.doesNotMatch(text, /That fact stands/)
-      }
-  })
-
-  const conversation = () => {
-    const brief: AttorneyBrief = {
-      ...{ leadId: 'lead', system: '', caseFile: '', priorBodies: [] },
-      ...NOTHING_OMITTED,
-      verdictTool: { name: 'submit_verdict', description: '', parameters: {} },
-      ...offerOf(LABELS, READ),
-    }
-    // Every call here is rejected or ended before a citation is read, so no repository is opened.
-    const source = { repo: {} as PinnedRepo, liveness: LEXICAL_SPAN_LIVENESS }
-    const submissions = createVerdictSubmissions(brief, source)
-    return (over: object) => submissions.submit(1, JSON.stringify(conviction(over)))
-  }
-
-  test('TP: a premise mismatch does not end the review of the corrected conviction', () => {
-    const submit = conversation()
-    assert.equal(submit({ restrictionBasis: WRITE_BASIS }).kind, 'rejected')
-    // One side cited: the corrected basis was read, and only the missing role is left to fix.
-    const next = submit({ citations: conviction().citations.slice(0, 1) })
-    assert.ok(next.kind === 'rejected')
-    assert.match(next.toolResult, /missing_citation_role/)
-  })
-
-  test('CLEAN: an admission of open access stands, also beside a basis that is not offered', () => {
-    for (const admits of [
-      { restrictionBasis: 'different_entity_only' },
-      { platformGlobalAuthority: 'checked_and_held' },
-      { platformGlobalAuthority: 'checked_and_held', restrictionBasis: WRITE_BASIS },
-      { requirementBasis: 'none_found', restrictionBasis: WRITE_BASIS },
-    ]) {
-      const submit = conversation()
-      const first = submit(admits)
-      assert.ok(first.kind === 'rejected')
-      assert.match(first.toolResult, /That fact stands for this review/)
-      const flipped = submit({})
-      assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'no_verdict')
-      assert.match(flipped.invocation.detail, /^sticky_contradiction: /)
-    }
-  })
-})
-
 type Scripted = readonly [finish: 'length' | 'tool_calls', report: object | string | null]
-const CONSISTENT = { verdict: 'consistent' }
-const CONSISTENT_FINDING = { kind: 'consistent' }
 const CUT = '{"verdict": "consis'
 
 /** The production check over a scripted model edge. */
@@ -426,7 +277,7 @@ describe('4. a report that settles nothing', () => {
       const { finding, prompts } = await checked(
         paged(PAGE),
         ['tool_calls', report],
-        ['tool_calls', CONSISTENT],
+        ['tool_calls', DISCLAIMS],
       )
       assert.deepEqual([finding.kind, prompts.length], ['consistent', 2])
       assert.match(prompts[1]!.user, /REPLY FORMAT/)
@@ -436,15 +287,15 @@ describe('4. a report that settles nothing', () => {
   for (const [name, cut] of [
     ['no report', null],
     ['half a report', CUT],
-    ['a consistent report', CONSISTENT],
+    ['a consistent report', DISCLAIMS],
   ] as const)
     test(`TP: ${name} at the output ceiling is re-asked on a shorter probe`, async () => {
       const { finding, prompts } = await checked(
         paged(PAGE),
         ['length', cut],
-        ['tool_calls', CONSISTENT],
+        ['tool_calls', DISCLAIMS],
       )
-      assert.deepEqual(finding, CONSISTENT_FINDING)
+      assert.deepEqual(finding, DISCLAIMED)
       const [first, second] = prompts as [FactCheckPrompt, FactCheckPrompt]
       assert.equal(prompts.length, 2)
       assert.ok(second.user.length < first.user.length)
@@ -463,7 +314,7 @@ describe('4. a report that settles nothing', () => {
       paged(PAGE),
       ['length', null],
       ['length', null],
-      ['tool_calls', CONSISTENT],
+      ['tool_calls', DISCLAIMS],
     )
     assert.equal(twice.prompts.length, 2)
     assert.ok(twice.finding.kind === 'decode_failed')

@@ -24,7 +24,7 @@ async function recordLongReview(
     { at: turn(first, 5 * MINUTE, 8 * MINUTE), calls: ['rg -n rotate'] },
     { at: turn(first, 8 * MINUTE, 10 * MINUTE), calls: [] },
   ]
-  verdict(first, 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
+  verdict(first, 'open')
   at(22 * MINUTE)
   review.reopened(first, { ...second, caseFile: 'The second case.' })
   saved.push({ at: turn(second, 22 * MINUTE, 25 * MINUTE), calls: [] })

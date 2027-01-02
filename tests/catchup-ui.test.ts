@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
+import type { VerdictConfidence } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,7 +34,6 @@ import { openLoopTimeline } from '../src/server/observability/loop-timeline.ts'
 import type { PlannedLead, SettledReview } from '../src/server/observability/post-loop-review.ts'
 import { PostLoopStepAttempt } from '../src/server/observability/post-loop-timeline.ts'
 import { reviewFailureOf } from '../src/server/orchestration/review-failure.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { RunViewer } from '../tools/run-viewer/server/app.ts'
 import { BUILD_STAMP, builtCommit, stampOf } from '../tools/run-viewer/server/build-stamp.ts'
 import type { RunsList } from '../tools/run-viewer/shared.ts'
@@ -195,7 +195,8 @@ test('an older run keeps its finder, its prover and its "flaw, source only"', as
 
 // --- Second reviews -------------------------------------------------------------------------------------------------
 
-const [ACQUITTAL, CONVICTION] = DEFENSE_ATTORNEY_LABELS
+const ACQUITTAL = 'open'
+const CONVICTION = 'high'
 const DIVIDER = 'Second review: the first did not read every line its sibling reviews cited'
 const FIRST = { leadId: 'a', packetSha256: 'sha-first' }
 const SECOND = { leadId: 'a', packetSha256: 'sha-second' }
@@ -204,8 +205,8 @@ type Recorder = ReturnType<typeof recorderOf>
 interface Reopened {
   /** Turns of the second review. */
   readonly turns: number
-  /** The label of the verdict it gave, if any. */
-  readonly label: string | null
+  /** The level of the verdict it gave, if any. */
+  readonly label: VerdictConfidence | null
 }
 
 function settledCase(
@@ -234,10 +235,8 @@ function settledCase(
         ...{ inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
       },
     })
-  const verdict = (packet: typeof FIRST, label: string, violationCase: string) =>
-    review.verdictGiven(packet, () => ({
-      ...{ label, violationCase, steelmanDefense: 'It may be open.', facts: {}, citations: [] },
-    }))
+  const verdict = (packet: typeof FIRST, confidence: VerdictConfidence, reasoning: string) =>
+    review.verdictGiven(packet, () => ({ confidence, reasoning, citations: [] }))
   turn(FIRST, 0)
   turn(FIRST, 1)
   verdict(FIRST, ACQUITTAL, 'THE FIRST ARGUMENT')

@@ -325,7 +325,7 @@ test('a stored judged assessment reads only with complete, non-empty cited spans
   }
   const judged = {
     ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-    ...{ steelmanDefense: 'none', citedSpans: [span], packetSha256: DIGEST },
+    ...{ reasoning: 'none', citedSpans: [span], packetSha256: DIGEST },
   } as unknown as JudgedAssessmentRecord
   const lead = storage.upsertVerificationLead(leadInput(runId, '/docs'))
   const row = storage.recordPolicyCorroboratedAssessment(runId, lead, judged, null)

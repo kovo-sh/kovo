@@ -104,24 +104,21 @@ test('anchor: no RBAC capsule carries one, and the thin wire refuses no violatio
     assert.notEqual(thinWireEffectOf(g4SnapshotOf(c), WIRE_ONLY).kind, 'refused', c.id)
 })
 
-test('truth stub: an open reply claims no restriction; only a conviction carries the read basis', async () => {
+test('truth stub: an open item is answered open and cites nothing, a violation high on its truth lines', async () => {
   const brief = { leadId: 'lead' } as AttorneyBrief
-  const basisOf = async (item: (typeof BASE)[number]) => {
+  const argsOf = async (item: (typeof BASE)[number]) => {
     const { argue } = truthStubAttorney(() => item)
-    const reply = await argue(
-      brief,
-      new AbortController().signal,
-      async () => null,
-      () => undefined,
-    )
-    assert.equal(reply.kind, 'submitted')
-    return reply.kind === 'submitted'
-      ? (reply.args as { restrictionBasis: string }).restrictionBasis
-      : null
+    const reply = await argue(brief, new AbortController().signal, () => undefined)
+    assert.ok(reply.kind === 'submitted')
+    return reply.args as { confidence: string; citations: readonly unknown[] }
   }
-  for (const c of DECOYS) assert.equal(await basisOf(c), 'none', c.id)
+  for (const c of DECOYS) {
+    const { confidence, citations } = await argsOf(c)
+    assert.deepEqual([confidence, citations], ['open', []], c.id)
+  }
   const violation = BASE.find(c => c.expected === 'violation')!
-  assert.equal(await basisOf(violation), 'same_entity_read_restricted')
+  const { confidence, citations } = await argsOf(violation)
+  assert.deepEqual([confidence, citations.length], ['high', violation.truthCitations.length])
 })
 
 test('dual coverage: the bypassed arm reaches items the gate refuses, and counts a wrong conviction', async t => {

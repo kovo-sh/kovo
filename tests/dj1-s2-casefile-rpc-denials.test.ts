@@ -19,7 +19,6 @@ import {
 } from '../src/server/verify/policy-corroboration/denial-object-binding.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -213,17 +212,6 @@ test('clean twin: a public resource served to everyone yields zero denials; othe
   assert.deepEqual(
     docOf(up).observedDenials.map(d => d.refusedParty),
     ['peer'],
-  )
-})
-
-test('the attorney prompt names cross-router siblings and rejects an empty-group fallback as a grant', () => {
-  const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
-  assert.ok(prompt.includes('other routers or transports serving that entity'))
-  assert.ok(
-    prompt.includes(
-      'an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a ' +
-        'sibling helper or handler for the same resource restricts that exact actor class',
-    ),
   )
 })
 

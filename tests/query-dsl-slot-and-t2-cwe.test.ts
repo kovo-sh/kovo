@@ -1,7 +1,7 @@
 /**
  * What a rejection on a query-language slot says of its target, and which CWE a Tier 2 row carries (< 5s, `$0`): the real
  * kernel round and reject lattice, then one stored row read back through every export that names a class. Last, runs closed
- * for real, whose reviewer names the defect its cited source shows: only a class the separate check verified is exported.
+ * for real, whose reviewer names the defect its cited source shows: a class the taxonomy knows is exported beside its verified citation.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -25,15 +25,8 @@ import {
   refutedReadingOf,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  CITED_DEFECT_QUOTE_KEY,
-  verifiedCitedDefectClassOf,
-} from '../src/server/verify/policy-corroboration/cited-defect-class.ts'
-import { SENSITIVE_QUOTE_KEY } from '../src/server/verify/policy-corroboration/effect-data-class.ts'
-import {
-  decodeSpanClaimReport,
-  SPAN_CLAIM_TOOL_NAME,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { verifiedCitedDefectClassOf } from '../src/server/verify/policy-corroboration/cited-defect-class.ts'
+import { VERDICT_CONFIDENCES } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { advisoryRun, seedLiveVerified } from './helpers/advisory-run.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
@@ -161,10 +154,10 @@ describe('the words of a Tier 2 write-up', () => {
   }
   /** The taxonomy has no entry for this kernel family. */
   const PLAIN = {
-    title: 'The app lets a request do what its own code restricts (GET /api/notes/{id})',
+    title: 'The app lets a request cross a boundary between its users (GET /api/notes/{id})',
     className: null,
     cwe: 'CWE-639',
-    fix: 'Enforce the restriction that the source lines above state on every request to this route.',
+    fix: 'Check, on every request to this route, that the caller may read or change the record it names.',
   }
   for (const [lead, cited, words] of [
     ['tenancy_canary', 'sqli', SQLI],
@@ -182,7 +175,6 @@ const SOURCE = [
   'export const view = (req, res) => res.json(db.query(`SELECT * FROM keys WHERE id = ${req.query.id}`))',
   'export const list = (req, res) => res.json(rows.filter(r => r.team === req.user.team))',
 ]
-const RAW_QUERY = 'db.query(`SELECT * FROM keys WHERE id = ${req.query.id}`)'
 const LEAD_CWE = 'CWE-639'
 /** The three exports of every Tier 2 row; an advisory draft takes its CWE from the write-up, and only for a grave row. */
 const everywhere = (cwe: string) => ({ leads: cwe, writeUp: cwe, sarif: cwe })
@@ -193,7 +185,7 @@ const exportedOf = (store: Store, runId: string, id: string) => {
 }
 
 /** One `tenancy_canary` lead reviewed to its end by the live binder over a loopback model. */
-async function reviewed(t: TestContext, submitted: object, report: object) {
+async function reviewed(t: TestContext, submitted: object) {
   const s = await closeScan(t)
   const repo = join(
     projectReposDir(s.storage.directory, s.storage.run(s.runId).projectId),
@@ -210,10 +202,6 @@ async function reviewed(t: TestContext, submitted: object, report: object) {
       calls: [
         { name: 'submit_verdict', arguments: { ...(CONVICTS.args as object), ...submitted } },
       ],
-    },
-    {
-      text: '',
-      calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { verdict: 'consistent', ...report } }],
     },
   ])
   await close(s, liveBinder(profile), { session: s.open() })
@@ -236,20 +224,15 @@ async function reviewed(t: TestContext, submitted: object, report: object) {
 }
 
 const INJECTION = { citedDefectClass: 'sql_injection' }
-const QUOTED = { [CITED_DEFECT_QUOTE_KEY]: RAW_QUERY }
 
 describe('the defect class of the cited source', () => {
-  it('TP: verified, it is stored and gives every export its CWE; a store without it keeps the CWE of the lead', async t => {
-    // The check is asked for both of its quotes, and one consistent report carries both.
+  it('TP: beside a verified citation, it gives every export its CWE; a store without it keeps the CWE of the lead', async t => {
     const both = { ...INJECTION, effectDataClass: 'sensitive' }
-    const { s, row, judged, bodies, cwes } = await reviewed(t, both, {
-      ...QUOTED,
-      [SENSITIVE_QUOTE_KEY]: 'FROM keys',
-    })
+    const { s, row, judged, bodies, cwes } = await reviewed(t, both)
     assert.equal(row.verifiedCitedDefectClass, 'sqli', 'the taxonomy id of the name it gave')
     assert.equal(judged?.['verifiedCitedDefectClass'], 'sqli')
     assert.equal(row.grade?.effectDataClass, 'sensitive')
-    assert.match(bodies[1]!, /citedDefectClass: sqli/, 'the separate check was asked')
+    assert.equal(bodies.length, 1, 'no second model call')
     assert.deepEqual(cwes, everywhere('CWE-89'))
 
     const { directory } = s.storage
@@ -270,64 +253,44 @@ describe('the defect class of the cited source', () => {
     }
   })
 
-  for (const [name, submitted, report] of [
-    ['the check quotes nothing', INJECTION, {}],
-    ['the quote is in no cited line', INJECTION, { [CITED_DEFECT_QUOTE_KEY]: 'exec(req.body)' }],
-    ['the quote is one letter', INJECTION, { [CITED_DEFECT_QUOTE_KEY]: 'e' }],
-    ['the taxonomy has no such class', { citedDefectClass: 'odd_defect' }, QUOTED],
-    ['the reviewer named none', {}, QUOTED],
+  for (const [name, submitted] of [
+    ['the taxonomy has no such class', { citedDefectClass: 'odd_defect' }],
+    ['the reviewer named none', {}],
   ] as const)
     it(`CLEAN: ${name}: the conviction stands under the class of its lead`, async t => {
-      const { row, judged, bodies, cwes } = await reviewed(t, submitted, report)
+      const { row, judged, bodies, cwes } = await reviewed(t, submitted)
       assert.equal(row.verifiedCitedDefectClass, null)
       assert.equal(judged?.['verifiedCitedDefectClass'], null)
-      assert.equal(bodies.length, 2, 'nothing is asked again over it')
-      if (submitted !== INJECTION) assert.doesNotMatch(bodies[1]!, /DEFECT CLASS/)
+      assert.equal(bodies.length, 1, 'nothing is asked again over it')
       assert.deepEqual(cwes, everywhere(LEAD_CWE))
     })
 
-  it('counts a short defect line, and no quote of one word that any source holds', () => {
-    const executableText = 'const run = (input) => {\n  eval(input)\n  db.query(input)\n}'
-    const span = { path: 'src/run.js', startLine: 1, endLine: 4 }
-    const checks = [{ kind: 'verified', span, executableText }] as unknown as Parameters<
-      typeof verifiedCitedDefectClassOf
-    >[1]
-    const attested = (citedDefectQuote: string) =>
-      verifiedCitedDefectClassOf({ citedDefectClass: 'sqli' }, checks, {
-        ...{ kind: 'consistent', citedDefectQuote },
-      })
-    for (const quote of ['eval(input)', '2|   eval(input)', 'db.query(input)'])
-      assert.equal(attested(quote), 'sqli', quote)
-    for (const quote of ['', '}', 'e', 'input', 'db.query', '2| input', 'input [string literal]'])
-      assert.equal(attested(quote), undefined, quote)
+  it('counts beside a line that says something, and not beside brackets and lone names alone', () => {
+    const attested = (executableText: string, kind = 'verified') =>
+      verifiedCitedDefectClassOf({ citedDefectClass: 'sqli' }, [
+        { kind, span: { path: 'src/run.js', startLine: 1, endLine: 4 }, executableText },
+      ] as unknown as Parameters<typeof verifiedCitedDefectClassOf>[1])
+    for (const line of ['eval(input)', '}\n  db.query(input)\n}'])
+      assert.equal(attested(line), 'sqli', line)
+    for (const line of ['', '}', 'e', 'input', 'db.query', 'input [string literal]', 'a\n}\nb'])
+      assert.equal(attested(line), undefined, line)
+    assert.equal(attested('eval(input)', 'rejected'), undefined)
   })
 
   it('is read from a conviction alone, and an unknown one never rejects the call', () => {
     const { kind, ...submitted } = CONVICTS
     assert.ok(kind === 'submitted' && 'args' in submitted)
     const convicts = submitted.args as object
-    const labels = [
-      ...(['EXPLICIT_RESTRICTION_VIOLATED', 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'] as const),
-      'INSUFFICIENT_EVIDENCE' as const,
-    ] as const
     const classOf = (over: object) => {
       const args = { ...convicts, ...over }
-      const decoded = decodeSubmitVerdict(args, offerOf(labels))
+      const decoded = decodeSubmitVerdict(args, offerOf(VERDICT_CONFIDENCES))
       assert.ok(decoded.kind === 'parsed', JSON.stringify(decoded))
       return decoded.reply.citedDefectClass
     }
     assert.equal(classOf(INJECTION), 'sqli')
     for (const citedDefectClass of ['odd_defect', '', 'CWE-89', 7, null, ['sqli']])
       assert.equal(classOf({ citedDefectClass }), undefined, JSON.stringify(citedDefectClass))
-    for (const label of labels.slice(1))
-      assert.equal(classOf({ ...INJECTION, label }), undefined, label)
-  })
-
-  it('a quote that is no text is left out, and the report still reads', () => {
-    const report = JSON.stringify({ verdict: 'consistent', [CITED_DEFECT_QUOTE_KEY]: 7 })
-    assert.deepEqual(
-      decodeSpanClaimReport(report, () => []),
-      { kind: 'consistent' },
-    )
+    for (const confidence of ['medium', 'low', 'open'])
+      assert.equal(classOf({ ...INJECTION, confidence }), undefined, confidence)
   })
 })

@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, no Docker, no real LLM): the post-loop review's span-claim check and reviewer recovery.
  *
- * The span check reads the class's own scope, a refuted steelman, a `#[...]` attribute line and a structured
- * contradiction list; citations keep the mount prefix `rg` prints; the reviewer survives a cut-off or text-only turn.
+ * The span check reads a `#[...]` attribute line and a structured contradiction list; citations keep the mount prefix
+ * `rg` prints; the reviewer survives a cut-off or text-only turn.
  * The reviewer cases run the real `bindPinnedRepoReviewer` (store, git intake, turn driver, provider transport) against
  * a loopback `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
@@ -25,7 +25,6 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
-import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -34,21 +33,14 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  decodeSpanClaimReport,
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  type SpanClaimCheckInput,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { decodeSpanClaimReport } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
-import { BARE_PROBE } from './helpers/review-offer.ts'
+import { DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const ESTABLISHES_CHECK = 'no cited span holds executable code that establishes the check;'
 
 const CONTROLLER = [
   '<?php',
@@ -88,33 +80,7 @@ async function pinned(t: TestContext): Promise<PinnedRepo> {
   return pin.repo
 }
 
-const INPUT: SpanClaimCheckInput = {
-  review: { kind: 'sealed_effect', probe: BARE_PROBE },
-  violationCase: 'The query string reaches the raw statement.',
-  steelmanDefense: 'The driver might escape it; the cited call does not.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  kind: 'conviction',
-  effectDataClass: 'metadata',
-  readImpact: 'settled_by_wire',
-  citedSpans: [],
-}
-
-describe('span-claim prompt', () => {
-  test('F-01: a conviction must cite code that establishes the check', () => {
-    assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(ESTABLISHES_CHECK))
-  })
-
-  test('F-02: a refuted steelman is no contradiction; a factual concession still is', () => {
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
-    assert.match(prompt, /a hypothetical defense it raises and the CITED SPANS refute is NOT a/)
-    assert.match(prompt, /steelmanDefense concedes the executed branch is a deliberate open over/)
-    assert.match(prompt, /Only its factual concession that a real guard/)
-  })
-})
+const INPUT = disclaimerInputOf()
 
 test('F-11: a guard attribute is shown tagged, never live; a commented-out one stays masked', async t => {
   const repo = await pinned(t)
@@ -125,7 +91,6 @@ test('F-11: a guard attribute is shown tagged, never live; a commented-out one s
   assert.equal(LEXICAL_SPAN_LIVENESS.liveLines('src/Keys.php', CONTROLLER)[2], false)
   const [alone] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [{ ...span, endLine: 3 }])
   assert.ok(alone!.kind === 'rejected' && alone!.reason === 'prose_only')
-  assert.match(flat(SPAN_CLAIM_SYSTEM_PROMPT), /but alone it never establishes a restriction/)
 })
 
 test('F-11: a Rust attribute and a wrapped operand are shown untagged; prose stays masked', () => {
@@ -300,7 +265,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   return { bodies, review, spanCheck: () => bound.spanClaimsOf(judgedSpanClaimMessagesOf), signal }
 }
 
-const REPORT = { contradictions: [], verdict: 'consistent' }
+const REPORT = DISCLAIMS
 /** The host notices one request carries, oldest first. */
 const noticesOf = (body: WireBody): string[] =>
   body.input
@@ -345,7 +310,7 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
     const run = await reviewerOver(t, () => ({ call: 'report_span_check' }))
     const check = run.spanCheck()
     const finding = await check.verify(INPUT, run.signal, UNWATCHED_FACT_CHECK)
-    assert.deepEqual(finding, { kind: 'consistent' })
+    assert.deepEqual(finding, DISCLAIMED)
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),
       ['required'],
@@ -360,10 +325,8 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
       return 'answered'
     })
     const check = run.spanCheck()
-    for (const input of [INPUT, { ...INPUT, steelmanDefense: 'The driver escapes it.' }])
-      assert.deepEqual(await check.verify(input, run.signal, UNWATCHED_FACT_CHECK), {
-        kind: 'consistent',
-      })
+    for (const input of [INPUT, { ...INPUT }])
+      assert.deepEqual(await check.verify(input, run.signal, UNWATCHED_FACT_CHECK), DISCLAIMED)
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),
       ['required', undefined, undefined],

@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { storedLeadOf } from '../../src/server/verify/leads/stored-lead-projection.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { readReviewBodies } from '../../src/server/observability/post-loop-passes.ts'
 import {
@@ -20,7 +19,6 @@ import {
   runTier2JudgedPass,
   type AttorneyBrief,
   type AttorneyInvocation,
-  type AttorneyPort,
   type Tier2JudgedPass,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
@@ -28,6 +26,7 @@ import {
   type FirstReviews,
 } from '../../src/server/verify/policy-corroboration/first-review.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import type { VerdictConfidence } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   g4SensorFactsOf,
@@ -43,33 +42,19 @@ import { NO_SOURCE_FACTS } from './review-offer.ts'
 export const itemOf = (id: string): G4Case =>
   [...loadG4Cases(), ...loadG4WriteDecoys()].find(c => c.id === id)!
 
-type Role = 'unguarded_path' | 'restriction'
-export type Cite = readonly [path: string, startLine: number, endLine: number, role: Role]
-const answer = (label: string, cites: readonly Cite[], facts = {}): AttorneyInvocation => ({
+export type Cite = readonly [path: string, startLine: number, endLine: number]
+const answer = (confidence: VerdictConfidence, cites: readonly Cite[]): AttorneyInvocation => ({
   kind: 'submitted',
   args: {
-    violationCase: 'A sibling handler limits the record this one serves.',
-    steelmanDefense: 'The handler might be open by design.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'unspecified',
-    restrictionBasis: 'none',
-    requirementBasis: 'none_found',
-    ...facts,
-    label,
-    citations: cites.map(([path, startLine, endLine, role]) => ({
-      ...{ path, startLine, endLine, role },
-    })),
+    reasoning: 'A sibling handler limits the record this one serves.',
+    confidence,
+    citations: cites.map(([path, startLine, endLine]) => ({ path, startLine, endLine })),
   },
 })
-export const acquits = (...cites: Cite[]) => answer('INTENTIONALLY_OPEN_OR_UNSPECIFIED', cites)
-export const undecided = (...cites: Cite[]) => answer('INSUFFICIENT_EVIDENCE', cites)
-export const convicts = (restrictionBasis: string, ...cites: Cite[]) =>
-  answer('EXPLICIT_RESTRICTION_VIOLATED', cites, {
-    executedBranchPolicy: 'restricted_or_bypassed',
-    requirementBasis: 'executable_production_code',
-    restrictionBasis,
-  })
+export const acquits = (...cites: Cite[]) => answer('open', cites)
+export const suspects = (...cites: Cite[]) => answer('medium', cites)
+export const undecided = (...cites: Cite[]) => answer('low', cites)
+export const convicts = (...cites: Cite[]) => answer('high', cites)
 
 export type Review = (
   brief: AttorneyBrief,
@@ -84,7 +69,6 @@ export async function passOf(
   options: {
     readonly root?: string
     readonly lanes?: number
-    readonly spanClaims?: AttorneyPort['spanClaims']
     readonly wall?: AbortController
     /** The reviews the scan opened before this pass (none by default). */
     readonly firstReviewsOf?: (pass: Tier2JudgedPass) => FirstReviews
@@ -119,7 +103,6 @@ export async function passOf(
     effects: { runId: 'run', port: g4SensorFactsOf([item]) },
     source: NO_SOURCE_FACTS,
     attorney: {
-      spanClaims: options.spanClaims ?? SCRIPTED_SPAN_CLAIMS,
       argue: async brief => {
         const shown = (briefs[brief.leadId] ??= [])
         shown.push(brief)
@@ -147,9 +130,9 @@ export async function passOf(
 }
 
 export const DOC = itemOf('workspace-tenant-editor-cross-tenant-doc')
-export const READ: Cite = ['src/docs.js', 12, 16, 'unguarded_path']
-export const SCOPED_LIST: Cite = ['src/docs.js', 8, 10, 'restriction']
-export const SCOPED_WRITE: Cite = ['src/docs.js', 18, 25, 'restriction']
-export const AUTHZ: Cite = ['src/authz.js', 8, 13, 'restriction']
+export const READ: Cite = ['src/docs.js', 12, 16]
+export const SCOPED_LIST: Cite = ['src/docs.js', 8, 10]
+export const SCOPED_WRITE: Cite = ['src/docs.js', 18, 25]
+export const AUTHZ: Cite = ['src/authz.js', 8, 13]
 export const route = '/api/docs/:id'
 export const HISTORY = '/api/docs/:id/history'

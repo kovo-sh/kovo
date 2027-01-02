@@ -6,6 +6,7 @@
  * review ended, never how long the first one took.
  */
 import type { BodyOf, ReviewBody, ReviewResult } from './post-loop-review.ts'
+import { reviewConclusionOf, type ReviewConclusion } from './post-loop-verdict-records.ts'
 import { reviewPieces, type ReviewPiece, type ReviewTurnKindOf } from './post-loop-review-pieces.ts'
 
 type StepEnd =
@@ -13,9 +14,6 @@ type StepEnd =
   | { readonly kind: 'running' }
   /** Nothing recorded its end. */
   | { readonly kind: 'unknown'; readonly lastSeenAt: number }
-
-/** What a reviewer concluded. `other`: a label this reader does not know. */
-type OwnVerdict = 'violation' | 'no_violation' | 'not_enough_evidence' | 'other'
 
 interface WorkStep {
   readonly kind: 'first_review' | 'second_review' | 'fact_check'
@@ -25,7 +23,7 @@ interface WorkStep {
   /** Where the chat shows it: a part of the page, and the turn to open at when the page does not have that part. */
   readonly place: { readonly part: string; readonly turn: number }
   /** The last verdict this review itself gave, whatever the case settled on. Null: none yet, none recorded, or a fact check. */
-  readonly verdict: OwnVerdict | null
+  readonly verdict: ReviewConclusion | null
   /** What its time went to; empty for a fact check, and for a review at its first turn. */
   readonly pieces: readonly ReviewPiece[]
 }
@@ -45,19 +43,6 @@ interface ReviewPart {
   /** Null for the first review. */
   readonly reopening: Reopening | null
   readonly records: readonly ReviewBody[]
-}
-
-function ownVerdictOf(label: string): OwnVerdict {
-  switch (label) {
-    case 'EXPLICIT_RESTRICTION_VIOLATED':
-      return 'violation'
-    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
-      return 'no_violation'
-    case 'INSUFFICIENT_EVIDENCE':
-      return 'not_enough_evidence'
-    default:
-      return 'other'
-  }
 }
 
 const timeOf = (body: ReviewBody): number =>
@@ -148,10 +133,10 @@ export function reviewSteps(
     const nextAt = parts[index + 1]?.reopening?.at ?? settledAt
     const turns: BodyOf<'review_turn'>[] = []
     const checks: WorkStep[] = []
-    let verdict: OwnVerdict | null = null
+    let verdict: ReviewConclusion | null = null
     for (const body of records) {
       if (body.kind === 'review_turn') turns.push(body)
-      else if (body.kind === 'verdict_given') verdict = ownVerdictOf(body.verdict.label)
+      else if (body.kind === 'verdict_given') verdict = reviewConclusionOf(body.verdict)
       else if (body.kind === 'fact_check_opened') {
         const startedAt = Math.round(body.startedAt)
         // An answer the abort cut off left no end of its own: the review's end is where it stopped.

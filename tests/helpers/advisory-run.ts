@@ -177,8 +177,8 @@ export function seedLiveVerified(
   })
   const span = { spanId: 's1', path: `${REPO}/src/notes.js`, startLine: 6, endLine: 6 }
   const judged = {
-    ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-    ...{ steelmanDefense: 'none', packetSha256: digest },
+    ...{ tier: 'judged', ciExitPolicy: 0, confidence: 'high' },
+    ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', reasoning: 'none', packetSha256: digest },
     citedSpans: [{ ...span, commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest }],
   } as unknown as Parameters<Store['recordPolicyCorroboratedAssessment']>[2]
   const severity = score >= 9 ? 'critical' : score >= 7 ? 'high' : 'medium'

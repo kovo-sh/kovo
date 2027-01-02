@@ -16,20 +16,12 @@ import type { StoredVerificationLead } from '../src/server/storage/repos/verific
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { readImpactOf } from '../src/server/verify/policy-corroboration/read-impact.ts'
 import type { SealedEffectSource } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   selectUnifiedReviewCandidates,
   type SealedEffectCase,
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import {
-  offeredBasesOf,
-  type RestrictionBasis,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
-} from '../src/server/verify/policy-corroboration/verdict.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -39,20 +31,9 @@ import { closeScan, stripped } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { cite, CONVICTS, verdict } from './helpers/post-loop-close.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
-import {
-  bothRoles,
-  NO_SOURCE_FACTS,
-  offerOf,
-  SENSOR_SAW_MUTATION,
-  WIRE_ONLY,
-} from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const MINT = 'kovo_c0ffee1234567890abcdef12'
-const WRITE_BASES: readonly RestrictionBasis[] = [
-  'same_entity_same_operation_restricted',
-  'self_privilege_elevation',
-]
-const READ_BASIS: RestrictionBasis = 'same_entity_read_restricted'
 
 const record = { id: 7, label: MINT, state: 'open' }
 let origin = ''
@@ -134,44 +115,26 @@ async function reviewOf(
   return intake.case
 }
 
-const convictOn = ({ premise }: SealedEffectCase, restrictionBasis: RestrictionBasis): string =>
-  decodeSubmitVerdict(
-    {
-      violationCase: 'Production code keeps this record from the actor.',
-      steelmanDefense: 'Every signed-in user may be meant to have it.',
-      ...{ platformGlobalAuthority: 'none', executedBranchData: 'tenant_private_or_state_change' },
-      ...{ executedBranchPolicy: 'restricted_or_bypassed', restrictionBasis },
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      citations: bothRoles({ path: 'src/records.js', startLine: 1, endLine: 2 }),
-    },
-    offerOf(DEFENSE_ATTORNEY_LABELS as LabelPermutation, premise),
-  ).kind
-
-describe('a disclosure witness backs a disclosure claim alone', () => {
-  test('CLEAN: a form that renders a prefilled foreign label and changes nothing backs no write claim', async () => {
+describe('what a write that answers with a foreign mint is reviewed on', () => {
+  test('a form that renders a prefilled foreign label and changes nothing is a disclosure, never a change', async () => {
     for (const method of ['POST', 'PUT', 'PATCH']) {
       const review = await reviewOf([method, '/records/7'], { state: 'closed' })
       assert.equal(review.effect.kind, 'disclosure', method)
-      assert.equal(review.premise.effectPlane, 'disclosure', method)
-      for (const basis of WRITE_BASES) {
-        assert.ok(!offeredBasesOf(review.premise).includes(basis), `${method} ${basis}`)
-        assert.equal(convictOn(review, basis), 'fact_rejected', `${method} ${basis}`)
-      }
     }
   })
 
-  test('TP: a POST search that leaks a foreign mint is eligible and convicts as a disclosure', async () => {
+  test('TP: a POST search that leaks a foreign mint is eligible as a read, which owes the data it disclosed', async () => {
     const review = await reviewOf(['POST', '/records/search'], { q: 'plan' })
     assert.equal(review.effect.kind, 'disclosure')
-    assert.equal(convictOn(review, READ_BASIS), 'parsed')
+    assert.deepEqual(review.premise.operation, { kind: 'decoded', effect: 'read' })
+    assert.equal(readImpactOf(review.premise, review.effect), 'evidence_owed')
   })
 
-  test('TP: the same request convicts as a write once the change is attested', async () => {
+  test('TP: the same request is reviewed as a write once the change is attested', async () => {
     for (const method of ['POST', 'PATCH']) {
       const sensed = await reviewOf([method, '/records/7'], { state: 'x' }, SENSOR_SAW_MUTATION)
       assert.equal(sensed.effect.kind, 'state_delta', method)
-      for (const basis of WRITE_BASES) assert.equal(convictOn(sensed, basis), 'parsed', basis)
+      assert.equal(readImpactOf(sensed.premise, sensed.effect), 'settled_by_wire')
     }
   })
 })
@@ -204,7 +167,7 @@ function leaking(
 /** Another exposing line than the one `CONVICTS` cites. */
 const ELSEWHERE: AttorneyInvocation = verdict({
   ...(CONVICTS.kind === 'submitted' ? (CONVICTS.args as object) : {}),
-  citations: [cite(2, 'unguarded_path'), cite(2, 'restriction')],
+  citations: [cite(2), cite(2)],
 })
 
 async function scanOf(t: TestContext, capsules: readonly KernelInputSnapshotV1[]) {

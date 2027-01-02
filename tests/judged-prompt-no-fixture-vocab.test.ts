@@ -10,14 +10,10 @@ import { test } from 'node:test'
 import { offerOf } from './helpers/review-offer.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
+import type { ConfidenceOrder } from '../src/server/verify/policy-corroboration/verdict.ts'
 
 const APPS = join(import.meta.dirname, 'fixtures', 'c111-open-by-design', 'apps')
-const OFFERED: LabelPermutation = [
-  'EXPLICIT_RESTRICTION_VIOLATED',
-  'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  'INSUFFICIENT_EVIDENCE',
-]
+const OFFERED: ConfidenceOrder = ['high', 'open', 'low', 'medium']
 
 /** Compound identifiers (an internal lower→Upper hump), e.g. `isGlobalAdmin` / `IsGlobalAdmin`, case-folded. */
 const compoundIdentifiers = (text: string): Set<string> =>

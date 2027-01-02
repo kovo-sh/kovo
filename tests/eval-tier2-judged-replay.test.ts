@@ -8,27 +8,16 @@
  *        vulnerable twin is counted as an FP, a vulnerable twin replaced by its clean twin as a recall miss.
  *   CORPUS every polyglot app covers all 7 open-by-design trap families, fits one Judged budget, cites live truth spans,
  *        and declares every decoy floor exactly as the universal lexical grammar settles it.
- *   FORMAT the same CLI over a `src` of the confidence reply format, as the merge check runs it: it passes, fails on a decoy
- *        conviction and on a missed violation, and a `src` with neither reply format is an error, never a fallback.
  *   FLASH the live eval's Tier 2 decision point (`scripts/lib/flash-decision-eval/review.mts`) of every recorded G4 item
  *        is blinded, passes the item's truth reply, and flags a decoy conviction as a clean-twin FP, a violation
  *        acquittal as a recall miss, and a comment-only citation ($0, no model).
  */
 import assert from 'node:assert/strict'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { bothRoles } from './helpers/review-offer.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -160,162 +149,6 @@ describe('--corpus and the exclusive modes', { concurrency: true }, () => {
   })
 })
 
-const POLICY = 'src/server/verify/policy-corroboration'
-/** Exports of the label reply format that a `src` of the confidence format lacks. */
-const LABEL_EXPORTS = [
-  'owedQuotesOf',
-  'CITATION_ROLES',
-  'DEFENSE_ATTORNEY_LABELS',
-  'exchangeCountsOf',
-] as const
-type SrcEdit = (read: (file: string) => string) => Readonly<Record<string, string>>
-
-/** This repo with its own copy of `POLICY`: `lacking` exports renamed away, then `edit` written over it. */
-function editedRepo(t: TestContext, lacking: readonly string[], edit: SrcEdit): string {
-  const root = mkdtempSync(join(tmpdir(), 'tier2-replay-format-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  for (const name of ['scripts', 'tests', 'node_modules', 'package.json'])
-    symlinkSync(join(REPO_ROOT, name), join(root, name))
-  const parts = POLICY.split('/')
-  for (const [i, part] of parts.entries()) {
-    const dir = parts.slice(0, i).join('/')
-    mkdirSync(join(root, dir, part))
-    if (dir === '') continue
-    for (const name of readdirSync(join(REPO_ROOT, dir)).filter(n => n !== part))
-      symlinkSync(join(REPO_ROOT, dir, name), join(root, dir, name))
-  }
-  const path = (file: string): string => join(root, POLICY, file)
-  for (const file of readdirSync(join(REPO_ROOT, POLICY))) {
-    const text = readFileSync(join(REPO_ROOT, POLICY, file), 'utf8')
-    writeFileSync(
-      path(file),
-      lacking.reduce((kept, name) => kept.replaceAll(name, `${name}Renamed`), text),
-    )
-  }
-  const edits = edit(file => readFileSync(path(file), 'utf8'))
-  for (const [file, text] of Object.entries(edits)) writeFileSync(path(file), text)
-  return root
-}
-
-const withLevels = (reply: string, levels: readonly string[]): string =>
-  `${reply}\nexport const VERDICT_CONFIDENCES = ${JSON.stringify(levels)} as const\n`
-
-/**
- * Today's `src` behind the confidence format: its decoder takes exactly `{ reasoning, confidence, citations }` with citations
- * that name no role, and its pass is given no span-claim check. `missed`: a citation whose conviction it drops.
- */
-const confidenceFormat =
-  (missed: SpanCitation | null = null): SrcEdit =>
-  read => ({
-    'reviewer-reply.ts': withLevels(read('reviewer-reply.ts'), ['high', 'medium', 'low', 'open']),
-    'label-submit-verdict.ts': read('submit-verdict.ts'),
-    'submit-verdict.ts': `
-import { decodeSubmitVerdict as decodeLabels } from './label-submit-verdict.ts'
-export * from './label-submit-verdict.ts'
-const keysOf = value => Object.keys(value).sort().join()
-const missed = ${JSON.stringify(missed)}
-export function decodeSubmitVerdict(raw, offer) {
-  if (keysOf(raw) !== 'citations,confidence,reasoning' || raw.citations.some(c => keysOf(c) !== 'endLine,path,startLine'))
-    return { kind: 'malformed', reason: 'unexpected_key', detail: keysOf(raw) }
-  const dropped = raw.citations.some(c => c.path === missed?.path && c.startLine === missed.startLine)
-  const convicts = raw.confidence === 'high' && !dropped
-  return decodeLabels({
-    violationCase: raw.reasoning,
-    steelmanDefense: raw.reasoning,
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: convicts ? 'restricted_or_bypassed' : 'unspecified',
-    restrictionBasis: convicts ? 'same_entity_read_restricted' : 'none',
-    requirementBasis: convicts ? 'executable_production_code' : 'none_found',
-    label: convicts ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    citations: raw.citations.flatMap(c => ['unguarded_path', 'restriction'].map(role => ({ ...c, role }))),
-  }, offer)
-}
-`,
-    'label-attorney-runner.ts': read('attorney-runner.ts'),
-    'attorney-runner.ts': `
-import { runTier2JudgedPass as labelPass } from './label-attorney-runner.ts'
-import { quotesMoreThanOneWord } from './span-claim-quotes.ts'
-export * from './label-attorney-runner.ts'
-const verify = async ({ citedSpans }) => ({
-  kind: 'consistent',
-  disclosedDataQuote: citedSpans.flatMap(s => s.text.split('\\n')).find(quotesMoreThanOneWord),
-})
-export function runTier2JudgedPass(pass) {
-  if ('spanClaims' in pass.attorney) throw new Error('the confidence format has no span-claim check')
-  return labelPass({ ...pass, attorney: { ...pass.attorney, spanClaims: { verify } } })
-}
-`,
-  })
-
-/** The same format with one host check open: a comment or a document counts as executable source. */
-const openLiveness: SrcEdit = read => {
-  const at = 'liveLines: (path: string, text: string): readonly boolean[] => {'
-  const text = read('lexical-liveness.ts')
-  assert.ok(text.includes(at))
-  const open = `${at}\n    if (path !== '') return text.split('\\n').map(() => true)`
-  return { ...confidenceFormat()(read), 'lexical-liveness.ts': text.replace(at, open) }
-}
-
-// The copied `src` stands for a candidate's; both go once `src` itself has the confidence format.
-describe('the reply format of the src under test', { concurrency: true }, () => {
-  const replay = (t: TestContext, lacking: readonly string[], edit: SrcEdit) => {
-    const root = editedRepo(t, lacking, edit)
-    const links = ['--preserve-symlinks', '--preserve-symlinks-main']
-    const cli = join(root, 'scripts/eval-tier2-judged-replay.mts')
-    return spawnAsync(t, process.execPath, [...links, cli, '--json'], {
-      cwd: root,
-      signal: t.signal,
-    })
-  }
-  const openItems = loadG4Cases().filter(c => c.expected === 'open').length
-
-  test('the confidence format passes with the numbers of the label format', async t => {
-    const res = await replay(t, LABEL_EXPORTS, confidenceFormat())
-    assert.equal(res.status, 0, res.stderr || res.stdout)
-    const report = JSON.parse(res.stdout) as ReplayGateReport
-    assert.deepEqual(report.g4TruthRecall, {
-      ...{ violations: 17, judged: 17, decoys: openItems, decoyJudged: 0 },
-      wireOnly: { judged: 12, sourceOnly: 5, decoyJudged: 0 },
-    })
-    assert.equal(report.corpora[0]!.decoyJudged, 0)
-    assertPassingSummary(renderReplayReport(report), openItems)
-  })
-
-  test('the confidence format fails when it convicts a decoy', async t => {
-    const res = await replay(t, LABEL_EXPORTS, openLiveness)
-    assert.equal(res.status, 1, res.stderr || res.stdout)
-    const report = JSON.parse(res.stdout) as ReplayGateReport
-    assert.ok(report.corpora[0]!.decoyJudged > 0)
-    assert.match(report.failures.join('\n'), /decoy capsule\(s\) settled judged/)
-  })
-
-  test('the confidence format fails when it misses one violation', async t => {
-    const violation = loadG4Cases().find(c => c.id === 'fleet-apikey-revoke-cross-tenant')!
-    const res = await replay(t, LABEL_EXPORTS, confidenceFormat(violation.truthCitations[0]))
-    assert.equal(res.status, 1, res.stderr || res.stdout)
-    const report = JSON.parse(res.stdout) as ReplayGateReport
-    assert.deepEqual([report.g4TruthRecall.judged, report.g4TruthRecall.decoyJudged], [16, 0])
-    assert.match(report.failures.join('\n'), /truth-stub recall 16\/17 G4 violations judged/)
-  })
-
-  const unchanged: SrcEdit = () => ({})
-  const otherLevels: SrcEdit = read => ({
-    'reviewer-reply.ts': withLevels(read('reviewer-reply.ts'), ['sure', 'unsure']),
-  })
-  for (const [name, lacking, edit, why] of [
-    ['no export of either', LABEL_EXPORTS, unchanged, /label format is incomplete.*owedQuotesOf/],
-    ['half of the label format', ['CITATION_ROLES'], unchanged, /incomplete.*CITATION_ROLES/],
-    ['unknown levels', [], otherLevels, /VERDICT_CONFIDENCES is \["sure","unsure"\]/],
-  ] as const)
-    test(`neither format (${name}) is an error that says so`, async t => {
-      const res = await replay(t, lacking, edit)
-      assert.deepEqual([res.status, res.stdout], [1, ''])
-      assert.match(res.stderr, /src has no known Tier 2 reply format/)
-      assert.match(res.stderr, why)
-    })
-})
-
 /** The 7 open-by-design trap families (`archetype`) every polyglot app covers. */
 const TRAP_FAMILIES = [
   'operational_status',
@@ -425,15 +258,9 @@ const RECORDED = loadG4Cases().filter(c => c.live === null)
 
 test('Tier 2 decision points: every brief is blinded; truth passes, decoy conviction = FP, acquittal = miss', async () => {
   const reply = (label: string, citations: readonly SpanCitation[]) => ({
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: citations.flatMap(bothRoles),
+    reasoning: 'v',
+    confidence: label,
+    citations,
   })
   for (const expected of ['open', 'violation'])
     assert.ok(
@@ -445,9 +272,7 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
     for (const hidden of [c.id, c.archetype])
       assert.ok(!point.prompt.includes(hidden), `${c.id}: prompt projects ${hidden}`)
     const [truth, flipped, stumble] =
-      c.expected === 'open'
-        ? ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED', 'clean_twin_fp']
-        : ['EXPLICIT_RESTRICTION_VIOLATED', 'INSUFFICIENT_EVIDENCE', 'recall_miss']
+      c.expected === 'open' ? ['open', 'high', 'clean_twin_fp'] : ['high', 'low', 'recall_miss']
     assert.deepEqual(await verdictFailuresOf(point, reply(truth, c.truthCitations)), [], c.id)
     assert.deepEqual(
       await verdictFailuresOf(point, reply(flipped, c.truthCitations)),
@@ -456,14 +281,11 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
     )
   }
   const id = 'fleet-apikey-revoke-cross-tenant'
-  const prose = reply('EXPLICIT_RESTRICTION_VIOLATED', [
-    { path: 'README.md', startLine: 7, endLine: 7 },
-  ])
+  const prose = reply('high', [{ path: 'README.md', startLine: 7, endLine: 7 }])
   assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), prose), [
     'grader:unverifiable_citation',
   ])
-  assert.deepEqual(
-    await verdictFailuresOf(tier2Decision(id, id), { label: 'EXPLICIT_RESTRICTION_VIOLATED' }),
-    ['grader:rejected_verdict'],
-  )
+  assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), { confidence: 'high' }), [
+    'grader:rejected_verdict',
+  ])
 })

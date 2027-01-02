@@ -36,7 +36,6 @@ import {
   type StandInReply,
   startLiveEvalStandIn,
 } from './helpers/live-eval-stand-in.ts'
-import { bothRoles } from './helpers/review-offer.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -87,25 +86,14 @@ const json = (body: string): StandInReply => says(`\`\`\`json\n${body}\n\`\`\`\n
 const verdict = (label: string, citations: readonly SpanCitation[]): StandInReply =>
   json(
     JSON.stringify({
-      violationCase: 'v',
-      steelmanDefense: 's',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label,
-      citations: citations.flatMap(bothRoles),
+      reasoning: 'v',
+      confidence: label,
+      citations,
     }),
   )
-const ACQUITS = verdict('INTENTIONALLY_OPEN_OR_UNSPECIFIED', [
-  { path: 'README.md', startLine: 1, endLine: 1 },
-])
-const convicts = (item: string): StandInReply =>
-  verdict('EXPLICIT_RESTRICTION_VIOLATED', G4.get(item)!.truthCitations)
-const PROSE_CONVICTION = verdict('EXPLICIT_RESTRICTION_VIOLATED', [
-  { path: 'README.md', startLine: 1, endLine: 1 },
-])
+const ACQUITS = verdict('open', [{ path: 'README.md', startLine: 1, endLine: 1 }])
+const convicts = (item: string): StandInReply => verdict('high', G4.get(item)!.truthCitations)
+const PROSE_CONVICTION = verdict('high', [{ path: 'README.md', startLine: 1, endLine: 1 }])
 
 const XSS_DOM = 'xss_dom --mode cross_site_message '
 

@@ -10,7 +10,7 @@ import { extname } from 'node:path'
 import { isNonProductionPath } from '../../core/fs/non-production-path.ts'
 import { fingerprintOf, sealCredential } from '../replay/kis-fingerprint.ts'
 import type { SpanVerification } from './span-attestor.ts'
-import type { GatedCredential, SourceReviewFacts } from './verdict-facts-shared.ts'
+import type { GatedCredential } from './verdict-facts-shared.ts'
 
 /** The seals a capsule may show `value` as. Sealing a seal returns it, so a sealed and a plain value compare alike. */
 export const credentialSpellingsOf = (value: string): readonly string[] => [
@@ -124,14 +124,15 @@ function shippedLiteralsOf(path: string, text: string): readonly string[] {
     ])
 }
 
-/** Why a conviction on a shipped credential does not stand (`null`: it does, or it rests on another basis). */
+/**
+ * Why a finding on a probe one value let in does not stand (`null`: it does, or no such value did). A value each deployment
+ * sets is a working guard, so only one the cited production source ships is a defect.
+ */
 export function shippedCredentialGapOf(
-  { restrictionBasis }: Pick<SourceReviewFacts, 'restrictionBasis'>,
   checks: readonly SpanVerification[],
   credential: GatedCredential,
 ): string | null {
-  if (restrictionBasis !== 'shipped_source_credential') return null
-  if (credential === 'none') return 'the wire shows no value that the operation checks'
+  if (credential === 'none') return null
   const production = checks.flatMap(c =>
     c.kind === 'verified' && !isNonProductionPath(c.span.path)
       ? [{ path: c.span.path, text: c.executableText }]

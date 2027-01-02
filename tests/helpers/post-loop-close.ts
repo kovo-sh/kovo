@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { TestContext } from 'node:test'
-import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import {
   prepareCalls,
   serverResponseSink,
@@ -28,10 +27,7 @@ import {
   type Tier2AttorneyBinder,
 } from '../../src/server/orchestration/run-session-judged.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
-import type {
-  AttorneyInvocation,
-  AttorneyPort,
-} from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
+import type { AttorneyInvocation } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { ACQUITS, closeScan, type Argue, type RunStatus } from './close-scan.ts'
 import { synthProfile } from './synth-turn-driver.ts'
 import { withEnv } from './with-env.ts'
@@ -44,23 +40,18 @@ export const verdict = (patch: Record<string, unknown>): AttorneyInvocation => {
   assert.ok(ACQUITS.kind === 'submitted')
   return { kind: 'submitted', args: { ...(ACQUITS.args as object), ...patch } }
 }
-export const cite = (line: number, role: string) => ({
-  ...{ path: 'src/keys.js', startLine: line, endLine: line, role },
+export const cite = (line: number) => ({
+  ...{ path: 'src/keys.js', startLine: line, endLine: line },
 })
 export const CONVICTS = verdict({
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
+  confidence: 'high',
+  citations: [cite(1), cite(2)],
 })
 
-export const scripted =
-  (argue: Argue, spanClaims: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS) =>
-  (): ReturnType<Tier2AttorneyBinder> => ({
-    ...{ kind: 'bound', model: 'scripted', port: { argue, spanClaims } },
-    ...{ close: async () => undefined, spendUsd: () => 0 },
-  })
+export const scripted = (argue: Argue) => (): ReturnType<Tier2AttorneyBinder> => ({
+  ...{ kind: 'bound', model: 'scripted', port: { argue } },
+  ...{ close: async () => undefined, spendUsd: () => 0 },
+})
 
 /** Closes the run for real with `binder` behind its review. `wallMs` replaces the pass's registered wall. */
 export const close = (
