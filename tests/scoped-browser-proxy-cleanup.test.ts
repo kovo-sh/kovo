@@ -59,17 +59,6 @@ function makeRecordingHost(
   return { scoped, host, proxies }
 }
 
-/** A Playwright-shaped stand-in: named members are explicit, every other method resolves to `undefined`. */
-function permissive(members: Record<string, unknown>): unknown {
-  return new Proxy(members, {
-    get(target, prop) {
-      if (prop === 'then') return undefined
-      if (typeof prop === 'string' && prop in target) return target[prop]
-      return async () => undefined
-    },
-  })
-}
-
 /** Chromium that stops answering once its page navigates: the navigation times out and no close call ever settles. */
 function wedgedChromium(navigationError: Error, onWedgedCall: (call: string) => void) {
   const wedged = (call: string) => () => {
@@ -77,24 +66,31 @@ function wedgedChromium(navigationError: Error, onWedgedCall: (call: string) => 
     return new Promise<never>(() => undefined)
   }
   const fake = new FakeCdpBrowserPage({ url: `${TARGET}/app`, securityOrigin: TARGET })
-  const page = permissive({
+  const page: PlaywrightPage = {
     ...fake.page(),
     goto: async () => {
       throw navigationError
     },
     close: wedged('page.close'),
-  }) as PlaywrightPage
-  const browserSession = permissive({ on: () => undefined, detach: wedged('popup watch detach') })
-  const context = permissive({
-    newPage: async () => page,
+  }
+  const browserSession = {
     on: () => undefined,
+    send: async () => ({}),
+    detach: wedged('popup watch detach'),
+  }
+  const context = {
+    on: () => undefined,
+    addInitScript: async () => undefined,
+    route: async () => undefined,
+    routeWebSocket: async () => undefined,
+    newPage: async () => page,
     browser: () => ({ newBrowserCDPSession: async () => browserSession }),
     close: wedged('context.close'),
-  })
+  }
   const browser: PlaywrightBrowserLike = {
     isConnected: () => true,
     close: async () => undefined,
-    newContext: async () => context as never,
+    newContext: async () => context,
   }
   return browser
 }
@@ -114,11 +110,7 @@ async function assertProxyReleased(proxies: ReturnType<typeof makeRecordingHost>
   assert.equal(proxies.length, 1, 'exactly one loopback proxy is created before launch')
   const [entry] = proxies
   assert.ok(entry)
-  assert.equal(
-    entry.closeCalls,
-    1,
-    'loopback proxy is closed exactly once when the visit fails',
-  )
+  assert.equal(entry.closeCalls, 1, 'loopback proxy is closed exactly once when the visit fails')
   assert.equal(
     await portAcceptsConnections(entry.proxy.port),
     false,
