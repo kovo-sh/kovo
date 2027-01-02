@@ -32,8 +32,10 @@ import { assertNever, CliError, createContext } from './util.mjs'
 import { CLI_VERSION, compareVersions, docsAddress, INSTALL_DIR, installSource, isNpxRun, MIN_NODE_VERSION } from './version.mjs'
 
 /**
- * @typedef {{ kind: 'none' } | { kind: 'release', version: string } | { kind: 'git', ref: string, commit: string | null }} Present
- *   the Kovo in `~/.kovo/cli`; `none` also when its main files are missing, or its package.json is cut short: then it is replaced
+ * @typedef {{ kind: 'none' } | { kind: 'release', version: string } | { kind: 'git', ref: string, commit: string | null }
+ *   | { kind: 'damaged' }} Present
+ *   the Kovo in `~/.kovo/cli`; `none` also when its main files are missing; `damaged`: its package.json is cut short, so nobody can say
+ *   whether it is a newer one
  * @typedef {{ kind: 'installed', version: string }
  *   | { kind: 'updated', version: string, from: string }
  *   | { kind: 'repaired', version: string }
@@ -65,7 +67,7 @@ function packageVersion(cliDir) {
 function presentKovo(cliDir) {
   if (!MAIN_FILES.every(file => existsSync(join(cliDir, file)))) return { kind: 'none' }
   const version = packageVersion(cliDir)
-  if (version === null) return { kind: 'none' }
+  if (version === null) return { kind: 'damaged' }
   const source = installSource(cliDir)
   if (source.kind === 'installed') return { kind: 'git', ref: source.ref, commit: source.commit }
   return { kind: 'release', version }
@@ -155,14 +157,22 @@ function minNodeOf(cliDir) {
   return /^>=(\d+\.\d+\.\d+)$/.exec(String(engines?.node))?.[1] ?? MIN_NODE_VERSION
 }
 
-/** What to do about the Kovo that is there. @param {string} cliDir @returns {Done} */
-function plan(cliDir) {
+/** What to do about the Kovo that is there. @param {object} ctx CLI context @param {string} cliDir @returns {Done} */
+function plan(ctx, cliDir) {
   const present = presentKovo(cliDir)
   switch (present.kind) {
     case 'none':
       return { kind: 'installed', version: CLI_VERSION }
     case 'git':
       return { ...present, kind: 'kept_git', offered: CLI_VERSION }
+    case 'damaged': {
+      const source = installSource(cliDir)
+      const command = reinstallCommand(ctx, source.kind === 'installed' ? source.ref : CLI_VERSION.includes('-') ? `v${CLI_VERSION}` : null)
+      throw new CliError(`The Kovo in ${cliDir} is damaged: its package.json cannot be read. Nothing was changed. Install it again with ` +
+        `\`${command}\`; your setup and data are kept.`, {
+        remediation: [{ code: 'next_step', message: 'Install Kovo again', command }],
+      })
+    }
     case 'release': {
       const { version } = present
       const order = compareReleaseTags(version, CLI_VERSION)
@@ -208,7 +218,7 @@ async function keptLauncher(ctx, binDir, cliDir, done, systemNode) {
  * @param {object} ctx CLI context @param {string} kovoDir @param {string} cliDir @returns {Promise<Install>}
  */
 async function install(ctx, kovoDir, cliDir) {
-  const done = plan(cliDir)
+  const done = plan(ctx, cliDir)
   const kept = done.kind === 'kept_newer' || done.kind === 'kept_git'
   const node = await chooseNode(ctx, kovoDir, kept ? minNodeOf(cliDir) : MIN_NODE_VERSION)
   if (node.kind === 'none') return { kind: 'no_node' }
