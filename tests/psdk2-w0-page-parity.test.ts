@@ -279,6 +279,12 @@ describe('(a) the standard page surface', () => {
           console: (await page.consoleMessages()).map(m => m.text()),
           errors: (await page.pageErrors()).map(e => e.message),
         }
+        // Two rows match 'li': a page shorthand acts on the first, as Playwright's does.
+        const row = await page.waitForSelector('li')
+        await page.fill('[aria-label="Name"]', 'short')
+        state.shorthands = [await page.textContent('li'), await page.innerText('li'), await page.getAttribute('a', 'href'),
+          await row.textContent(), await name.inputValue()]
+        await Promise.all([page.waitForResponse('**/upload'), page.click('button')])
         await page.goto('/search?q=second')
         await page.goBack()
         state.back = new URL(page.url()).pathname
@@ -307,8 +313,9 @@ describe('(a) the standard page surface', () => {
     assert.deepEqual([r.rows, r.second, r.texts], [2, 'two', ['one open', 'two']])
     assert.deepEqual([r.has, r.hasText, r.hidden, r.enabled], [1, 1, true, true])
     assert.equal(r.body, '{"saved":true}')
+    assert.deepEqual(r.shorthands, ['one open', 'one open', '#', 'one open', 'short'])
     assert.deepEqual([r.back, r.forward], ['/widgets', '/search'])
-    assert.equal(uploads.length, 1)
+    assert.equal(uploads.length, 2)
     assert.match(
       uploads[0]!,
       /^\{"file":"file (?!__KOVO_MINT_)\S+"\}$/,
@@ -376,7 +383,7 @@ describe('(b) refusals say what to run instead', () => {
       /--hypothesis/,
     )
     assert.match(refusal(`${PAGE}await page.evaluate(() => 1)`), /textContent\(\)/)
-    assert.match(refusal(`${PAGE}await page.fill('#a', 'b')`), /'fill' is a member of KovoLocator/)
+    assert.match(refusal(`${PAGE}await page.hover('#a')`), /'hover' is a member of KovoLocator/)
   })
 
   it('standard calls pass the preflight', () => {
@@ -385,7 +392,7 @@ describe('(b) refusals say what to run instead', () => {
 page.on('console', m => console.log(m.text(), m.location().url)); page.on('pageerror', e => console.log(e.message))
 page.on('dialog', d => d.accept())
 await page.locator('#f').setInputFiles([{ name: 'a', mimeType: 'text/plain', buffer: Buffer.from('a') }])
-await page.locator('#f').setInputFiles({ name: 'a', mimeType: 'text/plain', content: 'a', encoding: 'utf8' })
+await page.fill('#a', 'b')
 for (const row of await page.locator('li', { hasText: /a/ }).filter({ has: page.getByText('b') }).all()) await row.isHidden()
 const req = await page.waitForRequest('**/x'); console.log(req.postDataJSON()?.id, await page.title())
 await kovo.users.anon.newPage({ viewport: { width: 1, height: 1 }, locale: 'de' })`,

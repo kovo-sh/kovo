@@ -51,7 +51,8 @@ export const browserPlaywright = (): readonly string[] =>
     "`keyboard.press`, `on('dialog' | 'console' | 'pageerror')` and `route(glob, handler)`. A response reads",
     '`status()`, `headers()`, `text()`,',
     '`json()` and `request()` (`url()`, `method()`, `postData()`, `postDataBuffer()`). Every page closes on round exit;',
-    '`user.pages()` lists the open ones.',
+    '`user.pages()` lists the open ones. The selector shorthands `page.fill(css, value)`, `click`, `textContent`,',
+    '`innerText`, `getAttribute` and `waitForSelector` act on the first match, as in Playwright.',
     '',
     ...fence(
       'const page = await owner.newPage()',
@@ -137,7 +138,7 @@ export const browserPlaywright = (): readonly string[] =>
     "inside `{ observe }`, optionally beside `{ witness: 'browser_exec' }`:",
     '`kovo.probe(() => writer.fetch(url, init), { observe: view })`, where `view` awaits `viewer.newPage()`, then',
     '`page.goto(url)`. Both users read the clean page in `kovo.setup` first; never send `browserExecNonce` there. Whole',
-    'script: `03-mint-and-handles.md`, "Stored payload, another user views it".',
+    'script: `/kovo-sdk/oracles/xss_stored.md` (`attested_visit`).',
     '',
     'When the write is an HTML form with a CSRF token, read the form in `kovo.setup`: a token read inside `kovo.probe`',
     'before the write rejects the round. This needs no `kovo.crossSite`. Whole script: `04-dom-and-forms.md`, "Stored',

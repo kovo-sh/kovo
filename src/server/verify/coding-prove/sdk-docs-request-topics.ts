@@ -3,11 +3,7 @@
  * `sdk-docs-pages.ts` lists them in file order.
  */
 import { fence, memberOf, mintEntry, modeOf, paramLines, prose } from './sdk-docs-page-kit.ts'
-import {
-  CROSS_USER_STORED_BROWSER_RECIPE,
-  LIST_ROLE_PROBE_RECIPE,
-  QUEUED_JOB_RECIPE,
-} from './sdk-docs-recipes.ts'
+import { LIST_ROLE_PROBE_RECIPE, QUEUED_JOB_RECIPE } from './sdk-docs-recipes.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
 export const quickstart = (): readonly string[] =>
@@ -318,13 +314,6 @@ export const mintAndHandles = (): readonly string[] =>
     '`kovo.probe(() => extract(bad.id))`, snapshot. Never put both uploads in `kovo.setup`. Send the archive as',
     'text (base64 in JSON): raw archive bytes in a multipart upload reject with `request_unrecorded`. Worked script:',
     '`/kovo-sdk/oracles/file_boundary.md` (`archive_slip`).',
-    '',
-    '## Stored payload, another user views it (`xss_stored`)',
-    '',
-    'Both users read the clean page before the write, so the host can render the clean twin itself. Never send',
-    '`browserExecNonce` in `kovo.setup`:',
-    '',
-    ...fence(...CROSS_USER_STORED_BROWSER_RECIPE),
     '',
     '## Stored `compute_expr` order',
     '',
