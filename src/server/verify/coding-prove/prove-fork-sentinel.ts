@@ -111,10 +111,7 @@ const forkSentinelDirOf = ({
     ? ok(site.hostDir)
     : err({ kind: 'copy_without_dir', forkId, site })
 
-function countMissingMount(
-  site: ForkSentinelSite,
-  onCounter: ProveHostCore['onCounter'],
-): void {
+function countMissingMount(site: ForkSentinelSite, onCounter: ProveHostCore['onCounter']): void {
   if (site.kind === 'not_armed' || site.kind === 'not_carried')
     countDegradedSensor(onCounter, {
       ...{ sensor: 'fs_sentinel', plane: 'fork_sentinel_mount' },

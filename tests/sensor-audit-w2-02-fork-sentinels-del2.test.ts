@@ -54,49 +54,53 @@ async function collector(t: TestContext, unmapped: (container: string) => boolea
   return { lab, sensors, watched, daemon }
 }
 
-describe('a fork and the eBPF collector', { skip: linux ? false : 'cgroup v2 is Linux only' }, () => {
-  for (const sibling of ['mapped', 'unmapped'] as const)
-    test(`the app and its worker are both watched (worker ${sibling})`, async t => {
-      const isLeftOut = (name: string) => sibling === 'unmapped' && name.includes('-opaque-')
-      const { lab, sensors, watched, daemon } = await collector(t, isLeftOut)
-      const worker = { container: 'app-a-worker-1', aliases: ['worker'], mounts: [] }
-      const { port, router } = await bootedForkLab(t, { sensors: lab, worker })
-      const out = await port.fork(t.signal, FRESH_STATE)
-      assert.ok(out.kind === 'forked', JSON.stringify(out))
-      const [containers = []] = watched
-      assert.equal(containers.length, 2, 'the app and the clone of the worker')
-      assert.equal(containers[0], out.fork.containerName)
-      assert.notEqual(containers[1], containers[0])
-      assert.equal(out.fork.sensorWatch(), sibling === 'mapped' ? 'watched' : 'refused')
-      await out.fork.dispose()
-      const joined = sibling === 'mapped' ? 2 : 1
-      const removed = daemon.requests.filter(r => r.op === 'watch_remove')
-      assert.equal(removed.length, joined, 'the teardown leaves every one that joined')
-      await router.disposeAll()
-      const { forkCgroups } = await sensors.close()
-      assert.equal(forkCgroups.watched, joined * watched.length)
-      assert.equal(forkCgroups.refused, (2 - joined) * watched.length)
-    })
-
-  for (const [watch, why] of [
-    ['watched', 'sentinel_unopened'],
-    ['refused', 'fork_sensor_unwatched'],
-  ] as const)
-    test(`a blind read on a ${watch} fork that no sensor saw is ${why}`, async t => {
-      const { lab: sensors } = await collector(t, name => watch === 'refused' && name !== 'app-a')
-      const lab = await bootedForkLab(t, { sensors })
-      const out = await lab.host.runProofScript({
-        ...{ oracle: 'file_boundary', mode: 'out_of_root_read', timeoutMs: 4_000 },
-        script: readRound('/notes', 'q'),
+describe(
+  'a fork and the eBPF collector',
+  { skip: linux ? false : 'cgroup v2 is Linux only' },
+  () => {
+    for (const sibling of ['mapped', 'unmapped'] as const)
+      test(`the app and its worker are both watched (worker ${sibling})`, async t => {
+        const isLeftOut = (name: string) => sibling === 'unmapped' && name.includes('-opaque-')
+        const { lab, sensors, watched, daemon } = await collector(t, isLeftOut)
+        const worker = { container: 'app-a-worker-1', aliases: ['worker'], mounts: [] }
+        const { port, router } = await bootedForkLab(t, { sensors: lab, worker })
+        const out = await port.fork(t.signal, FRESH_STATE)
+        assert.ok(out.kind === 'forked', JSON.stringify(out))
+        const [containers = []] = watched
+        assert.equal(containers.length, 2, 'the app and the clone of the worker')
+        assert.equal(containers[0], out.fork.containerName)
+        assert.notEqual(containers[1], containers[0])
+        assert.equal(out.fork.sensorWatch(), sibling === 'mapped' ? 'watched' : 'refused')
+        await out.fork.dispose()
+        const joined = sibling === 'mapped' ? 2 : 1
+        const removed = daemon.requests.filter(r => r.op === 'watch_remove')
+        assert.equal(removed.length, joined, 'the teardown leaves every one that joined')
+        await router.disposeAll()
+        const { forkCgroups } = await sensors.close()
+        assert.equal(forkCgroups.watched, joined * watched.length)
+        assert.equal(forkCgroups.refused, (2 - joined) * watched.length)
       })
-      assert.equal(out.confirmed, false)
-      assert.equal(lab.forks[0]?.sensorWatch(), watch)
-      const notRun = (reason: string) =>
-        lab.count(`coding_prove.file_boundary.vfs_not_run.${reason}`)
-      assert.equal(notRun(why), 1)
-      assert.equal(notRun('sentinel_unopened') + notRun('fork_sensor_unwatched'), 1)
-    })
-})
+
+    for (const [watch, why] of [
+      ['watched', 'sentinel_unopened'],
+      ['refused', 'fork_sensor_unwatched'],
+    ] as const)
+      test(`a blind read on a ${watch} fork that no sensor saw is ${why}`, async t => {
+        const { lab: sensors } = await collector(t, name => watch === 'refused' && name !== 'app-a')
+        const lab = await bootedForkLab(t, { sensors })
+        const out = await lab.host.runProofScript({
+          ...{ oracle: 'file_boundary', mode: 'out_of_root_read', timeoutMs: 4_000 },
+          script: readRound('/notes', 'q'),
+        })
+        assert.equal(out.confirmed, false)
+        assert.equal(lab.forks[0]?.sensorWatch(), watch)
+        const notRun = (reason: string) =>
+          lab.count(`coding_prove.file_boundary.vfs_not_run.${reason}`)
+        assert.equal(notRun(why), 1)
+        assert.equal(notRun('sentinel_unopened') + notRun('fork_sensor_unwatched'), 1)
+      })
+  },
+)
 
 /** Three reads of `path`, the last of them of the sentinel, inside the round's fork. */
 const readRound = (path: string, parameter: string): string => `

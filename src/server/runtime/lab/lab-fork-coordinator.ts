@@ -29,6 +29,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { isErr } from '../../core/fx/result.ts'
 import type { Result } from '../../core/fx/result.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import type { ContainerHost } from './lab-container-processes.ts'
 import type { ReadLabCopy } from './lab-copy-rows.ts'
 import type { AppRootfs, AttachMount, ForkOwnMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { isClonedServerEngine } from './lab-fork-cloned-server-contracts.ts'
@@ -247,6 +248,8 @@ export interface LabForkCoordinatorDeps extends ForkIo {
   readonly s0: S0Ledger
   /** Whether this host can clone a run's target from a VM snapshot, and with what. */
   readonly snapshots: ForkSnapshots
+  /** How a freeze reads the processes of the live containers it pauses. */
+  readonly containerHost: ContainerHost
   /** Join a fork's app container and its siblings' to the run's eBPF sensor watch (`lab-runner-sensors.ts`). */
   readonly watchForkSensors: (
     runId: string,
@@ -470,6 +473,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const opaque = await freezeOpaqueS0(metered, {
       ...{ runId, stack: plan.stack, mounts, databases, hostOwnedMounts, primaryUser },
       ...{ externalBridgePeerIds, mountCache: this.#mountCache, helperImage, signal },
+      host: this.#deps.containerHost,
     })
     if (opaque.kind === 'unsettled') return opaque
     if (opaque.kind === 'refused') {

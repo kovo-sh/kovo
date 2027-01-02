@@ -5,7 +5,6 @@
  * this record alone.
  */
 import { channel } from 'node:diagnostics_channel'
-import { LOCAL_CONTAINER_HOST } from './lab-container-processes.ts'
 import type { AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { forkVolumeIo } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0, ForkIo } from './lab-fork-cloned-server.ts'
@@ -93,7 +92,7 @@ interface FrozenOpaque extends Omit<RunS0, 'servers' | 's0StateDigest'> {
  */
 export async function freezeOpaqueS0(
   io: ForkIo,
-  input: Omit<FreezeInput, 'app' | 'host'> & {
+  input: Omit<FreezeInput, 'app'> & {
     readonly primaryUser: PrimaryUser
     readonly mounts: readonly AttachMount[]
   },
@@ -113,7 +112,7 @@ export async function freezeOpaqueS0(
     mounts.push(held)
   }
   const outcome = await freezeStackS0(forkVolumeIo(io), {
-    ...{ ...rest, app: { primaryUser, mounts }, host: LOCAL_CONTAINER_HOST },
+    ...{ ...rest, app: { primaryUser, mounts } },
   })
   if (outcome.kind === 'refused') {
     const { reason, detail } = outcome

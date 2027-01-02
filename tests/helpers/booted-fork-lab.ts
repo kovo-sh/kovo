@@ -312,9 +312,6 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
     return answered
   }
   // Only a stack with a worker has a container to freeze.
-  if (options.worker !== undefined)
-    for (const read of ['resolveCgroup', 'processes'] as const)
-      t.mock.method(LOCAL_CONTAINER_HOST, read, SCRIPTED_HOST[read])
   const engineCli = options.worker === undefined ? cli : freezableEngine(cli)
   const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   await serveForkSocket(fromTest(t), proxyDir, target => {
@@ -362,6 +359,7 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
     forkResolverFor: () => ({ kind: 'engine_internal' }),
     fsSentinelFor: () => sentinel,
     watchForkSensors: sensors.watchForkSensors,
+    containerHost: options.worker === undefined ? LOCAL_CONTAINER_HOST : SCRIPTED_HOST,
   })
   t.after(() => router.disposeAll())
 
