@@ -8,8 +8,7 @@
  * (a type error says nothing about the tests that failed before it).
  * Reader: gate-failure-history.mts, which also closes the record of a branch that landed or was dropped since.
  *
- * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts: the reader sits in the gate selector's
- * static closure (`gateSelectorFiles`).
+ * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

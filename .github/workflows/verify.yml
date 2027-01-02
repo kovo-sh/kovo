@@ -157,8 +157,8 @@ jobs:
     # Backend fast gate only: zero Chromium launches and no `npm run build`. Browser suites live in
     # tests/ui/ and run in the e2e-ui job (guarded by tests/t2-ui-tier-split.test.ts).
     # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (14 shards, no job `if:`,
-    # no graph-selector flags). Merge gates run only the test-impact graph selection (6-suite spine + closure +
-    # kernel-dependency closure); this job is the safety net behind it.
+    # no graph-selector flags). Merge gates run only the tests near the change, a small fixed set and, for a
+    # kernel change, the kernel tests (scripts/lib/test-impact.ts); this job runs the rest.
     runs-on: ubuntu-24.04
     # Stops a hang only. Healthy shards take 10-15 min on these runners (2026-12-29), so 15 cancelled passing ones.
     timeout-minutes: 30

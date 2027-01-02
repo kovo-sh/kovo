@@ -1,26 +1,19 @@
 /**
- * Precision routing of the closure lanes (merge-gate graph lane + pre-enqueue) in `scripts/lib/test-impact.ts`:
+ * Which tests the check before queueing and the merge check run (`scripts/lib/test-impact.ts`), on small fixture repos:
  *
- *  1. A closure above the 40% ratio runs the exact closure instead of jumping to the FULL inventory (the default
- *     CLI lane keeps its ratio fallback).
- *  2. A data file with no path referrer or a nested build input fails closed to FULL, and true global inputs
- *     (`package-lock.json`) stay FULL.
- *  3. Deleted files are ghost graph nodes: a suite still naming one is selected instead of the FULL inventory, and
- *     a stale import makes only its own file opaque (its suite is always selected), never the FULL inventory.
- *  4. Repo-wide guard tests (`test-impact-repo-guards.mts`, GUARD-SET: a) are always on in every scoped selection
- *     (merge-gate graph lane and pre-enqueue alike), named as `repo-guards: N`.
- *  5. The pre-enqueue check selects with the worker-preflight selector: hop-0 tests, mandatory pins, then the concrete
- *     closure within the wall-clock budget. Opaque loaders and over-budget closure suites stay the merge gate's, and
- *     the label is always `scoped:`.
- *  6. On the REAL repo, the merge-gate graph lane (`selectGraphTests`) runs the DJ-PROVE cross-oracle parity shards
- *     (`tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts`, ~200 CPU-s) only when their static import closure or
- *     `tests/parity/corpus/**` changes, never for an unrelated scripts / test-file diff (each shard used to list
- *     `tests/`, a directory edge every test-file change hit); an added or modified corpus case (PARITY-PIN-SCOPE) runs
- *     only its owning shard, a deleted case / pin-signature edit / kernel co-change keeps every shard.
- *  7. A changed TP scenario record (`tests/parity/tp-scenarios/<file>.json`) keeps its scoped floor route AND seeds
- *     every walker of the scenario directory from the graph's directory references (no hand-written list): the
- *     clean-twin fuzzer CLI's suite and the recall-stack suites; a scripts-only change selects none of them.
- * Cases 1-5 and 7 run on hermetic fixture repos (see `guardFixture`, `tpScenarioFixture`).
+ *  1. Every changed or new test.
+ *  2. Every test at most `NEAR_IMPORT_STEPS` steps from a changed file, and none farther away.
+ *  3. Starting a program is a step like importing it: code that names a file's exact path and a shell script that runs it
+ *     are one step from it. A folder that only product code names is no link, except for a changed file nobody can import.
+ *     The search for a guilty change knows every link that the picker knows.
+ *  4. The repo rule tests (`test-impact-repo-guards.mts`) and a small fixed set always run.
+ *  5. A change to a kernel file, or to one that kernel code imports, runs every kernel test and the near ones, not the rest.
+ *  6. Only a file that can change how every test runs, or an error, runs every test.
+ *  7. An import the picker cannot resolve selects nothing by itself.
+ *
+ * The check before queueing adds the tests the merge train already saw fail. On the REAL repo, the DJ-PROVE cross-oracle
+ * parity shards (`tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts`, ~200 CPU-s) run only when their imports or
+ * `tests/parity/corpus/**` change. `worker-gate.sh` itself: tests/gate-lane-plan-routing.test.ts.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -42,29 +35,27 @@ import {
   readGateFailureHistory,
   type GateFailureHistory,
 } from '../scripts/lib/gate-failure-history.mts'
-import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
-import type { ChangeBase } from '../scripts/lib/test-impact-barrel-symbols.mts'
+import { selectGateTests } from '../scripts/lib/gate-graph-select.mts'
+import { isCodeFile } from '../scripts/lib/test-impact-code-file.mts'
 import { unversionedDirs } from '../scripts/lib/test-impact-guard-rules.mts'
-import { parityShardOf } from '../scripts/lib/test-impact-parity-routes.ts'
+import { NEAR_IMPORT_STEPS } from '../scripts/lib/test-impact-links.mts'
+import { parityShardOf, type ChangeBase } from '../scripts/lib/test-impact-parity-routes.ts'
+import { reachedTests } from '../scripts/lib/test-impact-reach.mts'
+import { selectPreEnqueueScope } from '../scripts/lib/pre-enqueue-test-scope.mts'
 import {
-  preEnqueueFloorSuites,
-  selectPreEnqueueScope,
-} from '../scripts/lib/pre-enqueue-test-scope.mts'
-import {
-  selectGatePreflightTests,
-  selectPreEnqueueTests,
-} from '../scripts/lib/preflight-test-select.ts'
-import {
+  ALWAYS_ON_SPINE,
   computeImpactedTests,
   importGraphSession,
+  linksFor,
   listFastTests,
   type ImpactResult,
-  type ImportGraphSession,
 } from '../scripts/lib/test-impact.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SELECTOR = join(REPO_ROOT, 'scripts/lib/test-impact.ts')
 const PREFLIGHT = join(REPO_ROOT, 'scripts/lib/preflight-test-select.ts')
+
+type After = { after: (fn: () => void) => void }
 
 function write(root: string, rel: string, content: string): void {
   const abs = join(root, rel)
@@ -74,59 +65,29 @@ function write(root: string, rel: string, content: string): void {
 
 const T = (body: string): string =>
   `import { test } from 'node:test'\n${body}\ntest('x', () => {})\n`
+/** A test that imports `spec` / a test that only names `path`. */
+const USES = (spec: string): string => T(`import '${spec}'`)
+const NAMES = (path: string): string => T(`export const named = '${path}'`)
 
-/** Mini-repo: a hub imported by 6 of 12 suites (50% closure), data files with every referrer kind. */
-function fixture(t: { after: (fn: () => void) => void }): string {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-ti-precision-'))
+const FAR = 'tests/filler-0.test.ts'
+
+/** A mini-repo of `files` and three tests that touch none of them. */
+function repo(t: After, files: Readonly<Record<string, string>>): string {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-ti-near-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  write(root, 'src/pr-hub.ts', 'export const hub = 1\n')
-  write(root, 'src/pr-view.ts', "export const css = new URL('./pr-view.css', import.meta.url)\n")
-  write(root, 'src/pr-view.css', 'body { color: red }\n')
-  write(
-    root,
-    'src/pr-loader.ts',
-    "import { readdirSync } from 'node:fs'\nexport const list = () => readdirSync('src/pr-tpl')\n",
-  )
-  write(root, 'src/pr-tpl/a.yaml', 'id: a\n')
-  write(root, 'src/pr-orphan.txt', 'nobody reads me\n')
-  write(root, 'worker/pr-sub/package.json', '{}\n')
-  write(root, 'tests/fixtures/pr-walk/data.txt', 'walked\n')
-  write(root, 'tests/fixtures/pr-shell/named.txt', 'named\n')
-  write(root, 'tests/pr-run.sh', '#!/usr/bin/env bash\ncat tests/fixtures/pr-shell/named.txt\n')
-  write(root, 'tests/pr-runner.test.ts', T("export const sh = 'tests/pr-run.sh'"))
-  for (let i = 0; i < 6; i++)
-    write(root, `tests/hub-${i}.test.ts`, T("import { hub } from '../src/pr-hub.ts'\nvoid hub"))
   for (let i = 0; i < 3; i++) write(root, `tests/filler-${i}.test.ts`, T(''))
-  write(root, 'tests/view.test.ts', T("import { css } from '../src/pr-view.ts'\nvoid css"))
-  write(root, 'tests/loader.test.ts', T("import { list } from '../src/pr-loader.ts'\nvoid list"))
-  write(
-    root,
-    'tests/walk.test.ts',
-    T(
-      "import { readdirSync } from 'node:fs'\nexport const w = readdirSync('tests/fixtures/pr-walk')",
-    ),
-  )
-  // Names a file the diff deletes: only a ghost node gives it an edge.
-  write(
-    root,
-    'tests/gone-ref.test.ts',
-    T("import { existsSync } from 'node:fs'\nexport const g = existsSync('src/pr-gone.ts')"),
-  )
+  for (const [rel, text] of Object.entries(files)) write(root, rel, text)
   return root
 }
 
-const closure = (root: string, changed: string[]): ImpactResult =>
-  computeImpactedTests(root, changed, { env: {}, kernelScope: 'pre-enqueue-closure' })
+const pick = (root: string, changed: string[]): ImpactResult =>
+  computeImpactedTests(root, changed, { env: {} })
 
-function assertScoped(
-  r: ImpactResult,
-  mustSelect: string[],
-  mustSkip: string[] = ['tests/filler-0.test.ts'],
-): void {
+/** The tests picked for `changed` are exactly `expected`. */
+function assertPicks(root: string, changed: string[], expected: string[]): void {
+  const r = pick(root, changed)
   assert.equal(r.mode, 'scoped', r.reason)
-  for (const t of mustSelect)
-    assert.ok(r.selectedTests.includes(t), `${t} selected: ${r.selectedTests.join(',')}`)
-  for (const t of mustSkip) assert.ok(!r.selectedTests.includes(t), `${t} not selected`)
+  assert.deepEqual(r.selectedTests, expected.toSorted(), `${changed.join(', ')}: ${r.reason}`)
 }
 
 /**
@@ -145,134 +106,438 @@ function oneDeriveLane(): void {
   })
 }
 
-describe('closure-lane precision routing (fixture repo)', () => {
+describe('the tests near a change', () => {
   oneDeriveLane()
-  test('a closure above 40% runs the exact closure; the default CLI lane keeps its ratio fallback', t => {
-    const root = fixture(t)
-    const r = closure(root, ['src/pr-hub.ts'])
-    assertScoped(
-      r,
-      [0, 1, 2, 3, 4, 5].map(i => `tests/hub-${i}.test.ts`),
+  /** `src/m0.ts` <- `m1` <- ... and one test per module: `tests/m<k>.test.ts` is k + 1 steps from `m0`. */
+  const chain = (length: number): Record<string, string> =>
+    Object.fromEntries(
+      Array.from({ length }, (_, k) => [
+        [`src/m${k}.ts`, `${k > 0 ? `import './m${k - 1}.ts'\n` : ''}export const m${k} = 1\n`],
+        [`tests/m${k}.test.ts`, USES(`../src/m${k}.ts`)],
+      ]).flat(),
     )
-    assert.ok(
-      r.closureTests.length / r.fastTestCount > 0.4,
-      `${r.closureTests.length}/${r.fastTestCount}`,
-    )
-    const dflt = computeImpactedTests(root, ['src/pr-hub.ts'], { env: {} })
-    assert.equal(dflt.mode, 'full')
-    assert.ok(/exceeds 40% of fast tests$/.test(dflt.reason), dflt.reason)
+
+  test('a changed and a new test run themselves, and nothing else', t => {
+    const root = repo(t, { 'tests/new.test.ts': T('') })
+    assertPicks(root, [FAR, 'tests/new.test.ts'], [FAR, 'tests/new.test.ts'])
   })
 
-  test('unreferenced and build-input data files plus package-lock.json fail closed to FULL', t => {
-    const root = fixture(t)
-    for (const [changed, why] of [
-      [
-        'src/pr-orphan.txt',
-        /has no path referrer or ancestor directory reference: src\/pr-orphan\.txt$/,
-      ],
-      ['worker/pr-sub/package.json', /non-code file under worker\/ is not graph-traceable/],
-      ['package-lock.json', /package manifest/],
-    ] as const) {
-      const r = closure(root, [changed, 'src/pr-view.css'])
-      assert.equal(r.mode, 'full', `${changed}: ${r.reason}`)
-      assert.ok(why.test(r.reason), r.reason)
-    }
+  test('a test at the last step runs, the next one does not; a deleted file counts the same', t => {
+    const root = repo(t, chain(NEAR_IMPORT_STEPS + 2))
+    const near = Array.from({ length: NEAR_IMPORT_STEPS }, (_, k) => `tests/m${k}.test.ts`)
+    assertPicks(root, ['src/m0.ts'], near)
+    rmSync(join(root, 'src/m0.ts'))
+    assertPicks(root, ['src/m0.ts'], near)
   })
 
-  test('CLI and viewer code runs its importing and directory-loading suites; an unobserved file stays FULL', t => {
-    const root = fixture(t)
-    write(root, 'packages/pr-cli/src/run.mjs', 'export const run = 1\n')
-    write(root, 'packages/pr-cli/assets/entry.mjs', 'process.exit(0)\n')
-    write(
+  test('any number of near tests is fine: a file that every test imports runs them all, by their distance', t => {
+    const users = Array.from({ length: 9 }, (_, i) => `tests/hub-${i}.test.ts`)
+    const root = repo(t, {
+      'src/hub.ts': 'export const hub = 1\n',
+      ...Object.fromEntries(users.map(f => [f, USES('../src/hub.ts')])),
+    })
+    assertPicks(root, ['src/hub.ts'], users)
+  })
+
+  test('a product change runs the tests that name its file, and those of a script that names it', t => {
+    const root = repo(t, {
+      'src/view.ts': 'export const view = 1\n',
+      'tests/view.test.ts': USES('../src/view.ts'),
+      'tests/census.test.ts': NAMES('src/view.ts'),
+      'scripts/check-view.mts': "export const subject = 'src/view.ts'\n",
+      'tests/check-view.test.ts': USES('../scripts/check-view.mts'),
+    })
+    assertPicks(
       root,
-      'packages/pr-cli/src/layer.mjs',
-      "export const ASSETS = new URL('../assets/', import.meta.url)\n",
+      ['src/view.ts'],
+      ['tests/census.test.ts', 'tests/check-view.test.ts', 'tests/view.test.ts'],
     )
-    write(root, 'packages/pr-lone/x.mjs', 'export const x = 1\n')
-    write(root, 'tools/pr-view/copy.ts', 'export const copy = 1\n')
-    for (const [name, spec] of [
-      ['cli', '../packages/pr-cli/src/run.mjs'],
-      ['layer', '../packages/pr-cli/src/layer.mjs'],
-      ['copy', '../tools/pr-view/copy.ts'],
+  })
+
+  test('starting a program is a step like importing it, also through a test helper or a shell script', t => {
+    const root = repo(t, {
+      'packages/tool/src/core.mjs': 'export const core = 1\n',
+      'packages/tool/bin/tool.mjs': "import '../src/core.mjs'\n",
+      // The program is imported as well, and another file names it.
+      'src/wraps.ts': "import '../packages/tool/bin/tool.mjs'\n",
+      'tests/helpers/run-tool.ts': "export const tool = 'packages/tool/bin/tool.mjs'\n",
+      'tests/runs-tool.test.ts': USES('./helpers/run-tool.ts'),
+      'scripts/tool.sh': 'node packages/tool/bin/tool.mjs\n',
+      'scripts/outer.sh': 'bash scripts/tool.sh\n',
+      'tests/runs-shell.test.ts': NAMES('scripts/tool.sh'),
+      'tests/runs-outer.test.ts': NAMES('scripts/outer.sh'),
+    })
+    const near = ['tests/runs-shell.test.ts', 'tests/runs-tool.test.ts']
+    assertPicks(root, ['packages/tool/src/core.mjs'], near)
+    assertPicks(root, ['packages/tool/bin/tool.mjs'], ['tests/runs-outer.test.ts', ...near])
+    const { closureTests } = reachedTests(
+      root,
+      ['packages/tool/src/core.mjs'],
+      importGraphSession(),
+    )
+    assert.deepEqual(closureTests, ['tests/runs-outer.test.ts', ...near])
+  })
+
+  test('a program that another program starts, a module chosen at run time, and a folder that a test names', t => {
+    const root = repo(t, {
+      // The caller hands over the function that starts it, as `query.ts` does for `sql-child.ts`.
+      'src/outer.ts':
+        "export const run = (start: (file: string) => void) => start('src/inner.ts')\n",
+      'src/inner.ts': "import './deep.ts'\n",
+      'src/deep.ts': '',
+      'tests/outer.test.ts': USES('../src/outer.ts'),
+      // Product code that names a folder is mostly about its path.
+      'src/walks.ts': "export const parts = 'src/parts'\n",
+      'tests/walks.test.ts': USES('../src/walks.ts'),
+      // Read and run in a container.
+      'src/sends.ts':
+        "import { readFileSync } from 'node:fs'\n" +
+        "export const text = () => readFileSync(new URL('./inside.ts', import.meta.url), 'utf8')\n",
+      'src/inside.ts': "import './deep-inside.ts'\n",
+      'src/deep-inside.ts': '',
+      'tests/sends.test.ts': USES('../src/sends.ts'),
+      'src/loads.ts':
+        "const beside = (f: string) => new URL(f, import.meta.url).href\nexport const late = () => import(beside('./late.ts'))\n",
+      'src/late.ts': '',
+      'tests/loads.test.ts': USES('../src/loads.ts'),
+      'src/parts/a.ts': "import '../part-of-a.ts'\n",
+      'src/part-of-a.ts': '',
+      'tests/helpers/part.ts':
+        'export const part = (n: string) => import(`../../src/parts/${n}.ts`)\n',
+      'tests/part.test.ts': USES('./helpers/part.ts'),
+      'tests/folder.test.ts': NAMES('src/parts'),
+    })
+    for (const file of ['src/inner.ts', 'src/deep.ts'])
+      assertPicks(root, [file], ['tests/outer.test.ts'])
+    for (const file of ['src/inside.ts', 'src/deep-inside.ts'])
+      assertPicks(root, [file], ['tests/sends.test.ts'])
+    assertPicks(root, ['src/late.ts'], ['tests/loads.test.ts'])
+    assertPicks(root, ['src/parts/a.ts'], ['tests/folder.test.ts', 'tests/part.test.ts'])
+    // Only the import carries on: the text of the file in the folder is the same.
+    assertPicks(root, ['src/part-of-a.ts'], ['tests/part.test.ts'])
+  })
+
+  for (const file of [
+    'src/run/start.sh',
+    'src/run/flow.yaml',
+    'src/run/table.json',
+    'src/run/Dockerfile',
+    'src/run/probe.py',
+    'src/run/words.txt',
+  ])
+    test(`a file nobody can import counts where it is named or listed: ${file}`, t => {
+      const root = repo(t, {
+        [file]: 'x\n',
+        'tests/names.test.ts': NAMES(file),
+        'src/reader.ts': `export const path = '${file}'\n`,
+        'tests/reader.test.ts': USES('../src/reader.ts'),
+        'src/lister.ts':
+          "import { readdirSync } from 'node:fs'\nexport const all = () => readdirSync('src/run')\n",
+        'tests/lister.test.ts': USES('../src/lister.ts'),
+      })
+      const readers = ['tests/lister.test.ts', 'tests/names.test.ts', 'tests/reader.test.ts']
+      assertPicks(root, [file], readers)
+    })
+
+  test('a changed file under scripts/ or .github/ runs the tests that name it, and those of a list that names it', t => {
+    const root = repo(t, {
+      'scripts/tool.mts': 'export const tool = 1\n',
+      '.github/scripts/post.mjs': 'export const post = 1\n',
+      '.github/workflows/verify.yml': 'on: push\n',
+      'scripts/list.mts': "export const tools = ['scripts/tool.mts']\n",
+      'tests/starts-tool.test.ts': NAMES('scripts/tool.mts'),
+      'tests/starts-post.test.ts': NAMES('.github/scripts/post.mjs'),
+      'tests/reads-flow.test.ts': NAMES('.github/workflows/verify.yml'),
+      'tests/list.test.ts': USES('../scripts/list.mts'),
+    })
+    assertPicks(root, ['scripts/tool.mts'], ['tests/list.test.ts', 'tests/starts-tool.test.ts'])
+    assertPicks(root, ['.github/scripts/post.mjs'], ['tests/starts-post.test.ts'])
+    assertPicks(root, ['.github/workflows/verify.yml'], ['tests/reads-flow.test.ts'])
+  })
+
+  test('a deleted file runs the tests that still name it; one nothing names runs none, not all', t => {
+    const root = repo(t, {
+      'src/kept.ts': '',
+      'tests/names-gone.test.ts': NAMES('src/gone.ts'),
+    })
+    assertPicks(root, ['src/gone.ts'], ['tests/names-gone.test.ts'])
+    assertPicks(root, ['src/never-named.ts'], [])
+  })
+
+  test('a test whose import the picker cannot resolve runs only for a change near it', t => {
+    const root = repo(t, {
+      'src/a.ts': 'export const a = 1\n',
+      'tests/a.test.ts': USES('../src/a.ts'),
+      'src/loader.ts': 'export const load = (f: string) => import(f)\n',
+      'tests/dynamic.test.ts': USES('../src/loader.ts'),
+      'tests/stale.test.ts': USES('../src/missing.ts'),
+    })
+    assertPicks(root, ['src/a.ts'], ['tests/a.test.ts'])
+    assertPicks(root, ['src/loader.ts'], ['tests/dynamic.test.ts'])
+  })
+
+  test('how far a change can reach is another question, and it knows no distance', t => {
+    const root = repo(t, { ...chain(NEAR_IMPORT_STEPS + 3), 'src/orphan.txt': 'x\n' })
+    const graphs = importGraphSession()
+    const reach = (f: string) => reachedTests(root, [f], graphs)
+    const all = Array.from({ length: NEAR_IMPORT_STEPS + 3 }, (_, k) => `tests/m${k}.test.ts`)
+    assert.deepEqual(reach('src/m0.ts').closureTests, all)
+    // Nobody is known to read it, so a search for a culprit may not rule it out.
+    assert.equal(reach('src/orphan.txt').mode, 'full')
+    assert.equal(reach('package.json').mode, 'full')
+  })
+
+  test('a link nobody can see counts for every change', t => {
+    const root = repo(t, {
+      'src/a.ts': '',
+      'src/named.ts': "export const config = 'site.config.ts'\n",
+      'tests/named.test.ts': USES('../src/named.ts'),
+      'site.config.ts': '',
+      'other.config.ts': '',
+      'packages/tool/package.json': '{}',
+      'src/lists.ts':
+        "import { readdirSync } from 'node:fs'\nexport const all = () => readdirSync('packages/tool')\n",
+      'tests/lists.test.ts': USES('../src/lists.ts'),
+      'src/loader.ts': 'export const load = (f: string) => import(f)\n',
+      'tests/loads-any.test.ts': USES('../src/loader.ts'),
+      'tests/walks-root.test.ts':
+        "import { readdirSync } from 'node:fs'\nimport { join } from 'node:path'\nimport { test } from 'node:test'\n" +
+        "const ROOT = join(import.meta.dirname, '..')\n" +
+        "test('walk', () => { readdirSync(ROOT, { recursive: true }) })\n",
+    })
+    const graphs = importGraphSession()
+    const reach = (f: string) => reachedTests(root, [f], graphs)
+    // An import that cannot be resolved, and a test that reads the whole repository.
+    const unseen = ['tests/loads-any.test.ts', 'tests/walks-root.test.ts']
+    assert.deepEqual(reach('src/a.ts').closureTests, unseen)
+    assert.deepEqual(reach('site.config.ts').closureTests, [
+      'tests/loads-any.test.ts',
+      'tests/named.test.ts',
+      'tests/walks-root.test.ts',
     ])
-      write(root, `tests/pr-${name}.test.ts`, T(`import * as m from '${spec}'\nvoid m`))
-    assertScoped(
-      closure(root, ['packages/pr-cli/src/run.mjs']),
-      ['tests/pr-cli.test.ts'],
-      ['tests/pr-copy.test.ts'],
-    )
-    assertScoped(
-      closure(root, ['tools/pr-view/copy.ts']),
-      ['tests/pr-copy.test.ts'],
-      ['tests/pr-cli.test.ts'],
-    )
-    // Nothing imports the entry file: the module that copies its directory carries the change to its suite.
-    assertScoped(
-      closure(root, ['packages/pr-cli/assets/entry.mjs']),
-      ['tests/pr-layer.test.ts'],
-      ['tests/pr-cli.test.ts'],
-    )
-    const lone = closure(root, ['packages/pr-lone/x.mjs'])
-    assert.equal(lone.mode, 'full')
-    assert.match(lone.reason, /^shipped file under packages\/ has no path referrer/)
-  })
-
-  test('a deleted file is a ghost node: suites still naming it are selected, not the FULL inventory', t => {
-    const root = fixture(t)
-    assertScoped(closure(root, ['src/pr-gone.ts']), ['tests/gone-ref.test.ts'])
-    assert.equal(computeImpactedTests(root, ['src/pr-gone.ts'], { env: {} }).mode, 'full')
-  })
-
-  test('preflight CLI (real process) ranks the suite naming a deleted file at hop 1', t => {
-    const root = fixture(t)
-    const cli = spawnSync(
-      process.execPath,
-      [
-        PREFLIGHT,
-        '--root',
-        root,
-        '--changed',
-        'src/pr-gone.ts,src/pr-tpl/a.yaml',
-        '--jobs',
-        '1',
-        '--budget-ms',
-        '600000',
-      ],
-      { encoding: 'utf8', env: { ...process.env, KOVO_FAST_TEST_TIMINGS: 'off' }, timeout: 20_000 },
-    )
-    assert.equal(cli.status, 0, cli.stderr)
-    const out = JSON.parse(cli.stdout) as { mode: string; hopsByTest: Record<string, number> }
-    assert.equal(out.mode, 'scoped')
-    assert.equal(out.hopsByTest['tests/gone-ref.test.ts'], 1)
-    assert.equal(
-      out.hopsByTest['tests/loader.test.ts'],
-      2,
-      'runtime loader at hop 1, its importer at hop 2',
-    )
-  })
-
-  test('test-impact CLI (real process): a stale import makes only its file opaque, its suite always selected', t => {
-    const root = fixture(t)
-    write(root, 'tests/stale.test.ts', T("import { nope } from '../src/pr-missing.ts'\nvoid nope"))
-    const cli = spawnSync(
-      process.execPath,
-      [SELECTOR, '--root', root, '--changed', 'src/pr-hub.ts', '--max-ratio', '1'],
-      {
-        encoding: 'utf8',
-        env: { ...process.env, KOVO_GATE_FULL: '0', KOVO_FAST_TEST_JOBS: undefined },
-        timeout: 20_000,
-      },
-    )
-    assert.equal(cli.status, 0, cli.stderr)
-    const out = JSON.parse(cli.stdout) as ImpactResult
-    assert.equal(out.mode, 'scoped', out.reason)
-    assert.ok(out.opaqueTests.includes('tests/stale.test.ts'), out.reason)
-    assert.ok(!cli.stderr.includes('graph resolution error'), cli.stderr)
+    // Tools find these by their place.
+    for (const file of ['other.config.ts', 'packages/tool/package.json'])
+      assert.equal(reach(file).mode, 'full', file)
   })
 })
 
+describe('what runs every test', () => {
+  oneDeriveLane()
+  const MANIFEST = 'scripts/kernel-manifest.json'
+
+  test('only the files that can change how every test runs', t => {
+    const root = repo(t, {})
+    for (const file of [
+      'package.json',
+      'package-lock.json',
+      'mise.toml',
+      'tsconfig.json',
+      'tsconfig.strict.json',
+      'scripts/run-fast-tests.sh',
+      'scripts/run-fast-tests.mjs',
+      'scripts/runtime-profile.ts',
+    ]) {
+      const r = pick(root, [FAR, file])
+      assert.equal(r.mode, 'full', file)
+      assert.ok(r.reason.startsWith('touches ') && r.reason.endsWith(`: ${file}`), r.reason)
+    }
+  })
+
+  test('no other file does: each of these ran every test before', t => {
+    const files = [
+      'docs/guide/data/generated.json',
+      'src/domain/project-inputs.ts',
+      'src/components/run/event-kind-labels.ts',
+      'src/server/execution.ts',
+      'scripts/worker-gate.sh',
+      'scripts/brand-registry.json',
+      'scripts/lib/test-impact.ts',
+      'worker/sub/package.json',
+      'packages/lone/x.mjs',
+      'tests/QUARANTINE.json',
+      'public/logo.svg',
+    ]
+    const root = repo(t, Object.fromEntries(files.map(f => [f, 'x\n'])))
+    for (const file of files) assertPicks(root, [file], [])
+  })
+
+  test('a forced run, no changed file, and an error while picking', t => {
+    const root = repo(t, { [MANIFEST]: '{"files":"none"}' })
+    const forced = computeImpactedTests(root, [FAR], { env: { KOVO_GATE_FULL: '1' } })
+    assert.match(forced.reason, /^forced full gate/)
+    assert.match(pick(root, []).reason, /^empty changed-file list/)
+    const broken = pick(root, [FAR])
+    assert.equal(broken.mode, 'full')
+    assert.match(broken.reason, /^graph builder error \(fail-closed\): malformed/)
+  })
+})
+
+describe('the tests that always run, and the kernel tests', () => {
+  oneDeriveLane()
+  const GUARD = 'tests/walks-root.test.ts'
+  const FIXED = ['tests/finding-ledger.test.ts', 'tests/kernel-parity-pin.test.ts']
+  const KERNEL = 'src/server/kernel/core.ts'
+  const MANIFEST = 'scripts/kernel-manifest.json'
+  const KERNEL_TESTS = [
+    'tests/kernel-other.test.ts',
+    'tests/some-contract.test.ts',
+    'tests/tagged.test.ts',
+    'tests/uses-core.test.ts',
+    'tests/uses-helper.test.ts',
+  ]
+  /** A rule test that walks the repository, kernel tests of every kind, and a product chain that ends at the kernel. */
+  const kernelRepo = (t: After): string =>
+    repo(t, {
+      [MANIFEST]: JSON.stringify({ version: 1, files: [KERNEL, 'src/k2.ts'] }),
+      [GUARD]:
+        "import { readdirSync } from 'node:fs'\nimport { join } from 'node:path'\nimport { test } from 'node:test'\n" +
+        "const ROOT = join(import.meta.dirname, '..')\n" +
+        "test('walk', () => { readdirSync(ROOT, { recursive: true }) })\n",
+      ...Object.fromEntries(FIXED.map(f => [f, T('')])),
+      [KERNEL]: "import '../../shared.ts'\nexport const k = 1\n",
+      'src/shared.ts': "import type { Shape } from './shape.ts'\nexport const s = 1 as Shape\n",
+      'src/shape.ts': 'export type Shape = number\n',
+      // No test reaches this kernel file.
+      'src/server/kernel/alone.ts': "import '../../only-alone.ts'\n",
+      'src/only-alone.ts': 'export const only = 1\n',
+      'src/k2.ts': 'export const k2 = 1\n',
+      'tests/kernel-other.test.ts': T(''),
+      'tests/some-contract.test.ts': T(''),
+      'tests/tagged.test.ts': `// @kernel\n${T('')}`,
+      'tests/uses-core.test.ts': USES(`../${KERNEL}`),
+      'scripts/lib/kernel-list.mts': `export const list = '${MANIFEST}'\n`,
+      'tests/reads-list.test.ts': USES('../scripts/lib/kernel-list.mts'),
+      'tests/helpers/core.ts': "import '../../src/k2.ts'\n",
+      'tests/uses-helper.test.ts': USES('./helpers/core.ts'),
+      'src/p1.ts': `import './server/kernel/core.ts'\n`,
+      'src/p2.ts': "import './p1.ts'\n",
+      'src/p3.ts': "import './p2.ts'\n",
+      'tests/p2.test.ts': USES('../src/p2.ts'),
+      'tests/p3.test.ts': USES('../src/p3.ts'),
+      'src/view.ts': 'export const view = 1\n',
+      'tests/view.test.ts': USES('../src/view.ts'),
+      'tests/parity/corpus/a.json': '{"id":"a"}\n',
+    })
+
+  test('the rule test and the fixed set run for any change, and are named', t => {
+    const root = kernelRepo(t)
+    assertPicks(root, ['src/view.ts'], [...FIXED, GUARD, 'tests/view.test.ts'])
+    const r = pick(root, ['src/view.ts'])
+    assert.deepEqual(r.alwaysOnTests, [...FIXED, GUARD])
+    assert.match(r.reason, /; repo-guards: 1$/)
+    // A renamed one would drop out without a word.
+    for (const file of ALWAYS_ON_SPINE) assert.ok(existsSync(join(REPO_ROOT, file)), file)
+  })
+
+  test('a kernel file, alone or with its data, runs every kernel test and the near ones only', t => {
+    const root = kernelRepo(t)
+    const expected = [...FIXED, GUARD, ...KERNEL_TESTS, 'tests/p2.test.ts']
+    for (const more of [[], ['tests/parity/corpus/a.json', 'scripts/kernel-manifest.json']]) {
+      // The test near the manifest runs only with it.
+      const reader = more.length > 0 ? ['tests/reads-list.test.ts'] : []
+      assertPicks(root, [KERNEL, ...more], [...expected, ...reader])
+      assert.equal(pick(root, [KERNEL, ...more]).kernelTouched, true)
+    }
+  })
+
+  test('a file that kernel code imports at run time counts as a kernel file, whatever the manifest lists', t => {
+    const root = kernelRepo(t)
+    const all = [...FIXED, GUARD, ...KERNEL_TESTS]
+    assertPicks(root, ['src/shared.ts'], all)
+    assertPicks(root, ['src/only-alone.ts'], all)
+    assertPicks(root, ['src/shape.ts'], [...FIXED, GUARD])
+  })
+
+  test('a kernel change can have broken a test that reads the kernel through its manifest', t => {
+    const root = kernelRepo(t)
+    const graphs = importGraphSession()
+    for (const [file, reads] of [
+      [KERNEL, true],
+      ['src/shared.ts', true],
+      ['src/view.ts', false],
+    ] as const) {
+      const reached = new Set<string>(reachedTests(root, [file], graphs).closureTests)
+      assert.equal(reached.has('tests/reads-list.test.ts'), reads, file)
+      assert.equal(reached.has('tests/kernel-other.test.ts'), reads, file)
+    }
+  })
+
+  test('kernel data alone runs the kernel and parity suites', t => {
+    const root = kernelRepo(t)
+    const expected = [...FIXED, GUARD, 'tests/kernel-other.test.ts']
+    assertPicks(root, ['tests/parity/corpus/a.json'], expected)
+  })
+
+  test('both checks pick the same tests', t => {
+    const root = kernelRepo(t)
+    const git = (...args: string[]): string => {
+      const who = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+      const r = spawnSync('git', ['-C', root, ...who, ...args], { encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      return r.stdout.trim()
+    }
+    git('init', '-q')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    const base = git('rev-parse', 'HEAD')
+    for (const file of ['src/view.ts', KERNEL, 'tests/kernel-other.test.ts', 'package.json']) {
+      const merge = selectGateTests(root, [file], base, { env: {} })
+      const before = selectPreEnqueueScope(
+        root,
+        { changed: [file], base },
+        {},
+        NO_GATE_FAILURE_HISTORY,
+      )
+      const all = listFastTests(root).universe
+      assert.deepEqual(
+        before.tests.toSorted(),
+        merge.kind === 'graph' ? merge.selectedTests : all,
+        `${file}: ${merge.reason}`,
+      )
+      assert.equal(before.tests.length === all.length, file === 'package.json', file)
+    }
+  })
+})
+
+test('preflight CLI (real process) ranks the suite naming a deleted file at hop 1', t => {
+  const root = repo(t, {
+    'src/pr-tpl/a.yaml': 'id: a\n',
+    'src/pr-loader.ts':
+      "import { readdirSync } from 'node:fs'\nexport const list = () => readdirSync('src/pr-tpl')\n",
+    'tests/loader.test.ts': USES('../src/pr-loader.ts'),
+    'tests/gone-ref.test.ts': NAMES('src/pr-gone.ts'),
+  })
+  const cli = spawnSync(
+    process.execPath,
+    [
+      PREFLIGHT,
+      '--root',
+      root,
+      '--changed',
+      'src/pr-gone.ts,src/pr-tpl/a.yaml',
+      '--jobs',
+      '1',
+      '--budget-ms',
+      '600000',
+    ],
+    { encoding: 'utf8', env: { ...process.env, KOVO_FAST_TEST_TIMINGS: 'off' }, timeout: 20_000 },
+  )
+  assert.equal(cli.status, 0, cli.stderr)
+  const out = JSON.parse(cli.stdout) as { mode: string; hopsByTest: Record<string, number> }
+  assert.equal(out.mode, 'scoped')
+  assert.equal(out.hopsByTest['tests/gone-ref.test.ts'], 1)
+  assert.equal(
+    out.hopsByTest['tests/loader.test.ts'],
+    2,
+    'runtime loader at hop 1, its importer at hop 2',
+  )
+})
+
 test('test-impact CLI (real process): cold and warm repo-guard caches give a byte-identical selection; traffic on stderr', t => {
-  const root = fixture(t)
+  const root = repo(t, {
+    'src/pr-view.ts': 'export const view = 1\n',
+    'tests/view.test.ts': USES('../src/pr-view.ts'),
+  })
   const cacheDir = mkdtempSync(join(tmpdir(), 'kovo-ti-guard-cache-'))
   t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
   const select = () =>
@@ -312,172 +577,66 @@ test('test-impact CLI (real process): cold and warm repo-guard caches give a byt
   assert.deepEqual([w[1], w[2]], [c[2], '0'])
 })
 
-/**
- * The fixture plus a repo-root walker (a repo-wide guard), the advisory timing seed with its routed suites, and a
- * boundary-layer module with one importer. Hermetic on purpose: a closure call on the real repo pays a whole-repo
- * repo-guard scan whose cost hangs on the shared per-host cache (cold: ~75 s CPU), which timed this file out under
- * gate load.
- */
-function guardFixture(t: { after: (fn: () => void) => void }): string {
-  const root = fixture(t)
-  write(
-    root,
-    'tests/walks-root.test.ts',
-    "import { readdirSync } from 'node:fs'\nimport { join } from 'node:path'\nimport { test } from 'node:test'\n" +
-      "const ROOT = join(import.meta.dirname, '..')\n" +
-      "test('walk', () => { readdirSync(ROOT, { recursive: true }) })\n",
-  )
-  write(root, 'scripts/fast-test-timings.json', '{"version":1,"files":{}}\n')
-  for (const routed of [
-    'tests/fast-test-timings-coverage.test.ts',
-    'tests/fast-test-timings-refresh.test.ts',
-    'tests/preflight-test-select.test.ts',
-  ])
-    write(root, routed, T(''))
-  write(root, 'src/server/boundary/auth/pr-capture.ts', 'export const capture = 1\n')
-  write(
-    root,
-    'tests/boundary.test.ts',
-    T("import { capture } from '../src/server/boundary/auth/pr-capture.ts'\nvoid capture"),
-  )
-  return root
-}
-
-describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixture repo)', () => {
+describe('the check before queueing adds recorded failures', () => {
   oneDeriveLane()
-  const change = ['src/pr-view.ts']
-  const GUARD = 'tests/walks-root.test.ts'
-
-  test('merge-gate graph lane: a one-file change selects the repo-wide guard with reason repo-guards', t => {
-    const r = closure(guardFixture(t), change)
-    assertScoped(r, ['tests/view.test.ts', GUARD])
-    assert.ok(r.alwaysOnTests.includes(GUARD), `${GUARD} always-on`)
-    assert.match(r.reason, /; repo-guards: [1-9]\d*;/)
-  })
-
-  test('pre-enqueue selection for the same change includes it (same selector path)', t => {
-    const sel = selectPreEnqueueTests(guardFixture(t), change)
-    assert.match(sel.selection, /^scoped: .*; repo-guards: [1-9]\d*;/)
-    assert.ok(sel.tests.includes(GUARD), sel.selection)
-  })
-
-  test('pre-enqueue floor: the kernel-guard selection and matched guards share one repo-guard scan', t => {
-    const root = guardFixture(t)
-    write(root, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: change }))
-    const session = importGraphSession()
-    let consults = 0
-    const graphs: ImportGraphSession = {
-      ...session,
-      guards: r => {
-        consults++
-        return session.guards(r)
-      },
-    }
-    preEnqueueFloorSuites(root, { changed: change, mainChanged: [] }, {}, new Set(), graphs)
-    // Both the kernel-guard selection and the matched-guard floor read the scan from the plan's (memoising) session.
-    assert.ok(consults >= 2, `both floor selections consult the plan session (${consults})`)
-  })
-})
-
-describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () => {
-  oneDeriveLane()
-  const PASS = "import test from 'node:test'\ntest('ok', () => {})\n"
+  const CHANGED = 'scripts/lib/a.mts'
+  const NEAR = 'tests/near.test.ts'
+  const [REACHED, UNREACHED] = ['tests/far.test.ts', 'tests/other.test.ts']
   let root = ''
+  let base = ''
   before(() => {
-    root = mkdtempSync(join(tmpdir(), 'pre-enqueue-preflight-'))
-    for (const [file, body] of Object.entries({
-      'scripts/lib/a.mts': 'export const a = 1\n',
-      'scripts/lib/b.mts': "import { a } from './a.mts'\nexport const b = a\n",
-      'src/server/kernel/k.ts': 'export const k = 1\n',
-      'tests/a.test.ts': `import '../scripts/lib/a.mts'\n${PASS}`,
-      'tests/b.test.ts': `import '../scripts/lib/b.mts'\n${PASS}`,
-      'tests/bundle.test.ts': `// Reads build/server/server.js\nimport '../scripts/lib/a.mts'\n${PASS}`,
-      'tests/dyn.test.ts': `${PASS}await import(process.env.DYN_MODULE!)\n`,
-      'tests/kernel-parity-pin.test.ts': PASS,
-      'tests/tp-scenarios-parity.test.ts': PASS,
-      ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`tests/u${i}.test.ts`, PASS])),
-    }))
-      write(root, file, body)
+    root = mkdtempSync(join(tmpdir(), 'pre-enqueue-recorded-'))
+    const kernel = 'src/server/kernel/k.ts'
+    write(root, kernel, 'export const k = 1\n')
+    write(root, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [kernel] }))
+    write(root, CHANGED, 'export const a = 1\n')
+    for (const [file, from] of ['ba', 'cb', 'dc', 'ed'])
+      write(root, `scripts/lib/${file}.mts`, `import './${from}.mts'\n`)
+    write(root, NEAR, USES(`../${CHANGED}`))
+    write(root, REACHED, USES('../scripts/lib/e.mts'))
+    write(root, UNREACHED, T(''))
+    for (const args of [
+      ['init', '-q'],
+      ['add', '-A'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base'],
+    ])
+      assert.equal(spawnSync('git', ['-C', root, ...args]).status, 0)
+    base = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
   })
   after(() => rmSync(root, { recursive: true, force: true }))
-  // Unknown suites cost 1 s each (no timing seed): one job and a 2.5 s budget fit two closure suites.
-  const env = {
-    KOVO_FAST_TEST_JOBS: '1',
-    KOVO_FAST_TEST_TIMINGS: 'off',
-    KOVO_PREFLIGHT_TEST_BUDGET_MS: '2500',
-  }
-  const scope = (
-    changed: string[],
-    e: Record<string, string> = env,
-    history: GateFailureHistory = NO_GATE_FAILURE_HISTORY,
-  ) => selectPreEnqueueScope(root, { changed, mainChanged: [] }, e, history)
-
-  test('a typical scripts change runs the preflight set: opaque loaders and over-budget suites stay the merge gate', () => {
-    const pick = scope(['scripts/lib/a.mts'])
-    const preflight = selectGatePreflightTests(
-      root,
-      ['scripts/lib/a.mts'],
-      env,
-      NO_GATE_FAILURE_HISTORY,
-    )
-    assert.deepEqual(preflight.selectedTests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
-    assert.deepEqual(preflight.deferredTests, ['tests/b.test.ts'])
-    // The bundle suite consumes a build artifact: selected and run (the tree check builds first), never deferred.
-    assert.deepEqual(pick.tests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
-    assert.equal('deferred' in pick, false)
-    assert.match(pick.selection, /^scoped: preflight-affected: 2\/3 .*1 deferred to the merge gate/)
-    assert.ok(!pick.tests.includes('tests/dyn.test.ts'), 'opaque loader left to the merge gate')
-  })
-
-  test('a build-input change runs the same selected build-artifact consumers', () => {
-    const pick = scope(['package.json', 'scripts/lib/a.mts'])
-    assert.deepEqual(pick.tests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
-  })
-
-  test('kernel pins stay selected whatever the budget', () => {
-    const pick = scope(['src/server/kernel/k.ts'], { ...env, KOVO_PREFLIGHT_TEST_BUDGET_MS: '1' })
-    assert.deepEqual(pick.tests, [
-      'tests/kernel-parity-pin.test.ts',
-      'tests/tp-scenarios-parity.test.ts',
-    ])
-    assert.match(
-      pick.selection,
-      /^scoped: preflight-affected: .*mandatory: tests\/kernel-parity-pin/,
-    )
-  })
-
-  // The suite the budget defers (tests/b.test.ts, 2 hops from a.mts) already failed a merge gate.
+  const scope = (history: GateFailureHistory) =>
+    selectPreEnqueueScope(root, { changed: [CHANGED], base }, {}, history)
   const NO_LOCAL = { kind: 'local', recent: [], ownBranches: [], unreadable: 0 } as const
-  const failedFor = (changedFiles: string[]): GateFailureHistory => ({
+  const failedFor = (changedFiles: string[], unreadable = 0): GateFailureHistory => ({
     ...NO_LOCAL,
-    records: [{ changedFiles, failedTests: ['tests/b.test.ts', 'tests/gone.test.ts'] }],
+    unreadable,
+    records: [{ changedFiles, failedTests: [REACHED, 'tests/gone.test.ts'] }],
   })
 
-  test('a recorded gate failure for an overlapping change is must-run, never deferred', () => {
-    const pick = scope(['scripts/lib/a.mts'], env, failedFor(['scripts/lib/a.mts', 'x.md']))
-    assert.deepEqual(pick.tests, ['tests/b.test.ts', 'tests/a.test.ts', 'tests/bundle.test.ts'])
-    assert.match(
-      pick.selection,
-      /3\/3 affected .*0 deferred.*; 1 promoted from recorded gate failures, 0 must-run from .*, 0\/0 budgeted from .* selected$/,
-    )
-    // Even a 1 ms budget never defers it (a test absent from the inventory is never run).
-    const tight = scope(
-      ['scripts/lib/a.mts'],
-      { ...env, KOVO_PREFLIGHT_TEST_BUDGET_MS: '1' },
-      failedFor(['scripts/lib/a.mts']),
-    )
-    assert.ok(tight.tests.includes('tests/b.test.ts'), tight.selection)
-    assert.ok(!tight.tests.includes('tests/gone.test.ts'))
+  test('without a record, the near tests alone run', () => {
+    const none = scope(NO_GATE_FAILURE_HISTORY)
+    assert.deepEqual(none.tests, [NEAR])
+    assert.match(none.selection, /^scoped: near tests: 1\/3 .*; 0 promoted .*, 0 far test\(s\) /)
   })
 
-  test('a recorded gate failure for an unrelated change keeps the budgeted selection', () => {
-    const history = { ...failedFor(['scripts/lib/other.mts']), unreadable: 2 }
-    const pick = scope(['scripts/lib/a.mts'], env, history)
-    assert.deepEqual(pick.tests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
-    assert.match(
-      pick.selection,
-      /1 deferred.*; 0 promoted from recorded gate failures, 0 must-run from .*, 0\/0 budgeted from .* selected \(2 unreadable record\(s\)\)$/,
+  test('a failure of an open change to the same file runs, however far; one of another file does not', () => {
+    const same = scope(failedFor([CHANGED, 'x.md']))
+    assert.deepEqual(same.tests, [NEAR, REACHED], 'a test that no longer exists is left out')
+    assert.match(same.selection, /; 1 promoted from recorded gate failures, 0 far test\(s\)/)
+    const other = scope(failedFor(['scripts/lib/other.mts'], 2))
+    assert.deepEqual(other.tests, [NEAR])
+    assert.match(other.selection, /; 0 promoted .* \(2 unreadable record\(s\)\)$/)
+  })
+
+  test('a far test that failed two other branches runs when the change can reach it', () => {
+    const failures = [REACHED, UNREACHED].flatMap(test =>
+      ['agents/x', 'agents/y'].map(branch => ({ branch, test })),
     )
+    const twice = scope({ ...NO_LOCAL, records: [], recent: failures })
+    assert.deepEqual(twice.tests, [NEAR, REACHED])
+    assert.match(twice.selection, /; 0 promoted .*, 1 far test\(s\) that recently failed 2\+ other/)
+    const once = scope({ ...NO_LOCAL, records: [], recent: failures.slice(0, 1) })
+    assert.deepEqual(once.tests, [NEAR])
   })
 
   test('the history reader keys each GATE_FAILED ticket by its own changed files (real git + queue file)', t => {
@@ -599,13 +758,12 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
 
 /**
  * One selection session for the real-repo and scenario-walker blocks: neither the repo nor a scenario fixture changes once
- * selected in, so the real-repo graph, clean-tree probe and gate-machinery walk happen once (as in production).
+ * selected in, so the real-repo graph and clean-tree probe happen once (as in production).
  */
 const graphs = importGraphSession()
 
-describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
-  // Reads (never writes) what this host's gates already derived for the same content; a miss computes. The fixture cases
-  // above and below keep this file's empty cache directory.
+/** Reads (never writes) what this host's gates already derived for the same content; a miss computes. */
+function readsHostCache(): void {
   before(() => {
     const host = process.env.KOVO_HOST_CACHE_DIR
     if (host) process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR = host
@@ -613,22 +771,19 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
   after(() => {
     delete process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR
   })
+}
+
+describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
+  readsHostCache()
   const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
-  /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
+  /** The shard suites picked for `changed` (every test fails: the pick must stay scoped). */
   const selectedShards = (
     changed: readonly string[],
-    base: ChangeBase = { kind: 'unknown' },
+    changeBase: ChangeBase = { kind: 'unknown' },
   ): readonly string[] => {
-    const sel = selectGraphTests(
-      REPO_ROOT,
-      changed,
-      () => ({ kind: 'scoped', newKernelTests: [] }),
-      base,
-      'full',
-      graphs,
-    )
-    assert.equal(sel.kind, 'graph', `expected a graph-scoped selection, got FULL: ${sel.reason}`)
-    return sel.kind === 'graph' ? sel.selectedTests.filter(t => SHARD.test(t)).sort() : []
+    const sel = computeImpactedTests(REPO_ROOT, changed, { env: {}, changeBase, graphs })
+    assert.equal(sel.mode, 'scoped', sel.reason)
+    return sel.selectedTests.filter(t => SHARD.test(t)).sort()
   }
   const allShards = (): readonly string[] => {
     const shards = listFastTests(REPO_ROOT).universe.filter(t => SHARD.test(t))
@@ -661,7 +816,7 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
     assert.deepEqual(selectedShards([corpus], { kind: 'git', ref: 'HEAD' }), [own])
   })
 
-  test('a pin-signature edit or a kernel co-change beside a corpus file keeps every shard / FULL', () => {
+  test('a pin-signature edit or a kernel co-change beside a corpus file keeps every shard', () => {
     const corpus = firstCorpus()
     const sig = readdirSync(join(REPO_ROOT, 'tests/parity/pin-signatures')).find(f =>
       f.endsWith('.json'),
@@ -672,15 +827,8 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
       selectedShards([corpus, `tests/parity/pin-signatures/${sig}`], head),
       allShards(),
     )
-    const kernel = selectGraphTests(
-      REPO_ROOT,
-      [corpus, 'src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'],
-      () => ({ kind: 'scoped', newKernelTests: [] }),
-      head,
-      'full',
-      graphs,
-    )
-    assert.equal(kernel.kind, 'full', kernel.reason)
+    const kernel = 'src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'
+    assert.deepEqual(selectedShards([corpus, kernel], head), allShards())
   })
 
   test('an added-only parity corpus file (absent at the git base) selects only its owning shard', () => {
@@ -720,6 +868,103 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
     const index = 'src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
     assert.deepEqual(selectedShards([index]), allShards())
   })
+})
+
+/**
+ * The links of this repository's real files (`scripts/lib/test-impact-links.mts`). A test that the repo rule scan takes off
+ * the always-run list, because it bounded every path that the test reads or starts, has a link to each of those files, and
+ * whatever the picker follows or chooses, the search for the guilty change follows or reaches too.
+ */
+describe('real repo: one set of links', () => {
+  readsHostCache()
+
+  test('a test that does not always run has a link to each file that the scan bounded for it', () => {
+    const scan = graphs.guards(REPO_ROOT)
+    const links = linksFor(REPO_ROOT, [], graphs)
+    const always = new Set(scan.tests)
+    const files = [...links.graph.forward.keys()]
+    const noticedBy = new Map<string, ReadonlySet<string>>()
+    const missing: string[] = []
+    let checked = 0
+    for (const [suite, edges] of scan.edges) {
+      if (always.has(suite)) continue
+      for (const [path, kind] of edges) {
+        // A folder bounds what is in it and what will be. A program that does not exist is no file yet.
+        const bounded =
+          kind === 'directory'
+            ? [
+                `${path}/new.json`,
+                `${path}/deep/new.ts`,
+                ...files.filter(f => f.startsWith(`${path}/`)),
+              ]
+            : !isCodeFile(path) || links.graph.forward.has(path)
+              ? [path]
+              : []
+        for (const file of bounded) {
+          let by = noticedBy.get(file)
+          if (!by) noticedBy.set(file, (by = new Set(links.sure(file, true))))
+          checked++
+          if (file !== suite && !by.has(suite)) missing.push(`${suite} -> ${file}`)
+        }
+      }
+    }
+    assert.ok(checked > scan.edges.size, `${checked} links checked`)
+    // The count alone: a printed difference of two long lists needs memory with the square of their length.
+    assert.equal(missing.length, 0, missing.slice(0, 20).join('\n'))
+  })
+
+  test('the search for the guilty change follows each link that the picker follows', () => {
+    const links = linksFor(REPO_ROOT, [], graphs)
+    const files = new Set([...links.graph.forward].flatMap(([from, to]) => [from, ...to.keys()]))
+    for (const file of files)
+      for (const changed of [true, false]) {
+        const possible = new Set(links.possible(file, changed))
+        const extra = links.sure(file, changed).filter(by => !possible.has(by))
+        assert.deepEqual(extra, [], file)
+      }
+  })
+
+  for (const file of [
+    'scripts/lib/test-impact-links.mts',
+    'scripts/merge-stream.sh',
+    'scripts/kernel-manifest.json',
+    'src/server/kernel/support/write-held.ts',
+  ])
+    test(`each test that the picker chooses for ${file} is reached`, () => {
+      const pick = computeImpactedTests(REPO_ROOT, [file], { env: {}, graphs })
+      const reach = reachedTests(REPO_ROOT, [file], graphs)
+      assert.deepEqual([pick.mode, reach.mode], ['scoped', 'scoped'], pick.reason)
+      const reached = new Set<string>(reach.closureTests)
+      assert.deepEqual(
+        pick.closureTests.filter(t => !reached.has(t)),
+        [],
+      )
+    })
+
+  for (const [file, own] of [
+    // Its path is put together from a constant folder.
+    ['scripts/stale-script-sweep.mts', 'tests/stale-script-sweep.test.ts'],
+    // A shell part runs it, and the test names only the script that sources the part.
+    ['scripts/lib/merge-stream-sweep-mark.mts', 'tests/r3-01-main-guard.test.ts'],
+    // A test helper lists its folder.
+    [
+      'tests/fixtures/c111-open-by-design/cases/billing-delete-invoice.json',
+      'tests/tier2-wire-corroboration-gate.test.ts',
+    ],
+    // Product code starts it: with a function that its caller hands over, and through a pool.
+    [
+      'src/server/discovery/code-graph/sql-child.ts',
+      'tests/query-code-graph-sql-ceiling.test.ts',
+    ],
+    [
+      'src/server/verify/coding-prove/prove-ts-preflight-worker.ts',
+      'tests/prove-ts-strip-and-leaf-preflight.test.ts',
+    ],
+  ] as const)
+    test(`an edit to ${file} runs ${own}`, () => {
+      const { closureTests, reason } = computeImpactedTests(REPO_ROOT, [file], { env: {}, graphs })
+      assert.ok(closureTests.includes(own), reason)
+    })
 })
 
 const TP_SCENARIO = 'tests/parity/tp-scenarios/x.json'
@@ -767,21 +1012,19 @@ describe('TP scenario records seed the scenario directory walkers (fixture repo)
   test('a changed scenario record selects the floor suite and every scenario walker', t => {
     const r = computeImpactedTests(tpScenarioFixture(t), [TP_SCENARIO], {
       env: {},
-      kernelScope: 'pre-enqueue-closure',
-      maxClosureRatio: 1,
       graphs,
     })
-    assertScoped(r, [TP_FLOOR, ...TP_WALKERS], [TP_OTHER_TEST, 'tests/filler-0.test.ts'])
+    assert.equal(r.mode, 'scoped', r.reason)
+    assert.deepEqual(r.closureTests, [TP_FLOOR, ...TP_WALKERS].sort())
   })
 
   test('a scripts-only change selects no scenario walker', t => {
     const r = computeImpactedTests(tpScenarioFixture(t), [TP_OTHER_SCRIPT], {
       env: {},
-      kernelScope: 'pre-enqueue-closure',
-      maxClosureRatio: 1,
       graphs,
     })
-    assertScoped(r, [TP_OTHER_TEST], [TP_FLOOR, ...TP_WALKERS])
+    assert.equal(r.mode, 'scoped', r.reason)
+    assert.deepEqual(r.closureTests, [TP_OTHER_TEST])
   })
 })
 

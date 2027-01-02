@@ -1,6 +1,6 @@
 /**
- * Test-10x C1 (`scripts/lib/test-impact-opaque.mts` + the URL folder's temp-dir roots): a reached test is a sink for
- * `path` edges, a scoped-routed JSON seeds its direct observers only, `mkdtemp(tmpdir())` imports are external (never
+ * Test-10x C1 (`scripts/lib/test-impact-opaque.mts` + the URL folder's temp-dir roots): what names a
+ * program or a test is reached with it, `mkdtemp(tmpdir())` imports are external (never
  * an opaque repo wildcard), the reviewed dynamic-import registry narrows run-static-checks (to the gate registry's
  * static_check sites) / serve edges, and the real
  * selector CLI keeps a non-kernel fixture edit on the spine (live-repo bounds: test-impact-kernel-closure.test.ts).
@@ -27,16 +27,8 @@ import {
   mjsSuitesOfShard,
   type MjsShardKind,
 } from '../scripts/lib/mjs-suite-shards.mts'
-import {
-  buildImportGraph,
-  buildReverseEdges,
-  listCodeFiles,
-} from '../scripts/lib/test-impact-graph.ts'
-import {
-  directObserverTests,
-  reverseReach,
-  type ReachScope,
-} from '../scripts/lib/test-impact-opaque.mts'
+import { buildImportGraph, listCodeFiles } from '../scripts/lib/test-impact-graph.ts'
+import { changeLinks, NEAR_IMPORT_STEPS, walkLinks } from '../scripts/lib/test-impact-links.mts'
 import { resolveUrlAndBarrelEdges } from '../scripts/lib/test-impact-url-barrel.mts'
 import {
   assertMjsSuitePassed,
@@ -50,66 +42,36 @@ import { ALWAYS_ON, makeFixture, T, write } from './helpers/test-impact-fixture.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-function scope(
-  edges: ReadonlyArray<readonly [from: string, to: string, kind: 'import' | 'path']>,
-  changed: readonly string[],
-): ReachScope {
-  const reverse = new Map<string, string[]>()
-  const reverseImport = new Map<string, string[]>()
-  for (const [from, to, kind] of edges)
-    for (const map of kind === 'import' ? [reverse, reverseImport] : [reverse])
-      map.set(to, [...(map.get(to) ?? []), from])
-  const tests = new Set(edges.flatMap(([a, b]) => [a, b]).filter(f => f.endsWith('.test.ts')))
-  return {
-    reverse,
-    reverseIndirect: reverse,
-    reverseImport,
-    changed: new Set(changed),
-    tests,
-    narrow: undefined,
-  }
-}
-
-test('reach: a reached test is a path-edge sink; a changed test keeps its path readers', () => {
-  const edges = [
-    ['tests/a.test.ts', 'src/lib.ts', 'import'],
-    ['scripts/runner.ts', 'src/lib.ts', 'import'],
-    ['tests/spawner.test.ts', 'scripts/runner.ts', 'path'],
-    ['scripts/census.ts', 'tests/a.test.ts', 'path'],
-    ['tests/census.test.ts', 'scripts/census.ts', 'import'],
-    ['tests/b.test.ts', 'tests/a.test.ts', 'import'],
-  ] as const
-  const lib = reverseReach(scope(edges, ['src/lib.ts']), ['src/lib.ts'])
+test('reach: a script that imports the change, and one that names a test of it, lead to their tests', t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-ti-sink-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const [file, text] of [
+    ['src/lib.ts', ''],
+    ['scripts/runner.ts', "import '../src/lib.ts'\n"],
+    ['scripts/census.ts', "export const suite = 'tests/a.test.ts'\n"],
+    ['tests/a.test.ts', "import '../src/lib.ts'\n"],
+    ['tests/b.test.ts', "import './a.test.ts'\n"],
+    ['tests/spawner.test.ts', "export const program = 'scripts/runner.ts'\n"],
+    ['tests/census.test.ts', "import '../scripts/census.ts'\n"],
+  ] as const)
+    write(root, file, text)
+  const suites = ['a', 'b', 'spawner', 'census'].map(name => `tests/${name}.test.ts`)
+  const { possible } = changeLinks(buildImportGraph(root, suites), new Map())
   assert.deepEqual(
-    [...lib].sort(),
+    [...walkLinks(possible, ['src/lib.ts']).keys()].sort(),
     [
+      'scripts/census.ts',
       'scripts/runner.ts',
       'src/lib.ts',
       'tests/a.test.ts',
       'tests/b.test.ts',
+      // As `add-parity-pin.mts` runs the code of `kernel-parity-pin.test.ts`, with all it imports.
+      'tests/census.test.ts',
       'tests/spawner.test.ts',
     ],
-    'a spawned script keeps its path referrers; a reached test only its importers',
   )
-  const own = reverseReach(scope(edges, ['tests/a.test.ts']), ['tests/a.test.ts'])
+  const own = walkLinks(possible, ['tests/a.test.ts'])
   assert.ok(own.has('tests/census.test.ts'), 'a changed test text reaches the census reading it')
-})
-
-test('scoped JSON: direct referrer tests + importers of a direct referrer, never wider closures', () => {
-  const s = scope(
-    [
-      ['scripts/reader.ts', 'scripts/w.json', 'path'],
-      ['tests/direct.test.ts', 'scripts/w.json', 'path'],
-      ['tests/reader.test.ts', 'scripts/reader.ts', 'import'],
-      ['scripts/wider.ts', 'scripts/reader.ts', 'import'],
-      ['tests/wider.test.ts', 'scripts/wider.ts', 'import'],
-    ],
-    ['scripts/w.json'],
-  )
-  assert.deepEqual(directObserverTests(s, 'scripts/w.json').sort(), [
-    'tests/direct.test.ts',
-    'tests/reader.test.ts',
-  ])
 })
 
 test('folder: imports below a mkdtemp(tmpdir()) root are external; a cwd-relative mkdtemp stays opaque', t => {
@@ -236,7 +198,7 @@ for (const { loader, suite, files } of loadedByReviewedImports())
   test(`registry: a change in a file that ${loader} loads picks the suite reaching it`, () => {
     assert.ok(registryKeys().includes(loader))
     assert.ok(files.length > 0)
-    const graph = buildImportGraph(ROOT, [suite], false, new Set(), true)
+    const graph = buildImportGraph(ROOT, [suite], new Set(), true)
     assert.ok(graph.dynamicFiles.has(loader), `${suite} no longer reaches ${loader}`)
     assert.equal(graph.opaque.has(loader), false)
     // Only the edges out of the loader, and those that lead to it: no other way from the file to the suite counts.
@@ -246,18 +208,13 @@ for (const { loader, suite, files } of loadedByReviewedImports())
         only.forward.set(from, new Map([...tos].filter(([to]) => !files.includes(to))))
     for (const file of files) {
       assert.equal(graph.forward.get(loader)?.get(file), 'import', `${loader} -> ${file}`)
-      const reach: ReachScope = {
-        ...buildReverseEdges(only),
-        changed: new Set([file]),
-        tests: new Set([suite]),
-        narrow: undefined,
-      }
-      assert.ok(reverseReach(reach, [file]).has(suite), `${file} does not pick ${suite}`)
+      const { sure } = changeLinks(only, new Map())
+      assert.ok(walkLinks(sure, [file]).has(suite), `${file} does not pick ${suite}`)
     }
   })
 
 test('registry: the table names no folder of the CLI, so a change there does not pick the suites of the selector', () => {
-  const { runtimeDirRefs } = buildImportGraph(ROOT, [REGISTRY], true)
+  const { runtimeDirRefs } = buildImportGraph(ROOT, [REGISTRY])
   const named = [...runtimeDirRefs].filter(([, from]) => from.has(REGISTRY)).map(([dir]) => dir)
   assert.ok(named.length > 0)
   assert.deepEqual(
@@ -268,7 +225,7 @@ test('registry: the table names no folder of the CLI, so a change there does not
 
 test('registry: the eval spec loader stays opaque, since --spec can name any file', () => {
   const loader = 'scripts/lib/flash-dx-eval-spec.mts'
-  assert.ok(buildImportGraph(ROOT, [loader], false, new Set(), true).opaque.has(loader))
+  assert.ok(buildImportGraph(ROOT, [loader], new Set(), true).opaque.has(loader))
 })
 
 test('registry: a key makes no edge; a deleted one still selects this suite, a real import still counts', () => {
@@ -281,13 +238,14 @@ test('registry: a key makes no edge; a deleted one still selects this suite, a r
     [],
   )
   assert.equal(live.forward.get('scripts/flash-dx-eval.mts')?.get(key), 'import')
-  const gone = buildImportGraph(ROOT, [suite], false, new Set([key]))
+  const gone = buildImportGraph(ROOT, [suite], new Set([key]))
   assert.equal(gone.forward.get(REGISTRY)?.get(key), 'path')
-  assert.equal(gone.forward.get(suite)?.get(REGISTRY), 'import')
+  const { sure } = changeLinks(gone, new Map())
+  assert.ok(walkLinks(sure, [key], NEAR_IMPORT_STEPS).has(suite))
 })
 
 test('gate rules: only the repo-invariants check loads rules by folder, and every gate declares all its parts', () => {
-  const graph = buildImportGraph(ROOT, ['scripts/run-static-checks.ts'], false, new Set(), true)
+  const graph = buildImportGraph(ROOT, ['scripts/run-static-checks.ts'], new Set(), true)
   const rules = new Set([...graph.ruleDirRefs.values()].flatMap(refs => [...refs]))
   assert.ok(rules.size > 0)
   assert.deepEqual(
@@ -363,7 +321,6 @@ test('real process: the selector CLI keeps a non-kernel edit on the spine and a 
     kernelTouched: boolean
     alwaysOnTests: string[]
     selectedTests: string[]
-    opaqueTests: string[]
   }
   assert.equal(out.mode, 'scoped', r.stdout)
   assert.equal(out.kernelTouched, false)
@@ -373,12 +330,8 @@ test('real process: the selector CLI keeps a non-kernel edit on the spine and a 
     false,
     'kernel-* is kernel-lane only',
   )
-  assert.ok(out.opaqueTests.includes('tests/opaque.test.ts'), 'the fixture env loader stays opaque')
-  assert.equal(
-    out.opaqueTests.includes('tests/launch.test.ts'),
-    false,
-    'a mkdtemp(tmpdir()) loader is external',
-  )
+  for (const loader of ['tests/opaque.test.ts', 'tests/launch.test.ts'])
+    assert.ok(!out.selectedTests.includes(loader), `${loader} is not near src/c.ts`)
 })
 
 const shardFiles = (kind: MjsShardKind): string[] =>

@@ -43,7 +43,6 @@
     "scripts/lib/serve-http-guards.ts": { "ALIASED-CAP-CONST": 1 },
     "scripts/lib/synth-llm/schema-synth.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/synth-llm/wire.ts": { "COUNT-CAP-CONST": 2, "ALIASED-CAP-CONST": 1 },
-    "scripts/lib/test-impact.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/upper-bound-diagnostics.ts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 2 },
     "scripts/lib/warm-farm-topology.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/next-council-gate.mjs": { "COUNT-CAP-CONST": 1 },

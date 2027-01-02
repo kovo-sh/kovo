@@ -1,56 +1,54 @@
 /**
- * Shell/npm entrypoints of the test-impact selector: their script invocations are not import-graph edges, so a changed
- * script seeds the entries that run it (transitively), and the suites that spawn or path-reference those entries.
+ * What the shell scripts and npm commands of a tree run or source (consumer: `test-impact-links.mts`). Nothing imports
+ * these files, so the import graph alone does not know them.
  *
- * Only executing text counts. A `.sh` entry drops its `#` comments, and a script name in it counts only in an
+ * Only executing text counts. A `.sh` file drops its `#` comments, and a file name in it counts only in an
  * invocation context: after a path separator (`scripts/x.mjs`, `"$DIR"/x.sh`) or as the operand of an interpreter /
  * `source` command (`node x.mjs`, `bash x.sh`, `. x.sh`). Help text, labels, and `case` arms naming a script do not run
  * it. `package.json` contributes only its npm `scripts` and `bin` values (every word of a command value executes).
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
+import { IGNORED_TOP_DIRS } from './test-impact-graph.ts'
 
-/** Directories walked for `.sh` entries. */
-const SHELL_ENTRY_DIRS = ['scripts', 'tests']
-const NPM_ENTRY = 'package.json'
+export const NPM_ENTRY = 'package.json'
 
 /** One entrypoint's executing text: a `.sh` file without comments, or `package.json`'s npm command values. */
-export type ShellEntry = { readonly file: string; readonly text: string }
+type ShellEntry = { readonly file: string; readonly text: string }
 
-/** Every `.sh` under SHELL_ENTRY_DIRS plus `package.json` (npm scripts), read once per call. */
-export function shellEntries(root: string): ShellEntry[] {
-  const out: ShellEntry[] = []
-  const walk = (dir: string): void => {
-    if (!existsSync(resolve(root, dir))) return
-    for (const e of readdirSync(resolve(root, dir), { withFileTypes: true })) {
-      const rel = `${dir}/${e.name}`
-      if (e.isDirectory() && e.name !== 'node_modules') walk(rel)
-      else if (e.isFile() && e.name.endsWith('.sh'))
-        out.push({ file: rel, text: stripShellComments(readFileSync(resolve(root, rel), 'utf8')) })
-    }
+function treeFiles(root: string, dir = '', out: string[] = []): string[] {
+  for (const e of readdirSync(resolve(root, dir), { withFileTypes: true })) {
+    const rel = posix.join(dir, e.name)
+    if (e.isFile()) out.push(rel)
+    else if (e.isDirectory() && e.name !== 'node_modules' && !IGNORED_TOP_DIRS.has(rel))
+      treeFiles(root, rel, out)
   }
-  for (const dir of SHELL_ENTRY_DIRS) walk(dir)
-  const npm = resolve(root, NPM_ENTRY)
-  if (existsSync(npm))
-    out.push({ file: NPM_ENTRY, text: npmCommandText(readFileSync(npm, 'utf8')) })
   return out
 }
 
 /**
- * Shell/npm entrypoints that run `f`, transitively (an entry run by another entry). The suites that spawn or
- * path-reference these entries observe `f`.
+ * Each file that a shell script or an npm command runs or sources → those scripts (`package.json` for a command). A path
+ * in a shell script mostly starts with a variable, so files of one name count alike. `deleted`: files the tree no longer
+ * holds, which a script may still name.
  */
-export function shellEntrySeeds(entries: readonly ShellEntry[], f: string): string[] {
-  const names = [posix.basename(f)]
-  const hit = new Set<string>()
-  for (let i = 0; i < names.length; i++) {
-    for (const e of entries) {
-      if (hit.has(e.file) || e.file === f || !invokes(e, names[i])) continue
-      hit.add(e.file)
-      if (e.file !== NPM_ENTRY) names.push(posix.basename(e.file))
+export function shellRuns(
+  root: string,
+  deleted: Iterable<string> = [],
+): ReadonlyMap<string, readonly string[]> {
+  const files = treeFiles(root)
+  const named = Map.groupBy([...files, ...deleted], f => posix.basename(f))
+  const out = new Map<string, string[]>()
+  for (const file of files) {
+    if (file !== NPM_ENTRY && !file.endsWith('.sh')) continue
+    const raw = readFileSync(resolve(root, file), 'utf8')
+    const entry = { file, text: file === NPM_ENTRY ? npmCommandText(raw) : stripShellComments(raw) }
+    for (const word of new Set(entry.text.match(/\w(?:[\w.-]*\w)?/g))) {
+      const run = (named.get(word) ?? []).filter(f => f !== file)
+      if (run.length > 0 && invokes(entry, word))
+        for (const f of run) out.set(f, [...(out.get(f) ?? []), file])
     }
   }
-  return [...hit].sort()
+  return out
 }
 
 /**
