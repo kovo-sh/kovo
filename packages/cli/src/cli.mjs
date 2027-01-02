@@ -2,6 +2,7 @@
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
 import { agentExitCode } from './agent-envelope.mjs'
+import { npmChannel } from './install-behind.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { takeLabNews } from './lab-news.mjs'
 import { SIGN_IN_VIA } from './lab-persona-labels.mjs'
@@ -50,7 +51,7 @@ Options:
   -h, --help       Show help (also: kovo <command> --help)
   -v, --version    Print the CLI version
 
-Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@latest upgrade, only when you run Kovo with npx)
+Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@${npmChannel()} upgrade, only when you run Kovo with npx)
              Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 scan waits for the user
@@ -120,7 +121,7 @@ Options:
 
 Move the server of an existing stack to the version of this CLI. When it has that version already,
 the answer names the command that gets a newer Kovo for the way this one was installed. Only when you
-run Kovo with npx, that is \`npx @kovo-sh/cli@latest upgrade\`. Should there be a Kovo in ~/.kovo/cli too,
+run Kovo with npx, that is \`npx @kovo-sh/cli@${npmChannel()} upgrade\`. Should there be a Kovo in ~/.kovo/cli too,
 npx first updates that one (a newer one, or one from git, is kept), which then moves the server.
 
 Refuses while a scan is running or queued, refreshes docker-compose.yml +
