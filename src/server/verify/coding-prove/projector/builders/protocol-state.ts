@@ -13,6 +13,8 @@
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { evaluateProtocolStateOracle } from '../../../../kernel/index.ts'
+import type { AuthorityTwinMassAssignInput } from '../../../../kernel/oracles/protocol-state.ts'
+import { cleanPath, type JsonPath } from '../../../../kernel/oracles/protocol-state-helpers.ts'
 import {
   type NonAuthzCustodyOutcome,
   protocolStateOutcomeOf,
@@ -109,6 +111,31 @@ export const protocolSubOracleOf = (
 /** Whether the kernel refused with exactly `code` (its verdict id is `<sub-oracle>_<code>`, never a suffix match). */
 const kernelRejected = (out: NonAuthzCustodyOutcome, code: string): boolean =>
   !out.confirmed && out.reasonCode === `${out.oracle}_${code}`
+
+/**
+ * Every pair behind the kernel's `benign_not_distinct`, by the kernel's own path equality (trimmed segments, an omitted
+ * `benignReadPath` read at `benignFieldPath`). Names params and paths only: a colliding value is never printed.
+ */
+function benignOverlapHintOf(input: AuthorityTwinMassAssignInput): string {
+  const keyOf = (p: JsonPath) => cleanPath(p)?.join('\u0001')
+  const readPath = input.benignReadPath ?? input.benignFieldPath
+  const isFieldRead = keyOf(readPath) === keyOf(input.benignFieldPath)
+  const readName = `benignReadPath${isFieldRead ? ' (same as benignFieldPath)' : ''}`
+  const pairs: readonly (readonly [string, JsonPath, string, JsonPath])[] = [
+    ['benignFieldPath', input.benignFieldPath, 'restrictedWritePath', input.restrictedWritePath],
+    ['benignFieldPath', input.benignFieldPath, 'restrictedReadPath', input.restrictedReadPath],
+    [readName, readPath, 'restrictedReadPath', input.restrictedReadPath],
+  ]
+  const overlaps = pairs
+    .filter(([, benign, , restricted]) => keyOf(benign) === keyOf(restricted))
+    .map(([name, benign, other]) => `${name} equals ${other} (${JSON.stringify(benign)})`)
+  if (input.benignValue === input.attackerValue)
+    overlaps.push(
+      `benignValue === attackerValue (the same ${typeof input.benignValue}, sent by benignControl at ` +
+        'benignFieldPath and by probe at restrictedWritePath)',
+    )
+  return `Overlap: ${overlaps.join('; ')}. `
+}
 
 /** A causal kernel verdict relayed verbatim: its typed miss, or a confirmation carrying the cited receipt. */
 function relayCausal(oracle: ProtocolSubOracle, shaped: CausalSettled): RoundExecutionResult {
@@ -220,9 +247,13 @@ export function settleProtocolState(
   const premiseHint = premiseGap ? `${premiseGap.gap}. ` : ''
   const tokenHint =
     shaped.tokenGap && kernelRejected(out, 'probe_token_not_bypassed') ? `${shaped.tokenGap}. ` : ''
+  const overlapHint =
+    request.oracle === 'authority_twin_mass_assign' && kernelRejected(out, 'benign_not_distinct')
+      ? benignOverlapHintOf(request.input)
+      : ''
   const rejectionHint = out.confirmed
     ? out.reason
-    : `${out.reason}${mismatch}${premiseHint}${tokenHint}${armHintOf(oracle)}`
+    : `${out.reason}${mismatch}${premiseHint}${tokenHint}${overlapHint}${armHintOf(oracle)}`
   // The kernel's obligation diff stays its own; the unfilled premise slot or the control-vs-probe operation (or the hint's arm gap) rides beside it.
   const targetFacts = targetMismatch
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
