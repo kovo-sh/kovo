@@ -54,7 +54,10 @@ function cookiesOf(req: IncomingMessage): Map<string, string> {
  * A doc store: personas authenticate by header (CSRF-exempt), anonymous writes are Django-style double-submit checked
  * (`csrftoken` cookie echoed in `x-csrftoken`), and with `consentWall` an anonymous doc read first bounces to `/consent`.
  */
-async function startFixture(access: Access, opts: { consentWall?: boolean; wallStatus?: 302 | 304 } = {}) {
+async function startFixture(
+  access: Access,
+  opts: { consentWall?: boolean; wallStatus?: 302 | 304 } = {},
+) {
   const docs = new Map<string, { id: string; tenant: string; title: string }>()
   const wire: WireLine[] = []
   let nextId = 100
