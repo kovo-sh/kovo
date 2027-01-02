@@ -33,6 +33,7 @@ import { isUniversalProveOracle } from '../kovo-run-grammar.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
+import type { UnusableTwinAnswer } from './round-choreography-state.ts'
 import type { ProveWireBody } from '../prove-http-body.ts'
 import { resolveOracleRoute, settlementOracleName } from '../prove-oracle-routing.ts'
 import { mapProveWireBodyText } from '../prove-recorded-wire-body.ts'
@@ -256,6 +257,7 @@ export type ArmRound = Pick<RoundState, 'exchanges' | 'choreography'>
 /** Drop every demand `round` holds: the bracket a re-sent probe opens sends its own controls and readbacks. */
 export function resetSandwichLedger(round: ArmRound): void {
   round.choreography.armDemands.clear()
+  round.choreography.lostBeforeProbe = null
 }
 
 /** `exchange` cannot fill a `post_probe` slot: the host sequenced it at or before the round's latest tagged probe. */
@@ -298,6 +300,7 @@ export async function runArmSandwich<A extends AnyCausalArm>(
     ledger.set(id, sent)
     const outcome = await settledSend('dispatched', arm, sent)
     outcomes.push(outcome)
+    if (arm.code === 'delete_anon_control') round.choreography.lostBeforeProbe = lossOf(outcome)
     if (outcome.kind === 'failed') {
       if (ledger.get(id) === sent) ledger.delete(id)
       plan.onCounter(`coding_prove.causal_arm.${arm.code}.failed`)
@@ -307,6 +310,14 @@ export async function runArmSandwich<A extends AnyCausalArm>(
     }
   }
   return outcomes
+}
+
+/** Why `outcome` holds no answer of the target; `null`: it holds one. */
+const lossOf = (outcome: SandwichArmOutcome): UnusableTwinAnswer | null => {
+  if (outcome.kind !== 'failed') return null
+  const { cause } = outcome
+  const reason = 'reasonCode' in cause ? cause.reasonCode : 'send_failed'
+  return { kind: 'no_response', reason }
 }
 
 /** What `sent` left the arm: its exchange, or why there is none. */

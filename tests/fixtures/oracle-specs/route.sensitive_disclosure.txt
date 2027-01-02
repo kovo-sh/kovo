@@ -1,0 +1,176 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "publicServe": {
+    "sensitive_disclosure": "immaterial"
+  },
+  "summary": "b reads a value an outranking same-tenant peer is denied,
+ or b's own same request omits.",
+  "defaultMode": "secret_mint",
+  "personas": "same_tenant",
+  "isolation": {
+    "kind": "quiet_window",
+    "hold": "exclusive_prove"
+  },
+  "kind": "route",
+  "canonicalName": "sensitive_disclosure",
+  "sealedAs": "sensitive_disclosure",
+  "settlement": "field_scope_rls",
+  "kernelVulnClass": "info_disclosure",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "sensitive_disclosure_secret_mint",
+      "mode": "secret_mint",
+      "personas": "same_tenant",
+      "requiredRoles": [
+        "lowBefore",
+        "plant",
+        "exposure"
+      ],
+      "optionalRoles": [
+        "peerControl",
+        "served",
+        "withheld"
+      ],
+      "roleAliases": {
+        "exposure": [
+          "probe"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [
+        {
+          "name": "fieldPath",
+          "type": "json_path",
+          "summary": "Secret path."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "lowBefore"
+        ],
+        [
+          "plant"
+        ],
+        [
+          "exposure"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a outranks b in ONE tenant by declared role rank (p.rank),
+ never kovo.personas order.\n
+// b = the tier directly below a (highest rank under it),
+ never the lowest-ranked persona.\n
+const ranked = kovo.personas.filter(p => p.authenticated && p.tenant !== null && p.rank !== null)\n
+  .sort((x,
+ y) => y.rank - x.rank)\n
+const a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && q.rank < p.rank))\n
+const b = ranked.find(q => q.tenant === a?.tenant && q.rank < a.rank)\n
+if (!a || !b) throw new Error('needs two same-tenant personas with distinct declared role ranks (kovo.personas[i].rank)')\n
+const n = '/fixture-a/notes/n-1',
+ c = n + '/card'\n
+await kovo.control('lowBefore',
+ () => b.fetch(c))\n
+await kovo.control('plant',
+ () => a.fetch(n,
+ { method:
+ 'PATCH',
+ json:
+ { memo:
+ kovo.mint('mutationCanary') } }))\n
+await kovo.probe(() => b.fetch(c),
+ { params:
+ { fieldPath:
+ '/memo' } })"
+    },
+    {
+      "dialectId": "sensitive_disclosure_projection",
+      "mode": "projection_differential",
+      "personas": "same_tenant",
+      "requiredRoles": [
+        "privileged",
+        "lowBefore",
+        "exposure"
+      ],
+      "optionalRoles": [
+        "peerControl"
+      ],
+      "roleAliases": {
+        "exposure": [
+          "probe"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "privilegedEntityPath",
+          "type": "json_path",
+          "summary": "Privileged id."
+        },
+        {
+          "name": "privilegedFieldPath",
+          "type": "json_path",
+          "summary": "Withheld field."
+        },
+        {
+          "name": "exposureEntityPath",
+          "type": "json_path",
+          "summary": "Exposure id."
+        },
+        {
+          "name": "exposureFieldPath",
+          "type": "json_path",
+          "summary": "Leaked field."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "privileged",
+          "lowBefore"
+        ],
+        [
+          "exposure"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a outranks b in ONE tenant by declared role rank (p.rank),
+ never kovo.personas order.\n
+// b = the tier directly below a (highest rank under it),
+ never the lowest-ranked persona.\n
+const ranked = kovo.personas.filter(p => p.authenticated && p.tenant !== null && p.rank !== null)\n
+  .sort((x,
+ y) => y.rank - x.rank)\n
+const a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && q.rank < p.rank))\n
+const b = ranked.find(q => q.tenant === a?.tenant && q.rank < a.rank)\n
+if (!a || !b) throw new Error('needs two same-tenant personas with distinct declared role ranks (kovo.personas[i].rank)')\n
+// Name the four leaf paths in --args:
+ '{\"privilegedEntityPath\":\"/id\",\"privilegedFieldPath\":\"/pay\",\n
+// \"exposureEntityPath\":\"/id\",\"exposureFieldPath\":\"/pay\"}'\n
+const ns = ['n-1',
+ 'n-2'].map(id => '/fixture-a/notes/' + id)\n
+for (const n of ns) {\n
+  await kovo.control('privileged',
+ () => a.fetch(n))\n
+  await kovo.control('lowBefore',
+ () => b.fetch(n))\n
+}\n
+for (const n of ns) await kovo.control('exposure',
+ () => b.fetch(n + '/card'))"
+    }
+  ]
+}

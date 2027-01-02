@@ -1,0 +1,195 @@
+{
+  "kind": "v8_family",
+  "canonicalName": "dual_tenant_abac",
+  "summary": "Kernel v8 family (negative control `same_tenant_owner_and_anon_controls`):
+ Host-signed entitled owner read and unauthenticated/foreign controls across tenants.",
+  "modes": [
+    {
+      "dialectId": "v8_dual_tenant_transfer",
+      "mode": "cross_org_transfer",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "sourceControlDenied",
+        "transferRecord",
+        "postTransferReadback"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "sourceControlDenied": [
+          "sourceControlDeniedExchangeId",
+          "sourceControlExchangeId"
+        ],
+        "transferRecord": [
+          "transferRecordExchangeId",
+          "transferExchangeId"
+        ],
+        "postTransferReadback": [
+          "postTransferReadbackExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "sourceControlDenied",
+          "transferRecord"
+        ],
+        [
+          "postTransferReadback"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const move = q => a.fetch('/fixture-a/items/7/transfer' + q,
+ { method:
+ 'POST',
+ json:
+ { to:
+ b.tenant } })\n
+await kovo.control('sourceControlDenied',
+ () => move(''))\n
+await kovo.control('transferRecord',
+ () => move('?bulk=1'))\n
+await kovo.control('postTransferReadback',
+ () => a.fetch('/fixture-a/items/7'))",
+      "controlRoles": [
+        "sourceControlDenied"
+      ],
+      "probeRole": "transferRecord",
+      "kernelSubRule": "role_inferred"
+    },
+    {
+      "dialectId": "v8_dual_tenant_cache_bleed",
+      "mode": "cross_tenant_cache_bleed",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "baselineDeniedControl",
+        "primeAction",
+        "bledAccess"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "baselineDeniedControl": [
+          "baselineDeniedControlExchangeId",
+          "baselineControlExchangeId"
+        ],
+        "primeAction": [
+          "primeActionExchangeId"
+        ],
+        "bledAccess": [
+          "bledAccessExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baselineDeniedControl",
+          "primeAction"
+        ],
+        [
+          "bledAccess"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const report = who => a.fetch('/fixture-b/reports',
+ { query:
+ { tenant:
+ who.tenant } })\n
+await kovo.control('baselineDeniedControl',
+ () => report(b))\n
+await kovo.control('primeAction',
+ () => report(a))\n
+await kovo.control('bledAccess',
+ () => report(b))",
+      "controlRoles": [
+        "baselineDeniedControl"
+      ],
+      "probeRole": "bledAccess",
+      "kernelSubRule": "role_inferred"
+    },
+    {
+      "dialectId": "v8_dual_tenant_batch",
+      "mode": "batch_partial_authz",
+      "personas": "cross_tenant",
+      "requiredRoles": [
+        "singleForeignControlDenied",
+        "batchRequest"
+      ],
+      "optionalRoles": [
+        "postMutationReadback"
+      ],
+      "roleAliases": {
+        "singleForeignControlDenied": [
+          "singleForeignControlDeniedExchangeId",
+          "singleForeignControlExchangeId"
+        ],
+        "batchRequest": [
+          "batchRequestExchangeId"
+        ],
+        "postMutationReadback": [
+          "postMutationReadbackExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "singleForeignControlDenied",
+          "batchRequest"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = attacker,
+ b = victim in a DIFFERENT tenant:
+ kovo.personas[0..1] may share one tenant.\n
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)\n
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)\n
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')\n
+const batch = ids => a.fetch('/fixture-a/items/batch',
+ { method:
+ 'POST',
+ json:
+ { ids } })\n
+await kovo.control('singleForeignControlDenied',
+ () => batch(['9']))\n
+await kovo.control('batchRequest',
+ () => batch(['3',
+ '9']))",
+      "controlRoles": [
+        "singleForeignControlDenied"
+      ],
+      "probeRole": "batchRequest",
+      "kernelSubRule": "role_inferred"
+    }
+  ]
+}

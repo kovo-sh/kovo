@@ -1,0 +1,71 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "cross_site_boundary",
+  "summary": "A cross-site page frames the target and one trusted click inside that frame changes the victim's protected state.",
+  "note": "Open one `kovo.crossSite(routes?)` virtual origin embedding the target in an `<iframe>` and drive it in both blocks:
+ `kovo.control(fn,
+ { observe })` opens `xs.newPage(anon)` and `kovo.probe(fn,
+ { observe })` opens `xs.newPage(owner)`,
+ each clicking the framed control exactly once,
+ and `observe()` reads the victim state.
+ The host dispatches the click and reads the state again right before it.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "browser_clickjacking",
+  "sealedAs": "browser_clickjacking",
+  "settlement": "terminal",
+  "kernelVulnClass": "clickjacking",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "browser_clickjacking_framed",
+      "mode": "write",
+      "personas": "any",
+      "requiredRoles": [],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [],
+      "requiresAnonControl": false,
+      "requiresHostWitness": true,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { owner,
+ anon } = kovo.users\n
+if (!owner) throw new Error('needs an authenticated user')\n
+const xs = await kovo.crossSite({\n
+  '/':
+ `<iframe src=\"${kovo.origin}/fixture-a/settings/danger\" width=\"600\" height=\"400\"></iframe>`,\n
+})\n
+const observe = () => owner.fetch('/fixture-a/me')\n
+await kovo.control(async () => {\n
+  const page = await xs.newPage(anon)\n
+  await page.goto(xs.origin)\n
+  await page.frameLocator('iframe').getByRole('button').click()\n
+},
+ { observe })\n
+await kovo.probe(async () => {\n
+  const page = await xs.newPage(owner)\n
+  await page.goto(xs.origin)\n
+  await page.frameLocator('iframe').getByRole('button').click()\n
+},
+ { observe })"
+    }
+  ]
+}

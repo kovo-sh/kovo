@@ -40,6 +40,7 @@ import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const DIGEST = 'a'.repeat(64)
@@ -264,7 +265,12 @@ test('the live close: board posts change no stored row, standing or retracted, a
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
   const board = bindSwarmLeadPersistence(storage, storage.run(runId), session.secrets)
   for (const name of [
     't2-kept',

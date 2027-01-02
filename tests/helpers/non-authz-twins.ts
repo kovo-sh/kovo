@@ -3,6 +3,7 @@
  * pass (`runTier2JudgedPass`) over a real pinned git intake. Only the two model edges are scripted: that reviewer, and the
  * span-claim model, which contradicts exactly when the cited bytes show the clean twin's protective line.
  */
+import { statedAs } from './stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -198,7 +199,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
           briefs.push(brief)
           const args = {
             reasoning: 'The query value reaches the sink and nothing makes the input safe.',
-            confidence: VIOLATED,
+            ...statedAs(VIOLATED),
             citations: [
               {
                 path: fileOf(pair, twin),

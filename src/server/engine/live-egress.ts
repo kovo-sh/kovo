@@ -540,7 +540,7 @@ function recordV9Exchange(
     assignmentId,
     exchange: res,
     secrets,
-    requestedPersona: req.principalId,
+    requestedPersona: req.principalId ?? null,
     // The hop's per-worker broker assignment (`toBrokerRequest`): concurrent swarm workers never share one `worker_id`.
     attribution: {
       workerId: sent.assignmentId,
@@ -577,7 +577,7 @@ function recordV9Exchange(
     callerRequestHeaders: callerHeaders,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
-    requestBody: sentBody,
+    ...(sentBody !== undefined ? { requestBody: sentBody } : {}),
     requestJson: reqJson,
     responseBody: factBody,
     responseJson: respJson,

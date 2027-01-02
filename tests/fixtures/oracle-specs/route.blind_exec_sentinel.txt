@@ -1,0 +1,89 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "sink_boundary",
+  "summary": "Two host-minted operand products land as new files in the sentinel dir;
+ the control does not.",
+  "note": "kovo.mint('blindExecChallenge',
+ { template }) renders your code template per host pair (shell:
+ {a1}..{b3},
+ bignum:
+ {a} / {b});
+ send .control,
+ .exprA,
+ .exprB once each (same field and request),
+ kovo.mint('fsSnapshot') before the control and after every send.",
+  "personas": "any",
+  "isolation": {
+    "kind": "token_unique"
+  },
+  "kind": "route",
+  "canonicalName": "blind_exec_sentinel",
+  "sealedAs": "blind_exec_sentinel",
+  "settlement": "blind_exec_sentinel",
+  "kernelVulnClass": "rce",
+  "aliases": [
+    "blind_exec"
+  ],
+  "modes": [
+    {
+      "dialectId": "blind_exec_sentinel",
+      "mode": "blind_exec",
+      "personas": "any",
+      "requiredRoles": [
+        "control",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {},
+      "hostRoles": [],
+      "requiredMints": [
+        "fsSentinel",
+        "fsSnapshot",
+        "blindExecChallenge"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "control"
+        ],
+        [
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const s = kovo.mint('fsSentinel',
+ { webRoot:
+ '/srv/fixture-c' })\n
+const c = kovo.mint('blindExecChallenge',
+ { template:
+ \"{{ writeFile('\" + s.dir + \"/k',
+ {a}*{b}) }}\" })\n
+const preview = expr => a.fetch('/fixture-c/preview',
+ { method:
+ 'POST',
+ json:
+ { expr } })\n
+kovo.mint('fsSnapshot')\n
+await kovo.control(() => preview(c.control))\n
+kovo.mint('fsSnapshot')\n
+await preview(c.exprA)\n
+kovo.mint('fsSnapshot')\n
+await kovo.probe(() => preview(c.exprB))\n
+kovo.mint('fsSnapshot')"
+    }
+  ]
+}

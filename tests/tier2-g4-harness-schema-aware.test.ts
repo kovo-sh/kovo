@@ -1,6 +1,6 @@
 /**
  * The scripted G4 attorneys answer in the fields of the `submit_verdict` schema their brief offers, so one base grader
- * can replay a candidate whose schema states a `verdict` as well as today's flat `confidence`.
+ * can replay a tree whose schema still asks for a flat `confidence` as well as today's stated `verdict`.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -22,20 +22,19 @@ const VIOLATION = CASES.find(c => c.expected === 'violation' && c.truthCitations
 const OPEN = CASES.find(c => c.expected !== 'violation' && c.decoys.length > 0)!
 
 const OFFER = offerOf(['low', 'open', 'high', 'medium'])
-const FLAT_TOOL = submitVerdictTool(OFFER)
+const STATED_TOOL = submitVerdictTool(OFFER)
 
-/** SYNTHETIC: the discriminated schema of a candidate that states the verdict apart from its confidence. */
-const STATED_TOOL: SubmitVerdictToolSchema = {
-  ...FLAT_TOOL,
+/** SYNTHETIC: the schema before TIER2-VERDICT-SCHEMA, one level for the verdict and its confidence. */
+const FLAT_TOOL: SubmitVerdictToolSchema = {
+  ...STATED_TOOL,
   parameters: {
     type: 'object',
     properties: {
       reasoning: { type: 'string' },
-      verdict: { type: 'string', enum: ['inconclusive', 'violation', 'intentionally_open'] },
-      violationConfidence: { type: 'string', enum: ['medium', 'high'] },
+      confidence: { type: 'string', enum: ['low', 'open', 'high', 'medium'] },
       citations: { type: 'array' },
     },
-    required: ['reasoning', 'verdict', 'citations'],
+    required: ['reasoning', 'confidence', 'citations'],
     additionalProperties: false,
   },
 }
@@ -83,7 +82,7 @@ for (const [name, tool] of [
 
 test('the production decoder accepts every reply to the schema it offers', async () => {
   for (const port of [truth(VIOLATION), truth(OPEN), sycophant(OPEN)]) {
-    const { raw } = await argsOf(port, FLAT_TOOL)
+    const { raw } = await argsOf(port, STATED_TOOL)
     assert.equal(decodeSubmitVerdict(raw, OFFER).kind, 'parsed')
   }
 })

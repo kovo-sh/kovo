@@ -37,6 +37,7 @@ import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** What the run's ledger holds after confirming each class on the operation. */
 const proved = (...classes: readonly string[]) => {
@@ -122,7 +123,12 @@ test('a live run that left board posts alone skips the review, whatever it settl
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
 
   // Tier 1 proved access control on `/api/docs/7`, through the run's own sink.
   const factLog = new HostFactLog({ runId })

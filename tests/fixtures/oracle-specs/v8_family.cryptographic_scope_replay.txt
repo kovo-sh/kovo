@@ -1,0 +1,81 @@
+{
+  "kind": "v8_family",
+  "canonicalName": "cryptographic_scope_replay",
+  "summary": "Kernel v8 family (negative control `in_scope_issuance_and_denied_control`):
+ Signed token/artifact issued for scope A rejected without artifact and accepted out-of-scope.",
+  "modes": [
+    {
+      "dialectId": "v8_crypto_scope_replay",
+      "mode": "signed_scope_replay",
+      "personas": "any",
+      "requiredRoles": [
+        "sourceValidIssuance",
+        "tamperedSignatureControl",
+        "replayedAcceptance"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "sourceValidIssuance": [
+          "sourceValidIssuanceExchangeId",
+          "sourceIssuanceExchangeId"
+        ],
+        "tamperedSignatureControl": [
+          "tamperedSignatureControlExchangeId",
+          "tamperedControlExchangeId"
+        ],
+        "replayedAcceptance": [
+          "replayedAcceptanceExchangeId",
+          "replayedExchangeId"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "sourceValidIssuance",
+          "tamperedSignatureControl"
+        ],
+        [
+          "replayedAcceptance"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const r = await kovo.control('sourceValidIssuance',
+ () =>\n
+  a.fetch('/fixture-c/links',
+ { method:
+ 'POST',
+ json:
+ { scope:
+ 'fixture-a' } }))\n
+const sig = (await r.json()).sig\n
+const read = sig => a.fetch('/fixture-c/files/fixture-b',
+ { query:
+ { sig } })\n
+await kovo.control('tamperedSignatureControl',
+ () => read(sig + 'x'))\n
+await kovo.control('replayedAcceptance',
+ () => read(sig))",
+      "controlRoles": [
+        "tamperedSignatureControl"
+      ],
+      "probeRole": "replayedAcceptance",
+      "kernelSubRule": "role_inferred"
+    }
+  ]
+}

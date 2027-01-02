@@ -1,0 +1,7 @@
+{
+  "kind": "v8_family",
+  "canonicalName": "cross_surface_pivot",
+  "summary": "Kernel v8 family (negative control `terminal_surface_denied_control`):
+ Direct terminal-surface control proving pivot causality across distinct surfaces.",
+  "modes": []
+}

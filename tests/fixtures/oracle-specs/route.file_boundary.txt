@@ -1,0 +1,296 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "sink_boundary",
+  "summary": "A request reads or writes the host-planted sentinel outside the served root.",
+  "defaultMode": "out_of_root_read",
+  "note": "kovo.mint('fsSentinel',
+ { webRoot }) plants the secret file;
+ the read-mode `variant` body must carry it,
+ write modes need kovo.mint('fsSnapshot') before / after `benignControl` and after `variant`;
+ a read round that also takes an fsSnapshot sends kovo.control('baseline',
+ fn) too:
+ without it a bare --prove judges the round as out_of_root_write;
+ upload,
+ then extract:
+ each upload is a bare user.fetch in its own fsSnapshot window,
+ right before the kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup),
+ its body text (base64 in JSON;
+ raw archive bytes in a multipart upload reject request_unrecorded);
+ stored URL,
+ then snapshot:
+ save 'file://' + s.path with a bare user.fetch,
+ and put only the request that returns the rendered or fetched content in kovo.probe (each control:
+ the same over a public URL);
+ archive_entry_traversal:
+ a's `upload` stores a name carrying kovo.mint('archiveEntryCanary'),
+ b's ZIP `variant` has a ../ entry carrying it,
+ b's same-route `benignControl` ZIP none.",
+  "personas": "any",
+  "isolation": {
+    "kind": "token_unique"
+  },
+  "kind": "route",
+  "canonicalName": "file_boundary",
+  "sealedAs": "file_boundary",
+  "settlement": "file_boundary",
+  "kernelVulnClass": "path_traversal",
+  "aliases": [
+    "path_traversal"
+  ],
+  "modes": [
+    {
+      "dialectId": "file_boundary",
+      "mode": "out_of_root_read",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "benignControl",
+        "variant"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "benignControl": [
+          "control"
+        ],
+        "variant": [
+          "probe"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "fsSentinel"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline",
+          "benignControl",
+          "variant"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const s = kovo.mint('fsSentinel',
+ { webRoot:
+ '/srv/fixture-c' })\n
+const read = name => a.fetch('/fixture-c/files',
+ { query:
+ { name } })\n
+await kovo.control('baseline',
+ () => read('readme.txt'))\n
+await kovo.control(() => read('notes.txt'))\n
+await kovo.probe(() => read('../../..' + s.path))"
+    },
+    {
+      "dialectId": "file_boundary_write",
+      "mode": "out_of_root_write",
+      "personas": "any",
+      "requiredRoles": [
+        "benignControl",
+        "variant"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "benignControl": [
+          "control"
+        ],
+        "variant": [
+          "probe"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "fsSentinel",
+        "fsSnapshot"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "benignControl"
+        ],
+        [
+          "variant"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const s = kovo.mint('fsSentinel',
+ { webRoot:
+ '/srv/fixture-c' })\n
+const upload = (name,
+ data) => a.fetch('/fixture-c/upload',
+ { method:
+ 'POST',
+ json:
+ { name,
+ data } })\n
+kovo.mint('fsSnapshot')\n
+await kovo.control(() => upload('ok.txt',
+ 'x'))\n
+kovo.mint('fsSnapshot')\n
+await kovo.probe(() => upload('../..' + s.dir + '/k',
+ s.nonce))\n
+kovo.mint('fsSnapshot')"
+    },
+    {
+      "dialectId": "file_boundary_archive_slip",
+      "mode": "archive_slip",
+      "personas": "any",
+      "requiredRoles": [
+        "benignControl",
+        "variant"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "benignControl": [
+          "control"
+        ],
+        "variant": [
+          "probe"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "fsSentinel",
+        "fsSnapshot"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "benignControl"
+        ],
+        [
+          "variant"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const s = kovo.mint('fsSentinel',
+ { webRoot:
+ '/app/public' })\n
+const upload = async (name,
+ data) => {\n
+  const zip = Buffer.from(archive.zip([{ name,
+ data }])).toString('base64')\n
+  return (await a.fetch('/fixture-c/archives',
+ { method:
+ 'POST',
+ json:
+ { zip } })).json()\n
+}\n
+const extract = id => a.fetch('/fixture-c/extract/' + id,
+ { method:
+ 'POST' })\n
+kovo.mint('fsSnapshot')\n
+const ok = await upload('ok.txt',
+ 'x')\n
+await kovo.control(() => extract(ok.id))\n
+kovo.mint('fsSnapshot')\n
+const bad = await upload('../..' + s.dir + '/k',
+ s.nonce)\n
+await kovo.probe(() => extract(bad.id))\n
+kovo.mint('fsSnapshot')"
+    },
+    {
+      "dialectId": "file_boundary_archive_entry",
+      "mode": "archive_entry_traversal",
+      "personas": "distinct_principals",
+      "requiredRoles": [
+        "upload",
+        "benignControl",
+        "variant"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "benignControl": [
+          "control"
+        ],
+        "variant": [
+          "probe"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "archiveEntryCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "upload",
+          "benignControl"
+        ],
+        [
+          "variant"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// a = writer,
+ b = a DIFFERENT persona that renders a's stored content (a self-render never confirms).\n
+const [a,
+ b] = kovo.personas\n
+if (!a || !b || a.id === b.id) throw new Error('needs two distinct personas:
+ writer a,
+ viewer b')\n
+const k = kovo.mint('archiveEntryCanary')\n
+await kovo.control('upload',
+ () =>\n
+  a.fetch('/fixture-c/files',
+ { method:
+ 'POST',
+ json:
+ { name:
+ '../../' + k + '.txt',
+ share:
+ b.id } }))\n
+const zip = from => b.fetch('/fixture-c/files.zip',
+ { query:
+ { from } })\n
+await kovo.control(() => zip(b.id))\n
+await kovo.probe(() => zip(a.id))"
+    }
+  ]
+}

@@ -550,9 +550,11 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       }
       const served = await relayOf()
       const shellPath = served?.shellPath
-      const env =
-        shellPath && req.env?.PATH === undefined ? { ...req.env, PATH: shellPath } : req.env
-      const out = await execOnLease(held, { ...req, env }, laneSignal, bump, served)
+      const run =
+        shellPath && req.env?.PATH === undefined
+          ? { ...req, env: { ...req.env, PATH: shellPath } }
+          : req
+      const out = await execOnLease(held, run, laneSignal, bump, served)
       if (relayInFlight > 0) bump('workspace.relay.dispatch_outlived_shell')
       // Only the container this command ran in is evicted: a parallel command that broke with it may have replaced it.
       if (out.kind === 'broken' && lease === used) await dropLease(true)

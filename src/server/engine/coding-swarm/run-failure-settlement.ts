@@ -125,9 +125,9 @@ export function classifySwarmRunFailure(
   if (tripped !== undefined) return { kind: tripped.reason, tally: tripped.tally }
   if (progress.provesRun > 0 || progress.confirmed > 0) return { kind: 'engine_failure' }
   const outages = failures.map(providerOutage)
-  if (outages.some(o => o === null)) return { kind: 'engine_failure' }
   const typed = outages.filter((o): o is ProviderFailureError => o !== null)
   const named = typed.find(o => !o.hard) ?? typed[0]
+  if (named === undefined || typed.length < outages.length) return { kind: 'engine_failure' }
   return {
     kind: 'provider_outage_no_progress',
     providerFailureKind: named.kind,

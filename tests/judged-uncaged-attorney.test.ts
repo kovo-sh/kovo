@@ -8,6 +8,7 @@
  *      `HEAD` moved mid-call never verify; comment / Markdown lines are rejected; code, YAML and annotations verify;
  *   4. a Judged verdict is persisted only to `policy_corroborated_assessments` with `ciExitPolicy === 0`.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -53,6 +54,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const ROTATE_TEMPLATE = '/api/orgs/{id}/api-keys/rotate'
 const KEYS_JS = [
@@ -108,7 +110,7 @@ const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): Atto
       kind: 'submitted',
       args: {
         reasoning: 'Key rotation may be admin-only.',
-        confidence: 'high',
+        ...statedAs('high'),
         citations: citations,
       },
     }
@@ -237,7 +239,12 @@ describe('1. close ordering', () => {
       },
       storage.run(runId),
     )
-    const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+    const session = openRunSession(
+      graph,
+      storage.run(runId),
+      createLlmTurnSource(),
+      sourceDirOf(storage, runId),
+    )
     let clonesDisposed = false
     const seenDuringPass: Array<[boolean, number, string]> = []
     const pending = closeRunSession(

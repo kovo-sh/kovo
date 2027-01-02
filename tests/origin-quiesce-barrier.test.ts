@@ -7,6 +7,7 @@ import {
   OriginQuiesceError,
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type {
+  NoOriginTurn,
   OriginQuiesceBarrier,
   OriginQuiesceBarrierOptions,
   OriginQuiesceHop,
@@ -17,6 +18,8 @@ import {
   ORIGIN_QUIESCE_WAIT_MAX_MS,
   WORKER_TELEMETRY_MAX_BUCKETS,
 } from '../src/server/run-safety-budgets.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
+import type { Result } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -31,24 +34,26 @@ function track<T>(promise: Promise<T>) {
   return state
 }
 
-function hop(
+function turn(
   barrier: OriginQuiesceBarrier,
   leaseToken: string,
   workerId: string,
   mode: OriginQuiesceHopRequest['mode'],
   signal: AbortSignal | null = null,
-): Promise<OriginQuiesceHop> {
+): Promise<Result<OriginQuiesceHop, NoOriginTurn>> {
   const base = { origin: ORIGIN, leaseToken, workerId, signal }
   return mode === 'EXCLUSIVE_PROVE'
     ? barrier.enterHop({ ...base, mode, mutating: true })
     : barrier.enterHop({ ...base, mode })
 }
 
+/** The turn that must have come. */
+const hop = (...args: Parameters<typeof turn>): Promise<OriginQuiesceHop> =>
+  turn(...args).then(valueOf)
+
 let runSeq = 0
 const newBarrier = (options: OriginQuiesceBarrierOptions = {}): OriginQuiesceBarrier =>
   new OriginQuiesceBarrierRegistry(liveHostRuntime, options).forRun(`run-${(runSeq += 1)}`)
-const errorCode = (error: unknown) =>
-  error instanceof OriginQuiesceError ? error.code : String(error)
 
 describe('origin quiesce barrier', () => {
   it('grants in strict FIFO order and never lets a mutation barge past a queued exclusive drain', async () => {
@@ -72,7 +77,7 @@ describe('origin quiesce barrier', () => {
     await pc
     await tick()
     assert.deepEqual(order, ['b', 'c'])
-    assert.equal(barrier.snapshotLease(c!).lockWaitMs > 0, true)
+    assert.equal(valueOf(barrier.snapshotLease(c!)).lockWaitMs > 0, true)
     barrier.releaseLease(c!)
     await pd
     assert.deepEqual(order, ['b', 'c', 'd'])
@@ -104,7 +109,7 @@ describe('origin quiesce barrier', () => {
       false,
       'foreign mutation stays blocked while the holder re-enters',
     )
-    const snap = barrier.snapshotLease(holder)
+    const snap = valueOf(barrier.snapshotLease(holder))
     assert.deepEqual(snap.counters, {
       exclusive_grants: 1,
       shared_grants: 0,
@@ -125,17 +130,17 @@ describe('origin quiesce barrier', () => {
     )
     await hop(barrier, a!, 'wa', 'EXCLUSIVE_PROVE')
     const controller = new AbortController()
-    const pb = track(hop(barrier, b!, 'wb', 'EXCLUSIVE_PROVE', controller.signal))
+    const pb = track(turn(barrier, b!, 'wb', 'EXCLUSIVE_PROVE', controller.signal))
     const pc = track(hop(barrier, c!, 'wc', 'EXPLORE_MUTATION'))
     controller.abort()
     await tick()
-    assert.equal(errorCode(pb.error), 'aborted')
+    assert.equal(failureOf(pb.value!).code, 'aborted')
     assert.equal(pc.settled, false)
     barrier.releaseLease(a!)
     await tick()
     assert.equal(pc.settled && pc.error === undefined, true)
     assert.equal(
-      barrier.snapshotLease(b!).uncertainEpoch,
+      valueOf(barrier.snapshotLease(b!)).uncertainEpoch,
       false,
       'abort behind a holder is not a stalled drain',
     )
@@ -160,17 +165,19 @@ describe('origin quiesce barrier', () => {
       h.release()
     }
     assert.deepEqual(epochs, [1, 2, 3, 4])
-    const readOnly = await barrier.enterHop({
-      origin: ORIGIN,
-      leaseToken: a,
-      workerId: 'wa',
-      signal: null,
-      mode: 'EXCLUSIVE_PROVE',
-      mutating: false,
-    })
+    const readOnly = valueOf(
+      await barrier.enterHop({
+        origin: ORIGIN,
+        leaseToken: a,
+        workerId: 'wa',
+        signal: null,
+        mode: 'EXCLUSIVE_PROVE',
+        mutating: false,
+      }),
+    )
     assert.equal(readOnly.epoch, 4, 'non-mutating exclusive hop leaves the epoch alone')
     const late = barrier.openLease({ origin: ORIGIN, workerId: 'wc' })
-    const snapA = barrier.releaseLease(a)
+    const snapA = valueOf(barrier.releaseLease(a))
     assert.deepEqual(
       [
         snapA.epochStart,
@@ -182,11 +189,8 @@ describe('origin quiesce barrier', () => {
     )
     assert.equal(snapA.uncertainEpoch, false)
     assert.equal(snapA.state, 'released')
-    assert.deepEqual(barrier.snapshotLease(late).epochStart, 4)
-    assert.throws(
-      () => barrier.snapshotLease(a),
-      (error: unknown) => errorCode(error) === 'unknown_lease',
-    )
+    assert.deepEqual(valueOf(barrier.snapshotLease(late)).epochStart, 4)
+    assert.equal(failureOf(barrier.snapshotLease(a)).code, 'unknown_lease')
     barrier.dispose()
   })
 
@@ -195,32 +199,32 @@ describe('origin quiesce barrier', () => {
     const explorer = barrier.openLease({ origin: ORIGIN, workerId: 'we' })
     const prover = barrier.openLease({ origin: ORIGIN, workerId: 'wp' })
     const stuck = await hop(barrier, explorer, 'we', 'EXPLORE_MUTATION')
-    await assert.rejects(
-      hop(barrier, prover, 'wp', 'EXCLUSIVE_PROVE'),
-      (error: unknown) => errorCode(error) === 'wait_timeout',
+    assert.equal(
+      failureOf(await turn(barrier, prover, 'wp', 'EXCLUSIVE_PROVE')).code,
+      'wait_timeout',
     )
-    const proverSnap = barrier.snapshotLease(prover)
+    const proverSnap = valueOf(barrier.snapshotLease(prover))
     assert.equal(proverSnap.uncertainEpoch, true)
     assert.equal(proverSnap.counters.uncertain_retirements, 1)
     assert.equal(proverSnap.lockWaitMs >= 30, true)
-    assert.equal(barrier.snapshotLease(explorer).uncertainEpoch, true)
+    assert.equal(valueOf(barrier.snapshotLease(explorer)).uncertainEpoch, true)
     // The retired hop no longer blocks drains, but any window overlapping it stays uncertain.
     const next = barrier.openLease({ origin: ORIGIN, workerId: 'wn' })
     ;(await hop(barrier, next, 'wn', 'EXCLUSIVE_PROVE')).release()
-    assert.equal(barrier.releaseLease(next).uncertainEpoch, true)
+    assert.equal(valueOf(barrier.releaseLease(next)).uncertainEpoch, true)
     stuck.release()
     const clean = barrier.openLease({ origin: ORIGIN, workerId: 'wq' })
     ;(await hop(barrier, clean, 'wq', 'EXCLUSIVE_PROVE')).release()
-    assert.equal(barrier.releaseLease(clean).uncertainEpoch, false)
+    assert.equal(valueOf(barrier.releaseLease(clean)).uncertainEpoch, false)
 
     const aborted = barrier.openLease({ origin: ORIGIN, workerId: 'wa' })
     const again = await hop(barrier, explorer, 'we', 'EXPLORE_MUTATION')
     const controller = new AbortController()
-    const pending = hop(barrier, aborted, 'wa', 'EXCLUSIVE_PROVE', controller.signal)
+    const pending = turn(barrier, aborted, 'wa', 'EXCLUSIVE_PROVE', controller.signal)
     await tick()
     controller.abort()
-    await assert.rejects(pending, (error: unknown) => errorCode(error) === 'aborted')
-    assert.equal(barrier.snapshotLease(aborted).counters.uncertain_retirements, 1)
+    assert.equal(failureOf(await pending).code, 'aborted')
+    assert.equal(valueOf(barrier.snapshotLease(aborted)).counters.uncertain_retirements, 1)
     again.release()
     assert.equal(barrier.telemetry().workers.wa?.uncertain_retirements, 1)
     barrier.dispose()
@@ -237,15 +241,12 @@ describe('origin quiesce barrier', () => {
     )
     await hop(barrier, a!, 'wa', 'EXCLUSIVE_PROVE')
     const queued = await hop(barrier, b!, 'wb', 'EXPLORE_MUTATION')
-    const snapA = barrier.snapshotLease(a!)
+    const snapA = valueOf(barrier.snapshotLease(a!))
     assert.deepEqual(
       [snapA.state, snapA.uncertainEpoch, snapA.holdsExclusive],
       ['revoked', true, false],
     )
-    await assert.rejects(
-      hop(barrier, a!, 'wa', 'PASSIVE_READ'),
-      (error: unknown) => errorCode(error) === 'lease_revoked',
-    )
+    assert.equal(failureOf(await turn(barrier, a!, 'wa', 'PASSIVE_READ')).code, 'lease_revoked')
     queued.release()
     ;(await hop(barrier, c!, 'wc', 'PASSIVE_READ')).release()
     const telemetry = barrier.telemetry()
@@ -254,7 +255,7 @@ describe('origin quiesce barrier', () => {
     assert.equal(telemetry.foldedEvents, 1)
     assert.equal(barrier.hasLiveLease(a!), false, 'revoked')
     assert.equal(barrier.hasLiveLease(barrier.openLease({ origin: ORIGIN, workerId: 'w' })), true)
-    assert.equal(barrier.releaseLease(a!).state, 'revoked')
+    assert.equal(valueOf(barrier.releaseLease(a!)).state, 'revoked')
     assert.equal(barrier.hasLiveLease(a!), false, 'released')
     barrier.dispose()
 
@@ -281,31 +282,38 @@ describe('origin quiesce barrier', () => {
     assert.equal(registry.forRun('run-1'), barrier)
     assert.notEqual(registry.forRun('run-2'), barrier)
     const lease = barrier.openLease({ origin: ORIGIN, workerId: 'w1' })
-    const reject = (request: Partial<OriginQuiesceHopRequest>, code: string) =>
+    const enter = (request: Partial<OriginQuiesceHopRequest>) =>
+      barrier.enterHop({
+        origin: ORIGIN,
+        leaseToken: lease,
+        workerId: 'w1',
+        signal: null,
+        mode: 'PASSIVE_READ',
+        ...request,
+      } as OriginQuiesceHopRequest)
+    /** A bug of Kovo is thrown, and never as a turn that did not come. */
+    const isBug = (request: Partial<OriginQuiesceHopRequest>, what: string) =>
       assert.rejects(
-        barrier.enterHop({
-          origin: ORIGIN,
-          leaseToken: lease,
-          workerId: 'w1',
-          signal: null,
-          mode: 'PASSIVE_READ',
-          ...request,
-        } as OriginQuiesceHopRequest),
-        (error: unknown) => errorCode(error) === code,
+        enter(request),
+        (error: unknown) =>
+          error instanceof Error &&
+          !(error instanceof OriginQuiesceError) &&
+          error.message.startsWith(`origin quiesce barrier: ${what}: `),
       )
-    await reject({ origin: 'http://127.0.0.1:4101' }, 'lease_origin_mismatch')
-    await reject({ workerId: 'w2' }, 'lease_worker_mismatch')
-    await reject({ leaseToken: 'oqb_missing' }, 'unknown_lease')
-    await reject({ origin: 'not a url' }, 'invalid_origin')
+    await isBug({ origin: 'http://127.0.0.1:4101' }, 'lease_origin_mismatch')
+    await isBug({ workerId: 'w2' }, 'lease_worker_mismatch')
+    await isBug({ origin: 'not a url' }, 'invalid_origin')
+    assert.equal(failureOf(await enter({ leaseToken: 'oqb_missing' })).code, 'unknown_lease')
     assert.throws(
       () => barrier.openLease({ origin: 'data:text/plain,x', workerId: 'w1' }),
       /invalid_origin/,
     )
     await hop(barrier, lease, 'w1', 'EXCLUSIVE_PROVE')
     const other = barrier.openLease({ origin: ORIGIN, workerId: 'w2' })
-    const waiting = hop(barrier, other, 'w2', 'EXCLUSIVE_PROVE')
+    const waiting = turn(barrier, other, 'w2', 'EXCLUSIVE_PROVE')
     registry.disposeRun('run-1')
-    await assert.rejects(waiting, (error: unknown) => errorCode(error) === 'barrier_disposed')
+    assert.equal(failureOf(await waiting).code, 'barrier_disposed')
+    assert.equal(failureOf(barrier.releaseLease(other)).code, 'barrier_disposed')
     assert.throws(() => barrier.openLease({ origin: ORIGIN, workerId: 'w1' }), /barrier_disposed/)
     assert.notEqual(registry.forRun('run-1'), barrier)
     registry.disposeRun('run-1')

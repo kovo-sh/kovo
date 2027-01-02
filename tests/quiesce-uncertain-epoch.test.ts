@@ -34,6 +34,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { barrierQuiescePort } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'https://app.test'
 const SESSION = 'round-1'
@@ -84,7 +85,7 @@ async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
   const token = await port.acquire(ORIGIN, signal, 'exclusive_prove', caller)
   if (opts.retireOwnWrite) {
     // The round's own write is still on the wire when its drain gives up: retired as an uncertain epoch.
-    await barrier.enterHop({
+    const own = await barrier.enterHop({
       origin: ORIGIN,
       leaseToken: token,
       workerId: 'w0',
@@ -92,7 +93,8 @@ async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
       mode: 'EXCLUSIVE_PROVE',
       mutating: true,
     })
-    assert.equal(barrier.retireUncertainEpoch(token), 1)
+    valueOf(own)
+    assert.equal(valueOf(barrier.retireUncertainEpoch(token)), 1)
   }
   const counters: string[] = []
   const core: LeaseCore = {

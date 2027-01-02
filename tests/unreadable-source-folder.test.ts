@@ -27,6 +27,7 @@ import { placeRun } from './helpers/place-run.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { makeStore, makeTempDir, setupApprovedRun } from './v4-tier-helpers.ts'
+import { approvedOriginsSet, runSourceOf } from '../src/server/orchestration/execution-grants.ts'
 
 /** Takes every permission off `path` until the end of the block (the test's folder is removed right after it). */
 function lock(path: string): Disposable {
@@ -124,29 +125,31 @@ describe(
           ...{ signal: new AbortController().signal, maxDurationMs: 60_000, permitted: () => true },
         }
         using _locked = locked ? lock(reposDir) : null
-        let mounted: readonly string[] | undefined
-        const workers = storage.workerList(runId).length
-        const session = runRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), {
-          kind: 'null',
-          worker: { title: 'source', objective: 'open the seam' },
-          prepare: (_graph, run) => run,
-          drive: async session => {
-            mounted = buildV9LiveSeam(session, { kind: 'disabled_no_llm' }).swarmRuntime
-              ?.mountedRepos
-          },
-        })
-        if (!locked) {
-          await session
-          assert.deepEqual(mounted, ['acme/app'])
+        const repoDir = runSourceOf(storage, storage.run(runId).projectId)
+        if (locked) {
+          // A session opens only over the folder that this answers.
+          assert.ok(!repoDir.ok)
+          assert.equal(repoDir.error.code, 'source_unreadable')
+          assert.match(repoDir.error.message, /could not read the project's source code \(EACCES\)/)
           return
         }
-        await assert.rejects(session, {
-          name: 'RunIntakeRefusedError',
-          code: 'source_unreadable',
-          message: /could not read the project's source code \(EACCES\)/,
-        })
-        assert.equal(mounted, undefined, 'no turn was driven')
-        assert.equal(storage.workerList(runId).length, workers, 'nothing was opened')
+        assert.ok(repoDir.ok)
+        let mounted: readonly string[] | undefined
+        await runRunSession(
+          composeRun(deps, storage.run(runId)),
+          storage.run(runId),
+          {
+            kind: 'null',
+            worker: { title: 'source', objective: 'open the seam' },
+            prepare: (_graph, run) => run,
+            drive: async session => {
+              mounted = buildV9LiveSeam(session, { kind: 'disabled_no_llm' }).swarmRuntime
+                ?.mountedRepos
+            },
+          },
+          repoDir.value,
+        )
+        assert.deepEqual(mounted, ['acme/app'])
       })
 
     test('Phase 0 names the folder it could not read, and the run goes on', async t => {
@@ -158,7 +161,7 @@ describe(
         scopeRevision: run.scopeRevision,
       }
       using _locked = lock(reposDir)
-      await execution.reconPlanner.prepareRunForV9(run, task)
+      await execution.reconPlanner.prepareRunForV9(run, task, approvedOriginsSet(run))
       const [discovery] = eventsOf(storage, runId, 'phase0.discovery')
       const { staticWorkspace } = discovery!.detail as {
         staticWorkspace: { unreadable: object } | null

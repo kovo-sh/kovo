@@ -30,6 +30,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { consume, handed } from './helpers/wire-chain.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 /** Target-produced chain value (lowercase hex): the loopback target issues it on `/issue`. */
@@ -65,7 +66,7 @@ function harness(
     runId: 'run-chain-ablation',
     targetOrigin: ORIGIN,
     send: async (persona, req, _signal, custody) => {
-      if (wire && req.leaseToken !== undefined) wire.barrier.snapshotLease(req.leaseToken)
+      if (wire && req.leaseToken !== undefined) valueOf(wire.barrier.snapshotLease(req.leaseToken))
       if (wire?.throttle(req)) throw new BrokerThrottled(ORIGIN, 1, 'test cooldown')
       if (isCut(req)) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
       const call: SendCall = { persona, req, custody, startedAt: ++clock, finishedAt: 0 }

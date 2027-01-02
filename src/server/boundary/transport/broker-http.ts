@@ -31,8 +31,9 @@ import {
 } from './request-admission.ts'
 import { createExchangeCtx, runExchangePipeline } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks, ExchangeRequest } from './spi.ts'
-import { type Result, unwrapOrThrow } from '../../core/fx/index.ts'
+import { isOk, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import type { HeldBack } from './broker-errors.ts'
+import type { NoOriginTurn } from './origin-quiesce-barrier.ts'
 import { BrokerAdmissionBase } from './broker-admission.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import type { SessionJar } from './broker-jar.ts'
@@ -434,7 +435,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     hop: { readonly url: URL; readonly initialOrigin: string },
     method: string,
     signal: AbortSignal,
-  ): Promise<QuiesceHopGrant> {
+  ): Promise<Result<QuiesceHopGrant, NoOriginTurn>> {
     const origin = hop.url.origin
     const admitted = await this.originQuiesce.enterHop({
       ...{ runKey: this.resolveScopeRunKey(req, grant), origin, workerId: quiesceWorkerId(req) },
@@ -443,7 +444,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       mutating: this.isMutatingMethod(method, req.body),
       ...{ signal, forkDial: req.forkDial ?? null },
     })
-    if (req.askedBy) admitted.outliveLease()
+    if (req.askedBy && isOk(admitted)) admitted.value.outliveLease()
     return admitted
   }
 

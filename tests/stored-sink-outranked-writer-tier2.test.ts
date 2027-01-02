@@ -11,6 +11,7 @@
  *   - an AuthZ lead on the same page load keeps its own review beside it, and two AuthZ leads still fold to one;
  *   - an escaping defect convicts there and on no access-control review; an intended markup editor acquits.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
@@ -278,11 +279,11 @@ const REPLY = {
 }
 const ESCAPING = {
   ...REPLY,
-  confidence: 'high',
+  ...statedAs('high'),
 }
 const EDITOR = {
   ...REPLY,
-  confidence: 'open',
+  ...statedAs('open'),
 }
 const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 

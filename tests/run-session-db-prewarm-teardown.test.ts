@@ -28,6 +28,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 test('dispose resolves only after the DB prewarm child it aborted has exited', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-db-prewarm-teardown-'))
@@ -80,14 +81,19 @@ fs.writeFileSync(${JSON.stringify(started)}, '')
     storage.run(runId),
   )
   const open = () =>
-    openRunSession(graph, storage.run(runId), {
-      kind: 'null',
-      worker: { title: 'prewarm teardown', objective: 'close while the DB prewarm runs' },
-    })
+    openRunSession(
+      graph,
+      storage.run(runId),
+      {
+        kind: 'null',
+        worker: { title: 'prewarm teardown', objective: 'close while the DB prewarm runs' },
+      },
+      sourceDirOf(storage, runId),
+    )
   const away = join(dir, 'source-away')
   renameSync(repoDir, away)
   const workers = storage.workerList(runId).length
-  assert.throws(open, { name: 'RunIntakeRefusedError', code: 'source_missing' })
+  assert.throws(open, { code: 'source_missing' })
   assert.equal(storage.workerList(runId).length, workers, 'a session without source opens nothing')
   renameSync(away, repoDir)
   const session = open()

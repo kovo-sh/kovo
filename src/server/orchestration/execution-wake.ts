@@ -3,7 +3,6 @@
  * reconciles tracked runs, dispatches pending retests and drives every runnable run into its current phase.
  */
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
-import { scanTargetRefusal } from '../../domain/project-inputs.ts'
 import { WAKE_STEP_FAILED_EVENT_KIND } from '../../shared/run-events.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts'
@@ -24,13 +23,12 @@ import {
   trackMaintenance,
 } from './execution-run-lifecycle.ts'
 import {
-  approvedOriginsSet,
   authorize,
   currentCoordinator,
-  requireRunIntake,
-  requireRunTargets,
-  retiredModeRefusal,
-  RunIntakeRefusedError,
+  refuseRunIntake,
+  runIntakeOf,
+  runTargetsOf,
+  type IntakeRefusal,
 } from './execution-grants.ts'
 import {
   ensureEffectiveConfigRecorded,
@@ -281,18 +279,11 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
     .workerList(run.id)
     .filter(w => w.phase === 'retest' && w.status === 'queued')
   // A retest asks only approved origins, and needs no source. Its run has ended: a refusal fails the retest alone.
-  const retiredMode = retiredModeRefusal(run)
-  const outside = scanTargetRefusal(approvedOriginsSet(run))
-  const refusal =
-    retiredMode !== null
-      ? ({ code: 'mode_retired', message: retiredMode } as const)
-      : outside !== null
-        ? ({ code: 'target_not_local_lab', message: outside } as const)
-        : null
+  const targets = runTargetsOf(run)
   for (const worker of retests) {
     if (ctx.active.has(worker.id)) continue
-    if (refusal === null) startRetestWorker(ctx, run, worker)
-    else refuseRetest(ctx, run, worker, refusal)
+    if (targets.ok) startRetestWorker(ctx, run, worker)
+    else refuseRetest(ctx, run, worker, targets.error)
   }
 }
 
@@ -300,7 +291,7 @@ function refuseRetest(
   ctx: ExecutionContext,
   run: Run,
   worker: Assignment,
-  { code, message }: Readonly<Pick<RunIntakeRefusedError, 'code' | 'message'>>,
+  { code, message }: IntakeRefusal,
 ): void {
   ctx.storage.transaction(() => {
     const failed = ctx.storage.sendWorker(worker.id, OnWorker.Fail(), { outcome: message })
@@ -392,8 +383,14 @@ function driveRunnableRun(
     }
   }
 
-  // Before the sign-in below or a verification sends a request. A live session keeps the source it opened with.
-  if (!ctx.threatModeling.has(run.id) && !admitRunIntake(ctx, run)) return
+  // Before the sign-in below or a verification sends a request. A live session keeps the source it opened with, and a
+  // verification replays requests and reads none.
+  const needsSource = phaseRequiresLlmProfiles(run) && !ctx.threatModeling.has(run.id)
+  const targets = needsSource ? runIntakeOf(ctx.storage, run) : runTargetsOf(run)
+  if (!targets.ok) {
+    refuseRunIntake(ctx.storage, run.id, targets.error)
+    return
+  }
 
   const actor = ctx.ensureRunActor(run)
   const desiredState = deriveRunActorState(run)
@@ -453,7 +450,7 @@ function driveRunnableRun(
       trackMaintenance(ctx, goOn)
       return
     }
-    ctx.driveVerification(run)
+    ctx.driveVerification(run, targets.value)
     return
   }
 }
@@ -463,25 +460,6 @@ function loadWakeProfiles(ctx: ExecutionContext): WakeProfileLoad {
     return { ok: true, resolution: resolveRuntimeModelProfiles(ctx.storage) }
   } catch (error) {
     return { ok: false, error }
-  }
-}
-
-/** Whether the run may start or go on; one that may not is failed with the refusal. Any other fault is the wake step's to report. */
-function admitRunIntake(ctx: ExecutionContext, run: Run): boolean {
-  try {
-    if (phaseRequiresLlmProfiles(run)) requireRunIntake(ctx.storage, run)
-    else requireRunTargets(run) // a verification replays requests and reads no source
-    return true
-  } catch (error) {
-    if (!(error instanceof RunIntakeRefusedError)) throw error
-    const { code, message } = error
-    const fail = () => {
-      ctx.storage.setStatus(run, 'failed')
-      ctx.storage.event(run.id, 'threat_model.failed', message, { code })
-      ctx.storage.writeReport(ctx.storage.run(run.id), true)
-    }
-    ctx.storage.lostAnswers.endBeforeForcing(run.id, () => ctx.storage.transaction(fail))
-    return false
   }
 }
 

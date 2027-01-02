@@ -30,7 +30,7 @@ type Phase0Grant = Pick<ReturnType<ExecReconPlannerHost['buildGrant']>, 'grant' 
 export type Phase0Context = Phase0Grant & {
   job: Active
   claimed: Assignment
-  approvedOrigins: Set<string>
+  approvedOrigins: ReadonlySet<string>
   reposDir: string | undefined
 }
 /** `phase0RootExchanges`: root `GET /` exchanges recorded by Phase-0, reused by the baseline capture. */

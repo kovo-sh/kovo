@@ -37,6 +37,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -60,19 +61,25 @@ describe('origin quiesce barrier: read-only hold deadline', () => {
       workerId: 'w',
       signal: null,
     })
-    const held = barrier.holdDeadlineMs(token)
+    const held = valueOf(barrier.holdDeadlineMs(token))
     assert.equal(held.kind, 'holding')
     if (held.kind !== 'holding') return
     assert.ok(held.deadlineMs >= before + 40 && held.deadlineMs <= performance.now() + 40)
     // Read-only: the read neither re-arms nor releases the hold.
-    assert.deepEqual(barrier.holdDeadlineMs(token), held)
-    assert.equal(barrier.snapshotLease(token).holdsExclusive, true)
+    assert.deepEqual(valueOf(barrier.holdDeadlineMs(token)), held)
+    assert.equal(valueOf(barrier.snapshotLease(token)).holdsExclusive, true)
     const unheld = barrier.openLease({ origin: ORIGIN, workerId: 'other' })
-    assert.deepEqual(barrier.holdDeadlineMs(unheld), { kind: 'not_holding', state: 'open' })
+    assert.deepEqual(valueOf(barrier.holdDeadlineMs(unheld)), {
+      kind: 'not_holding',
+      state: 'open',
+    })
     await new Promise(resolve => setTimeout(resolve, 60))
-    assert.deepEqual(barrier.holdDeadlineMs(token), { kind: 'not_holding', state: 'revoked' })
+    assert.deepEqual(valueOf(barrier.holdDeadlineMs(token)), {
+      kind: 'not_holding',
+      state: 'revoked',
+    })
     barrier.releaseLease(token)
-    assert.throws(() => barrier.holdDeadlineMs(token), /unknown_lease/)
+    assert.equal(failureOf(barrier.holdDeadlineMs(token)).code, 'unknown_lease')
   })
 })
 

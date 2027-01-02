@@ -4,6 +4,7 @@
  */
 import { isErr, mapResult, type Result } from '../../core/fx/result.ts'
 import type { SlotRefusal } from './broker-errors.ts'
+import type { NoOriginTurn } from './origin-quiesce-barrier.ts'
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { PersonaHopStanding } from './persona-session-window.ts'
@@ -548,19 +549,19 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
 
   /**
    * The turn of such a write at its origin, as every write takes one: resolves once no other worker holds the origin, and keeps each
-   * exclusive hold waiting until the returned release, which may be called twice. Rejects with an `OriginQuiesceError`.
+   * exclusive hold waiting until the returned release, which may be called twice. An `Err` when the turn does not come.
    */
   async enterPageWrite(
     write: Pick<BrokerHttpRequest, 'origin' | 'runId' | 'assignmentId' | 'leaseToken'>,
     grant: Pick<Grant, 'scopePolicy'>,
     signal: AbortSignal,
-  ): Promise<() => void> {
-    const { release } = await this.originQuiesce.enterHop({
+  ): Promise<Result<() => void, NoOriginTurn>> {
+    const turn = await this.originQuiesce.enterHop({
       ...{ runKey: this.resolveScopeRunKey(write, grant), origin: write.origin },
       ...{ workerId: quiesceWorkerId(write), leaseToken: write.leaseToken ?? null },
       ...{ mutating: true, signal, forkDial: null },
     })
-    return release
+    return mapResult(turn, ({ release }) => release)
   }
 
   /** What to end with each run: the page's writes that have left (`untilRunEnds`). */

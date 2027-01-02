@@ -2,11 +2,9 @@
  * C27-E14 generic multi-tenant persona & custody-sentinel provisioner for local-lab targets.
  *
  *   1. After seeding, `provisionLabPersonasAndCustody` joins the seeded personas with the per-run FS custody
- *      sentinels, records counts-only provenance metadata for the run, and emits
- *      `lab.oss_onboard.personas_and_custody_seeded`.
+ *      sentinels and emits counts-only provenance metadata as `lab.oss_onboard.personas_and_custody_seeded`.
  *   2. The same call records who belongs to which organisation (`account-standing.ts`); the run's prove host reads it
  *      (`readAccountStanding`). The event names only whether that record is complete, or why not.
- *   3. `SessionStaticSurface` reads that metadata (`readLabProvisioning`) on lab runs.
  *
  * Secret-free: metadata carries counts and sha256 fingerprints only (never persona secrets, canaries, or sentinels).
  * Entries live exactly as long as the lab target: `LabRunner` forgets them on stop and on failed starts.
@@ -28,20 +26,15 @@ export interface LabProvisioningMetadata {
   readonly custodyFingerprints: readonly string[]
 }
 
-interface LabProvisioningEntry {
-  readonly metadata: LabProvisioningMetadata
-  readonly standing: AccountStanding
-}
-
-/** Lab-scoped provenance store: one entry per LIVE lab target, dropped by `LabRunner` on stop / failed start. */
+/** Lab-scoped store of who belongs where: one entry per LIVE lab target, dropped by `LabRunner` on stop / failed start. */
 class LabProvisioningStore {
-  private readonly byLab = new Map<string, LabProvisioningEntry>()
+  private readonly byLab = new Map<string, AccountStanding>()
 
-  set(runId: string, entry: LabProvisioningEntry): void {
-    this.byLab.set(runId, entry)
+  set(runId: string, standing: AccountStanding): void {
+    this.byLab.set(runId, standing)
   }
 
-  get(runId: string): LabProvisioningEntry | undefined {
+  get(runId: string): AccountStanding | undefined {
     return this.byLab.get(runId)
   }
 
@@ -68,7 +61,7 @@ function attestedPersonaTopology(
   }
 }
 
-/** Join seeded personas with the FS custody sentinels, record run metadata, and emit the provenance event. */
+/** Join seeded personas with the FS custody sentinels, record the run's account standing, and emit the provenance event. */
 export function provisionLabPersonasAndCustody(input: {
   runId: string
   seeded: readonly SeededPersonaSummary[]
@@ -92,7 +85,7 @@ export function provisionLabPersonasAndCustody(input: {
     seededAccounts: input.seeded.map(p => p.handle),
     operatorAccounts: input.operatorAccounts,
   })
-  liveLabProvisioning.set(input.runId, { metadata, standing })
+  liveLabProvisioning.set(input.runId, standing)
   input.emit?.(
     'lab.oss_onboard.personas_and_custody_seeded',
     `Lab seeded ${metadata.personas} persona(s) across ${metadata.tenants} tenant(s); ` +
@@ -106,17 +99,12 @@ export function provisionLabPersonasAndCustody(input: {
   return metadata
 }
 
-/** Provisioning metadata of a live lab run (`undefined` on non-lab runs or once the lab stopped). */
-export function readLabProvisioning(runId: string): LabProvisioningMetadata | undefined {
-  return liveLabProvisioning.get(runId)?.metadata
-}
-
 /** Who belongs to which organisation in a live run; a run nothing was set up for is `incomplete`. */
 export function readAccountStanding(runId: string): AccountStanding {
-  return liveLabProvisioning.get(runId)?.standing ?? incompleteStanding('no_set_up_record')
+  return liveLabProvisioning.get(runId) ?? incompleteStanding('no_set_up_record')
 }
 
-/** Drop a run's metadata (lab stop / failed start). */
+/** Drop a run's record (lab stop / failed start). */
 export function forgetLabProvisioning(runId: string): void {
   liveLabProvisioning.forget(runId)
 }

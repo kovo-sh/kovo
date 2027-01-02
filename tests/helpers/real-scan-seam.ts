@@ -37,7 +37,7 @@ import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove
 import { holdEnv } from './env-hold.ts'
 import { realGrant, type RealGrantSetup } from './real-grant.ts'
 import { createTestSeamBridgeState } from './seam-test-factory.ts'
-import { mountSourceRepo } from './source-repo.ts'
+import { mountSourceRepo, sourceDirOf } from './source-repo.ts'
 
 export interface RealScanSetup extends RealGrantSetup {
   /** The run's money in dollars; the store's default when absent. */
@@ -81,10 +81,15 @@ export function realScanSeam(t: Pick<TestContext, 'after'>, setup: RealScanSetup
   const { id } = granted.run
   if (budgetUsd !== undefined) stored.store.updateRun(id, { budgetUsd })
   const run = stored.store.run(id)
-  session = openRunSession(graph, run, {
-    kind: 'null',
-    worker: { title: 'Scan', objective: 'Scan the target' },
-  })
+  session = openRunSession(
+    graph,
+    run,
+    {
+      kind: 'null',
+      worker: { title: 'Scan', objective: 'Scan the target' },
+    },
+    sourceDirOf(graph.storage, run.id),
+  )
   const live = {
     ...buildV9LiveSeam(session, { kind: 'disabled_no_llm' }),
     ...sessionSeamRunFields(session, {

@@ -5,6 +5,7 @@
  * Scripted is only what is outside: the app and its copies on 127.0.0.1, the container engine, the proofs the agents would
  * write, and the model server. The model convicts every case but one whose file says that no change was observed.
  */
+import { statedAs } from './stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -34,6 +35,7 @@ import { placeRun } from './place-run.ts'
 import { backendOf, modelServer } from './post-loop-close.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
+import { sourceDirOf } from './source-repo.ts'
 
 /** A signed-in JSON request to `/api/<kind>/<id>`; `op` is `<METHOD> <kind>`. */
 interface AppRequest {
@@ -69,10 +71,10 @@ interface ReviewedRunSetup {
 export const CASE =
   'The list shows a user only the notes of their own team, but this route asks nothing.'
 const cite = (line: number) => ({ path: 'src/app.js', startLine: line, endLine: line })
-const CONVICTS = { reasoning: CASE, confidence: 'high', citations: [cite(1), cite(2)] }
+const CONVICTS = { reasoning: CASE, ...statedAs('high'), citations: [cite(1), cite(2)] }
 /** How a case file states a write that was answered `2xx` and that nothing recorded shows the effect of. */
 export const NO_CHANGE_SEEN = 'answer with no observed change (host-recorded)'
-const ACQUITS = { reasoning: 'Nothing shows a change.', confidence: 'open', citations: [cite(1)] }
+const ACQUITS = { reasoning: 'Nothing shows a change.', ...statedAs('open'), citations: [cite(1)] }
 
 const tokenOf = (handle: string): string => `token-of-${handle}-41c79f1c`
 const nothing = async (): Promise<void> => undefined
@@ -207,7 +209,12 @@ export async function reviewedRun(t: TestContext, setup: ReviewedRunSetup) {
       }
     },
   }
-  await runRunSession(graph, storage.run(runId), createLlmTurnSource(undefined, agents))
+  await runRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(undefined, agents),
+    sourceDirOf(storage, runId),
+  )
   // The product ends a run whose agents threw, and reports it.
   const failed = storage.eventsAfter(runId, 0).filter(e => e.kind === 'v9.option7.failed')
   assert.deepEqual(
