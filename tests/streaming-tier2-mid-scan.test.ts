@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { runPhase2Replay } from '../scripts/replay-phase2-on-run.mts'
+import { runPhase2Replay } from '../scripts/lib/phase2-replay.mts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { runRunSession, type RunSession } from '../src/server/orchestration/run-session.ts'
 import {

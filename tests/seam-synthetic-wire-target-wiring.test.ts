@@ -9,7 +9,7 @@ import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, it, type TestContext } from 'node:test'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { EXCHANGE_ID_HEADER } from '../src/server/boundary/egress/gateway-headers.ts'
 import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,

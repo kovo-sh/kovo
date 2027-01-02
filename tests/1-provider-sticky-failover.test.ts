@@ -46,6 +46,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -178,7 +179,7 @@ test('live driver: after two cut streams the next pinned session goes straight t
         { role: 'user', content: 'Dossier.' },
       ],
     }
-    assert.ok((await driver(request)).length > 0)
+    await servedBy(driver(request))
     return provider.requests.slice(from).map(r => r.profileId)
   }
   await runtime.run(async () => {

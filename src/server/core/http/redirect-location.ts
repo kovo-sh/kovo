@@ -18,6 +18,11 @@ import { isAuthRedirectTarget } from './next-flight.ts'
 import type { RedirectEffect, RedirectTargetFact } from './redirect-target-types.ts'
 import { dispatchPairsOf } from './request-dispatch-identity.ts'
 
+/** A redirect a client follows (RFC 9110 §15.4): never a `304`, which revalidates a cached answer. */
+export function isRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+}
+
 /** A `Location` no URL parser reads: the redirect stays visible, its target is never guessed. */
 export const UNPARSABLE_LOCATION = '(unparsable)'
 

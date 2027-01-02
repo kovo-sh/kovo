@@ -49,14 +49,8 @@ import {
   disposeExploreFork,
   FORK_COUNTER,
   hasServedFork,
-  type CheckoutFailure,
   type ForkCheckout,
 } from './prove-fork-checkout.ts'
-import {
-  sealForkSliceAttestation,
-  type AttestedForkIsolation,
-  type ForkIsolationRefusal,
-} from './prove-fork-isolation.ts'
 import { enterForkSentinels, leaveForkSentinels } from './prove-fork-sentinel.ts'
 import {
   activeDialOf,
@@ -446,6 +440,17 @@ export const forkDialWireOf = (dial: HopDial): { readonly forkDial?: RuntimeFork
 export const hopLoginUniverseOf = (dial: HopDial): LoginUniverse =>
   dial.kind === 'fork' ? { kind: 'fork', dial: dial.fork } : CANONICAL_LOGIN
 
+/** The fork scope of one exchange whose prepared hop dialed `dial` (none: the live target). */
+export function forkScopesOf(
+  exchangeId: string,
+  dial: HopDial,
+  session: ForkHopSession,
+): readonly ForkScopedExchange[] {
+  if (dial.kind === 'canonical') return []
+  const { forkId, s0Epoch } = dial.fork
+  return [{ exchangeId, forkId, s0Epoch, role: dial.role, session }]
+}
+
 /** Scope one recorded exchange to the fork its prepared hop dialed, with the session the broker says it rode there. */
 export function recordForkScope(
   state: Pick<RoundState, 'fork'>,
@@ -453,9 +458,7 @@ export function recordForkScope(
   { dial }: { readonly dial: HopDial },
   session: ForkHopSession,
 ): void {
-  if (dial.kind === 'canonical') return
-  const { forkId, s0Epoch } = dial.fork
-  state.fork.scopes.push({ exchangeId, forkId, s0Epoch, role: dial.role, session })
+  state.fork.scopes.push(...forkScopesOf(exchangeId, dial, session))
 }
 
 const ROUND_FORK_SPLIT =
@@ -534,62 +537,6 @@ async function onFork<T>(
  */
 export function enterSettlementFork(state: Pick<RoundState, 'fork'>): void {
   state.fork.send(On.SettlementStarted())
-}
-
-/** How a settling round's move from its main fork to a twin fork ended. */
-export type TwinForkTransition =
-  /** The round dials the twin fork; `main` is the sealed slice its twin slice is sealed beside. */
-  | { readonly kind: 'entered'; readonly main: AttestedForkIsolation; readonly twinForkId: string }
-  /** The main slice cannot be sealed, so nothing was disposed: the round is still on its main fork. */
-  | { readonly kind: 'main_unsealed'; readonly reason: ForkIsolationRefusal }
-  /** The main fork is gone and no twin fork was served: every later hop of the round refuses. */
-  | { readonly kind: 'twin_unavailable'; readonly failure: CheckoutFailure }
-  /** The round released its forks meanwhile. */
-  | { readonly kind: 'released' }
-
-/**
- * Move a settling self-grant round from its main fork to a fresh twin fork of the same `S_0`: seal the main slice, await
- * the main fork's disposal, then check the twin fork out, so the two never run side by side. In between, every hop refuses
- * (`fork_spent`). The twin's checkout replaces the main one on the ledger, so {@link releaseRoundFork} disposes
- * the fork the round is on. A failed disposal throws and enters no twin fork.
- */
-export async function transitionToTwinFork(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'>,
-  state: Pick<
-    RoundState,
-    | 'fork'
-    | 'signal'
-    | 'clock'
-    | 'hostClock'
-    | 'exchanges'
-    | 'explore'
-    | 'round'
-    | 'mints'
-    | 'oobMints'
-  >,
-): Promise<TwinForkTransition> {
-  const ledger = state.fork
-  const { universe } = ledger
-  if (universe.kind !== 'fork_settling')
-    return { kind: 'main_unsealed', reason: 'not_on_proof_fork' }
-  const main = sealForkSliceAttestation(state, null)
-  if (main.kind === 'refused') return { kind: 'main_unsealed', reason: main.reason }
-  universe.roles.close()
-  ledger.send(On.ForkLost())
-  leaveForkSentinels(ledger.sentinels)
-  await universe.fork.dispose()
-  // Re-read after each wait: the round's end may have released its forks meanwhile.
-  const released = (): boolean => state.fork.universe.plan.kind === 'fork_released'
-  if (released()) return { kind: 'released' }
-  const checkout = checkoutFork(core, state)
-  ledger.send(On.CheckoutStarted({ checkout }))
-  const twin = await checkout
-  if (released()) return { kind: 'released' }
-  if (twin.kind !== 'forked') return { kind: 'twin_unavailable', failure: twin.failure }
-  installProveFork(core, state, twin, universe.entry)
-  enterSettlementFork(state)
-  core.onCounter?.(`${FORK_COUNTER}.self_grant_main_fork_disposed_before_twin`)
-  return { kind: 'entered', main, twinForkId: twin.fork.forkId }
 }
 
 /**

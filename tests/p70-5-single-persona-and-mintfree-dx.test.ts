@@ -46,12 +46,12 @@ function surface() {
     return { origin: ORIGIN, method, path }
   }
   const open = () => adapter.tally().open
-  /** The operation rows no other worker holds, as `kovo-board open` lists them to `w1`. */
+  /** The operation rows no worker holds, as `kovo-board open` lists them. */
   const queue = () =>
     adapter
       .frontier()
       .filter((i): i is Extract<FrontierItem, { kind: 'operation' }> => i.kind === 'operation')
-      .filter(i => board.leads.frontierHolderOf(claimOf(i), 'w1') === null)
+      .filter(i => board.leads.frontierHolderOf(claimOf(i)) === null)
       .map(i => i.row)
   return {
     ...{ board, ledger, open, queue },
@@ -186,14 +186,14 @@ describe('the open work keeps one row per operation', () => {
     assert.deepEqual(names(s.queue()), [CANCEL])
   })
 
-  it('a claimed lead on the bare path takes its variants out', () => {
+  it('a claimed lead on the bare path leaves its variants open', () => {
     const s = surface()
     s.source(APPROVE, CANCEL, 'GET /other')
     const anchor = { origin: null, route: operationKey('POST /orders/:id'), oracle: null }
     const { event } = s.board.postLead('w1', 'src', 'x', { kind: 'model_authored' }, anchor)
     const noWire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
     assert.equal(s.board.leads.claim(event.seq, 'w2', noWire).kind, 'claimed')
-    assert.deepEqual(names(s.queue()), ['GET /other'])
+    assert.deepEqual(names(s.queue()), [APPROVE, CANCEL, 'GET /other'])
   })
 
   it('keeps a lone variant, script entries, protocol operations and other methods as they are', () => {

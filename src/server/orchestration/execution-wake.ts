@@ -11,7 +11,6 @@ import type { RunAbortError } from '../run-context.ts'
 import { settleOrReport } from '../run-disposers.ts'
 import type { Assignment, Run } from '../store.ts'
 import { sendAsHolder } from '../assignment-claim.ts'
-import { RunNotFoundError } from '../core/ports/oob-drain.ts'
 import { OnWorker } from '../storage/assignment-machine.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type { ExecutionContext } from './execution-contract.ts'
@@ -104,12 +103,12 @@ export function wakeExecution(ctx: ExecutionContext): void {
   }
 
   // Stop background login-persona session refreshers for any run that paused, stopped, failed, or completed.
-  // As with tracked runs below, only a typed missing-run lookup means the run is gone; any other read fault is
+  // As with tracked runs below, only a missing row means the run is gone; any other read fault is
   // reported and leaves the run's refreshers and in-flight login untouched until a later wake reads it cleanly.
   for (const runId of [...ctx.runAuthStarted.keys()]) {
     wakeStep(ctx, runId, 'persona_auth_reconcile', () => {
-      const current = readRunOrGone(ctx, runId)
-      if (current === 'gone' || current.status !== 'running' || current.phase === 'complete') {
+      const current = ctx.storage.findRun(runId)
+      if (!current.ok || current.value.status !== 'running' || current.value.phase === 'complete') {
         ctx.personaAuth.stopRunRefreshers(runId, 'run')
         ctx.runAuthStarted.delete(runId)
       }
@@ -117,27 +116,24 @@ export function wakeExecution(ctx: ExecutionContext): void {
   }
   for (const [runId, ctrl] of [...ctx.runAuthInFlight.entries()]) {
     wakeStep(ctx, runId, 'persona_auth_reconcile', () => {
-      const current = readRunOrGone(ctx, runId)
-      if (current === 'gone' || current.status !== 'running') ctrl.abort()
+      const current = ctx.storage.findRun(runId)
+      if (!current.ok || current.value.status !== 'running') ctrl.abort()
     })
   }
 
   // Tear down LabRunner containers and dispose RunActors/RunContexts for runs no longer active
   const trackedRunIds = new Set<string>([...ctx.actors.keys(), ...ctx.capabilityVaults.keys()])
   for (const runId of trackedRunIds) {
-    let current: Run
-    try {
-      current = ctx.storage.run(runId)
-    } catch (error) {
-      // Only a typed missing-run lookup means the run is gone; any other read fault leaves the live run untouched.
-      if (error instanceof RunNotFoundError) {
-        wakeStep(ctx, runId, 'run_unavailable_disposal', () => {
-          evictCapabilityVault(ctx, runId)
-          ctx.scheduleRunDisposal(runId, 'canceled', 'run unavailable')
-        })
-      } else reportWakeStepFailure(ctx, runId, 'run_lookup', error)
+    const found = wakeStep(ctx, runId, 'run_lookup', () => ctx.storage.findRun(runId))
+    if (!found) continue // the read failed, which says nothing about the run: it is left untouched
+    if (!found.ok) {
+      wakeStep(ctx, runId, 'run_unavailable_disposal', () => {
+        evictCapabilityVault(ctx, runId)
+        ctx.scheduleRunDisposal(runId, 'canceled', 'run unavailable')
+      })
       continue
     }
+    const current: Run = found.value
     if (
       current.status === 'complete' ||
       current.status === 'failed' ||
@@ -240,16 +236,6 @@ function revokeIfUnauthorized(ctx: ExecutionContext, id: string, job: ExecActive
   ctx.claimRegistry.unregister(id, job.assignment.lease ?? undefined)
   ctx.active.remove(id)
   disposeWorkerSessionClones(ctx, id)
-}
-
-/** Read a run, mapping only a typed missing-run lookup to `'gone'`; every other read fault propagates. */
-function readRunOrGone(ctx: ExecutionContext, runId: string): Run | 'gone' {
-  try {
-    return ctx.storage.run(runId)
-  } catch (error) {
-    if (error instanceof RunNotFoundError) return 'gone'
-    throw error
-  }
 }
 
 /**

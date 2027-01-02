@@ -172,15 +172,19 @@ function scoreOf(score: Score, known: KnownCase): KnownVuln['score'] {
 const DECLARED: ReadonlySet<string> = new Set(['declared_spec', 'served_spec', 'source_attested'])
 
 function declaredRoutes(db: DatabaseSync, runId: string): DeclaredRoute[] {
+  // The page says less without these routes, but everything else it shows is still on record.
+  const unread = (cause: unknown): DeclaredRoute[] => {
+    console.error(`run viewer: the declared routes of run ${runId} cannot be read:`, cause)
+    return []
+  }
   let read: SurfaceCheckpointRead
   try {
     read = readSurfaceCheckpoint({ db, runId })
   } catch (error) {
-    // The page says less without these routes, but everything else it shows is still on record.
-    console.error(`run viewer: the declared routes of run ${runId} cannot be read:`, error)
-    return []
+    return unread(error)
   }
-  if (read.kind !== 'loaded') return []
+  if (read.kind === 'invalid') return unread(read.reason)
+  if (read.kind === 'absent') return []
   return read.surface.operations
     .filter(({ sources }) => sources.some(source => DECLARED.has(source)))
     .map(({ identity: { operation } }) => operation)

@@ -231,7 +231,7 @@ export class RouteLedgerSettlement {
   private readonly counter: (name: string) => void
   private readonly target: CanonicalOrigin
 
-  /** `target`: the origin of a verdict whose probe attests none (a bare `--op "METHOD /path"` names the target). */
+  /** `target`: the origin of a verdict whose probe attests none. */
   constructor(target: CanonicalOrigin, counter: (name: string) => void) {
     this.target = target
     this.counter = counter

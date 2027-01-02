@@ -17,9 +17,10 @@ import {
   type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { isNamedTenant, walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
-import { requestJsonOf } from './prove-csrf-request-view.ts'
+import { requestBodyViewOf, requestJsonOf } from './prove-csrf-request-view.ts'
 import { queryPairsOfPathAndQuery, wireRequestBodyOf } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
@@ -120,7 +121,7 @@ export const pathSegmentsOf = (path: string): string[] =>
     }
   })
 
-/** The values a request's bounded body walk read: all of them, or (`clipped`) only those `seen` before a walk ceiling. */
+/** The values the host read off a request: all of them, or (`clipped`) only those `seen`, with others possibly unread. */
 type RequestValuesReading =
   | { readonly kind: 'complete'; readonly targets: readonly string[] }
   | { readonly kind: 'clipped'; readonly seen: readonly string[] }
@@ -146,14 +147,37 @@ export function requestStringLeaves(ex: RecordedProveExchange): string[] {
 }
 
 /**
- * The decoder's argument values (protocol envelopes unwrapped, GraphQL inline literals included). A request the
- * decoder cannot fully attribute (`decodeSucceeded: false`) or whose args overflow the decoder's selector ceiling
- * contributes no decoded targets.
+ * The decoder's argument values (protocol envelopes unwrapped, GraphQL inline literals included). `null`: the decoder
+ * cannot fully attribute the request (`decodeSucceeded: false`), or its args overflow the decoder's selector ceiling.
  */
-function decodedArgTargets(ex: RecordedProveExchange): readonly string[] {
+function decodedArgTargets(ex: RecordedProveExchange): readonly string[] | null {
   const req = protocolRequestOf(ex)
   const meta = decodeRequestArgsMeta(req, decodeProtocolRequest(req))
-  return extractSelectorValues(meta.args, meta.decodeSucceeded) ?? []
+  return extractSelectorValues(meta.args, meta.decodeSucceeded)
+}
+
+/**
+ * The body values of a request whose arguments the decoder refused. A plain REST body holds its values as sent, so an
+ * absent body, a form (each value of a repeated field is a body string leaf) and a JSON document without a repeated key
+ * are still read whole. A protocol envelope, an encoded or an opaque body may hide any value.
+ */
+function undecodedBodyReading(ex: RecordedProveExchange): RequestValuesReading {
+  const unread: RequestValuesReading = { kind: 'clipped', seen: [] }
+  if (decodedRequestOf(ex).transport !== 'rest') return unread
+  const view = requestBodyViewOf(ex)
+  if (view.kind === 'empty') return { kind: 'complete', targets: [] }
+  if (view.kind !== 'decoded' || headerCI(ex.requestHeaders, 'content-encoding') !== '')
+    return unread
+  if (view.body.format === 'form') return { kind: 'complete', targets: [] }
+  if (requestPayloadOf(ex.requestBody ?? '').kind === 'json_duplicate_key') return unread
+  const scalars: string[] = []
+  const walk = walkJsonBfs(view.body.folded, node => {
+    for (const v of Object.values(node))
+      if (v !== null && typeof v !== 'object') scalars.push(String(v))
+  })
+  return walk.kind === 'complete'
+    ? { kind: 'complete', targets: scalars }
+    : { kind: 'clipped', seen: scalars }
 }
 
 /**
@@ -171,19 +195,24 @@ export const requestTargetsOf = (ex: RecordedProveExchange): string[] => [
   ...pathSegmentsOf(ex.path),
   ...queryValuesOf(ex),
   ...requestStringLeaves(ex),
-  ...decodedArgTargets(ex),
+  ...(decodedArgTargets(ex) ?? []),
 ]
 
 /**
  * {@link requestTargetsOf} for a reader that must not take a missing value as "never sent" (a veto or a uniqueness
- * test): `clipped` says the body walk hit a ceiling, with every value it did see.
+ * test): `clipped` says the body walk hit a ceiling or the arguments were not read in full, with every value seen.
  */
 export function requestTargetsReading(ex: RecordedProveExchange): RequestValuesReading {
-  const body = bodyStringReading(ex)
-  const targets = requestTargetsOf(ex)
-  return body.kind === 'complete'
-    ? { kind: 'complete', targets }
-    : { kind: 'clipped', seen: [...targets, ...body.seen] }
+  const args = decodedArgTargets(ex)
+  const planes: readonly RequestValuesReading[] = [
+    { kind: 'complete', targets: [...pathSegmentsOf(ex.path), ...queryValuesOf(ex)] },
+    bodyStringReading(ex),
+    args === null ? undecodedBodyReading(ex) : { kind: 'complete', targets: args },
+  ]
+  const values = planes.flatMap(p => (p.kind === 'complete' ? p.targets : p.seen))
+  return planes.every(p => p.kind === 'complete')
+    ? { kind: 'complete', targets: values }
+    : { kind: 'clipped', seen: values }
 }
 
 type ActorView = Pick<

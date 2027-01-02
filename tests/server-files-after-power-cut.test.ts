@@ -729,7 +729,7 @@ test('no reader takes an empty, cut-off or changed answer for one, and the same 
 
   for (const file of stored.files) rmSync(file)
   const missing = readersOf(store, 'run-a', stored)
-  assert.deepEqual(missing.bytes, Array(2).fill('BlobMissingError: Artifact not found.'))
+  assert.deepEqual(missing.bytes, Array(2).fill('Error: Artifact not found.'))
   assert.deepEqual(missing.dashboard, {
     ...{ kind: 'truncated', reason: 'blob_unreadable' },
     preview: { clippedText: JSON.stringify({ text }) },

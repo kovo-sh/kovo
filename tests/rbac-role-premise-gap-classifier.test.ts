@@ -6,6 +6,7 @@
  *   - the kernel's own settled absence over checked evidence still classifies `not_applicable`;
  *   - a confirmed verdict and every other reason code classify exactly as before.
  */
+import { decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
@@ -65,7 +66,10 @@ describe('role-premise gap classifier: retryable host gaps stay open', () => {
     assert.equal(rolePremiseGapKeptOpen(ev), true)
     assert.equal(proveGapKindOf(ev), 'host_unarmed')
     assert.deepEqual(proofSettlementStateOf(ev), { kind: 'host_unarmed', outcome: 'open' })
-    const d = proveDispositionOf({ oracle: 'intra_tenant_rbac', opId: 'PATCH /api/me' }, ev)
+    const d = proveDispositionOf(
+      { oracle: 'intra_tenant_rbac' },
+      { ...ev, ...decisiveOn('PATCH /api/me') },
+    )
     assert.equal(d.kind, 'host_unarmed')
     assert.equal(settlesOperation(d), false)
   })

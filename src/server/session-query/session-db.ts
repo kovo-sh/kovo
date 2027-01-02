@@ -6,10 +6,11 @@
  * Returns every assistant turn UNCLIPPED (thinking / text / tool-call arguments / tool-result content verbatim, plus
  * timing, model, usage and cost). Opening never writes: see {@link openReadOnlySqlite}.
  */
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '../../shared/brands.ts'
+import { err, mapResult, ok, type Result } from '../core/fx/result.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
 import { type Option7TurnUsage, readTurnUsage } from '../core/usage/turn-usage.ts'
 import { openReadOnlySqlite } from '../storage/sqlite-read-only.ts'
@@ -21,14 +22,13 @@ import type {
   SessionUsage,
 } from './types.ts'
 
-/** The session DB failed mid-read (locked / corrupt). Carries the cause and the turns read before it failed. */
-export class SessionDbUnreadableError extends Error {
+/** The session DB is there, or may be, and cannot be read: locked, corrupt, or in a folder that may not be opened. */
+export interface SessionDbUnreadable {
+  readonly kind: 'session_db_unreadable'
+  /** What the file system or SQLite threw. */
+  readonly cause: Error
+  /** The turns read before it failed. */
   readonly turnsRead: number
-  constructor(cause: unknown, turnsRead: number) {
-    super('Worker session DB is unreadable.', { cause })
-    this.name = 'SessionDbUnreadableError'
-    this.turnsRead = turnsRead
-  }
 }
 
 /** Host path of a session's durable DB. */
@@ -216,32 +216,37 @@ class TurnBuilder {
 const recordOf = (row: Rec): unknown =>
   typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
 
-/** Opens the file for one `scan`; `turnsRead` says how far it came when SQLite fails mid-read. */
+/**
+ * Opens the file for one `scan` and answers whether there is such a file; `turnsRead` says how far the scan came when it
+ * failed. Node, SQLite and the file system give each of their errors a `code`; one without is a bug of ours and is thrown.
+ */
 function scanEntries(
   path: string,
   turnsRead: () => number,
   scan: (db: DatabaseSync) => void,
-): void {
+): Result<boolean, SessionDbUnreadable> {
   let db: DatabaseSync | undefined
   try {
+    if (statSync(path, { throwIfNoEntry: false }) === undefined) return ok(false)
     db = openReadOnlySqlite(path)
     scan(db)
-  } catch (err) {
-    throw new SessionDbUnreadableError(err, turnsRead())
+    return ok(true)
+  } catch (cause) {
+    if (!(cause instanceof Error && 'code' in cause)) throw cause
+    return err({ kind: 'session_db_unreadable', cause, turnsRead: turnsRead() })
   } finally {
     db?.close()
   }
 }
 
-/**
- * Read one session DB in commit order. `absent` when the file does not exist; throws {@link SessionDbUnreadableError}
- * when SQLite fails mid-read (never a partial transcript).
- */
-export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRead {
+/** Read one session DB in commit order: `absent` when there is no such file, and never a partial transcript. */
+export function readSessionDb(
+  dataDir: string,
+  sessionId: SessionId,
+): Result<SessionRead, SessionDbUnreadable> {
   const path = sessionDbPath(dataDir, sessionId)
-  if (!existsSync(path)) return { kind: 'absent', path }
   const builder = new TurnBuilder()
-  scanEntries(
+  const scanned = scanEntries(
     path,
     () => builder.turnsRead,
     db => {
@@ -251,23 +256,22 @@ export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRea
         builder.add(row, recordOf(row))
     },
   )
-  return builder.read(path)
+  return mapResult(scanned, found => (found ? builder.read(path) : { kind: 'absent', path }))
 }
 
 /**
  * The rows of each of `refs`, one result per ref in the same order, from one pass over the file. Each turn is read as if
- * alone: a call ID that two turns share never mixes their results. Throws as {@link readSessionDb} does.
+ * alone: a call ID that two turns share never mixes their results.
  */
 export function readSessionTurns(
   dataDir: string,
   sessionId: SessionId,
   refs: readonly SessionTurnRef[],
-): SessionRead[] {
+): Result<SessionRead[], SessionDbUnreadable> {
   const path = sessionDbPath(dataDir, sessionId)
-  if (!existsSync(path)) return refs.map(() => ({ kind: 'absent', path }))
   const keys = refs.map(({ branchId, branchTurn }) => turnKey(branchId, branchTurn))
   const builders = new Map(keys.map(key => [key, new TurnBuilder()]))
-  scanEntries(
+  const scanned = scanEntries(
     path,
     () => [...builders.values()].reduce((sum, { turnsRead }) => sum + turnsRead, 0),
     db => {
@@ -285,5 +289,7 @@ export function readSessionTurns(
       }
     },
   )
-  return keys.map(key => builders.get(key)!.read(path))
+  return mapResult(scanned, found =>
+    keys.map(key => (found ? builders.get(key)!.read(path) : { kind: 'absent', path })),
+  )
 }

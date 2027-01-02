@@ -666,6 +666,8 @@ export interface RoundExecutionResult {
   readonly failedStage?: string | undefined
   readonly reasonCode: string
   readonly errorClass?: ProofScriptErrorClass | undefined
+  /** Set only by `settlementTransportRejection`: the transport's own code of the failed settlement send. */
+  readonly sendCode?: string | undefined
   readonly hint?: string | undefined
   /** The settlement's closed typed witness family (`prove-reject-facts-types.ts`); absent: none attached yet. */
   readonly facts?: RoundRejectFacts | undefined

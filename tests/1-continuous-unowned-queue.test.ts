@@ -2,7 +2,7 @@
  * The run's one list of open operations, and no failover of an oversized prompt (Rung 1, hermetic, `$0`, < 10s):
  *   1. `kovo-board open` names every operation with an open proof family, unclipped and in first-seen order, `3xx`
  *      served and unsent source routes included;
- *   2. the production engine serves it, a claimed lead takes its operation out, and `finish_scan` is never held by it;
+ *   2. the production engine serves it, a claimed lead leaves its operation open, and `finish_scan` is never held by it;
  *   3. the real turn driver never sends a prompt that overflowed one window to a profile with the same or a smaller one.
  */
 import assert from 'node:assert/strict'
@@ -28,6 +28,7 @@ import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const at = toCanonicalOrigin(ORIGIN)!
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
@@ -102,7 +103,7 @@ function surface() {
       adapter
         .frontier()
         .filter((i): i is Extract<FrontierItem, { kind: 'operation' }> => i.kind === 'operation')
-        .filter(i => [null, reader].includes(board.leads.frontierHolderOf(claimOf(i), reader)))
+        .filter(i => [null, reader].includes(board.leads.frontierHolderOf(claimOf(i))))
         .map(i => i.row),
   }
 }
@@ -175,7 +176,7 @@ describe('the open operations', () => {
     assert.deepEqual(open(), [])
   })
 
-  it('a claimed lead takes its operation out until its holder stops', () => {
+  it('a claimed lead never takes its operation out, a claimed row does until its holder stops', () => {
     const s = surface()
     s.answer('PATCH /orders/7', 'mia', 200)
     s.answer('GET /orders', 'mia', 200)
@@ -184,6 +185,10 @@ describe('the open operations', () => {
     assert.equal(s.open().length, 2, 'an open lead has no owner')
     const noWire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
     assert.equal(s.board.leads.claim(event.seq, 'w2', noWire).kind, 'claimed')
+    assert.equal(s.open().length, 2, 'a claimed lead holds no row')
+    const row = { kind: 'operation', origin: at, route: anchor.route } as const
+    const claim = { ...row, wireObservedServedIdParams: [] }
+    assert.equal(s.board.leads.claimFrontier(claim, 'w2', noWire).kind, 'claimed')
     assert.deepEqual(opsOf(s.open()), ['GET /orders'])
     assert.equal(s.open('w2').length, 2, 'its holder still sees it')
     const cause = { kind: 'session_ended', status: 'finished' } as const
@@ -273,11 +278,9 @@ describe('context_overflow failover in the turn driver', () => {
     }
     let ended = 'served'
     await runtime.run(async () => {
-      try {
-        await driver(request)
-      } catch (err) {
-        ended = (err as { kind?: string }).kind ?? String(err)
-      }
+      const turn = await driver(request)
+      if (isErr(turn))
+        ended = turn.error.kind === 'provider_failed' ? turn.error.failure.kind : turn.error.kind
     })
     return { dialed: provider.requests.map(r => r.profileId), ended }
   }

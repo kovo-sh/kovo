@@ -57,6 +57,7 @@
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
 import { isErr } from '../../core/fx/result.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isRedirectStatus } from '../../core/http/redirect-location.ts'
 import {
   alsoFailedGatesOf,
   outsiderArmIdsOf,
@@ -89,7 +90,6 @@ import {
   citeControl,
   type ControlSender,
   isDenialStatus,
-  isRedirectStatus,
 } from './exported-artifact-control-citation.ts'
 import {
   outsiderGotOwnExport,

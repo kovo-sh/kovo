@@ -36,6 +36,7 @@ import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 import { sourceRepoPort } from './helpers/source-repo.ts'
+import { err } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -174,7 +175,7 @@ describe('signal forwarding through the LLM ports', () => {
         contextWindow: 128_000,
         turnDriver: async req => {
           got.push(req)
-          return [] // a refused (aborted) turn
+          return err({ kind: 'stopped' })
         },
       },
       () => {},

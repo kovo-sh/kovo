@@ -97,7 +97,7 @@ function surface() {
     line: (op: string) => {
       const found = frontierItemNamed(adapter.frontier(), op)
       assert.equal(found.kind, 'found', op)
-      return found.kind === 'found' ? renderFrontierItem(found.item, 'open') : ''
+      return found.kind === 'found' ? renderFrontierItem(found.item, { kind: 'open' }) : ''
     },
   }
 }

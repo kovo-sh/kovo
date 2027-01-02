@@ -12,10 +12,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import { parseSeedRecipe, type SeedRecipeStep } from '../src/domain/seed-recipe.ts'
 import type { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
-import { applySeedRecipe, SeedApplyDriftError } from '../src/server/runtime/lab/seed-apply.ts'
+import { applySeedRecipe } from '../src/server/runtime/lab/seed-apply.ts'
 import { createSeedSymbolicRecorder } from '../src/server/runtime/lab/seed-symbolic-recorder.ts'
 import { verifySeededState } from '../src/server/runtime/lab/seed-verify.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -139,16 +140,11 @@ async function replay(origin: string, value: unknown) {
     baseOrigin: origin,
     signal: AbortSignal.timeout(3000),
   })
-  return verifySeededState(state)
-}
-
-function driftOf(err: unknown): SeedApplyDriftError {
-  assert.ok(err instanceof SeedApplyDriftError, String(err))
-  return err
+  return verifySeededState(seedOk(state))
 }
 
 function draftAndStep(step: Record<string, unknown>) {
-  const parsed = parseSeedRecipe(recipe('/me', [step]))
+  const parsed = seedOk(parseSeedRecipe(recipe('/me', [step])))
   const { boot, personas, objects } = parsed
   return { step: parsed.steps[0] as SeedRecipeStep, draft: { boot, personas, objects } }
 }
@@ -184,13 +180,13 @@ describe('C57 rung-3 auth carriers vs security-policy response headers', () => {
     const detail = 'got 401 (sent cookies: none; sent headers: none) DENY nosniff application/json'
     assert.equal(recorder.redact(detail), detail)
     // A recipe that names ordinary media types compiles (the leak scan only sees genuine carriers).
-    const compiled = recorder.compile(PIN, draftAndStep(login).draft, ['login-alice'])
+    const compiled = seedOk(recorder.compile(PIN, draftAndStep(login).draft, ['login-alice']))
     assert.match(compiled.recipeText, /"content-type": "application\/json"/)
   })
 
   it('a real Set-Cookie session replays whoami 200; a missing carrier drifts with JSON-array carrier names', async t => {
     const origin = await startApp(t)
-    const report = await replay(origin, recipe('/me', [signup, login]))
+    const report = seedOk(await replay(origin, recipe('/me', [signup, login])))
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 1)
     assert.match(report.principals.get('alice') ?? '', /^u[0-9a-f]{6}$/)
 
@@ -206,37 +202,31 @@ describe('C57 rung-3 auth carriers vs security-policy response headers', () => {
       captured: [],
       cookies: [],
     })
-    await assert.rejects(replay(origin, recipe('/me', [signup])), (err: unknown) => {
-      const drift = driftOf(err)
-      assert.equal(drift.reason, 'STATUS_MISMATCH')
-      assert.equal(drift.path, '$.personas[0].whoami')
-      const message = recorder.redact(drift.message)
-      assert.match(message, /got 401 \(sent cookies: \[\]; sent headers: \["accept"\]\)/)
-      assert.ok(!message.includes('[header:'), message)
-      return true
-    })
+    const drift = seedDriftOf(await replay(origin, recipe('/me', [signup])))
+    assert.equal(drift.reason, 'STATUS_MISMATCH')
+    assert.equal(drift.path, '$.personas[0].whoami')
+    const message = recorder.redact(drift.detail)
+    assert.match(message, /got 401 \(sent cookies: \[\]; sent headers: \["accept"\]\)/)
+    assert.ok(!message.includes('[header:'), message)
   })
 })
 
 describe('C57 rung-3 non-JSON whoami', () => {
   it('drifts with status, content type, size, and the carriers it sent', async t => {
     const origin = await startApp(t)
-    await assert.rejects(replay(origin, recipe('/app/me', [signup, login])), (err: unknown) => {
-      const drift = driftOf(err)
-      assert.equal(drift.stage, 'whoami')
-      assert.equal(drift.reason, 'CAPTURE_UNRESOLVED')
-      assert.equal(drift.path, '$.personas[0].whoami')
-      assert.match(
-        drift.message,
-        /response body is not JSON \(HTTP 200; content-type text\/html; charset=utf-8; \d+ bytes; sent cookies: \["sid"\]; sent headers: \["accept"\]\)/,
-      )
-      return true
-    })
+    const drift = seedDriftOf(await replay(origin, recipe('/app/me', [signup, login])))
+    assert.equal(drift.stage, 'whoami')
+    assert.equal(drift.reason, 'CAPTURE_UNRESOLVED')
+    assert.equal(drift.path, '$.personas[0].whoami')
+    assert.match(
+      drift.detail,
+      /response body is not JSON \(HTTP 200; content-type text\/html; charset=utf-8; \d+ bytes; sent cookies: \["sid"\]; sent headers: \["accept"\]\)/,
+    )
   })
 
   it('declares JSON intent: a content-negotiating whoami answers its API representation', async t => {
     const origin = await startApp(t)
-    const report = await replay(origin, recipe('/negotiated/me', [signup, login]))
+    const report = seedOk(await replay(origin, recipe('/negotiated/me', [signup, login])))
     assert.equal(report.counters['seed.verify.whoami_distinct_ok'], 1)
   })
 })

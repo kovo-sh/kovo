@@ -18,7 +18,11 @@ import { simWorkerBackend } from './sim/sim-engine-exec.ts'
 import { setupApprovedRun, startHttpFixture } from './v4-tier-helpers.ts'
 
 /** A real scan of a loopback app, without accounts or a browser (tier 1). Its model answers once `release()` was called. */
-async function heldScan(t: TestContext, refuses: (body: string) => boolean = () => false) {
+async function heldScan(
+  t: TestContext,
+  refuses: (body: string) => boolean = () => false,
+  outputCostPerMtok = 0,
+) {
   // First of all teardowns: what runs on the store stops, then the store closes.
   const engines: Execution[] = []
   const { store } = realRunStore(close =>
@@ -65,7 +69,7 @@ async function heldScan(t: TestContext, refuses: (body: string) => boolean = () 
       endpoint: synth.baseUrlFor(DEFAULT_SYNTH_SESSION).replace(synth.url, front.origin),
       ...{ priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4096 },
       ...{ thinkingLevel: 'low', roleAffinity: 'any' },
-      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok },
     },
     store,
     { skipConnectionCheck: true },
@@ -135,6 +139,9 @@ const repliesTo = (store: Store, runId: string, stepId: string) =>
 const statusOf = (store: Store, runId: string, stepId: string) =>
   store.listChainSteps(runId).find(s => s.id === stepId)?.status
 
+const whyUnavailable = (store: Store, runId: string) =>
+  store.eventsAfter(runId, 0).find(e => e.kind === 'coordinator.unavailable')!.detail
+
 test('an answered follow-up is closed, with the answer under it', async t => {
   const { store, runId, release, nextAsk, engineOn } = await heldScan(t)
   store.command({ requestId: randomUUID(), runId, action: 'inject_hint', hint: HINT })
@@ -183,4 +190,24 @@ test('a follow-up the model cannot be reached for says so', async t => {
   await unavailable
   assert.equal(statusOf(store, runId, step.id), 'model_failure')
   assert.match(repliesTo(store, runId, step.id)[0]?.content ?? '', /could not reach the model/)
+  const { failureKind, status, retryable } = whyUnavailable(store, runId)
+  assert.deepEqual([failureKind, status, retryable], ['auth', 401, false])
+})
+
+test('a follow-up the budget no longer pays for says so, not that the model is out of reach', async t => {
+  const { store, runId, asks, release, engineOn } = await heldScan(t, undefined, 1)
+  store.command({ requestId: randomUUID(), runId, action: 'inject_hint', hint: HINT })
+  const [step] = store.listChainSteps(runId)
+  assert.ok(step)
+  const { budgetUsd } = store.run(runId)
+  store.recordLlmSpend(runId, { usd: budgetUsd - 0.0001 })
+  const unavailable = next(store, runId, /^coordinator\.unavailable$/)
+  await engineOn().start()
+  release()
+  await unavailable
+  assert.ok(!asks.some(body => body.includes(HINT)), 'nothing was sent')
+  const said = repliesTo(store, runId, step.id)[0]?.content ?? ''
+  assert.match(said, /^What is left of this scan’s budget does not pay for an answer\. /)
+  assert.doesNotMatch(said, /could not reach the model/)
+  assert.equal(whyUnavailable(store, runId)['failureKind'], 'over_budget')
 })

@@ -213,6 +213,8 @@ export abstract class ProjectsRepositoryCore {
    * so it is stored verbatim and never passed through `redact()`; only the stored content is redacted.
    * Lookup + insert/update run in one IMMEDIATE transaction so a concurrent writer on another
    * connection can neither interleave a duplicate row nor have its write silently lost.
+   * Omitting `origin` keeps the stored one (a repo re-sync knows nothing about the operator's Target origin);
+   * an explicit `null` clears it.
    */
   upsertProjectSpecRaw(
     projectId: string,
@@ -229,7 +231,7 @@ export abstract class ProjectsRepositoryCore {
       () => {
         this.project(projectId)
         const existing = this.session.db
-          .select({ id: tables.projectSpecs.id })
+          .select({ id: tables.projectSpecs.id, origin: tables.projectSpecs.origin })
           .from(tables.projectSpecs)
           .where(
             and(eq(tables.projectSpecs.projectId, projectId), eq(tables.projectSpecs.name, name)),
@@ -240,7 +242,7 @@ export abstract class ProjectsRepositoryCore {
             .update(tables.projectSpecs)
             .set({
               kind: input.kind,
-              origin: input.origin ?? null,
+              origin: input.origin === undefined ? existing.origin : input.origin,
               content: cleanContent,
               createdAt: Date.now(),
             })

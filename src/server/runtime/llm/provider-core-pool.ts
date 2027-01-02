@@ -77,14 +77,36 @@ interface PoolCallRoute {
   readonly ordered: PoolProfiles
   readonly sessionKey: string | null
   readonly reroute: () => PoolProfiles
-  /** Wait for the soonest cooling sibling left out of `tried` (`null` = nothing recovers in budget). */
-  readonly siblingCooldownWaitMs: (tried: PoolProfiles, waitedMs: number) => number | null
+  /** Wait for the soonest sibling left out of `tried` that can take the call (`null` = nothing recovers in budget). */
+  readonly siblingCooldownWaitMs: (tried: PoolProfiles, need: SiblingNeed) => number | null
+}
+
+/** What an exhausted round still needs of a sibling it did not dial. */
+interface SiblingNeed {
+  readonly waitedMs: number
+  /** Only a strictly larger window can hold the prompt (`0`: none refused it yet). */
+  readonly overflowedWindow: number
+  /**
+   * The round ended on an overflow, so a sibling whose cooldown ran out meanwhile is taken at once. Each overflow raises
+   * `overflowedWindow`, so this never loops; after any other failure a zero wait could.
+   */
+  readonly endedOnOverflow: boolean
+}
+
+/** A profile's transient failure: should every later profile prove too small for the prompt, it is the one to retry. */
+interface TransientPoolFailure {
+  readonly profile: ResolvedModelProfile
+  readonly typed: ProviderFailureError
+  readonly streamAccepted: boolean
+  readonly sameProfileAttempt: number
 }
 
 /** Mutable state of one logical pool call, carried across its recovery rounds. */
 interface PoolCallState {
   /** The failure the call surfaces when it fails: one profile's hard failure never types a mixed pool. */
   readonly exhaustion: PoolExhaustionFailure<ProviderFailureError>
+  /** Soft failures other than an overflow, oldest first. */
+  readonly transientFailures: TransientPoolFailure[]
   transientAttempts: number
   cooldownWaitedMs: number
   /**
@@ -95,6 +117,10 @@ interface PoolCallState {
   /** Largest declared window that already refused this prompt: no profile up to it is dialed again. */
   overflowedWindow: number
 }
+
+/** The latest transient failure of a profile whose window may still hold the prompt. */
+const latestTransientFailure = (state: PoolCallState): TransientPoolFailure | undefined =>
+  state.transientFailures.findLast(f => outsizesOverflow(f.profile, state.overflowedWindow))
 
 /** Per-pool state shared by every call (built once in `openProviderPool`). */
 interface PoolCallContext {
@@ -154,6 +180,7 @@ async function* runPoolCall(
 
   const state: PoolCallState = {
     exhaustion: new PoolExhaustionFailure<ProviderFailureError>(),
+    transientFailures: [],
     transientAttempts: 0,
     cooldownWaitedMs: 0,
     siblingWaitMs: null,
@@ -179,7 +206,9 @@ async function* runPoolCall(
     state.cooldownWaitedMs += waitMs
     ordered = route.reroute()
   }
+  // A smaller backup's overflow never hides the transient failure of a profile that can hold the prompt.
   const failure =
+    latestTransientFailure(state)?.typed ??
     state.exhaustion.surfaced ??
     new ProviderFailureError('All configured model profiles failed.', {
       kind: 'server',
@@ -190,7 +219,10 @@ async function* runPoolCall(
   return err({ kind: 'provider_failed', failure })
 }
 
-/** One failover round over `ordered`: a profile `settled` the call, or every profile `failed_over`. */
+/**
+ * One failover round over `ordered`: a profile `settled` the call, or every profile `failed_over`. When the last profile
+ * that could be dialed overflows, the larger one that failed transiently before it gets the last candidate's retry.
+ */
 async function* runPoolRound(
   ctx: PoolCallContext,
   call: ProfileStreamCall,
@@ -207,43 +239,70 @@ async function* runPoolRound(
         ? defaultMaxTransportRetries
         : 1
 
-  for (let idx = 0; idx < ordered.length; idx++) {
-    const candidate = ordered[idx]
+  const planRetry = (failed: TransientPoolFailure, isLastCandidate: boolean) =>
+    // The re-send of an accepted stream only spares a cold failover: a lone profile has none, so its caller decides.
+    ctx.loneProfile && failed.streamAccepted
+      ? null
+      : planSameProfileRetry(failed.typed, {
+          streamAccepted: failed.streamAccepted,
+          isLastCandidate,
+          attempt: failed.sameProfileAttempt,
+          transientAttempts: state.transientAttempts,
+          maxTransportRetries,
+          baseMs: ctx.retryBaseMs,
+          random: defaultRuntimeEnv().random,
+        })
+  const siblingWaitMs = (overflowedWindow: number, endedOnOverflow: boolean) =>
+    route.siblingCooldownWaitMs(ordered, {
+      waitedMs: state.cooldownWaitedMs,
+      overflowedWindow,
+      endedOnOverflow,
+    })
+  const plan = [...ordered]
+  for (let idx = 0; idx < plan.length; idx++) {
+    const candidate = plan[idx]
     if (!outsizesOverflow(candidate, state.overflowedWindow)) continue
     for (let sameProfileAttempt = 0; ; sameProfileAttempt++) {
       if (options.signal?.aborted)
         return err({ kind: 'threw', error: options.signal.reason ?? new Error('Aborted') })
-      const ended = yield* runPoolAttempt(ctx, call, candidate, route.sessionKey, box, typed =>
-        canFailover(typed, candidate, ordered.slice(idx + 1)),
+      const ended = yield* runPoolAttempt(
+        ctx,
+        call,
+        candidate,
+        route.sessionKey,
+        box,
+        typed =>
+          canFailover(typed, candidate, [
+            ...plan.slice(idx + 1),
+            ...state.transientFailures.map(f => f.profile),
+          ]) ||
+          (typed.kind === 'context_overflow' &&
+            siblingWaitMs(candidate.contextWindow, true) !== null),
       )
       if (isErr(ended)) return ended
       if (ended.value.kind === 'final') return ok('settled')
 
       const { typed, attempt, startedAtMs } = ended.value
-      // The re-send of an accepted stream only spares a cold failover: a lone profile has none, so its caller decides.
-      const retry =
-        ctx.loneProfile && attempt.streamAccepted
-          ? null
-          : planSameProfileRetry(typed, {
-              streamAccepted: attempt.streamAccepted,
-              isLastCandidate: idx === ordered.length - 1,
-              attempt: sameProfileAttempt,
-              transientAttempts: state.transientAttempts,
-              maxTransportRetries,
-              baseMs: ctx.retryBaseMs,
-              random: defaultRuntimeEnv().random,
-            })
+      const isOverflow = typed.kind === 'context_overflow'
+      if (isOverflow)
+        state.overflowedWindow = Math.max(state.overflowedWindow, candidate.contextWindow)
+      const isLastCandidate = !plan
+        .slice(idx + 1)
+        .some(p => outsizesOverflow(p, state.overflowedWindow))
+      const { streamAccepted } = attempt
+      const failed = { profile: candidate, typed, streamAccepted, sameProfileAttempt }
+      const retried = isOverflow && isLastCandidate ? latestTransientFailure(state) : failed
+      const retry = retried ? planRetry(retried, isLastCandidate) : null
       const retryMs = retry?.waitMs ?? null
       // A first peak-load rejection or error frame is no evidence of the profile's health yet: only its failed retry
       // opens a cooldown.
-      if (retry?.kind !== 'peak_load')
+      if (retried !== failed || retry?.kind !== 'peak_load')
         ctx.noteCandidateFailure(candidate, typed, route.sessionKey, startedAtMs)
       state.exhaustion.note(typed)
-      if (typed.kind === 'context_overflow')
-        state.overflowedWindow = Math.max(state.overflowedWindow, candidate.contextWindow)
-      if (retryMs === null && idx + 1 >= ordered.length)
-        state.siblingWaitMs = route.siblingCooldownWaitMs(ordered, state.cooldownWaitedMs)
-      const continues = retryMs !== null || idx + 1 < ordered.length || state.siblingWaitMs !== null
+      if (!isOverflow && !typed.hard) state.transientFailures.push(failed)
+      if (retryMs === null && isLastCandidate)
+        state.siblingWaitMs = siblingWaitMs(state.overflowedWindow, isOverflow)
+      const continues = retryMs !== null || !isLastCandidate || state.siblingWaitMs !== null
       recordAttemptFailure(
         ctx.emitTelemetry,
         candidate,
@@ -256,6 +315,10 @@ async function* runPoolRound(
       state.transientAttempts++
       const slept = retryMs > 0 ? await sleepInCall(ctx, retryMs) : ok(undefined)
       if (isErr(slept)) return slept
+      if (retried && retried !== failed) {
+        plan.push(retried.profile)
+        break
+      }
     }
   }
   return ok('failed_over')
@@ -288,6 +351,7 @@ async function* runPoolAttempt(
   isRepriced = false,
 ): AsyncGenerator<AssistantMessageEvent, Result<PoolAttemptSettlement, PoolCallEnd>> {
   const { options } = ctx
+  box.lastFailure = undefined // of a profile this one took over from
   let opening: Awaited<ReturnType<typeof openProfileStream>>
   try {
     opening = await openProfileStream(candidate, ctx.scenario, options, ctx.testSeams, call)
@@ -403,17 +467,22 @@ export function openProviderPool(
   let lastAttempt: ProviderAttemptState | undefined
 
   /** Wait for the soonest recovery (persisted or observed cooldown, run circuit) of a profile left out of `tried`. */
-  const siblingCooldownWaitMs = (tried: PoolProfiles, waitedMs: number) => {
+  const siblingCooldownWaitMs = (tried: PoolProfiles, need: SiblingNeed) => {
     const now = runtime.wallNow()
     const siblings = currentProfiles()
-      .filter(p => !tried.some(t => t.id === p.id) && !hardFailed.excludes(p.id))
+      .filter(
+        p =>
+          !tried.some(t => t.id === p.id) &&
+          !hardFailed.excludes(p.id) &&
+          outsizesOverflow(p, need.overflowedWindow),
+      )
       .map(p => {
         const cooldownMs = p.healthState === 'open' ? (p.cooldownUntil ?? 0) : 0
         const circuitMs = now + circuitRouter.cooldownRemainingMs(p.id)
-        return { profileId: p.id, recoversInMs: Math.max(cooldownMs, circuitMs) - now }
+        return { profileId: p.id, recoversInMs: Math.max(0, cooldownMs - now, circuitMs - now) }
       })
-      .filter(s => s.recoversInMs > 0)
-    const budgetLeftMs = LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - waitedMs
+      .filter(s => need.endedOnOverflow || s.recoversInMs > 0)
+    const budgetLeftMs = LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs - need.waitedMs
     const { random } = defaultRuntimeEnv()
     return planSiblingCooldownWait({ siblings, budgetLeftMs, random })?.waitMs ?? null
   }
@@ -529,11 +598,14 @@ type ModelStream = ReturnType<Models['streamSimple']>
 /**
  * `pi-ai` flattens thrown errors into `{ stopReason: 'error', errorMessage }`. This view throws the call's typed
  * `ProviderFailureError` / budget / abort error instead, and attaches a non-enumerable `providerFailure` to the
- * mid-stream `stopReason: 'error'` results it keeps.
+ * mid-stream `stopReason: 'error'` results it keeps. `lastCallFailure` is for a caller behind a library that flattens
+ * what the stream throws.
  */
 export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof openProviderPool>) {
+  let latest: PoolCallBox = {}
   const typed = (open: (models: Models) => ModelStream): ModelStream => {
     const box: PoolCallBox = {}
+    latest = box
     const inner = open(modelsFor(box))
     const view = {
       async *[Symbol.asyncIterator]() {
@@ -563,7 +635,13 @@ export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof op
     typed(own => own.stream(selected, context, streamOptions))
   models.streamSimple = (selected, context, streamOptions) =>
     typed(own => own.streamSimple(selected, context, streamOptions))
-  return { models, model }
+  /** Why the newest call has no answer, asked once it ended without one; `null`: an abort, the run's limit, or a bug. */
+  const lastCallFailure = (): ModelCallFailure | null => {
+    const { end, lastFailure } = latest
+    if (end !== undefined) return end.kind === 'threw' ? null : end
+    return lastFailure ? { kind: 'provider_failed', failure: lastFailure } : null
+  }
+  return { models, model, lastCallFailure }
 }
 
 /** Why the synthetic call of the connection test does not prove the model usable. */

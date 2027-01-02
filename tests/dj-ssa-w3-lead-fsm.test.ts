@@ -143,7 +143,7 @@ function harness(t: TestContext) {
     boardOutcome: (workerId: string, out: ProofScriptOutcome) => {
       if (!out.confirmed || !out.receiptId) return 'not_confirmed'
       const settles = settledOracleRefsOf(ORACLE, null, out)
-      const subject = confirmedSubjectOf(out, undefined)
+      const subject = confirmedSubjectOf(out)
       const { receiptId } = out
       const input = agenticConfirmationOf(
         board,

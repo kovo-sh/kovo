@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
+import { err } from '../src/server/core/fx/result.ts'
 import { Execution } from '../src/server/execution.ts'
 import { RunAbortError } from '../src/server/run-context.ts'
 import type { Run } from '../src/server/store.ts'
@@ -113,11 +113,11 @@ test('a non-lookup read fault in the wake sweep keeps the live run, its actor an
 
 test('a missing-run lookup still evicts the vault and disposes the actor', async t => {
   const { store, execution, internals, runId, events, disposals } = setup(t)
-  const originalRun = store.run.bind(store)
-  store.run = ((id: string) => {
-    if (id === runId) throw new RunNotFoundError()
+  const originalRun = store.findRun.bind(store)
+  store.findRun = ((id: string) => {
+    if (id === runId) return err({ kind: 'run_not_found' })
     return originalRun(id)
-  }) as Store['run']
+  }) as Store['findRun']
 
   execution.wake()
 
@@ -137,11 +137,11 @@ test('a missing-run lookup still evicts the vault and disposes the actor', async
 
 test('a non-not-found run lookup fault is reported without disposal', async t => {
   const { store, execution, internals, runId, events, disposals } = setup(t)
-  const originalRun = store.run.bind(store)
-  store.run = ((id: string) => {
+  const originalRun = store.findRun.bind(store)
+  store.findRun = ((id: string) => {
     if (id === runId) throw new SyntaxError('Unexpected token in JSON at position 3')
     return originalRun(id)
-  }) as Store['run']
+  }) as Store['findRun']
 
   execution.wake()
 

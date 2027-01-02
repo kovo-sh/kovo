@@ -14,6 +14,7 @@ import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type { Option7TurnRequest } from '../../src/server/engine/engine-contracts.ts'
 import { createSynthTurnDriver } from '../helpers/synth-turn-driver.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { servedBy } from '../helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -75,8 +76,8 @@ test('B2: slow-drip siblings stream to completion while a sibling stalls on the 
     const drips = ['asset_drip_1', 'asset_drip_2', 'asset_drip_3']
     const started = Date.now()
     const [stall, ...dripResults] = await Promise.all([
-      driver(turnReq('asset_stall')),
-      ...drips.map(id => driver(turnReq(id))),
+      servedBy(driver(turnReq('asset_stall'))),
+      ...drips.map(id => servedBy(driver(turnReq(id)))),
     ])
     const failovers = events('v9.option7.provider_failover')
     const stallTripped = failovers.some(
@@ -137,7 +138,7 @@ test('B1: an L2 truncated-JSON SSE fault (E3) surfaces as a structured arguments
       server,
       sessions: [{ sid: 'e3' }],
     })
-    const actions = await driver(turnReq('asset_e3'))
+    const actions = await servedBy(driver(turnReq('asset_e3')))
     assert.equal(actions.length, 1)
     assert.equal(actions[0]!.tool, 'http_send')
     const argumentsError: unknown = Reflect.get(actions[0]!, 'argumentsError')

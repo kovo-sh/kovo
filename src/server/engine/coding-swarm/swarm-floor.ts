@@ -21,8 +21,6 @@ import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import { foldOutcome, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 
-/** Host broker exchange-id response header (the fact-log id of the recorded hop). */
-export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /**
  * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `agent_prove` =
  * an agent's proof script (`kernel.runProofScript`).

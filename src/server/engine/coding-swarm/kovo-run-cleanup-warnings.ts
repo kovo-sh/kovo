@@ -15,6 +15,10 @@ export function renderCleanupWarningLine(w: ProofCleanupWarning): string {
       return `cleanup_warning ${round}: afterEach ${w.method} ${w.path} -> ${w.status}`
     case 'threw':
       return `cleanup_warning ${round}: afterEach threw ${w.name}: ${w.message}`
+    case 'abandoned':
+      return w.progress === 'in_flight'
+        ? `cleanup_warning ${round}: afterEach ran out of time before it finished; its writes may not have landed`
+        : `cleanup_warning ${round}: afterEach never ran: an earlier cleanup used up the time limit`
     default:
       return assertNever(w, 'ProofCleanupWarning')
   }

@@ -18,6 +18,7 @@ import {
   type SeedSynthToolCall,
   type SeedSynthTurnRequest,
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -53,7 +54,7 @@ function input(root: string, calls: SeedSynthToolCall[]) {
       seen.push(req)
       const turnCalls = turns[req.turn - 1]
       if (turnCalls === undefined) throw new Error(`script exhausted at turn ${req.turn}`)
-      return { text: '', calls: turnCalls, spendUsd: 0.01 }
+      return ok({ text: '', calls: turnCalls, spendUsd: 0.01 })
     },
     explore: {
       runStep: async () => {

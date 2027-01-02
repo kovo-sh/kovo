@@ -51,6 +51,7 @@ import { FRESH_OPEN_WORK, renderRootOpenWork, type RootOpenWork } from './root-o
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
+import type { RouteLedgerTally } from './surface-rows.ts'
 import {
   BASH_TOOL,
   CODING_SWARM_CHILD_TOOLS,
@@ -368,18 +369,22 @@ export const FRESH_ROLE_PROGRESS: RoleProgressState = {
 /**
  * Role facts appended to the `[host progress]` line, against what the session was already shown (`state`) and returned
  * with the next one: the Root's footer delta (`renderRootFooterDelta`) and, under it, its named open work
- * (`renderRootOpenWork`); `''` for a sub-worker.
+ * (`renderRootOpenWork`), both off one surface tally: the one this turn's worker events were read off (`pushed`), else a
+ * new one; `''` for a sub-worker.
  */
 export function roleProgressFacts(
   role: SwarmSessionRole,
   counter: SwarmCounter,
   state: RoleProgressState,
+  pushed: RouteLedgerTally | null,
 ): { readonly text: string; readonly state: RoleProgressState } {
   switch (role.kind) {
     case 'root': {
       counter('root.host_facts_injected')
-      const footer = renderRootFooterDelta(role.orchestrator.footerSegments(), state.footer)
-      const openWork = role.orchestrator.openWork()
+      const { orchestrator } = role
+      const surface = pushed ?? orchestrator.surfaceTally()
+      const footer = renderRootFooterDelta(orchestrator.footerSegments(surface), state.footer)
+      const openWork = orchestrator.openWork(surface)
       const named = renderRootOpenWork(openWork, state.openWork)
       return {
         text: `${footer.text === '' ? '' : ` · ${footer.text}`}${named}`,
@@ -459,7 +464,10 @@ export async function parkIfYielded(role: SwarmSessionRole, signal: AbortSignal)
 }
 
 /** One push as the Root reads it: whole reports, changed frontier entries, and the full coverage pointer. */
-export function renderWorkerEvents(b: RootEventPush, prior: RootFrontier | null = null): string {
+export function renderWorkerEvents(
+  b: Omit<RootEventPush, 'surface'>,
+  prior: RootFrontier | null = null,
+): string {
   const added = new Map<keyof RootFrontier, readonly string[]>()
   const removed = new Map<keyof RootFrontier, readonly string[]>()
   for (const key of Object.keys(b.frontier) as (keyof RootFrontier)[]) {

@@ -185,7 +185,7 @@ test('served twin reports only frontier changes and shows raw facts for untouche
   const found = frontierItemNamed(adapter.frontier(), `POST ${SHIPMENTS}`)
   assert.equal(found.kind, 'found')
   assert.ok(
-    renderFrontierItem(found.item, 'open')
+    renderFrontierItem(found.item, { kind: 'open' })
       .split('\t')
       .includes('untestedPersonas=member,anonymous'),
   )
@@ -247,7 +247,7 @@ test('clean twin reports refusals and attachment headers as coverage and clears 
   }
   const shipments = frontierItemNamed(adapter.frontier(), `POST ${SHIPMENTS}`)
   assert.equal(shipments.kind, 'found')
-  assert.doesNotMatch(renderFrontierItem(shipments.item, 'open'), /untestedPersonas=/)
+  assert.doesNotMatch(renderFrontierItem(shipments.item, { kind: 'open' }), /untestedPersonas=/)
   const confirm = await exercise('POST', CONFIRM, 'anonymous')
   assert.equal(confirm.response.status, 403)
   assert.deepEqual(confirm.delta.facts, [])

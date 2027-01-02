@@ -29,7 +29,6 @@ import {
 } from '../../../domain.ts'
 import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import { requestMethodOf } from '../../core/http/request-method.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
@@ -45,6 +44,7 @@ import {
   type ConfirmedSeverityInput,
   type KernelCustodyActor,
 } from '../../verify/confirmed-finding-copy.ts'
+import { provesCredentialFree } from '../../verify/fact-credential-custody.ts'
 import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { confirmedPairingOf } from '../../verify/coding-prove/oracle-spec-compile.ts'
@@ -304,44 +304,6 @@ export function isHostSettledIdentity(
   return (
     oracles.listRegisteredV8Families().some(f => f === r.oracle) ||
     oracles.resolveOracleSpec({ vulnClass: r.oracle }) !== null
-  )
-}
-
-/**
- * The fact log proves the exchange carried zero credential: no actor / tenant / ambient auth, broker-signed wire
- * provenance present and credential-free, no credential placement, and no credential-bearing request header.
- * Missing wire provenance or a scrubbed request plane is ambiguity, never anonymity.
- */
-function provesCredentialFree(fact: Readonly<HostExchangeFact>): boolean {
-  const wire = fact.wireCredentialProvenance
-  const placement = fact.credentialPlacement
-  const wireFree =
-    wire !== undefined &&
-    !wire.authenticated &&
-    !wire.authMutated &&
-    wire.source === 'none' &&
-    wire.personaHandle === null &&
-    [wire.sources, wire.headerNames, wire.cookieNames, wire.callerAuthHeaderNames].every(
-      names => names.length === 0,
-    )
-  const placementFree =
-    placement === undefined ||
-    ((placement.personaAuthKind ?? 'none') === 'none' &&
-      !placement.capabilityAuthInjected &&
-      !placement.authenticatingCookieName &&
-      [placement.capabilityTargets, placement.wireAuthHeaders, placement.authSources].every(
-        names => (names?.length ?? 0) === 0,
-      ))
-  return (
-    wireFree &&
-    placementFree &&
-    fact.actor === null &&
-    fact.actorTenant === null &&
-    fact.ambientAuth === 'unknown' &&
-    fact.requestPlaneVaultScrubbed !== true &&
-    // systemic-7f3a7c1298: an unrecorded request header plane never proves a credential-free hop.
-    fact.requestHeaders !== null &&
-    !Object.keys(fact.requestHeaders).some(name => CREDENTIAL_HEADERS.has(name.toLowerCase()))
   )
 }
 

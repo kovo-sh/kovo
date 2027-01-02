@@ -1,5 +1,5 @@
 /**
- * The typed failure an exhausted v9 turn throws once every routed profile failed (`serveTurn`'s tail), and the
+ * The typed failure an exhausted v9 turn ends with once every routed profile failed (`serveTurn`'s tail), and the
  * outage classifier its Root / sub-worker callers isolate on. One primitive, so the driver's surfaced failure and the
  * swarm's isolation verdict can never disagree.
  *
@@ -10,7 +10,7 @@
  *     after a primary stall never resets the worker's verbatim history).
  *   - A `request_size_limit` (Kovo never sent the turn) keeps its kind and names no recovery: the driver ends the turn on
  *     it, so no later attempt hides it.
- *   - The throw carries the pool's earliest recovery (`PoolRecovery`) read off the run-shared circuit, so the Root
+ *   - The failure carries the pool's earliest recovery (`PoolRecovery`) read off the run-shared circuit, so the Root
  *     waits for the soonest profile that can serve again instead of a fixed escalating schedule.
  */
 import { failureKindPolicy, resolveStatusFailureRule } from '../runtime/llm/failure-policy.ts'
@@ -47,7 +47,7 @@ export function isolatableOutageStatus(error: unknown): number | null {
   return error.kind === 'stream_drop' && error.retryable && status >= 200 && status < 300 ? 0 : null
 }
 
-/** When the pool can serve the failed turn again (read off the run-shared circuit at throw time). */
+/** When the pool can serve the failed turn again (read off the run-shared circuit when it failed). */
 export type PoolRecovery =
   | { readonly kind: 'profile_recovers'; readonly inMs: number }
   /** Every non-hard-failed profile was tried and is still routable (or hard-failed): no circuit recovery to wait for. */
@@ -116,7 +116,7 @@ function typedFailureOf(o: ExhaustedAttempt): ProviderFailureError | null {
     : null
 }
 
-/** The turn's failed attempts, in order; `surfaced` names the typed failure the exhausted turn throws. */
+/** The turn's failed attempts, in order; `surfaced` names the typed failure the exhausted turn ends with. */
 export class TurnExhaustion<T extends ExhaustedAttempt> {
   private lastRecoverable: ProviderFailureError | null = null
   private readonly every = new PoolExhaustionFailure<T>()
@@ -147,13 +147,12 @@ export class TurnExhaustion<T extends ExhaustedAttempt> {
   }
 }
 
-/** The exhausted turn's throw: typed (carrying the pool recovery) when a typed failure surfaced, else a bare `Error`. */
+/** The exhausted turn's failure: the one that `surfaced`, under the turn's `message`, with the pool recovery. */
 export function exhaustedTurnError(
   message: string,
-  surfaced: ProviderFailureError | null,
+  surfaced: ProviderFailureError,
   recovery: PoolRecovery,
-): Error {
-  if (surfaced === null) return new Error(message)
+): PoolExhaustedProviderError {
   const { kind, status, retryAfterMs, retryable, hard } = surfaced
   // No profile was asked, and none would take it: an untried sibling is no recovery.
   const waits: PoolRecovery =

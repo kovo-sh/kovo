@@ -9,6 +9,7 @@
  *     an operation-wide `not_applicable` still settles it;
  *   - the 4 tenancy premise-gap codes classify `open` (another persona pair can still witness the flaw).
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -153,11 +154,13 @@ const hop = (
 describe('actor-scoped dispositions: one persona 403 never retires the route swarm-wide', () => {
   const input = {
     oracle: 'cross_tenant_read',
-    opId: 'GET /api/orders/7',
     targetPath: '/api/orders/7',
   }
   const denied = (timeline: readonly ProofScriptTimelineExchange[]) =>
-    proveDispositionOf(input, { confirmed: false, reasonCode: 'probe_not_2xx', timeline })
+    proveDispositionOf(input, {
+      ...{ confirmed: false, reasonCode: 'probe_not_2xx', timeline },
+      ...decisiveOn('GET /api/orders/7', 'peer'),
+    })
 
   it('keys the denial by the refused persona and leaves the operation open for every other persona', () => {
     const d = denied([
@@ -187,7 +190,7 @@ describe('actor-scoped dispositions: one persona 403 never retires the route swa
   })
 
   it('an operation-wide verdict and a confirmation keep operation scope', () => {
-    const confirmed = proveDispositionOf(input, { confirmed: true, receiptId: 'rc-1' })
+    const confirmed = proveDispositionOf(input, confirmedOn('GET /api/orders/7'))
     assert.deepEqual(confirmed.scope, { kind: 'operation' })
     assert.equal(settlesOperation(confirmed), true)
   })
@@ -207,8 +210,9 @@ describe('tenancy premise gaps stay open', () => {
         code,
       )
       const d = proveDispositionOf(
-        { oracle: 'cross_tenant_read', opId: 'GET /api/orders/7' },
+        { oracle: 'cross_tenant_read' },
         {
+          ...decisiveOn('GET /api/orders/7', 'peer'),
           confirmed: false,
           reasonCode: code,
         },

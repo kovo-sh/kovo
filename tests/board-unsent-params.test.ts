@@ -116,7 +116,9 @@ function run(t: TestContext, ledger = new RunSurfaceLedger()) {
   const [post, prove, postOnFork] = [sendOn('explore'), sendOn('prove'), sendOn('exploreFork')]
   /** Every board row, less the origin and the port-dependent exchange ids. */
   const rows = (): string[] =>
-    adapter.frontier().map(item => renderFrontierItem(item, 'open').replace(` @${origin}`, ''))
+    adapter
+      .frontier()
+      .map(item => renderFrontierItem(item, { kind: 'open' }).replace(` @${origin}`, ''))
   const row = (op: string): string => {
     const [found, ...more] = rows().filter(r => r.split('\t')[1] === op)
     assert.ok(found !== undefined && more.length === 0, `${op} in ${rows().join('\n')}`)

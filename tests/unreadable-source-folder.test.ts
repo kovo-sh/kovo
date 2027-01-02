@@ -10,6 +10,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
 import { enumerateWorkspaceFiles } from '../src/server/discovery/workspace-file-budget.ts'
 import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
 import { Execution } from '../src/server/execution.ts'
@@ -164,6 +165,21 @@ describe(
         staticWorkspace: { unreadable: object } | null
       }
       assert.deepEqual(staticWorkspace?.unreadable, { dir_EACCES: 1 })
+    })
+
+    test('a schema in a folder that cannot be read is counted as unread, and a missing folder declares nothing', t => {
+      const root = repoTree(t, { 'acme/app/schema.graphql': 'type Query { me: String }\n' })
+      const read = (dir: string) => {
+        const { routes, unread } = extractStaticSdlRoutes(dir)
+        return { routes: routes.length, unread }
+      }
+      const repos = join(root, 'acme')
+      assert.deepEqual(read(repos), { routes: 1, unread: 0 })
+      assert.deepEqual(read(join(root, 'missing')), { routes: 0, unread: 0 })
+      for (const locked of [root, repos]) {
+        using _locked = lock(locked)
+        assert.deepEqual(read(repos), { routes: 0, unread: 1 }, locked)
+      }
     })
 
     test('the time budget is not settled on "0 repos", and work that needs the source says why it stops', async t => {

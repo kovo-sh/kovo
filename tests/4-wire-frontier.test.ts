@@ -197,7 +197,7 @@ describe('an unsent form action on the frontier', () => {
     const row = s.adapter.frontier().find(i => i.kind === 'unsent_sibling') as FrontierItem
     assert.equal(claimNameOf(claimOf(row)), `POST /items/:id/archive @${A}`)
     assert.equal(
-      renderFrontierItem(row, 'open'),
+      renderFrontierItem(row, { kind: 'open' }),
       `OP\tPOST /items/:id/archive @${A}\topen\tanswered=none\tdeclared_by=form:x1\tparams=undeclared`,
     )
     s.hop('POST /items/9/archive', 403)

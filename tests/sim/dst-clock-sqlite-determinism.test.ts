@@ -30,6 +30,7 @@ import { withEnv } from '../helpers/with-env.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { createSimProvider, createSimTapes } from './sim-provider.ts'
 import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
+import { servedBy } from '../helpers/served-turn.ts'
 
 const env = withEnv({ KOVO_OFFLINE: undefined, KOVO_NETWORK_FIXTURE: undefined })
 after(() => env[Symbol.dispose]())
@@ -104,7 +105,7 @@ async function driverRig(t: TestContext, o: DriverRigOptions) {
     assertRunLimit: () => undefined,
   })
   return {
-    turn: (branchId: string) => driver(turnRequest(branchId)),
+    turn: (branchId: string) => servedBy(driver(turnRequest(branchId))),
     events,
     served: () => provider.requests.map(r => r.profileId),
     /** The run's shared circuit: the one the driver routes on. */

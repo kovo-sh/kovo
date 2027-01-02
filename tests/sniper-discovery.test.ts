@@ -79,7 +79,9 @@ test('repo topology lists committed vendor / dist / build / out / coverage files
     writeFileSync(join(root, rel), 'x\n')
   }
   writeFileSync(join(root, 'packages/web/.gitignore'), 'dist/\nbuild/\n')
-  const { digest } = walkRepoTopology(root)
+  const walk = walkRepoTopology(root)
+  assert.ok(walk.ok)
+  const { digest } = walk.value
   assert.deepEqual(digest.repoFiles.trim().split('\n'), [
     'build/tasks.ts',
     'coverage/policy.ts',

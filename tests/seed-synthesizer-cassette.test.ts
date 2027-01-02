@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { parseSeedRecipe, type SeedRecipeStep } from '../src/domain/seed-recipe.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import {
   createSeedSymbolicRecorder,
@@ -27,6 +28,7 @@ import {
   type SeedSynthTurnResult,
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -183,7 +185,7 @@ async function cleanRoomPort(
           nowMs: () => Date.now(),
         },
       )
-      return {
+      return ok({
         applyInput: {
           applyKey: `clean-room-${boots}`,
           observedPin: PIN,
@@ -194,7 +196,7 @@ async function cleanRoomPort(
           browser: { kind: 'unavailable', reason: 'no browser hook in cassette' },
         },
         dispose: async () => {},
-      }
+      })
     },
   }
 }
@@ -262,7 +264,7 @@ function cassette(turns: readonly Turn[]): {
       seen.push(req)
       const turn = turns[req.turn - 1]
       if (!turn) throw new Error(`cassette exhausted at turn ${req.turn}`)
-      return turn(req)
+      return ok(turn(req))
     },
   }
 }
@@ -386,7 +388,7 @@ describe('c57 seed synthesizer cassette', () => {
     for (const [name, value] of Object.entries(RAW))
       assert.ok(!recipeText.includes(value), `raw ${name} in recipe`)
     assert.deepEqual(
-      parseSeedRecipe(JSON.parse(recipeText)).steps.map(s => s.id),
+      seedOk(parseSeedRecipe(JSON.parse(recipeText))).steps.map(s => s.id),
       ['signup-alice', 'signup-bob', 'note-a'],
     )
 
@@ -437,12 +439,14 @@ describe('c57 seed synthesizer cassette', () => {
 
   it('compile rejects a recipe that carries a registered app-issued value literally', async () => {
     const recorder = createSeedSymbolicRecorder()
-    const { boot, personas, objects, steps } = parseSeedRecipe({
-      version: 1,
-      pin: PIN,
-      ...DRAFT,
-      steps: [signup('alice', 'acme', 'alice.session')],
-    })
+    const { boot, personas, objects, steps } = seedOk(
+      parseSeedRecipe({
+        version: 1,
+        pin: PIN,
+        ...DRAFT,
+        steps: [signup('alice', 'acme', 'alice.session')],
+      }),
+    )
     const step = steps[0] as SeedRecipeStep
     const raw = await dirtyStack.runStep({
       step,
@@ -451,10 +455,9 @@ describe('c57 seed synthesizer cassette', () => {
     })
     assert.ok(!recorder.observe(step, raw).includes(RAW.sessionA))
     const leaky = { boot: { env: { RESUME: RAW.sessionA } }, personas, objects }
-    assert.throws(() => recorder.compile(PIN, leaky, ['signup-alice']), {
-      reason: 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN',
-      path: '$.boot.env.RESUME',
-    })
+    const leak = seedDriftOf(recorder.compile(PIN, leaky, ['signup-alice']))
+    assert.equal(leak.reason, 'RECIPE_PLAINTEXT_SECRET_FORBIDDEN')
+    assert.equal(leak.path, '$.boot.env.RESUME')
     assert.equal(recorder.redactExact(`boot ${RAW.sessionA}`), 'boot $ref(capture:alice.session)')
   })
 
@@ -472,5 +475,18 @@ describe('c57 seed synthesizer cassette', () => {
     assert.equal(seen.length, 3)
     assert.equal(result.spendUsd, 6)
     assert.match(seen[0]!.messages.at(-1)?.content ?? '', /"budgetUsd":5/)
+  })
+
+  it('reports what a turn cost that the budget then refused', async t => {
+    const root = await scratch(t)
+    const cleanRoom = await cleanRoomPort(t, root)
+    const call1 = call('propose_recipe', { stepIds: [] })
+    const driver: SeedSynthTurnDriver = async ({ turn }) =>
+      turn === 1
+        ? ok({ text: '', calls: [call1], spendUsd: 0.4 })
+        : err({ kind: 'over_budget', spendUsd: 0.05 })
+    const result = await synthesizeSeedRecipe(baseInput(root, driver, cleanRoom))
+    assert.deepEqual(result.outcome, { kind: 'budget_exhausted' })
+    assert.equal(result.spendUsd.toFixed(4), '0.4500')
   })
 })

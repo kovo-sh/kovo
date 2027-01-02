@@ -9,7 +9,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 export type ControlSender = 'anonymous' | 'outsider'
 
 export const isDenialStatus = (status: number): boolean => status === 401 || status === 403
-export const isRedirectStatus = (status: number): boolean => status >= 300 && status < 400
+const isRedirectStatus = (status: number): boolean => status >= 300 && status < 400
 
 /** Statuses that may be this sender's refusal: besides `401` / `403`, a login redirect or the outsider's `404`. */
 function mayBeRefusal(sender: ControlSender, status: number): boolean {

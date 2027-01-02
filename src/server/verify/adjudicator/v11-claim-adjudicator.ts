@@ -46,7 +46,7 @@ export type KisUncapturedReason =
 /**
  * Emit-time linkage of one final verdict (`v9.option7.verify_result_linkage`) to the KIS capsule its decisive kernel
  * evaluation persisted. FP firewall: a `pre_kernel_reject` NEVER carries a confirmed verdict (enforced at emit time
- * and by `scripts/lib/replay-gate2-transcripts.mts`).
+ * and by `scripts/check-kis-flips.mts`).
  */
 export type VerifyResultLinkage =
   | { readonly kind: 'linked'; readonly kisId: SnapshotId }

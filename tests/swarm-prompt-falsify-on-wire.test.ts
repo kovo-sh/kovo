@@ -47,7 +47,7 @@ const rootBrief = renderRootBrief({
 
 /** The brief a `spawn_worker` call really opens on. */
 const spawnedBrief = (args: Readonly<Record<string, unknown>>, board: SwarmBoard): string => {
-  const focus = parseSpawnFocus({ duty: 'prover', ...args }, board, () => null, 'mounted')
+  const focus = parseSpawnFocus({ duty: 'prover', ...args }, board, () => null)
   return typeof focus === 'string' ? assert.fail(focus) : focusedWorkerBrief(focus, null, 'B')
 }
 

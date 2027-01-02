@@ -4,6 +4,7 @@
  * `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import type {
   RuntimeHttpResponse,
   RuntimeRouteStamp,
@@ -230,7 +231,11 @@ async function sendPreparedHop(
   const { ride } = prepared
   const persona =
     ride.kind === 'jar'
-      ? ride.account.recordedAs({ method: prepared.method, url: prepared.resolvedHref }, sent.res)
+      ? ride.account.recordedAs(
+          state,
+          { ...prepared, ...recordedTargetOf(prepared.resolvedUrl) },
+          sent.res,
+        )
       : prepared.persona
   const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
   if (isErr(recorded)) return recorded
@@ -894,6 +899,3 @@ export function sendRoleAnonControl(
     return sendAnonControl(core, state, tagged, jar)
   })
 }
-
-/** Host-stamped fact-log id header (the run transport's id of a `kovo.http` hop). */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'

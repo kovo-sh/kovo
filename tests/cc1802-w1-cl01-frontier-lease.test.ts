@@ -100,6 +100,30 @@ describe('a worker that moves on gives its last row back', () => {
   })
 })
 
+describe('a lead claimed on a row', () => {
+  it('leaves the row to 16 racing workers: exactly one gets it, and the lead stays with its holder', async t => {
+    const h = harness(t)
+    h.ok('w1', 'lead', 'src', '--route', A, 'no owner check')
+    h.ok('w1', 'claim', '1')
+    const workers = Array.from({ length: 16 }, (_, i) => `w${i + 2}`)
+    const outs = await Promise.all(
+      workers.map(async worker => {
+        await Promise.resolve()
+        return { worker, exitCode: h.run(worker, 'claim', A).exitCode }
+      }),
+    )
+    const winners = outs.filter(o => o.exitCode === 0).map(o => o.worker)
+    assert.equal(winners.length, 1)
+    assert.deepEqual(
+      h.board.leads.frontierLeases().map(l => l.workerId),
+      winners,
+    )
+    assert.equal(h.counters.get('board.frontier_claim_contended'), 15)
+    assert.equal(h.states('w1')[A], `held_by:${winners[0]}`)
+    assert.match(h.refused(winners[0]!, 'claim', '1'), /claimed by w1/)
+  })
+})
+
 describe('a held row stays held', () => {
   it('while its holder re-claims it, or is refused another row', t => {
     const h = harness(t)
@@ -112,14 +136,15 @@ describe('a held row stays held', () => {
     assert.equal(h.counters.get('board.frontier_claim_released') ?? 0, 0)
   })
 
-  it('by the lead claimed on it: claiming rows never gives a lead back', t => {
+  it('by its own worker alone: a lead claimed on it holds no row, and claiming rows never gives the lead back', t => {
     const h = harness(t)
     h.ok('w1', 'lead', 'src', '--route', A, 'no owner check')
     h.ok('w1', 'claim', '1')
     h.ok('w1', 'claim', A)
     h.ok('w1', 'claim', B)
-    assert.deepEqual(h.states('w2'), { [A]: 'held_by:w1', [B]: 'held_by:w1', [PAY]: 'open' })
-    assert.match(h.refused('w2', 'claim', A), / is claimed by w1$/)
+    assert.deepEqual(h.states('w2'), { [A]: 'open', [B]: 'held_by:w1', [PAY]: 'open' })
+    h.ok('w2', 'claim', A)
+    assert.deepEqual(h.states('w1'), { [A]: 'held_by:w2', [B]: 'held_by_you', [PAY]: 'open' })
     assert.match(h.refused('w2', 'claim', '1'), /claimed by w1/)
   })
 })
@@ -136,16 +161,17 @@ describe('kovo-board release on a row', () => {
     }
   })
 
-  it('leaves a lead on the same operation claimed, and says so', t => {
+  it('leaves a lead on the same operation claimed, and the row open', t => {
     const h = harness(t)
     h.ok('w1', 'lead', 'src', '--route', A, 'no owner check')
     h.ok('w1', 'claim', '1')
-    assert.match(h.refused('w1', 'release', A), /through a lead you claimed: release that lead$/)
+    assert.match(h.refused('w1', 'release', A), / is open: only the worker holding/)
     h.ok('w1', 'claim', A)
-    assert.match(h.ok('w1', 'release', A), /a claimed lead on it is still held by w1$/)
-    assert.equal(h.states('w2')[A], 'held_by:w1')
-    h.ok('w1', 'release', '1')
+    assert.match(h.ok('w1', 'release', A), /^released .*: it is open again$/)
     assert.equal(h.states('w2')[A], 'open')
+    assert.match(h.refused('w2', 'claim', '1'), /claimed by w1/)
+    h.ok('w1', 'release', '1')
+    h.ok('w2', 'claim', '1')
   })
 
   it('a stopped worker needs none: its row is open again', t => {

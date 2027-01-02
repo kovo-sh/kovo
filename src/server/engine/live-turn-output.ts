@@ -62,10 +62,10 @@ export function extractActionsFromContent(
 /** Canonical `LLM_COUNTERS` / `LLM_FINISH_COUNTERS` deltas of ONE driver turn (provider attempts + driver retries / failovers). */
 export type LlmTurnCounters = Readonly<Record<string, number>>
 
-/** Driver -> turn-source channel: a turn's counters keyed by its outcome object (served / refused actions, or the throw). */
+/** Driver -> turn-source channel: a turn's counters keyed by its outcome object (its result, or what it threw). */
 const TURN_LLM_COUNTERS = new WeakMap<object, LlmTurnCounters>()
 
-/** Turn-source side: the canonical LLM counter deltas of the turn that produced `outcome` (its actions or its error). */
+/** Turn-source side: the canonical LLM counter deltas of the turn that produced `outcome` (its result or its error). */
 export function readTurnLlmCounters(outcome: unknown): LlmTurnCounters | undefined {
   return typeof outcome === 'object' && outcome !== null
     ? TURN_LLM_COUNTERS.get(outcome)

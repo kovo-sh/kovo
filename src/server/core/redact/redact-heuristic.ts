@@ -352,10 +352,13 @@ export function rebuildJson(root: unknown, by: JsonRebuild): unknown {
   return copy
 }
 
-/** Scrubs every scalar under a credential-named key: strings AND numeric literals (a numeric PIN/OTP is still a secret). */
-export function scrubSensitiveSubtree(value: unknown): unknown {
+/**
+ * Scrubs every scalar under a credential-named key: strings AND numeric literals (a numeric PIN/OTP is still a secret).
+ * Object keys stay readable but go through `keyText`, the caller's text scrub: a map may be keyed by token or email.
+ */
+export function scrubSensitiveSubtree(value: unknown, keyText: (key: string) => string): unknown {
   return rebuildJson(value, {
-    key: key => key,
+    key: keyText,
     leaf: leaf =>
       typeof leaf === 'string' || typeof leaf === 'number' || typeof leaf === 'bigint'
         ? '[redacted]'
@@ -398,13 +401,13 @@ export function redactJsonTree<T>(value: T, scrub: JsonLeafScrub): T {
       const action = scrub.subtree ? scrub.subtree(key, item) : 'walk'
       if (action === 'drop') return action
       if (sensitiveCredentialKeyPattern.test(key) || SENSITIVE_HTTP_HEADER_RE.test(key))
-        return { value: scrubSensitiveSubtree(item) }
+        return { value: scrubSensitiveSubtree(item, scrub.text) }
       if (action !== 'walk' || !scrub.piiKey?.test(key)) return action
       return {
         value:
           typeof item === 'string' || typeof item === 'number'
             ? '[pii:redacted]'
-            : scrubSensitiveSubtree(item),
+            : scrubSensitiveSubtree(item, scrub.text),
       }
     },
   }) as T

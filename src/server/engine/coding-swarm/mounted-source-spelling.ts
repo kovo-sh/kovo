@@ -22,6 +22,7 @@ import type {
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isRedirectStatus } from '../../core/http/redirect-location.ts'
 import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
@@ -82,8 +83,7 @@ export const placeOf = (origin: CanonicalOrigin, spelling: string): string =>
   `${origin} ${spelling}`
 
 /** A `3xx` that sends the client elsewhere (`304` revalidates a cached answer instead). */
-export const isRedirect = (status: number): boolean =>
-  status >= 300 && status < 400 && status !== 304
+export const isRedirect = isRedirectStatus
 
 /** Whether a client follows this redirect with the method it sent (RFC 9110 §15.4: a write keeps it on `307` / `308`). */
 const keepsMethod = (status: number, method: string): boolean =>

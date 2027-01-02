@@ -4,6 +4,7 @@
  * one too, and no cookie name tells them apart. The target's own answers do. The jar is signed in once one of its reads
  *  - is served whole (`2xx`) carrying a credential a response minted on this jar (a cookie, or the jar's JSON bearer), and
  *  - was answered `401` in this round, same request and same copy of the target, when sent without that credential.
+ * That proving read is itself recorded as the account: it rode the same credentials as every later hop.
  *
  * A `kovo.jar({ bearer, from })` jar is signed in from the start: the host saw its token minted ({@link JarAccountCustody.adopt}).
  *
@@ -12,10 +13,13 @@
  * stays an anonymous-plane request on the jar's own session, so the broker's admission and vault guards still apply.
  *
  * Fails closed to `anonymous`:
- *  - a hop that did not present exactly credentials of the proving read, the minted ones included, or was answered `401`;
+ *  - a hop that did not present exactly credentials of the proving read, the minted ones included;
  *  - for good, once a response clears or replaces a credential of the proving read (a logout, a second login, a session
- *    that rolls on every response), mints another bearer, or is itself answered `401`. The persona is tombstoned then: no
- *    host replay rides a jar that may hold someone else's session;
+ *    that rolls on every response) or mints another bearer. The persona is tombstoned then: no host replay rides a jar
+ *    that may hold someone else's session;
+ *  - for good, after the first request that follows a `401` and is no replay of a read the account already sent. A `401` of
+ *    the account's own credentials (the read after a logout the target enforces) is still the account's answer, but a new
+ *    request after it may sign somebody else in on the same session value;
  *  - for good, on a jar that ever sent a persona's vault value or factor code: that is the persona's account, no fresh one;
  *  - a credential any exchange outside this jar carried (a shared or static value names no one account).
  */
@@ -23,7 +27,7 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
-import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isWholeOkStatus } from '../../protocol/wire-outcome.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { assertNever } from '../../run-status.ts'
@@ -33,8 +37,9 @@ import {
   type JarBearerOutcome,
   type MintedBearerProvenance,
 } from './prove-auth-jar-bearer.ts'
-import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
-import { forkFreshStateOf } from './prove-fork-universe.ts'
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
+import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
+import { forkFreshStateOf, forkScopesOf } from './prove-fork-universe.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { attributeHostPersonaHop, factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import {
@@ -44,10 +49,12 @@ import {
 } from './prove-host-persona-sessions.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { ANONYMOUS_PERSONA, jarAccountPersonaOf } from './persona-aliases.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { attestedBare } from './prove-prior-run-custody.ts'
 import { universeStampOf } from './prove-prior-run-grants.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { carriesPersonaSecret, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
 
 // The id's grammar lives in the import leaf `persona-aliases.ts`: the sealed round facts read it, and the route registry
@@ -70,9 +77,17 @@ interface JarAccount {
   readonly cookies: ReadonlyMap<string, ReadonlySet<string>>
 }
 
+/** One sent hop of the jar, before the round records it. */
+type JarSentHop = Pick<
+  PreparedExchange,
+  'method' | 'resolvedHref' | 'rawHeaders' | 'rawBody' | 'resolvedHeaders' | 'resolvedBody' | 'dial'
+> &
+  Pick<RecordedProveExchange, 'origin' | 'pathAndQuery'>
+
 type JarStanding =
   | { readonly kind: 'signed_out' }
-  | { readonly kind: 'signed_in'; readonly account: JarAccount }
+  /** `isRefused`: the target answered the account's own credentials `401`. */
+  | { readonly kind: 'signed_in'; readonly account: JarAccount; readonly isRefused: boolean }
   /** Never attested again: the jar held an account, or a persona's own secret. */
   | { readonly kind: 'closed' }
 
@@ -101,7 +116,22 @@ const scriptHeadersText = (headers: HeaderBag): string =>
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   )
 
-const sameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+type ReadRequest = Pick<
+  RecordedProveExchange,
+  'method' | 'origin' | 'pathAndQuery' | 'rawRequestBody' | 'rawRequestHeaders'
+>
+
+/** Whether the hop's headers or body carry a persona's vault value or factor code, by the custody of the jar's round. */
+export const hopCarriesPersonaSecret = (
+  owner: RoundState,
+  { resolvedHeaders, resolvedBody }: Pick<PreparedExchange, 'resolvedHeaders' | 'resolvedBody'>,
+): boolean =>
+  carriesPersonaSecret(roundSecretCustodyOf(owner), [
+    ...Object.values(resolvedHeaders).map(String),
+    resolvedBody ?? '',
+  ])
+
+const sameRead = (a: ReadRequest, b: ReadRequest): boolean =>
   a.method === b.method &&
   a.origin === b.origin &&
   a.pathAndQuery === b.pathAndQuery &&
@@ -185,19 +215,27 @@ export class JarAccountCustody {
     return this.#live()?.persona ?? ANONYMOUS_PERSONA
   }
 
-  /** Whom the answered hop `res` is recorded as, by the credentials its request carried on the wire. */
-  recordedAs(sent: Pick<RuntimeHttpRequest, 'method' | 'url'>, res: RuntimeHttpResponse): string {
-    const account = this.#live()
+  /**
+   * Whom the answered hop `res` is recorded as, by the credentials its request carried on the wire. The read that proves
+   * the jar signed in signs it in here, so it is recorded as the account too. `on` is the round the hop is recorded on: a
+   * cleanup hop, on a round of its own, proves nothing.
+   */
+  recordedAs(on: RoundState, sent: JarSentHop, res: RuntimeHttpResponse): string {
     const id = headerOf(res.headers ?? {}, EXCHANGE_ID_HEADER)
-    const atoms = id === undefined ? null : atomsOf(this.#factLog()?.getExchange(id))
-    if (account === undefined || atoms === null || res.status === 401) return ANONYMOUS_PERSONA
+    const fact = id === undefined ? undefined : this.#factLog()?.getExchange(id)
+    const atoms = atomsOf(fact)
+    if (fact === undefined || atoms === null) return ANONYMOUS_PERSONA
+    if (on === this.#state) this.#proveBy(sent, fact, res.status)
+    const account = this.#live()
+    if (account === undefined) return ANONYMOUS_PERSONA
     const carried = new Set(atoms.map(atomKey))
     const isAccount =
       [...account.proven].every(key => carried.has(key)) &&
       [...carried].every(key => account.presented.has(key))
     if (!isAccount) return ANONYMOUS_PERSONA
     const { persona, incarnation } = account
-    if (!attributeHostPersonaHop(this.#core.evidence, sent, res, { persona, incarnation }))
+    const request = { method: sent.method, url: sent.resolvedHref }
+    if (!attributeHostPersonaHop(this.#core.evidence, request, res, { persona, incarnation }))
       return ANONYMOUS_PERSONA
     this.#core.onCounter?.(JAR_ACCOUNT_HOP_COUNTER)
     return persona
@@ -215,24 +253,45 @@ export class JarAccountCustody {
       jwsCustody: 'non_jws',
     }
     this.#minted.add(atomKey(bearer))
-    this.#signIn(origin, [bearer], [bearer], provenance)
+    const after = this.#factLog()?.orderedExchanges().at(-1)?.seq ?? 0
+    this.#signIn(origin, [bearer], [bearer], provenance, after)
   }
 
-  /** Read one recorded hop: it may prove the jar's account, or end it. */
+  /** Read one recorded hop: what it minted, and whether the jar's account ends with it. */
   settle({ exchange, personaSecret, bearer }: JarAccountHop): void {
     this.#hopIds.add(exchange.exchangeId)
     if (this.#standing.kind === 'closed') return
     if (personaSecret) return this.#end()
     const fact = this.#factLog()?.getExchange(exchange.exchangeId)
-    const account = this.#live()
-    if (account === undefined) {
-      const proven = this.#provenBy(exchange, fact)
-      if (proven !== null)
-        this.#signIn(exchange.origin, proven.presented, proven.fresh, NO_MINTED_BEARER)
-    }
     const minted = this.#noteMints(fact, bearer)
-    const standing = this.#live()
-    if (standing !== undefined && (exchange.status === 401 || !minted.keeps(standing))) this.#end()
+    const account = this.#live()
+    if (account === undefined || this.#standing.kind !== 'signed_in') return
+    const { isRefused } = this.#standing
+    if (!minted.keeps(account) || (isRefused && !this.#isReplay(account, exchange)))
+      return this.#end()
+    if (exchange.status === 401 && exchange.actorPersona === account.persona)
+      this.#standing = { kind: 'signed_in', account, isRefused: true }
+  }
+
+  /** Whether `exchange` repeats a read the account sent before it. */
+  #isReplay({ persona }: JarAccount, exchange: RecordedProveExchange): boolean {
+    return (
+      isReplaySafeReadMethod(exchange.method) &&
+      this.#state.exchanges.some(
+        e => e.seq < exchange.seq && e.actorPersona === persona && sameRead(e, exchange),
+      )
+    )
+  }
+
+  /** Sign a signed-out jar in when the answered hop `sent` is its proving read. */
+  #proveBy(sent: JarSentHop, fact: HostExchangeFact, status: number): void {
+    if (this.#standing.kind === 'closed' || this.#live() !== undefined) return
+    if (hopCarriesPersonaSecret(this.#state, sent)) return
+    this.#hopIds.add(fact.exchangeId)
+    const proven = this.#provenBy(sent, fact, status)
+    if (proven === null) return
+    const { presented, fresh } = proven
+    this.#signIn(sent.origin, presented, fresh, NO_MINTED_BEARER, fact.seq - 1)
   }
 
   /** Round end, or a jar whose account ended: its persona becomes a tombstone, as an ended `user.loginAs` does. */
@@ -254,25 +313,31 @@ export class JarAccountCustody {
       : undefined
   }
 
-  /** The credentials that make `ex` the jar's proving read (module doc), or `null`. */
+  /** The credentials that make `sent` the jar's proving read (module doc), or `null`. */
   #provenBy(
-    ex: RecordedProveExchange,
-    fact: HostExchangeFact | undefined,
+    sent: JarSentHop,
+    fact: HostExchangeFact,
+    status: number,
   ): {
     readonly presented: readonly WireCredentialAtom[]
     readonly fresh: readonly WireCredentialAtom[]
   } | null {
     const presented = atomsOf(fact)
-    if (presented === null || fact?.wireAuthCustody?.hostPersonaBinding.kind !== 'unbound')
+    if (presented === null || fact.wireAuthCustody?.hostPersonaBinding.kind !== 'unbound')
       return null
-    if (!isWholeOkStatus(ex.status) || !isReplaySafeReadMethod(ex.method)) return null
+    if (!isWholeOkStatus(status) || !isReplaySafeReadMethod(sent.method)) return null
     const mintedHere = presented.filter(a => this.#minted.has(atomKey(a)))
     if (mintedHere.length === 0) return null
     const factLog = this.#factLog()
+    const read = { ...sent, rawRequestBody: sent.rawBody, rawRequestHeaders: sent.rawHeaders }
+    const scopes = [
+      ...this.#state.fork.scopes,
+      ...forkScopesOf(fact.exchangeId, sent.dial, UNREAD_FORK_SESSION),
+    ]
     for (const refused of this.#state.exchanges) {
       if (refused.status !== 401 || refused.actorPersona !== ANONYMOUS_PERSONA) continue
-      if (!sameRead(refused, ex)) continue
-      if (forkFreshStateOf(this.#state.fork.scopes, [refused, ex]).kind === 'split') continue
+      if (!sameRead(refused, read)) continue
+      if (forkFreshStateOf(scopes, [refused, fact]).kind === 'split') continue
       const without = atomsOf(factLog?.getExchange(refused.exchangeId))
       if (without === null) continue
       const had = new Set(without.map(atomKey))
@@ -317,11 +382,13 @@ export class JarAccountCustody {
     }
   }
 
+  /** `creationSeq`: the last fact before the account's first hop. */
   #signIn(
     headerOrigin: string,
     presented: readonly WireCredentialAtom[],
     fresh: readonly WireCredentialAtom[],
     mintedBearer: MintedBearerProvenance,
+    creationSeq: number,
   ): void {
     const { hostPersonaSessions: sessions, personaMap } = this.#core
     const persona = jarAccountPersonaOf(this.#sessionKey)
@@ -333,7 +400,7 @@ export class JarAccountCustody {
       tenant: null,
       role: null,
       fingerprint,
-      creationSeq: this.#factLog()?.orderedExchanges().at(-1)?.seq ?? 0,
+      creationSeq,
       previous: reoccupiedIncarnationOf(sessions, persona),
       mintedBearer,
     })
@@ -358,6 +425,7 @@ export class JarAccountCustody {
     const keys = (atoms: readonly WireCredentialAtom[]) => new Set(atoms.map(atomKey))
     this.#standing = {
       kind: 'signed_in',
+      isRefused: false,
       account: {
         ...{ persona, incarnation, cookies },
         ...{ presented: keys(presented), proven: keys(fresh) },

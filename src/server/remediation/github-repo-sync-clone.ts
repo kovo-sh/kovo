@@ -9,7 +9,7 @@ import { join, resolve, sep } from 'node:path'
 import { DEFAULT_GITHUB_API_BASE_URL, resolveFreshGithubCredential } from '../github-auth.ts'
 import type { NamedSecret } from '../redact.ts'
 import { runKeyedExclusive } from '../run-safety-budgets.ts'
-import { err, ok, type Result, unwrapOrThrow } from '../core/fx/result.ts'
+import { err, isErr, ok, type Result, unwrapOrThrow } from '../core/fx/result.ts'
 import { githubBaseUrl, githubEndpoint } from './github-endpoints.ts'
 import {
   DEFAULT_CLONE_DEPTH,
@@ -20,7 +20,8 @@ import {
   DEFAULT_MAX_REPO_FILES,
   type GithubSyncOptions,
   RepoDiskQuotaExceededError,
-  RepoRestoreFailedError,
+  type RepoRestoreFailed,
+  repoRestoreError,
   type SyncedGithubRepo,
 } from './github-repo-sync-types.ts'
 import {
@@ -179,12 +180,13 @@ function resolveCloneRunLimits(options: GithubSyncOptions): CloneRunLimits {
   }
 }
 
-export async function cloneGithubRepos(
+/** Checks and resolves what every repo of one sync shares, and sweeps what crashed syncs left. */
+function openCloneRun(
   repoFullNames: readonly string[],
   targetRootDir: string,
-  signal?: AbortSignal,
-  options: GithubSyncOptions = {},
-): Promise<SyncedGithubRepo[]> {
+  signal: AbortSignal | undefined,
+  options: GithubSyncOptions,
+): CloneRunContext {
   signal?.throwIfAborted()
   if (!targetRootDir || /[\0,\r\n]/.test(targetRootDir)) {
     throw new Error('Invalid repository clone root directory.')
@@ -206,34 +208,57 @@ export async function cloneGithubRepos(
     (Boolean(options.apiBaseUrl) || limits.gitBaseUrl.hostname === 'github.com')
   const apiBase = githubBaseUrl(options.apiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL)
   const fetchFn = githubRepoSyncHost().resolveFetch(options.fetchImpl)
-  const ctx: CloneRunContext = {
-    ...limits,
-    resolvedRoot,
-    shouldPreflightSize,
-    apiBase,
-    fetchFn,
-    options,
-    signal,
-  }
+  return { ...limits, resolvedRoot, shouldPreflightSize, apiBase, fetchFn, options, signal }
+}
 
+async function cloneOneRepo(
+  ctx: CloneRunContext,
+  rawName: string,
+): Promise<Result<SyncedGithubRepo, RepoRestoreFailed>> {
+  const { resolvedRoot, signal } = ctx
+  signal?.throwIfAborted()
+  const { fullName, owner, repo } = parseRepoFullName(rawName)
+  return await withRepoOperationLock(
+    resolvedRoot,
+    fullName,
+    () => cloneSingleRepoLocked(ctx, fullName, owner, repo),
+    { signal },
+  )
+}
+
+/** Sync one repo, for a caller that has an answer for an old checkout that could not be put back. */
+export async function cloneGithubRepo(
+  repoFullName: string,
+  targetRootDir: string,
+  signal: AbortSignal | undefined,
+  options: GithubSyncOptions,
+): Promise<Result<SyncedGithubRepo, RepoRestoreFailed>> {
+  return await cloneOneRepo(
+    openCloneRun([repoFullName], targetRootDir, signal, options),
+    repoFullName,
+  )
+}
+
+/** Sync a list of repos. Every failure is thrown, or told to `onRepoError` under `continueOnError`. */
+export async function cloneGithubRepos(
+  repoFullNames: readonly string[],
+  targetRootDir: string,
+  signal?: AbortSignal,
+  options: GithubSyncOptions = {},
+): Promise<SyncedGithubRepo[]> {
+  const ctx = openCloneRun(repoFullNames, targetRootDir, signal, options)
   const results: SyncedGithubRepo[] = []
   let firstError: unknown = null
+  /** After the first error: each backup that holds the last copy of a repo. */
+  const lastCopies: string[] = []
 
   for (const rawName of repoFullNames) {
     signal?.throwIfAborted()
-    const { fullName, owner, repo } = parseRepoFullName(rawName)
-
-    const runSingleRepo = async (): Promise<SyncedGithubRepo> => {
-      return await withRepoOperationLock(
-        resolvedRoot,
-        fullName,
-        () => cloneSingleRepoLocked(ctx, fullName, owner, repo),
-        { signal },
-      )
-    }
-
+    const { fullName } = parseRepoFullName(rawName)
     try {
-      results.push(await runSingleRepo())
+      const cloned = await cloneOneRepo(ctx, rawName)
+      if (isErr(cloned) && firstError) lastCopies.push(repoRestoreError(cloned.error).message)
+      results.push(unwrapOrThrow(cloned, repoRestoreError))
     } catch (err) {
       if (!options.continueOnError || repoFullNames.length <= 1) {
         throw err
@@ -244,7 +269,9 @@ export async function cloneGithubRepos(
   }
 
   if (results.length === 0 && firstError) {
-    throw firstError
+    if (lastCopies.length === 0) throw firstError
+    const first = firstError instanceof Error ? firstError.message : String(firstError)
+    throw new Error([first, ...lastCopies].join(' '), { cause: firstError })
   }
 
   return results
@@ -309,7 +336,7 @@ async function cloneSingleRepoLocked(
   fullName: string,
   owner: string,
   repo: string,
-): Promise<SyncedGithubRepo> {
+): Promise<Result<SyncedGithubRepo, RepoRestoreFailed>> {
   const { resolvedRoot, signal } = ctx
   signal?.throwIfAborted()
 
@@ -515,10 +542,11 @@ async function stageRepoCheckout(
  * `restore_failed` means that it could not go back either, so that `backupDir` holds the last copy.
  */
 function swapIntoPlace({
+  fullName,
   stagingDir,
   finalDir,
   backupDir,
-}: RepoCloneTarget): Result<void, { kind: 'restore_failed'; backupDir: string; cause: Error }> {
+}: RepoCloneTarget): Result<void, RepoRestoreFailed> {
   const replaces = existsSync(finalDir)
   if (replaces) renameSync(finalDir, backupDir)
   try {
@@ -528,7 +556,7 @@ function swapIntoPlace({
       try {
         renameSync(backupDir, finalDir)
       } catch (cause) {
-        return err({ kind: 'restore_failed', backupDir, cause: cause as Error })
+        return err({ kind: 'restore_failed', fullName, backupDir, cause: cause as Error })
       }
     }
     throw swapError
@@ -547,7 +575,7 @@ async function finalizeStagedRepo(
   target: RepoCloneTarget,
   staged: StagedRepoCheckout,
   warnings: string[],
-): Promise<SyncedGithubRepo> {
+): Promise<Result<SyncedGithubRepo, RepoRestoreFailed>> {
   const {
     signal,
     resolvedRoot,
@@ -586,7 +614,7 @@ async function finalizeStagedRepo(
     throw new RepoDiskQuotaExceededError('repo', fullName, stagedUsage.bytes, maxRepoDiskBytes)
   }
   // Authoritative project-quota check + swap share one per-root mutex (no stale-quota race across parallel syncs).
-  await runKeyedExclusive(`repo-project-quota:${resolvedRoot}`, async () => {
+  const swapped = await runKeyedExclusive(`repo-project-quota:${resolvedRoot}`, async () => {
     const existingOtherBytes = await measureProjectDiskBytes(resolvedRoot, {
       excludeRepo: fullName,
       maxDepth: maxRepoDepth,
@@ -601,11 +629,9 @@ async function finalizeStagedRepo(
         maxProjectDiskBytes,
       )
     }
-    unwrapOrThrow(
-      swapIntoPlace(target),
-      failed => new RepoRestoreFailedError(fullName, failed.backupDir, failed.cause),
-    )
+    return swapIntoPlace(target)
   })
+  if (isErr(swapped)) return swapped
 
   const mountPath = `/repos/${owner}/${repo}`
   const host = githubRepoSyncHost()
@@ -615,7 +641,7 @@ async function finalizeStagedRepo(
     name: host.repoSpecName(fullName, file.path),
   }))
 
-  return {
+  return ok({
     fullName,
     defaultBranch,
     private: true,
@@ -634,5 +660,5 @@ async function finalizeStagedRepo(
       depth: ctx.historyDepth,
       metadataPreserved: !stripGitMetadata,
     },
-  }
+  })
 }

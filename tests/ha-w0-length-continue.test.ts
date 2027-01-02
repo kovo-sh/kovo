@@ -34,6 +34,7 @@ import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 import { sourceRepoPort } from './helpers/source-repo.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.test'
 const WIRE: TurnWireOrigin = {
@@ -79,7 +80,7 @@ function scriptedPort(turns: { text: string; stop?: TurnStopReason }[], seen: Co
         seen.push([...req.messages])
         const turn = turns[seen.length - 1]!
         const actions = extractActionsFromContent([{ type: 'text', text: turn.text }], WIRE)
-        return turn.stop ? attachTurnStopReason(actions, turn.stop) : actions
+        return ok(turn.stop ? attachTurnStopReason(actions, turn.stop) : actions)
       },
     },
     () => {},

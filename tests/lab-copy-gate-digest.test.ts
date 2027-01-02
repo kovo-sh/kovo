@@ -11,10 +11,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { serverDigest, serverRows } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { assertFault, done } from './helpers/lab-copy-ends.ts'
 import { collected, databasesIn } from './helpers/lab-copy-lines.ts'
 
 const never = new AbortController().signal
@@ -60,18 +62,18 @@ class Printing extends Engine {
       this.keptByClient ||= !cmd.includes('--quick')
       take(Buffer.from(this.rows))
     }
-    return { exitCode: 0, stderr: '' }
+    return ok({ exitCode: 0, stderr: '' })
   }
 }
 
 /** The hash of two tables, `account` and `note`, each with the columns `a` and `b`. */
-function digestOf(tables: Tables): Promise<string> {
+async function digestOf(tables: Tables): Promise<string> {
   const names = ['account', 'note']
   const columns = names.flatMap(name => ['a', 'b'].map(column => columnOf(name, column)))
   const rows = names.flatMap((name, at) =>
     (tables[name] ?? []).map(row => lineOf([String(at), ...row])),
   )
-  return serverDigest(new Printing(columns, rows.join('')), 'db', root, never)
+  return done(await serverDigest(new Printing(columns, rows.join('')), 'db', root, never))
 }
 
 test('the same rows give one hash in any order, and any other rows give another', async () => {
@@ -117,8 +119,8 @@ test('the order a server lists its tables and columns in changes neither the rea
   const one = new Printing(columns, '["0","1","2"]\n')
   const two = new Printing(columns.toReversed(), '["0","1","2"]\n')
   assert.equal(
-    await serverDigest(one, 'db', root, never),
-    await serverDigest(two, 'db', root, never),
+    done(await serverDigest(one, 'db', root, never)),
+    done(await serverDigest(two, 'db', root, never)),
   )
   assert.equal(one.asked.length, 1)
   assert.deepEqual(one.asked, two.asked)
@@ -141,9 +143,9 @@ test('a table of more rows than a call takes arguments is counted, and read whol
   const count = 200_000
   const rows = Array.from({ length: count }, (_, at) => lineOf(['0', String(at)])).join('')
   const server = new Printing([columnOf('account', 'a')], rows)
-  assert.match(await serverDigest(server, 'db', root, never), /^[0-9a-f]{64}$/)
+  assert.match(done(await serverDigest(server, 'db', root, never)), /^[0-9a-f]{64}$/)
   const { send, all } = collected()
-  await serverRows(server, 'db', root, send, never)
+  done(await serverRows(server, 'db', root, send, never))
   const [read] = databasesIn(all().toString().split('\n'))
   assert.equal(read?.tables[0]?.rows.length, count)
   assert.deepEqual(read?.tables[0]?.rows.at(-1), [String(count - 1)])
@@ -187,7 +189,7 @@ test('an output cut into pieces anywhere is read as it was printed', async t => 
     response.end()
   })
   for (; size < 14; size += 1) {
-    const out = await engine.exec('db', { cmd: ['x'], env: [] }, never)
+    const out = done(await engine.exec('db', { cmd: ['x'], env: [] }, never))
     assert.deepEqual(out, { exitCode: 0, stdout: '["é"]\n["ü"]\n', stderr: 'a warning' })
   }
 })
@@ -197,7 +199,11 @@ test('an output that ends inside a frame is refused', async t => {
   let cut = 1
   const engine = await printing(t, response => response.end(whole.subarray(0, cut)))
   for (; cut < whole.length; cut += 1)
-    await assert.rejects(engine.exec('db', { cmd: ['x'], env: [] }, never), /cut the output/)
+    assertFault(
+      await engine.exec('db', { cmd: ['x'], env: [] }, never),
+      'unanswered',
+      /cut the output/,
+    )
 })
 
 test('a row is handed on while its client still prints the next ones', async t => {
@@ -212,6 +218,6 @@ test('a row is handed on while its client still prints the next ones', async t =
     said += piece.toString()
     taken.resolve()
   }
-  assert.equal((await engine.run('db', { cmd: ['x'], env: [] }, take, never)).exitCode, 0)
+  assert.equal(done(await engine.run('db', { cmd: ['x'], env: [] }, take, never)).exitCode, 0)
   assert.equal(said, '["1"]\n["2"]\n')
 })

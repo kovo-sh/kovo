@@ -4,6 +4,7 @@
  * compute-expr / query-differential view), plus the causal receipt view of a round's role bindings
  * ({@link causalRoleReceipts}).
  */
+import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
@@ -99,8 +100,6 @@ export const kernelBodySourceOf = (
   fact: Readonly<HostExchangeFact> | undefined,
 ): KernelBodySource => (fact === undefined ? RECORDED_MASKED : { kind: 'fact_raw', fact })
 
-/** The response header a recording transport stamps its own exchange id on. */
-export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /**
  * The response headers the target sent: the recorded ones without the host's own id stamp. That stamp differs on every
  * hop, so a kernel that compares two replies would read it as target data that varies per request.

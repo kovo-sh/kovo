@@ -85,7 +85,7 @@ function surface() {
     /** Each open row as `kovo-board open` prints it: its operation, then its facts. */
     rows: () =>
       adapter.frontier().map(item => {
-        const [, name = '', , ...facts] = renderFrontierItem(item, 'open').split('\t')
+        const [, name = '', , ...facts] = renderFrontierItem(item, { kind: 'open' }).split('\t')
         return { op: name.replace(` @${ORIGIN}`, ''), facts }
       }),
   }

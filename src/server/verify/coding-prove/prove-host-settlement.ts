@@ -24,7 +24,6 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { resolveAutoArmerPlan } from './choreography/arm-plan.ts'
 import {
-  dispatchArmedSettlement,
   type DischargerTable,
   runOpenGoalTactics,
   phaseRankOf,
@@ -34,7 +33,6 @@ import {
   settlementTacticTableOf,
   tacticsInView,
   universalPassOf,
-  armRouteSettlements,
 } from './choreography/spine.ts'
 import { liveSettlementBrokerPorts, settlementBrokersOf } from './choreography/dischargers.ts'
 import {
@@ -47,12 +45,12 @@ import {
   settleUniversalSet,
   universalRoundTwo,
 } from './choreography/universal-set.ts'
+import { assertNever } from '../../run-status.ts'
 import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import type { OracleModeClaim } from './oracle-module-contract.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
-import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
   GENERATED_ROUTE_ADMIT_MODES,
@@ -415,14 +413,6 @@ async function settleDeclared(
   const { core, state, onCounter } = round
   const input = { ...called, oracle: settlementOracleName(called.oracle) }
   const plan = resolveAutoArmerPlan(input, onCounter)
-  // Settle strictly through the untouched confirmation kernel (script return value is ignored), one generated
-  // settlement per resolved settlement kind (no canonical-name branch here).
-  const armed = armRouteSettlements(
-    GENERATED_ARM_SETTLEMENTS,
-    () => settleTerminalArm({ core, state, input }, roles),
-    async p => settlePreparedArm({ core, state, input, usedPlaintexts, plan: p }, roles),
-    onCounter,
-  )
   // Bound BEFORE the first settlement and kept across passes: a role-denial witness any pass lands counts as new.
   const key = `${called.oracle}\0${called.mode ?? ''}`
   const held = round.tables.get(key)
@@ -437,10 +427,27 @@ async function settleDeclared(
       plan,
     )
   if (held === undefined) round.tables.set(key, tactics)
-  const result = await dispatchArmedSettlement(plan, armed, onCounter)
-  if (plan.kind === 'resolved' && called.oracle.trim().toLowerCase() !== plan.route.canonical)
-    onCounter('coding_prove.route_alias.settled')
-  return { candidateKey: key, result, plan, tactics }
+  // Settle strictly through the untouched confirmation kernel (script return value is ignored), one generated
+  // settlement per resolved settlement kind (no canonical-name branch here).
+  onCounter('coding_prove.auto_armer.settlement_dispatched')
+  switch (plan.kind) {
+    case 'resolved': {
+      const { canonical, settlement } = plan.route
+      onCounter(`coding_prove.auto_armer.settlement_dispatched.${settlement}`)
+      onCounter(`coding_prove.route_settlement.dispatched.${settlement}`)
+      const result = await settlePreparedArm({ core, state, input, usedPlaintexts, plan }, roles)
+      if (called.oracle.trim().toLowerCase() !== canonical)
+        onCounter('coding_prove.route_alias.settled')
+      return { candidateKey: key, result, plan, tactics }
+    }
+    case 'unrouted': {
+      onCounter('coding_prove.auto_armer.settlement_dispatched.unrouted')
+      const result = await settleTerminalArm({ core, state, input }, roles)
+      return { candidateKey: key, result, plan, tactics }
+    }
+    default:
+      return assertNever(plan, 'AutoArmerPlan')
+  }
 }
 
 /** The two confirmed rounds of a proof as its verdict reads them (a declared oracle's: as they settled). */

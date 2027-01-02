@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName, RELAY_LABEL } from './lab-boot.mjs'
 import { MERGE_NEXT, mergeContainer, mergeProgram, refreshLabCopy } from './lab-copy.mjs'
-import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
+import { copyFilesIn, listRepoFiles } from './lab-repo-copy.mjs'
 import { resolveHome } from './rpc.mjs'
 import { runtimeFor } from './runtime/index.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
@@ -24,8 +24,8 @@ import { resolveStackConfig } from './stack.mjs'
  * @typedef {{ kind: 'ports', ports: HostPort[] } | { kind: 'not_applicable', reason: string }
  *   | { kind: 'failed', reason: string }} PublishResult `not_applicable`: Kovo does not map the engine's port binds to
  *   this computer (Windows, where the engine runs in a WSL2 VM)
- * @typedef {(args: string[], options?: { input?: Buffer }) => Promise<{ code: number, stdout: string, stderr: string }>}
- *   Docker
+ * @typedef {(args: string[], options?: { input?: Buffer, feed?: import('./feed-input.mjs').Feed }) =>
+ *   Promise<{ code: number, stdout: string, stderr: string }>} Docker
  */
 
 /** Guest bind addresses QEMU's forward (to the guest's slirp NIC) can reach. */
@@ -68,9 +68,7 @@ export async function mirrorRepo(ctx, docker, { repo, image, uid, gid, mode }) {
   const id = created.stdout.trim()
   if (created.code !== 0 || !/^[0-9a-f]{12,64}$/.test(id)) return failed('Preparing the copy into the Kovo VM', created)
   try {
-    const tar = repoTar(repo, listed.files, { prefix: MERGE_NEXT.slice(1), uid, gid })
-    // Without `-a`: with it Docker gives every file to the container's user (root) instead of the owner in the archive.
-    const copied = await docker(['cp', '-', `${id}:/`], { input: tar })
+    const copied = await copyFilesIn(docker, `${id}:/`, repo, listed.files, { prefix: MERGE_NEXT.slice(1), uid, gid })
     if (copied.code !== 0) return failed('Copying the app into the Kovo VM', copied)
     const merged = await docker(['start', '-a', '-i', id], { input: Buffer.from(mergeProgram()) })
     if (merged.code !== 0) return failed('Updating the copy of the app in the Kovo VM', merged)

@@ -159,7 +159,7 @@ async function proveBesideLead(t: TestContext, twin: 'vulnerable' | 'clean', par
   if (out.confirmed && out.receiptId) {
     const oracle = settledOracleOf('file_boundary', out)
     const settles = settledOracleRefsOf(oracle, 'out_of_root_read', out)
-    const subject = confirmedSubjectOf(out, undefined)
+    const subject = confirmedSubjectOf(out)
     const proof = { oracle, settles, subject, origin: null, receiptId: out.receiptId }
     const event = board.markConfirmed(agenticConfirmationOf(board, 'w3', proof, SCRIPT))
     assert.ok(event?.kind === 'confirmed')

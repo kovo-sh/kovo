@@ -486,6 +486,7 @@ export class Store {
 
   // --- Runs Repository Facade ---
 
+  findRun(...args: Parameters<RunsRepository['findRun']>) { return this.runsRepo.findRun(...args) }
   run(...args: Parameters<RunsRepository['run']>) { return this.runsRepo.run(...args) }
   recover(...args: Parameters<RunsRepository['recover']>) { return this.runsRepo.recover(...args) }
   recordLabContainer(...args: Parameters<RunsRepository['recordLabContainer']>) { return this.runsRepo.recordLabContainer(...args) }
@@ -523,6 +524,7 @@ export class Store {
   workerList(...args: Parameters<RunsRepository['workerList']>) { return this.runsRepo.workerList(...args) }
   runnable() { return this.runsRepo.runnable() }
   runsWithPendingRetests() { return this.runsRepo.runsWithPendingRetests() }
+  findWorker(...args: Parameters<RunsRepository['findWorker']>) { return this.runsRepo.findWorker(...args) }
   worker(...args: Parameters<RunsRepository['worker']>) { return this.runsRepo.worker(...args) }
   saveThreatModel(...args: Parameters<RunsRepository['saveThreatModel']>) { return this.runsRepo.saveThreatModel(...args) }
   latestThreatModel(...args: Parameters<RunsRepository['latestThreatModel']>) { return this.runsRepo.latestThreatModel(...args) }
@@ -547,6 +549,7 @@ export class Store {
   command(...args: Parameters<RunsRepository['command']>) { return this.runsRepo.command(...args) }
   updateRunPhase0Completed(...args: Parameters<RunsRepository['updateRunPhase0Completed']>) { return this.runsRepo.updateRunPhase0Completed(...args) }
   setRunTenant(...args: Parameters<RunsRepository['setRunTenant']>) { return this.runsRepo.setRunTenant(...args) }
+  findRunTenant(...args: Parameters<RunsRepository['findRunTenant']>) { return this.runsRepo.findRunTenant(...args) }
   getRunTenant(...args: Parameters<RunsRepository['getRunTenant']>) { return this.runsRepo.getRunTenant(...args) }
   assertRunTenantAccess(...args: Parameters<RunsRepository['assertRunTenantAccess']>) { return this.runsRepo.assertRunTenantAccess(...args) }
   listRunsForTenant(...args: Parameters<RunsRepository['listRunsForTenant']>) { return this.runsRepo.listRunsForTenant(...args) }

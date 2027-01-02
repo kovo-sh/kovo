@@ -61,6 +61,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, type SimProviderOptions } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const TARGET = 'http://app-a.test'
 const env = withEnv({ KOVO_OFFLINE: undefined, KOVO_NETWORK_FIXTURE: undefined })
@@ -392,7 +393,8 @@ it('on the wire: a fork reads its parent’s cache shard on its parent’s provi
     const from = wire.length
     const fork = forkedFromBranchId === undefined ? {} : { forkedFromBranchId }
     const asset = { assetId: 'coding-swarm' }
-    const actions = await driver({ asset, branchId, turn, messages, toolNames: ['bash'], ...fork })
+    const result = await driver({ asset, branchId, turn, messages, toolNames: ['bash'], ...fork })
+    const actions = await servedBy(result)
     const id = String((actions[0] as unknown as { callId: string }).callId)
     const toolCalls = [{ id, tool: 'bash', args: { command: 'ls' } }]
     const history: readonly ContextMessage[] = [
@@ -400,7 +402,7 @@ it('on the wire: a fork reads its parent’s cache shard on its parent’s provi
       { role: 'assistant', content: JSON.stringify({ text: '', toolCalls }) },
       { role: 'tool', name: id, content: 'src' },
     ]
-    return { id, history, sent: wire.slice(from), counters: readTurnLlmCounters(actions) ?? {} }
+    return { id, history, sent: wire.slice(from), counters: readTurnLlmCounters(result) ?? {} }
   }
   const opening: readonly ContextMessage[] = [
     { role: 'system', content: 'Auditor.' },

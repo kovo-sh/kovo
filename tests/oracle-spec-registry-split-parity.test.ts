@@ -143,6 +143,8 @@
  * The drop-dir shell slots in the blind_exec_sentinel note (`{a1}`..`{b3}` in a shell, `{a}` / `{b}` for bignum math)
  * re-pinned blind_exec_sentinel.
  * The note on `operator: "+"` for a target syntax that only adds re-pinned compute_expr, the rest of its spec byte-identical.
+ * The example comment on how many baselines a limiter that only answers 429 needs re-pinned xff_ratelimit_bypass, the rest
+ * of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -192,7 +194,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', '963f435a339b3523'],
   ['route:auth_bypass', 'dcfa93445975cf4f'],
-  ['route:xff_ratelimit_bypass', '08cf4f8980a13632'],
+  ['route:xff_ratelimit_bypass', 'f02e9faad54bc506'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
   ['route:browser_csrf', '58a9f7c89d700d27'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
@@ -206,7 +208,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '830f83ebd55cd592cdff25799566f4416cbfa4ed51e3e60d322be4b4b3134718'
+const PRE_SPLIT_REGISTRY_SHA256 = 'fca00d8f172ac2aa5f3e56886bca41fd5f2b2468302272d61bb08adbbc7dac52'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

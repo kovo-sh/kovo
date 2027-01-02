@@ -1,16 +1,17 @@
 /**
  * Before a scan that was cut off goes on, and when it ends instead, what it has on record is looked at: a stored answer whose file
- * is gone or damaged, as after a power cut, is named in the log of the run and as a gap of its report. Every reader takes such an
- * answer for missing (`readBlobFile`), and a finding keeps its confirmation: that rests on its sealed snapshot, which is in the
- * database with the bodies it cites. What is lost is the record to show the finding again from, so the user is told which ones to
- * test again.
+ * is gone or damaged, as after a power cut, or cannot be read is named in the log of the run and as a gap of its report. Every
+ * reader takes such an answer for missing, and a finding keeps its confirmation: that rests on its sealed snapshot, which is in
+ * the database with the bodies it cites. What is lost is the record to show the finding again from, so the user is told which ones
+ * to test again.
  */
 import { desc, eq } from 'drizzle-orm'
 import { isActiveFinding } from '../../../report-summary.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { inSlices } from '../../core/async/sliced-steps.ts'
 import * as tables from '../schema.ts'
-import { BlobMissingError } from '../store-session-artifacts.ts'
 import type { DbSession } from '../store-session.ts'
+import type { BlobLost } from '../store-session-types.ts'
 
 /**
  * Run event: stored answers were lost when the scan was taken up or had ended (`{ answers, requests, findingIds }`). The report
@@ -23,17 +24,11 @@ function* lostAmong(
   session: DbSession,
   runId: string,
   ids: ReadonlySet<string>,
-): Generator<void, ReadonlySet<string>> {
-  const lost = new Set<string>()
+): Generator<void, ReadonlyMap<string, BlobLost>> {
+  const lost = new Map<string, BlobLost>()
   for (const id of ids) {
-    try {
-      session.readBlobBytes(id, runId)
-    } catch (error) {
-      // A file that the disk refuses to read is as lost as one that is not there.
-      const isRefused = (error as NodeJS.ErrnoException).syscall !== undefined
-      if (!isRefused && !(error instanceof BlobMissingError)) throw error
-      lost.add(id)
-    }
+    const read = session.findBlobBytes(id, runId)
+    if (!read.ok) lost.set(id, read.error)
     yield
   }
   return lost
@@ -70,6 +65,26 @@ function findingsOn(
 
 const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
+/** What became of the answers in `lost`. One that the disk refuses to read now may still be there. */
+function fateOf(lost: ReadonlyMap<string, BlobLost>): string {
+  const refusals = [...lost.values()].flatMap(answer => {
+    switch (answer.kind) {
+      case 'blob_missing':
+        return []
+      case 'blob_unreadable':
+        return [answer.code]
+      default:
+        return assertNever(answer)
+    }
+  })
+  const gone = lost.size - refusals.length
+  const fates = [
+    `${counted(gone, 'stored answer was', 'stored answers were')} gone or damaged, as after a power cut.`,
+    `${counted(refusals.length, 'stored answer', 'stored answers')} could not be read (${[...new Set(refusals)].join(', ')}).`,
+  ]
+  return fates.slice(gone > 0 ? 0 : 1, refusals.length > 0 ? 2 : 1).join(' ')
+}
+
 type Moment = 'went on' | 'ended'
 
 interface Loss {
@@ -97,7 +112,7 @@ async function lossOf(session: DbSession, runId: string, moment: Moment): Promis
     [answer, sent].some(id => id !== null && lost.has(id)),
   )
   const findingIds = findingsOn(session, runId, new Set(hit.map(({ id }) => id)))
-  const answers = `${counted(lost.size, 'stored answer was', 'stored answers were')} gone or damaged, as after a power cut.`
+  const answers = fateOf(lost)
   const requests = `Kovo takes them for missing in the ${counted(hit.length, 'recorded request', 'recorded requests')} that used them.`
   const findings =
     findingIds.length === 0

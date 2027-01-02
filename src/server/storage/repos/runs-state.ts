@@ -7,9 +7,9 @@ import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
 import { NO_LOSSES, type AttemptEnd } from '../../../shared/unfinished-checks.ts'
 import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
-import { ok, type Result } from '../../core/fx/result.ts'
+import { err, isErr, ok, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
-import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
+import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import { own } from '../../interlock/owner.ts'
 import {
   Job,
@@ -28,9 +28,17 @@ import {
   normalizeTenantId,
   type Assignment,
   type Run,
+  type RunMissing,
 } from '../store-session.ts'
 import type { WorkerChanges } from './lifecycle-persistence.ts'
 import { RunsLifecycleRepository, runScopeMode } from './runs-lifecycle.ts'
+
+/** The run belongs to `owner`, and the session serves `tenantId` alone. */
+interface RunOfOtherTenant {
+  readonly kind: 'run_of_other_tenant'
+  readonly tenantId: string
+  readonly owner: string
+}
 
 /** In-transaction delete precondition: throws to abort (roll back) the delete. */
 export type RunDeletePrecondition = (live: {
@@ -248,15 +256,27 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     )
   }
 
-  worker(workerId: string) {
+  /** The assignment, for a caller that has an answer for a missing one. */
+  findWorker(
+    workerId: string,
+  ): Result<Assignment, { readonly kind: 'assignment_not_found' } | RunMissing> {
     const assignment = this.session.db
       .select()
       .from(tables.assignments)
       .where(eq(tables.assignments.id, workerId))
       .get()
-    if (!assignment) throw new AssignmentNotFoundError()
-    this.run(assignment.runId)
-    return assignment
+    if (!assignment) return err({ kind: 'assignment_not_found' })
+    const run = this.session.findRun(assignment.runId)
+    return isErr(run) ? run : ok(assignment)
+  }
+
+  /** The assignment, for a caller that needs it: a missing one is thrown. */
+  worker(workerId: string): Assignment {
+    return unwrapOrThrow(this.findWorker(workerId), missing =>
+      missing.kind === 'run_not_found'
+        ? new RunNotFoundError()
+        : new Error('Assignment not found.'),
+    )
   }
 
   // --- Budget & Spend Tracking ---
@@ -492,8 +512,8 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     )
   }
 
-  /** Resolve a run's effective tenant (inheriting its parent project tenant if unset). */
-  getRunTenant(runId: string): string {
+  /** A run's effective tenant (its parent project's if unset), or why this session may not have it. */
+  findRunTenant(runId: string): Result<string, RunMissing | RunOfOtherTenant> {
     const row = this.session.client
       .prepare(
         `SELECT r.tenant_id AS run_tenant, p.tenant_id AS project_tenant
@@ -504,17 +524,30 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get(runId, this.session.workspace.id) as
       | { run_tenant: string | null; project_tenant: string | null }
       | undefined
-    if (!row) throw new Error(`Unknown run ${runId}`)
+    if (!row) return err({ kind: 'run_not_found' })
     const owner =
       row.run_tenant && row.run_tenant !== 'default'
         ? row.run_tenant
         : row.project_tenant && row.project_tenant !== 'default'
           ? row.project_tenant
           : row.run_tenant || 'default'
-    if (this.session.tenantId && owner !== this.session.tenantId) {
-      throw new TenantIsolationError(this.session.tenantId, owner, runId)
-    }
-    return owner
+    const { tenantId } = this.session
+    return tenantId && owner !== tenantId
+      ? err({ kind: 'run_of_other_tenant', tenantId, owner })
+      : ok(owner)
+  }
+
+  getRunTenant(runId: string): string {
+    return unwrapOrThrow(this.findRunTenant(runId), missing => {
+      switch (missing.kind) {
+        case 'run_not_found':
+          return new Error(`Unknown run ${runId}`)
+        case 'run_of_other_tenant':
+          return new TenantIsolationError(missing.tenantId, missing.owner, runId)
+        default:
+          return assertNever(missing)
+      }
+    })
   }
 
   /** List runs strictly belonging to `tenantId` (zero cross-tenant visibility). */
