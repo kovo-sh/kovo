@@ -119,7 +119,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     // other 30 pass, and so do the 3 writes answered 2xx that no readback settles (`accepted-write.ts`).
     assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 33 })
     const passing = loadScreenCases(null).filter(c => c.stratum === 'g4_open' && c.gatePasses)
-    const acceptedWrites = passing.filter(c => c.wire.effect.kind === 'accepted_write')
+    const acceptedWrites = passing.filter(c => c.sealed.effect.kind === 'accepted_write')
     assert.deepEqual([passing.length, acceptedWrites.length], [33, 3])
     assert.ok(
       acceptedWrites.every(c => c.item.method !== 'GET'),
