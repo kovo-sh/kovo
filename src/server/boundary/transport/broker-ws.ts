@@ -55,6 +55,7 @@ import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-typ
 import { heldBackError } from './broker-errors.ts'
 import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import {
   type WsCaptureAccounting,
@@ -496,7 +497,10 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             pathAndQuery: req.pathAndQuery,
             headers: req.headers ?? undefined,
             personaHandle: personaHandle ?? null,
-            wsSendMessages: [...sendMessages.map(admissionTextOf), ...gqlFrames],
+            wsMessages: {
+              universe: egressUniverseOf(wsRoundCustodyOf(req.custody).forkDial),
+              texts: [...sendMessages.map(admissionTextOf), ...gqlFrames],
+            },
             wsOriginHeader: req.originHeader,
             wsSubprotocols: subprotocols,
           },

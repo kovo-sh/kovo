@@ -6,6 +6,7 @@ import type { AuthMutation } from '../../../replay-spec.ts'
 import type { ScopeSurface } from '../../core/scope/policy.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { MultipartBodyPart, StateChangeApprovalContext } from './approval-judge.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
 import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -90,6 +91,12 @@ export interface RequestMutationClassification {
   jsonRpcMethods?: string[]
 }
 
+/** The planned client messages of one WebSocket conversation (text view), with the universe its socket dials. */
+export interface PlannedWsMessages {
+  readonly universe: EgressUniverse
+  readonly texts: readonly string[]
+}
+
 export interface AdmissionRequest {
   kind?: AdmissionRequestKind | undefined
   origin: string
@@ -113,8 +120,8 @@ export interface AdmissionRequest {
   allowQuery?: boolean | undefined
   /** Validate caller-supplied headers against forbidden/control-char rules. Defaults to true. */
   checkCallerHeaders?: boolean | undefined
-  /** WebSocket-specific outbound inputs checked against the destructive denylist. */
-  wsSendMessages?: readonly string[] | undefined
+  /** Every message the WebSocket conversation plans to send; absent = it only opens the socket and reads. */
+  wsMessages?: PlannedWsMessages | undefined
   wsOriginHeader?: string | undefined
   wsSubprotocols?: readonly string[] | undefined
   /** Canonical lower-case header map produced once by admission validation. */

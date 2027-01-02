@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
@@ -57,6 +58,7 @@ import {
   noSiblings,
 } from './helpers/fork-db-ports.ts'
 import { putUp } from './helpers/lab-states.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -183,7 +185,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
   })
   const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {
@@ -254,7 +256,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     healthTimeoutMs: 3_000,
   }
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {
@@ -271,7 +273,10 @@ async function booted(t: TestContext, gone: readonly string[]) {
     fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
-  return { outcome: await router.portFor(RUN).fork(signal(), FRESH_STATE), cloned: b.cloned }
+  return {
+    outcome: await router.portFor(labRunIds.of(RUN)).fork(signal(), FRESH_STATE),
+    cloned: b.cloned,
+  }
 }
 
 for (const [label, fork] of [

@@ -55,7 +55,7 @@ function recordScript(
   const file = proveScriptFilenameOf(1)
   function get(): void {
     const id = { exchangeId: `x${out.length + 1}`, seq: out.length + 1 }
-    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent')
     const ex = withHostHop({ ...base, ...id, ...rows[out.length] }, hop)
     stampScriptCall(ex, captureScriptCall(get, file, 'user.fetch'))
     out.push(ex)

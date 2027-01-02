@@ -128,7 +128,7 @@ export const TARGET_LOG_READ_TIMEOUT_MS = 5_000
 // kovo-cap: physical:TARGET_SQL_LOG_ROWS (in-container client output bound)
 export const TARGET_SQL_LOG_MAX_ROWS = 200
 
-// ---- VM guest control protocol and witness (`runtime/lab/vm/vm-guest-agent.ts`, `runtime/lab/vm/vm-guest-witness.ts`) ----
+// ---- VM guest control protocol and witness (`runtime/lab/vm/vm-guest-agent.ts`, `runtime/lab/vm/vm-guest-witness-agent.ts`) ----
 /** Size of a guest's witness tmpfs: a clone's drops are RAM of its own, and this bounds them. */
 // kovo-cap: physical:VM_GUEST_WITNESS_BYTES (guest RAM bound; a full one reads as `truncated`)
 export const VM_GUEST_WITNESS_BYTES = 4 * 1024 * KIB

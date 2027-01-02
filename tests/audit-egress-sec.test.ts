@@ -322,7 +322,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
         protocol: 'responses',
         key: 'sk-local-test-1234',
       }),
-      err => err.kind === 'egress_denied' && /egress|loopback|plaintext http/i.test(err.denial.message),
+      err => err.kind === 'egress_denied' && /egress|loopback|plaintext http/i.test(err.denial.reason),
     )
     assert.equal(hits, 0, 'local server must never be dialed when KOVO_ALLOW_LOCAL_MODEL is unset')
 
@@ -394,7 +394,7 @@ describe('C3: provider.ts SSRF, DNS rebinding, and domain.ts endpoint hardening'
           undefined,
           { resolveHost: async () => [badIp] },
         ),
-        err => err.kind === 'egress_denied' && /SSRF|never permitted|metadata|non-public|private/i.test(err.denial.message),
+        err => err.kind === 'egress_denied' && /SSRF|never permitted|metadata|non-public|private/i.test(err.denial.reason),
         `provider must block DNS resolution to ${badIp}`,
       )
     }
@@ -605,7 +605,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
               localStorageKeys: [],
               sessionStorageKeys: [],
               postMessageListeners: {
-                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false,
+                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0,
               },
             }) as never,
             close: async () => undefined,
@@ -742,7 +742,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
               localStorageKeys: [],
               sessionStorageKeys: [],
               postMessageListeners: {
-                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false,
+                count: 0, hasOnMessage: false, handlers: [], observedEvents: 0,
               },
             }) as never,
             close: async () => undefined,

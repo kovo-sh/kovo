@@ -1,36 +1,22 @@
 /**
- * What a disposable fork attests about itself: the statements its own cloned server ran, bracketed around one probe, and
- * what code inside a cold container fork left behind (`lab-fork-statement-journal.ts`, `lab-fork-journal-binding.ts`,
- * `lab-fork-cold-witness.ts`).
+ * What a disposable fork attests about itself: the statements its own cloned server ran, bracketed around one probe
+ * (`lab-fork-statement-journal.ts`, `lab-fork-journal-binding.ts`).
  *
- * The loopback cases always run: the engine is the only fake, and the witness sink is its real script in a local process.
+ * The loopback cases always run: the engine is the only fake.
  * The container cases run every exported in-container command on the real images, the canary plant's grants included.
  * Gate: only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS them (never pulled).
- * @landing-docker-images postgres:16-alpine postgres:16 mysql:8.4.2 node:24-bookworm-slim
+ * @landing-docker-images postgres:16-alpine postgres:16 mysql:8.4.2
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { ForkStatementJournalSpec } from '../src/server/core/ports/guest-witness-ports.ts'
-import { DEFAULT_UNPRIVILEGED_LAB_USER, LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import type { ForkIo, ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { bindColdDockerWitness } from '../src/server/runtime/lab/lab-fork-cold-witness.ts'
 import { bindForkStatementJournals } from '../src/server/runtime/lab/lab-fork-journal-binding.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import {
@@ -38,7 +24,6 @@ import {
   pgStatementCsvlogPath,
   pgStatementJournalArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
-import type { ForkSentinelMount } from '../src/server/runtime/lab/lab-fork-shared-mounts.ts'
 import {
   openForkStatementBracket,
   pgCsvlogTrustOf,
@@ -52,7 +37,6 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import type { ProveStatementJournalPort } from '../src/server/verify/coding-prove/prove-statement-probe.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 import { fencedCsvlogRun } from './helpers/pg-journal-fence.ts'
-import { startForTest } from './helpers/spawn-async.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const NO_SIGNAL = new AbortController().signal
@@ -181,7 +165,10 @@ describe('MySQL general_log', () => {
   })
 
   it('a server without an admin login stays listed and reads unattested', async () => {
-    const lifetime = openForkLifetime('fork-a', async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     const exec = {
       run: () => assert.fail('nothing to ask'),
       listSqliteFiles: noSqliteSearch,
@@ -203,7 +190,10 @@ describe('MySQL general_log', () => {
   })
 
   it('a bound journal reads nothing once its fork is torn down', async () => {
-    const lifetime = openForkLifetime('fork-a', async () => ({ kind: 'gone', faults: [] }))
+    const lifetime = openForkLifetime(labForkIds.of('fork-a'), async () => ({
+      kind: 'gone',
+      faults: [],
+    }))
     const exec = {
       run: async () => '',
       listSqliteFiles: noSqliteSearch,
@@ -215,165 +205,6 @@ describe('MySQL general_log', () => {
     await journal.run(['exec', spec.container, 'true'], NO_SIGNAL)
     await lifetime.close()
     await assert.rejects(journal.run(['exec', spec.container, 'true'], NO_SIGNAL), /torn down/)
-  })
-})
-
-/** A witness over `docker`, and what its launch claimed. */
-function witnessOver(
-  docker: DockerRunner,
-  sentinel: ForkSentinelMount,
-  container = 'kovo-lab-fork-app-a',
-  labels: Record<string, string> = {},
-) {
-  const ledger: ForkLedger = { runId: 'run-a', created: [] }
-  const claimed: string[] = []
-  const io = {
-    pod: { endpoint: { kind: 'host' }, docker },
-    supervisor: {
-      ownerExtraLabels: () => labels,
-      claimArtifact: (_run: string, { name }: { name: string }) => void claimed.push(name),
-    },
-  } as unknown as ForkIo
-  const lifetime = openForkLifetime('fork-a', async () => ({ kind: 'gone', faults: [] }))
-  const fork = { container, sentinel, image: LAB_PROXY_IMAGE_DEFAULT, readyTimeoutMs: 20_000 }
-  const port = bindColdDockerWitness(io, { ...fork, lifetime }, ledger)
-  return { port, ledger, claimed, lifetime }
-}
-
-const boundOf = ({ port }: ReturnType<typeof witnessOver>) =>
-  port.kind === 'bound' ? port : assert.fail(port.reason)
-
-/** Where the sink of `argv` listens, read from the address and port its script is started with. */
-function sinkUrlOf(argv: readonly string[] | undefined): string {
-  const [address, port] = argv?.slice(argv.indexOf('-e') + 2) ?? []
-  return address && port ? `http://${address}:${port}` : assert.fail('no sink was started')
-}
-
-function dropDir(t: TestContext, root = tmpdir()) {
-  mkdirSync(root, { recursive: true })
-  const hostDir = mkdtempSync(join(root, 'kovo-witness-'))
-  t.after(() => rmSync(hostDir, { recursive: true, force: true }))
-  const sentinel: ForkSentinelMount = {
-    ...{ kind: 'private_write_dir', hostDir, writeDir: '/kovo-sentinel/write', own: [], added: [] },
-  }
-  return { hostDir, sentinel }
-}
-
-/** An engine whose one container is the sink's real script in a local process. */
-function localSink(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-sink-'))
-  const log = join(dir, 'requests.jsonl')
-  const runs: string[][] = []
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const docker: DockerRunner = async args => {
-    assertSandboxRuleArgv(args, 'lab')
-    if (args[0] === 'run') {
-      runs.push([...args])
-      const script = args.slice(args.indexOf('-e'))
-      startForTest(
-        t,
-        process.execPath,
-        script.map(a => (a === '/tmp/requests.jsonl' ? log : a)),
-        { cwd: dir, env: process.env },
-      )
-      return 'id'
-    }
-    if (args[0] === 'exec') return readFileSync(log, 'utf8')
-    return JSON.stringify({ Status: 'running', ExitCode: 0 })
-  }
-  return { docker, runs }
-}
-
-describe('cold_docker ForkWitnessPort', () => {
-  it('fences what one arm saw, in order, by sequence', async t => {
-    const { hostDir, sentinel } = dropDir(t)
-    const { docker, runs } = localSink(t)
-    const witness = witnessOver(docker, sentinel)
-    const port = boundOf(witness)
-    assert.equal(port.backend, 'cold_docker')
-    assert.equal(runs.length, 0, 'a fork nobody arms starts no sink')
-
-    await port.arm('arm-a', NO_SIGNAL)
-    const sinkUrl = sinkUrlOf(runs[0])
-    await fetch(`${sinkUrl}/before-b`)
-    await port.arm('arm-b', NO_SIGNAL)
-    assert.equal(runs.length, 1, 'one sink serves every arm')
-    assert.ok(runs[0]?.includes('container:kovo-lab-fork-app-a'))
-    assert.deepEqual(witness.claimed, [runs[0]?.[runs[0].indexOf('--name') + 1]])
-    assert.deepEqual(
-      witness.ledger.created.map(r => r.kind),
-      ['container'],
-    )
-
-    writeFileSync(join(hostDir, 'arm-a', 'out'), 'first')
-    await fetch(`${sinkUrl}/hit?x=1`, { method: 'POST', body: 'n=42' })
-    const one = await port.fence('arm-a', 0, NO_SIGNAL)
-    assert.deepEqual(one, {
-      nextSeq: 3,
-      capture: {
-        kind: 'complete',
-        dropEntries: [{ name: 'out', bytesUtf8: 'first' }],
-        loopbackRequests: [
-          { target: '/before-b', bodyUtf8: '' },
-          { target: '/hit?x=1', bodyUtf8: 'n=42' },
-        ],
-      },
-    })
-    const other = await port.fence('arm-b', 0, NO_SIGNAL)
-    assert.deepEqual(other.capture, {
-      ...{ kind: 'complete', dropEntries: [] },
-      loopbackRequests: [{ target: '/hit?x=1', bodyUtf8: 'n=42' }],
-    })
-    const nothing = await port.fence('arm-a', one.nextSeq, NO_SIGNAL)
-    assert.deepEqual(nothing, {
-      ...{ nextSeq: 3, capture: { kind: 'complete', dropEntries: [], loopbackRequests: [] } },
-    })
-    writeFileSync(join(hostDir, 'arm-a', 'out'), 'second')
-    const two = await port.fence('arm-a', one.nextSeq, NO_SIGNAL)
-    assert.deepEqual(two.capture.kind === 'complete' && two.capture.dropEntries, [
-      { name: 'out', bytesUtf8: 'second' },
-    ])
-  })
-
-  it('a capture it cannot read whole is truncated, with why, and moves no cursor', async t => {
-    const { hostDir, sentinel } = dropDir(t)
-    const { docker, runs } = localSink(t)
-    const port = boundOf(witnessOver(docker, sentinel))
-    const plants: [string, (dir: string) => void][] = [
-      ['non_utf8', dir => writeFileSync(join(dir, 'f'), Buffer.from([0xff, 0xfe]))],
-      ['oversized', dir => writeFileSync(join(dir, 'f'), 'x'.repeat(64 * 1024 + 1))],
-      ['non_regular', dir => symlinkSync('/etc/passwd', join(dir, 'f'))],
-      ['fence_failed', dir => rmSync(dir, { recursive: true })],
-    ]
-    for (const [reason, plant] of plants) {
-      await port.arm(reason, NO_SIGNAL)
-      plant(join(hostDir, reason))
-      assert.deepEqual(await port.fence(reason, 0, NO_SIGNAL), {
-        ...{ nextSeq: 0, capture: { kind: 'truncated', reason } },
-      })
-    }
-    await port.arm('big-body', NO_SIGNAL)
-    await fetch(sinkUrlOf(runs[0]), { method: 'POST', body: 'x'.repeat(64 * 1024 + 1) })
-    const big = await port.fence('big-body', 0, NO_SIGNAL)
-    assert.deepEqual(big.capture, { kind: 'truncated', reason: 'oversized' })
-  })
-
-  it('refuses a name that is no fresh path segment, and a fork that carries no drop dir', async t => {
-    const { hostDir, sentinel } = dropDir(t)
-    const { docker } = localSink(t)
-    const port = boundOf(witnessOver(docker, sentinel))
-    for (const name of ['..', '.', 'a/b', '/a', ''])
-      await assert.rejects(port.arm(name, NO_SIGNAL), /no fresh arm name/)
-    await port.arm('arm-a', NO_SIGNAL)
-    await assert.rejects(port.arm('arm-a', NO_SIGNAL), /no fresh arm name/)
-    await assert.rejects(port.fence('arm-z', 0, NO_SIGNAL), /no arm/)
-    assert.deepEqual(readdirSync(hostDir), ['arm-a'])
-    assert.deepEqual(witnessOver(docker, { kind: 'not_armed' }).port, {
-      ...{ kind: 'unavailable', reason: 'no_lab' },
-    })
-    assert.deepEqual(witnessOver(docker, { kind: 'not_carried', why: 'target_occupied' }).port, {
-      ...{ kind: 'unavailable', reason: 'witness_mount_occupied' },
-    })
   })
 })
 
@@ -566,47 +397,5 @@ describe('real containers', { concurrency: true, skip }, () => {
     await asRoot("REVOKE ALL ON app.* FROM 'app'@'%'; GRANT INSERT ON app.* TO 'app'@'%'")
     const app = { ...on, user: 'app', auth: { ...auth, password: 'app_pw' } }
     await assertCanary(t, { ...on, user: 'root', auth }, app, asApp)
-  })
-
-  it('cold witness: only code in the app container reaches the sink and the drop dir', async t => {
-    const { sentinel, hostDir } = dropDir(t, join(homedir(), '.cache', 'kovo', 'tmp'))
-    const app = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
-    const label = `dev.kovo.test-witness=${app}`
-    // Started before its owner's removal hook is registered, so it is removed first.
-    await start(t, app, [
-      ...['--network', 'none', '--user', DEFAULT_UNPRIVILEGED_LAB_USER],
-      ...['--mount', `type=bind,source=${hostDir},target=/kovo-sentinel/write`],
-      ...['--entrypoint', 'node', '--', LAB_PROXY_IMAGE_DEFAULT],
-      ...['-e', 'setInterval(() => {}, 1000)'],
-    ])
-    await execFileAsync('chmod', ['0777', hostDir])
-    const runs: string[][] = []
-    const recorded: DockerRunner = (args, signal) => {
-      if (args[0] === 'run') runs.push([...args])
-      return docker(args, signal)
-    }
-    const witness = witnessOver(recorded, sentinel, app, { 'dev.kovo.test-witness': app })
-    t.after(async () => {
-      const filter = ['--all', '--quiet', '--filter', `label=${label}`]
-      const { stdout } = await execFileAsync('docker', ['ps', ...filter])
-      const ids = stdout.split('\n').filter(Boolean)
-      if (ids.length > 0) await execFileAsync('docker', ['rm', '--force', ...ids])
-    })
-    const port = boundOf(witness)
-    await port.arm('arm-a', t.signal)
-    const sinkUrl = sinkUrlOf(runs[0])
-    const program =
-      "require('fs').writeFileSync('/kovo-sentinel/write/arm-a/out','42');" +
-      `fetch('${sinkUrl}/hit',{method:'POST',body:'n=42'}).then(r=>console.log(r.status))`
-    const status = await docker(['exec', app, 'node', '-e', program], t.signal)
-    assert.equal(status.trim(), '204')
-    const { capture } = await port.fence('arm-a', 0, t.signal)
-    assert.deepEqual(capture, {
-      kind: 'complete',
-      dropEntries: [{ name: 'out', bytesUtf8: '42' }],
-      loopbackRequests: [{ target: '/hit', bodyUtf8: 'n=42' }],
-    })
-    await assert.rejects(fetch(sinkUrl), 'the host reaches no loopback of the fork')
-    await docker(['exec', app, 'rm', '-r', '/kovo-sentinel/write/arm-a/out'], t.signal)
   })
 })

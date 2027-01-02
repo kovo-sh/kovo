@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { runSessionAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
@@ -105,7 +106,7 @@ async function harness(t: TestContext) {
       snapshot: token => broker.snapshotQuiesceLease(runId, token),
       holdDeadline: token => broker.quiesceHoldDeadline(runId, token),
       renewHold: token => broker.renewQuiesceHold(runId, token),
-      assignmentOf: () => 'r',
+      assignmentOf: () => runSessionAssignment('r'),
     },
     sendWebsocket: {
       kind: 'bound',
@@ -114,7 +115,13 @@ async function harness(t: TestContext) {
           persona,
           req,
           quiesce.kind === 'round_lease'
-            ? { kind: 'round_lease', hold: { workerId: 'r', leaseToken: quiesce.leaseToken } }
+            ? {
+                kind: 'round_lease',
+                hold: {
+                  assignmentId: runSessionAssignment('r'),
+                  leaseToken: quiesce.leaseToken,
+                },
+              }
             : quiesce,
           exchangeId,
           round,

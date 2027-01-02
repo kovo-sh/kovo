@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { currentBootId, pidStartTime } from '../scripts/lib/file-lock.mts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
@@ -25,6 +26,7 @@ import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -115,7 +117,7 @@ async function routerHarness(
     healthTimeoutMs: 3_000,
   }
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {
@@ -153,18 +155,20 @@ test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbat
     DATABASE_URL: 'postgresql://app:pw@db:5432/app',
   }
   const h = await routerHarness(t, { freeze: async () => {}, dockerRun: async () => {}, env })
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor(labRunIds.of('run-fork-a'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   const [run = []] = h.engine.forkApps
   for (const [key, value] of Object.entries(env))
     assert.ok(run.includes(`${key}=${value}`), `${key} is never rewritten`)
-  await h.router.disposeRun('run-fork-a')
+  await h.router.disposeRun(labRunIds.of('run-fork-a'))
 })
 
 test("one caller's abort never tears down the shared S_0 freeze for another caller", async t => {
   const warm = deferred<void>()
   const h = await routerHarness(t, { freeze: () => warm.promise, dockerRun: async () => {} })
-  const port = h.router.portFor('run-fork-a')
+  const port = h.router.portFor(labRunIds.of('run-fork-a'))
   const first = new AbortController()
   const firstFork = port.fork(first.signal, FRESH_STATE)
   const secondFork = port.fork(AbortSignal.timeout(4_000), FRESH_STATE)
@@ -184,7 +188,7 @@ test("one caller's abort never tears down the shared S_0 freeze for another call
   assert.equal(outcome.kind, 'forked')
   if (outcome.kind === 'forked') assert.equal(outcome.fork.backend, 'cloned_server')
   assert.equal(h.startSignals[0]?.aborted, false)
-  await h.router.disposeRun('run-fork-a')
+  await h.router.disposeRun(labRunIds.of('run-fork-a'))
   assert.equal(h.startSignals[0]?.aborted, true, 'disposeRun ends the run lifetime')
   assert.deepEqual(
     [...h.engine.removedVolumes].sort(),
@@ -196,11 +200,13 @@ test("one caller's abort never tears down the shared S_0 freeze for another call
 test('a fork launched concurrently with disposeRun is torn down, never leaked', async t => {
   const engine = deferred<void>()
   const h = await routerHarness(t, { freeze: async () => {}, dockerRun: () => engine.promise })
-  const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const forking = h.router
+    .portFor(labRunIds.of('run-fork-a'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   const forkRun = (argv: string[]) => argv[0] === 'run' && argv.includes('dev.kovo.role=fork')
   for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
   assert.ok(h.calls.some(forkRun), 'the fork reached docker run')
-  const disposing = h.router.disposeRun('run-fork-a')
+  const disposing = h.router.disposeRun(labRunIds.of('run-fork-a'))
   engine.resolve() // the engine ignores the abort and finishes the launch anyway
   await disposing
   // The launch either aborts on the run's lifetime or finishes and finds its run gone: never a live `forked` handle.

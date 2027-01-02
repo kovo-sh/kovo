@@ -72,7 +72,6 @@ test('B3 interactive ScopedBrowser: 100% broker-proxied, unapproved origin block
       runId: null, requestGuard: UNGUARDED_REQUESTS,
       origin: iaOrigin,
       pathAndQuery: '/',
-      canaryToken: canary,
       enableSinkHook: true,
       actions: [
         { type: 'fill', selector: '#q', value: canary },
@@ -85,7 +84,7 @@ test('B3 interactive ScopedBrowser: 100% broker-proxied, unapproved origin block
     assert.equal(thirdPartyHit, false, 'unapproved third-party origin must NEVER be dialed directly')
     assert.ok(visit.blockedOrigins.includes(tpOrigin), 'unapproved third-party origin must appear in blockedOrigins')
     assert.ok(visit.exchanges.length >= 2, 'document and XHR must be fulfilled through RequestBroker')
-    assert.ok(visit.domSinkTraces.some(tr => tr.sink === 'innerHTML' && tr.containsCanary), 'dom_xss_sink_hook must capture innerHTML canary trace')
+    assert.ok(visit.domSinkTraces.some(tr => tr.sink === 'innerHTML' && tr.preview.includes(canary)), 'dom_xss_sink_hook must capture innerHTML canary trace')
     assert.ok(visit.actionResults?.every(r => r.ok), `all safe browser actions must succeed: ${JSON.stringify(visit.actionResults)}`)
   })
 })

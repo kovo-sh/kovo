@@ -14,12 +14,8 @@ import {
 } from '../../kernel/fact-graph/builder.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { ANY_UNIVERSE, originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
-import {
-  isNonMutatingHop,
-  matchedFact,
-  projectKernelExchange,
-  type RunFactMatch,
-} from './prove-prior-run-grants.ts'
+import { matchedFact, projectKernelExchange, type RunFactMatch } from './prove-prior-run-grants.ts'
+import { isNonMutatingHop } from './graphql-read-wire-attestation.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { mayWrite } from './prove-twin-freshness.ts'

@@ -46,6 +46,7 @@ import {
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const exec = promisify(execFile)
 
@@ -327,7 +328,7 @@ it(
     const router = hostAttachForks({
       ...{ docker: engine, exec: run, env: process.env, healthTimeoutMs: 60_000 },
       ...{ s0: new S0Ledger(), relayImage: { kind: 'lab_proxy_default' } },
-      ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+      ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
       discover: (at, signal, attested) => discoverAttachLiveDbs(run, at, signal, attested),
       supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
       // The route to the peers is production's own finding.

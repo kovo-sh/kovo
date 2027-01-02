@@ -2,12 +2,9 @@
  * Every sensor port of a launched lab fork, from the production launch to the prove host (<5s, $0, no Docker).
  *
  * `ForkSensorKey` is every property of `LaunchedForkUniverse` that is no identity or lifecycle field, so a new sensor port
- * does not compile here until it has a case. Which kind of case it may have is decided by the types as well:
- *
- *   - `consumed`: the prove host's own view of a fork (`ProveForkUniverse`) names the port. One real round runs on a fork
- *     as launched, then again with only that port swapped for another arm of its type, and the host must answer differently.
- *   - `unconsumed`: that view lacks the port, so no round can read it. The case pins what such a round does today and that
- *     the bound port is never read. Adding the port to `ProveForkUniverse` stops this entry from compiling.
+ * does not compile here until it has a case, and it gets one only once the prove host's own view of a fork
+ * (`ProveForkUniverse`) names it. One real round runs on a fork as launched, then again with only that port swapped for
+ * another arm of its type, and the host must answer differently.
  *
  * What is real and what is scripted: `helpers/booted-fork-lab.ts`.
  */
@@ -86,6 +83,25 @@ async function restartRound({ host }: Lab): Promise<string> {
   return verdictOf(out)
 }
 
+/** The fork's app answers a traversal blindly: why the host did not re-run it under the file sensor. */
+async function blindReadRound({ host, count }: Lab): Promise<string> {
+  const out = await host.runProofScript({
+    ...{ oracle: 'file_boundary', mode: 'out_of_root_read', timeoutMs: 4_000 },
+    script: `const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
+     const read = q => kovo.user('alice').fetch('/notes', { query: { q } })
+     await kovo.fork(async () => {
+       await kovo.control('baseline', () => read('index.csv'))
+       await kovo.control('benignControl', () => read('notes.csv'))
+       await kovo.control('variant', () => read(s.path))
+     })`,
+  })
+  assert.equal(out.confirmed, false)
+  const why = ['sentinel_unopened', 'fork_sensor_unwatched'].filter(
+    reason => count(`coding_prove.file_boundary.vfs_not_run.${reason}`) > 0,
+  )
+  return why.join() || verdictOf(out)
+}
+
 /** A SQL comparison pair the fork's app answers alike, whatever its database ran. */
 async function statementRound({ host }: Lab): Promise<string> {
   const out = await host.runProofScript({
@@ -102,30 +118,17 @@ async function statementRound({ host }: Lab): Promise<string> {
 // ---------------------------------------------------------------------------------------------------------------------
 
 interface ConsumedSensor<K extends ForkSensorKey> {
-  readonly kind: 'consumed'
   readonly round: (lab: Lab) => Promise<string>
   /** What the round answers on a fork as launched. */
   readonly answers: string
   /** Another arm of the port's own type, and what the same round answers once the fork carries that instead. */
   readonly swapped: { readonly port: Pick<LaunchedForkUniverse, K>; readonly answers: string }
 }
-interface UnconsumedSensor<K extends ForkSensorKey> {
-  readonly kind: 'unconsumed'
-  readonly round: (lab: Lab) => Promise<string>
-  readonly answers: string
-  /** A host counter that says the round went without this port (`null`: no counter does). */
-  readonly wentWithout: string | null
-  /** The fork's own bound port, reporting each read of it. */
-  readonly tapped: (fork: LaunchedForkUniverse, onRead: () => void) => Pick<LaunchedForkUniverse, K>
-}
-type SeamCaseOf<K extends ForkSensorKey> = K extends keyof ProveForkUniverse
-  ? ConsumedSensor<K>
-  : UnconsumedSensor<K>
+type SeamCaseOf<K extends ForkSensorKey & keyof ProveForkUniverse> = ConsumedSensor<K>
 type ForkSensorSeamCase = { [K in ForkSensorKey]: SeamCaseOf<K> }[ForkSensorKey]
 
 const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
   oobPeers: {
-    kind: 'consumed',
     round: callbackRound,
     answers: 'landed',
     swapped: {
@@ -134,7 +137,6 @@ const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
     },
   },
   fsSentinel: {
-    kind: 'consumed',
     round: fileWriteRound,
     answers: 'confirmed',
     swapped: {
@@ -143,7 +145,6 @@ const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
     },
   },
   coldRestart: {
-    kind: 'consumed',
     round: restartRound,
     answers: 'confirmed',
     swapped: {
@@ -152,7 +153,6 @@ const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
     },
   },
   entropy: {
-    kind: 'consumed',
     round: restartRound,
     answers: 'confirmed',
     // The same containers said to be a VM clone. Round 1 may run on one, but it cannot be restarted, so the host asks for a
@@ -169,7 +169,6 @@ const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
   },
   // The fork's app puts the input into its SQL, which only the log of the fork's own database server shows.
   statementJournal: {
-    kind: 'consumed',
     round: statementRound,
     answers: 'confirmed',
     swapped: {
@@ -177,23 +176,13 @@ const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
       answers: 'false_arm_not_differs',
     },
   },
-  // Nothing in `src/server/verify` arms or fences a fork's witness: a file write is proven through `fsSentinel` instead.
-  witness: {
-    kind: 'unconsumed',
-    round: fileWriteRound,
-    answers: 'confirmed',
-    wentWithout: null,
-    tapped: ({ witness: port }, onRead) => {
-      assert.ok(port.kind === 'bound', JSON.stringify(port))
-      const arm: typeof port.arm = (...args) => {
-        onRead()
-        return port.arm(...args)
-      }
-      const fence: typeof port.fence = (...args) => {
-        onRead()
-        return port.fence(...args)
-      }
-      return { witness: { ...port, arm, fence } }
+  // The app answers without the sentinel's content, and no sensor saw it opened: that says something on a watched fork only.
+  sensorWatch: {
+    round: blindReadRound,
+    answers: 'sentinel_unopened',
+    swapped: {
+      port: { sensorWatch: () => 'refused' },
+      answers: 'fork_sensor_unwatched',
     },
   },
 } satisfies { readonly [K in ForkSensorKey]: SeamCaseOf<K> }
@@ -209,31 +198,16 @@ async function answerOf(
   const answers = await round(lab)
   assert.ok(lab.forks.length >= 1, 'the round ran on a fork')
   assert.deepEqual(lab.liveHops, [], 'no hop reached the live target')
-  return { answers, lab }
+  return answers
 }
 
 describe('every sensor port of a launched fork, through a real forked round', () => {
   for (const [key, seam] of Object.entries(FORK_SENSOR_SEAM_MATRIX))
-    switch (seam.kind) {
-      case 'consumed':
-        test(`${key}: the prove host reads the fork's own port`, async t => {
-          const own = await answerOf(t, seam, () => ({}))
-          assert.equal(own.answers, seam.answers)
-          // The port carried instead may be one that cannot answer.
-          const swapped = await answerOf(t, seam, () => seam.swapped.port, 'injected')
-          assert.equal(swapped.answers, seam.swapped.answers)
-        })
-        break
-      case 'unconsumed':
-        test(`${key}: bound by the launch, and no forked round reads it yet`, async t => {
-          let reads = 0
-          const { answers, lab } = await answerOf(t, seam, fork =>
-            seam.tapped(fork, () => (reads += 1)),
-          )
-          assert.equal(answers, seam.answers)
-          assert.equal(reads, 0, 'a round reads it now: make this case `consumed`')
-          if (seam.wentWithout !== null) assert.ok(lab.count(seam.wentWithout) >= 1)
-        })
-        break
-    }
+    test(`${key}: the prove host reads the fork's own port`, async t => {
+      const own = await answerOf(t, seam, () => ({}))
+      assert.equal(own, seam.answers)
+      // The port carried instead may be one that cannot answer.
+      const swapped = await answerOf(t, seam, () => seam.swapped.port, 'injected')
+      assert.equal(swapped, seam.swapped.answers)
+    })
 })

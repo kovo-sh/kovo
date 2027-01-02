@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
+import { agentAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import {
   openBrowserScratchVisit,
   type HarScratchRecord,
@@ -126,7 +127,7 @@ describe('live egress: per-worker worker_id attribution', () => {
 
   test('a held quiesce lease hop is attributed to the lease worker', async t => {
     const { run, egress: ctx } = watchedRun(t, { origins: [origin] })
-    const holder = `${run.assignmentId}::w:w-9`
+    const holder = agentAssignment(run.assignmentId, 'w-9')
     const leaseToken = await ctx.host.broker.acquireQuiesceLease(
       { runId: ctx.run.id, assignmentId: holder, origin },
       null,
@@ -139,7 +140,7 @@ describe('live egress: per-worker worker_id attribution', () => {
         method: 'GET',
         path: '/held',
         headers: {},
-        quiesce: { workerId: holder, leaseToken },
+        quiesce: { assignmentId: holder, leaseToken },
       })
     } finally {
       ctx.host.broker.releaseQuiesceLease(ctx.run.id, leaseToken)

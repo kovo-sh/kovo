@@ -14,6 +14,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { describe, it, test, type TestContext } from 'node:test'
 
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   conservationSeedsOf,
   evaluateConservationSubject,
@@ -236,7 +237,7 @@ function forkPortOf(t: TestContext, app: () => Handler): LabForkPort {
         kind: 'forked',
         fork: pooledFork(
           {
-            forkId,
+            forkId: labForkIds.of(forkId),
             backend: 'sqlite_s0',
             origin: server.origin,
             containerName: container,

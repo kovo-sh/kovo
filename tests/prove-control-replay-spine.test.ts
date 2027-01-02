@@ -16,6 +16,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { valueOf } from './helpers/result-arms.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { committedRow, sendableRow } from './helpers/committed-row.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -122,38 +123,39 @@ describe('query_differential booleanPair control replay', () => {
   })
 })
 
-const recorded = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
-  exchangeId: 'x1',
-  seq: 1,
-  origin: 'http://o',
-  method: 'POST',
-  path: '/calc',
-  pathAndQuery: '/calc',
-  query: {},
-  rawRequestUrl: '/calc?v=H_EXPR',
-  rawRequestHeaders: { 'x-note': 'H_EXPR' },
-  rawRequestBody: 'v=H_EXPR',
-  requestHeaders: {},
-  requestBody: undefined,
-  requestJson: undefined,
-  status: 200,
-  responseHeaders: {},
-  responseBody: '',
-  responseJson: undefined,
-  actorPersona: 'member',
-  actorTenant: null,
-  actorRole: null,
-  credentialFingerprint: 'fp-member',
-  usedHandles: ['H_EXPR'],
-  ...over,
-})
+const recorded = (over: Partial<RecordedProveExchange>): RecordedProveExchange =>
+  committedRow({
+    exchangeId: 'x1',
+    seq: 1,
+    origin: 'http://o',
+    method: 'POST',
+    path: '/calc',
+    pathAndQuery: '/calc',
+    query: {},
+    rawRequestUrl: '/calc?v=H_EXPR',
+    rawRequestHeaders: { 'x-note': 'H_EXPR' },
+    rawRequestBody: 'v=H_EXPR',
+    requestHeaders: {},
+    requestBody: undefined,
+    requestJson: undefined,
+    status: 200,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+    actorPersona: 'member',
+    actorTenant: null,
+    actorRole: null,
+    credentialFingerprint: 'fp-member',
+    usedHandles: ['H_EXPR'],
+    ...over,
+  })
 
 describe('replay request builder and spine refusals', () => {
   it('swaps handles everywhere and reproduces the attested anti-forgery binding', () => {
     const swaps = [['H_EXPR', 'H_BENIGN']] as const
     const bound = valueOf(
       swappedRequestOf(
-        recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'host_bound' } }),
+        sendableRow(recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'host_bound' } })),
         swaps,
       ),
     )
@@ -163,12 +165,12 @@ describe('replay request builder and spine refusals', () => {
     assert.equal(bound.csrf, 'auto')
     const omitted = valueOf(
       swappedRequestOf(
-        recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' } }),
+        sendableRow(recorded({ wireRequest: { hostAddedHeaders: [], csrf: 'not_bound' } })),
         swaps,
       ),
     )
     assert.equal(omitted.csrf, 'omit')
-    assert.equal('csrf' in valueOf(swappedRequestOf(recorded({}), swaps)), false)
+    assert.equal('csrf' in valueOf(swappedRequestOf(sendableRow(recorded({})), swaps)), false)
   })
 
   const refusalOf = async (srcs: readonly [RecordedProveExchange, RecordedProveExchange]) => {

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { registerWatchedRunSecret } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { RUN_FS_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-run-fs.ts'
@@ -64,7 +65,7 @@ async function egressRig(t: TestContext) {
   await broker.startListener({ host: '127.0.0.1', port: 0, relaySocketPath })
   const events: { kind: string; detail: Record<string, unknown> }[] = []
   const binding = await bindLabProxyEgressSink({
-    runId: RUN_ID,
+    runId: labRunIds.of(RUN_ID),
     proxyContainer: PROXY,
     proxyDir: dir,
     env: { KOVO_CANARY_RELAY_SOCKET: relaySocketPath },

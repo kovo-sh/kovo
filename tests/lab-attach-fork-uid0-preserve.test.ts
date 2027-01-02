@@ -24,6 +24,7 @@ import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -97,7 +98,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   // A named value, not an inline literal: `fsSentinelFor` (no armed FS sentinel) is a dep only once the router takes one.
   const deps = {
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     docker,
     exec: {
       run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),

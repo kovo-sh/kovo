@@ -32,6 +32,7 @@ import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { surveyStack } from './helpers/stack-survey.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
 after(() => optIn[Symbol.dispose]())
@@ -81,7 +82,7 @@ async function forkabilityOf(
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-drift-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },

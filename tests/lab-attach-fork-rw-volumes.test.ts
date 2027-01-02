@@ -31,6 +31,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -144,7 +145,7 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     ownerPid: process.pid,
   })
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker: engine.docker,
     exec: {

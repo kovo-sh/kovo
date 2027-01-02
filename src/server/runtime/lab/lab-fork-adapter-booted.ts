@@ -10,6 +10,7 @@
  *   - Resolver: the fork bridge gets its own `kovo-net-sinkhole` when the live launch names the run's.
  *   - Ingress: the lab's own proxy.
  */
+import { textOf } from '../../core/ids/lab-ids.ts'
 import { createHash } from 'node:crypto'
 import { canonicalJson } from '../../core/json/canonical-json.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
@@ -27,7 +28,7 @@ import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { primaryMountsOfArgs } from './lab-fork-mount-argv.ts'
 import type { PgServerFronts } from './lab-fork-pg-route.ts'
 import { bootedForkMountArgs, readonlyMountArgs } from './lab-fork-shared-mounts.ts'
-import type { LabRunId } from './lab-run-id.ts'
+import type { LabRunId } from '../../../shared/brands.ts'
 import type { LabLaunchProfile } from './lab-launch-profile.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
@@ -126,14 +127,22 @@ export function buildLabForkRunArgs(
 
 /** The booted labs' forks as `LabRunner` asks for them: by the id the lab was booted under, never an adopter's. */
 export interface BootedLabForks {
-  portFor(labRunId: LabRunId): LabForkPort
-  disposeRun(labRunId: LabRunId): Promise<void>
-  disposeAll(): Promise<void>
+  readonly portFor: (labRunId: LabRunId) => LabForkPort
+  readonly disposeRun: (labRunId: LabRunId) => Promise<void>
+  readonly disposeAll: () => Promise<void>
 }
 
-/** The fork engine over the labs this runner booted or adopted. */
-export function bootedLabForks(deps: BootedLabForkDeps): LabForkCoordinator<null, TemplateKey> {
-  return new LabForkCoordinator(bootedForkAdapter(deps), deps)
+/**
+ * The fork engine over the labs this runner booted or adopted. The engine serves attached stacks too, whose runs are scans,
+ * so a run is text to it: for a booted lab, the id its containers are labelled with.
+ */
+export function bootedLabForks(deps: BootedLabForkDeps): BootedLabForks {
+  const engine = new LabForkCoordinator(bootedForkAdapter(deps), deps)
+  return {
+    portFor: lab => engine.portFor(textOf(lab)),
+    disposeRun: lab => engine.disposeRun(textOf(lab)),
+    disposeAll: () => engine.disposeAll(),
+  }
 }
 
 const retargeting = (runId: string): UnsettledFinding =>

@@ -26,6 +26,7 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -147,7 +148,7 @@ function mintLive(cell: InProcessExecutionSeam): { token: string; value: string 
   const custody = cell.seam.swarmRuntime?.oobCustody
   assert.ok(custody, 'seam exposes OOB custody')
   assert.equal(custody.kind, 'bound')
-  return custody.mintOobCallback('live', SECRET_READBACK_REPLY)
+  return valueOf(custody.mintOobCallback('live', SECRET_READBACK_REPLY))
 }
 
 describe('createInProcessExecutionSeam canary listener lifecycle', () => {

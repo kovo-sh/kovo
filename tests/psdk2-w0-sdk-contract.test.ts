@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { before, describe, it, type TestContext } from 'node:test'
 import ts from 'typescript-v6'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -188,7 +189,7 @@ function forksOf(t: TestContext, clean: boolean): LabForkPort {
       const db = { engine: 'sqlite', container: containerName, file: '/data/app.sqlite' } as const
       const fork = pooledFork(
         {
-          ...{ forkId, backend: 'sqlite_s0', origin, containerName },
+          ...{ forkId: labForkIds.of(forkId), backend: 'sqlite_s0', origin, containerName },
           ...{ fsSentinel: { kind: 'not_armed' }, sql: testForkSql(db) },
         },
         async () => {},

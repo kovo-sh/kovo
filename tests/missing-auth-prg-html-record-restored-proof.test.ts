@@ -6,8 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ORIGIN = 'https://blog.example.invalid'
@@ -84,19 +84,7 @@ function verdict(r: Round) {
     ...(r.ownerSends === null ? [] : [submit('ex-owner', r.ownerSends)]),
     read('ex-later', r.later),
   ].map((e, i): Ex => ({ ...e, seq: i + 1 }))
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Unauthenticated post edit (CWE-306)',
-    exchanges,
-    claims: [
-      {
-        ...{ kind: 'boundary', boundaryClass: 'auth', vulnClass: 'missing_authentication' },
-        ...{ controlExchangeId: 'ex-ctl', probeExchangeId: 'ex-prb', expectControlDenied: false },
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(exchanges)
 }
 
 /** The anonymous edit is stored, and the owner restores the text through the same form. */

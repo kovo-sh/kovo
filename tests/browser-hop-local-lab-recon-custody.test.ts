@@ -85,7 +85,6 @@ function deletingPage(TARGET: string): PlaywrightBrowserLike {
           hasOnMessage: false,
           handlers: [],
           observedEvents: 0,
-          canaryHandledWithoutOriginCheck: false,
         },
       }) as never,
     close: async () => undefined,

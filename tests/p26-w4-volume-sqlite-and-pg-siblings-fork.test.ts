@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
@@ -32,6 +33,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const pg = (database: string, container = 'kovo-lab-db-0011aabbcc'): DbConnection => ({
@@ -130,7 +132,7 @@ async function routerHarness(
   })
   await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {
@@ -172,7 +174,7 @@ for (const [label, env] of [
       template: templateOf(env, ['--mount', LIVE_MOUNT]),
     })
     const outcome = await h.router
-      .portFor('run-fork-a')
+      .portFor(labRunIds.of('run-fork-a'))
       .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
     if (outcome.kind !== 'forked') return
@@ -219,7 +221,7 @@ for (const [label, env] of [
       reaped >= 0 && reaped < removed,
       'the container is reaped before its volume is removed',
     )
-    await h.router.disposeRun('run-fork-a')
+    await h.router.disposeRun(labRunIds.of('run-fork-a'))
     assert.deepEqual(
       h.engine.removedVolumes,
       [scratch, cloneName, s0Volume],
@@ -239,7 +241,9 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
     discovery: { kind: 'discovered', conns: [MAINT, APP, REPORTS, pg('appdb', db2)] },
     template: templateOf(env, []),
   })
-  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  const outcome = await h.router
+    .portFor(labRunIds.of('run-fork-a'))
+    .fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assert.equal(outcome.fork.backend, 'cloned_server')
@@ -275,7 +279,7 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
   for (const [key, value] of Object.entries(env))
     assert.ok(run.includes(`${key}=${value}`), `${key} rides verbatim`)
   assert.ok(!run.includes('--add-host'))
-  await h.router.disposeRun('run-fork-a')
+  await h.router.disposeRun(labRunIds.of('run-fork-a'))
   for (const name of [outcome.fork.containerName, clone1, clone2])
     assert.ok(
       h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name!)),
@@ -295,7 +299,7 @@ test('bootedLabForks forks a server DB beside SQLite in the rootfs of its primar
       changed,
     })
     const outcome = await h.router
-      .portFor('run-fork-a')
+      .portFor(labRunIds.of('run-fork-a'))
       .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
     if (outcome.kind !== 'forked') return
@@ -317,7 +321,7 @@ test('bootedLabForks forks a server DB beside SQLite in the rootfs of its primar
     const [image] = commits.map(argv => argv.at(-1) ?? '')
     assert.equal(commits.length, changed === '' ? 0 : 1)
     assert.ok(run.includes(image ?? 'kovo-lab-img-app-aabbccdd00:local'), 'the frozen rootfs')
-    await h.router.disposeRun('run-fork-a')
+    await h.router.disposeRun(labRunIds.of('run-fork-a'))
     if (image !== undefined)
       assert.ok(h.calls.some(argv => argv.join(' ') === `image rm --force ${image}`))
     assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
@@ -340,7 +344,7 @@ test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) ont
       mysql: flavor,
     })
     const outcome = await h.router
-      .portFor('run-fork-a')
+      .portFor(labRunIds.of('run-fork-a'))
       .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', `${flavor}: ${JSON.stringify(outcome)}`)
     if (outcome.kind !== 'forked') return
@@ -358,7 +362,7 @@ test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) ont
     const run = h.calls.find(argv => argv[0] === 'run' && argv.includes('dev.kovo.role=fork'))
     assert.ok(run?.includes(`DATABASE_URL=${env.DATABASE_URL}`), 'the env rides verbatim')
     assert.deepEqual(flagValues(run ?? [], '--network'), [forkNet])
-    await h.router.disposeRun('run-fork-a')
+    await h.router.disposeRun(labRunIds.of('run-fork-a'))
     assert.ok(
       h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name)),
     )
@@ -375,7 +379,9 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
     ]),
   })
   assert.deepEqual(
-    await refused.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE),
+    await refused.router
+      .portFor(labRunIds.of('run-fork-a'))
+      .fork(AbortSignal.timeout(4_000), FRESH_STATE),
     {
       kind: 'unavailable',
       reason: 'live_mount_shared',
@@ -393,7 +399,9 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
   })
   assert.deepEqual(
     bareRefusal(
-      await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE),
+      await gap.router
+        .portFor(labRunIds.of('run-fork-a'))
+        .fork(AbortSignal.timeout(4_000), FRESH_STATE),
     ),
     {
       kind: 'unavailable',
@@ -401,7 +409,7 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
     },
   )
   assert.deepEqual(gap.engine.dumps, [], 'no server is dumped either')
-  await refused.router.disposeRun('run-fork-a')
+  await refused.router.disposeRun(labRunIds.of('run-fork-a'))
   assert.deepEqual(refused.engine.removedVolumes, refused.engine.volumes, 'the run S_0 is removed')
-  await gap.router.disposeRun('run-fork-a')
+  await gap.router.disposeRun(labRunIds.of('run-fork-a'))
 })

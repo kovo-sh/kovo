@@ -1,16 +1,12 @@
 /**
- * postMessage probe signal: the canary verdict comes only from an OBSERVED effect of the untrusted-origin message
- * (canary newly in the DOM / a hooked sink), never from handler source text. Handler source is emitted raw as
- * advisory evidence, bounded by `BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars` with a truncation flag.
+ * What a visit reports of a page's `message` handlers and of its document load. Handler source is emitted raw as advisory
+ * evidence, bounded by `BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars` with a truncation flag.
  * Pure helpers + the instrumentation script in a node:vm sandbox (no browser launch).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import vm from 'node:vm'
-import {
-  assembleProbeVisitResult,
-  evaluatePostMessageCanaryEffect,
-} from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
+import { assembleProbeVisitResult } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import type {
   ProbeSnapshot,
   ProbeVisitResultInput,
@@ -27,50 +23,6 @@ import type { BrokerExchangeResult } from '../src/server/boundary/transport/brok
 
 const PREVIEW_CHARS = BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars
 const ORIGIN = 'https://app.fixture.test'
-const UNTRUSTED = 'https://untrusted-origin.invalid'
-
-describe('evaluatePostMessageCanaryEffect', () => {
-  test('no dispatch means no verdict and no detail', () => {
-    assert.deepEqual(evaluatePostMessageCanaryEffect(null), { triggered: false, detail: null })
-    assert.deepEqual(evaluatePostMessageCanaryEffect(undefined), { triggered: false, detail: null })
-  })
-
-  test('unchanged or shrinking counts never trigger', () => {
-    const unchanged = evaluatePostMessageCanaryEffect({
-      origin: UNTRUSTED,
-      before: { dom: 2, sinks: 1, unreadSinks: 0 },
-      after: { dom: 2, sinks: 1, unreadSinks: 0 },
-    })
-    assert.equal(unchanged.triggered, false)
-    assert.match(unchanged.detail ?? '', /no observed effect/)
-    const shrinking = evaluatePostMessageCanaryEffect({
-      origin: UNTRUSTED,
-      before: { dom: 3, sinks: 2, unreadSinks: 0 },
-      after: { dom: 1, sinks: 0, unreadSinks: 0 },
-    })
-    assert.equal(shrinking.triggered, false)
-  })
-
-  test('a new DOM occurrence of the canary triggers', () => {
-    const effect = evaluatePostMessageCanaryEffect({
-      origin: UNTRUSTED,
-      before: { dom: 0, sinks: 0, unreadSinks: 0 },
-      after: { dom: 1, sinks: 0, unreadSinks: 0 },
-    })
-    assert.equal(effect.triggered, true)
-    assert.match(effect.detail ?? '', /1 new DOM occurrence\(s\), 0 new sink trace\(s\)/)
-  })
-
-  test('a new sink trace carrying the canary triggers', () => {
-    const effect = evaluatePostMessageCanaryEffect({
-      origin: UNTRUSTED,
-      before: { dom: 1, sinks: 0, unreadSinks: 0 },
-      after: { dom: 1, sinks: 2, unreadSinks: 0 },
-    })
-    assert.equal(effect.triggered, true)
-    assert.match(effect.detail ?? '', /0 new DOM occurrence\(s\), 2 new sink trace\(s\)/)
-  })
-})
 
 type ProbeState = { handlers: Array<Record<string, unknown>>; hasOnMessage: boolean }
 
@@ -134,10 +86,7 @@ function attestation(): BrowserExecutionAttestation {
   }
 }
 
-function snapshotWith(
-  handlers: BrowserPostMessageHandlerPreview[],
-  postMessageCanary: ProbeSnapshot['postMessageCanary'],
-): ProbeSnapshot {
+function snapshotWith(handlers: BrowserPostMessageHandlerPreview[]): ProbeSnapshot {
   return {
     domHtml: '<html><body>ok</body></html>',
     links: [],
@@ -153,10 +102,7 @@ function snapshotWith(
       handlers,
       observedEvents: 1,
     },
-    postMessageCanary,
     sinkTraces: [],
-    selectorResult: null,
-    fetchResult: null,
   }
 }
 
@@ -173,7 +119,6 @@ function resultInput(snapshot: ProbeSnapshot): ProbeVisitResultInput {
     initialHref: `${ORIGIN}/inbox`,
     identity: {},
     secondOrderStorage: undefined,
-    canaryToken: 'kovo-pm-canary',
     status: () => 200,
     takeAttestation: attestation,
     verifyTraceSinks: () => [],
@@ -188,48 +133,21 @@ function resultInput(snapshot: ProbeSnapshot): ProbeVisitResultInput {
   }
 }
 
-describe('assembleProbeVisitResult postMessage verdict', () => {
+describe('assembleProbeVisitResult message handlers', () => {
   const handler: BrowserPostMessageHandlerPreview = {
     preview: 'function (m) { go(m.data) }',
     sourceChars: 27,
     previewTruncated: false,
   }
 
-  test('a listener without an observed effect does not trigger the canary', async () => {
-    const result = await assembleProbeVisitResult(
-      resultInput(
-        snapshotWith([handler], {
-          origin: UNTRUSTED,
-          before: { dom: 0, sinks: 0, unreadSinks: 0 },
-          after: { dom: 0, sinks: 0, unreadSinks: 0 },
-        }),
-      ),
-    )
-    assert.equal(result.canaryCheck.triggered, false)
-    assert.equal(result.postMessageListeners.canaryHandledWithoutOriginCheck, false)
-    assert.deepEqual(result.postMessageListeners.handlers, [handler])
-  })
-
-  test('an observed DOM effect triggers the canary and the listener summary', async () => {
-    const result = await assembleProbeVisitResult(
-      resultInput(
-        snapshotWith([{ ...handler, previewTruncated: true, sourceChars: 4_000 }], {
-          origin: UNTRUSTED,
-          before: { dom: 0, sinks: 0, unreadSinks: 0 },
-          after: { dom: 1, sinks: 0, unreadSinks: 0 },
-        }),
-      ),
-    )
-    assert.equal(result.canaryCheck.triggered, true)
-    assert.equal(result.canaryCheck.attested, false)
-    assert.match(result.canaryCheck.detail ?? '', /observed effect/)
-    assert.equal(result.postMessageListeners.canaryHandledWithoutOriginCheck, true)
-    assert.equal(result.postMessageListeners.handlers[0]?.previewTruncated, true)
-    assert.equal(result.postMessageListeners.handlers[0]?.sourceChars, 4_000)
+  test('handler source and its clip accounting reach the report unchanged', async () => {
+    const clipped = { ...handler, previewTruncated: true, sourceChars: 4_000 }
+    const result = await assembleProbeVisitResult(resultInput(snapshotWith([handler, clipped])))
+    assert.deepEqual(result.postMessageListeners.handlers, [handler, clipped])
   })
 })
 
-describe('assembleProbeVisitResult redirect summary', () => {
+describe('assembleProbeVisitResult document load', () => {
   /** The visit of `/inbox`, answered by `hops` and ending with the page at `finalPath`. */
   const visited = (
     finalPath: string,
@@ -252,7 +170,7 @@ describe('assembleProbeVisitResult redirect summary', () => {
       )
       return exchange
     })
-    const input = resultInput(snapshotWith([], null))
+    const input = resultInput(snapshotWith([]))
     const page = { url: () => `${ORIGIN}${finalPath}`, title: async () => 'Inbox' }
     return assembleProbeVisitResult({
       ...input,
@@ -263,8 +181,11 @@ describe('assembleProbeVisitResult redirect summary', () => {
 
   test('a pushState route is a final URL, never a redirect', async () => {
     const result = await visited('/inbox/7', [{ path: '/inbox', status: 200, to: null }])
-    assert.equal(result.redirectSummary?.finalUrl, `${ORIGIN}/inbox/7`)
-    assert.equal(result.redirectSummary?.redirected, false)
+    assert.equal(result.finalUrl, `${ORIGIN}/inbox/7`)
+    assert.deepEqual(
+      result.documentLoad?.hops.map(h => h.status),
+      [200],
+    )
     assert.equal(result.documentLoad?.finalUrl, `${ORIGIN}/inbox`)
   })
 
@@ -273,7 +194,11 @@ describe('assembleProbeVisitResult redirect summary', () => {
       { path: '/inbox', status: 302, to: '/login' },
       { path: '/login', status: 200, to: null },
     ])
-    assert.equal(result.redirectSummary?.redirected, true)
+    assert.equal(result.finalUrl, `${ORIGIN}/inbox`)
+    assert.deepEqual(
+      result.documentLoad?.hops.map(h => h.status),
+      [302, 200],
+    )
     assert.equal(result.documentLoad?.finalUrl, `${ORIGIN}/login`)
   })
 })

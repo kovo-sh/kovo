@@ -28,6 +28,7 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/lib/merge-train-manifest-conflict.mts',
   'scripts/lib/merge-train-compose-child.mts',
   'scripts/lib/merge-docker-suite.mts',
+  'scripts/lib/docker-suite-pick.mts', // merge-stream.sh runs it for every landing
   'scripts/lib/mac-docker-group.mts',
   'scripts/lib/main-red-lock-ownership.mts',
   'scripts/lib/unlanded-upstream-guard.mts',

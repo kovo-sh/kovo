@@ -54,6 +54,7 @@ import {
   oobBoundaryPinCode,
   settleOobBoundaryPin,
 } from './helpers/oob-boundary-causal-replay.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -414,7 +415,7 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     assert.equal(oobMintCarrierOf({ carrier: 'internal' }), 'internal')
     const port = bindBrokerOobCustody(loopback, 'oob-int-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
-    const m = port.mintOobCallback('internal', SECRET_READBACK_REPLY)
+    const m = valueOf(port.mintOobCallback('internal', SECRET_READBACK_REPLY))
     const match = INTERNAL_CARRIER_RE.exec(m.value)
     assert.ok(match, m.value)
     assert.equal(m.carrier, 'internal')
@@ -425,7 +426,9 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     assert.equal(loopback.carrierRoleOf(match[1]!, 'oob-int-shape'), 'internal')
     assert.equal(loopback.carrierRoleOf(m.token, 'oob-int-shape'), 'live')
     assert.notEqual(
-      INTERNAL_CARRIER_RE.exec(port.mintOobCallback('internal', SECRET_READBACK_REPLY).value)?.[1],
+      INTERNAL_CARRIER_RE.exec(
+        valueOf(port.mintOobCallback('internal', SECRET_READBACK_REPLY)).value,
+      )?.[1],
       match[1],
     )
   })

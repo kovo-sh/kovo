@@ -7,6 +7,7 @@
  * the target can be forked at all (`LabForkPort.forkability`), reported once as `lab.fork.s0_forkability_attested`
  * (an unsettled reading as `lab.fork.s0_forkability_unsettled`: the next checkout asks again). Session teardown disposes attach + booted forks.
  */
+import { textOf } from '../core/ids/lab-ids.ts'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../shared/run-status.ts'
 import type { CheckedOutForkEntropy, ForkNeed, ForkServing } from '../core/ports/fork-entropy.ts'
@@ -118,7 +119,6 @@ interface LabOnlyForkFields {
   readonly containerName: 'The lab addresses the container itself; a round dials the origin.'
   readonly sql: 'A round reads the databases through dbSnapshots, which ends with the fork.'
   readonly backend: 'No round asks how the state was copied; the lab tests check it.'
-  readonly witness: 'No round arms it yet: a file write is proven through fsSentinel.'
 }
 
 /** `Lab`, or the names of its fields that are neither handed over nor {@link LabOnlyForkFields}: no fork fits those. */
@@ -134,7 +134,7 @@ function handOverFork<E extends CheckedOutForkEntropy>(
   dbSnapshots: ProveDbSnapshotPort,
 ): HandedOverFork & { readonly entropy: E } {
   return {
-    forkId: fork.forkId,
+    forkId: textOf(fork.forkId), // a round's recorded exchanges and facts name their fork in text
     servedFrom: fork.servedFrom,
     vitalityMs: fork.vitalityMs,
     readmitMs: fork.readmitMs,
@@ -146,6 +146,7 @@ function handOverFork<E extends CheckedOutForkEntropy>(
     oobPeers: fork.oobPeers,
     heap: fork.heap,
     coldRestart: signal => fork.coldRestart(signal),
+    sensorWatch: () => fork.sensorWatch(),
     lifetime: fork.lifetime,
     dispose: () => fork.dispose(),
   }

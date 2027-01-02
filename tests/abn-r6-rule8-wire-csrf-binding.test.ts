@@ -29,8 +29,8 @@ import {
   stageOutboundHeaders,
 } from '../src/server/boundary/transport/broker-types.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -508,26 +508,11 @@ function verdict(f: Flow = {}) {
     read('ex-after', `<ul><li>Grace owner-note</li><li>Ada ${CANARY}</li></ul>`),
     f.w ?? witness(),
   ].map((x, i) => ({ ...(f.live ? liveSeam(x) : x), seq: i + 1 }))
-  const built = buildAgentScriptReceipt({
-    origin: HOST,
-    title: 'Unauthenticated note create (CWE-306)',
-    exchanges,
-    // ABN R8: the live seam records through `factActorWitnessOf` (the stripped-Cookie projection); the retest seam
-    // through the real `recordBrokerExchange`.
+  // ABN R8: the live seam records through `factActorWitnessOf` (the stripped-Cookie projection); the retest seam
+  // through the real `recordBrokerExchange`.
+  return anonymousCreateVerdict(exchanges, {
     factLog: f.live ? factLogOf(exchanges) : retestFactLogOf(exchanges),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
   })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
 }
 type V = ReturnType<typeof verdict>
 const confirmed = (v: V): void => assert.equal(v.confirmed, true, v.reason)
@@ -911,24 +896,7 @@ function jsonVerdict(f: { readonly minted: Ex; readonly prb: Ex; readonly w: Ex 
     f.prb,
     ...(f.w ? [f.w] : []),
   ]).map((x, i) => ({ ...liveSeam(x), seq: i + 1 }))
-  const built = buildAgentScriptReceipt({
-    origin: HOST,
-    title: 'Unauthenticated JSON note create (CWE-306)',
-    exchanges,
-    factLog: factLogOf(exchanges),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(exchanges, { factLog: factLogOf(exchanges) })
 }
 
 describe('ABN R8 kernel: live-seam custody-atoms-only anonymous cookie (no Cookie header, no Set-Cookie)', () => {

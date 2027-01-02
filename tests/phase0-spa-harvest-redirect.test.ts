@@ -292,14 +292,7 @@ describe('opaque-origin-safe snapshots + router-history trail', () => {
       window: { localStorage: {}, sessionStorage: {} },
     })
     try {
-      const probe = await captureProbeSnapshot(pageHere, {
-        canaryToken: null,
-        selector: null,
-        postMessageOrigin: null,
-        postMessagePayload: undefined,
-        hasCustomPostMessage: false,
-        sameSiteFetch: null,
-      })
+      const probe = await captureProbeSnapshot(pageHere)
       assert.deepEqual(probe.cookieNames, [])
     } finally {
       restore()

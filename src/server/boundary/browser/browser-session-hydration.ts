@@ -278,11 +278,6 @@ export function commitsDocument(status: number): boolean {
   return !(status >= 300 && status < 400) && status !== 204 && status !== 205
 }
 
-/** The raw 3xx target Chromium was handed for a top-level document exchange (`null` = none, or not such an exchange). */
-export function followedRedirectOf(exchange: BrokerExchangeResult): URL | null {
-  return topLevelNavigations.get(exchange)?.redirect ?? null
-}
-
 interface LoggedDocument {
   readonly fact: DocumentNavigationFact
   /**

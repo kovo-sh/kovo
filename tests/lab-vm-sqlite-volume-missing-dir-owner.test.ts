@@ -55,6 +55,7 @@ import {
   published,
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const exec = promisify(execFile)
 const USER = '10001:10001'
@@ -266,7 +267,7 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
   const router = hostAttachForks({
     ...{ docker: engine, exec: run, env, healthTimeoutMs: 60_000 },
     ...{ s0: new S0Ledger(), relayImage: { kind: 'lab_proxy_default' } },
-    ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+    ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
     discover: (at, signal, attested) => discoverAttachLiveDbs(run, at, signal, attested),
     supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
     snapshots: hostForkSnapshots(VM_CACHE)(NO_RUN_RELAYS),

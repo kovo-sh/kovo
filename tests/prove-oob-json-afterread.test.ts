@@ -37,6 +37,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { type VirtualOobGrace, virtualOobGrace } from './helpers/virtual-oob-grace.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 type TargetMode = 'vulnerable' | 'blind' | 'blocked' | 'journal'
 
@@ -240,7 +241,7 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
     assert.equal(oobMintCarrierOf({ carrier: 'json' }), 'json')
     const port = bindBrokerOobCustody(broker, 'oob-json-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
-    const json = port.mintOobCallback('json', SECRET_READBACK_REPLY)
+    const json = valueOf(port.mintOobCallback('json', SECRET_READBACK_REPLY))
     assert.match(json.value, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{32}\.json$/)
     const served = (await (await fetch(json.value)).json()) as { kovo_readback?: unknown }
     assert.match(String(served.kovo_readback), /^[0-9a-f]{32}$/)

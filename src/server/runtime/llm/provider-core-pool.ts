@@ -9,7 +9,7 @@ import { obj, str } from '@earendil-works/pi-schema'
 import { providerOptionsFor } from '../../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
-import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
+import { egressDeniedError, type EgressRefusal } from '../../boundary/egress/gateway-types.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
@@ -644,8 +644,8 @@ export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof op
 /** Why the synthetic call of the connection test does not prove the model usable. */
 export type ConnectionFailure =
   | { readonly kind: 'provider_failed'; readonly failure: ProviderFailureError }
-  /** Kovo's own egress policy did not let the request out. */
-  | { readonly kind: 'egress_denied'; readonly denial: EgressDeniedError }
+  /** Kovo's own gateway did not let the request out, or could not look the host up: nothing is known of the key. */
+  | { readonly kind: 'egress_denied'; readonly denial: EgressRefusal }
   /** The call ended without a reply, and nothing known says why. */
   | { readonly kind: 'no_reply' }
   /** The model answered, but not with the tool call it was told to make. */
@@ -657,7 +657,7 @@ export function connectionErrorOf(failure: ConnectionFailure): Error {
     case 'provider_failed':
       return failure.failure
     case 'egress_denied':
-      return failure.denial
+      return egressDeniedError(failure.denial)
     case 'no_reply':
       return new Error(
         'The provider connection failed. Check the base URL, model, key, and protocol.',
@@ -703,6 +703,7 @@ export async function testProviderConnection(
   }
   const result = await stream.result()
   if (result.stopReason === 'error' || result.stopReason === 'aborted') {
+    // Asked before the failure: a failed name lookup is both, and is no fault of the stored key.
     const denied = lastEgressDenial()
     if (denied) return err({ kind: 'egress_denied', denial: denied })
     const error = redact(result.errorMessage ?? '')

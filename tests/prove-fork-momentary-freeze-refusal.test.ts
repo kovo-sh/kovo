@@ -8,12 +8,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
+import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import { freezeOpaqueS0 } from '../src/server/runtime/lab/lab-fork-run-s0.ts'
 import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -118,6 +120,7 @@ function labOf(t: TestContext, { docker }: Engine, onClosed: () => void = () => 
       const s0 = await freezeOpaqueS0(io, {
         ...{ ...of, stack: closure.stack, databases: [], mounts: [DATA] },
         ...{ primaryUser: { kind: 'non_root', user: '1000:1000' }, helperImage: 'relay:local' },
+        host: LOCAL_CONTAINER_HOST,
       })
       if (s0.kind === 'refused') throw new Error(`no database here: ${s0.detail}`)
       return s0.kind === 'frozen' ? { kind: 'ready' } : s0
@@ -126,7 +129,11 @@ function labOf(t: TestContext, { docker }: Engine, onClosed: () => void = () => 
     launch: async () =>
       pooledLaunch(
         {
-          ...{ forkId: 'kovo_fork_1', backend: 'opaque_s0', origin: 'http://127.0.0.1:4999' },
+          ...{
+            forkId: labForkIds.of('kovo_fork_1'),
+            backend: 'opaque_s0',
+            origin: 'http://127.0.0.1:4999',
+          },
           containerName: 'kovo-lab-fork-1',
           sql: testForkSql({ engine: 'sqlite', container: 'app-a', file: ':memory:' }),
           fsSentinel: { kind: 'not_armed' },

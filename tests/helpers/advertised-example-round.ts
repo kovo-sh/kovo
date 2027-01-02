@@ -4,6 +4,7 @@
  * edge is fake: `send` calls the app directly (no socket) and stamps the custody a broker stamps on a persona's hop.
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { labForkIds } from '../../src/server/core/ids/lab-ids.ts'
 import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
@@ -183,7 +184,14 @@ export async function runAdvertisedExample(
       const origin = `http://127.0.0.1:${++port}`
       const fsSentinel = { kind: 'not_armed' } as const
       const fork = pooledFork(
-        { forkId, backend: 'sqlite_s0', origin, containerName, fsSentinel, sql },
+        {
+          forkId: labForkIds.of(forkId),
+          backend: 'sqlite_s0',
+          origin,
+          containerName,
+          fsSentinel,
+          sql,
+        },
         async () => void forks.delete(forkId),
       )
       return { kind: 'forked', fork }

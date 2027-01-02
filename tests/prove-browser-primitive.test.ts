@@ -141,12 +141,10 @@ function driver(stats: DriverStats): BrowserHandle {
           hasOnMessage: false,
           handlers: [],
           observedEvents: 0,
-          canaryHandledWithoutOriginCheck: false,
         },
         cookieNames: ['sid'],
         localStorageKeys: [],
         sessionStorageKeys: [],
-        canaryCheck: { token: null, triggered: false, detail: null },
         ...(req.attestationNonce
           ? {
               attestation: {

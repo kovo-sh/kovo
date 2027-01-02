@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
+import { runSessionAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -17,7 +18,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const RPS = 5
-const WORKER = 'burst-worker'
+const WORKER = runSessionAssignment('burst-worker')
 const SERVER_HOLD_MS = 40
 
 /** Loopback target recording each request's arrival (ms) per path prefix; answers after a short hold. */

@@ -525,7 +525,7 @@ describe("a DB bracket is judged without its proof's own earlier round", () => {
           ...{ requestHeaders: {}, rawRequestBody: body ? JSON.stringify(body) : null },
           rawResponseBody: JSON.stringify(answer),
         })
-        const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+        const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent')
         const row = withHostHop({ exchangeId, roleTag: role }, hop) as RecordedProveExchange
         stampScriptCall(row, captureScriptCall(kept, 'proof.js', 'kovo.http'))
         return row

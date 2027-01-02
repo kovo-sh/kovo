@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labForkIds, labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { RunLabCopy, startRunForkPrewarm } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
@@ -71,6 +72,7 @@ import { searchedRoots, sqliteFiles } from './helpers/sqlite-archives.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -393,7 +395,11 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
         const dispose = async () => void log.push(`dispose ${forkId}`)
         return pooledLaunch(
           {
-            ...{ forkId, origin: 'http://127.0.0.1:4000', containerName: forkId },
+            ...{
+              forkId: labForkIds.of(forkId),
+              origin: 'http://127.0.0.1:4000',
+              containerName: forkId,
+            },
             ...{ backend: 'cloned_server', sql: { kind: 'none' } },
             fsSentinel: { kind: 'not_armed' },
           },
@@ -736,7 +742,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const shim = dockerShim(t, stack(['web']))
     let asked = 0
     const router = hostBootedForks({
-      watchForkSensors: async () => async () => undefined,
+      watchForkSensors: unwatchedForks,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
@@ -749,7 +755,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       fsSentinelFor: () => undefined,
     })
     t.after(() => router.disposeAll())
-    const port = router.portFor(RUN)
+    const port = router.portFor(labRunIds.of(RUN))
     const refused = { kind: 'unavailable', reason: 'template_retargeting' }
     assert.equal(faultOf(await port.forkability(t.signal)), 'template_retargeting')
     assert.deepEqual(bareRefusal(await port.fork(t.signal, FRESH_STATE)), refused)
@@ -767,7 +773,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
   ) {
     const shim = dockerShim(t, topology)
     const router = hostAttachForks({
-      watchForkSensors: async () => async () => undefined,
+      watchForkSensors: unwatchedForks,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
@@ -995,7 +1001,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const [{ name, id }] = topology.containers as [ShimContainer]
     let discoveries = 0
     const router = hostBootedForks({
-      watchForkSensors: async () => async () => undefined,
+      watchForkSensors: unwatchedForks,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
@@ -1022,7 +1028,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       fsSentinelFor: () => undefined,
     })
     t.after(() => router.disposeAll())
-    return { shim, port: router.portFor(RUN), discoveries: () => discoveries }
+    return { shim, port: router.portFor(labRunIds.of(RUN)), discoveries: () => discoveries }
   }
   const NO_CONNS: LabForkLiveDbDiscovery = { kind: 'discovered', conns: [] }
 

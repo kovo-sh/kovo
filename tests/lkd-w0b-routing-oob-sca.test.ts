@@ -22,6 +22,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY, REGISTERED_V8_FAMILIES } from '../src/server/oracle-spec.ts'
@@ -130,7 +131,7 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
       const server = await listen(t, app())
       const container = `kovo-lab-fork-${forkId}` as const
       const fork = {
-        forkId,
+        forkId: labForkIds.of(forkId),
         backend: 'sqlite_s0' as const,
         origin: server.origin,
         containerName: container,

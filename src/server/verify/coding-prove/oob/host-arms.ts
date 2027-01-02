@@ -25,17 +25,22 @@ import {
   type StoredSinkPersona,
 } from '../choreography/stored-sink.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
-import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from '../prove-host-ports.ts'
+import type {
+  InternalSentinelPort,
+  NoCallbackAddress,
+  ProveOobCarrier,
+  ProveOobMint,
+} from '../prove-host-ports.ts'
 import type { BodyNotBuilt } from '../prove-http-body.ts'
 import { swapRecordedWireBody } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import { type ProveHttpRequest, ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
+import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
   tryParseJson,
 } from '../support/json-leaves.ts'
-import { planOobEscalation } from './carrier-mint.ts'
+import { noCallbackAddressError, planOobEscalation } from './carrier-mint.ts'
 import {
   OOB_EXTERNAL_BLIND_WEBHOOK_ONLY,
   type OobCarrierRung,
@@ -45,8 +50,8 @@ import {
 
 /**
  * The host-arm I/O of one settling OOB round. `attest` settles the round's current exchanges + mints through the kernel
- * `oob_custody` oracle; `mint` records a broker canary on the round (throws `ProveSandboxApiMisuseError` when the
- * broker cannot mint it); `dispatch` sends + records one host arm into the round.
+ * `oob_custody` oracle; `mint` records a broker canary on the round, or says why it has no such address; `dispatch`
+ * sends + records one host arm into the round.
  */
 export interface OobHostArmPort {
   /** The broker's socket-verified internal sentinel (Tier-B and `internal_https` rungs need it `bound`). */
@@ -56,7 +61,7 @@ export interface OobHostArmPort {
   readonly mints: () => readonly ProveOobMint[]
   /** The sandbox handle a script substituted to `mint.value` (the raw request carries the handle), else null. */
   readonly handleOf: (mint: ProveOobMint) => string | null
-  readonly mint: (carrier: ProveOobCarrier) => ProveOobMint
+  readonly mint: (carrier: ProveOobCarrier) => Result<ProveOobMint, NoCallbackAddress>
   readonly dispatch: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>
   /** Kernel attestation of the round as it stands, awaiting `rung` inside the round's ONE drain window. */
   readonly attest: (rung: OobCarrierRung) => Promise<ProveOobRoundAttestation>
@@ -216,20 +221,15 @@ async function replayWith(
   return 'carried'
 }
 
-/** A host arm's mint: the run broker's carrier, or the API-misuse refusal naming the base it lacks. */
-export type OobArmMint =
-  | { readonly kind: 'minted'; readonly mint: ProveOobMint }
-  | { readonly kind: 'refused'; readonly why: string }
-
-/** Mint `carrier` on the run broker; a refusal is counted, any other failure throws. */
-function mintArm(port: OobHostArmPort, carrier: ProveOobCarrier, counter: string): OobArmMint {
-  try {
-    return { kind: 'minted', mint: port.mint(carrier) }
-  } catch (err) {
-    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
-    port.onCounter(`${counter}.unminted`)
-    return { kind: 'refused', why: err.message }
-  }
+/** Mint `carrier` on the run broker; a missing address is counted. */
+function mintArm(
+  port: OobHostArmPort,
+  carrier: ProveOobCarrier,
+  counter: string,
+): Result<ProveOobMint, NoCallbackAddress> {
+  const minted = port.mint(carrier)
+  if (isErr(minted)) port.onCounter(`${counter}.unminted`)
+  return minted
 }
 
 /** The probe's fresh live carrier after its brokered inert control, or the step that left the round unarmed. */
@@ -255,8 +255,8 @@ async function brokerInertControl(
     return unarmedControl('probe_not_replayable')
   }
   const inert = mintArm(port, 'inert', 'coding_prove.oob.inert_autobroker')
-  if (inert.kind === 'refused') return unarmedControl('unminted')
-  const control = await replayWith(port, c, inert.mint, trigger)
+  if (isErr(inert)) return unarmedControl('unminted')
+  const control = await replayWith(port, c, inert.value, trigger)
   if (control !== 'carried') {
     port.onCounter(`coding_prove.oob.inert_autobroker.${control}`)
     return unarmedControl(control)
@@ -265,15 +265,15 @@ async function brokerInertControl(
   // create + trigger, must end before the probe's first arm starts, so the probe (flow) re-runs after the control on a
   // fresh live mint of its own carrier (the newest live carrier is the probe).
   const live = mintArm(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
-  if (live.kind === 'refused') return unarmedControl('unminted')
-  const rerun = await replayWith(port, c, live.mint, trigger)
+  if (isErr(live)) return unarmedControl('unminted')
+  const rerun = await replayWith(port, c, live.value, trigger)
   if (rerun !== 'carried') {
     port.onCounter(`coding_prove.oob.inert_autobroker.probe_rerun_${rerun}`)
     return unarmedControl(rerun)
   }
   port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_probe_rerun`)
   port.onCounter('coding_prove.oob.inert_control_brokered')
-  return { kind: 'brokered', mint: live.mint }
+  return { kind: 'brokered', mint: live.value }
 }
 
 /** Escalate a blind-webhook rejection through the OOB auto-armer ladder (single-hop and stored-flow probes). */
@@ -358,8 +358,8 @@ async function retriggerAsPrincipalB(
 export interface OobEscalationPort {
   readonly internalSentinel: () => InternalSentinelPort
   readonly addressClass: () => OobAddressClass
-  /** Mint `carrier` on the run broker (the caller counts a refusal). */
-  readonly mint: (carrier: ProveOobCarrier) => OobArmMint
+  /** Mint `carrier` on the run broker (the caller counts a missing address). */
+  readonly mint: (carrier: ProveOobCarrier) => Result<ProveOobMint, NoCallbackAddress>
   /** Replay the probe with `mint` swapped in; `carried` iff the recorded arm carries it and no longer the probe token. */
   readonly replay: (mint: ProveOobMint) => Promise<CarriageReplay>
   /** Re-settle the round on the rung's own `mint`, inside its ONE drain window (a rung never reopens it). */
@@ -386,11 +386,11 @@ export async function escalateOobArms(
   for (const step of plan.steps) {
     const counter = `coding_prove.auto_armer.oob_escalation.${step}`
     const minted = port.mint(step)
-    if (minted.kind === 'refused') {
-      refusals.push(`${step}: ${minted.why}`)
+    if (isErr(minted)) {
+      refusals.push(`${step}: ${noCallbackAddressError(minted.error).message}`)
       continue
     }
-    const { mint } = minted
+    const mint = minted.value
     const replayed = await port.replay(mint)
     if (replayed !== 'carried') {
       port.onCounter(`${counter}.${replayed}`)

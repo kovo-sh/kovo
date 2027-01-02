@@ -1,12 +1,13 @@
 /** `classifyProviderFailure`: the single classifier of what went wrong with one provider attempt. */
 import { knownRefusal } from '../../../domain.ts'
-import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
+import { EgressDeniedError, type EgressDenyCode } from '../../boundary/egress/gateway.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   BudgetExceededError,
   ProviderFailureError,
   classifyUntypedProviderError,
   failureFromHttpStatus,
+  failureFromKind,
   withProviderFailureContext,
   type FailureContext,
 } from './provider-core-errors.ts'
@@ -38,6 +39,42 @@ export function knownProviderFailure(
       return new ProviderFailureError(says, { kind: 'no_allowed_host', status })
     default:
       return assertNever(means, 'KnownRefusal')
+  }
+}
+
+/**
+ * The provider's part in a refusal of our own gateway. Only a name lookup that failed has one: nobody reached the provider,
+ * as with a connection it refused. Every other code is our policy's own no (`null`), and so is a host without an address.
+ */
+function failureOfRefusal(
+  code: EgressDenyCode,
+  reason: string,
+  ctx: FailureContext,
+): ProviderFailureError | null {
+  switch (code) {
+    case 'dns_failed':
+      return failureFromKind('server', reason, ctx)
+    case 'invalid_url':
+    case 'scheme_blocked':
+    case 'userinfo_blocked':
+    case 'host_denied':
+    case 'scope_denied':
+    case 'dns_empty':
+    case 'metadata_blocked':
+    case 'private_ip_blocked':
+    case 'public_ip_blocked':
+    case 'loopback_blocked':
+    case 'lab_not_running':
+    case 'redirect_blocked':
+    case 'redirect_limit':
+    case 'response_too_large':
+    case 'proxy_connect_denied':
+    case 'proxy_auth_required':
+    case 'kill_switch_active':
+    case 'tunnel_lifetime_exceeded':
+      return null
+    default:
+      return assertNever(code, 'EgressDenyCode')
   }
 }
 
@@ -77,7 +114,7 @@ export function classifyProviderFailure(
       },
     )
   }
-  if (error instanceof BudgetExceededError || error instanceof EgressDeniedError) return null
+  if (error instanceof BudgetExceededError) return null
 
   const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
   const msg = rawMessage.trim()
@@ -91,6 +128,7 @@ export function classifyProviderFailure(
     ...(cause !== undefined ? { cause } : {}),
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
   }
+  if (error instanceof EgressDeniedError) return failureOfRefusal(error.code, msg, ctx)
   if (status !== undefined) return failureFromHttpStatus(status, opts.body, msg, ctx)
   return classifyUntypedProviderError(error, msg, ctx)
 }

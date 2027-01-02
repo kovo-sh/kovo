@@ -11,6 +11,7 @@
  *   - an out-of-band round: the host's OOB custody attestation (with host arms);
  *   - every other round: nothing (its receipt rule settles it).
  */
+import { isOk } from '../../../core/fx/result.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -28,7 +29,7 @@ import { kernelVulnClassOf } from '../prove-oracle-routing.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
 import { internalSentinelOf } from '../prove-host-ports.ts'
-import { mintRoundOobCanary, OOB_MINT_USAGE } from '../oob/carrier-mint.ts'
+import { mintRoundOobCanary } from '../oob/carrier-mint.ts'
 import { roundOobPortOf } from '../oob/fork-target-scope.ts'
 import { replaySilentDrainLive } from '../prove-auto-fork.ts'
 import {
@@ -41,7 +42,6 @@ import {
 } from '../oob/custody-session.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 import { bindSensitiveDisclosureSpec } from '../prove-causal-disclosure-producer.ts'
 import { armPlannedAnonReplay } from '../choreography/neg-controls.ts'
 import { settleUnrefusedSecret } from '../prove-unrefused-foreign-read.ts'
@@ -75,13 +75,8 @@ function oobHostArmPort(
         ?.handle ?? null,
     mint: carrier => {
       const m = mintRoundOobCanary(port, carrier, SECRET_READBACK_REPLY)
-      if (m.kind === 'unbacked')
-        throw new ProveSandboxApiMisuseError(
-          `no host OOB broker backs this round (${m.reason})`,
-          OOB_MINT_USAGE,
-        )
-      state.oobMints.push(m.mint)
-      return m.mint
+      if (isOk(m)) state.oobMints.push(m.value)
+      return m
     },
     dispatch: (persona, req) => dispatchExchange(core, state, persona, req),
     attest: rung =>

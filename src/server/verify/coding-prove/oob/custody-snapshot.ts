@@ -9,10 +9,12 @@
  * Also here: the run's OOB target scope and the one callback-admission rule over the broker's egress preamble verdict.
  */
 import { randomBytes } from 'node:crypto'
+import type { LabRunId } from '../../../../shared/brands.ts'
 import { tokenPattern } from '../../../boundary/transport/canary-broker-callback.ts'
 import { callbackEchoScanCut } from '../../../boundary/transport/canary-broker-egress-capture.ts'
 import type { CanaryCallbackCapture } from '../../../boundary/transport/canary-broker-types.ts'
 import { pollUntil, SYSTEM_POLL_CLOCK } from '../../../core/async/poll-until.ts'
+import { textOf } from '../../../core/ids/lab-ids.ts'
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import type { OobAddressClass } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -29,7 +31,7 @@ import { scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
 export type OobTargetScope =
   | {
       readonly kind: 'lab'
-      readonly labRunId?: string
+      readonly labRunId?: LabRunId
       readonly origins: ReadonlySet<string>
       readonly targetContainers: () => ReadonlySet<string>
       readonly relay: 'bound' | 'absent'
@@ -56,7 +58,7 @@ export function peerAttestationAdmits(
     case 'lab':
       return (
         peer?.kind === 'attested' &&
-        peer.runId === (scope.labRunId ?? runId) &&
+        peer.runId === (scope.labRunId === undefined ? runId : textOf(scope.labRunId)) &&
         scope.targetContainers().has(peer.containerId)
       )
     case 'direct':

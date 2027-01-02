@@ -15,6 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
+import { labRunIds } from '../../src/server/core/ids/lab-ids.ts'
 import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
 import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
@@ -45,6 +46,7 @@ import {
   published,
 } from './vm-host-artifacts.ts'
 import { readLabRunRecord } from './lab-run-record.ts'
+import { unwatchedForks } from './fork-sensor-watch.ts'
 
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
 const ROUND_TWO = { kind: 'independent_boot', why: 'round_two' } as const
@@ -166,10 +168,10 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
     dbFronts: () => () => [],
     discover: (id, s) => discoverLabForkLiveDbs(exec, { kind: 'kovo_lab', runId: id }, s),
     ...{ forkResolverFor: () => ({ kind: 'engine_internal' }), fsSentinelFor: () => undefined },
-    watchForkSensors: async () => async () => {},
+    watchForkSensors: unwatchedForks,
   })
-  t.after(() => forks.disposeRun(runId))
-  const port = forks.portFor(runId)
+  t.after(() => forks.disposeRun(labRunIds.of(runId)))
+  const port = forks.portFor(labRunIds.of(runId))
   const open = async <N extends ForkNeed>(need: N): Promise<LabForkUniverse> => {
     const out = await port.fork(signal, need)
     return out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
@@ -202,7 +204,7 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
     }),
   })
   const dispose = async (): Promise<void> => {
-    await forks.disposeRun(runId)
+    await forks.disposeRun(labRunIds.of(runId))
     await ingress.drop(runId)
   }
   return { port, open, forkSql, liveSql, digest, leaks, dispose, signal }

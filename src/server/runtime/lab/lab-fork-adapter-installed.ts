@@ -21,6 +21,7 @@
  *     run uses the lab. What a server that died holds is written down, and the next one that starts has it removed
  *     (`lab-copy-ledger.ts`).
  */
+import { textOf } from '../../core/ids/lab-ids.ts'
 import { channel } from 'node:diagnostics_channel'
 import { setTimeout as delay } from 'node:timers/promises'
 import type {
@@ -524,16 +525,16 @@ class FrozenLab {
     const { origin, reads } = this.#at
     const [first = '/'] = reads
     // The gate starts the containers of a copy once, for this copy alone, and none of them is ever started again.
-    const boot = { containerId: `${forkId}-app`, startedAt: 'once' }
+    const containerName = `${textOf(forkId)}-app`
+    const boot = { containerId: containerName, startedAt: 'once' }
     const entropy = independentBootOf({ engine: { kind: 'host' }, ...boot }, 'boot_only')
     const universe: LaunchedForkUniverse = {
-      ...{ forkId, backend: 'gate_copy', origin: `http://${app.host}:${app.port}` },
+      ...{ forkId, containerName, backend: 'gate_copy', origin: `http://${app.host}:${app.port}` },
       coldRestart: async () => Object.freeze({ kind: 'unsupported', reason: 'installed_copy' }),
-      containerName: `${forkId}-app`,
       oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
       fsSentinel: { kind: 'not_armed' },
       statementJournal: { kind: 'unavailable', reason: 'gate_copy_has_no_engine' },
-      witness: { kind: 'unavailable', reason: 'no_lab' },
+      sensorWatch: () => 'refused',
       sql: {
         kind: 'copy_rows',
         read: signal => this.#read(copy, lifetime, AbortSignal.any([signal, lifetime.signal])),
@@ -593,7 +594,7 @@ class FrozenLab {
     try {
       const removed = await this.#removed({ kind: 'copy', copy })
       if (isOk(removed)) return { kind: 'gone', faults: [] }
-      return { kind: 'retained', remaining: [labCopyForkId(copy)], errors: [removed.error] }
+      return { kind: 'retained', remaining: [textOf(labCopyForkId(copy))], errors: [removed.error] }
     } finally {
       this.#running.delete(copy)
       this.#given += 1
@@ -687,7 +688,7 @@ class RunLabCopies implements RunCopies {
   async fork<N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>> {
     if (need.kind === 'cold_restart_container')
       return forkRefusal(
-        'fork_engine_locality_unattested',
+        'cold_restart_unsupported',
         'The installed-copy gate owns the app container lifecycle.',
       )
     const at = this.#current()

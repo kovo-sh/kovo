@@ -673,6 +673,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     const probe = (fn: unknown, opts?: unknown) =>
       createKovoPhaseBlocks({
         prove: {
+          claim: 'by_facts',
           diff: {} as never,
           exchanges: () => [],
           canaries: () => [],

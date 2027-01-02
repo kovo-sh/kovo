@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
@@ -142,7 +143,12 @@ async function raceOn(t: TestContext, app: App, oracle: string, script: string) 
       const db = { engine: 'sqlite', container: containerName, file: '/data/app.sqlite' } as const
       const fork = pooledFork(
         {
-          ...{ forkId, backend: 'sqlite_s0', origin: copy.origin, containerName },
+          ...{
+            forkId: labForkIds.of(forkId),
+            backend: 'sqlite_s0',
+            origin: copy.origin,
+            containerName,
+          },
           ...{ fsSentinel: { kind: 'not_armed' }, sql: testForkSql(db) },
         },
         async () => {},

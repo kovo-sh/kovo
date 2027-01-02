@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../../src/server/core/ids/lab-ids.ts'
 import type { ForkTarget } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { LabForkRssLedger } from '../../src/server/runtime/lab/lab-fork-memory.ts'
 import { RunForkTemplate } from '../../src/server/runtime/lab/lab-fork-snapshot.ts'
@@ -250,7 +251,7 @@ export async function scripted(
   const loader = `/opt/lib/ld-musl-${arch}.so.1`
   const image = arch === 'aarch64' ? aarch64GuestImage(tools) : VM_HOST.guestImage
   const input = {
-    ...{ template, binding, signal, forkId: 'f1' },
+    ...{ template, binding, signal, forkId: labForkIds.of('f1') },
     target: { healthTimeoutMs: machine.healthTimeoutMs },
     ports: {
       ...{ runId: 'run-cont', scratchBaseDir: base, socketBaseDir: base, env: {} },
@@ -333,7 +334,6 @@ export function runOver(
           ...{ guest: template.guest, backend: 'sqlite_s0', images: [], cachedImages: [] },
           start: async () => ({
             containers: ['guest-app'],
-            witness: { kind: 'mounted', netnsPids: [42] },
             sql: {
               kind: 'sql',
               connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],

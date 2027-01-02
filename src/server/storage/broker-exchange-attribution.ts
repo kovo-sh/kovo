@@ -13,6 +13,7 @@
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { integer, text } from 'drizzle-orm/sqlite-core'
+import type { BrokerAssignmentId } from '../core/ids/broker-assignment.ts'
 import { HOST_EXCHANGE_KINDS, type HostExchangeKind } from '../core/ids/host-exchange-kind.ts'
 
 /** Probe-isolation lease the hop held: `shared` (read-parallel) or `exclusive` (origin-mutating, serialized). */
@@ -21,7 +22,8 @@ type ExchangeLeaseMode = (typeof EXCHANGE_LEASE_MODES)[number]
 
 /** Attested attribution of one wire hop; omitted fields persist as NULL. */
 export interface BrokerExchangeAttribution {
-  readonly workerId?: string
+  /** What the hop was sent under, never the name of an agent: `senderOf` reads the sender back. */
+  readonly workerId?: BrokerAssignmentId
   readonly authGeneration?: number
   readonly leaseMode?: ExchangeLeaseMode
   readonly lockWaitMs?: number

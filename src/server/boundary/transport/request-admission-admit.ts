@@ -522,10 +522,12 @@ function admitCallerHeaders(
         },
       )
     }
-    const wsMessages = [...(request.wsSendMessages ?? []), ...wsSubprotocols]
-    const wsText = [canonical, request.wsOriginHeader ?? '', serializedHeaders, ...wsMessages].join(
-      '\n',
-    )
+    const planned = request.wsMessages
+    const wsText = [
+      ...[canonical, request.wsOriginHeader ?? '', serializedHeaders],
+      ...(planned?.texts ?? []),
+      ...wsSubprotocols,
+    ].join('\n')
     if (hasDestructiveContent(wsText)) {
       return build(
         'deny',
@@ -547,6 +549,22 @@ function admitCallerHeaders(
         'tier_insufficient',
         'tier:persona_requires_supervised',
         'Persona-authenticated WebSocket probes require Tier 2 or higher.',
+        {
+          normalizedOrigin: initialOrigin,
+          normalizedPath,
+          localLab,
+          parsedUrl: url,
+          normalizedHeaders,
+        },
+      )
+    }
+    // What a message does is the app's to decide, so a read-only run sends the live target none; a lab fork is its own copy.
+    if (planned?.universe.kind === 'canonical' && planned.texts.length > 0 && capabilityTier < 2) {
+      return build(
+        'deny',
+        'tier_insufficient',
+        'tier:websocket_message_requires_supervised',
+        'Sending a WebSocket message to the live target requires Tier 2 or higher; a Tier 1 probe may only open the socket and read.',
         {
           normalizedOrigin: initialOrigin,
           normalizedPath,

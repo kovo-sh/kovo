@@ -33,7 +33,7 @@
  * state, and no row, session or id of a copy says anything of the lab.
  *
  * Fail closed: a checkout that fails on a target that forked before, is attested forkable, or has a topology the host
- * could not attest (`topologyUnattested`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
+ * could not attest (`refusalKeepsOffLive`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import { err, ok, type Err, type Result } from '../../core/fx/result.ts'
@@ -45,7 +45,7 @@ import {
   FORK_COUNTER,
   lostItsCopies,
   targetProvenForkable,
-  topologyUnattested,
+  refusalKeepsOffLive,
   unforkableWitnessOf,
 } from './prove-fork-checkout.ts'
 import type { CheckoutFailure, ForkCheckout } from './prove-fork-checkout.ts'
@@ -415,7 +415,7 @@ export async function proveAutoForkDialOf(
   const out = await roundCheckout(core, state)
   const failsClosed =
     out.kind !== 'forked' &&
-    (topologyUnattested(out) ||
+    (refusalKeepsOffLive(out) ||
       effectiveRoundSignal(state.signal).aborted ||
       (lostItsCopies(out)
         ? state.earlierRounds.some(round => round.onFork)

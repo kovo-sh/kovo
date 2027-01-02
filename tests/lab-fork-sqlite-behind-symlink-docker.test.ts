@@ -34,6 +34,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const skip =
   process.env.KOVO_REQUIRE_DOCKER_TESTS === '1' ? false : 'KOVO_REQUIRE_DOCKER_TESTS unset'
@@ -136,7 +137,7 @@ async function forkedRows(t: TestContext, { file, linkTo }: Layout, cut: boolean
   const router = hostAttachForks({
     ...{ docker, exec: run, env, healthTimeoutMs, s0: new S0Ledger() },
     relayImage: { kind: 'lab_proxy_default' },
-    ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+    ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
     discover: (at, on, attested) => discoverAttachLiveDbs(run, at, on, attested),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   })

@@ -15,6 +15,8 @@ import {
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
+import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
 import {
   withRefusedVisitorEntries,
@@ -92,7 +94,10 @@ const witness = (extra: Partial<Ex> = {}): Ex =>
 const mirror = (g: Ex): Ex =>
   witness({ method: g.method, pathAndQuery: g.pathAndQuery, origin: g.origin })
 
-function verdict(exchanges: Ex[], vulnClass = 'missing_authentication') {
+const verdict = (exchanges: Ex[]) => anonymousCreateVerdict(withRefusedVisitorReads(exchanges))
+
+/** The `auth_bypass` label still settles on the receipt rule, so its one case stays on `verifyReceipt`. */
+function authBypassReceiptVerdict(exchanges: Ex[]) {
   const built = buildAgentScriptReceipt({
     origin: ORIGIN,
     title: 'Unauthenticated document upload (CWE-306)',
@@ -101,17 +106,14 @@ function verdict(exchanges: Ex[], vulnClass = 'missing_authentication') {
       {
         kind: 'boundary',
         boundaryClass: 'auth',
-        vulnClass,
+        vulnClass: 'auth_bypass',
         controlExchangeId: 'ex-ctl',
         probeExchangeId: 'ex-prb',
         expectControlDenied: false,
       },
     ],
   })
-  assert.ok(
-    built,
-    'a missing_authentication boundary claim must build a ProofReceipt (never receipt_unbuildable)',
-  )
+  assert.ok(built, 'an auth_bypass boundary claim must build a ProofReceipt')
   return verifyReceipt(built.receipt, built.transcript)
 }
 
@@ -121,15 +123,17 @@ const DOC_2 = '{"id":"doc_2","type":"BYTES_64","data":"JVBERi0xLjcKJcfs"}'
 describe('missing_authentication receipt (CWE-306 auth-state differential)', () => {
   test('label routes to the auth rule without a denied-control requirement', () => {
     assert.equal(receiptRuleFor('missing_authentication').rule, 'auth_bypass')
+    // Scans route the name to its own settlement, never to a receipt rule.
+    assert.equal(resolveOracleRoute('missing_authentication')?.settlement, 'missing_authentication')
   })
 
   test('vulnerable twin: owner + anonymous upload both persist distinct ids under a guarded namespace -> CONFIRMED', () => {
     const v = verdict([guard(), witness(), owner('ex-ctl', 200, DOC_1), anon('ex-prb', 200, DOC_2)])
     assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.vulnClass, 'missing_authentication')
+    assert.equal(v.evidence.oracle, 'missing_authentication')
     assert.equal(v.evidence?.mintedIdKey, 'id')
     assert.equal(v.evidence?.siblingGuardExchangeId, 'ex-guard')
-    assert.notEqual(v.failureCode, 'receipt_unbuildable')
+    assert.equal(v.rejectedBy, null)
   })
 
   test('C101 M3: a PUT / PATCH / DELETE passing every create rule confirms only through the causal arm', () => {
@@ -154,7 +158,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
     ])
     assert.equal(v.confirmed, false)
     assert.equal(v.evidence?.rejectedBy, 'probe_denied')
-    assert.notEqual(v.failureCode, 'receipt_unbuildable')
+    assert.equal(v.rejectedBy, 'probe_denied')
   })
 
   test('2xx with an error-only envelope is a probe denial', () => {
@@ -452,10 +456,11 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
   })
 
   test('auth_bypass receipts keep requiring a denied control (no widening)', () => {
-    const v = verdict(
-      [guard(), owner('ex-ctl', 200, DOC_1), anon('ex-prb', 200, DOC_2)],
-      'auth_bypass',
-    )
+    const v = authBypassReceiptVerdict([
+      guard(),
+      owner('ex-ctl', 200, DOC_1),
+      anon('ex-prb', 200, DOC_2),
+    ])
     assert.equal(v.confirmed, false)
     assert.match(v.reason, /401 or 403/)
   })

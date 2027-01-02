@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { baseApp } from './arena-pair-eligibility.mts'
 import { DEFAULT_POOL } from './pool-profiles.mjs'
 import { PoolConfigError, loadPoolConfig } from './pool-registry.mts'
 
@@ -30,7 +31,6 @@ export const TOPOLOGY_SCHEMA = 'warm-farm-topology/v1'
 const NODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 /** Warm-farm app name charset (also the shell-safe guard on every app name a node command interpolates). */
 export const APP_NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
-const TWIN_SUFFIX_RE = /-(?:twin|clean)$/
 const ROLES = new Set(['headless', 'interactive'])
 const REMOTE_DOCKER_RE = /^(?:ssh|tcp|https?):\/\//i
 
@@ -98,9 +98,6 @@ export function canonicalFleet(env = process.env) {
   if (bad !== undefined) throw new TopologyError(`KOVO_CANONICAL_APPS: invalid app name '${bad}'`)
   return Object.freeze([...new Set(apps)])
 }
-
-/** Strip the clean-twin suffix: `graphapp-twin` / `graphapp-clean` -> `graphapp`. */
-export const baseApp = target => String(target).replace(TWIN_SUFFIX_RE, '')
 
 export function topologyPath(env = process.env) {
   if (env.KOVO_WARM_FARM_TOPOLOGY) return resolve(env.KOVO_WARM_FARM_TOPOLOGY)

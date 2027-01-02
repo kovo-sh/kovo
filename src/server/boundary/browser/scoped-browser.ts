@@ -60,7 +60,6 @@ import type {
 import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 export type {
-  BrowserSameSiteFetchRequest,
   AssetOriginScope,
   BrowserInteractiveAction,
   BrowserDomSinkTrace,
@@ -69,9 +68,6 @@ export type {
   BrowserFormSummary,
   BrowserXhrRecord,
   BrowserPostMessageSummary,
-  BrowserSelectorResult,
-  BrowserFetchResult,
-  BrowserRedirectSummary,
   BrowserExecutionAttestation,
   BrowserAttestedCallback,
   BrowserBindingChannel,
@@ -131,11 +127,10 @@ function httpSchemeOf(url: URL): URL {
   return http
 }
 
-function collectSecrets(req: BrowserVisitRequest, grant: Grant): NamedSecret[] {
+function collectSecrets(grant: Grant): NamedSecret[] {
   const out: NamedSecret[] = []
   if (grant.personas) out.push(...personaSecrets(grant.personas))
   if (grant.secrets) out.push(...grant.secrets)
-  if (req.secrets) out.push(...req.secrets)
   return out
 }
 
@@ -223,13 +218,7 @@ export class ScopedBrowser {
     req: Pick<BrowserVisitRequest, 'assetOrigins'>,
   ): AssetOriginScope | undefined {
     const origins = [...(this.options.assetOrigins ?? []), ...(req.assetOrigins ?? [])]
-    if (origins.length === 0 && !this.options.assetOriginAllowlist) return undefined
-    return {
-      ...(origins.length > 0 ? { origins } : {}),
-      ...(this.options.assetOriginAllowlist
-        ? { allowlist: this.options.assetOriginAllowlist }
-        : {}),
-    }
+    return origins.length > 0 ? { origins } : undefined
   }
 
   private async createVisitLoopbackProxy(

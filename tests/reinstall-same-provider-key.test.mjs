@@ -335,11 +335,47 @@ test('while no key is saved yet, a yes does not make setup forget whose key was 
     if (isTaken) goesOn(await h.run([]))
     asksForKey(await h.run(['--found-key', 'no']))
     if (isTaken) await uninstall(h)
-    asksForKey(await h.run(['--found-key', 'yes']))
+    const yes = await h.run(['--found-key', 'yes'])
+    // Without an uninstall since the no, the yes takes it back; the kept key is used until there is another.
+    if (isTaken) asksForKey(yes)
+    else goesOn(yes)
     goesOn(await h.pipe(SECOND))
     const on = h.on().map(({ id }) => id)
     assert.ok(on.includes(mine) && !on.includes(h.own), on.join(' '))
   }
+})
+
+test('a yes to the kept key after a no uses that key again, of whatever provider, and it stays after an uninstall', async t => {
+  for (const first of [[], ['--model-provider', 'fireworks']]) {
+    const h = await withModelServer(t, first)
+    await uninstall(h)
+    const { keptKey } = h.state()
+    asksForKey(await h.run(['--found-key', 'no']))
+    asksForKey(await h.run([]))
+    goesOn(await h.run(['--found-key', 'yes']))
+    const { steps, ...rest } = h.state()
+    assert.deepEqual(steps.model_key.details, { ...keptKey, source: 'kept' })
+    for (const field of ['keptKey', 'declinedKey', 'declinedKeyPlace', 'modelProvider'])
+      assert.ok(!(field in rest), field)
+    assert.deepEqual(
+      h.on().map(({ id }) => id),
+      [h.own],
+    )
+    await uninstall(h)
+    goesOn(await h.run([]))
+  }
+})
+
+test('a yes to a key that setup asked about after the no does not bring the kept key back', async t => {
+  const h = await withModelServer(t)
+  await uninstall(h)
+  asksForKey(await h.run(['--found-key', 'no']))
+  const given = { env: { TOGETHER_API_KEY: SECOND } }
+  const asked = await h.run([], given)
+  assert.match(asked.data.message, /Kovo found a Together key/)
+  goesOn(await h.run(['--found-key', 'yes'], given))
+  assert.equal(h.state().steps.model_key.details.provider, 'together')
+  assert.ok(!h.find(h.own).enabled)
 })
 
 test('after a no and an uninstall, a new key still switches the refused model off', async t => {

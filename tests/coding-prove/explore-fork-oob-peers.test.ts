@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../../src/server/lab-runner.ts'
 import type { LabForkTemplate } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
@@ -38,6 +39,7 @@ import { HERMETIC_READS, noSqliteSearch } from '../helpers/hermetic-db-reads.ts'
 import { idOf, pgForkEngine } from '../helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from '../helpers/pg-fork-server-engine.ts'
 import { HEALTHY, runOver, scripted } from '../helpers/scripted-qemu.ts'
+import { unwatchedForks } from '../helpers/fork-sensor-watch.ts'
 
 const RUN = 'run-oob-peers'
 const NETWORK = 'kovo-lab-runoob-0011aabb'
@@ -125,10 +127,10 @@ async function bootedFork(t: TestContext, peers: readonly PgForkEngineHost[]) {
     dbFronts: () => () => [],
     forkResolverFor: () => ({ kind: 'engine_internal' }),
     fsSentinelFor: () => undefined,
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
   })
   t.after(() => router.disposeAll())
-  const fork = forked(await router.portFor(RUN).fork(signal(), FRESH_STATE))
+  const fork = forked(await router.portFor(labRunIds.of(RUN)).fork(signal(), FRESH_STATE))
   return { fork, engine, reads: calls.filter(isPeerRead) }
 }
 

@@ -4,3 +4,18 @@ export declare function main(
   argv?: readonly string[],
   deps?: Record<string, unknown>,
 ): Promise<number>
+export declare function resolvePackCassette(
+  packDir: string,
+  target: string,
+  files: readonly string[],
+): string
+export declare function buildScanArgv(step: {
+  readonly farmScript: string
+  readonly farmDir: string
+  readonly kovoRepo: string | null
+  readonly dataDir: string
+  readonly scanOutDir: string
+  readonly target: string
+  readonly reset: boolean
+  readonly envPairs?: readonly string[]
+}): string[]

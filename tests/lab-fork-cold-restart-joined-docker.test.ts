@@ -26,6 +26,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { COLD_DOCKER_ONLY, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { ENGINE_SKIP, scratchDir } from './helpers/lab-fork-real-docker.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const IMAGE = 'node:24-bookworm-slim'
 const exec = promisify(execFile)
@@ -81,7 +82,7 @@ async function restartableFork(t: TestContext, joined: boolean) {
   const router = hostAttachForks({
     ...{ docker, exec: run, env, healthTimeoutMs: 60_000, s0: new S0Ledger() },
     ...{ snapshots: COLD_DOCKER_ONLY, relayImage: { kind: 'lab_proxy_default' } },
-    ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+    ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
     discover: (at, on, attested) => discoverAttachLiveDbs(run, at, on, attested),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   })

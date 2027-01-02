@@ -4,18 +4,32 @@
  * page traffic, so on a document it adds the cookies alone. A page that opens only with a header then stays closed, as it
  * does for a real visitor. A header the browser sent by itself is no persona header and is forwarded as it came.
  */
+import { headerCI } from '../../core/http/header-read.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 /** Whether the hop is a browser's own load of a document, as the wire tap saw it. */
-export const isDocumentNavigation = ({ egress }: Pick<BrokerHttpRequest, 'egress'>): boolean =>
+const isDocumentNavigation = ({ egress }: Pick<BrokerHttpRequest, 'egress'>): boolean =>
   egress.plane === 'page_http' && egress.load === 'document'
 
-/** The persona headers the hop may carry: on a document the `Cookie` alone, everywhere else all of them. */
+type LoginHop = Pick<BrokerHttpRequest, 'egress' | 'hostCookiesAlone'>
+
+/**
+ * Whether the hop leaves out every header of `login` but its cookies: a document load, and the cross-site request of a
+ * proof (`BrokerHttpRequest.hostCookiesAlone`) by a user who has a sign-in cookie.
+ */
+export const carriesCookiesAlone = (
+  req: LoginHop,
+  login: Record<string, string> | undefined,
+): boolean =>
+  isDocumentNavigation(req) ||
+  (req.hostCookiesAlone === true && headerCI(login ?? {}, 'cookie') !== '')
+
+/** The persona headers the hop may carry: the `Cookie` alone ({@link carriesCookiesAlone}), or all of them. */
 export function hopPersonaHeaders<H extends Record<string, string> | undefined>(
-  req: Pick<BrokerHttpRequest, 'egress'>,
+  req: LoginHop,
   headers: H,
 ): H | Record<string, string> {
-  if (headers === undefined || !isDocumentNavigation(req)) return headers
+  if (headers === undefined || !carriesCookiesAlone(req, headers)) return headers
   return Object.fromEntries(
     Object.entries(headers).filter(([name]) => name.toLowerCase() === 'cookie'),
   )
@@ -26,7 +40,7 @@ export function hopPersonaHeaders<H extends Record<string, string> | undefined>(
  * Its answer then says nothing about the persona's session, whatever cookies the jar added.
  */
 export function withheldPersonaHeaders(
-  req: Pick<BrokerHttpRequest, 'egress'>,
+  req: LoginHop,
   held: Record<string, string> | undefined,
 ): readonly string[] {
   if (Object.keys(hopPersonaHeaders(req, held) ?? {}).length > 0) return []

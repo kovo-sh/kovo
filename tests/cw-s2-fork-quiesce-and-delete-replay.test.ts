@@ -112,7 +112,12 @@ function runOf(t: TestContext) {
     }
     const w = roundQuiesceWindowOf(
       core,
-      { choreography: newRoundChoreographyState(), exchanges: [...round], session },
+      {
+        choreography: newRoundChoreographyState(),
+        exchanges: [...round],
+        notes: new Map(),
+        session,
+      },
       round,
       'delete',
       'rbac',

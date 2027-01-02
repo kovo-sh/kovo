@@ -45,6 +45,7 @@ import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology } from './helpers/sealed-egress-lab.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 type Sqlite = Extract<DbConnection, { readonly engine: 'sqlite' }>
 
@@ -186,10 +187,9 @@ test('the pod mounts the volume on the clone of the backend, and its database is
   assert.deepEqual(flagValues(backend, '--network'), [`container:${app}`])
   assert.deepEqual(flagValues(backend, '--user'), ['1001:1001'])
   const [mount = '', ...others] = flagValues(backend, '--mount')
-  assert.deepEqual(others, ['type=bind,source=/run/kovo-witness,target=/run/kovo-witness'])
+  assert.deepEqual(others, [], 'nothing but its own copies')
   assert.match(mount, /^type=volume,source=kovo-[^,]+,target=\/config,volume-subpath=kovo-clone$/)
   assert.deepEqual(pod.containers, [app, clone])
-  assert.deepEqual(pod.witness, { kind: 'mounted', netnsPids: [42, 42] })
   assert.deepEqual(pod.sql, {
     kind: 'sql',
     connections: [{ engine: 'sqlite', container: clone, file: LIVE.file }],
@@ -266,7 +266,7 @@ test('real engine: a fork of front holds the rows of its backend, and none of it
   const router = hostAttachForks({
     ...{ docker, exec: run, env, healthTimeoutMs: 60_000, s0: new S0Ledger() },
     relayImage: { kind: 'lab_proxy_default' },
-    ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+    ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
     discover: (at, on, attested) => discoverAttachLiveDbs(run, at, on, attested),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   })

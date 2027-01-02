@@ -311,6 +311,8 @@ export interface LoopbackProveHostPorts {
   readonly targetLogs?: CodingProveHostOptions['targetLogs']
   /** `unavailable` unless bound: the sentinel write dir the live lab mounts (`kovo.mint('fsSentinel')`). */
   readonly fsSentinels?: CodingProveHostOptions['fsSentinels']
+  /** `unavailable` unless bound: the lab's capture planes, its physical sensor journal and the observer that fences it. */
+  readonly planeCaptures?: CodingProveHostOptions['planeCaptures']
   /** `unavailable` unless bound: the lab DB snapshot port the round's DB brackets read. */
   readonly dbSnapshots?: CodingProveHostOptions['dbSnapshots']
   /** `unavailable` unless bound (`createRoleWitnessPort` over a real `LiveRoleDenialLedger`): the RBAC witness broker's. */

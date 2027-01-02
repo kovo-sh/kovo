@@ -13,7 +13,7 @@
  * - `bindClone` adds a snapshot-fork clone's own mail / HTTP / sensor captures; `planeCapturesForClone` reads only those,
  *   never the run's or a sibling's. Closing the run closes every clone scope still bound.
  * - The run's sensors (`lab-runner-sensors.ts`) attach to the bound host's journal right after the binding records;
- *   `watchFork` joins a fork's app container to them (a run with nothing bound watches nothing).
+ *   `watchFork` joins a fork's containers to them (a run with nothing bound watches nothing).
  * - `release` / `releaseAll` close every bound run's clones and sensors, then its host (LabRunner stop / stopAll). One that
  *   does not close skips none of the others; it stays the run's until a later release closes it
  *   (`lab-ext-services-machine.ts`). `release` returns the run's final sensor report (`null`: nothing was bound).
@@ -39,11 +39,11 @@ import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
 import type { IdpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
-import { openRunSensorJournal } from './lab-runner-sensors.ts'
+import { NOTHING_WATCHED, openRunSensorJournal } from './lab-runner-sensors.ts'
 import type { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
 import type {
   LabExecObserverPort,
-  LabForkSensorRelease,
+  LabForkSensorWatch,
   LabRunSensorContainers,
   LabRunSensorJournalSource,
   LabRunSensorReport,
@@ -229,14 +229,14 @@ export class LabRunExtServices {
     throw opened.error
   }
 
-  /** Join a fork's app container to the run's sensors until the returned release runs (no-op: nothing bound). */
+  /** Join a fork's containers to the run's sensors until the release runs (`refused`: nothing bound). */
   async watchFork(
     runId: string,
-    container: string,
+    containers: readonly [string, ...string[]],
     signal: AbortSignal,
-  ): Promise<LabForkSensorRelease> {
+  ): Promise<LabForkSensorWatch> {
     const sensors = await this.#ofLab(runId)?.sensors
-    return sensors ? sensors.watchFork(container, signal) : () => Promise.resolve()
+    return sensors ? sensors.watchFork(containers, signal) : NOTHING_WATCHED
   }
 
   resolverFor(runId: string): LabExtResolverMap {
