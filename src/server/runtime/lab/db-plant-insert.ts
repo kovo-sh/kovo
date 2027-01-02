@@ -8,16 +8,17 @@
  *      batch exec failed are the rows that did not land re-run alone, so a refused row never aborts a valid one;
  *   4. each inserted row's own closure (engine-filled columns included), its tenant root and its readback are verified
  *      in batched reads before the canary is recorded; a refused row stays unrecorded (never a planted canary).
- * Only the marker column carries the canary by design (format-preserving plant): a required non-key, non-UNIQUE text
- * column copies a same-tenant sibling's value verbatim (the canary only when no sibling exists), a required UNIQUE text
- * column takes the canary (a copy collides). A required non-key column the canary / instant cannot fill is copied
+ * Only the marker column ever carries the canary (format-preserving plant; a second cell holding it would make the row
+ * `multiple_cells` ambiguous to a locate): a required non-key, non-UNIQUE text column copies a same-tenant sibling's
+ * value verbatim, and one without a sibling, or a required UNIQUE one (a copy collides), takes its own fresh draw in the
+ * canary's layout, recorded nowhere. A required non-key column the canary / instant cannot fill is copied
  * verbatim (an engine-typed sub-select) from a
  * same-tenant sibling row of the table, so a real app-valid value and polarity is preserved; without one only an
  * engine-typed fresh value fills (negative integer, uuid, `{}`) and a boolean / enum / unsigned / short-text column
  * refuses the table (wire seeding owns it; the plant never guesses a polarity). Every optional non-key, non-FK,
  * non-UNIQUE, non-integer / uuid column is copied from that sibling too (an app's ORM / response model may default a
  * nullable column it never reads back as NULL); without a sibling it stays engine-filled. A copied text cell that
- * carries an earlier plant's canary takes this row's canary instead. A text primary key is fresh in the grammar
+ * carries an earlier plant's canary takes a fresh draw instead. A text primary key is fresh in the grammar
  * the table's existing keys share (`db-plant-text-key.ts`), else `kovo_pk_<16hex>`. An owner FK that is alone a UNIQUE
  * key of a table already holding the owner's row refuses the table as `unique_fk_1to1` (a 1:1 table never gets a second row).
  */
@@ -211,8 +212,8 @@ type NonKeyRole = 'unique' | 'plain'
  * A required non-FK column's fill: a key column takes a fresh engine-typed key (negative integer, uuid, or a text
  * key in its table's shape, never the canary; one longer than the column refuses);
  * the marker column takes the canary; a non-marker text column copies a same-tenant sibling's value verbatim (the app's
- * own format: email, URI, key, timestamp text), the canary only when no sibling exists (no sample, no format to keep),
- * while a UNIQUE one (a copy collides) takes the fresh canary; a temporal column the insertion instant, and every other
+ * own format: email, URI, key, timestamp text), and `draw` (this cell's own fresh value in the canary's layout, never
+ * the canary itself) when no sibling exists or the column is UNIQUE (a copy collides); a temporal column the insertion instant, and every other
  * one a sibling row's value (sibling-less: a fresh negative integer, uuid or `{}`, never a boolean / enum / unsigned /
  * text guess).
  */
@@ -222,7 +223,7 @@ function fillOf(
   key:
     | { readonly kind: 'key'; readonly textShape: TextKeyShape | null }
     | { readonly kind: 'non_key'; readonly role: NonKeyRole },
-  plaintext: string,
+  draw: string,
 ): ColumnFill {
   const fits = (length: number): boolean => c.maxLength === null || c.maxLength >= length
   if (key.kind === 'key')
@@ -241,12 +242,12 @@ function fillOf(
     }
   switch (c.valueClass) {
     case 'text': {
-      const canary = fits(plaintext.length) ? d.literal(plaintext) : null
+      const fresh = fits(draw.length) ? d.literal(draw) : null
       switch (key.role) {
         case 'unique':
-          return canary === null ? template(null) : value(canary)
+          return fresh === null ? template(null) : value(fresh)
         case 'plain':
-          return template(canary)
+          return template(fresh)
         default:
           return assertNever(key.role)
       }
@@ -302,8 +303,7 @@ const refuse = (reason: DbPlantRefusal): DbPlantOutcome => ({ kind: 'refused', r
  * copies the owner row's referenced value (typed by the engine itself); every other FK whose parent table the owner's
  * own outbound FK closure reaches at exactly ONE row references that row; a composite FK copies its whole tuple from that
  * one parent row (never a partial tuple, and a column two FKs hold takes one value both parents agree on, else no row is
- * written); `req.column` (and a required UNIQUE text
- * column that fits) carries the canary; a required temporal column carries the engine's own `CURRENT_TIMESTAMP`; every
+ * written); `req.column` alone carries the canary; a required temporal column carries the engine's own `CURRENT_TIMESTAMP`; every
  * other required column follows `fillOf` (an unpinned FK or an unfillable column refuses the table); a rejected
  * statement (constraint, trigger) refuses it too. Outcomes align with `reqs`.
  */
@@ -387,7 +387,7 @@ export async function insertOwnedBatch(
       const statement = `INSERT INTO ${into} SELECT ${[...cells.values()].join(', ')} FROM ${from}`
       return { i, req, plaintext: plan.plaintext, statement, named: new Set(cells.keys()), next }
     }
-    // A later layout re-plans the whole row with a fresh draw (it also fills the UNIQUE text cells) over the SAME
+    // A later layout re-plans the whole row with fresh draws (the UNIQUE text cells take the same layout) over the SAME
     // sibling row; a cell a re-plan cannot fill refuses that layout (`insert_unsatisfiable`), never a guess.
     const later = (rest: readonly ColumnCanaryFormat[]): Planned['next'] =>
       rest.map((format, k) => () => {
@@ -444,6 +444,8 @@ interface InsertPlan {
   /** Predicates over the owner row and the pinned parents every FK tuple holds under; one unmet writes no row. */
   readonly guards: readonly string[]
   readonly plaintext: string
+  /** The layout `plaintext` was minted in: every other fresh text cell of the row is its own draw in it. */
+  readonly format: ColumnCanaryFormat
 }
 
 /** The INSERT's plan (with its minted canary), or why the table refuses. */
@@ -497,7 +499,7 @@ function planOf(
     const key = table.primaryKey.includes(name)
       ? ({ kind: 'key', textShape: keyShapes.get(req.table) ?? null } as const)
       : ({ kind: 'non_key', role } as const)
-    const fill = fillOf(d, c, key, plaintext)
+    const fill = fillOf(d, c, key, mintFormattedCanary(format))
     switch (fill.kind) {
       case 'value':
         cells.set(name, fill.sql)
@@ -520,7 +522,7 @@ function planOf(
     if (unique.has(name) || holdsKey(c.valueClass)) continue
     if (!fkColumns.has(name)) templated.set(name, { kind: 'optional' })
   }
-  return { cells, templated, guards, plaintext }
+  return { cells, templated, guards, plaintext, format }
 }
 
 /** The plan's full cell map: templated columns copy `sibling`'s value verbatim, else their orphan fill (null: refuse). */
@@ -537,7 +539,7 @@ function cellsOf(
   const columns = graph.tables.get(req.table)!.columns
   for (const [name, fill] of plan.templated) {
     if (sibling !== null) {
-      const copied = siblingCopy(d, name, columns.get(name)!, plan.plaintext, ledger)
+      const copied = siblingCopy(d, name, columns.get(name)!, mintFormattedCanary(plan.format), ledger)
       cells.set(
         name,
         `(SELECT ${copied} FROM ${readFrom(d, graph, req.table)} WHERE ${d.equals(pk, sibling)})`,
@@ -554,13 +556,14 @@ function cellsOf(
  * The sibling's own cell, except a cell holding an earlier plant's canary: a text / json cell carrying the `kovo_tc_`
  * prefix or the reserved `@kovo-mint.invalid` email domain (`_` matching any char, so the guard only over-matches), or
  * a text / uuid / json cell equal to one of the port ledger's canaries (a bare `slug` / `uuid_v4` layout has no marker).
- * Such a copy takes this row's canary (a text column it fits; else NULL), so no canary ever lands in two rows.
+ * Such a copy takes `draw`, this cell's own fresh value (a text column it fits; else NULL), so no canary ever lands in
+ * two rows, nor in two cells of one.
  */
 function siblingCopy(
   d: DbEngineSql,
   name: string,
   c: DbColumnSchema,
-  plaintext: string,
+  draw: string,
   ledger: readonly string[],
 ): string {
   const cell = d.ident(name)
@@ -570,8 +573,8 @@ function siblingCopy(
     t => `${text} LIKE ${d.literal(`%${t}`)}`,
   )
   if (ledger.length > 0) hits.push(`${text} IN (${ledger.map(v => d.literal(v)).join(', ')})`)
-  const fits = c.valueClass === 'text' && (c.maxLength === null || c.maxLength >= plaintext.length)
-  return `CASE WHEN ${hits.join(' OR ')} THEN ${fits ? d.literal(plaintext) : 'NULL'} ELSE ${cell} END`
+  const fits = c.valueClass === 'text' && (c.maxLength === null || c.maxLength >= draw.length)
+  return `CASE WHEN ${hits.join(' OR ')} THEN ${fits ? d.literal(draw) : 'NULL'} ELSE ${cell} END`
 }
 
 /** Rows of `planned` located by their canary (exactly one key each); every other request gets its refusal. */

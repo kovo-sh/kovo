@@ -49,9 +49,15 @@ function universePortOf(core: BracketPortCore, state: Pick<RoundState, 'fork'>) 
   }
 }
 
-/** A fork round's bracket opening found no fork DB port to read (counted; it never falls back to the live DB). */
-function forkUnbracketed(core: BracketPortCore): null {
-  core.onCounter?.('coding_prove.db_bracket.fork_unbracketed')
+/**
+ * Why a fork's bracket opening found no fork DB port to read: the round's own probe fork has no readable databases
+ * (`port_unavailable`), or the hop or round is on a fork no bracket reads (`not_probe_fork`).
+ */
+type ForkUnbracketedCause = 'port_unavailable' | 'not_probe_fork'
+
+/** Counts a fork opening that reads nothing, by cause (it never falls back to the live DB). */
+function forkUnbracketed(core: BracketPortCore, cause: ForkUnbracketedCause): null {
+  core.onCounter?.(`coding_prove.db_bracket.fork_unbracketed.${cause}`)
   return null
 }
 
@@ -72,7 +78,8 @@ export function snapshotPortOn(
     case 'fork': {
       const own =
         db.kind === 'probe_fork' && dial.role === 'probe' && db.forkId === dial.fork.forkId
-      return (own ? boundOf(db.port) : null) ?? forkUnbracketed(core)
+      if (!own) return forkUnbracketed(core, 'not_probe_fork')
+      return boundOf(db.port) ?? forkUnbracketed(core, 'port_unavailable')
     }
     default:
       return assertNever(dial, 'HopDial')
@@ -85,7 +92,9 @@ export function snapshotPortOfRound(
   state: Pick<RoundState, 'fork' | 'clock'>,
 ) {
   const port = boundSnapshotPort(core, state)
-  return port === null && roundUniverseUseOf(state.fork) === 'fork' ? forkUnbracketed(core) : port
+  if (port !== null || roundUniverseUseOf(state.fork) !== 'fork') return port
+  const onProbeFork = roundDbUniverseOf(state.fork).kind === 'probe_fork'
+  return forkUnbracketed(core, onProbeFork ? 'port_unavailable' : 'not_probe_fork')
 }
 
 /** The probe a witness is sealed for, and whether a control write sent in `(s0PreControl, s1PreProbe)` may have landed. */

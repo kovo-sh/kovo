@@ -134,6 +134,8 @@ export type CanaryLocation =
       readonly plantIndex: number
     }
   | { readonly kind: 'refused'; readonly reason: 'row_absent' | 'row_unkeyed' }
+  /** The plaintext holds no kernel token (a typed UUID canary): never searched for, so it says nothing of any row. */
+  | { readonly kind: 'refused'; readonly reason: 'canary_untokened' }
   /** Several rows / cells / databases hold it: `cause` types why (still refused, never narrowed by the cause). */
   | { readonly kind: 'refused'; readonly reason: 'row_ambiguous'; readonly cause: AmbiguousCause }
   /** No verified database could answer: `detail` names why (the failed candidates, discovery or read error). */
