@@ -6,8 +6,10 @@
  * `withKnownRed` is the landing check of a tip. Its failure is `known_red` when all of this holds, else it stays what it was:
  *   - every failure of the check is a failed case of a container suite. A suite that ran out of time, was lost or names no
  *     case does not qualify, and neither does any other part of the check;
- *   - the base runs of each such suite ended with a result on two workers, and every case that failed in any run of the tip
- *     failed in both of them. Cases are compared by name, with the names of their parents;
+ *   - the base runs of each such suite ended with a result on two workers. In every run of the tip each case failed no more
+ *     often than in each of them, and passed at least as often as in the one where it passed less often. So a case that is
+ *     missing on the tip is not known. Cases are compared by name, with the names of their parents, and counted: two cases
+ *     may have one name;
  *   - the rest of the check passed too. The first failed suite stops the others, so the check goes on without the suites that
  *     already have a result on this tip (`settled`) until each part has one.
  * The gate beside the check goes on meanwhile. The landing step lets a `known_red` tip land only when that gate passed.
@@ -27,8 +29,14 @@ import { runTrainChild, stderrLine } from './merge-train-kernel-review-child.mts
 
 const PROBE_CLI = join(import.meta.dirname, 'red-culprit-probe.mts')
 
-/** The failed cases of one run, each `<parent> > <case>`; null: the run named none, or not every failure. */
-export type RunCases = readonly string[] | null
+/** How often the cases of one name (`<parent> > <case>`) ended so; a skipped or todo case is neither. */
+export interface CaseEnds {
+  readonly name: string
+  readonly passed: number
+  readonly failed: number
+}
+/** Every case of one run that ended, one entry per name; null: no case failed, or something else did, or the run was cut off. */
+export type RunCases = readonly CaseEnds[] | null
 
 // --- what the suites of one landing check said ------------------------------------------------------------------
 
@@ -94,10 +102,27 @@ export interface MainSuiteRun {
   readonly sha: string
   readonly suite: string
 }
-/** `cases`: those that failed in both runs. */
+/** `cases`: what both runs have (`inBothRuns`). */
 export type BaseAnswer =
-  | { readonly kind: 'answered'; readonly cases: readonly string[] }
+  | { readonly kind: 'answered'; readonly cases: readonly CaseEnds[] }
   | { readonly kind: 'no_result'; readonly why: string }
+
+const endsOf = (run: readonly CaseEnds[], name: string): CaseEnds =>
+  run.find(c => c.name === name) ?? { name, passed: 0, failed: 0 }
+
+/** Per name the smaller count of each end; a name that has neither in both runs is left out. */
+export const inBothRuns = (a: readonly CaseEnds[], b: readonly CaseEnds[]): readonly CaseEnds[] =>
+  a
+    .map(({ name, passed, failed }) => {
+      const other = endsOf(b, name)
+      return {
+        name,
+        passed: Math.min(passed, other.passed),
+        failed: Math.min(failed, other.failed),
+      }
+    })
+    .filter(c => c.passed + c.failed > 0)
+
 interface BaseSuite {
   readonly repo: string
   readonly sha: string
@@ -181,7 +206,7 @@ export function createAskBase(run: RunSuiteOnBase): AskBase {
 
 // --- the landing check ------------------------------------------------------------------------------------------
 
-/** A suite whose every failed case on the tip fails on the base too. */
+/** A suite that is red on the base too; `cases`: the names of those that failed on the tip. */
 export interface KnownRedSuite {
   readonly suite: string
   readonly cases: readonly string[]
@@ -192,39 +217,54 @@ type CheckLanes = (
   settled: readonly string[],
 ) => Promise<LandingCheckResult>
 
-/** The failed cases per suite; null: the check failed on something else as well, or on a suite that does not name them. */
-function namedFailures({ failed, records }: LaneSuites): readonly KnownRedSuite[] | null {
-  const suites: KnownRedSuite[] = []
+/** A suite that failed on the tip, every run of it with its cases. */
+interface NamedFailure {
+  readonly suite: string
+  readonly runs: readonly (readonly CaseEnds[])[]
+}
+
+/** The failed suites; null: the check failed on something else as well, or on a suite that does not name its cases. */
+function namedFailures({ failed, records }: LaneSuites): readonly NamedFailure[] | null {
+  const suites: NamedFailure[] = []
   for (const r of records) {
     if (r.end === 'passed') continue
     if (r.end === 'no_result') return null
-    const cases = new Set<string>()
-    for (const run of r.runs) {
-      if (!run?.length) return null
-      for (const c of run) cases.add(c)
-    }
-    if (cases.size === 0) return null
-    suites.push({ suite: r.suite, cases: [...cases] })
+    const runs = r.runs.filter(run => run !== null && run.some(c => c.failed > 0))
+    if (runs.length === 0 || runs.length < r.runs.length) return null
+    suites.push({ suite: r.suite, runs })
   }
   const named = suites.map(s => s.suite)
   return suites.length > 0 && failed.every(f => named.includes(f)) ? suites : null
 }
+
+const namesOf = (runs: readonly (readonly CaseEnds[])[]): readonly string[] => [
+  ...new Set(runs.flat().map(c => c.name)),
+]
+/** The cases that failed more often, or passed less often, in a run of the tip than on the base. */
+const worseThan = (base: readonly CaseEnds[], runs: NamedFailure['runs']): readonly string[] =>
+  namesOf([base, ...runs]).filter(name => {
+    const was = endsOf(base, name)
+    return runs.some(run => {
+      const is = endsOf(run, name)
+      return is.failed > was.failed || is.passed < was.passed
+    })
+  })
 
 export function withKnownRed(
   check: CheckLanes,
   ask: AskBase,
   say: (line: string) => void,
 ): (req: LandingCheckRequest) => Promise<LandingCheckResult> {
-  /** Does every failed case fail on the base too? */
-  async function redOnBase(req: LandingCheckRequest, { suite, cases }: KnownRedSuite) {
+  /** Is no case worse than on the base? */
+  async function redOnBase(req: LandingCheckRequest, { suite, runs }: NamedFailure) {
     const got = await ask({ repo: req.repo, sha: req.baseSha, suite }, req.stop)
     const at = `merge-batch: container suite ${suite} on base ${req.baseSha.slice(0, 12)}`
     if (got.kind === 'no_result') {
       say(redact(`${at} has no result: ${JSON.stringify(got.why)}`))
       return false
     }
-    const own = cases.filter(c => !got.cases.includes(c))
-    if (own.length) say(redact(`${at} does not fail on ${JSON.stringify(own)}`))
+    const own = worseThan(got.cases, runs)
+    if (own.length) say(redact(`${at} is better on ${JSON.stringify(own)}`))
     return own.length === 0
   }
   return async req => {
@@ -243,7 +283,8 @@ export function withKnownRed(
       const red = await Promise.allSettled(failures.map(f => redOnBase(req, f)))
       req.stop?.throwIfAborted()
       if (!red.every(r => r.status === 'fulfilled' && r.value)) return got
-      known.push(...failures)
+      for (const { suite, runs } of failures)
+        known.push({ suite, cases: namesOf(runs.map(run => run.filter(c => c.failed > 0))) })
       for (const r of got.suites.records) settled.add(r.suite)
       got = await check(req, [...settled])
     }

@@ -3,15 +3,15 @@
  *
  * Recorded 2027-01-02 (batch 85037d6f-1798857893734): five branches failed in their landing check on one suite that was
  * broken on their base, and the group was split three times to find a guilty branch. Real runMergeBatch over a temp git repo,
- * with injected answers of the gate, the landing lanes and the base; the last cases run the real lanes, the real suite
- * runner and its real node:test run on a simulated pool of two nodes.
+ * with injected answers of the gate, the landing lanes and the base; the later cases run the real lanes, the real suite
+ * runner and its real node:test run on a simulated pool of two nodes, the last ones under the real landing step too.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { BACKLOG_FILENAME, mutateBacklog, readBacklog } from '../scripts/lib/coord-backlog.mts'
@@ -22,7 +22,9 @@ import {
 } from '../scripts/lib/merge-batch-decision-ledger.mts'
 import {
   type BaseAnswer,
+  type CaseEnds,
   createAskBase,
+  type RunCases,
   type RunSuiteOnBase,
   type SuiteRecord,
 } from '../scripts/lib/merge-batch-known-red-container.mts'
@@ -34,8 +36,9 @@ import { runSuiteOnTwoNodes } from '../scripts/lib/merge-docker-suite.mts'
 import { conclusive, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import type { RowToolOutcome } from '../scripts/lib/merge-train-manifest-conflict.mts'
 import type { GateRequest } from '../scripts/lib/merge-train-speculative.mts'
-import { BOTH, git as gitIn, inTurn, lib, sandbox } from './helpers/docker-suite-rig.ts'
+import { BOTH, git as gitIn, inTurn, lib, ROOT, sandbox } from './helpers/docker-suite-rig.ts'
 import { fakeTool } from './helpers/fake-tool.ts'
+import { FAILS, macRig } from './helpers/mac-docker-rig.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { ENV, MERGE_BATCH } from './helpers/waived-lock-repo.ts'
 
@@ -47,10 +50,16 @@ const FIVE = ['b1', 'b2', 'b3', 'b4', 'b5']
 const SPLITS = ['solo_fanout', 'binary_split', 'triage_eject']
 const TWO = ['boxes > mounts the data', 'boxes > keeps the data']
 const MORE = 'boxes > a case the branches broke'
-const red = (...runs: (readonly string[] | null)[]): SuiteRecord => ({
-  ...{ suite: SUITE, end: 'failed', runs },
+/** Each case ended once. */
+const ends = (failed: readonly string[], passed: readonly string[] = []): readonly CaseEnds[] => [
+  ...failed.map(name => ({ name, passed: 0, failed: 1 })),
+  ...passed.map(name => ({ name, passed: 1, failed: 0 })),
+]
+const redRuns = (...runs: RunCases[]): SuiteRecord => ({ suite: SUITE, end: 'failed', runs })
+const red = (...runs: (readonly string[] | null)[]) => redRuns(...runs.map(r => r && ends(r)))
+const answered = (failed: readonly string[], passed: readonly string[] = []): BaseAnswer => ({
+  ...{ kind: 'answered', cases: ends(failed, passed) },
 })
-const answered = (cases: readonly string[]): BaseAnswer => ({ kind: 'answered', cases })
 
 interface Case {
   /** What the suites say on the tip; those that are settled do not run again. */
@@ -240,7 +249,7 @@ for (const [name, c] of [
     'a suite that the first failure had stopped fails on its own',
     {
       records: [red(TWO, TWO)],
-      stopped: [{ suite: OTHER, end: 'failed', runs: [[MORE], [MORE]] }],
+      stopped: [{ suite: OTHER, end: 'failed', runs: [ends([MORE]), ends([MORE])] }],
       onBase: answered(TWO),
     },
   ],
@@ -249,6 +258,29 @@ for (const [name, c] of [
     const r = await batch(t, c)
     searched(r)
     assert.ok(r.asked.includes(`${r.base} ${SUITE}`))
+  })
+
+const OK = 'boxes > works'
+/** A case of this name that ended so often. */
+const many = (passed: number, failed: number): readonly CaseEnds[] => [
+  ...ends(TWO),
+  { name: OK, passed, failed },
+]
+for (const [name, run, base, lands] of [
+  ['a case that passes on the base is missing', ends(TWO), ends(TWO, [OK]), false],
+  ['a case more passes', ends(TWO, [OK]), ends(TWO), true],
+  ['one of two cases of a name is missing', many(1, 0), many(2, 0), false],
+  ['the other one of two cases of a name fails too', many(0, 2), many(1, 1), false],
+  ['a name fails as often, but passes less often', many(0, 1), many(1, 1), false],
+  ['one of two broken cases of a name is repaired', many(1, 1), many(0, 2), true],
+  ['a broken case is gone', ends(TWO.slice(1)), ends(TWO), true],
+] satisfies [string, RunCases, readonly CaseEnds[], boolean][])
+  test(`on the group ${name}: ${lands ? 'it lands' : 'searched as today'}`, async t => {
+    const onBase: BaseAnswer = { kind: 'answered', cases: base }
+    // One run like the base does not excuse the other one.
+    const r = await batch(t, { records: [redRuns(base, run)], onBase, branches: ['b1', 'b2'] })
+    if (lands) landedAll(r)
+    else searched(r)
   })
 
 for (const [name, records] of [
@@ -367,13 +399,17 @@ test('the cases of each run come from its own last line, on a Mac too; any other
     ...{ kind: 'failed', node, detail: 'x', output, exit: { kind: 'exited', code } },
   })
   const line = (json: string) => `suite failed cases: ${json}`
-  const onMac = `mac-1 | ${line('["from the suite"]')}\nmac-1 | ${line('["a > \\u005fb"]')}\nmac-1 | more`
+  const onMac = `mac-1 | ${line('[{"name":"from the suite","passed":0,"failed":1}]')}\nmac-1 | ${line('[{"name":"a > \\u005fb","passed":2,"failed":1}]')}\nmac-1 | more`
+  const c = ends(['c'])
+  const said = line(JSON.stringify(c))
+  const aB = [{ name: 'a > _b', passed: 2, failed: 1 }]
   for (const [first, second, runs] of [
-    [ran('mac-1', onMac), ran('b', line('["c"]')), [['a > _b'], ['c']]],
-    [ran('a', line('["c"]')), ran('b', line('null')), [['c'], null]],
+    [ran('mac-1', onMac), ran('b', said), [aB, c]],
+    [ran('a', said), ran('b', line('null')), [c, null]],
     [ran('a', line('{"c":1}')), ran('b', line('[c')), [null, null]],
-    [ran('a', line('["c"]'), SUITE_TIMED_OUT_EXIT), ran('b', line('["c"]')), [null, ['c']]],
-    [ran('a', line('["c"]')), ran('b', '', SUITE_TIMED_OUT_EXIT), [['c'], null]],
+    [ran('a', line('["c"]')), ran('b', line('[{"name":"c","failed":1}]')), [null, null]],
+    [ran('a', said, SUITE_TIMED_OUT_EXIT), ran('b', said), [null, c]],
+    [ran('a', said), ran('b', '', SUITE_TIMED_OUT_EXIT), [c, null]],
   ] as const) {
     const got = runSuiteOnTwoNodes(
       's',
@@ -387,7 +423,7 @@ test('the cases of each run come from its own last line, on a Mac too; any other
 
 /** What a run of the suite prints at its end. */
 const names = (...cases: string[]) =>
-  `echo 'suite failed cases: ${JSON.stringify(cases)}' >&2; exit 1`
+  `echo 'suite failed cases: ${JSON.stringify(ends(cases))}' >&2; exit 1`
 
 /** A repository whose main holds SUITE and whose tip changes it, on the pool of two nodes. */
 function rig(t: TestContext, text: string, cmd: (dir: string) => string) {
@@ -443,7 +479,7 @@ test('the real lanes and suite runner on a pool of two nodes', { concurrency: 2 
       const r = rig(t, TAGGED, inTurn(names('a', 'b > c'), names('b > c')))
       const { got } = await r.ask(NO_DAEMON, 'runLandingChecks(req)')
       const { fault, suites } = got as { fault: string; suites: unknown }
-      const record = { suite: SUITE, end: 'failed', runs: [['a', 'b > c'], ['b > c']] }
+      const record = { suite: SUITE, end: 'failed', runs: [ends(['a', 'b > c']), ends(['b > c'])] }
       assert.deepEqual([fault, suites], ['lane', { failed: [SUITE], records: [record] }])
     }),
     t.test('the base answers with the cases that failed in both runs', async t => {
@@ -479,6 +515,8 @@ describe('böxes', () => {
   it('works', () => {})
 })
 test('has the environment of any suite', () => assert.doesNotMatch(JSON.stringify(process.env), /test-reporter/))
+test.skip('is skipped', () => {})
+test('is still to do', { todo: true }, () => { throw new Error('z') })
 test('once', () => { if (!existsSync(seen)) { writeFileSync(seen, ''); throw new Error('y') } })
 `,
         () => 'unused',
@@ -486,8 +524,9 @@ test('once', () => { if (!existsSync(seen)) { writeFileSync(seen, ''); throw new
       const { got, stderr } = await r.ask('exit 0\n', onBase, {
         KOVO_MERGE_DOCKER_SUITE_CMD: '',
       })
-      assert.deepEqual(got, answered(['böxes > keeps KOVO_DATA_DIR']), stderr)
-      const both = ['böxes > keeps KOVO_DATA_DIR', 'once']
+      const [works, env] = ['böxes > works', 'has the environment of any suite']
+      assert.deepEqual(got, answered(['böxes > keeps KOVO_DATA_DIR'], [works, env]), stderr)
+      const both = [...ends(['böxes > keeps KOVO_DATA_DIR'], [works, env]), ...ends(['once'])]
       const said = [...stderr.matchAll(/^suite failed cases: (.*)$/gm)].map(m => m[1]!)
       assert.deepEqual(said.map(s => JSON.parse(s) as unknown)[0], both, stderr)
     }),
@@ -500,4 +539,189 @@ test('once', () => { if (!existsSync(seen)) { writeFileSync(seen, ''); throw new
       assert.match(stderr, /^suite failed cases: null$/m)
     }),
   ])
+})
+
+// --- the real landing step over the real lanes ---------------------------------------------------------------------
+
+/** Main's own broken case, then a case of the product code that the branch changes. */
+const MAIN_RED = `/**
+ * @landing-docker-images x
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { stop } from '../product.mjs'
+test('main has broken this one', () => assert.equal(1, 2))
+`
+const LATER = `test('a stop gives the box back', async () => { await delay(200); assert.equal(await stop(), 'given back') })
+test('a box starts again', () => {})
+`
+const GOOD = `export const stop = async () => 'given back'\n`
+
+/**
+ * Main holds `suite` over GOOD product code, and a branch changes the product code and the suite. Only the ordinary gate and
+ * the kernel review are injected.
+ */
+async function land(t: TestContext, suite: string, product: string, changed = suite) {
+  const s = sandbox(t, 1)
+  const { dir, local } = s
+  const write = (file: string, text: string) => writeFileSync(join(local, file), text)
+  const commit = (m: string) => {
+    gitIn(local, 'add', '-A')
+    gitIn(local, 'commit', '-qm', m)
+  }
+  for (const d of ['tests', 'scripts']) mkdirSync(join(local, d))
+  for (const d of ['tmp', 'gate', 'docker-bin']) mkdirSync(join(dir, d))
+  gitIn(local, 'checkout', '-q', 'main')
+  write('scripts/kernel-manifest.json', '{"files":[]}\n')
+  write(SUITE, suite)
+  write('product.mjs', GOOD)
+  commit('main')
+  const base = gitIn(local, 'rev-parse', 'main')
+  gitIn(local, 'checkout', '-qb', 'b1')
+  write('product.mjs', product)
+  write(SUITE, `${changed}// touched, so that the landing runs it\n`)
+  commit('b1')
+  gitIn(local, 'checkout', '-q', 'main')
+  // The landing host, in its checkout of the tip, has no daemon; the pool nodes have one.
+  const noDaemon = 'case "$PWD" in *kovo-merge-batch-landing-*) exit 1 ;; esac\nexit 0\n'
+  fakeTool(join(dir, 'docker-bin/docker'), noDaemon)
+  const driver = join(dir, 'driver.mts')
+  const batch = pathToFileURL(join(ROOT, 'scripts/merge-batch.mjs')).href
+  const opts = {
+    ...{ repo: local, branches: ['b1'], base: 'main', stateDir: join(dir, 'gate') },
+    ...{ remoteGate: 'off', opusReview: false },
+  }
+  writeFileSync(
+    driver,
+    `const { runMergeBatch } = await import(${JSON.stringify(batch)})
+const s = await runMergeBatch(${JSON.stringify(opts)}, {
+  gate: async () => ({ ok: true }),
+  kernelReview: () => ({ ok: true }),
+  skipSync: true,
+  flakyDispatch: { env: { KOVO_FLAKY_AUTODISPATCH: '0' } },
+  rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
+  rerunChecksOnBase: async () => ({ kind: 'conclusive', value: { failing: new Map() } }),
+  smartTriageModel: async () => ({ ok: false, error: 'no model here' }),
+})
+process.stdout.write('\\nSTATUS ' + s.results.map(r => r.status).join() + '\\n')
+`,
+  )
+  const who = { NAME: 't', EMAIL: 't@t' }
+  const ids = Object.entries(who).flatMap(([k, v]) => [
+    [`GIT_AUTHOR_${k}`, v],
+    [`GIT_COMMITTER_${k}`, v],
+  ])
+  const env = {
+    ...s.suiteRun(BOTH, 'unused').env,
+    ...Object.fromEntries(ids),
+    KOVO_MERGE_DOCKER_SUITE_CMD: '',
+    PATH: `${join(dir, 'docker-bin')}:${process.env.PATH}`,
+  }
+  const r = await spawnAsync(t, process.execPath, [driver], { cwd: local, env, signal: t.signal })
+  const status = /^STATUS (.*)$/m.exec(r.stdout)?.[1]
+  const moved = gitIn(local, 'rev-parse', 'main') !== base
+  const ran = r.stderr.match(/^POST_JOB_OFFLOAD host=/gm)?.length ?? 0
+  assert.ok(ran >= 2, `the suite ran on the pool: ${r.stderr}`)
+  const said = r.stderr.split('\n').filter(l => /KNOWN_RED_CONTAINER|failed cases:/.test(l))
+  return { got: [status, moved], log: `${said.join('\n')}\n${r.stderr.slice(-3000)}` }
+}
+const REFUSED = ['GATE_FAILED', false]
+const LANDED = ['MERGED', true]
+const NO_TIMER = (text: string) => text.replace(/^import \{ setTimeout.*\n/m, '')
+
+describe('the real landing step over the real lanes', { concurrency: 3 }, () => {
+  test('control: a later case that the branch breaks by a plain failure keeps it out', async t => {
+    const r = await land(t, MAIN_RED + LATER, `export const stop = async () => 'lost'\n`)
+    assert.deepEqual(r.got, REFUSED, r.log)
+  })
+
+  test('a branch whose product code ends the test process in a later case stays out', async t => {
+    const r = await land(
+      t,
+      MAIN_RED + LATER,
+      `export const stop = async () => { console.error('no box to give back'); process.exit(1) }\n`,
+    )
+    assert.deepEqual(r.got, REFUSED, r.log)
+  })
+
+  test('a branch that breaks the second of two cases of one name stays out', async t => {
+    const twice = `for (const want of ['another answer', 'given back'])
+  test('a stop gives the box back', async () => assert.equal(await stop(), want))
+`
+    const head = NO_TIMER(MAIN_RED.replace(/^test\(.*\n/m, ''))
+    const r = await land(t, head + twice, `export const stop = async () => 'lost'\n`)
+    assert.deepEqual(r.got, REFUSED, r.log)
+  })
+
+  for (const [where, suite] of [
+    [
+      'in an `after` hook',
+      `test('a box starts again', () => {})\nafter(async () => { await delay(200); await stop() })\n`,
+    ],
+    ['after the last case', `test('a box starts again', () => { setTimeout(stop, 200) })\n`],
+  ] as const)
+    test(`a branch whose product code ends the test process ${where}, once every case has ended, stays out`, async t => {
+      const head = MAIN_RED.replace('{ test }', '{ after, test }')
+      const exits = `export const stop = async () => process.exit(1)\n`
+      const r = await land(t, head + suite, exits)
+      assert.deepEqual(r.got, REFUSED, r.log)
+      assert.match(r.log, /^suite failed cases: null$/m, r.log)
+    })
+
+  for (const [what, changed, got] of [
+    [
+      'renames a case that passes on the base',
+      LATER.replace('starts again', 'starts anew'),
+      REFUSED,
+    ],
+    ['adds a case that passes', `${LATER}test('one more', () => {})\n`, LANDED],
+    ['adds a case that fails', `${LATER}test('one more', () => assert.equal(1, 2))\n`, REFUSED],
+  ] as const)
+    test(`a branch that ${what} ${got === LANDED ? 'lands' : 'stays out'}`, async t => {
+      const r = await land(t, MAIN_RED + LATER, GOOD, MAIN_RED + changed)
+      assert.deepEqual(r.got, got, r.log)
+      const known = `cases=${JSON.stringify(['main has broken this one'])}`
+      assert.equal(r.log.includes(known), got === LANDED, r.log)
+    })
+
+  test('two cases of one name, both broken on the base and on the branch: it lands', async t => {
+    const twice = `test('main has broken this one', () => assert.equal(2, 3))\n`
+    const r = await land(t, MAIN_RED + twice + LATER, GOOD)
+    assert.deepEqual(r.got, LANDED, r.log)
+    assert.match(r.log, /"name":"main has broken this one","passed":0,"failed":2/)
+  })
+
+  test('a case that passes in one run of the base and fails in the other, and fails on the branch: it stays out', async t => {
+    // One file per checkout's commit, in the home that both nodes share: the base's first run passes the case.
+    const flaky = `import { execFileSync } from 'node:child_process'
+import { existsSync, writeFileSync } from 'node:fs'
+test('now and then', async () => {
+  const sha = execFileSync('git', ['rev-parse', 'HEAD:product.mjs'], { encoding: 'utf8' }).trim()
+  const seen = process.env.HOME + '/seen-' + sha
+  const again = existsSync(seen)
+  writeFileSync(seen, '')
+  assert.equal(await stop(), 'given back')
+  assert.equal(again, false)
+})
+`
+    const r = await land(t, MAIN_RED + flaky, `export const stop = async () => 'lost'\n`)
+    assert.deepEqual(r.got, REFUSED, r.log)
+    assert.match(r.log, / is better on \["now and then"\]/)
+  })
+})
+
+test('a suite that has its result on the tip already is not given to the Mac, and the others are', async t => {
+  const r = macRig(t, { [SUITE]: FAILS, [OTHER]: FAILS })
+  const settledOn = (suites: readonly string[]) => {
+    const dir = mkdtempSync(r.at('records-'))
+    mkdirSync(join(dir, 'records'))
+    writeFileSync(join(dir, 'settled-suites'), suites.map(s => `${s}\n`).join(''))
+    return { KOVO_DOCKER_SUITE_RECORDS: dir }
+  }
+  const one = await r.lane('landing', 'exit 0', settledOn([SUITE])).end
+  assert.deepEqual([one.status, one.linuxSuites, one.group.length], [0, [OTHER], 1], one.stderr)
+  assert.match(one.group[0]!, / failed_to_linux=1 /)
+  const none = await r.lane('landing', 'exit 0', settledOn([SUITE, OTHER])).end
+  assert.deepEqual([none.status, none.linuxSuites, none.group], [0, [], []], none.stderr)
 })

@@ -9,8 +9,9 @@
  * images. Without a verdict (a missing image, no worker, out of time) the run is `lost`.
  *
  * The merge train asks it about one suite on a landing group's base (`suite_on_main`, merge-batch-known-red-container.mts), in
- * a landing's lane and for every tagged suite, also one that needs KVM, Podman or its tree's worker image. The answer is the
- * cases that failed on both of two workers; a failure that only one of them found, or without named cases, is no result.
+ * a landing's lane and for every tagged suite, also one that needs KVM, Podman or its tree's worker image. The answer is
+ * how often each case passed and failed on both of two workers; a failure that only one of them found, or without named cases,
+ * is no result.
  *
  *   node scripts/lib/red-culprit-probe.mts '<JSON of root and run>'     (started by `probeCommits` and the merge train)
  */
@@ -37,7 +38,11 @@ import { REMOTE_RESCUE_GRACE_MS } from './kovo-dispatch-timeout-rescue.mjs'
 import { assertNever, verdictExits } from './merge-infra-verdict.mts'
 import { redact } from './log-redact.mts'
 import { dockerSuites } from './mac-docker-suites.mts'
-import type { BaseAnswer, MainSuiteRun } from './merge-batch-known-red-container.mts'
+import {
+  type BaseAnswer,
+  inBothRuns,
+  type MainSuiteRun,
+} from './merge-batch-known-red-container.mts'
 import { runDockerSuite } from './merge-docker-suite.mts'
 import { renewPlacementLease } from './pool-leases.mjs'
 import { POST_JOB_KIND, withPostJobPlacement } from './post-job-placement.mts'
@@ -205,7 +210,7 @@ function runOnMain(root: string, run: MainSuiteRun, placement: HealPlacement): B
   const [first, second, ...more] = got.runs
   if (!first || !second || more.length > 0)
     return { kind: 'no_result', why: `no two runs that name their cases: ${redact(got.why)}` }
-  return { kind: 'answered', cases: first.filter(c => second.includes(c)) }
+  return { kind: 'answered', cases: inBothRuns(first, second) }
 }
 
 /**

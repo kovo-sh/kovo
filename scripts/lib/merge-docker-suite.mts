@@ -60,6 +60,7 @@ import { standDockerLanding } from './docker-landing-stand.mts'
 import { redact } from './log-redact.mts'
 import { awaitMacAnswer, type MacAnswer } from './mac-docker-answer.mts'
 import {
+  type CaseEnds,
   type RunCases,
   RECORDS_ENV,
   type SuiteRecord,
@@ -124,31 +125,44 @@ const STRAYS_GONE_SEC = KILL_AFTER_SEC / 6
 const END_SWEEP_SEC = KILL_AFTER_SEC / 2
 /** Starts the line that names each failed test and its cause; the suite's own last lines come before it. */
 const WHY_MARK = 'suite failed because: '
-/** Starts the line with the failed cases of a run that ended by itself: JSON, a list of names or null (`RunCases`). */
+/** Starts the line with the cases of a failed run that ended by itself: JSON (`RunCases`). */
 const CASES_MARK = 'suite failed cases: '
 /**
- * A second reporter of the suite's run. It prints one line at the end: the failed cases, each with the names of its parents.
- * A parent that failed only for its children is none. null: something failed that is no case (the file itself, a process that
- * did not end by its own exit 1, an error after a test had ended). The names are plain ASCII without `_`, so that the marks
- * put on a Mac's words (tests-only-trust.mts) change none of them. Encoded, it
- * holds no `$`, backtick or double quote: it stands in RUN_SUITE within double quotes.
+ * A second reporter of the suite's run. It prints one line at the end: every case that ended, by its name with the names of its
+ * parents, and how often it passed and failed. A parent that failed only for its children is none, nor is a skipped or todo one.
+ * null: something failed that is no case (the file itself, a process that did not end by its own exit 1, an error after a test
+ * had ended), or the process of the suite ended before its test runner was done, say by `process.exit(1)` in an `after` hook.
+ * The events of the cases look the same then, and so does the end of the file; but only a runner that was done gives a
+ * `test:summary` with the file's name, and it comes before the `test:complete` of the file.
+ * The names are plain ASCII without `_`, so that the marks put on a Mac's words (tests-only-trust.mts) change none of them.
+ * Encoded, it holds no `$`, backtick or double quote: it stands in RUN_SUITE within double quotes.
  */
 const CASES_REPORTER = `data:text/javascript,${encodeURIComponent(`
 import { resolve } from "node:path"
 export default async function* (events) {
-  const at = [], cases = new Set()
+  const at = [], cases = new Map(), done = new Set()
   let named = true
   for await (const { type, data: d } of events) {
     const e = d.details?.error
+    const isFile = d.file && d.name && resolve(d.name) === d.file
     if (type === "test:start") at.splice(d.nesting, at.length, d.name)
+    if (type === "test:summary" && d.file) done.add(d.file)
+    if (type === "test:complete" && isFile && !done.has(d.file)) named = false
     if (type === "test:complete" && e && "exitCode" in e && e.exitCode !== 1) named = false
     if (type === "test:diagnostic" && d.message.includes("asynchronous activity after")) named = false
-    if (type !== "test:fail" || d.todo !== undefined || d.skip !== undefined) continue
-    if (d.file && resolve(d.name) === d.file) named = false
-    else if (e?.failureType !== "subtestsFailed") cases.add([...at.slice(0, d.nesting), d.name].join(" > "))
+    const failed = type === "test:fail"
+    if ((!failed && type !== "test:pass") || d.todo !== undefined || d.skip !== undefined) continue
+    if (isFile) named &&= !failed
+    else if (e?.failureType !== "subtestsFailed") {
+      const name = [...at.slice(0, d.nesting), d.name].join(" > ")
+      const ends = cases.get(name) ?? { name, passed: 0, failed: 0 }
+      ends[failed ? "failed" : "passed"] += 1
+      cases.set(name, ends)
+    }
   }
   const ascii = c => "\\\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
-  yield JSON.stringify(named && cases.size ? [...cases] : null).replace(/[^ -~]|_/g, ascii)
+  const all = [...cases.values()]
+  yield JSON.stringify(named && all.some(c => c.failed) ? all : null).replace(/[^ -~]|_/g, ascii)
 }`)}`
 /**
  * The run's own reporter and that one, for NODE_OPTIONS: the destination of the second is still to follow. The runner takes
@@ -327,11 +341,18 @@ const causeOf = (note: string): string => {
   return at === -1 ? note : note.slice(at + WHY_MARK.length)
 }
 
+const count = (n: unknown): boolean => Number.isSafeInteger(n) && Number(n) >= 0
+function isCase(c: unknown): c is CaseEnds {
+  if (typeof c !== 'object' || c === null) return false
+  const { name, passed, failed } = c as Record<string, unknown>
+  return typeof name === 'string' && count(passed) && count(failed)
+}
+
 /** The cases a failed run named; on a Mac each line of its output starts with the Mac's name. */
 function casesOf(output: string): RunCases {
   try {
     const said: unknown = JSON.parse([...output.matchAll(CASES_RE)].at(-1)?.[1] ?? 'null')
-    return Array.isArray(said) && said.every(c => typeof c === 'string') ? said : null
+    return Array.isArray(said) && said.every(isCase) ? said : null
   } catch {
     return null // a line of the suite or of a Mac that only looks like ours: no named cases
   }
