@@ -170,7 +170,14 @@ function assertRefused({ res, termHops }: Settled, writeId: string, code: RegExp
 const PRE_BASELINE = /action_precedes_baseline_readback/
 
 describe('a tagged write before the baseline readback stays an action of the window', () => {
-  for (const tag of ['setup', 'victimSetup', 'control', 'afterRead', 'cleanup', 'controlBaselineReadback'])
+  for (const tag of [
+    'setup',
+    'victimSetup',
+    'control',
+    'afterRead',
+    'cleanup',
+    'controlBaselineReadback',
+  ])
     test(`(a) late-posting deposit tagged ${tag} is never minted value`, () => {
       assertRefused(settle([deposit(tag), ...WALLET_WINDOW]), 'w_setup', PRE_BASELINE)
     })
@@ -209,7 +216,13 @@ describe('clean windows and other families are unchanged', () => {
     assert.equal(discount.res.confirmed, true, JSON.stringify(discount.res))
     assert.match(JSON.stringify(discount.res), /ineligible_discount/)
   })
-  for (const tag of ['setup', 'beforeRead', 'control', 'controlBaselineReadback', 'controlFinalReadback'])
+  for (const tag of [
+    'setup',
+    'beforeRead',
+    'control',
+    'controlBaselineReadback',
+    'controlFinalReadback',
+  ])
     test(`a GET tagged ${tag} is not a terminal hop and the window still confirms`, () => {
       const { res, termHops } = settle([wallet('w_aux', tag, 0, 0), ...WALLET_WINDOW])
       assert.deepEqual(termHops, ['w_base', 'w_act', 'w_fin'])
