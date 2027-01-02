@@ -12,8 +12,8 @@
  * `<url>/admin`: an echoed internal secret confirms Tier A on a loopback external base; a blind hit rejects there
  * (`oob_internal_address_class_unattested`) and confirms Tier B only on an attested non-private external base, with
  * a silent clean twin rejecting (0 FP); two runs' brokers keep bare `/latest/` IMDS receipts on their own ports.
- * P2-2B-5 recall gap (pinned): the causal tier attributes no blind Tier B sentinel receipt inside the control-first
- * twin's listener watch, so the blind rounds reject `oob_internal_control_overlap` (never a confirmation).
+ * The causal tier credits a blind Tier B sentinel receipt to the probe once the control-first twin was watched for the
+ * grace past the probe's callback: the blind round confirms on disjoint bases and rejects on a co-hosted one.
  * Every kernel timestamp (broker receipts, exchange stamps, collector watch closure) reads ONE injected step clock,
  * so the control-watch vs callback-latency comparison never races wall time on a loaded shard
  * (`oob_control_window_too_short` was a scheduler artifact, not a verdict).
@@ -32,6 +32,7 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oobReceiptBoundaryCode } from '../src/server/kernel/receipts/proof-receipt-10.ts'
 import '../src/server/storage/oob-relay.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -291,6 +292,8 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
   const HOP_STEP_MS = 1_000
   let clockMs = Date.now()
   const nowMs = (): number => ++clockMs
+  /** The collector's clock: each capture reads the broker as after the drain's wait for the kernel's full grace. */
+  const drainedMs = (): number => (clockMs += OOB_CUSTODY_GRACE_DEFAULT_MS)
 
   /** POST `<url>/admin` server-side (any-method internal route); `echo` returns the fetched body, `clean` never fetches. */
   async function internalPost(url: string): Promise<string> {
@@ -401,7 +404,7 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, drainedMs),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: INTERNAL_SCRIPT })
     // The kernel-attested boundary is stamped on the recorded event (not on the public fact type).
@@ -454,17 +457,20 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
   it('blind internal POST on a loopback external base rejects (0 FP)', async () => {
     const { outcome, tiers } = await prove('oob-int-blind-loopback', 'blind', loopback)
     assert.equal(outcome.confirmed, false)
-    // The causal tier vetoes the sentinel inside the control-first watch before the address-class gate runs.
-    assert.match(outcome.reasonCode ?? '', /oob_internal_control_overlap/)
+    // The full control watch credits the hit to the probe; the co-hosted address class still refuses it.
+    assert.match(outcome.reasonCode ?? '', /^oob_internal_address_class_unattested$/)
     assert.deepEqual(tiers, [])
   })
 
-  it('Tier B: blind internal POST on attested disjoint bases rejects (P2-2B-5 causal recall gap)', async () => {
+  it('Tier B: blind internal POST on attested disjoint bases confirms once the control watch covers the grace', async () => {
     assert.deepEqual(split.addressClass(), { externalIsPrivate: false, internalIsPrivate: true })
     const { outcome, tiers } = await prove('oob-int-blind-split', 'blind', split)
-    assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /^oob_internal_control_overlap$/)
-    assert.deepEqual(tiers, [])
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    assert.equal(tiers.length, 2)
+    assert.ok(
+      tiers.every(t => t === 'internal_service_boundary'),
+      String(tiers),
+    )
   })
 
   it('a silent clean twin on the disjoint broker rejects with no OOB event (0 FP)', async () => {

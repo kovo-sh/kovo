@@ -81,6 +81,8 @@ describe('directInternalControl host producer (co-hosted redirect tier)', () => 
   const HOP_STEP_MS = OOB_CUSTODY_GRACE_DEFAULT_MS + 1_000
   let clockMs = Date.now()
   const nowMs = (): number => (clockMs += 1)
+  /** The collector's clock: each capture reads the broker as after the drain's wait for the kernel's full grace. */
+  const drainedMs = (): number => (clockMs += OOB_CUSTODY_GRACE_DEFAULT_MS)
 
   /** The target's server-side fetch; returns the wire status it answers the submitter with. */
   async function webhookFetch(url: string): Promise<number> {
@@ -154,7 +156,11 @@ describe('directInternalControl host producer (co-hosted redirect tier)', () => 
           bodyTruncated: false,
           durationMs: nowMs() - startedAt,
         } as never,
-        { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
+        {
+          actorTenant: persona === 'anonymous' ? null : 't-a',
+          actorPrivilege: persona === 'anonymous' ? null : 'member',
+          startedAt,
+        },
       )
       return {
         status: res.status,
@@ -176,7 +182,7 @@ describe('directInternalControl host producer (co-hosted redirect tier)', () => 
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, drainedMs),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: script(directs) })
     const tiers = factLog

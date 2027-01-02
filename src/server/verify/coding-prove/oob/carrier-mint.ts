@@ -415,17 +415,34 @@ const ladder = (steps: readonly OobEscalationStep[]): OobEscalationPlan => ({
 })
 
 const DISJOINT = 'disjoint_public_external_private_internal'
+const COHOSTED = 'cohosted_private_internal'
 
-/** Whether the broker's attested address class lets Tier-B `step` ever confirm. */
+/**
+ * The co-hosted ladder: a followed 3xx confirms there only beside a refused direct-internal twin, so `internal` is sent
+ * before `redirect`. It is that twin, never a proof of its own (`isRefusalTwinStep`).
+ */
+const OOB_TIER_B_COHOSTED_LADDER = [
+  'internal',
+  'redirect',
+  'imds',
+] as const satisfies readonly TierBStep[]
+
+/** Whether `step` only supplies the redirect rung's refusal twin: no co-hosted direct internal hit ever confirms. */
+export const isRefusalTwinStep = (
+  step: OobEscalationStep,
+  att: OobAddressClassAttestation,
+): boolean => step === 'internal' && att === COHOSTED
+
+/** Whether the broker's attested address class gives Tier-B `step` a use. */
 function admitsTierB(step: TierBStep, att: OobAddressClassAttestation): boolean {
   switch (step) {
     case 'redirect':
       // A followed 3xx needs only the internal sentinel base attested private.
-      return att === DISJOINT || att === 'cohosted_private_internal'
+      return att === DISJOINT || att === COHOSTED
     case 'imds':
       return true
     case 'internal':
-      return att === DISJOINT
+      return att === DISJOINT || att === COHOSTED
     default:
       return assertNever(step, 'TierBStep')
   }
@@ -441,8 +458,8 @@ export function planOobEscalation(
   sentinel: InternalSentinelPort,
   att: OobAddressClassAttestation,
 ): OobEscalationPlan {
-  const tierB =
-    sentinel.kind === 'bound' ? OOB_TIER_B_LADDER.filter(step => admitsTierB(step, att)) : []
+  const rungs = att === COHOSTED ? OOB_TIER_B_COHOSTED_LADDER : OOB_TIER_B_LADDER
+  const tierB = sentinel.kind === 'bound' ? rungs.filter(step => admitsTierB(step, att)) : []
   const tierBOnly = (): OobEscalationPlan =>
     tierB.length > 0
       ? ladder(tierB)

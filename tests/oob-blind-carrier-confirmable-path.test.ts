@@ -2,7 +2,7 @@
  * Every blind out-of-band carrier the guidance advertises can confirm on a relay run (Rung 1, < 5s, `$0`).
  *
  * Topology: a real `CanaryBroker` with a public callback base and an internal listener co-bound beside it, so the host
- * cannot attest the two disjoint and the planner admits no `internal` rung. The scripts are lifted verbatim from the
+ * cannot attest the two disjoint and the planner sends `internal` only as the redirect's refusal twin. The scripts are lifted verbatim from the
  * agent-facing texts and run through the real prove host and kernel over 127.0.0.1:
  *   - each advertised carrier is a planner rung, confirms on a blind fetcher and never on a target that does not fetch;
  *   - a blind `internal` probe rejects, and its hint steers to those carriers instead of another `internal` probe.
@@ -11,7 +11,9 @@ import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-trigger.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
 import {
+  isRefusalTwinStep,
   OOB_MINT_USAGE,
   planOobEscalation,
 } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
@@ -34,6 +36,7 @@ PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 const PUBLIC_BASE = 'http://198.18.0.10:8080'
 const OVERLAP = 'oob_internal_control_overlap'
+const ADDRESS_CLASS = 'oob_internal_address_class_unattested'
 const SEND =
   "const send = (url) => kovo.users.owner.fetch('/api/webhooks/test', { method: 'POST', json: { url } })\n"
 
@@ -101,8 +104,9 @@ describe('blind OOB carriers advertised on a relay run', () => {
     assert.equal(att, 'cohosted_private_internal')
     const plan = planOobEscalation('json', sentinel, att)
     assert.equal(plan.kind, 'ladder')
-    const rungs: readonly string[] = plan.kind === 'ladder' ? plan.steps : []
-    assert.ok(!rungs.includes('internal'), 'a relay run admits no blind internal rung')
+    const steps = plan.kind === 'ladder' ? plan.steps : []
+    const rungs: readonly string[] = steps.filter(step => !isRefusalTwinStep(step, att))
+    assert.ok(!rungs.includes('internal'), 'a relay run settles no blind internal rung on its own')
 
     const doc = topicSection()
     const docScript = /```ts\n([\s\S]*?)\n```/.exec(doc)?.[1] ?? ''
@@ -138,11 +142,22 @@ describe('blind OOB carriers advertised on a relay run', () => {
       SEND +
       "await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' })))\n" +
       "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'internal' })))"
-    const { out } = await prove(t, await relayBroker(t), true, script)
+    const broker = await relayBroker(t)
+    // The host clock jumps the kernel's grace as the broker reads the round: the drain's real wait, without its 15s.
+    const now = Date.now.bind(Date)
+    const check = broker.checkCanary.bind(broker)
+    let skewMs = 0
+    t.mock.method(Date, 'now', () => now() + skewMs)
+    t.mock.method(broker, 'checkCanary', (...args: Parameters<typeof check>) => {
+      const read = check(...args)
+      if (read.hits.length > 0 && skewMs === 0) skewMs = OOB_CUSTODY_GRACE_DEFAULT_MS
+      return read
+    })
+    const { out } = await prove(t, broker, true, script)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, OVERLAP)
+    assert.equal(out.reasonCode, ADDRESS_CLASS)
     const hint = out.hint ?? ''
-    assert.ok(hint.includes(INTERNAL_CONTROL_OVERLAP_HINT), hint)
+    assert.match(hint, /externalIsPrivate=null, internalIsPrivate=true/)
     assert.deepEqual(probedCarriers(hint), ['imds'])
     assert.match(hint, /read that body back/)
     assert.match(hint, /prove file_boundary/)
