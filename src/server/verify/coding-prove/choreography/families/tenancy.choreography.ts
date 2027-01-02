@@ -356,7 +356,7 @@ async function settleBoundTenancy(
     const deleted = settleDeletion()
     if (deleted !== null) return deleted
     if (!boundSeed && state.canaries.some(isSeedVictimMint)) {
-      const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges)
+      const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges, mode)
       return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     }
     const step = `#${state.exchanges.indexOf(baseline.anchor) + 1} ${baseline.ownerPersona}`
@@ -370,7 +370,7 @@ async function settleBoundTenancy(
     // An adopted value binds only against the ONE tagged probe: name that gap rather than a missing mint.
     if (selected.kind !== 'probe' && mode === 'read' && adopted.length > 0)
       return rejectProbe(selected)
-    const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges)
+    const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
     // R3: a blocked unattested seed yields only to a kernel confirmation of the round's canary-less causal read.
     const causal = await dispatchCanarylessRound(

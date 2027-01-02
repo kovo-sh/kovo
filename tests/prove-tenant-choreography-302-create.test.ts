@@ -307,7 +307,7 @@ describe('a 202 Accepted (deferred-commit) owner create binds only on a proving 
     for (const [name, exchanges] of Object.entries(shapes)) {
       const mints = seed()
       assert.equal(bindOwnerCanary(mints, exchanges), undefined, name)
-      const out = missingOwnerCanaryDiagnostic(mints, exchanges)
+      const out = missingOwnerCanaryDiagnostic(mints, exchanges, 'read')
       assert.equal(out.reasonCode, 'missing_host_victim_canary', name)
     }
   })

@@ -4,6 +4,8 @@
  * redirect create (`setup_prg_readback_missing`: its status shows no failure, so {@link prgReadbackHintOf} says what was read),
  * and a seed that never reached the wire, since a read-only resource has no create to plant one through.
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { NON_AUTHZ_PIVOT } from './prove-oracle-routing.ts'
 import {
   credentialLineagesOf,
@@ -95,6 +97,26 @@ export const READ_ONLY_SEEDED_PIVOT =
   'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via ' +
   '--oracle intra_tenant_rbac (owner read + sibling denial contrast) so it hands off to Tier-2'
 
+/** Where a write with nothing planted goes instead: its effect is what the owner reads, so a read-only contrast shows none. */
+export const UNPLANTED_WRITE_MOVE =
+  'For a write, have the owner create the object in this round and read it before the probe, then read it again after ' +
+  'the probe (`observe`), so the change the probe made shows in the owner read'
+
+/** The next move of a round that planted nothing, by what its probe claims. */
+function unplantedMoveOf(mode: TenancyCanaryInput['mode']): string {
+  switch (mode) {
+    case 'read':
+      return READ_ONLY_SEEDED_PIVOT
+    case 'write':
+    case 'delete':
+    case 'secondary_fk_write':
+    case 'derived_copy':
+      return UNPLANTED_WRITE_MOVE
+    default:
+      return assertNever(mode, 'TenancyMode')
+  }
+}
+
 /**
  * A seed the owner sent and the app accepted, which settlement still bound to no owner. Nothing is missing from the
  * script's mints, so the hint names the accepted step and the readback that anchors it, never another mint.
@@ -131,8 +153,8 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
 /**
  * Settlement found no owner anchor. Inspects the transmitted canaries and names the broken hop:
  *   - a `victimSetup` send carried a mangled (case-changed / sliced) handle instead of a seed handle: the format hint; or
- *     no minted seed handle reached the wire at all (an unused extra mint beside a sent one is no cause): the read-only
- *     pivot (both `victim_canary_handle_not_transmitted`);
+ *     no minted seed handle reached the wire at all (an unused extra mint beside a sent one is no cause): the move
+ *     of the round's `mode`, a read-only pivot for a read alone (both `victim_canary_handle_not_transmitted`);
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): only `victimSetup` steps are
  *     named when any exist, so an unrelated 500 never masks the setup's own status; a 302 / 303 PRG create a later
  *     owner readback proves is an accepted send, never a rejected one;
@@ -148,6 +170,7 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
 export function missingOwnerCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
+  mode: TenancyCanaryInput['mode'],
 ): { readonly reasonCode: MissingOwnerCanaryCode; readonly hint: string } {
   const broken = (reasonCode: MissingOwnerCanaryCode, at: readonly RecordedProveExchange[]) => ({
     reasonCode,
@@ -155,7 +178,7 @@ export function missingOwnerCanaryDiagnostic(
   })
   const unplanted = (code: MissingOwnerCanaryCode, at: readonly RecordedProveExchange[]) => {
     const { reasonCode, hint } = broken(code, at)
-    return { reasonCode, hint: `${hint}: ${READ_ONLY_SEEDED_PIVOT}` }
+    return { reasonCode, hint: `${hint}: ${unplantedMoveOf(mode)}` }
   }
   const seeds = canaries.filter(isSeedVictimMint)
   const carriesSeed = (e: RecordedProveExchange) =>

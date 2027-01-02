@@ -336,26 +336,31 @@ function headlineOf(facts: SealedRoundFacts, settled: readonly Confirmation[]): 
 const sealedClaimOf = (oracle: string): string =>
   resolveOracleRoute(oracle)?.spec.sealedAs ?? oracle
 
+/** The rejection states no fact against its claim: the claim is open, or the attempt is a registered defect. */
+function onlyFellShort({ reasonCode }: RoundExecutionResult): boolean {
+  if (reasonCode === EFFECT_POLICY_OPEN) return true
+  const code = readRejectCode(reasonCode)
+  return code.kind === 'registered' && isAttemptDefect(code.cls, code.code)
+}
+
 /**
  * The candidate that left the very claim `primary` failed to set up open to policy review (`null`: none, or the round's wire
- * answers it). Only a registered attempt defect gives way: one that shows the target safe or a tainted value is a fact
- * against the claim, and keeps its say.
+ * answers it). Only registered attempt defects give way: a sibling of that claim that shows the target safe or a tainted value
+ * is a fact against it wherever it stands in the set, so the open claim then never leads.
  */
 function openClaimBeside(
   facts: SealedRoundFacts,
   settled: readonly Confirmation[],
   primary: Confirmation,
 ): Confirmation | null {
-  const code = readRejectCode(primary.result.reasonCode)
-  if (code.kind === 'unregistered' || !isAttemptDefect(code.cls, code.code)) return null
+  const claim = sealedClaimOf(primary.oracle)
+  const ofClaim = settled.filter(s => sealedClaimOf(s.oracle) === claim)
+  if (!ofClaim.every(s => onlyFellShort(s.result))) return null
   const rejects = settled.map(candidateRejectOf)
   const { open } = openPolicyClaimsOf(rejects, scopedVetoesOf(facts, rejects))
   return (
-    settled.find(
-      ({ oracle, result }) =>
-        result.reasonCode === EFFECT_POLICY_OPEN &&
-        open.includes(oracle) &&
-        sealedClaimOf(oracle) === sealedClaimOf(primary.oracle),
+    ofClaim.find(
+      ({ oracle, result }) => result.reasonCode === EFFECT_POLICY_OPEN && open.includes(oracle),
     ) ?? null
   )
 }
