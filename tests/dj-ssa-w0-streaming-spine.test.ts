@@ -449,11 +449,7 @@ describe('board state written once is read back whole', () => {
     const wakes = async (): Promise<boolean> => {
       const giveUp = new AbortController()
       let woke = false
-      const park = events
-        .parkUntilEvent(giveUp.signal, () => ({
-          ...{ activeProvers: 1, liveMaxProvers: 2 },
-        }))
-        .then(() => void (woke = true))
+      const park = events.parkUntilEvent(giveUp.signal).then(() => void (woke = true))
       await new Promise(r => setImmediate(r))
       const atOnce = woke
       giveUp.abort()

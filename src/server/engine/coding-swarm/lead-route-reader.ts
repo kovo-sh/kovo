@@ -55,7 +55,8 @@ export interface SentOperation {
   readonly operationKey: CanonicalOperationKey
 }
 
-type LeadPlace = Pick<LeadAnchor, 'origin' | 'route' | 'routes'>
+/** The origin and routes a lead names. */
+export type LeadPlace = Pick<LeadAnchor, 'origin' | 'route' | 'routes'>
 
 interface OriginMounts {
   readonly prefixes: readonly string[]
@@ -258,6 +259,21 @@ export class LeadRouteReader {
     const byOrigin = originMountsOf(snapshot)
     return (this.read = { revision, operations, byOrigin, wireRoutes: new Map() })
   }
+}
+
+/**
+ * Whether a lead and an anomaly can name one operation: they share one exact template, and either route names the other (a
+ * bare URL covers each operation multiplexed on it). A lead naming no origin may be on any.
+ */
+export function routesMeet(
+  lead: LeadPlace,
+  at: { origin: CanonicalOrigin; route: CanonicalOperationKey },
+) {
+  const { origin, route } = lead
+  if (route === null || (origin !== null && origin !== at.origin)) return false
+  const covers = (r: string, operationKey: string): boolean =>
+    operationMatchesLeadRoute({ origin: null, route: r }, { origin: null, operationKey })
+  return covers(route, at.route) || covers(at.route, route)
 }
 
 /** Whether `recorded` is `template`, or a path of it. */

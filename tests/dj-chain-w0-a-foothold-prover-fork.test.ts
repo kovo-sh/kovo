@@ -249,6 +249,13 @@ async function scan(
   { prove, observe, hangGuardMs }: ScanHost = SEALING_HOST,
 ) {
   const requests = new Map<string, SwarmLlmRequest[]>()
+  let rootStep = 0
+  /** The Root's next step; one that waits goes on waiting until a report is in: a sealed proof wakes it before. */
+  const rootTurn = ({ messages }: SwarmLlmRequest): Turn | undefined => {
+    const news = textOf(messages.slice(messages.findLastIndex(m => m.role === 'assistant') + 1))
+    const isEarly = turns.coordinator?.[rootStep - 1] === waiting && !/^report /m.test(news)
+    return isEarly ? waiting : turns.coordinator?.[rootStep++]
+  }
   const proofs: ProofScriptInput[] = []
   const { rt, c } = chaosRuntime({
     ...{ runId: `dj-chain-w0-a-${++callSeq}`, target: 'http://app-a.test' },
@@ -263,7 +270,7 @@ async function scan(
       complete: async req => {
         const { id, turn } = req.conversation!
         requests.set(id, [...(requests.get(id) ?? []), req])
-        const step = turns[id]?.[turn]
+        const step = id === 'coordinator' ? rootTurn(req) : turns[id]?.[turn]
         if (step) return step(req)
         return id === 'coordinator'
           ? act(['finish_scan', { disposition: 'inconclusive', summary: 'done' }])

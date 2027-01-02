@@ -7,10 +7,11 @@ import type {
   LiveMaxSubWorkers,
   ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
-import type { RootWakeSlots } from './root-wake-state.ts'
 
 /** The slots right now. */
-export interface LiveWorkerSlots extends RootWakeSlots {
+export interface LiveWorkerSlots {
+  readonly activeProvers: number
+  readonly liveMaxProvers: number
   readonly activeAuditors: number
   readonly maxAuditors: number
   /** The width of the shared pool: running auditors and provers together. */

@@ -317,7 +317,7 @@ describe('the open work of a signed-out request that a carrier let in', () => {
     })
     const answers: readonly SurfaceAnswer[] = ledger.snapshot().operations.flatMap(o => o.answers)
     return {
-      row: rootOpenWorkOf(adapter.tally(), []).unproved_served_claims.get('GET /records') ?? '',
+      row: rootOpenWorkOf(adapter.tally(), [], []).unproved_served_claims.get('GET /records') ?? '',
       details: anomalies.map(a => a.detail).join('\n'),
       splits: anonymousCarrierSplitsOf(answers).length,
     }

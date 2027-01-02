@@ -84,7 +84,7 @@ function harness(t: TestContext) {
     /** What the Root's `[host facts]` lines and `[worker events]` push hold of the operations no request reached. */
     unsent: () => {
       const f = rootFrontierOf(adapter.tally())
-      const named = rootOpenWorkOf(adapter.tally(), [])
+      const named = rootOpenWorkOf(adapter.tally(), [], [])
       const [writes, reads] = [named.unsent_mutating_ops, named.unsent_source_reads].map(rows => [
         ...rows.keys(),
       ])

@@ -34,7 +34,10 @@ describe('WorkerTurnShape: thinking-only turns report thought_only_streak', () =
     for (let i = 1; i <= SWARM_EMPTY_RESPONSE_RETRIES + 3; i += 1) {
       t.noteTurn(thought)
       const turn = t.textOnlyTurn()
-      assert.deepEqual(turn, { kind: 'retry', notice: `[host notice] thought_only_streak=${i}` })
+      assert.deepEqual(turn, {
+        kind: 'thought_only',
+        notice: `[host notice] thought_only_streak=${i}`,
+      })
       assert.ok(!turn.notice.includes('Empty response'))
     }
   })
@@ -46,7 +49,7 @@ describe('WorkerTurnShape: thinking-only turns report thought_only_streak', () =
     t.noteTurn({ text: '', toolCalls: [{}] })
     t.noteTurn(thought)
     assert.deepEqual(t.textOnlyTurn(), {
-      kind: 'retry',
+      kind: 'thought_only',
       notice: '[host notice] thought_only_streak=1',
     })
     t.noteTurn(empty)

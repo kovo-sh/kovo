@@ -61,6 +61,7 @@ import {
   type ToolCallScheduling,
 } from './tool-surface.ts'
 import type { WorkerContext } from './worker-context-fork.ts'
+import type { WorkerTurnShape } from './worker-turn-shape.ts'
 import { dutyRefusal, type DutyCall, type SubWorkerDuty } from './worker-mode.ts'
 
 /** What one session is: the run's Root (control tools + direct work) or a Root-spawned sub-worker. */
@@ -455,6 +456,22 @@ export function afterReply(role: SwarmSessionRole, board: SwarmBoard): AfterRepl
     return { kind: 'await_workers' }
   }
   return { kind: 'notice', text: narrationNotice(role, board) }
+}
+
+/**
+ * Whether a thinking-only turn yields to the running workers like a prose-only one. Not with a report still unread, nor
+ * with nobody running: nothing would wake the Root then, so it is asked again.
+ */
+export function parksOnThought(
+  role: SwarmSessionRole,
+  shape: Pick<WorkerTurnShape, 'parkedOnThought'>,
+): boolean {
+  if (role.kind !== 'root') return false
+  const { workerEvents } = role.orchestrator
+  if (!workerEvents.hasActiveChildren() || workerEvents.hasUncollectedEvents()) return false
+  role.orchestrator.yieldToWorkers()
+  shape.parkedOnThought()
+  return true
 }
 
 /** Park a Root whose last turn yielded to its workers until they have something for it (`$0`: no model call). */

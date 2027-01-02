@@ -232,7 +232,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
 }
 
 describe('(b) spawned lead seqs', () => {
-  test('only a claim decrements open_leads; a spawn and a failed launch hold no lead', async () => {
+  test('only a claim decrements open_leads: a spawn on a lead takes one, a failed launch gives it back', async () => {
     const uses: number[] = []
     const h = harness(seq => {
       uses.push(seq)
@@ -253,11 +253,10 @@ describe('(b) spawned lead seqs', () => {
     assert.match(h.footer(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/)
     h.failLaunch(false)
     await h.spawn({ lead: 1 })
-    assert.match(h.footer(), / open_leads=2 /, 'the worker claims its lead itself')
+    assert.match(h.progress(), / open_leads=1 /, 'the spawn claimed the lead for its worker')
     const wire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
     h.board.leads.claim(2, 'w1', wire)
-    assert.match(h.progress(), / open_leads=1 /)
-    h.board.leads.claim(1, 'root', { readWire: cursor => ({ rows: [], cursor }) })
+    assert.equal(h.board.leads.claim(1, 'root', wire).kind, 'refused')
     assert.match(h.progress(), / open_leads=none/)
     assert.doesNotMatch(h.progress(), /open_leads/, 'a zero is stated once')
   })

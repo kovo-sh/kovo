@@ -116,7 +116,8 @@ function harness(t: TestContext) {
       adapter.coverage().operations.find(o => o.op === op)?.state,
     unsentWrites: () => adapter.coverage().unsent_mutating_ops.map(r => r.op),
     /** The facts of each row of the Root's acted operations, by operation. */
-    rootRows: () => Object.fromEntries(rootOpenWorkOf(adapter.tally(), []).unproved_served_claims),
+    rootRows: () =>
+      Object.fromEntries(rootOpenWorkOf(adapter.tally(), [], []).unproved_served_claims),
     /** The `kovo-board open` row of `op` (`''`: it has none). */
     row: (op: string): string => {
       const out = command('open')
@@ -180,7 +181,7 @@ describe('(b) untested=anonymous', () => {
       'POST /orders': UNASKED,
       'GET /orders': UNASKED,
     })
-    const shown = renderRootOpenWork(rootOpenWorkOf(h.adapter.tally(), []), FRESH_OPEN_WORK)
+    const shown = renderRootOpenWork(rootOpenWorkOf(h.adapter.tally(), [], []), FRESH_OPEN_WORK)
     assert.ok(shown.includes(`GET /orders ${UNASKED}`), shown)
     h.send('GET /orders', 'anonymous', 401)
     assert.deepEqual(h.rootRows(), {

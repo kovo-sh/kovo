@@ -8,6 +8,7 @@
  *     (`root-spawn-focus.ts`); running workers' areas may overlap. The host starts no worker on a lead. A prover on an
  *     auditor's lead opens on a copy of that auditor's context (`worker-context-fork.ts`).
  *     The two are admitted apart (`liveSlots`): auditors by `resolveMaxConcurrentAuditors`, provers by money and memory.
+ *     A prover holds the claim of its lead from the spawn on; a lead another session holds is refused by its holder's name.
  *     When provers hold every slot (`max_children === 0` included: the tool stays in the run-constant schema)
  *     or a pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
  *   - Board leads are raw `kovo-board lead` notes (`boardLeadRows`): `board_leads` on the footer and the `open_lead`
@@ -100,6 +101,7 @@ import {
 import {
   attemptForkRoom,
   attemptRefusal,
+  claimSpawnLead,
   focusedWorkerBrief,
   forkedProverBrief,
   parseSpawnFocus,
@@ -150,10 +152,8 @@ export interface RootEventPush extends PendingWorkerEventBatch {
 }
 
 /** The pool's events as the Root's session reads them. */
-export interface RootEventsPort extends Omit<RootWorkerEventsPort, 'parkUntilEvent'> {
+export interface RootEventsPort extends RootWorkerEventsPort {
   peekEvents(): RootEventPush | null
-  /** {@link RootWorkerEventsPort.parkUntilEvent} over the run's live prover slots. */
-  parkUntilEvent(signal: AbortSignal): Promise<void>
 }
 
 /** Sub-worker results a `finish_scan` waits for. */
@@ -247,7 +247,7 @@ export class RootOrchestrator {
     return this.bootTopology
   }
 
-  /** One agent (the Root or a sub-worker) starts a `$0` provider-outage or fork-checkout wait; the returned call ends it. */
+  /** One agent (the Root or a sub-worker) starts a `$0` wait (provider outage, fork checkout, parked Root); the returned call ends it. */
   beginStall(): () => void {
     return this.burnMeter.beginStall()
   }
@@ -284,7 +284,14 @@ export class RootOrchestrator {
       eventsShown: () => events.eventsShown(),
       eventsRead: () => events.eventsRead(),
       conversationOpened: () => events.conversationOpened(),
-      parkUntilEvent: signal => events.parkUntilEvent(signal, () => this.liveSlots()),
+      parkUntilEvent: async signal => {
+        const endStall = this.beginStall()
+        try {
+          await events.parkUntilEvent(signal)
+        } finally {
+          endStall()
+        }
+      },
       hasActiveChildren: () => events.hasActiveChildren(),
       hasUncollectedEvents: () => events.hasUncollectedEvents(),
     }
@@ -388,21 +395,26 @@ export class RootOrchestrator {
     return this.o.host.surfaceTally()
   }
 
-  /** {@link hostFacts} by segment: what the per-turn footer delta compares. */
+  /**
+   * {@link hostFacts} by segment: what the per-turn footer delta compares. The Root's next turn reads it, so the sealed
+   * footholds it names wake no later park.
+   */
   footerSegments(surface = this.surfaceTally()): readonly RootFooterSegment[] {
+    const { board, rootId } = this.o
+    board.reads.showFootholds(rootId, board.leads.sealedFootholds.length)
     return rootFooterSegments(this.liveFooterFacts(surface))
   }
 
   /** The open work named under the `[host progress]` line, as of now. */
   openWork(surface = this.surfaceTally()): RootOpenWork {
-    const { host } = this.o
+    const { board, host } = this.o
     const unvisited = unvisitedSourceDirsOf(host.anchoredDirs(), host.liveSourceDirs())
-    return rootOpenWorkOf(surface, unvisited)
+    return rootOpenWorkOf(surface, unvisited, board.leads.activeClaims())
   }
 
   private liveFooterFacts(surface = this.surfaceTally()): RootFooterFacts {
     this.burnMeter.sample()
-    return rootFooterFactsOf(this.surface(), this.o.board.readDeltaSince(0).events, surface)
+    return rootFooterFactsOf(this.surface(), surface)
   }
 
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
@@ -460,6 +472,11 @@ export class RootOrchestrator {
     if (typeof lease === 'string') {
       this.spawned -= 1
       return refusal(lease)
+    }
+    const held = claimSpawnLead(board, workerId, focus, this.plane, host.counter)
+    if (held !== null) {
+      this.spawned -= 1
+      return refusal(held)
     }
     const poster = focus.lead?.workerId ?? ''
     const parent = focus.forkFrom ?? (this.auditorIds.has(poster) ? poster : null)
@@ -614,8 +631,7 @@ export class RootOrchestrator {
       return
     }
     await this.flushRouteCoverage()
-    const events = board.readDeltaSince(0).events
-    const footer = rootFooterFactsOf(this.surface(), events, host.surfaceTally())
+    const footer = rootFooterFactsOf(this.surface(), host.surfaceTally())
     writeFinishFacts(this.plane, {
       disposition,
       status,

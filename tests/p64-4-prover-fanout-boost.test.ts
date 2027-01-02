@@ -187,6 +187,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       answeringPersonas: { ada: [200, 403] },
       anonymousCarriers: [],
       anonymousSplits: [],
+      ...{ handlers: [], guardNotes: [] },
       personaCoverage: 'single_persona_2xx',
       actedBasis: { kind: 'served_2xx' },
       redirectLocations: ['/sign-in'],

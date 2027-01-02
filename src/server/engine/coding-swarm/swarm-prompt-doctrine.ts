@@ -294,7 +294,7 @@ const LEAD_OWNER_LINE =
 const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: spawn deep auditors across every disjoint unvisited area ' +
   'in parallel with spawn_worker, one cohesive module or directory each, before you deep-dive an area alone. ' +
-  'Auditors post leads as they read, and you are woken on each new one while a prover slot is free. ' +
+  'Auditors post leads as they read, and you are woken on each new one. ' +
   'Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel, one per unrelated cluster of leads ' +
   '(another auditor, area, auth setup or code path), never one per lead. Pass each the gravest lead of its cluster: it ' +
   'drains the related ones itself, on a copy of the context of the auditor that posted that lead. ' +

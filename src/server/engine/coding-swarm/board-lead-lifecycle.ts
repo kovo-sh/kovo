@@ -40,7 +40,6 @@ import {
   proofSettlementStateOf,
   type ProveOutcomeEvidence,
 } from '../../core/coverage/prove-outcome-classifier.ts'
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   parseVariantOperationKey,
@@ -57,7 +56,13 @@ import { claimNameOf, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { leadsOfDropped, type ReportedDrop, type SealedProof } from './dropped-cases.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
-import { LeadRouteReader, type LeadRouteLedger, type SentOperation } from './lead-route-reader.ts'
+import {
+  LeadRouteReader,
+  routesMeet,
+  type LeadPlace,
+  type LeadRouteLedger,
+  type SentOperation,
+} from './lead-route-reader.ts'
 import {
   leadStateLabel,
   transitionLead,
@@ -75,7 +80,7 @@ import { leadsSealedBy, PolicySealLedger, replayPolicySealToLead } from './polic
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
-import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
+import { operationMatchesLeadRoute, type SwarmBoardEvent } from './swarm-board.ts'
 import { leadMissingFromBoard } from './swarm-contracts.ts'
 import { servedAnomalously, type WireAnomaly } from './seam-surface-anomaly.ts'
 import {
@@ -136,6 +141,11 @@ export interface BoardLeadRow {
   /** Confirmations of its route and oracle on another, or on no stated, input: raw facts that settle nothing here. */
   readonly beside: readonly ConfirmedEvent[]
 }
+
+/** One piece of the open work a session is on right now: a lead, or an operation or GraphQL root field. */
+export type ActiveWorkClaim =
+  | { readonly kind: 'lead'; readonly lead: BoardLeadEvent; readonly workerId: string }
+  | ({ readonly kind: 'frontier_row' } & Pick<FrontierLease, 'name' | 'workerId'>)
 
 /** The board seqs a reader is already past. */
 interface OpenLeadCursor {
@@ -199,24 +209,6 @@ function takeLease(holder: string | null, workerId: string): 'taken' | 'own' | '
 
 const holderOf = (s: LiveLeadState): string | null => (s.kind === 'claimed' ? s.workerId : null)
 
-/** The origin and routes a lead names. */
-type LeadRoute = Pick<LeadAnchor, 'origin' | 'route' | 'routes'>
-
-/**
- * Whether a lead and an anomaly can name one operation: they share one exact template, and either route names the other (a
- * bare URL covers each operation multiplexed on it). A lead naming no origin may be on any.
- */
-function routesMeet(
-  lead: LeadRoute,
-  at: { origin: CanonicalOrigin; route: CanonicalOperationKey },
-) {
-  const { origin, route } = lead
-  if (route === null || (origin !== null && origin !== at.origin)) return false
-  const covers = (r: string, operationKey: string): boolean =>
-    operationMatchesLeadRoute({ origin: null, route: r }, { origin: null, operationKey })
-  return covers(route, at.route) || covers(at.route, route)
-}
-
 /**
  * Whether `workerId`'s confirmation settles `row`, a lead naming no oracle: that worker holds its claim and proved it on
  * the lead's route (its origin and input too, where the lead names them). Without an oracle nothing says which flaw the
@@ -274,6 +266,11 @@ export class BoardLeadLifecycle {
     return this.seals.proofs
   }
 
+  /** `onSealed` runs after each proof added to {@link sealedFootholds}. */
+  listenSeals(onSealed: () => void): void {
+    this.seals.listen(onSealed)
+  }
+
   /** Bind the ledger of declared variants and observed mounts, read again at each match: one may be recorded later. */
   bindDeclaredVariants(ledger: LeadRouteLedger): void {
     this.routes.bind(ledger)
@@ -281,7 +278,7 @@ export class BoardLeadLifecycle {
   }
 
   /** `at` naming the operation its route is about: undeclared page filters left out (`withoutPageFilters`). */
-  private operationNamedBy(at: LeadRoute): LeadRoute {
+  private operationNamedBy(at: LeadPlace): LeadPlace {
     const { declared } = this.routes
     return at.route === null ? at : { ...at, route: withoutPageFilters(at.route, declared) }
   }
@@ -305,7 +302,7 @@ export class BoardLeadLifecycle {
   /** The recorded exchanges on an operation a lead or a frontier claim names. */
   rowsOnRoute<R extends Pick<LeadWireRow, 'origin' | 'op'>>(
     rows: readonly R[],
-    at: LeadRoute,
+    at: LeadPlace,
   ): R[] {
     return rows.filter(r => {
       const operationKey = parseVariantOperationKey(r.op)
@@ -544,6 +541,17 @@ export class BoardLeadLifecycle {
     return this.frontier.leases()
   }
 
+  /** Who is on what: every held lead in board order, then every held row in claim order. */
+  activeClaims(): readonly ActiveWorkClaim[] {
+    const leads = this.rows().flatMap(({ lead, state }) =>
+      state.kind === 'claimed' ? [{ kind: 'lead', lead, workerId: state.workerId } as const] : [],
+    )
+    const rows = this.frontierLeases().map(
+      ({ name, workerId }) => ({ kind: 'frontier_row', name, workerId }) as const,
+    )
+    return [...leads, ...rows]
+  }
+
   /** Rule out a lead its caller holds; a refused offer leaves the claim as it was. */
   acquit(
     seq: number,
@@ -636,7 +644,7 @@ export class BoardLeadLifecycle {
   }
 
   /** The kept anomalies that may be on the operation a lead names: each only keeps the lead open. */
-  private anomaliesOn(at: LeadRoute): readonly WireAnomaly[] {
+  private anomaliesOn(at: LeadPlace): readonly WireAnomaly[] {
     const named = leadOnEachRoute(at).map(on => this.operationNamedBy(on))
     return this.anomalies.filter(({ servedBy: { origin }, route }) =>
       named.some(

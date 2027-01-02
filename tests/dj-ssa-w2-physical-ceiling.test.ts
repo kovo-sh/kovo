@@ -3,7 +3,7 @@
  *   - the agent ceiling counts the slots free in live `MemAvailable`, so a run out of memory stops spawning (and resumes);
  *   - an agent's fork-checkout wait, through the production seam bridge and prove host, is no productive agent time;
  *   - two workers never both win one lead, whichever of the listed open ones they pick;
- *   - a lead wakes a parked Root only while no running worker has reached the wire.
+ *   - a lead wakes a parked Root, whatever its workers did so far.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -22,7 +22,6 @@ import {
   RootWorkerEvents,
   type LiveWorkerCounters,
 } from '../src/server/engine/coding-swarm/root-worker-events.ts'
-import type { RootWakeSlots } from '../src/server/engine/coding-swarm/root-wake-state.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { operationKey } from './helpers/branded-seams.ts'
@@ -228,7 +227,7 @@ describe('kovo-board claim of a listed open lead', () => {
 })
 
 describe('a lead and a parked Root', () => {
-  function parkedRoot(running: readonly Partial<LiveWorkerCounters>[], slots: RootWakeSlots) {
+  function parkedRoot(running: readonly Partial<LiveWorkerCounters>[]) {
     const board = newBoard()
     const events = new RootWorkerEvents({
       board,
@@ -245,7 +244,7 @@ describe('a lead and a parked Root', () => {
     board.listen(() => events.wake())
     const stop = new AbortController()
     let awake = false
-    const parked = events.parkUntilEvent(stop.signal, () => slots).then(() => void (awake = true))
+    const parked = events.parkUntilEvent(stop.signal).then(() => void (awake = true))
     const isAwake = async () => {
       await settle()
       return awake
@@ -258,27 +257,17 @@ describe('a lead and a parked Root', () => {
     ['sent requests', [{}, { wireHops: 1 }]],
     ['run a prove', [{}, { proves: 1 }]],
   ] as const) {
-    it(`wakes on a lead while a prover slot is free, when its workers have ${label}`, async () => {
-      const r = parkedRoot(running, {
-        activeProvers: 1,
-        liveMaxProvers: 2,
-      })
-      assert.equal(await r.isAwake(), false)
-      postLead(r.board, 'w1', 'GET /a')
-      assert.equal(await r.isAwake(), true)
-      await r.end()
-    })
-
-    it(`stays parked on a lead with every prover slot taken, when its workers have ${label}`, async () => {
-      const r = parkedRoot(running, {
-        activeProvers: 2,
-        liveMaxProvers: 2,
-      })
-      postLead(r.board, 'w1', 'GET /a')
-      assert.equal(await r.isAwake(), false)
-      r.board.postNote('w1', 'the login form is broken')
-      assert.equal(await r.isAwake(), true)
-      await r.end()
+    it(`wakes on a lead and then on a note, when its workers have ${label}`, async () => {
+      for (const post of [
+        (b: SwarmBoard) => postLead(b, 'w1', 'GET /a'),
+        (b: SwarmBoard) => b.postNote('w1', 'the login form is broken'),
+      ]) {
+        const r = parkedRoot(running)
+        assert.equal(await r.isAwake(), false)
+        post(r.board)
+        assert.equal(await r.isAwake(), true)
+        await r.end()
+      }
     })
   }
 })

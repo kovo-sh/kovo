@@ -413,8 +413,6 @@ describe('one scan through the production engine', () => {
 })
 
 describe('shouldWakeRoot', () => {
-  const free = { activeProvers: 1, liveMaxProvers: 2 }
-  const full = { activeProvers: 2, liveMaxProvers: 2 }
   const { board } = factBoundBoard()
   const anchor = { origin: null, route: operationKey(REPORT), oracle: null }
   const leadBy = (workerId: string): RootWakeEvent => ({
@@ -423,16 +421,14 @@ describe('shouldWakeRoot', () => {
       .event,
   })
 
-  it('a lead wakes the Root while a prover slot is free, whoever already runs', () => {
-    const lead = leadBy('w1')
-    assert.equal(shouldWakeRoot(lead, free), true)
-    assert.equal(shouldWakeRoot(lead, full), false)
-    assert.equal(shouldWakeRoot(leadBy(ROOT), free), false, 'its own lead is no news')
+  it('a lead wakes the Root whoever already runs; its own does not', () => {
+    assert.equal(shouldWakeRoot(leadBy('w1')), true)
+    assert.equal(shouldWakeRoot(leadBy(ROOT)), false, 'its own lead is no news')
   })
 
-  it('a settled or silent worker wakes it even with every slot taken', () => {
-    for (const kind of ['worker_settled', 'worker_quiet'] as const)
-      assert.equal(shouldWakeRoot({ kind }, full), true, kind)
+  it('a settled or silent worker and a sealed foothold wake it', () => {
+    for (const kind of ['worker_settled', 'worker_quiet', 'policy_sealed_foothold'] as const)
+      assert.equal(shouldWakeRoot({ kind }), true, kind)
   })
 })
 

@@ -207,6 +207,7 @@ export class SwarmWorkerPool {
       this.events.progressed(e.workerId)
       this.events.wake()
     })
+    o.board.leads.listenSeals(() => this.events.wake())
   }
 
   /** A stop lands by aborting the worker's own signal, in the same step. */

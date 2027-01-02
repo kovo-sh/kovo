@@ -94,7 +94,7 @@ function surface() {
       ),
     /** The `traced_sinks` line of the Root's next turn (`''`: nothing changed). */
     turn(): string {
-      const now = rootOpenWorkOf(adapter.tally(), [])
+      const now = rootOpenWorkOf(adapter.tally(), [], [])
       const lines = renderRootOpenWork(now, shown).split('\n')
       shown = now
       return lines.find(l => l.startsWith('[host facts] traced_sinks')) ?? ''
