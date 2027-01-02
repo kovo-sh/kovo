@@ -121,7 +121,9 @@ test('a run whose first sign-in is held back ends with the same sentence, and op
   })
   assert.equal(lab.launches(), 0)
   assert.equal(lab.session(), null)
-  const ended = lab.eventsOf('timeline.step_ended').map(({ detail }) => detail)
-  t.diagnostic(JSON.stringify(ended.at(-1)))
-  assert.ok(JSON.stringify(ended.at(-1)).includes(JSON.stringify(WORDS).slice(1, -1)))
+  const ended = lab.eventsOf('timeline.step_ended').at(-1)?.detail as
+    { outcome?: { error?: unknown } } | undefined
+  assert.deepEqual(ended?.outcome?.error, {
+    ...{ name: 'PersonaAuthError', code: 'AUTH_FAILED', message: WORDS },
+  })
 })
