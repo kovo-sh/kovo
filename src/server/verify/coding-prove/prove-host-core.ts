@@ -18,7 +18,10 @@ import {
 } from '../../kernel/support/host-mint-oracle.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import type { NonceRecipient } from './prove-handle-subst.ts'
-import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type {
+  NoOriginTurn,
+  QuiesceHoldKind,
+} from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
 import {
@@ -227,10 +230,17 @@ export interface CodingProveHostOptions {
   readonly statementJournal: ProveStatementJournalPort
 }
 
-/** One round session's lease on one barrier lane (`roundPlaneLanesOf`): the pending acquisition, then its token (released at round end). */
+/** What the barrier has said so far to a round that asked for a hold. A fault of ours on the way leaves it `asked`. */
+export type RoundHoldState =
+  | { readonly kind: 'asked' }
+  | { readonly kind: 'held'; readonly leaseToken: string }
+  | { readonly kind: 'refused'; readonly why: NoOriginTurn }
+
+/** One round session's hold on one barrier lane (`roundPlaneLanesOf`), given back at round end. */
 export interface RoundQuiesceHold {
-  readonly pending: Promise<string>
-  settled: string | null
+  /** The barrier's answer; it only rejects on a fault of ours. */
+  readonly pending: Promise<Result<string, NoOriginTurn>>
+  state: RoundHoldState
   /** The lab fork whose own lane it holds; `null`: a target origin's lane. */
   readonly forkId: string | null
 }
@@ -246,8 +256,7 @@ export interface RoundQuietWindow {
     | { readonly kind: 'requested' }
     | {
         readonly kind: 'refused'
-        readonly code: string
-        readonly message: string
+        readonly why: NoOriginTurn
         readonly aborted: boolean
       }
 }

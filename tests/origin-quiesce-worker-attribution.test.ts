@@ -44,6 +44,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { ok as answer } from '../src/server/core/fx/result.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'https://app.worker-attribution.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -300,7 +301,9 @@ describe('C93 M1 per-worker assignment identity', () => {
       if (quiesce.kind !== 'bound') throw new Error('bound port expected')
       const signal = AbortSignal.timeout(4_000)
       for (const w of ['w-1', 'w-2']) {
-        const leaseToken = await quiesce.acquire(ORIGIN, signal, 'exclusive_prove', worker(w))
+        const leaseToken: string = valueOf(
+          await quiesce.acquire(ORIGIN, signal, 'exclusive_prove', worker(w)),
+        )
         const post = { method: 'POST', url: `${ORIGIN}/api/items`, body: '{}', session: `r1:${w}` }
         await h.rounds.send(
           'anonymous',

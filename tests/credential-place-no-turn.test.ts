@@ -27,6 +27,7 @@ import { realRunStore } from './helpers/real-run-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const RUN = 'run-question-without-a-turn'
 const COOKIE = 'sid=Sd4mWq8Zt1Lk6Vb3Np'
@@ -124,7 +125,7 @@ async function cookieOnlyApp(t: TestContext) {
     const scope = { runId: RUN, assignmentId: 'proof', origin }
     const holding = broker.acquireQuiesceHold(scope, null, 'exclusive_burst')
     read.answer.resolve()
-    const leaseToken = await holding
+    const leaseToken = valueOf(await holding)
     longestWaitMs = waitMs
     return { first, second, end: () => void broker.releaseQuiesceLease(RUN, leaseToken) }
   }

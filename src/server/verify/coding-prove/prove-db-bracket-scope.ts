@@ -73,7 +73,7 @@ import {
 } from './prove-prior-run-grants.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
-import { roundHoldOn } from './prove-round-origin-lease.ts'
+import { grantedTokensOf, roundHoldOn } from './prove-round-origin-lease.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DbBracketScope } from './prove-db-bracket-ledger.ts'
@@ -535,14 +535,14 @@ export async function openDbBracketCursor(
   await roundHopQuiesceOf(core, state, origin, signal, plant, dial)
   const log = evidenceFactLog(core.evidence)
   if (log === undefined) return { kind: 'unbound' }
-  const held = roundHoldOn(core, state.session, origin, dial)?.settled
+  const hold = roundHoldOn(core, state.session, origin, dial)
   core.onCounter?.('coding_prove.db_row_read.quiesce_cursor_anchored')
   return {
     kind: 'cursor',
     startSeq: factLogHighWater(log) + 1,
     startOrder: nextHostTick(state),
     anchorOrigin: origin,
-    heldTokens: held === null || held === undefined ? [] : [held],
+    heldTokens: hold === undefined ? [] : grantedTokensOf(hold),
   }
 }
 
