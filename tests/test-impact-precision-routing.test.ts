@@ -10,6 +10,7 @@
  *  5. A change to a kernel file, or to one that kernel code imports, runs every kernel test and the near ones, not the rest.
  *  6. Only a file that can change how every test runs, or an error, runs every test.
  *  7. An import the picker cannot resolve selects nothing by itself.
+ *  8. A test of another tier runs where the picker says it does.
  *
  * The check before queueing adds the tests the merge train already saw fail. On the REAL repo, the DJ-PROVE cross-oracle
  * parity shards (`tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts`, ~200 CPU-s) run only when their imports or
@@ -22,6 +23,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -30,6 +32,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { otherTierNote, RUN_FAST_TESTS, tierExcluded } from '../scripts/lib/fast-test-inventory.mts'
 import {
   NO_GATE_FAILURE_HISTORY,
   readGateFailureHistory,
@@ -814,6 +817,32 @@ function readsHostCache(): void {
     delete process.env.KOVO_TEST_IMPACT_READ_CACHE_DIR
   })
 }
+
+test('real repo: a test of another tier runs where the picker says it does', () => {
+  const verify = readFileSync(join(REPO_ROOT, '.github/workflows/verify.yml'), 'utf8')
+  const jobs = new Map(
+    verify.split(/^  (?=[\w-]+:$)/m).map(text => [text.slice(0, text.indexOf(':')), text] as const),
+  )
+  const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>
+  }
+  // `npm run x` of a job counts as its command.
+  const commands = (job: string) =>
+    (jobs.get(job) ?? '').replace(/npm run ([\w:-]+)/g, (_, name: string) => scripts[name] ?? '')
+  for (const [file, tier] of tierExcluded(readFileSync(join(REPO_ROOT, RUN_FAST_TESTS), 'utf8'))) {
+    const note = otherTierNote(file, tier)
+    if (tier === 'docker-live') {
+      assert.match(note, /: runs on GitHub in boundaries or docker-smoke\)$/)
+      assert.ok(`${commands('boundaries')}${commands('docker-smoke')}`.includes(file), file)
+    } else if (tier === 'ui-pinned') {
+      assert.match(note, /: runs on GitHub in e2e-ui\)$/)
+      assert.match(commands('e2e-ui'), /run-fast-tests\.sh --suites-only --ui-only /)
+    } else {
+      assert.equal(tier, 'ui-broken', `say where the tier ${tier} runs`)
+      assert.match(note, /: runs nowhere until it is repaired\)$/)
+    }
+  }
+})
 
 describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
   readsHostCache()

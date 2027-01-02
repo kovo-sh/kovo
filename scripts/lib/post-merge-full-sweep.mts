@@ -9,7 +9,8 @@
  *     the diff touches `src/server/{kernel,proof-kernel}/**`, a package manifest / lockfile, a `tsconfig*.json`, or
  *     the gate runners (`scripts/worker-gate.sh`, `scripts/merge-batch.mjs`, `scripts/run-fast-tests.*`); when the
  *     merge gate's own selector (gate-graph-select.mts) or test-impact's closure lane says FULL or kernel-dependency;
- *     when a changed file leads to no test at all; when the closure reaches more than FAST_IMPACT_MAX_CLOSURE_SUITES suites; or on any error.
+ *     when a changed file leads to no test at all; when the closure reaches more than FAST_IMPACT_MAX_CLOSURE_SUITES
+ *     suites; or on any error.
  *   - `fast_impact_p0`: the closure suites + FAST_IMPACT_GUARD_SUITES, run through the gate's own
  *     `--shard 1/1 --shard-files-from <list>` (merge-batch-shard-files.mts; shard 1 keeps every static check, tsc,
  *     strict scope, unwired, prod-deps).
