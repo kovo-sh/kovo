@@ -321,20 +321,24 @@ describe('a failed anonymous replay is typed and retried', () => {
   })
 
   for (const messages of [[INIT], []])
-  test(`a script's own unanswered anonymous upgrade never stands in for the host control (${messages.length} frames)`, async () => {
-    let anonSends = 0
-    const h = harness({
-      result: call => (call.persona !== 'alice' && ++anonSends === 1 ? NO_UPGRADE_ANSWER : {}),
+    test(`a script's own unanswered anonymous upgrade never stands in for the host control (${messages.length} frames)`, async () => {
+      let anonSends = 0
+      const h = harness({
+        result: call => (call.persona !== 'alice' && ++anonSends === 1 ? NO_UPGRADE_ANSWER : {}),
+      })
+      const conversation = { url: '/graphql', messages }
+      const own = await runProveWebsocket(h.core, ['anonymous', conversation], h.state)
+      assert.deepEqual(
+        [own.connected, own.upgradeStatus],
+        [false, null],
+        'the script still reads it',
+      )
+      await runProveWebsocket(h.core, ['alice', conversation], h.state)
+      const probe = h.state.exchanges.at(-1)!
+      await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+      assert.equal(anonSends, 2, 'the host sent its own control')
+      assert.equal(h.state.exchanges.at(-1)?.status, 101)
     })
-    const conversation = { url: '/graphql', messages }
-    const own = await runProveWebsocket(h.core, ['anonymous', conversation], h.state)
-    assert.deepEqual([own.connected, own.upgradeStatus], [false, null], 'the script still reads it')
-    await runProveWebsocket(h.core, ['alice', conversation], h.state)
-    const probe = h.state.exchanges.at(-1)!
-    await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
-    assert.equal(anonSends, 2, 'the host sent its own control')
-    assert.equal(h.state.exchanges.at(-1)?.status, 101)
-  })
 
   test('an upgrade nobody answered is no refusal of the write it carried', async () => {
     const h = harness({ result: () => NO_UPGRADE_ANSWER })

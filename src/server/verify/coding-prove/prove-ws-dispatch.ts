@@ -153,10 +153,7 @@ export async function runProveWebsocket(
     throw noAnswerError(noAnswer(`kovo.ws: round ${state.round} aborted`, 'ws_transport_error'))
   const planned = { persona, wirePersona: req.persona ?? null, exchangeId, req, dial, planes }
   // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
-  const sent = unwrapOrThrow(
-    await sendConversation(core, state, wsSend, planned),
-    noAnswerError,
-  )
+  const sent = unwrapOrThrow(await sendConversation(core, state, wsSend, planned), noAnswerError)
   const recorded = unwrapOrThrow(
     recordWebsocketExchange(core, state, persona, input, sent, usedHandles),
     noAnswerError,

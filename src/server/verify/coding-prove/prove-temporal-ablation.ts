@@ -144,7 +144,9 @@ export async function armTemporalCredentialAblation(
   return NONE
 }
 
-async function leaveOneOutOfRead(round: AblationRound): Promise<Result<TemporalRoundAblation, NoAnswer>> {
+async function leaveOneOutOfRead(
+  round: AblationRound,
+): Promise<Result<TemporalRoundAblation, NoAnswer>> {
   const { core, replay, anonControl, atoms } = round
   const sent = await resendPerAtom(round, atoms, atom => without(round, atom))
   if (isErr(sent)) return sent
@@ -236,7 +238,9 @@ function freshWriteOf({ core, state, input, replay }: AblationRound): FreshWrite
  * The write replay with a fresh host value: refused without each credential and without any, then sent whole between
  * the reads that stood around the first one, as the kernel's typed delta wants them.
  */
-async function leaveOneOutOfWrite(round: AblationRound): Promise<Result<TemporalRoundAblation, NoAnswer>> {
+async function leaveOneOutOfWrite(
+  round: AblationRound,
+): Promise<Result<TemporalRoundAblation, NoAnswer>> {
   const { core, replay, atoms } = round
   const write = freshWriteOf(round)
   if (write === null) return ok(NONE)

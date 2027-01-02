@@ -169,7 +169,9 @@ async function prove(t: Hooks, app: App) {
   })
   const counter = (leg: string): number =>
     rt.counters()[`coding_prove.forced_session_invalidation.vault_atom.${leg}`] ?? 0
-  const unanswered = Object.keys(rt.counters()).filter(k => k.includes('.vault_atom.replay_failed.'))
+  const unanswered = Object.keys(rt.counters()).filter(k =>
+    k.includes('.vault_atom.replay_failed.'),
+  )
   return { out, wire, counter, unanswered }
 }
 
