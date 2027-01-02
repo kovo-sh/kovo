@@ -64,8 +64,7 @@ export function createWorkerSessionPoller<D>(
           emit({ last: { data, readAt: now() }, loading: false })
         }),
       // Never discard a loaded trace on a failed poll: keep it and flag the refresh error inline.
-      () =>
-        settle(key, () => emit({ last: state.last, loading: false, error: true })),
+      () => settle(key, () => emit({ last: state.last, loading: false, error: true })),
     )
   }
 

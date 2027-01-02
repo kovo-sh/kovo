@@ -20,7 +20,8 @@ import { reproScriptFor } from './finding-evidence.tsx'
 export function findingProofOf(f: FindingRow, model: RunModel) {
   const { replaySpecs, retestRuns } = model.detail
   const replay =
-    replaySpecs.find(r => (f.replaySpecId && r.id === f.replaySpecId) || r.findingId === f.id) ?? null
+    replaySpecs.find(r => (f.replaySpecId && r.id === f.replaySpecId) || r.findingId === f.id) ??
+    null
   const retests = retestRuns
     .filter(r => r.findingId === f.id)
     .sort((a, b) => b.createdAt - a.createdAt)

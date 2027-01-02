@@ -14,7 +14,10 @@ export type SessionState = WorkerSessionPollState<WorkerSessionData> & { retry: 
 
 /** Live transcript reads never cancel on SSE ticks; see `createWorkerSessionPoller`. */
 export function useWorkerSession(runId: string, a: Assignment | undefined): SessionState {
-  const [s, setS] = useState<WorkerSessionPollState<WorkerSessionData>>({ last: null, loading: true })
+  const [s, setS] = useState<WorkerSessionPollState<WorkerSessionData>>({
+    last: null,
+    loading: true,
+  })
   const poller = useRef<WorkerSessionPoller | null>(null)
   useEffect(() => {
     const p = createWorkerSessionPoller(
