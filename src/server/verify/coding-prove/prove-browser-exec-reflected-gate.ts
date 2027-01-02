@@ -3,6 +3,8 @@
  * the probe with the nonce swapped for a same-length inert mint. A control that still attests, or cannot run
  * conclusively, rejects the round. One the page stayed wholly silent on is also a clean render of the probe's page the
  * host itself watched settle, so it stands as the clean twin of a round that tagged none; the kernel judges it like any other.
+ * Where the page ran the inert copy and routes on the client, the host's plain replay of the probe stands in instead
+ * (`prove-browser-exec-plain-replay.ts`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
@@ -21,14 +23,21 @@ import {
   type InertControlReject,
   type ReflectedInertControl,
 } from './prove-browser-exec-twin-controls.ts'
+import { plainReplayTwinOf } from './prove-browser-exec-plain-replay.ts'
 import type { BrowserAttestationRecord, RoundState } from './prove-round-state.ts'
 
-/** `passed` also when the gate does not apply (`inertTwin: null`): the judge then rejects its own custody gaps. */
+/**
+ * `passed` also when the gate does not apply (no twin): the judge then rejects its own custody gaps. `hostTwin` is asked
+ * only for a round without a control of its own, so no page is opened for one that has it.
+ */
 export type ReflectedInertGate =
   | { readonly kind: 'failed'; readonly reject: InertControlReject }
-  | { readonly kind: 'passed'; readonly inertTwin: BrowserAttestationRecord | null }
+  | {
+      readonly kind: 'passed'
+      readonly hostTwin: () => Promise<BrowserAttestationRecord | null>
+    }
 
-const PASSED_WITHOUT_TWIN: ReflectedInertGate = { kind: 'passed', inertTwin: null }
+const PASSED_WITHOUT_TWIN: ReflectedInertGate = { kind: 'passed', hostTwin: async () => null }
 
 /**
  * The clean twin a passed control supplies. `silent` only says no call carried the armed nonce: a page that ran the inert
@@ -72,7 +81,11 @@ export async function reflectedInertGate(
     return PASSED_WITHOUT_TWIN
   const control = await reflectedInertControlOf(probe, mint.nonce, browser)
   const reject = inertControlReject(control)
-  return reject === null
-    ? { kind: 'passed', inertTwin: inertTwinOf(state, control, browser) }
-    : { kind: 'failed', reject }
+  if (reject !== null) return { kind: 'failed', reject }
+  const inertTwin = inertTwinOf(state, control, browser)
+  const hostTwin = async () =>
+    inertTwin === null && control.kind === 'silent' && browser.kind === 'bound'
+      ? plainReplayTwinOf(state, probe, control.render, browser)
+      : inertTwin
+  return { kind: 'passed', hostTwin }
 }

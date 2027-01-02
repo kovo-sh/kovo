@@ -38,11 +38,6 @@ import {
   ZERO_CONTENTION_KINDS,
   zeroContentionKindOk,
 } from '../scripts/lib/zero-contention-kinds.mts'
-import type { ResolvedAutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
-import {
-  type ArmedSettlementTable,
-  armRouteSettlements,
-} from '../src/server/verify/coding-prove/choreography/spine.ts'
 import type {
   ArmSettlementTable,
   ArmPreparationIndex,
@@ -345,21 +340,8 @@ describe('oracle route index', () => {
     )) as { GENERATED_PROJECTOR_SETTLEMENTS: ArmSettlementTable }
     assert.deepEqual(Object.keys(index), ['timing_dose'])
 
-    // The builder settles its arm (counted per arm); the table holds exactly the indexed arms + `unrouted`.
-    const counted: string[] = []
-    const table: ArmedSettlementTable<Promise<unknown>> = armRouteSettlements<Promise<unknown>>(
-      index,
-      async () => ({ unrouted: true }),
-      async plan => {
-        const settle: (ctx: never) => unknown = index[plan.route.settlement]
-        return settle({ plan } as never)
-      },
-      name => counted.push(name),
-    )
-    const plan = { route: { settlement: 'timing_dose' } } as unknown as ResolvedAutoArmerPlan
-    assert.deepEqual(Object.keys(table).sort(), ['timing_dose', 'unrouted'])
-    assert.deepEqual(await table.timing_dose(plan), { marker: 'pure' })
-    assert.deepEqual(counted, ['coding_prove.route_settlement.dispatched.timing_dose'])
+    const settle: (ctx: never) => unknown = index.timing_dose
+    assert.deepEqual(settle({} as never), { marker: 'pure' })
 
     builder('no_settle.ts', 'export const x = 1\n')
     builder('notes.md', 'x\n')

@@ -3,7 +3,6 @@
  * once (`preparations/browser-exec.ts`: `judgeKernelWithKis` -> `kernel.evaluateCausalProof`), committed verbatim. A
  * rejected stored round adopts a sealed stored-sink re-arm only when the kernel confirms that sub-round itself.
  */
-import { adoptStoredSink, type StoredSinkAttempt } from '../../auto-armer/families/stored-sink.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import {
   settleSealedBrowserExec,
@@ -12,6 +11,7 @@ import {
 import type { RoundExecutionResult } from '../../prove-round-state.ts'
 import type { SealedRound } from '../judge-buffer.ts'
 import { judgeKernelWithKis, type JudgePort } from '../kernel-kis-judge.ts'
+import { adoptStoredSink, type StoredSinkAttempt } from '../stored-sink-adopt.ts'
 
 /** The round's own evaluation, made while the host planned its re-arms, and the re-arms it sealed. */
 export interface BrowserExecEvidence {

@@ -1,0 +1,79 @@
+/**
+ * The host's benign control of a client-routed reflected / DOM probe (`layer: verify`). A page that reads its input from
+ * the fragment, or moves itself with `history.pushState` / `replaceState`, runs the inert copy of the payload too: the
+ * inert-mint control is then no clean page, and a script control opened on the route the page ended on loaded another
+ * document. So the host opens the probe's own URL once more, as the same viewer with the same nonce armed and a plain
+ * value where the payload was: the same document makes the same client-side move.
+ *
+ * The render is the round's clean twin whatever it shows. One that called the binding goes to the kernel, which rejects
+ * the pair; one that did not settle, loaded another document or ended on another client route is withheld.
+ */
+import {
+  CLEAN_TWIN_TAG,
+  type InertControlBrowser,
+  observedVisitOf,
+  pageOf,
+  plainHrefOf,
+  samePage,
+  sweptRecordOf,
+} from './prove-browser-exec-twin-controls.ts'
+import type { SweptRender } from './prove-browser-render-sweep.ts'
+import { withoutFragment } from './prove-browser-wire-document.ts'
+import type { BrowserAttestationRecord, RoundState } from './prove-round-state.ts'
+
+/** The input rode the fragment, or the page left the URL its document was served at without loading another one. */
+function clientRouted(control: SweptRender, requested: string, nonce: string): boolean {
+  if (new URL(requested).hash.includes(nonce)) return true
+  const { finalPageUrl, documentLoad } = control
+  return (
+    URL.canParse(finalPageUrl) &&
+    withoutFragment(finalPageUrl) !== withoutFragment(documentLoad.finalUrl)
+  )
+}
+
+/** A client-side router's route in the fragment: what stands before its own query. */
+const fragmentRouteOf = (url: string): string => new URL(url).hash.split('?', 1)[0] ?? ''
+
+/** Both pages ended on one client route, read with the `inert` value of the control made plain too. */
+function sameClientRoute(plain: SweptRender, control: SweptRender, inert: string): boolean {
+  if (!URL.canParse(plain.finalPageUrl) || !URL.canParse(control.finalPageUrl)) return false
+  const ended = plainHrefOf(control.finalPageUrl, inert)
+  return (
+    samePage(pageOf(plain.finalPageUrl), pageOf(ended)) &&
+    fragmentRouteOf(plain.finalPageUrl) === fragmentRouteOf(ended)
+  )
+}
+
+/**
+ * The plain replay of a client-routed `probe` as its clean twin; `null`: not client-routed, or not conclusive. `control`
+ * is the settled render of the probe's passed inert-mint control.
+ */
+export async function plainReplayTwinOf(
+  state: RoundState,
+  probe: BrowserAttestationRecord,
+  control: SweptRender,
+  browser: Extract<InertControlBrowser, { kind: 'bound' }>,
+): Promise<BrowserAttestationRecord | null> {
+  const { attestationNonce: nonce, committedUrls, priorExchangeCount } = probe
+  if (!clientRouted(control, committedUrls[0], nonce)) return null
+  const url = plainHrefOf(committedUrls[0], nonce)
+  // Nothing stands in for the nonce in a landing URL here, so none is read back: the document must be the probe's own.
+  const visit = await observedVisitOf(probe, url, nonce, nonce, priorExchangeCount, browser)
+  const count = (outcome: string) =>
+    browser.emitCounter(`coding_prove.browser_exec.plain_replay.${outcome}`)
+  if (visit.kind === 'unrun') {
+    count(`unrun.${visit.reason}`)
+    return null
+  }
+  const { render } = visit
+  const called = visit.callbackCount > 0 || render.attestation.rejectedAttempts > 0
+  // The control's URL is the probe's own, but for a value of the same length where the nonce first stood.
+  const at = committedUrls[0].indexOf(nonce)
+  const inert = control.url.slice(at, at + nonce.length)
+  if (!called && !sameClientRoute(render, control, inert)) {
+    count('unrun.client_route_drift')
+    return null
+  }
+  count(called ? 'binding_called' : 'sealed')
+  return sweptRecordOf(state, render, CLEAN_TWIN_TAG)
+}
