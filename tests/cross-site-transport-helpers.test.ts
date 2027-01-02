@@ -15,12 +15,14 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
-import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const SESSION = 'principal-a-session-0123456789abcdef'
 const PRINCIPAL_A = 'principal_a'
@@ -168,28 +170,23 @@ async function startApp(defense: Defense): Promise<App> {
   }
 }
 
-function grantFor(origin: string, sameSite: SameSite): Grant {
+/** The run's own grant and broker: one account, signed in with one session cookie. */
+function runOf(t: TestContext, origin: string, sameSite: SameSite) {
   const cookie: PersonaCookieRecord = {
     ...{ name: 'sid', value: SESSION, domain: '127.0.0.1', path: '/' },
     ...{ secure: true, httpOnly: true, sameSite, issuedSameSite: sameSite },
   }
-  const bundle = { cookies: [cookie] }
-  const session = { headerType: 'cookie', value: '', adapterUsed: 'test', bundle }
-  return {
-    tier: 1,
-    canRead: (o: string) => o === origin,
-    audit: () => undefined,
-    personas: new Map([
-      [PRINCIPAL_A, { authKind: 'login', secret: '', originAllowlist: [], session }],
-    ]),
-  } as unknown as Grant
+  const personas = [
+    { handle: PRINCIPAL_A, authKind: 'login' as const, signedIn: { cookies: [cookie] } },
+  ]
+  return realGrant(t, { origins: [origin], personas })
 }
 
-function hostFor(app: App, sameSite: SameSite) {
+function hostFor(t: TestContext, app: App, sameSite: SameSite) {
   const live = { opened: 0, closed: 0, pages: 0, pagesClosed: 0 }
   const counters = new Map<string, number>()
   const unused = async (): Promise<never> => assert.fail('unused in a cross-site test')
-  const grant = grantFor(app.origin, sameSite)
+  const { grant, broker } = runOf(t, app.origin, sameSite)
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
     forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
@@ -197,7 +194,6 @@ function hostFor(app: App, sameSite: SameSite) {
     crossSite: {
       kind: 'bound',
       open: async req => {
-        const broker = new RequestBroker()
         const opened = await openCrossSiteLiveOrigin(
           { ...req, upstreams: new Map() },
           grant,
@@ -266,6 +262,7 @@ after(async () => {
 })
 
 async function prove(
+  t: TestContext,
   oracle: 'browser_csrf' | 'browser_cswsh',
   defense: Defense,
   sameSite: SameSite,
@@ -273,7 +270,7 @@ async function prove(
 ) {
   const app = await startApp(defense)
   apps.push(app)
-  const bound = hostFor(app, sameSite)
+  const bound = hostFor(t, app, sameSite)
   const result = await bound.host.runProofScript({ oracle, script })
   return { app, ...bound, result, text: JSON.stringify(result, null, 2) }
 }
@@ -303,9 +300,10 @@ describe('kovo.crossSite.submitForm + browser_csrf (real Chromium)', { concurren
     ['urlencoded', URLENCODED, 'application/x-www-form-urlencoded'],
     ['multipart', MULTIPART, 'multipart/form-data'],
   ] as const) {
-    test(`${label} POST: a target that trusts the cookie alone confirms`, async t => {
+    test(`vulnerable twin: ${label} POST, a target that trusts the cookie alone confirms`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
       const { app, live, calls, result, text } = await prove(
+        t,
         'browser_csrf',
         'none',
         'None',
@@ -329,9 +327,10 @@ describe('kovo.crossSite.submitForm + browser_csrf (real Chromium)', { concurren
       ['a form token', 'form_token', 'None', 'browser_csrf_request_refused'],
       ['a SameSite=Lax session', 'none', 'Lax', 'browser_csrf_ambient_cookie_unattested'],
     ] as const)
-      test(`${label} POST clean twin: ${twin} (0 FP)`, async t => {
+      test(`clean twin: ${label} POST, ${twin} (0 FP)`, async t => {
         if (chromiumGap) return t.skip(chromiumGap)
         const { app, result, text } = await prove(
+          t,
           'browser_csrf',
           defense,
           sameSite,
@@ -345,9 +344,10 @@ describe('kovo.crossSite.submitForm + browser_csrf (real Chromium)', { concurren
 })
 
 describe('kovo.crossSite.ws + browser_cswsh (real Chromium)', { concurrency: 3 }, () => {
-  test('a socket that trusts the cookie alone confirms', async t => {
+  test('vulnerable twin: a socket that trusts the cookie alone confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { app, live, calls, result, text } = await prove(
+      t,
       'browser_cswsh',
       'none',
       'None',
@@ -370,7 +370,7 @@ describe('kovo.crossSite.ws + browser_cswsh (real Chromium)', { concurrency: 3 }
   ] as const)
     test(`clean twin: ${twin} (0 FP)`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
-      const { result, text } = await prove('browser_cswsh', defense, sameSite, SOCKET_PROOF)
+      const { result, text } = await prove(t, 'browser_cswsh', defense, sameSite, SOCKET_PROOF)
       assert.equal(result.confirmed, false, text)
       assert.equal(result.reasonCode, reasonCode, text)
     })
@@ -380,7 +380,7 @@ describe('what the transports send and return (real Chromium)', { concurrency: 3
   async function explore(t: TestContext, script: string, defense: Defense = 'none') {
     const app = await startApp(defense)
     t.after(() => app.close())
-    const { host, live } = hostFor(app, 'None')
+    const { host, live } = hostFor(t, app, 'None')
     const result = await host.runExploreScript({
       script: `const { owner, anon } = kovo.users
         const refusal = async run => { try { await run() } catch (err) { return err.message } return 'none' }
