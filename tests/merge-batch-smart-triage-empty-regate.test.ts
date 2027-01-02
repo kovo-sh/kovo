@@ -92,6 +92,7 @@ async function runBatch(
   stateDir: string,
   gate: GateFn,
   pool: 'busy' | 'room' = 'busy',
+  more: object = {},
 ) {
   const realWrite = process.stderr.write
   process.stderr.write = (() => true) as typeof process.stderr.write
@@ -114,6 +115,7 @@ async function runBatch(
         rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
         rerunChecksOnBase: async () => ({ kind: 'conclusive', value: { failing: new Map() } }),
         smartTriageModel: culpritModel,
+        ...more,
       },
     )
     return { s, status: (b: string) => s.results.find((r: Row) => r.branch === b)?.status }
@@ -177,7 +179,10 @@ test('rest lands green, then the culprit conflicts with the landed base: CONFLIC
       ? { ok: true, logPath, gatedTip: landedTip }
       : { ok: false, logPath }
   }
-  const { s, status } = await runBatch(repo, stateDir, gate)
+  // That tip holds a commit of no member, which the real member reviews never let land: they are not what this is about.
+  const pass = async () => ({ kind: 'pass', ok: true, note: '' })
+  const memberReviews = { member: pass, tip: pass }
+  const { s, status } = await runBatch(repo, stateDir, gate, 'busy', { memberReviews })
   assert.deepEqual(
     gated,
     [['culprit', 'rest'], ['rest']],

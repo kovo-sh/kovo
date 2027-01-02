@@ -184,10 +184,11 @@ export function createLandGroup(
           set(tickets[0].name, 'BLOCKED_KERNEL_REVIEW', tickets[0].sha, note)
           return
         }
-        // The preflight of the base it lands on says who leaves and settles those; the others go on together.
+        // The preflight of the base it lands on, told what this tip makes kernel, says who leaves and settles those; the
+        // others go on together.
         say(`merge-batch: ${note}; asking each of ${tickets.length} members again`)
         const carry = res.group.filter(b => b.carry)
-        const ready = await admit(tickets, carry[0]?.sha ?? state.base)
+        const ready = await admit(tickets, carry[0]?.sha ?? state.base, res.tip)
         if (!ready.length) return
         // Everybody passes there: only this composition is refused, so the group gets smaller instead.
         if (ready.length === tickets.length) return bisect(ready, externalRetries)

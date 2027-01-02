@@ -25,7 +25,7 @@ import {
   type SetRow,
   short,
 } from './merge-batch-run-state.mts'
-import type { MemberReviews } from './merge-batch-member-reviews.mts'
+import { kernelOnceLanded, type MemberReviews } from './merge-batch-member-reviews.mts'
 import { batchConflictMessage } from './merge-conflict-message.mts'
 import {
   assertNever,
@@ -56,6 +56,7 @@ type ComposedStep =
       /** The reviewed range is exactly `pre..tip`. */
       readonly pre: string
       readonly tip: string
+      readonly alsoKernel: readonly string[]
       readonly answer: Promise<TrainKernelReview>
     }
 
@@ -137,10 +138,14 @@ export function createPreflight(d: {
         ancestry: (a, b) => ancestry(repo, a, b),
       },
     )
-    return admit(resolved, base)
+    return admit(resolved, base, null)
   }
-  /** The same for members whose heads are known. */
-  async function admit(members: readonly Member[], base: string): Promise<Member[]> {
+  /** The same for members whose heads are known. `landing`: their tip that was refused; what it lists is kernel here too. */
+  async function admit(
+    members: readonly Member[],
+    base: string,
+    landing: string | null,
+  ): Promise<Member[]> {
     // Lead (critical / drum) members compose first: a conflicting piggybacked ticket is the one deferred (merge-batch-piggyback.mts).
     const pending = leadsFirst(
         members.filter(staleRevertClear(base)).filter(upstreamsLanded(base)),
@@ -153,7 +158,7 @@ export function createPreflight(d: {
     try {
       git(repo, ['worktree', 'add', '--quiet', '--detach', wt, base])
       for (let rest: readonly Member[] = pending; rest.length;)
-        rest = await composeAndCheck(wt, base, rest, ready)
+        rest = await composeAndCheck(wt, base, landing, rest, ready)
     } finally {
       git(repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
       rmSync(wt, { recursive: true, force: true })
@@ -169,6 +174,7 @@ export function createPreflight(d: {
   async function composeAndCheck(
     wt: string,
     base: string,
+    landing: string | null,
     members: readonly Member[],
     ready: Member[],
   ): Promise<readonly Member[]> {
@@ -192,9 +198,11 @@ export function createPreflight(d: {
           continue
         }
         const tip = head()
-        const answer = checks.start({ base, ahead: [...ahead], member, pre, tip })
+        const alsoKernel = landing ? kernelOnceLanded(repo, { pre, tip }, landing) : []
+        const step = { member, pre, tip, alsoKernel }
+        const answer = checks.start({ base, ahead: [...ahead], ...step })
         ahead.push(member.sha)
-        steps.push({ kind: 'checking', member, pre, tip, answer })
+        steps.push({ kind: 'checking', ...step, answer })
       }
       for (const [i, s] of steps.entries()) {
         if (s.kind === 'unmerged') {
@@ -257,6 +265,7 @@ export function createPreflight(d: {
           worktree: wt,
           startBase: base,
           pre: s.pre,
+          alsoKernel: s.alsoKernel,
           member: b,
           env: idEnv,
           note: review.note,

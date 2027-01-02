@@ -103,6 +103,8 @@ export type KernelReview = (
     readonly repo: string
     readonly base: string
     readonly branch: string
+    /** Files the landing makes kernel (merge-batch-member-reviews.mts `kernelOnceLanded`). */
+    readonly alsoKernel: readonly string[]
     /** Ends the review without a verdict (null: a solo re-check of the preflight runs to its end). */
     readonly stop: AbortSignal | null
   },

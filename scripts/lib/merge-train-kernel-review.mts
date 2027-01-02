@@ -23,6 +23,8 @@
  *
  * Range CLI (merge-stream.sh run_kernel_review + merge-batch `defaultKernelReview`):
  *   node scripts/lib/merge-train-kernel-review.mts (--root <worktree> | --repo <repo> --commit <sha>) --base <sha> [--json]
+ *     [--also-kernel <path>]...
+ *   `--also-kernel`: a file the tip that lands lists as kernel; a change of it in the range is reviewed as one.
  *   `--commit` reviews `<base>..<sha>` of `<repo>` with nothing checked out, unless the checker runs on this host.
  *   Exit 0 only on an ok verdict; otherwise the reason is printed and the exit code comes from the fault-kind table
  *   (merge-infra-verdict outcomeExitCode): 1 on a violation, INFRA_FAULT_EXIT (75) when the review never ran.
@@ -310,10 +312,11 @@ function reviewedTree(argv: readonly string[]): ReviewedTree {
 /** Range CLI: always the checker beside this module (BH16-01), never the candidate worktree's copy. */
 function rangeCli(argv: readonly string[]): number {
   const base = requiredArg(argv, '--base')
+  const also = argv.filter((_, i) => argv[i - 1] === '--also-kernel')
   const verdict = reviewCandidateRange({
     ...reviewedTree(argv),
     base,
-    isSpecial: isTrainSpecialPath,
+    isSpecial: p => isTrainSpecialPath(p) || also.includes(p),
   })
   if (argv.includes('--json')) process.stdout.write(`${JSON.stringify(verdict)}\n`)
   else if (verdict.ok) process.stdout.write('kernel review: ok\n')

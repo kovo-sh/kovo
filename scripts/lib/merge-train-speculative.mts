@@ -351,6 +351,8 @@ export interface SpeculativeIo {
     repo: string,
     baseSha: string,
     branches: readonly TipBranch[],
+    /** Ends a review the composition waits for; it then rejects. */
+    stop: AbortSignal,
   ) => BuiltCandidate | Promise<BuiltCandidate>
   readonly revParse: (repo: string, ref: string) => string
   readonly treeOf: (repo: string, sha: string) => string
@@ -394,6 +396,23 @@ interface Speculation {
   /** Aborted when its verdict can no longer be used (`GateRequest.dropped`). */
   readonly dropped: AbortController
 }
+/** One candidate's composition: it may wait for a review (merge-batch-member-reviews.mts `withoutUnreviewed`). */
+interface Compose {
+  /** The commit it composes on; null before it starts. */
+  onSha: string | null
+  /** Ends that review once nothing can use the candidate; without effect on one that is built. */
+  readonly stop: AbortController
+}
+const newCompose = (): Compose => ({ onSha: null, stop: new AbortController() })
+/** A started speculation. */
+interface Pending {
+  readonly compose: Compose
+  readonly outcome: Promise<SpecOutcome>
+}
+const settledAs = (spec: Speculation | null): Pending => ({
+  compose: newCompose(),
+  outcome: Promise.resolve({ ok: true, spec }),
+})
 /** A speculative / stacked gate's clock (`settledAt` is set once its verdict settles, any verdict). */
 type SpecGateClock = { readonly startedAt: number | null; settledAt: number | null }
 /** LANDING_TIMING claim window of a pass reusing `spec` (null: none gated) once the batches ahead settled. */
@@ -494,6 +513,7 @@ export async function runSpeculativeBatches(
     on: StackBase,
     until: Promise<unknown>,
     head: readonly QueueClaim[],
+    compose: Compose,
   ) {
     const onSha = on.tip
     let done = false
@@ -565,7 +585,7 @@ export async function runSpeculativeBatches(
         return null
       }
       try {
-        return await gateCandidate(k, stackOn(on, `gate=${k}`, log), claims)
+        return await gateCandidate(k, stackOn(on, `gate=${k}`, log), claims, compose)
       } catch (err) {
         io.queue.releaseClaims(claims, queueOpts) // never leave the dequeued batch claimed by a failed speculation
         throw err
@@ -577,10 +597,19 @@ export async function runSpeculativeBatches(
     k: number,
     onSha: string,
     claims: readonly QueueClaim[],
+    compose: Compose,
     tag = `SPECULATIVE gate=${k}`,
   ): Promise<Speculation> {
     const tipBranches = claims.map(c => ({ name: c.branch, sha: c.sha }))
-    const built = await io.buildTip(o.repo, onSha, tipBranches)
+    const { stop } = compose
+    compose.onSha = onSha
+    let built: BuiltCandidate
+    try {
+      built = await io.buildTip(o.repo, onSha, tipBranches, stop.signal)
+    } catch (err) {
+      if (!stop.signal.aborted) throw err
+      return unbuilt(k, claims, onSha)
+    }
     if (!built.included.length || built.tip === onSha) return unbuilt(k, claims, onSha) // the head pass settles them
     const branches = built.included.map(b => b.name)
     const tree = io.treeOf(o.repo, built.tip)
@@ -666,14 +695,17 @@ export async function runSpeculativeBatches(
     on: StackBase,
     until: Promise<unknown>,
     headClaims: readonly QueueClaim[],
-  ): Promise<SpecOutcome> =>
-    speculate(k, on, until, headClaims).then(
-      spec => ({ ok: true, spec }),
-      (error: unknown) => ({ ok: false, k, onSha: on.tip, error }),
+  ): Pending => {
+    const compose = newCompose()
+    const outcome = speculate(k, on, until, headClaims, compose).then(
+      (spec): SpecOutcome => ({ ok: true, spec }),
+      (error: unknown): SpecOutcome => ({ ok: false, k, onSha: on.tip, error }),
     )
+    return { compose, outcome }
+  }
   /** Consume a stored outcome: a failed speculation is surfaced here and means "no speculative batch". */
-  const consume = async (pending: Promise<SpecOutcome>): Promise<Speculation | null> => {
-    const r = await pending
+  const consume = async (pending: Pending): Promise<Speculation | null> => {
+    const r = await pending.outcome
     if (r.ok) return r.spec
     log(`SPECULATE_FAILED reason=${JSON.stringify(errText(r.error))} gate=${r.k} on=${r.onSha}`)
     return null
@@ -725,15 +757,20 @@ export async function runSpeculativeBatches(
         : req.baseSha !== stacked.onSha
           ? `reason=head_not_landed on=${stacked.onSha}`
           : `reason=tree_changed on=${stacked.onSha}`
-  const laneIo = (on: StackBase) => ({
+  const laneIo = (on: StackBase, headSettled: Promise<unknown>) => ({
     criticalClaimable: () => io.queue.criticalClaimable(queueOpts.file, 'emergency'),
     claimCritical: () =>
       io.queue.dequeueReadyBatch({ ...queueOpts, criticalOnly: 'emergency', max: 1 }),
     // A dry run never lands the head: the stacked candidate could never be reused, so the pass gates solo.
-    stack: (claims: readonly QueueClaim[]) =>
-      o.dryRun
-        ? null
-        : gateCandidate(0, stackOn(on, 'gate=critical', log), claims, 'CRITICAL_LANE stacked'),
+    stack: (claims: readonly QueueClaim[]) => {
+      if (o.dryRun) return null
+      const compose = newCompose()
+      void headSettled.then(() => {
+        if (compose.onSha !== io.revParse(o.repo, o.base)) compose.stop.abort() // the pass gates it alone
+      })
+      const onSha = stackOn(on, 'gate=critical', log)
+      return gateCandidate(0, onSha, claims, compose, 'CRITICAL_LANE stacked')
+    },
     runPass: criticalPass,
     settle: (claims: readonly QueueClaim[], s: BatchSummary) => void settlePass(claims, s),
     release: (claims: readonly QueueClaim[]) => io.queue.releaseClaims(claims, queueOpts),
@@ -780,6 +817,15 @@ export async function runSpeculativeBatches(
     return claims
   }
 
+  /** Was every head of the pass red on timing evidence alone, and re-queued? */
+  const timingOnlyRed = (last: Pass): boolean => {
+    const rows = new Map(last.s.results.map(r => [r.branch, r]))
+    return last.claims.every(c => {
+      const path = rows.get(c.branch)?.logPath
+      if (!last.settled.requeued.includes(c.branch) || !path || !existsSync(path)) return false
+      return timingOnlyGateLog(readFileSync(path, 'utf8'))
+    })
+  }
   /**
    * SPECULATIVE_KEEP (module doc): the head's exact tickets re-claimed for an immediate re-gate when `last` (the head
    * pass, main unmoved since its gate) re-queued every head on timing evidence alone and `spec` PASSED; else null. A
@@ -789,12 +835,7 @@ export async function runSpeculativeBatches(
     spec: Speculation,
     last: Pass,
   ): Promise<readonly QueueClaim[] | null> => {
-    if (!spec.result || !last.claims.every(c => last.settled.requeued.includes(c.branch)))
-      return null
-    const rows = new Map(last.s.results.map(r => [r.branch, r]))
-    const timingOnly = (path: string | undefined) =>
-      !!path && existsSync(path) && timingOnlyGateLog(readFileSync(path, 'utf8'))
-    if (!last.claims.every(c => timingOnly(rows.get(c.branch)?.logPath))) return null
+    if (!spec.result || !timingOnlyRed(last)) return null
     const yields = () =>
       fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${spec.k}`) ||
       codeStale(`PIPELINE_END reason=code_stale gate=${spec.k}`)
@@ -828,7 +869,7 @@ export async function runSpeculativeBatches(
     // A kept candidate (SPECULATIVE_KEEP) is this re-gated head's speculation: nothing new stacks beside it.
     const keptSpec = kept
     kept = null
-    let next: Promise<SpecOutcome> = Promise.resolve({ ok: true, spec: keptSpec })
+    let next = settledAs(keptSpec)
     let headGateBase: string | null = null
     let lane: Promise<CriticalLaneEnd | null> = Promise.resolve(null) // never rejects (fault = logged outcome)
     let headDone: () => void = () => {}
@@ -845,11 +886,12 @@ export async function runSpeculativeBatches(
      */
     const releaseStacked = (why: 'head_gate_red' | 'head_refused'): Promise<void> =>
       (released.by ??= (async () => {
+        if (next.compose.onSha === headOn?.tip) next.compose.stop.abort()
         const stacked = await consume(next)
         if (stacked === null || stacked.onSha !== headOn?.tip) return
         doomed = Promise.all([doomed, drain(stacked)])
         discard(stacked, why) // a throw (the queue lock stayed busy) leaves it to the end of the pass
-        next = Promise.resolve({ ok: true, spec: null })
+        next = settledAs(null)
       })().catch((err: unknown) => {
         released.by = null
         throw err
@@ -917,7 +959,7 @@ export async function runSpeculativeBatches(
           headOn = on
           if (!hit) dropUnused() // later gates of the pass only hold fewer or other members, or another base
           if (!keptSpec) next = startSpeculation(k + 1, on, headSettled, head)
-          lane = runCriticalLane(head, headSettled, seen, laneIo(on)) // the head holds the merge lock from here on
+          lane = runCriticalLane(head, headSettled, seen, laneIo(on, headSettled)) // the head holds the merge lock from here on
         }
         first = false
         return run
@@ -950,6 +992,7 @@ export async function runSpeculativeBatches(
       }
       cleanup('release_head', () => io.queue.releaseClaims([...head, ...joined], queueOpts))
       await Promise.allSettled([released.by])
+      next.compose.stop.abort()
       const pending = await consume(next)
       if (pending) {
         cleanup('discard_speculative', () => discard(pending, 'head_pass_error'))
@@ -963,6 +1006,8 @@ export async function runSpeculativeBatches(
     await Promise.allSettled([released.by]) // a release in flight still decides what `next` holds
     await doomed // nor beside a dropped candidate's gate
     const settledAt = Date.now() // the batches ahead of the next head have settled
+    const useless = next.compose.onSha !== io.revParse(o.repo, o.base)
+    if (useless && (s.landings || !timingOnlyRed(settledHead))) next.compose.stop.abort()
     const spec = await consume(next)
     if (spec) {
       const actual = io.revParse(o.repo, o.base)

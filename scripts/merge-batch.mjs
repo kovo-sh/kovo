@@ -166,7 +166,7 @@ export function consumeMergeHookEnv(push, env = process.env) {
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
  *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local', onStarted, shardRequest }) => Promise<{ ok, unavailable?,
  *     host?, logPath?, placeMs? }> (onStarted(): the gate child is running -> the tip's post-gate checks start beside it)
- *   kernelReview({ kind: 'commit', repo, commit, base, branch, stop }) => TrainKernelReview | { ok, note? } (one branch's own
+ *   kernelReview({ kind: 'commit', repo, commit, base, branch, alsoKernel, stop }) => TrainKernelReview | { ok, note? } (one branch's own
  *     step, at the preflight and on every landing tip; an `infra_fault` = never ran -> GATE_UNAVAILABLE retry)
  *   memberReviews: MemberReviews (the queue cycle's, so a pass counts in all its runs; lib/merge-batch-member-reviews.mts)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;

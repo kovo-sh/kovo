@@ -50,6 +50,7 @@ import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { blobAt, gitOut } from './merge-infra-git.mts'
 import {
   exitStatus,
+  type FaultOutcome,
   faultOutcome,
   foldInfraVerdict,
   gateVerdict,
@@ -63,6 +64,7 @@ import {
   type RowToolOutcome,
   runGeneratedJsonCheck,
   runGeneratedJsonRegen,
+  toolFail,
   trackedRegenRows,
   withDetachedWorktree,
 } from './merge-train-manifest-conflict.mts'
@@ -620,6 +622,37 @@ export function normalizeGeneratedTip(opts: {
       }
     },
     err => failed(c, rows.map(r => r.path).join(','), err),
+  )
+}
+
+/**
+ * Are `files` of `tip` what the train's own rebuild gives for that tip (null)? Each must be a file the train regenerates,
+ * and its row's own check must pass on the tip.
+ */
+export function rebuiltFilesFault(o: {
+  readonly repo: string
+  readonly tip: string
+  readonly files: readonly string[]
+  readonly env: Env
+}): FaultOutcome | null {
+  const { repo, tip, files, env } = o
+  const rows = generatedJsonRegenCommands(env).filter(r => files.includes(r.path))
+  const other = files.filter(f => !rows.some(r => r.path === f))
+  if (other.length)
+    return { kind: 'violation', note: `no generated file, and of no member: ${other.join(', ')}` }
+  return withDetachedWorktree<FaultOutcome | null>(
+    repo,
+    tip,
+    env,
+    wt => {
+      linkWorktreeDeps(repo, wt)
+      for (const r of rows) {
+        const fail = toolFail(runGeneratedJsonCheck(r, wt, env, say))
+        if (fail) return fail
+      }
+      return null
+    },
+    err => faultOutcome('setup', err),
   )
 }
 

@@ -4,7 +4,8 @@
  * `Reviewed-by` trailers, corpus cases). A refusal seen on top of siblings is blamed on the
  * member only when it reproduces solo on `startBase`: a sibling-induced refusal re-queues (GATE_UNAVAILABLE, uncharged), since
  * the siblings may still fail their gate and never land. A member reviewed directly on `startBase` (the first one, or
- * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo.
+ * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo, unless one of its
+ * files is a kernel file only on the tip it would land with (`alsoKernel`), which its siblings decide.
  */
 import { preflightReviewStatus } from './merge-batch-gate-exit.mts'
 import { git } from './merge-batch-git.mts'
@@ -53,13 +54,14 @@ export type PreflightViolationDecision =
 
 /**
  * Settle a preflight review `violation` (`note`) of `member`, reviewed on `pre` in `worktree` (HEAD = `pre` on entry
- * and on return). When `pre` != `startBase`, the member is re-merged and re-reviewed solo on `startBase`.
+ * and on return). Unless it was solo there, the member is re-merged and re-reviewed solo on `startBase`.
  */
 export async function settlePreflightViolation(o: {
   readonly repo: string
   readonly worktree: string
   readonly startBase: string
   readonly pre: string
+  readonly alsoKernel: readonly string[]
   readonly member: Member
   readonly env: Record<string, string | undefined>
   readonly note: string
@@ -69,10 +71,12 @@ export async function settlePreflightViolation(o: {
     readonly commit: string
     readonly base: string
     readonly branch: string
+    readonly alsoKernel: readonly string[]
     readonly stop: null
   }) => KernelReviewResult | Promise<KernelReviewResult>
 }): Promise<PreflightViolationDecision> {
-  if (o.pre === o.startBase) return { kind: 'blocked', ...preflightReviewStatus({ note: o.note }) }
+  if (o.pre === o.startBase && !o.alsoKernel.length)
+    return { kind: 'blocked', ...preflightReviewStatus({ note: o.note }) }
   const requeue = (fault: InfraFault, why: string): PreflightViolationDecision => ({
     kind: 'requeue',
     fault,
@@ -112,6 +116,7 @@ export async function settlePreflightViolation(o: {
         commit: git(worktree, ['rev-parse', 'HEAD']).out,
         base: startBase,
         branch: member.name,
+        alsoKernel: [],
         stop: null,
       }),
     )

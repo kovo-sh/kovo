@@ -32,7 +32,7 @@ import { gitFaultRepo } from './helpers/git-fault-shim.ts'
 const lib = (name: string) => new URL(`../scripts/lib/${name}`, import.meta.url).href
 const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).href)) as {
   defaultKernelReview: (
-    o: ReviewedTree & { base: string },
+    o: ReviewedTree & { base: string; alsoKernel: readonly string[] },
     cli?: string,
   ) => Promise<TrainKernelReview>
   runMergeBatch: (
@@ -64,7 +64,10 @@ function stubCli(t: TestContext, body: string) {
   return cli
 }
 const review = (cli: string) =>
-  reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'base', cli, stop: null })
+  reviewRangeInChild({
+    ...{ kind: 'worktree', worktree: '/wt', base: 'base', alsoKernel: [] },
+    ...{ cli, stop: null },
+  })
 
 function captureStderr(t: TestContext) {
   const lines: string[] = []
@@ -175,7 +178,7 @@ test('a stopped consumer leaves no review child, even when it is SIGKILLed', asy
   )
   const src =
     `import { reviewRangeInChild } from ${JSON.stringify(lib('merge-train-kernel-review-child.mts'))}\n` +
-    `await reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
+    `await reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'b', alsoKernel: [], cli: ${JSON.stringify(cli)} })`
   const owners = new ProcessGroupSet()
   t.after(() => owners.reapAll())
   for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
@@ -202,6 +205,7 @@ test('the default review runs the real range CLI', async t => {
     kind: 'worktree',
     worktree: f.repo,
     base: 'no-such-rev',
+    alsoKernel: [],
   })
   assert.equal(r.kind, 'infra_fault')
   assert.match(r.note, /^could not read the candidate diff for R3-05/)
