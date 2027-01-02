@@ -27,6 +27,7 @@ import {
   type LegacyTemporalArm as WitnessedWireExchange,
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 type Ex = RawFactExchangeInput
 const corpus = <T>(id: string): T =>
@@ -173,7 +174,10 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
       witnessExchangeId: 'bypass',
     }
     return evaluateFieldScopeRls({
-      graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: [mint] }),
+      graph: buildEvidenceFactGraph({
+        exchanges: withAnonControl(exchanges, 'bypass'),
+        mintedCanaries: [mint],
+      }),
       claim,
     })
   }
@@ -231,7 +235,7 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
       ]
       return evaluateFieldScopeRls({
         graph: buildEvidenceFactGraph({
-          exchanges,
+          exchanges: withAnonControl(exchanges, 'bypass'),
           mintedCanaries: [
             {
               value: C,

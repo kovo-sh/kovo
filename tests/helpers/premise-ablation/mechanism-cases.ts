@@ -18,6 +18,7 @@ import type {
 } from '../../../src/server/kernel/oracles/anti-abuse-parity.ts'
 import { kernel } from './golden-metamorphs.ts'
 import { ORIGIN, T1, T2, verdictOf, type Raw, type Verdict } from './lattice-cases.ts'
+import { withAnonControl } from '../field-scope-anon-control.ts'
 
 // ---- K2a field-scope differential mask -------------------------------------------------------------------------
 export const K2A_CANARY = 'kovo_k2a_7c1e9b3f5a2d4e86b0'
@@ -171,19 +172,22 @@ export function k2aCases(): K2aCase[] {
   return [
     {
       id: 'k2a-graphql-nested-alias',
-      exchanges: [mint, priv, k2aMasked(3), nested, k2aMasked(5)],
+      exchanges: withAnonControl([mint, priv, k2aMasked(3), nested, k2aMasked(5)], 'bypass'),
       mints: [m],
       claim,
     },
     {
       id: 'k2a-graphql-mutation-returning',
-      exchanges: [mint, priv, k2aMasked(3), returning, k2aMasked(5)],
+      exchanges: withAnonControl([mint, priv, k2aMasked(3), returning, k2aMasked(5)], 'bypass'),
       mints: [m],
       claim,
     },
     {
       id: 'k2a-rest-export-read-bfla',
-      exchanges: [restMint, restPriv, restDenied(3), restBypass, restDenied(5)],
+      exchanges: withAnonControl(
+        [restMint, restPriv, restDenied(3), restBypass, restDenied(5)],
+        'bypass',
+      ),
       mints: [m],
       claim,
     },
