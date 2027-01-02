@@ -22,6 +22,7 @@ import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { claimHeldBy } from './kis-oracle-claim.ts'
 import { KIS_ARM_IDENTITY_SCHEMA_VERSION, kisArmIdentitySchemaOf } from './kis-arm-identity.ts'
 import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith, sanitizeKisArmsWith } from './kis-sanitize.ts'
@@ -376,11 +377,12 @@ export type KernelInputSnapshotV1 =
   | NoScenario<KisExchangeSnapshotV1 | KisHeaderContractSnapshotV1 | KisCausalSnapshotV3>
 /**
  * The oracle identity a capsule's gates, refutation, confirmation and lead speak for: a causal capsule's causal family
- * (every causal family persists under the one `causal_authz` tag), else the persisted oracle. The one reader: an
- * oracle-scoped check keyed on the raw `oracle` tag silently skips every causal capsule of that family.
+ * (every causal family persists under the one `causal_authz` tag), else the claim its persisted oracle holds
+ * (`claimHeldBy`: an AuthZ core seals under its own name). The one reader: an oracle-scoped check keyed on the raw
+ * `oracle` tag skips every causal capsule of that family, and reads a core's claim as one about any accounts.
  */
 export const kisOracleIdentityOf = (s: KernelInputSnapshotV1): string =>
-  s.causal !== undefined ? s.causal.family : s.oracle
+  s.causal !== undefined ? s.causal.family : claimHeldBy(s.oracle)
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown
   ? T & { readonly scenario?: never; readonly custody?: never }
