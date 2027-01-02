@@ -21,6 +21,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
+import type { BatchBand } from '../scripts/lib/merge-train-batch-size.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -63,7 +64,7 @@ interface Row {
 type Entry = Row & { sha: string; state: string; attempts: number }
 
 /** A temp queue dir holding `rows` (enqueue order = row order), queued unless a row says otherwise. */
-function queueOf(t: TestContext, rows: readonly Row[], sizes: { batchSize?: number } = {}) {
+function queueOf(t: TestContext, rows: readonly Row[], sizes: { batchBand?: BatchBand } = {}) {
   const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-unverified-head-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'merge-train-queue.json')
@@ -132,7 +133,7 @@ async function pipeline(
       { branch: 'agents/u', preEnqueue: UNVERIFIED },
       ...waiting.map(branch => ({ branch, preEnqueue: VERIFIED })),
     ],
-    { batchSize: SIZE },
+    { batchBand: { min: SIZE, max: SIZE } },
   )
   const heads: string[][] = []
   const specGates: string[][] = []

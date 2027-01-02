@@ -41,8 +41,7 @@ function changedPaths(repo: string, range: string): string[] | null {
 
 /**
  * Lane facts from the real `base...head` diff: `nonKernel` (fast lane), `trainTooling` (a non-kernel diff wholly
- * inside the merge-train tooling set: a requested `critical` is admitted, `lane.admitTicketLane`), `needsDocker` (its
- * landing runs a live-Docker suite: merge-stream.sh `run_docker_fidelity` decides; null: git could not say) and
+ * inside the merge-train tooling set: a requested `critical` is admitted, `lane.admitTicketLane`) and
  * `claimedP0s` (the `Fixes-post-merge:` ids of the `base..head` commits: an open one rides critical).
  * Every enqueuer of a real head computes them here (the DAG landing, the queue CLI, merge-train-requeue-moved-head.mts).
  */
@@ -53,7 +52,6 @@ export function branchLaneFacts(
 ): {
   readonly nonKernel: boolean
   readonly trainTooling: boolean
-  readonly needsDocker: boolean | null
   readonly claimedP0s: readonly string[]
 } {
   const changed = changedPaths(repo, `${base}...${head}`)
@@ -61,13 +59,15 @@ export function branchLaneFacts(
   return {
     nonKernel,
     trainTooling: nonKernel && lane.isTrainToolingDiff(changed),
-    needsDocker: branchNeedsDocker(repo, base, head),
     claimedP0s: claimedP0sOf(repo, base, head),
   }
 }
 
-/** The branch's own diff (from its merge base, never what main gained since) decides. */
-function branchNeedsDocker(repo: string, base: string, head: string): boolean | null {
+/**
+ * Does the landing of this branch run a live-Docker suite (merge-stream.sh `run_docker_fidelity` decides; null: no
+ * answer)? Asked of the branch's own diff, from its merge base, never of what main gained since.
+ */
+export function branchNeedsDocker(repo: string, base: string, head: string): boolean | null {
   const from = gitOut(repo, ['merge-base', base, head]).out
   const v = landingNeedsDocker(repo, from, head, process.env)
   if (v.kind === 'conclusive') return v.value === 'needs_docker'
