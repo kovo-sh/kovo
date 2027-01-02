@@ -9,7 +9,9 @@ import { echoViews } from '../../kernel/support/compute-expr-wire.ts'
 import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
 import type { HostEvalChallenge, HostEvalDelivery } from './prove-algebraic-eval-producer.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type { SettleSeriesRecord } from './prove-settle-poll.ts'
+import { sentInScriptPhase } from './prove-round-probe.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { reissuesRender } from './prove-stored-render-replay.ts'
 
 /** The first HTTP status that is a refusal, and the first that is a server error. */
 const HTTP_REFUSAL_FLOOR = 400
@@ -18,6 +20,8 @@ const HTTP_SERVER_ERROR_FLOOR = 500
 const ACCEPTED_STATUS = 202
 /** The slot of a body that no form, JSON or other decoder read. */
 const WHOLE_BODY_SLOT = 'body'
+
+type UploadRound = Pick<RoundState, 'exchanges' | 'settleSeries' | 'scriptPhase' | 'hasArmedTimer'>
 
 const readingsOf = (e: RecordedProveExchange): readonly string[] =>
   [e.responseBody, decodeHtmlCharRefs(e.responseBody, 'text')].flatMap(echoViews)
@@ -55,23 +59,47 @@ function keepsUpload(d: HostEvalDelivery, slot: string, content: string): boolea
 }
 
 /**
+ * The script waited for the app by itself: it armed a timer, or read the same page again after a store. Nothing says
+ * whether what it waited for came, unlike a `kovo.settle` series that ended `until_met`. A `beforeRead` belongs to the
+ * store that follows it, and the host's own later reads are no wait of the script.
+ */
+function hasWaitedByItself({
+  exchanges,
+  settleSeries,
+  scriptPhase,
+  hasArmedTimer,
+}: UploadRound): boolean {
+  if (hasArmedTimer) return true
+  const settled = new Set(
+    settleSeries.filter(s => s.outcome === 'until_met').flatMap(s => s.exchangeIds),
+  )
+  let reads: RecordedProveExchange[] | null = null
+  for (const e of exchanges) {
+    if (!sentInScriptPhase(scriptPhase, e)) continue
+    if (e.usedHandles.length > 0) {
+      reads = []
+      continue
+    }
+    if (reads === null || e.roleTag === 'beforeRead' || settled.has(e.exchangeId)) continue
+    if (reads.some(read => reissuesRender(read, e))) return true
+    reads.push(e)
+  }
+  return false
+}
+
+/**
  * `inert` only when the harmless control file and every file with code came back as they were sent, no answer of the round
  * holds a computed result, in any digit grouping, and the app failed on no request. A script that waited for the app to
- * run the file, and did not see its own condition come true, may have read the page too early.
+ * run the file, and did not see its own condition come true, may have read the page too early; so may one that waited by itself.
  */
 export function uploadedInputOf(
   slot: string,
   control: { readonly literal: string; readonly delivery: HostEvalDelivery },
   challenges: readonly HostEvalChallenge[],
   results: readonly string[],
-  {
-    exchanges,
-    settleSeries,
-  }: {
-    readonly exchanges: readonly RecordedProveExchange[]
-    readonly settleSeries: readonly Pick<SettleSeriesRecord, 'outcome'>[]
-  },
+  round: UploadRound,
 ): 'inert' | 'undecided' {
+  const { exchanges, settleSeries } = round
   const digits = exchanges.flatMap(readingsOf).map(digitsOf)
   const isInert =
     control.literal !== '' &&
@@ -79,6 +107,7 @@ export function uploadedInputOf(
     challenges.length > 0 &&
     challenges.every(c => keepsUpload(c.delivery, slot, c.expr)) &&
     settleSeries.every(s => s.outcome === 'until_met') &&
+    !hasWaitedByItself(round) &&
     !results.some(result => digits.some(text => text.includes(result))) &&
     !exchanges.some(e => e.status >= HTTP_SERVER_ERROR_FLOOR)
   return isInert ? 'inert' : 'undecided'

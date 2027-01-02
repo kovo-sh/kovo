@@ -36,7 +36,7 @@ import {
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from '../../prove-stored-created-id-remap.ts'
-import type { RecordedStoredStep } from '../../prove-stored-render-replay.ts'
+import { reissuesRender, type RecordedStoredStep } from '../../prove-stored-render-replay.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
@@ -544,10 +544,3 @@ function renderSeriesAfter(
   }
   return out
 }
-
-/** `b` re-sends `a`'s render verbatim (same persona, method, script-authored URL and body). */
-const reissuesRender = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
-  a.actorPersona === b.actorPersona &&
-  a.method === b.method &&
-  a.rawRequestUrl === b.rawRequestUrl &&
-  a.rawRequestBody === b.rawRequestBody

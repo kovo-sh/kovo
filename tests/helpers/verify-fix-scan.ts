@@ -45,6 +45,7 @@ interface Hit {
 /**
  * What the sign-in limit counts wrong passwords by. `address`: a gateway that counts every account together.
  * `address_until_next_account`: the same, and its hour is over when another account comes.
+ * `address_frees_one_place`: the same, and it frees one place when another account comes.
  * `account_others_broken`: an account, and the sign-in of every other account fails.
  */
 type SignInLimit =
@@ -52,6 +53,7 @@ type SignInLimit =
   | 'cookie'
   | 'address'
   | 'address_until_next_account'
+  | 'address_frees_one_place'
   | 'account_others_broken'
 
 /** What the app answers the `nth` upload (from 1) since the last confirmed proof. */
@@ -75,6 +77,7 @@ export const keepFile: UploadAnswer = file => ({ status: 200, body: file })
  * `isSignInLimited`: the sign-in answers 429 after five wrong passwords, counted by `signInLimit`. `isProfileLimited`:
  * another page answers 429. `isReportShut`: a gateway's limit for the report was used up before. `storeStatus`: the answer
  * to a file that is stored. `isWorkerSlow`: the page of a stored file still shows the file as it was sent.
+ * `queuedReads`: so do the first pages after each store.
  */
 async function startApp(t: TestContext) {
   const state = {
@@ -83,11 +86,14 @@ async function startApp(t: TestContext) {
       isReportShut: false,
       storeStatus: 201,
       isWorkerSlow: false,
+      queuedReads: 0,
       signInLimit: 'account' as SignInLimit,
     },
     upload: runFile,
   }
   let stored = ''
+  let readsOfStored = 0
+  let lastEmail = ''
   const hits: Hit[] = []
   const reads = new Map<string, number>()
   const sessions = new Set<string>()
@@ -127,11 +133,12 @@ async function startApp(t: TestContext) {
       }
       case 'POST /files':
         stored = raw
+        readsOfStored = 0
         return reply(state.storeStatus, { id: 1 })
       case 'GET /files/1': {
-        const { isWorkerSlow, upload } = state
-        const { status, body } = (isWorkerSlow ? keepFile : upload)(stored, 1)
-        return reply(status, body, { 'x-state': isWorkerSlow ? 'queued' : 'done' })
+        const isQueued = state.isWorkerSlow || ++readsOfStored <= state.queuedReads
+        const { status, body } = (isQueued ? keepFile : state.upload)(stored, 1)
+        return reply(status, body, { 'x-state': isQueued ? 'queued' : 'done' })
       }
       case 'GET /login':
         return reply(200, FORM, { 'set-cookie': `visit=${randomBytes(8).toString('hex')}; Path=/` })
@@ -143,6 +150,9 @@ async function startApp(t: TestContext) {
         const { signInLimit: by } = state
         if (by === 'account_others_broken' && email !== EMAIL) return reply(503, {})
         if (by === 'address_until_next_account' && email !== EMAIL) wrong.clear()
+        if (by === 'address_frees_one_place' && email !== EMAIL && lastEmail === EMAIL)
+          wrong.set('', LOCKED_AFTER - 1)
+        lastEmail = email
         const visit = /visit=([0-9a-f]+)/.exec(req.headers.cookie ?? '')?.[1] ?? ''
         const counted = by === 'cookie' ? visit : by.startsWith('address') ? '' : email
         const count = (wrong.get(counted) ?? 0) + (isRight ? 0 : 1)
@@ -239,9 +249,9 @@ export const passwordGuessing = (origin: string): ProofScriptInput => ({
 
 /**
  * A scan of the app. Its member account signed in through the app's login, which set the cookie `sid`. `hasOneSignIn`: the
- * project holds no second account of that login.
+ * project holds no second account of that login. `memberEmail`: the name the project holds for the member account.
  */
-export async function scanOf(t: TestContext, { hasOneSignIn = false } = {}) {
+export async function scanOf(t: TestContext, { hasOneSignIn = false, memberEmail = EMAIL } = {}) {
   const env = withEnv({
     KOVO_ALLOW_LOCAL_LAB: '1',
     DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock',
@@ -263,7 +273,7 @@ export async function scanOf(t: TestContext, { hasOneSignIn = false } = {}) {
         { handle: 'mia', tenantRef: 'org-a', authKind: 'bearer', secret: MIA },
         {
           ...{ handle: 'member', tenantRef: 'org-a', authKind: 'login' },
-          ...{ signedIn: { cookies: [saved] }, jsonLogin: { email: EMAIL } },
+          ...{ signedIn: { cookies: [saved] }, jsonLogin: { email: memberEmail } },
         },
         ...(hasOneSignIn
           ? []
@@ -337,9 +347,10 @@ export async function scanOf(t: TestContext, { hasOneSignIn = false } = {}) {
       ...{ broker: granted.broker, grant, artifact: artifactOf(findingId) },
     })
     assert.ok(retest.evidence.kind === 'recorded')
+    const { send, personas, endSession } = retest
     return {
       scan: { send: proveSend, factLog },
-      retest: { send: retest.send, factLog: retest.evidence.factLog },
+      retest: { send, personas, endSession, factLog: retest.evidence.factLog },
     }
   }
   return { app, confirm, verifyFix, sendersOf }

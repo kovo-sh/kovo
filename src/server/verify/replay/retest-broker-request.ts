@@ -121,8 +121,12 @@ const DOUBT_TEXT = {
   retest_limit_no_second_account:
     'The app stopped the password guesses with a 429. To see whether that limit belongs to the guessed account, Kovo needs ' +
     'a second account of the same sign-in in the project. Add one, then retest.',
+  retest_limit_guessed_name_unknown:
+    'The app stopped the password guesses with a 429. The guesses were for a name that is no account of the project, so Kovo ' +
+    'cannot see whose limit it is, and this does not show a fix. Adding another account does not help. Run a new scan that ' +
+    'guesses for an account of the project.',
   retest_limit_shared:
-    'The app stopped the password guesses with a 429, but it also refused the first guess for another account. So the limit ' +
+    'The app stopped the password guesses with a 429, but it also refused a guess for another account. So the limit ' +
     'may count all sign-ins together, as a gateway does, and this does not show a fix.',
   retest_limit_ends_with_session:
     'The app stopped the password guesses with a 429, but it took the next guess for the same account from a new session. ' +

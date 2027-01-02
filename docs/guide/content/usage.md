@@ -57,7 +57,7 @@ Your agent lists the findings in the chat, the most serious first. The full repo
 
 1. Ask your agent to fix a finding.
 2. Start the lab again with the new code: `kovo lab boot`.
-3. Ask your agent to verify the fix. Kovo repeats the proof and says whether the problem is still there.
+3. Ask your agent to verify the fix. Kovo repeats the proof and says whether the problem is still there. To check a limit on sign-ins, it makes a few wrong password guesses on your test accounts, and a strict limit may lock them.
 
 If a finding has no recorded proof, scan again.
 
