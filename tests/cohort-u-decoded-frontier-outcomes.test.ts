@@ -136,7 +136,7 @@ async function surface(t: TestContext) {
     untried: () => untriedWritesOf(adapter.tally().open).map(openOpOf),
     cells: () => {
       const [item] = adapter.frontier() as FrontierItem[]
-      return renderFrontierItem(item!, 'open').split('\t')
+      return renderFrontierItem(item!, { kind: 'open' }).split('\t')
     },
   }
 }

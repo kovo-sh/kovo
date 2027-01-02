@@ -5,6 +5,7 @@
 import { isFixTrial } from '../../domain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
+import { unwrapOr } from '../core/fx/result.ts'
 import { redact } from '../redact.ts'
 import { emitRunLivenessViolations } from './execution-liveness.ts'
 import {
@@ -184,14 +185,8 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
     }
   }
 
-  let run: Run | undefined = typeof runOrId === 'string' ? undefined : runOrId
-  if (!run) {
-    try {
-      run = ctx.storage.run(runId)
-    } catch {
-      run = undefined
-    }
-  }
+  // A failed read is thrown: an actor without its tenant would outlive that tenant's kill switch.
+  const run = typeof runOrId === 'string' ? unwrapOr(ctx.storage.findRun(runId), null) : runOrId
   const tenantId = run ? runTenantId(ctx, run) : null
   const initialState = run ? deriveRunActorState(run) : 'queued'
   const existingCtx = ctx.runtime.getRunContext(runId)

@@ -16,6 +16,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { ok } from '../../../src/server/core/fx/result.ts'
 import { kovoCredentialsDir } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseSessionId } from '../../../src/server/core/ids/custody-ids.ts'
 import { safeJsonParse } from '../../../src/server/core/ports/store-primitives.ts'
@@ -127,7 +128,7 @@ export class RunRecords {
       },
       /** Read-only: request times and the saved endpoint list are looked up here. */
       client: db,
-      run: () => ({ id: runId, projectId, status }),
+      findRun: () => ok({ id: runId, projectId, status }),
       getRunTenant: () => 'default',
       eventsOfKinds: (_runId: string, kinds: readonly string[]) =>
         db

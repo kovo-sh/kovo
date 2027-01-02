@@ -90,7 +90,7 @@ function surface(t: TestContext) {
     board: (op: string): string[] => {
       const row = adapter
         .frontier()
-        .map(i => renderFrontierItem(i, 'open').split('\t'))
+        .map(i => renderFrontierItem(i, { kind: 'open' }).split('\t'))
         .find(cells => cells[1] === `${op} @${APP}`)
       assert.ok(row !== undefined, op)
       return row.filter(c => /^(?:servedOwners|siblingReadOwners|siblingWrites)=/.test(c))

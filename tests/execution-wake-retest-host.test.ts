@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
@@ -45,13 +46,13 @@ function setup(
   store.runsWithPendingRetests = () => [store.run(runId)]
   store.workerList = () => []
   // The in-flight retest's persisted row: running under its lease, so `authorize` keeps the job active.
-  const originalWorker = store.worker.bind(store)
-  store.worker = ((id: string) =>
+  const originalWorker = store.findWorker.bind(store)
+  store.findWorker = id =>
     id === 'retest-a'
-      ? ({ id, runId, phase: 'retest', status: 'running', lease: null } as ReturnType<
+      ? ok({ id, runId, phase: 'retest', status: 'running', lease: null } as ReturnType<
           Store['worker']
         >)
-      : originalWorker(id)) as Store['worker']
+      : originalWorker(id)
 
   // The first retest is in flight on the actor.
   let retestAborted = false

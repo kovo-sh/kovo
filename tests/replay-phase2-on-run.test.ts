@@ -28,7 +28,7 @@ import {
   type Phase2ReplayEdges,
   type Phase2ReplayMode,
   type Phase2Scorecard,
-} from '../scripts/replay-phase2-on-run.mts'
+} from '../scripts/lib/phase2-replay.mts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
@@ -40,7 +40,7 @@ import { ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premi
 import { withEnv } from './helpers/with-env.ts'
 import { startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import type { Phase2Diff } from '../scripts/replay-phase2-on-run.mts'
+import type { Phase2Diff } from '../scripts/lib/phase2-replay.mts'
 import {
   promptAwarePolicy,
   type PromptReply,

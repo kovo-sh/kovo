@@ -138,7 +138,7 @@ describe('one access verdict closes the row, and whom it did not judge stays a f
     s.settle('member')
     assert.deepEqual(s.access(), { open: ['admin:unjudged'], owing: [], isOwed: false })
     const item = s.adapter.frontier().find(i => i.kind === 'operation')!
-    assert.match(renderFrontierItem(item, 'open'), /\taccessOpen=admin:unjudged\t/)
+    assert.match(renderFrontierItem(item, { kind: 'open' }), /\taccessOpen=admin:unjudged\t/)
     assert.equal(s.adapter.coverage().open_operations[0]!.accessOpen?.length, 1)
   })
 

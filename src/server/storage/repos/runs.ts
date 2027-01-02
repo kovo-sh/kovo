@@ -29,6 +29,8 @@ import {
   buildProvenanceReport, collapseBaselineHeaderFindings, deduplicateChainFindings,
   type FindingProvenanceFields, type ReportProvenanceSurface,
 } from '../../../report-summary.ts'
+import { mapResult, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
+import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { NO_ATTEMPTS } from '../../../shared/unfinished-checks.ts'
 import * as tables from '../schema.ts'
@@ -37,7 +39,7 @@ import { normalizeScopeOrigin, provenanceOriginsFor } from '../../core/scope/pol
 import {
   normalizeTenantId,
   resolvePageLimit, resolvePageOffset, type Assignment,
-  type BoardMessageRow, type DbSession, type ExchangeSummary, type PaginationOptions, type Run,
+  type BoardMessageRow, type DbSession, type ExchangeSummary, type PaginationOptions, type Run, type RunMissing,
   type RunDetailOptions, type RunShellIndexEntry, type RunShellSummary, type SerializableFact,
   type SerializableReplaySpecRow,
 } from '../store-session.ts'
@@ -103,9 +105,16 @@ export class RunsRepository extends RunsScopeRepository {
     })
   }
 
+  /** The run, for a caller that has an answer for a missing one. */
+  findRun(runId: string): Result<Run & { label: string | null }, RunMissing> {
+    return mapResult(this.session.findRun(runId), row => ({
+      ...row, allowWebSearch: row.allowWebSearch ?? true, label: this.readRunLabel(runId),
+    }))
+  }
+
+  /** The run, for a caller that needs it: a missing one is thrown. */
   run(runId: string): Run & { label: string | null } {
-    const row = this.session.requireRun(runId)
-    return { ...row, allowWebSearch: row.allowWebSearch ?? true, label: this.readRunLabel(runId) }
+    return unwrapOrThrow(this.findRun(runId), () => new RunNotFoundError())
   }
 
   postBoardMessage(runOrId: Run | string, input: BoardPostInput, secrets: readonly NamedSecret[] = []): BoardMessageRow {
