@@ -22,6 +22,7 @@ export async function underDeadline<T>(
 export class ExchangeWireDeadline {
   readonly #runtime: HostRuntime
   #armed: HostDeadline | null = null
+  #armedAt = 0
 
   constructor(runtime: HostRuntime) {
     this.#runtime = runtime
@@ -31,7 +32,13 @@ export class ExchangeWireDeadline {
   arm(caller: AbortSignal, timeoutMs: number): AbortSignal {
     this.dispose()
     this.#armed = this.#runtime.deadline(timeoutMs)
+    this.#armedAt = this.#runtime.monotonicNow()
     return AbortSignal.any([caller, this.#armed.signal])
+  }
+
+  /** Time since the last restart. */
+  elapsedMs(): number {
+    return this.#runtime.monotonicNow() - this.#armedAt
   }
 
   dispose(): void {

@@ -458,8 +458,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       runId: s.telemetryRunId,
       storage: grant.storage,
       lane: s.admissionLane,
+      dial: { wireMs: s.wireDeadline.elapsedMs() },
     })
-
     const requestOriginHeader = s.cleanHeaders.origin
     s.obs = observed(
       s.initialOrigin,

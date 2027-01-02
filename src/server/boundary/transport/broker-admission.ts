@@ -32,7 +32,11 @@ import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/f
 import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
 import { ForkAdmissionLanes, loadSourceOf } from './broker-fork-admission.ts'
-import { resolveRunOriginBudgetBreaker } from './origin-budget-breaker.ts'
+import {
+  breakerScopeOf,
+  recordOriginWireAnswer,
+  resolveRunOriginBudgetBreaker,
+} from './origin-budget-breaker.ts'
 import {
   type AllowedAdmissionDecision,
   BrokerApprovalRequired,
@@ -56,6 +60,12 @@ import type { Grant, RequestBroker } from './broker.ts'
 import { parseRateLimitHeaders } from './rate-limit-headers.ts'
 
 const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
+
+/** What a request knows of its own dial once it is answered. */
+export interface AnsweredDial {
+  /** Time from its slot to its answer. */
+  readonly wireMs: number
+}
 
 /** Admission, load-shaping, and circuit-breaker layer of `RequestBroker`. */
 export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
@@ -134,9 +144,15 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       storage?: SecondOrderStore | undefined
       /** The admission lane that answered (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
       lane: string
+      /** The dial that got this status. */
+      dial?: AnsweredDial
     },
   ) {
-    const { lane } = meta
+    const { lane, dial } = meta
+    if (dial) {
+      const scope = breakerScopeOf(requireCanonicalOrigin(origin), lane)
+      recordOriginWireAnswer(meta.runId, scope, dial.wireMs)
+    }
     const state = this.health(lane, meta.configuredRps ?? defaultMaxRpsPerOrigin)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs

@@ -17,6 +17,7 @@ import {
   breakerScopeOf,
   type OriginBudgetEvent,
   recordOriginWireFailure,
+  resolveRunOriginBudgetBreaker,
 } from './origin-budget-breaker.ts'
 import { loadSourceOf, type LoadSource } from './broker-fork-admission.ts'
 import { BrokerJarBase } from './broker-jar.ts'
@@ -283,8 +284,9 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     }
   }
 
-  /** The run's origin-liveness monitor saw `origin` answer again: close its breaker now (no leftover cooldown). */
-  private closeRecoveredOriginCircuit(origin: string): void {
+  /** The run's origin-liveness monitor saw `origin` answer again: close its breakers now (no leftover cooldown). */
+  private closeRecoveredOriginCircuit(runKey: string, origin: string): void {
+    resolveRunOriginBudgetBreaker(runKey)?.reopen(origin)
     const state = this.origins.get(origin)
     if (state === undefined) return
     this.halfOpenProbes.delete(state)
@@ -301,7 +303,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     const held = this.recoveryGateSubscriptions.get(key)
     if (gate === undefined || held?.gate === gate) return
     held?.unsubscribe()
-    const unsubscribe = gate.onRecovered(origin => this.closeRecoveredOriginCircuit(origin))
+    const unsubscribe = gate.onRecovered(origin => this.closeRecoveredOriginCircuit(key, origin))
     this.recoveryGateSubscriptions.set(key, { gate, unsubscribe })
   }
 

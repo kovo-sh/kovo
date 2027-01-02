@@ -3,11 +3,11 @@ import { describe, it } from 'node:test'
 import { BrokerCircuitOpen, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent, Grant, Transport } from '../src/server/boundary/transport/broker.ts'
 import {
-  computeCredentialFingerprint,
   isWireTimeout,
   OriginBudgetBreaker,
   resolveRunOriginBudgetBreaker,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { computeCredentialFingerprint } from '../src/server/boundary/transport/credential-fingerprint.ts'
 import type { OriginBudgetBreakerConfig } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'

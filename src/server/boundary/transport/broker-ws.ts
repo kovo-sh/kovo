@@ -460,7 +460,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
       maxFrames!: number,
       maxBytes!: number,
       timeoutMs!: number,
-      started!: number
+      started!: number,
+      wireStartedAt!: number
     let deadline!: AbortSignal, secrets!: NamedSecret[]
     let wsScopeRunKey!: string, admissionLane!: string, wsTelemetryRunId!: string | null
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
@@ -698,6 +699,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           boundSignal(ctx),
           AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs),
         ]) // wire clock starts after admission
+        wireStartedAt = this.runtime.monotonicNow()
         ctx.hop.method = 'WS'
         ctx.hop.wire = {
           protocol: 'ws',
@@ -733,6 +735,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             runId: wsTelemetryRunId,
             storage: grant.storage,
             lane: admissionLane,
+            dial: { wireMs: this.runtime.monotonicNow() - wireStartedAt },
           })
         }
       },
