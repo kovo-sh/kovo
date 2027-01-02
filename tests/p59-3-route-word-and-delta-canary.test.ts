@@ -21,7 +21,6 @@ import { readbackDeltaOf } from '../src/server/verify/policy-corroboration/readb
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
@@ -29,6 +28,7 @@ import type {
   KisCanary,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
@@ -163,7 +163,7 @@ describe('A. a word the declared route spells out is no token', () => {
       ),
     }
     const codeUnder = (routes: readonly HeldRoute[]) =>
-      statePollutionOf(snapshot, {
+      grantFactOf(snapshot, {
         ...NO_RUN_AUTHORITY,
         declaredRoute: declaredRouteReaderOf(routes),
       })?.code ?? null
@@ -194,9 +194,9 @@ describe('A. a word the declared route spells out is no token', () => {
       citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
     },
   }
-  for (const [name, source, tier2] of [
+  for (const [name, source, scoped] of [
     ['TP: the production close argues the round under a spec route', 'openapi', 1],
-    ['CLEAN: and not under a route only the wire showed', 'surface_probe', 0],
+    ['under a route only the wire showed, the write is shown beside it', 'surface_probe', 0],
   ] as const)
     test(name, async t => {
       const s = await closeScan(t, {
@@ -242,8 +242,10 @@ describe('A. a word the declared route spells out is no token', () => {
       } as KernelInputSnapshotV1)
       const session = s.open()
       await s.close(session, 'complete', async () => CONVICTION)
-      assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, tier2)
-      assert.equal(session.graph.trace.get('policy.review.pollution_fork_scoped'), tier2)
+      assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
+      assert.equal(session.graph.trace.get('policy.review.pollution_fork_scoped'), scoped)
+      const shown = session.graph.trace.get('policy.review.suspected_grants_shown') ?? 0
+      assert.equal(shown, 1 - scoped)
     })
 })
 

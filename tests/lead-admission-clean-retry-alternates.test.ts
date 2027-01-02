@@ -63,6 +63,11 @@ function attempt({
   const facts = [
     ...(granted
       ? [
+          // The same write, refused before the grant: the flip is proven.
+          hop('refused', {
+            ...{ ...json, method: 'PATCH', actorPersona: 'member', status: 403 },
+            ...{ requestBody: JSON.stringify({ title: TITLE }), responseBody: '{}' },
+          }),
           hop('grant', {
             ...{ ...json, method: 'PATCH', path: '/api/members/9' },
             ...{ requestBody: '{"user":"member","role":"admin"}', responseBody: '{"ok":true}' },

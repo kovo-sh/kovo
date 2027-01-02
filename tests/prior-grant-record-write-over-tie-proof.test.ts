@@ -2,19 +2,18 @@
  * Proof (rung 1, `<1s`, pure, SYNTHETIC app): an ordinary write of another record that shares the probed record's small id
  * (`PATCH /api/users/7 {role}`) pollutes nothing. `PUT`, `PATCH` and `DELETE` address the record their path names, so the
  * word before the id is its collection, whether or not the capsule also holds a read of that collection. Since 594c4871288
- * such an id reads as "could be any kind of record", and a true finding on `GET /api/docs/7` is refused as polluted.
+ * such an id reads as "could be any kind of record", and a true finding on `GET /api/docs/7` is read beside a write that has nothing to do with it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { isGrantOnWire } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { priorRunExchangesOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
+import { settledBesideGrants } from './helpers/earlier-grants.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -47,8 +46,7 @@ function settledBeside(grant: KisFact): string {
   const s = exportSnapshotOf([grant, READ, peer, ...ranks], 'probe')
   const claims = { ...s.claims, transcript: ['probe', 'peer'], priorRunGrants: ['grant'] }
   const round = { ...s, oracle: 'intra_tenant_rbac', claims } as KernelInputSnapshotV1
-  const settled = thinWireEffectOf(round, WIRE_ONLY)
-  return settled.kind === 'refused' ? settled.reason : settled.kind
+  return settledBesideGrants(round)
 }
 
 describe('a served read of docs/7 stands beside a grant on another record numbered 7', () => {
@@ -63,13 +61,13 @@ describe('a served read of docs/7 stands beside a grant on another record number
       assert.equal(settledBeside(grant), 'live_effect')
     })
 
-  test('control: a share that names the probed record still refuses it', () => {
+  test('control: a share that names the probed record is shown beside it', () => {
     const grant = ownerWrite('POST', '/api/docs/share', { id: 7, visibility: 'team' })
-    assert.equal(settledBeside(grant), 'intervening_state_pollution')
+    assert.equal(settledBeside(grant), 'live_effect+shown')
   })
-  test('control: a grant on the probed record itself still refuses it', () => {
+  test('control: a grant on the probed record itself is shown beside it', () => {
     const grant = ownerWrite('PATCH', '/api/docs/7', { visibility: 'team' })
-    assert.equal(settledBeside(grant), 'intervening_state_pollution')
+    assert.equal(settledBeside(grant), 'live_effect+shown')
   })
 })
 

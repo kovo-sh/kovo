@@ -23,11 +23,13 @@ import {
   isClassifiedRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { PERSONA_AUTHORITY_CHANGED } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 
@@ -333,7 +335,7 @@ const rejectedWith = (code: string): KernelInputSnapshotV1 => {
   }
 }
 
-test('Tier 2: the bare code of an intervening hop pollutes nothing, and the hop itself does when it is a grant', () => {
+test('Tier 2: the bare code of an intervening hop pollutes nothing; a grant is shown, and refuses only across a proven flip', () => {
   const s = rejectedWith('wire_rbac_intervening_hop')
   assert.equal(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect')
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)!
@@ -344,7 +346,13 @@ test('Tier 2: the bare code of an intervening hop pollutes nothing, and the hop 
     requestBody: JSON.stringify({ to: probe.actorPersona }),
     isShareOrGrantMutation: true,
   }
-  const settled = thinWireEffectOf({ ...s, facts: [...s.facts, grant] }, WIRE_ONLY)
+  const granted = { ...s, facts: [...s.facts, grant] }
+  assert.equal(grantReadingOf(s).shown, null)
+  assert.equal(thinWireEffectOf(granted, WIRE_ONLY).kind, 'live_effect')
+  assert.deepEqual(grantReadingOf(granted).shown?.exchangeIds, ['grant'])
+  const flipped = withProvenFlip(granted, 'grant')
+  assert.equal(grantReadingOf(flipped).refused?.code, PERSONA_AUTHORITY_CHANGED)
+  const settled = thinWireEffectOf(flipped, WIRE_ONLY)
   assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
 })
 

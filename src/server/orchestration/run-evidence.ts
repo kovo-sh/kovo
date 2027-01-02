@@ -419,7 +419,7 @@ export function readRunEvidence(
       declaredRoute,
       recordedBefore,
       stateHistoryOf,
-      windowGrants: { kind: 'pollute' },
+      windowGrants: { kind: 'no_reviewer' },
       pollution: 'weighed',
     },
     readExchange,
