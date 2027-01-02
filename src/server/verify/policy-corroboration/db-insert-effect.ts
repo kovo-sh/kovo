@@ -1,5 +1,5 @@
 /**
- * What the capsule's own DB row-insert bracket (`DbRowInsertBracket`, the `create` of a `missing_authentication` round)
+ * What the capsule's own DB row-insert bracket (`DbRowInsertBracket`, around a credential-free create)
  * shows the credential-free probe did, as the sensor fact `settleDbEffect` weighs. The kernel refuses such a round when a
  * control is missing (no guarded sibling route); the row the probe left is a host-read fact all the same.
  *
@@ -191,7 +191,9 @@ export function dbInsertEffectOf(
   probe: KisFact,
 ): SealedDbEffectFact | null {
   const { causal, claims, facts } = snapshot
-  if (causal?.family !== 'missing_authentication' || causal.mutation.kind !== 'create') return null
+  if (causal === undefined || !('mutation' in causal)) return null
+  if (causal.mutation?.kind !== 'create' || causal.mutation.bracket?.kind !== 'db_row_insert')
+    return null
   if (causal.probe !== probe.exchangeId || claims.probe !== probe.exchangeId) return null
   const { bracket, create, ownerBefore: before, ownerAfter: after } = causal.mutation
   const cited = (id: string): KisFact | undefined => facts.find(f => f.exchangeId === id)
