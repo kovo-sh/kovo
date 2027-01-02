@@ -15,12 +15,7 @@ import { RunScope } from '../../../core/fx/run-scope.ts'
 import { assertNever } from '../../../../shared/run-status.ts'
 import { listenDisposableStream } from '../../disposable-handles.ts'
 import { bindVmCloneSinkholeHost } from '../lab-net-sinkhole-sidecar.ts'
-import {
-  LAB_EGRESS_SINK_PORT,
-  LAB_EGRESS_SINK_SOCKET_FILE,
-  bindVmCloneEgressSink,
-  vmCloneListener,
-} from '../lab-proxy-egress-sink.ts'
+import { vmCloneListener } from '../lab-proxy-egress-sink.ts'
 import type { VmCloneListener } from '../lab-proxy-egress-sink.ts'
 import { SINKHOLE_SOCKET_FILE } from '../lab-proxy-spec.ts'
 import type { LabExtCloneHost, LabRunExtServices } from '../lab-run-ext-services.ts'
@@ -35,7 +30,6 @@ import type { PodmanNetnsBridge, PodmanPeerSegment } from './vm-podman-peer-rela
 export const VM_GUEST_RELAY_IP = '10.0.2.100'
 /** One guest port per host stream; frozen into the guest image like the address. */
 export const VM_GUEST_RELAY_PORTS = {
-  egress: LAB_EGRESS_SINK_PORT,
   sinkhole: 8090,
   oidc: 8091,
   smtp: 8092,
@@ -107,7 +101,7 @@ function splicePeer(client: Socket, { ip, port }: ClonePeerTarget): void {
 export interface VmCloneRelays {
   readonly clone: VmCloneListener
   readonly socketDir: string
-  /** The clone's `guestfwd` rows: one per stream the run has and per peer endpoint; egress only with a canary relay. */
+  /** The clone's `guestfwd` rows: one per stream the run has and per peer endpoint. */
   readonly guestForwards: readonly VmGuestForward[]
   /** End the processes that serve some of the streams, before a teardown kills whatever names the VM. Idempotent. */
   endHelpers(): Promise<void>
@@ -208,18 +202,6 @@ export async function openCloneRelays(
     const forward = (service: keyof typeof VM_GUEST_RELAY_PORTS, socketPath: string): void => {
       const guestPort = VM_GUEST_RELAY_PORTS[service]
       forwards.push({ guestIp: VM_GUEST_RELAY_IP, guestPort, socketPath })
-    }
-
-    const egressSocket = dir.socketPath(LAB_EGRESS_SINK_SOCKET_FILE)
-    const egress = await bindVmCloneEgressSink({
-      clone,
-      socketPath: egressSocket,
-      env: input.env,
-      emit,
-    })
-    if (egress.kind === 'bound') {
-      scope.defer(() => egress.sink.close())
-      forward('egress', egressSocket)
     }
 
     const { sinkholeIp, ext } = input
