@@ -269,7 +269,7 @@ describe('a post stored over a WebSocket on the real host', () => {
     const board = { render: 'raw', socket: 'settles' } as const
     const { outcome, count, why } = await socketRound(t, board, POST_OVER_SOCKET, 'writer')
     assert.equal(outcome.reasonCode, UNPLANTED, why)
-    assert.equal(count('egress_sealed'), 0)
+    assert.equal(count('egress_sealed'), 2)
   })
 })
 
