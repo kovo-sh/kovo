@@ -106,7 +106,7 @@ const preflightAndErrors = (): readonly string[] =>
     '',
     'A verdict is compact plain text: line 1 `CONFIRMED <oracle>[/<mode>] r<N>`,',
     '`SEALED [policy_sealed] <reasonCode> <oracle>[/<mode>] r<N>` (effect handed to Tier-2 policy review) or',
-    '`REJECTED [<disposition>] <reasonCode> <oracle>[/<mode>] r<N>`, then `kernel:`, `timeline:`, `frame:`,',
+    '`REJECTED [<disposition>] <reasonCode> <oracle>[/<mode>] r<N>`, then `kernel:`, `frame:`, `timeline:`,',
     '`why:` / `fix:` lines; `--json` prints the same verdict as one JSON document (`version: 2`).',
     '',
     'A thrown script error reports its message and script line first; in-flight requests drain before any cleanup.',
