@@ -438,8 +438,7 @@ export function buildV9LiveSeam(
             ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
             secrets,
           },
-          // For this send alone: the path answered as GraphQL, so its read-only document is admitted as a read.
-          { ...grant, confirmedGraphqlEndpoints: [`${origin}${concretePath}`] },
+          grant,
           host.signal,
         )
         const { status } = res
