@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { sanitizeCode } from '../recall-death-map.mjs'
+import { isCleanTwin } from './arena-pair-eligibility.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const EXIT = Object.freeze({ PASS: 0, REGRESSION: 1, USAGE: 2, INFRA: 3 })
@@ -54,7 +55,6 @@ export interface TwinMarker {
 }
 
 export const TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
-export const TWIN_SUFFIX_RE = /-(?:twin|clean)$/
 export const expandHome = (p: string): string =>
   p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
 export const absDir = (p: string): string => resolve(expandHome(p))
@@ -66,9 +66,7 @@ export function redactPath(p: unknown, home = homedir()): unknown {
   return p === home ? '~' : p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p
 }
 
-/** Clean twins are scanned as `<app>-twin` (warm farm `--twin`) or `<app>-clean`; any confirm is an FP. */
-export const isCleanTwin = (target: string): boolean => TWIN_SUFFIX_RE.test(target)
-/** Twin polarity for scoring: target suffix, or the pack entry's `kind` / `variant` / `cleanTwin` marker. */
+/** Twin polarity for scoring (any confirm on a twin is an FP): target suffix, or the pack entry's `kind` / `variant` / `cleanTwin` marker. */
 export const isCleanTwinTarget = (target: string, entry?: TwinMarker | null): boolean =>
   isCleanTwin(target) ||
   entry?.kind === 'clean_twin' ||

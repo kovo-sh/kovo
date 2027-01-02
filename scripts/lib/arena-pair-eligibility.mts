@@ -6,8 +6,8 @@
  * feed the 0-FP safety gate instead, and `unknown` cells are excluded from both (counted, never guessed).
  *
  * Markers, in order: explicit metadata (`cohort: clean_twin` from `oss-corpus-manifest.mjs`, arena `role: twin`, pack
- * `kind: clean_twin` / `variant: clean` / `cleanTwin: true`) and the warm-farm pair-suffix convention (`<app>-clean` /
- * `<app>-twin`). `cleanTwin: true` wins over the cohort, which is only a split: a declared twin can be pinned
+ * `kind: clean_twin` / `variant: clean` / `cleanTwin: true`) and the copy's name suffix
+ * ({@link isCleanTwin}). `cleanTwin: true` wins over the cohort, which is only a split: a declared twin can be pinned
  * `held_out_*` or `graduated_eval`. An un-suffixed label without twin metadata is the pair's target. When an explicit
  * marker and the suffix disagree, the cell is `unknown`.
  */
@@ -29,8 +29,17 @@ export interface PairCell {
   readonly cleanTwin?: boolean | null
 }
 
-/** Warm-farm pair-suffix convention for the clean member (`<app>-clean` / `<app>-twin`). */
-const TWIN_SUFFIX_RE = /-(?:twin|clean)$/
+/**
+ * The ONE rule for the name of an app's repaired copy (its clean twin), over every spelling our own runners write:
+ * `<app>` + `-` or `_` + `clean-twin` / `clean_twin` / `clean` / `twin`.
+ */
+const TWIN_SUFFIX_RE = /[-_](?:clean[-_]twin|clean|twin)$/
+
+/** Whether `name` is the repaired copy of an app, by its suffix alone. */
+export const isCleanTwin = (name: string): boolean => TWIN_SUFFIX_RE.test(name)
+
+/** The app `name` belongs to, the same for the app and its repaired copy: `app-a_clean_twin` -> `app-a`. */
+export const baseApp = (name: unknown): string => String(name).replace(TWIN_SUFFIX_RE, '')
 
 /** Explicit metadata polarity: `true` = clean twin, `false` = target, `null` = none, `undefined` = contradiction. */
 function explicitTwin(cell: PairCell): boolean | null | undefined {
@@ -51,7 +60,7 @@ function explicitTwin(cell: PairCell): boolean | null | undefined {
 export function classifyPairMember(cell: PairCell | null | undefined): PairRole {
   if (!cell || typeof cell.target !== 'string' || cell.target.length === 0)
     return PAIR_ROLES.unknown
-  const suffixTwin = TWIN_SUFFIX_RE.test(cell.target)
+  const suffixTwin = isCleanTwin(cell.target)
   const explicit = explicitTwin(cell)
   if (explicit === undefined) return PAIR_ROLES.unknown // explicit markers contradict each other
   if (explicit === false && suffixTwin) return PAIR_ROLES.unknown // target metadata on a twin-suffixed label

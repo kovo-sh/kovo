@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { atomicWriteFile, fail, isObj } from './fingerprint-ledger.mjs'
-import { baseApp } from './warm-farm-topology.mjs'
+import { baseApp } from './arena-pair-eligibility.mts'
 
 export const LEDGER_SCHEMA = 'kovo.next-council-ledger/v1'
 export const PROPOSAL_STATUSES = Object.freeze([
