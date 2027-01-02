@@ -14,7 +14,7 @@ import {
   signInByHand,
   type SignInProof,
 } from '../src/server/boundary/auth/sign-in-proof.ts'
-import { FormNotSentError } from '../src/server/boundary/auth/sign-in-submit.ts'
+import { formNotSent } from '../src/server/boundary/auth/sign-in-submit.ts'
 import { hasLabFirebase } from '../src/server/boundary/egress/lab-firebase-service.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
@@ -175,7 +175,7 @@ test("in a lab with Kovo's Firebase no session made by hand is advised, wherever
     const byHand = signInByHand(labFirebase)
     const asked = () =>
       provenSignIn({ kind: 'none', because: 'password_not_asked' }, { ...at, byHand })
-    const sent = new FormNotSentError({ kind: 'button_off' }, null, 'the page', byHand)
+    const sent = formNotSent({ kind: 'button_off' }, null, 'the page', byHand)
     const messages = [sent.message]
     assert.throws(asked, ({ message }: Error) => messages.push(message) > 0)
     return messages

@@ -1,17 +1,21 @@
 /**
  * Real Chromium: each ending that a step of the sign-in says by name, from the step that makes it to the words a person reads. One
- * sign-in by the production driver for each, with the one cause it is told as and its whole message.
+ * sign-in by the production driver for each, with the one cause it is told as and its whole message. And what a stop that is
+ * returned does on its way: it ends what it ended when it was thrown, and is forgotten where a failure was forgotten.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import type { NamedStop } from '../src/server/boundary/auth/sign-in-cause.ts'
+import { pressHandOff, signInPageByPage } from '../src/server/boundary/auth/sign-in-page-steps.ts'
 import type { SignInCause } from '../src/server/boundary/auth/sign-in-seen.ts'
 import { ADA, kovoProject, startApp, startFirebaseLab } from './helpers/firebase-sign-in-lab.ts'
 import { FORM, signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
 import { mailSignInApp } from './helpers/mail-sign-in-app.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
+import { locatorStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { formPostIdp, signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 import { SignInFailed } from './helpers/sign-in-result.ts'
 import {
@@ -212,4 +216,106 @@ describe('a sign-in says the ending of its step', { concurrency: 4 }, () => {
       const said = ended.message.replaceAll(origin, '<app>')
       assert.deepEqual([ended.kind, ended.observation?.cause.kind, said], [kind, cause, message])
     })
+})
+
+const COVERED: NamedStop = { kind: 'covered', message: 'A window lies over the form.' }
+
+test('a stop on a page that went on is forgotten, and the next page is signed in on from the start', async () => {
+  let at = '/first'
+  const signedInOn: string[] = []
+  const signIn = (goesOn: boolean) =>
+    signInPageByPage({
+      at: () => at,
+      async signInHere() {
+        signedInOn.push(at)
+        if (at !== '/first') return ok(undefined)
+        if (goesOn) at = '/second'
+        return err(COVERED)
+      },
+      isDone: () => at !== '/first',
+      mayGoOn: async () => true,
+    })
+  assert.deepEqual(await signIn(false), err(COVERED))
+  assert.deepEqual(signedInOn.splice(0), ['/first'])
+  assert.deepEqual(await signIn(true), ok(undefined))
+  assert.deepEqual(signedInOn, ['/first', '/second'])
+})
+
+test('a window over the way to the provider is no failure once the page led on by itself', async () => {
+  const handOff = async (leadsOn: boolean) => {
+    let ledOn = false
+    const control = locatorStandIn({
+      hover: async () => assert.fail('something lies over it'),
+      evaluateAll: async (): Promise<any> => ({ element: '<div id="news">', inOwnForm: false }),
+    })
+    const page = pageStandIn({
+      url: () => 'http://app-a.test/login',
+      waitForTimeout: () => new Promise(done => setTimeout(done, 5)),
+      // The page leads on while Kovo looks whether the window closes.
+      keyboard: { press: async () => void (ledOn = leadsOn) },
+    })
+    const { signal } = new AbortController()
+    return await pressHandOff(
+      ...([page, control, { shown: (text: string) => text, ledOn: () => ledOn }] as const),
+      {
+        ...{ over: signal, stopped: signal, giveUp: () => {} },
+        press: () => assert.fail('nothing is pressed under a window'),
+      },
+    )
+  }
+  assert.deepEqual(await handOff(true), ok(undefined))
+  const stayed = await handOff(false)
+  assert.ok(!stayed.ok)
+  assert.match(
+    stayed.error.message,
+    /^Kovo could not open the sign-in form.*<div id="news"> lies over/,
+  )
+})
+
+describe('nothing of a step runs after its stop', { concurrency: 2 }, () => {
+  test('a window that comes before the second press is named, and the form is not pressed again', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    // Text that comes after the press would be the page's answer to it.
+    const page = `${FORM}<dialog id="news" aria-label="What is new"><input></dialog><script>
+      const news = document.getElementById('news')
+      news.addEventListener('keydown', event => event.key === 'Escape' && event.preventDefault())
+      addEventListener('click', event => {
+        if (event.target.tagName === 'BUTTON') fetch('/seen?press')
+      }, true)
+      document.getElementById('login').onsubmit = () => {
+        setTimeout(() => news.showModal(), 200)
+        return false
+      }</script>`
+    const app = await signInFlowApp(t, { 'GET /login': { body: page } })
+    const ended = await signInAt(app.origin, { timeoutMs: 6_000 })
+    assert.ok(ended instanceof SignInFailed, String(ended))
+    assert.match(ended.message, /^Kovo could not submit the sign-in form, .*<dialog id="news">/)
+    assert.deepEqual([app.seen, app.writes], [['press'], []])
+  })
+
+  test('a stop does not wait for an answer that is still due', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const timeoutMs = 15_000
+    let arrivedMs = 0
+    const page = `${FORM}<div id="news" style="position:fixed;inset:0">News</div><script>
+      // While Kovo goes for the button, after it pressed Escape: a write of the page that carries nothing typed.
+      addEventListener('keydown', event => {
+        const write = () => fetch('/presence', { method: 'POST', body: '{}' })
+        if (event.key === 'Escape') setTimeout(write, 1500)
+      }, true)</script>`
+    const app = await signInFlowApp(t, {
+      'GET /login': { body: page },
+      'POST /presence': () => {
+        arrivedMs = Date.now()
+        return { json: {}, afterMs: 2 * timeoutMs }
+      },
+    })
+    const ended = await signInAt(app.origin, { timeoutMs })
+    const tookMs = Date.now() - arrivedMs
+    assert.ok(ended instanceof SignInFailed, String(ended))
+    assert.match(ended.message, /^Kovo could not submit the sign-in form, .*<div id="news">/)
+    assert.deepEqual(app.writes, ['POST /presence'])
+    t.diagnostic(`ended ${tookMs} ms after the write arrived`)
+    assert.ok(tookMs < timeoutMs, `it waited ${tookMs} ms for the answer`)
+  })
 })

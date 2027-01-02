@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { ok } from '../src/server/core/fx/result.ts'
 import { signInByHand } from '../src/server/boundary/auth/sign-in-proof.ts'
 import { prepareSubmit } from '../src/server/boundary/auth/sign-in-submit.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
@@ -137,7 +138,7 @@ test('a button that turns on together with the password field sends no form with
     byHand: signInByHand(false),
     covering: { cover: null, pressed: null, spentMs: 0 },
   })
-  assert.deepEqual(submit, { kind: 'went_on' })
+  assert.deepEqual(submit, ok({ kind: 'went_on' }))
 })
 
 test('a form that its library draws anew, and so empties, is filled in again', async t => {

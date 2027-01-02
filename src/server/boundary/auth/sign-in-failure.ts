@@ -55,8 +55,7 @@ import {
   notReached,
   unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
-import { CoveredFormError, coverMessage, type ClickCover } from './sign-in-cover.ts'
-import { FormNotSentError } from './sign-in-submit.ts'
+import { coverMessage, type ClickCover } from './sign-in-cover.ts'
 import { networkChangedMessage } from './sign-in-network-change.ts'
 import {
   findsControl,
@@ -312,8 +311,6 @@ function stopOf(stopped: StoppedBy, hidden: readonly string[]): SignInStop {
 
 /** What a step threw, as a stop. */
 function thrownStop(error: unknown, hidden: readonly string[]): SignInStop {
-  if (error instanceof CoveredFormError) return { kind: 'covered', message: error.message }
-  if (error instanceof FormNotSentError) return { kind: error.why, message: error.message }
   if (error instanceof PersonaAuthError)
     return { kind: 'told', ended: 'on_the_way', code: error.code, message: error.message }
   // The browser's own error may quote the page.

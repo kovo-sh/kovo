@@ -2,13 +2,13 @@
  * What a sign-in does on the pages it meets (`layer: boundary`): how Kovo types into a field of the account, and that it looks
  * again from the start which page is open when the app has sent the browser on.
  */
-import { isErr, type Result } from '../../core/fx/result.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
-import type { SignInStepHandle } from './form-login-write-guard.ts'
+import type { SignInStepHandle } from './sign-in-step.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { NamedStop } from './sign-in-cause.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
-import { actOn, fillField, pressControl } from './sign-in-cover.ts'
+import { actOn, fillField, pressControl, type Covered } from './sign-in-cover.ts'
 import { isRenderedInput, isShown, type LoginFieldSelector } from './sign-in-fields.ts'
 import type { SignInForms } from './sign-in-mail-form.ts'
 import { onPage, type PageJudge } from './sign-in-on-page.ts'
@@ -35,11 +35,11 @@ export function accountTyping(typing: AccountTyping) {
   const typeInto = async (
     field: AuthBrowserLocator,
     act: (page: AuthBrowserPage) => Promise<void>,
-  ): Promise<void> => {
+  ): Promise<Result<void, Covered>> => {
     assertLive()
     const page = typing.page()
     const form = typing.formPressedOpen() ? 'keep_open' : field
-    await actOn(page, field, { could: 'fill in', form, shown }, () => act(page))
+    return await actOn(page, field, { could: 'fill in', form, shown, takes }, () => act(page))
   }
   const noting = (value: string, how: 'at_once' | 'key_by_key'): PageJudge => {
     let isNoted = false
@@ -50,12 +50,12 @@ export function accountTyping(typing: AccountTyping) {
     }
   }
   return {
-    fill: (field: AuthBrowserLocator, value: string): Promise<void> => {
+    fill: (field: AuthBrowserLocator, value: string): Promise<Result<void, Covered>> => {
       const takesNow = noting(value, 'at_once')
       return typeInto(field, page => fillField(page, field, value, takesNow))
     },
     /** Key by key, as a person types it: a code split over one-character boxes moves the focus on after each digit. */
-    typeCode: (field: AuthBrowserLocator, code: string): Promise<void> => {
+    typeCode: (field: AuthBrowserLocator, code: string): Promise<Result<void, Covered>> => {
       const takesNow = noting(code, 'key_by_key')
       return typeInto(field, async page => {
         await fillField(page, field, '', takes)
@@ -113,14 +113,16 @@ export async function pressHandOff(
   control: AuthBrowserLocator,
   { shown, ledOn }: { shown: (text: string) => string; ledOn: () => boolean },
   submitting: SignInStepHandle,
-): Promise<void> {
+): Promise<Result<void, Covered>> {
   const takes: PageJudge = () => {
     if (ledOn()) throw new Error('The page led on to the sign-in page by itself.')
   }
   try {
-    await pressControl(page, control, { could: 'open', shown, takes }, submitting)
+    const pressed = await pressControl(page, control, { could: 'open', shown, takes }, submitting)
+    return ledOn() ? ok(undefined) : pressed
   } catch (error) {
     if (!ledOn()) throw error
+    return ok(undefined)
   }
 }
 
@@ -130,12 +132,13 @@ export async function typeAndSendCode(
   codeInput: AuthBrowserLocator,
   submitting: SignInStepHandle,
   code: {
-    readonly type: () => Promise<void>
-    readonly prepare: () => Promise<PreparedSubmit>
+    readonly type: () => Promise<Result<void, Covered>>
+    readonly prepare: () => Promise<Result<PreparedSubmit, Covered>>
     readonly timeoutMs: number
   },
-): Promise<void> {
-  await code.type()
+): Promise<Result<void, Covered>> {
+  const typed = await code.type()
+  if (isErr(typed)) return typed
   // It may read, or wait a moment, before it posts the code: press nothing until it is silent.
   const left = new AbortController()
   const gone = codeInput.waitFor({ state: 'hidden', timeout: code.timeoutMs })
@@ -145,10 +148,13 @@ export async function typeAndSendCode(
     reportCustodyFailure('page_settle'),
   )
   await activity.quiet(AbortSignal.any([submitting.over, left.signal]), code.timeoutMs)
-  if (activity.submitted() || !(await isRenderedInput(codeInput))) return
-  const submit = await code.prepare()
+  if (activity.submitted() || !(await isRenderedInput(codeInput))) return ok(undefined)
+  const prepared = await code.prepare()
+  if (isErr(prepared)) return prepared
+  const submit = prepared.value
   // Asked again right before the press: a click now would send the code twice, or hit a button of the next page.
-  if (submit.kind === 'press' && !activity.submitted()) await submit.press(submitting)
+  if (submit.kind === 'went_on' || activity.submitted()) return ok(undefined)
+  return await submit.press(submitting)
 }
 
 /** What a sign-in says of a page without the form that its account needs. */

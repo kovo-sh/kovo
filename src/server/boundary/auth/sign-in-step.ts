@@ -16,6 +16,18 @@ export type SignInStepIntent =
   /** Press the one button of the page that link opened. `tokens`: the parts of the link that are one. */
   | { readonly kind: 'mailed_link_button'; readonly tokens: readonly string[] }
 
+/** What a step tells the host that drives it, and what the host tells the step. */
+export interface SignInStepHandle {
+  /** Aborted once the step admits no more writes. */
+  readonly over: AbortSignal
+  /** Aborted once a write was refused after an identity provider answered the secret: the page may wait for it for good. */
+  readonly stopped: AbortSignal
+  /** Called right before the host presses the control that submits the step. */
+  press(): void
+  /** Called when the sign-in stops in this step: no answer still due is waited for. */
+  giveUp(): void
+}
+
 /** What an answer to a write that committed nothing leaves for the ones after it in the step. */
 type Latch =
   | { readonly kind: 'open' }
