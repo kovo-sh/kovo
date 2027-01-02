@@ -3,6 +3,7 @@
  * the production seam, a real Store and a real loopback app whose behaviour is its own source tree
  * (`helpers/two-role-verifier-fixture.ts`).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
@@ -80,7 +81,7 @@ const convicting =
   (unguarded: Span, restriction: Span): ScriptedReviewer =>
   () => ({
     reasoning: 'The handler never compares the row tenant with the caller tenant.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: [
       {
         path: unguarded[0],

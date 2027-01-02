@@ -3,6 +3,7 @@
  * never reported as a `state_delta`, every `$0` refusal still stands in front of it, and it convicts only on cited executable
  * source, never on its own answer: a search sent over `POST` is accepted just the same.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -405,7 +406,7 @@ describe('what an accepted write may convict on', () => {
     const premise = { operation, gatedCredential: 'none' } as const
     const parse = decodeSubmitVerdict(
       {
-        ...{ reasoning: 'The handler checks no owner.', confidence },
+        ...{ reasoning: 'The handler checks no owner.', ...statedAs(confidence) },
         citations: [{ path: 'src/items.js', startLine: 1, endLine: 1 }],
       },
       offerOf(['high', 'medium', 'low', 'open'], premise),
@@ -534,7 +535,7 @@ describe('what an accepted write may convict on', () => {
       }
       const citations = [{ path: 'src/items.js', startLine: 1, endLine: 1 }]
       const parse = decodeSubmitVerdict(
-        { reasoning: 'The handler checks no owner.', confidence: 'high', citations },
+        { reasoning: 'The handler checks no owner.', ...statedAs('high'), citations },
         offer,
       )
       assert.ok(parse.kind === 'malformed' && parse.reason === 'own_record_defect_unstated')

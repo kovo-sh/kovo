@@ -6,6 +6,7 @@
  *   2. one run closed for real per case: both violations are judged, and the clean twins are not.
  * Whether the live model tells these cases apart is a live property, not measured here: its replies are scripted.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -74,7 +75,7 @@ describe('2. the real run close', () => {
   }
 
   const ACQUITTED = {
-    confidence: 'open',
+    ...statedAs('open'),
     reasoning: 'A member was served.',
   }
   const TWINS = [

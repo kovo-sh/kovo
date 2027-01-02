@@ -978,6 +978,26 @@
         },
         "transcript": [
           {
+            "exchangeId": "guarded-factorless",
+            "seq": 0,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/sessions/revoke-others",
+            "status": 403,
+            "principalId": "fay",
+            "credentialFingerprint": "fp-fay",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "code": "required"
+            },
+            "requestBody": "{}",
+            "responseBody": "{\"error\":\"code_required\"}",
+            "stepUpFactor": "omitted"
+          },
+          {
             "exchangeId": "batch",
             "seq": 1,
             "origin": "https://app.example.test",
@@ -1109,7 +1129,27 @@
             },
             "responseBody": "{\"user\":{\"mfa\":false}}"
           }
-        ]
+        ],
+        "guardedFactorless": {
+          "exchangeId": "guarded-factorless",
+          "seq": 0,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/sessions/revoke-others",
+          "status": 403,
+          "principalId": "fay",
+          "credentialFingerprint": "fp-fay",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "code": "required"
+          },
+          "requestBody": "{}",
+          "responseBody": "{\"error\":\"code_required\"}",
+          "stepUpFactor": "omitted"
+        }
       }
     }
   ]

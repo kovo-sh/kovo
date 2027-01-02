@@ -1,25 +1,19 @@
 /**
- * AUDIT20 PR 2: per-kind sensor ring isolation, and live `db_wire_ast` facts recorded by the production
- * `LabRunWireSensors` -> `kovo-db-tap` path on the ONE process host order clock. Only the container engine is stood in:
- * it runs the real tee script as a local child process between a TCP client and a TCP upstream.
+ * AUDIT20 PR 2: per-kind sensor ring isolation, and the SQL commands the production `LabRunWireSensors` -> `kovo-db-tap`
+ * path hands the run's statement log. Only the container engine is stood in: it runs the real tee script as a local child
+ * process between a TCP client and a TCP upstream.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
-import {
-  readSensorFactEnvelope,
-  signSensorFactEnvelope,
-} from '../src/server/core/ports/kernel-host-ports.ts'
+import { signSensorFactEnvelope } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { LAB_DB_TAP_SCRIPT } from '../src/server/runtime/lab/lab-db-tap-sidecar.ts'
-import { recordDbWireAst } from '../src/server/runtime/lab/lab-db-wire-ast.ts'
-import type { DbWireEvent } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import {
@@ -31,8 +25,6 @@ import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
 const KEY = 'audit20-host-signing-key'
-const PEER = { kind: 'attested', containerId: 'cid1', containerName: 'app-a' } as const
-const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
 const newJournal = (budget = 1 << 20): LabPhysicalSensorJournal =>
   new LabPhysicalSensorJournal(budget, Date.now, processHostOrderClock())
 const text = (value: string) => ({ kind: 'bytes', bytes: Buffer.from(value) }) as const
@@ -49,29 +41,24 @@ const mail = (journal: LabPhysicalSensorJournal, mailSeq: number) =>
     text(`mail ${mailSeq}`),
   )
 
-const observe = (journal: LabPhysicalSensorJournal, event: DbWireEvent): void =>
-  recordDbWireAst(journal, { event, connectionId: 'tap#1', peer: PEER })
-
-/** The one fact a single command journals. */
-function factOf(protocol: 'postgres' | 'mysql', sql: string) {
-  const journal = newJournal()
-  observe(
-    journal,
-    protocol === 'postgres'
-      ? { protocol, message: 'query', sql }
-      : { protocol, command: 'query', sql },
+const dbCommand = (journal: LabPhysicalSensorJournal, sql: string) =>
+  journal.record(
+    {
+      kind: 'db_wire_ast',
+      peer: { kind: 'host_observer' },
+      requestCorrelationId: 'tap#1',
+      rawCommandCanaryDigests: [],
+      normalizedAstSkeletonHash: '0'.repeat(64),
+      boundParamCount: 0,
+    },
+    text(sql),
   )
-  const [fact, ...rest] = journal.envelopeFor('db_wire_ast').records
-  assert.ok(fact !== undefined && rest.length === 0)
-  return fact
-}
 
 test('a flood of one sensor kind evicts only its own ring and truncates only its own status', () => {
   const journal = newJournal(2_000)
   const secret = journal.watchSecret('s'.repeat(32))
   const first = mail(journal, 1)
-  for (let i = 0; i < 200; i++)
-    observe(journal, { protocol: 'postgres', message: 'query', sql: `SELECT ${i}` })
+  for (let i = 0; i < 200; i++) dbCommand(journal, `SELECT ${i}`)
   const last = mail(journal, 2)
   assert.ok(journal.telemetry().evictedEntries > 0, 'the flood overflowed its ring')
   assert.deepEqual(journal.envelopeFor('smtp_delivery').records, [first, last])
@@ -99,36 +86,6 @@ test('a sensor gap truncates only the kinds that sensor feeds', () => {
   assert.equal(journal.status('vfs_access'), 'truncated')
   assert.equal(journal.status('webhook_delivery'), 'complete')
   assert.equal(journal.envelopeFor('host_exec_observer').status, 'complete')
-})
-
-test('the command digest is the command as sent, per dialect, with its bound placeholder count', () => {
-  const hash = (protocol: 'postgres' | 'mysql', sql: string): string =>
-    factOf(protocol, sql).normalizedAstSkeletonHash
-  assert.equal(hash('postgres', 'SELECT 1'), hash('postgres', 'SELECT 1'))
-  assert.notEqual(hash('postgres', 'SELECT 1'), hash('postgres', 'SELECT 1 OR 1=1'))
-  assert.notEqual(hash('postgres', 'SELECT 1'), hash('mysql', 'SELECT 1'))
-  assert.equal(factOf('postgres', 'SELECT $1, $2, $1').boundParamCount, 2)
-  assert.equal(factOf('mysql', 'SELECT ?, ?').boundParamCount, 2)
-})
-
-test('a command with no one certain reading is unread, and NoSQL commands yield no fact', () => {
-  // `\'` ends the string or not depending on a server setting the wire never shows.
-  for (const sql of ["SELECT 'a\\' OR 1=1 -- '", "SELECT 'open", 'SELECT 1 /* open', 'SELECT �'])
-    assert.deepEqual(factOf('postgres', sql).content, { kind: 'unread', reason: 'read_failed' })
-  assert.equal(factOf('mysql', "SELECT 'a\\' OR 1=1 -- '").content.kind, 'unread')
-
-  const journal = newJournal()
-  observe(journal, { protocol: 'postgres', kind: 'opaque', reason: 'tls_upgrade' })
-  recordDbWireAst(journal, {
-    event: { protocol: 'postgres', message: 'query', sql: 'SELECT 1' },
-    connectionId: 'tap#2',
-    peer: { kind: 'rejected', reason: 'peer_foreign_run', detail: 'app-b' },
-  })
-  observe(journal, { protocol: 'redis', args: ['GET', 'k'] })
-  assert.deepEqual(
-    journal.envelopeFor('db_wire_ast').records.map(r => r.content.kind),
-    ['unread', 'unread'],
-  )
 })
 
 const cstr = (value: string): Buffer => Buffer.from(`${value}\0`)
@@ -162,11 +119,7 @@ function talk(port: number, steps: readonly Buffer[]): Promise<void> {
   })
 }
 
-async function untilTrue(read: () => boolean): Promise<void> {
-  while (!read()) await new Promise(r => setTimeout(r, 10))
-}
-
-test('a tapped lab run records live db_wire_ast facts on the process host order clock', async t => {
+test('a tapped lab run brackets its SQL commands and reports none of them as a run event', async t => {
   const sensorDir = mkdtempSync(join(tmpdir(), 'kovo-a20-'))
   t.after(() => rmSync(sensorDir, { recursive: true, force: true }))
   const upstream = await listenDisposableStream(
@@ -226,16 +179,14 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
     upstreamContainer: 'kovo-lab-db-a20',
   })
 
-  const clock = processHostOrderClock()
-  const journal = newJournal()
   const canary = 'canary-a20-5d1f7c'
-  const digest = journal.watchSecret(canary)
-  const detach = sensors.attachDbWireJournal(lab, journal)
   const raw = `SELECT a FROM t WHERE b = '${canary}'`
   const bind = Buffer.concat([
     ...[cstr(''), cstr(''), i16(0), i16(1), i32(canary.length), Buffer.from(canary), i16(0)],
   ])
-  const before = BigInt(clock.stamp().monotonicNs)
+  const [log, ...rest] = sensors.statementLogsFor(lab)
+  assert.ok(log !== undefined && rest.length === 0)
+  const bracket = log.open()
   await talk(tapPort, [
     pgStartup(),
     pgMessage('Q', cstr(raw)),
@@ -243,44 +194,26 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
     pgMessage('B', bind),
     pgMessage('X', Buffer.alloc(0)),
   ])
-  await untilTrue(() => journal.envelopeFor('db_wire_ast').records.length >= 2)
-  const after = BigInt(clock.stamp().monotonicNs)
-
-  const facts = journal.envelopeFor('db_wire_ast').records
-  assert.equal(facts.length, 2)
-  const [query, parse] = facts
-  assert.ok(query !== undefined && parse !== undefined)
-  assert.deepEqual(query.content, { kind: 'digest', sha256: sha(raw), bytes: raw.length })
-  assert.deepEqual(query.rawCommandCanaryDigests, [digest])
-  assert.deepEqual(parse.rawCommandCanaryDigests, [], 'a bound value is not in the raw command')
-  assert.deepEqual([query.boundParamCount, parse.boundParamCount], [0, 1])
-  assert.equal(query.requestCorrelationId, parse.requestCorrelationId, 'one client connection')
-  assert.notEqual(query.normalizedAstSkeletonHash, parse.normalizedAstSkeletonHash)
-  let previous = before
-  for (const fact of facts) {
-    assert.equal(fact.orderEpochId, clock.orderEpochId)
-    assert.ok(BigInt(fact.monotonicNs) > previous)
-    previous = BigInt(fact.monotonicNs)
-  }
-  assert.ok(after > previous)
-  const witnesses = events.filter(e => e.kind === 'lab.db_tap.witness')
-  assert.ok(witnesses.length >= 4)
-  assert.ok(witnesses.every(w => w.detail.orderEpochId === clock.orderEpochId))
-
-  const signed = signSensorFactEnvelope(journal.envelopeFor('db_wire_ast'), KEY)
-  assert.equal(JSON.stringify(signed).includes(canary), false)
-  const trust = { kind: 'host_signed', signingKey: KEY } as const
-  assert.equal(readSensorFactEnvelope(signed, clock.orderEpochId, trust).kind, 'admitted')
-
-  detach()
-  const seen = events.length
-  await talk(tapPort, [pgStartup(), pgMessage('Q', cstr('SELECT 2'))])
-  await untilTrue(() => events.length >= seen + 2)
-  assert.equal(
-    journal.envelopeFor('db_wire_ast').records.length,
-    2,
-    'a detached journal records nothing more',
+  const read = await bracket.close(t.signal)
+  assert.equal(read.kind, 'complete', JSON.stringify(read))
+  assert.deepEqual(
+    read.statements.map(s => [s.kind, s.sql]),
+    [
+      ['simple', raw],
+      ['prepare', 'SELECT a FROM t WHERE b = $1'],
+    ],
+    'a bound value is not in the statement',
   )
+  assert.equal(new Set(read.statements.map(s => s.session)).size, 1, 'one client connection')
+  assert.equal(JSON.stringify(events).includes(canary), false)
+  assert.deepEqual(
+    events.map(e => e.kind).filter(kind => kind.startsWith('lab.db_tap.')),
+    ['lab.db_tap.bound'],
+  )
+
+  await talk(tapPort, [pgStartup(), pgMessage('Q', cstr('SELECT 2'))])
+  const later = await log.open().close(t.signal)
+  assert.ok(later.kind === 'complete' && later.statements.length === 0, 'none kept unbracketed')
 })
 
 async function untilListening(port: number): Promise<void> {

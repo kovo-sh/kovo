@@ -577,12 +577,12 @@ export class CapturedWireVault implements CapturedWireVaultPort {
   }
 
   /** One newest replayable frame per persona + origin + `OperationKey` (the Plane-1 template set). */
-  listTemplates(filter: CapturedWireFilter = {}): CapturedWireFrame[] {
+  listTemplates({ limit, ...match }: CapturedWireFilter = {}): CapturedWireFrame[] {
     const byOp = new Map<string, CapturedWireFrame>()
-    for (const f of this.listReplayable({ ...filter, limit: undefined })) {
+    for (const f of this.listReplayable(match)) {
       byOp.set(`${f.persona.toLowerCase()}|${f.origin}|${f.operationKey}`, f)
     }
-    return applyLimit([...byOp.values()], filter.limit)
+    return applyLimit([...byOp.values()], limit)
   }
 
   snapshotCounters(): CapturedWireVaultCounters & CapturedWireVaultTierCounters {

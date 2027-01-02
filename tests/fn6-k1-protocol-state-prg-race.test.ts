@@ -14,6 +14,7 @@ import {
   burstOverlaps,
   overlapArmRole,
 } from '../src/server/kernel/support/protocol-state-fresh-state.ts'
+import { withFactorlessElsewhere } from './helpers/factorless-elsewhere.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { brandWitnessed } from './helpers/parity-universal-impact-pin.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
@@ -132,7 +133,8 @@ function factorRemoval(probe: Json, enabledAfter: boolean): Json {
     }),
   }
   const transcript = bySeq(Object.values(arms))
-  return { effect: 'factor_removal', statePath: ['mfa'], ...arms, transcript }
+  const round = { effect: 'factor_removal', statePath: ['mfa'], ...arms, transcript }
+  return withFactorlessElsewhere(round as never, 'otp')
 }
 function elevation(after: Json, earlier: readonly Arm[] = []): Json {
   const [login, wrong] = ['/session', { account: 'alice', otp: '000000' }]

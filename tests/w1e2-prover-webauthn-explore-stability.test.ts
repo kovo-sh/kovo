@@ -42,6 +42,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { realRoundLedger, realScanRuntime } from './helpers/real-scan-seam.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { ok as served } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -386,7 +387,7 @@ describe('5. settlement hold, timeout headroom and explore resets', () => {
       barrier.acquireExclusiveLease({ origin, workerId: 'w', signal: null })
     const [shared, fork] = [await lease(ORIGIN), await lease('http://127.0.0.1:10')]
     const deadlineOf = (token: string): number => {
-      const read = barrier.holdDeadlineMs(token)
+      const read = valueOf(barrier.holdDeadlineMs(token))
       assert.equal(read.kind, 'holding')
       return read.kind === 'holding' ? read.deadlineMs : 0
     }

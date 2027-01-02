@@ -195,7 +195,7 @@ describe('C53 K4 clean-twin negative controls (@kernel)', () => {
       }
       const verdict = evaluateStepUpFactorBypass({
         ...loginEvidence(control),
-        effect: 'session_elevation' as StepUpFactorBypassInput['effect'],
+        effect: 'session_elevation',
       })
       assert.equal(verdict.confirmed, control.expected.confirmed)
       assert.equal(verdict.rejectedBy, control.expected.rejectedBy)
@@ -216,6 +216,7 @@ describe('C53 K4 clean-twin negative controls (@kernel)', () => {
       const verdict = evaluateStepUpFactorBypass({
         ...loginEvidence(control),
         effect: 'factor_removal',
+        guardedFactorless: null,
       })
       assert.equal(verdict.confirmed, false)
       // c60-8c7ee98750: a wrong-factor control for another account is a swapped body selector (another object).

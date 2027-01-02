@@ -40,6 +40,7 @@ import {
   enterBarrierLikeTransport,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const OTHER = 'http://127.0.0.1:10'
@@ -79,7 +80,7 @@ describe('origin quiesce lease owner: no shared default worker', () => {
     await assert.rejects(unassignedHop, /lease_worker_mismatch/)
     quiesce.releaseLease('r', first)
     const token = await second
-    assert.equal(quiesce.snapshotLease('r', token).holdsExclusive, true)
+    assert.equal(valueOf(quiesce.snapshotLease('r', token)).holdsExclusive, true)
     quiesce.releaseLease('r', token)
     quiesce.disposeRun('r')
   })
@@ -159,17 +160,23 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
       personas: attestedPersonas([]),
       originQuiesce: {
         ...port,
-        release: (t, end) => (windows.push(port.release(t, end)), windows.at(-1)!),
+        release: (t, end) => {
+          const released = port.release(t, end)
+          windows.push(valueOf(released))
+          return released
+        },
       },
       onCounter: (n, d) => void counters.set(n, (counters.get(n) ?? 0) + (d ?? 1)),
       send: async (_persona, req, signal) => {
         const origin = new URL(req.url).origin
         if (req.leaseToken !== undefined) {
           // Round-leased hop: re-enter B's exclusive hold, recording the origin mutation epoch it lands on.
-          const hop = await barrier.enterHop({
-            ...{ origin, leaseToken: req.leaseToken, workerId: 'asg-b', signal },
-            ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-          })
+          const hop = valueOf(
+            await barrier.enterHop({
+              ...{ origin, leaseToken: req.leaseToken, workerId: 'asg-b', signal },
+              ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+            }),
+          )
           log.push(`B ${req.method} ${origin} @${hop.epoch}`)
           hop.release()
         } else {
@@ -194,10 +201,12 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
       ...{ origin: ORIGIN, workerId: 'asg-a', signal: null },
     })
     const mutateAsA = async () => {
-      const hop = await h.barrier.enterHop({
-        ...{ origin: ORIGIN, leaseToken: leaseA, workerId: 'asg-a', signal: null },
-        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
-      })
+      const hop = valueOf(
+        await h.barrier.enterHop({
+          ...{ origin: ORIGIN, leaseToken: leaseA, workerId: 'asg-a', signal: null },
+          ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+        }),
+      )
       h.log.push('A POST')
       hop.release()
       return hop.epoch
@@ -208,7 +217,7 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
     const lastEpochA = await mutateAsA()
     // W0-M2b: B's other-origin setup hits the same shared plane, so it waits for A's hold too (lazy hop-1 lease).
     assert.deepEqual(h.log, ['A POST', 'A POST'], 'no B hop went out on the plane A holds')
-    const windowA = h.barrier.releaseLease(leaseA)
+    const windowA = valueOf(h.barrier.releaseLease(leaseA))
     assert.equal(windowA.foreignMutationsInWindow, 0, "B never collided with A inside A's window")
     const out = await roundB
     assert.doesNotMatch(String(out.reasonCode), /quiesce|foreign_mutations/, JSON.stringify(out))

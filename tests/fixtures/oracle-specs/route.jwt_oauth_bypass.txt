@@ -1,0 +1,83 @@
+{
+  "nonAuthz": false,
+  "provesCredentialCheck": true,
+  "effectPlane": "state",
+  "defaultMode": "jwt_oauth_bypass",
+  "summary": "A forged or tampered token is accepted where the anonymous caller is refused.",
+  "note": "Arms are the role tags of the mode spec;
+ params.tamperKind names the forgery.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "jwt_oauth_bypass",
+  "sealedAs": "jwt_oauth_bypass",
+  "settlement": "protocol_state",
+  "kernelVulnClass": "jwt_forgery",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "protocol_state_jwt_oauth_bypass",
+      "mode": "jwt_oauth_bypass",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "control",
+        "unauthControl",
+        "probe"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "baseline": [
+          "beforeRead"
+        ]
+      },
+      "hostRoles": [
+        "unauthControl"
+      ],
+      "requiredMints": [],
+      "requiredParams": [
+        {
+          "name": "tamperKind",
+          "type": "string",
+          "summary": "Names the credential forgery."
+        }
+      ],
+      "chronologyGroups": [
+        [
+          "baseline",
+          "control",
+          "unauthControl",
+          "probe"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const { anon } = kovo.users\n
+const me = token => anon.fetch('/fixture-a/me',
+ { headers:
+ { Authorization:
+ 'Bearer ' + token } })\n
+await kovo.control('baseline',
+ () => a.fetch('/fixture-a/me'))\n
+await kovo.control(() => me('x'))\n
+await kovo.control('unauthControl',
+ () => anon.fetch('/fixture-a/me'))\n
+await kovo.probe(() => me(tamperedToken))"
+    }
+  ]
+}

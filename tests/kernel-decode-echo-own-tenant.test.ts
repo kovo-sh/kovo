@@ -27,9 +27,11 @@ async function prove(t: TestContext, segment: string, foreign: string | null) {
     const [status, body] =
       url.pathname === '/api/start'
         ? [200, { cursor: HANDLE }]
-        : url.searchParams.get('token') !== HANDLE
-          ? [403, { error: 'forbidden' }]
-          : [200, { tenantId: foreign ?? url.searchParams.get('view'), ...SETTINGS }]
+        : req.headers.authorization === undefined
+          ? [401, { error: 'sign in' }]
+          : url.searchParams.get('token') !== HANDLE
+            ? [403, { error: 'forbidden' }]
+            : [200, { tenantId: foreign ?? url.searchParams.get('view'), ...SETTINGS }]
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(body))
   })

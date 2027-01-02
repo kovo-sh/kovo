@@ -9,6 +9,7 @@
  *   2. a same-operation authenticated 403 changes nothing there: a refusal of another object reaches no reader;
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -176,7 +177,7 @@ const lead = (
 
 const verdictArgs = (label: string) => ({
   reasoning: 'Advanced search may be restricted to editors.',
-  confidence: label,
+  ...statedAs(label),
   citations: [PERMITTING],
 })
 

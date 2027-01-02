@@ -20,6 +20,7 @@ import {
   evaluateStepUpFactorBypass,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { withFactorlessElsewhere } from './helpers/factorless-elsewhere.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -91,8 +92,8 @@ function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
   const before = arm('before', 4, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":true}}')
   const probe = arm('probe', 5, 'POST', '/2fa/remove', 200, 'fay', '{}', '{"ok":true}', 'omitted')
   const after = arm('after', 6, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":false}}')
-  return {
-    effect: 'factor_removal',
+  const round = {
+    effect: 'factor_removal' as const,
     statePath: ['user', 'mfa'],
     wrongFactorControl: wrong,
     unauthControl: unauth,
@@ -101,6 +102,7 @@ function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
     afterStateReadback: after,
     transcript: [...prior, wrong, unauth, before, probe, after],
   }
+  return withFactorlessElsewhere(round, 'code')
 }
 
 /** An uncited own-session batch carrying a step-up verify, recorded before every arm (pre-parsed record included). */

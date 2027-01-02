@@ -105,7 +105,6 @@ export function startReconCoordinatorChat(
     goalRevision: run.goalRevision,
     scopeRevision: run.scopeRevision,
   }
-  host.coordinator.set(run.id, task)
 
   const detail = host.storage.runDetail(run.id)
   const isFollowUp = detail.chainSteps.some(step => step.id === next.id)
@@ -165,7 +164,9 @@ export function startReconCoordinatorChat(
       return { kind: 'threw', error }
     }
   }
+  /** Marks the chat busy itself, so a failed read above or a task that never starts leaves it free for the next wake. */
   const runTurn = async (signal: AbortSignal) => {
+    host.coordinator.set(run.id, task)
     try {
       const failed = await ask(signal)
       if (failed === null || !host.currentCoordinator(run.id, task)) return

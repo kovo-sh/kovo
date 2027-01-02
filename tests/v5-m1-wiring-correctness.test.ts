@@ -81,7 +81,7 @@ test('M1.3: fingerprints distinguish HTTP method and primary parameter on the sa
 })
 
 // ============================================================================
-// 1.2 Second-order canary correlation
+// 1.2 Canary callback capture
 // ============================================================================
 
 async function seedRunWithWorker(storage: Store) {
@@ -104,23 +104,19 @@ test('M1.2: OOB callback bodies are captured bounded and redacted', async (t) =>
   const info = await broker.startListener({ host: '127.0.0.1', port: 0 })
   t.after(() => broker.stopListener())
   assert.ok(info.port && info.port > 0)
-  const minted = broker.mintSecondOrderCanary({
-    runId,
-    assignmentId: worker.id,
-    injectedOrigin: 'https://target.example.invalid',
-    injectedEndpoint: '/webhook',
-    injectedParam: 'url',
+  const minted = broker.mintCanary(runId, 'webhook url', 'https://target.example.invalid', {
     storage,
+    assignmentId: worker.id,
   })
 
   const secretLike = 'password=hunter2hunter2'
-  const callbackBody = `${secretLike} marker=${minted.marker} ${'x'.repeat(6000)}`
+  const callbackBody = `${secretLike} marker=${minted.token} ${'x'.repeat(6000)}`
   const status = await new Promise<number>((resolvePromise, reject) => {
     const req = httpRequest({
       host: '127.0.0.1',
       port: info.port!,
       method: 'POST',
-      path: `/c/${minted.marker}`,
+      path: `/c/${minted.token}`,
       headers: { 'content-type': 'application/json' },
     }, res => {
       res.resume()
@@ -132,7 +128,7 @@ test('M1.2: OOB callback bodies are captured bounded and redacted', async (t) =>
   assert.equal(status, 200)
 
   // The listener appends the hit before responding, so it is visible immediately.
-  const check = broker.checkCanary(minted.marker, { storage, runId })
+  const check = broker.checkCanary(minted.token, { storage, runId })
   assert.equal(check.hit, true)
   const detail = check.detail as { bodyPreview?: string; bodyBytes?: number; method?: string } | null
   assert.equal(detail?.method, 'POST')

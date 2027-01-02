@@ -132,6 +132,7 @@ never symlinks), and is **never printed, logged, passed in argv/env, or committe
 
 - **Coordinator Git push auth:** `gh auth login` keyring (`'!gh auth git-credential'`). **Local only.** Used for closed-source pushes and `gh` CLI. Never synced to workers.
 - **Public push key:** `~/.config/kovo/public-push/`. **Local only**; used only by the merge train and `kovo-release-push`, never by a room.
+- **Private content lists (leak guard):** `~/.config/kovo/private-sources.json` and `private-names.txt`. **Local only**; never synced or printed.
 - **Legacy GitHub PAT (helper):** `~/.config/guardian-git/github.pat`. **Local only** (credential helper only). Structurally refused by `kovo-pool-sync.mjs` along with any `*.pat` or `github*` file.
 - **Kovo app GitHub vault / fixture PAT:** `$KOVO_DATA_DIR/credentials/github.pat` (vault); `~/.config/kovo-fixtures/github.pat` (opt-in legacy fixture). **Local only** (`src/server/github-auth.ts`). Fixture fallback requires `KOVO_ALLOW_FIXTURE_GITHUB_PAT=1` (override `KOVO_GITHUB_FIXTURE_PAT_PATH`). Never synced to workers.
 - **Provider source keys:** `~/.config/guardian-fixtures/{morph.key,opencode-go.key}` (legacy `openrouter.key` for `release-smoke-vm.sh`); Vercel `--vercel-key-file`. **Local only.** Consumed by `scripts/configure-model-pool.ts` to populate `$KOVO_DATA_DIR/credentials/`.

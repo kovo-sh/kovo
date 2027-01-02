@@ -4,6 +4,7 @@
  * the round is reviewed. Rung 1 (127.0.0.1 only): the real route sink, surface checkpoint and production close.
  * The clean twins still veto: a route only the wire showed, and a leaked token a worker registered as if it were a route.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -180,7 +181,7 @@ describe('the production close of a spec-less run', () => {
     kind: 'submitted',
     args: {
       reasoning: 'The handler never checks the role.',
-      confidence: 'high',
+      ...statedAs('high'),
       citations: [cite(1), cite(2)],
     },
   }

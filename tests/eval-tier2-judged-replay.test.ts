@@ -12,6 +12,7 @@
  *        is blinded, passes the item's truth reply, and flags a decoy conviction as a clean-twin FP, a violation
  *        acquittal as a recall miss, and a comment-only citation ($0, no model).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -293,7 +294,7 @@ const RECORDED = loadG4Cases().filter(c => c.live === null)
 test('Tier 2 decision points: every brief is blinded; truth passes, decoy conviction = FP, acquittal = miss', async () => {
   const reply = (label: string, citations: readonly SpanCitation[]) => ({
     reasoning: 'v',
-    confidence: label,
+    ...statedAs(label),
     citations,
   })
   for (const expected of ['open', 'violation'])
@@ -319,7 +320,7 @@ test('Tier 2 decision points: every brief is blinded; truth passes, decoy convic
   assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), prose), [
     'grader:unverifiable_citation',
   ])
-  assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), { confidence: 'high' }), [
+  assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), { ...statedAs('high') }), [
     'grader:rejected_verdict',
   ])
 })

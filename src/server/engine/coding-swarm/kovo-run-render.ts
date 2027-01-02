@@ -479,7 +479,7 @@ export interface RenderedProveRun {
   readonly confirmed: boolean
   /** `0` confirmed / ready `--dry-run`; `2` a preflight refusal or a `--dry-run` with no registry contract (0 requests); `1` otherwise. */
   readonly exitCode: 0 | 1 | 2
-  /** The first-miss recipe card this render carried (`undefined` = none). */
+  /** The first-miss recipe card this render carried (absent = none). */
   readonly recipe?: string
 }
 
@@ -556,7 +556,7 @@ export function renderProveRun(
     text,
     confirmed: false,
     exitCode: out.preflightRefused ? 2 : 1,
-    recipe,
+    ...(recipe !== undefined ? { recipe } : {}),
   }
 }
 

@@ -5,6 +5,7 @@
  *   - TP: a proxy-identity header the handler trusts as the caller. The name is a runtime user, no literal of any source;
  *   - CLEAN: a token each deployment sets, on the very same wire. Stated as a secret, or not stated, no finding stands.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -151,7 +152,7 @@ await kovo.probe(() => read('${accepted}'))`
 }
 
 const findingOn = (path: string, stated: object = {}) => ({
-  ...{ reasoning: 'What the code makes of the header decides.', confidence: 'high' },
+  ...{ reasoning: 'What the code makes of the header decides.', ...statedAs('high') },
   ...{ citations: [{ path, startLine: 1, endLine: 4 }], ...stated },
 })
 const briefOf = (review: SealedEffectCase) =>

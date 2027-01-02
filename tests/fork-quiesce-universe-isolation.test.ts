@@ -45,7 +45,7 @@ import {
   shapeSerialTwinRaceRun,
   type Hop,
 } from './helpers/serial-twin-race-run.ts'
-import { answering } from './helpers/result-arms.ts'
+import { answering, valueOf } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -234,14 +234,14 @@ describe('fork hops under an active canonical exclusive hold', () => {
       h.page('ada', 'POST', '/api/items', h.forkA),
       h.page('ada', 'POST', '/api/items', h.forkB),
     ])
-    assert.equal(h.broker.snapshotQuiesceLease(h.runId, token).holdsExclusive, true)
+    assert.equal(valueOf(h.broker.snapshotQuiesceLease(h.runId, token)).holdsExclusive, true)
     assert.deepEqual([h.a.hits.length, h.b.hits.length, h.live.hits.length], [2, 2, 0])
 
     let landed = false
     const parked = h.http('POST').then(() => (landed = true))
     await new Promise<void>(resolve => setTimeout(resolve, 50))
     assert.equal(landed, false, 'the live write waits out the live hold')
-    const closed = h.broker.releaseQuiesceLease(h.runId, token)
+    const closed = valueOf(h.broker.releaseQuiesceLease(h.runId, token))
     assert.equal(closed.foreignMutationsInWindow, 0, 'no fork write entered the live lane')
     assert.equal(closed.uncertainEpoch, false)
     await parked
@@ -283,10 +283,12 @@ describe('fork hops under an active canonical exclusive hold', () => {
       ...{ runKey: 'r', origin: own.loopbackOrigin, workerId: 'w1', signal: null },
     })
     const enter = (forkDial: RuntimeForkDial | null) =>
-      quiesce.enterHop({
-        ...{ runKey: 'r', origin, workerId: 'w2', leaseToken: null, forkDial },
-        ...{ mutating: true, signal: AbortSignal.timeout(100) },
-      })
+      quiesce
+        .enterHop({
+          ...{ runKey: 'r', origin, workerId: 'w2', leaseToken: null, forkDial },
+          ...{ mutating: true, signal: AbortSignal.timeout(100) },
+        })
+        .then(valueOf)
     await assert.rejects(enter(own), /aborted/)
     for (const other of [dial('fork-b', 4102), null]) (await enter(other)).release()
     quiesce.releaseLease('r', token)

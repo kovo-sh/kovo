@@ -30,6 +30,7 @@ import {
 } from './race-twin-request-identity.ts'
 import type { KernelRelayInput, KernelWitnessRelay } from './kernel-witness-relay.ts'
 import {
+  sendsNoFactor,
   stepUpFactorFields,
   stepUpFactorTwinOf,
   UNTAGGED_STEP_UP_ARM,
@@ -234,6 +235,8 @@ export interface StepUpCustodyArms {
   readonly beforeStateReadback: Readonly<HostExchangeFact>
   readonly factorlessProbe: Readonly<HostExchangeFact>
   readonly afterStateReadback: Readonly<HostExchangeFact>
+  /** Another action of the same session, sent without a code (`null`: the round sent none). */
+  readonly guardedFactorless: Readonly<HostExchangeFact> | null
   /** Every host-recorded exchange of the choreography window (zero-intervening-mutation veto input). */
   readonly transcript: readonly Readonly<HostExchangeFact>[]
   /** Host digest of the credential the broker presented for a persona (`null` = anonymous). */
@@ -308,6 +311,9 @@ export function stepUpContractCustodyRequest(a: StepUpCustodyArms): ProtocolCust
   // systemic-7f3a7c1298: every arm reaches the kernel with its recorded request header plane, or nothing does.
   const { beforeStateReadback: before, unauthControl: unauth, afterStateReadback: after } = a
   const { wrongFactorControl: wrong, factorlessProbe: probe } = a
+  const guarded = a.guardedFactorless
+  if (guarded !== null && !hasRecordedRequestPlane(guarded)) return null
+  const isGuardFactorless = guarded !== null && sendsNoFactor(guarded, wrong, probe)
   const transcript = a.transcript.filter(hasRecordedRequestPlane)
   if (transcript.length !== a.transcript.length) return null
   if (!hasRecordedRequestPlane(before) || !hasRecordedRequestPlane(unauth)) return null
@@ -319,7 +325,8 @@ export function stepUpContractCustodyRequest(a: StepUpCustodyArms): ProtocolCust
   const tagOf = (f: Readonly<HostExchangeFact>): StepUpFactorTag =>
     f.exchangeId === a.wrongFactorControl.exchangeId
       ? invalid
-      : f.exchangeId === a.factorlessProbe.exchangeId
+      : f.exchangeId === probe.exchangeId ||
+          (isGuardFactorless && f.exchangeId === guarded.exchangeId)
         ? omitted
         : UNTAGGED_STEP_UP_ARM
   return {
@@ -334,6 +341,7 @@ export function stepUpContractCustodyRequest(a: StepUpCustodyArms): ProtocolCust
         unauthControl: stepUpArmOf(unauth, fp),
         factorlessProbe: stepUpArmOf(probe, fp, omitted),
         afterStateReadback: stepUpArmOf(after, fp),
+        guardedFactorless: guarded && stepUpArmOf(guarded, fp, tagOf(guarded)),
         transcript: transcript.map(f => stepUpArmOf(f, fp, tagOf(f))),
       },
     },

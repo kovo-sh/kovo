@@ -26,6 +26,7 @@ import {
   type AppRoutes,
 } from '../helpers/firebase-sign-in-lab.ts'
 import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
+import { roundVisitsOf } from '../helpers/rendered-live-page.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP =
@@ -245,7 +246,7 @@ test('without an address for the data a change is told and does not leave, and t
 
   // The host's own round over the pages of an app stops at any request that could write: here none could.
   const swept = await scopedRenderSweepPort(
-    runtime,
+    roundVisitsOf(runtime),
     AbortSignal.timeout(30_000),
     () => undefined,
   ).visit({
@@ -395,7 +396,7 @@ test("a visit that may write nothing writes nothing, and Bob's page changes noth
 
   const nonce = 'scanPagesNonce0123456789abcdefABCDEF'
   const swept = await scopedRenderSweepPort(
-    ...([run.runtime, AbortSignal.timeout(30_000), () => undefined] as const),
+    ...([roundVisitsOf(run.runtime), AbortSignal.timeout(30_000), () => undefined] as const),
   ).visit({
     ...{ persona: 'ada', url: `${app.origin}/saves-at-once`, timeoutMs: 30_000 },
     attestationNonce: nonce,
@@ -430,6 +431,7 @@ test("a frame of another site gets nothing, and a stored script runs in the app'
     (
       await runtime.visitPage(persona, url, {
         ...{ attestationNonce: nonce, signal: AbortSignal.timeout(30_000) },
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
       })
     ).c8Attested

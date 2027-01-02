@@ -1,0 +1,128 @@
+{
+  "nonAuthz": true,
+  "effectPlane": "sink_boundary",
+  "summary": "A credentialed CORS read honors the canary origin,
+ or a redirect hits the canary.",
+  "note": "One surface.
+ CORS:
+ credentialed read with kovo.mint('corsCanaryOrigin') as Origin vs the host's own anonymous control;
+ open_redirect:
+ a 3xx to kovo.mint('redirectCanary') (query or body param only) vs a later control,
+ both via kovo.users.anon.fetch (a followed link carries cookies,
+ never a bearer token or API key).",
+  "personas": "any",
+  "isolation": {
+    "kind": "token_unique"
+  },
+  "kind": "route",
+  "canonicalName": "header_contract",
+  "sealedAs": "header_contract",
+  "settlement": "header_contract",
+  "kernelVulnClass": "open_redirect",
+  "aliases": [
+    "cors_credentialed_read",
+    "cors",
+    "open_redirect"
+  ],
+  "modes": [
+    {
+      "dialectId": "header_contract_cors",
+      "mode": "cors_credentialed_read",
+      "personas": "any",
+      "requiredRoles": [
+        "variant"
+      ],
+      "optionalRoles": [
+        "control"
+      ],
+      "roleAliases": {
+        "variant": [
+          "probe"
+        ],
+        "control": [
+          "benignControl"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "corsCanaryOrigin"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "variant"
+        ]
+      ],
+      "requiresAnonControl": true,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const origin = kovo.mint('corsCanaryOrigin')\n
+await kovo.probe(() => a.fetch('/fixture-b/me',
+ { headers:
+ { Origin:
+ origin } }))"
+    },
+    {
+      "dialectId": "header_contract_open_redirect",
+      "mode": "open_redirect",
+      "personas": "any",
+      "requiredRoles": [
+        "control",
+        "variant"
+      ],
+      "optionalRoles": [],
+      "roleAliases": {
+        "variant": [
+          "probe"
+        ],
+        "control": [
+          "benignControl"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "redirectCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "control",
+          "variant"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const go = next => kovo.users.anon.fetch('/fixture-b/go',
+ { query:
+ { next } })\n
+await kovo.probe(() => go(kovo.mint('redirectCanary')))\n
+await kovo.control('benignControl',
+ () => go('/home'))"
+    }
+  ]
+}

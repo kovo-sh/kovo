@@ -122,14 +122,14 @@ describe('session static surface', () => {
     assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
   })
 
-  test('declared GraphQL SDL documents feed diskSdlOperations; code-first source is never pre-harvested', () => {
+  test('declared GraphQL SDL documents are counted; code-first source is never pre-harvested', () => {
     const root = fixture({
       'schema/app.graphql':
         'type Query {\n  project(id: ID!): Project\n}\n\ntype Mutation {\n  archiveProject(id: ID!): Project\n}\n',
       'api/resolvers.ts': 'export const typeDefs = gql`\n  type Query {\n    hidden: Int\n  }\n`\n',
     })
     const { graph, events } = graphOf()
-    const surface = buildSessionStaticSurface({
+    buildSessionStaticSurface({
       graph,
       run: RUN,
       assignmentId: 'asg_sdl',
@@ -137,10 +137,6 @@ describe('session static surface', () => {
       mountedRepos: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
-    assert.deepEqual(
-      surface.diskSdlOperations.map(o => `${o.type}.${o.field}@${o.file}:${o.line}`),
-      ['Query.project@schema/app.graphql:2', 'Mutation.archiveProject@schema/app.graphql:6'],
-    )
     const built = events('session.static_surface.built')[0]!.detail
     assert.equal(built.sdlOperations, 2)
     assert.equal(built.sdlTruncated, false)
@@ -158,7 +154,8 @@ describe('session static surface', () => {
       mountedRepos: [],
       deadlineMs: Date.now() - 1,
     })
-    assert.equal(surface.routeIr.length + surface.diskSdlOperations.length, 0)
+    assert.equal(surface.routeIr.length, 0)
+    assert.equal(events('session.static_surface.built')[0]?.detail.sdlOperations, 0)
     const degraded = events('session.advisory_stage.degraded')
     assert.ok(degraded.length > 0, 'degraded stages are reported, never silent')
   })

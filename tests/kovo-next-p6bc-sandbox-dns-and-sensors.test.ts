@@ -15,13 +15,11 @@ import type { TestContext } from 'node:test'
 import { connect as tlsConnect } from 'node:tls'
 import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { HostOrderStamp } from '../src/server/core/ports/kernel-host-ports.ts'
-import { registerWatchedRunSecret } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import {
   LAB_DB_TAP_SCRIPT,
   planLabDbTap,
   startLabDbTap,
 } from '../src/server/runtime/lab/lab-db-tap-sidecar.ts'
-import type { DbWireWitness } from '../src/server/runtime/lab/lab-db-tap-sidecar.ts'
 import { createDbWireDecoder } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
 import type { DbWireEvent } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
 import {
@@ -32,9 +30,9 @@ import type { NetSinkholeWitness } from '../src/server/runtime/lab/lab-net-sinkh
 import { buildLabContainerRunArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import type { DbWireObservation } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DisposableStreamListener } from '../src/server/runtime/disposable-handles.ts'
-import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
@@ -537,20 +535,27 @@ function fakeUpstream(
   return listenDisposableStream(fromTest(t), onConnection, { port: 0 })
 }
 
+interface EmittedEvent {
+  readonly kind: string
+  readonly message: string
+  readonly detail: Record<string, unknown>
+}
+
 async function withTap(
   t: Pick<TestContext, 'after'>,
   protocol: 'postgres' | 'mysql' | 'redis',
   upstream: DisposableStreamListener,
   peerLabels: Record<string, string>,
   client: (port: number) => Promise<void>,
-  done: (witnesses: DbWireWitness[]) => boolean,
-): Promise<{ witnesses: DbWireWitness[]; engine: FakeEngine }> {
+  done: (observed: DbWireObservation[]) => boolean,
+): Promise<{ observed: DbWireObservation[]; emitted: EmittedEvent[]; engine: FakeEngine }> {
   const sensorDir = mkdtempSync(join(scratch, 's-'))
   const listenPort = await claimPort(t)
   const upstreamPort =
     upstream.kind === 'tcp' ? upstream.port : assert.fail('expected a TCP upstream')
   const engine = fakeEngine({ t, peerLabels, sensorDir, teeRoute: { listenPort, upstreamPort } })
-  const witnesses: DbWireWitness[] = []
+  const observed: DbWireObservation[] = []
+  const emitted: EmittedEvent[] = []
   const tap = await startLabDbTap(engine.docker, {
     portability: ROOTFUL_DOCKER_PLAN,
     runId: RUN_ID,
@@ -566,19 +571,17 @@ async function withTap(
     ownerLabels: OWNER,
     signal: undefined,
     onContainerNamed: () => undefined,
-    emit: (kind, _message, detail) => {
-      if (kind === 'lab.db_tap.witness') witnesses.push(detail as unknown as DbWireWitness)
-    },
-    onObservation: () => undefined,
+    emit: (kind, message, detail) => void emitted.push({ kind, message, detail }),
+    onObservation: observation => void observed.push(observation),
   })
   try {
     await client(listenPort)
-    await until(() => witnesses, done)
+    await until(() => observed, done)
   } finally {
     await tap.close()
     await upstream.close()
   }
-  return { witnesses, engine }
+  return { observed, emitted, engine }
 }
 
 function talk(port: number, steps: ReadonlyArray<Buffer>, awaitReplies: boolean): Promise<void> {
@@ -598,80 +601,66 @@ function talk(port: number, steps: ReadonlyArray<Buffer>, awaitReplies: boolean)
   })
 }
 
-describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and sealed', () => {
-  test('Postgres Query + Parse witnesses are attested, host-ordered, tagged and redacted of watched canaries', async t => {
-    const dispose = registerWatchedRunSecret(RUN_ID, {
-      secretKind: 'principal_b_canary',
-      value: 'canary-p6bc-7f3a',
-    })
-    try {
-      const upstream = await fakeUpstream(
-        t,
-        (_chunk, socket) => void socket.write(pgMessage('Z', Buffer.from('I'))),
-      )
-      const { witnesses, engine } = await withTap(
-        t,
-        'postgres',
-        upstream,
-        RUN_LABELS,
-        port =>
-          talk(
-            port,
-            [
-              pgStartup({ user: 'app', database: 'appdb' }),
-              pgMessage('Q', cstr("SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'")),
-              pgMessage('P', Buffer.concat([cstr(''), cstr('SELECT 1'), i16(0)])),
-              pgMessage('X', Buffer.alloc(0)),
-            ],
-            true,
-          ),
-        ws => ws.length >= 3,
-      )
-      assert.deepEqual(
-        witnesses.map(w => w.event),
-        [
-          { protocol: 'postgres', message: 'startup', user: 'app', database: 'appdb' },
-          {
-            protocol: 'postgres',
-            message: 'query',
-            sql: "SELECT body FROM notes WHERE owner = '[kovo-watched-run-secret]'",
-          },
-          {
-            protocol: 'postgres',
-            message: 'parse',
-            statement: '',
-            sql: 'SELECT 1',
-            paramTypeOids: [],
-          },
-        ],
-      )
-      assert.deepEqual(
-        witnesses.map(w => w.orderEpochId),
-        witnesses.map(() => processHostOrderClock().orderEpochId),
-      )
-      assert.ok(strictlyOrdered(witnesses))
-      for (const w of witnesses) {
-        assert.deepEqual(w.peer, {
-          kind: 'attested',
-          containerId: 'cid1234',
-          containerName: 'kovo-lab-app-1',
-        })
-        assert.equal(w.peerIp, '127.0.0.1')
-        assert.equal(w.runId, RUN_ID)
-      }
-      assert.deepEqual(witnesses[0]?.watchedSecrets, [])
-      assert.equal(witnesses[1]?.watchedSecrets.length, 1)
-      assert.equal(witnesses[1]?.watchedSecrets[0]?.secretKind, 'principal_b_canary')
-      assert.equal(JSON.stringify(witnesses).includes('canary-p6bc-7f3a'), false)
-      const run = engine.runs[0] ?? []
-      assert.equal(run.includes('--read-only') && run.includes('ALL') && run.includes('none'), true)
-      assert.deepEqual(
-        run.filter((_, i) => run[i - 1] === '--network-alias'),
-        ['db', 'postgres'],
-      )
-    } finally {
-      dispose()
-    }
+describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded', () => {
+  test('Postgres Query + Parse observations are attested, in wire order, and none of them reaches a run event', async t => {
+    const upstream = await fakeUpstream(
+      t,
+      (_chunk, socket) => void socket.write(pgMessage('Z', Buffer.from('I'))),
+    )
+    const { observed, emitted, engine } = await withTap(
+      t,
+      'postgres',
+      upstream,
+      RUN_LABELS,
+      port =>
+        talk(
+          port,
+          [
+            pgStartup({ user: 'app', database: 'appdb' }),
+            pgMessage('Q', cstr("SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'")),
+            pgMessage('P', Buffer.concat([cstr(''), cstr('SELECT 1'), i16(0)])),
+            pgMessage('X', Buffer.alloc(0)),
+          ],
+          true,
+        ),
+      ws => ws.length >= 3,
+    )
+    assert.deepEqual(
+      observed.map(o => o.event),
+      [
+        { protocol: 'postgres', message: 'startup', user: 'app', database: 'appdb' },
+        {
+          protocol: 'postgres',
+          message: 'query',
+          sql: "SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'",
+        },
+        {
+          protocol: 'postgres',
+          message: 'parse',
+          statement: '',
+          sql: 'SELECT 1',
+          paramTypeOids: [],
+        },
+      ],
+    )
+    for (const o of observed)
+      assert.deepEqual(o.peer, {
+        kind: 'attested',
+        containerId: 'cid1234',
+        containerName: 'kovo-lab-app-1',
+      })
+    assert.equal(new Set(observed.map(o => o.connectionId)).size, 1, 'one client connection')
+    assert.deepEqual(
+      emitted.map(e => e.kind),
+      ['lab.db_tap.bound'],
+    )
+    assert.equal(JSON.stringify(emitted).includes('canary-p6bc-7f3a'), false)
+    const run = engine.runs[0] ?? []
+    assert.equal(run.includes('--read-only') && run.includes('ALL') && run.includes('none'), true)
+    assert.deepEqual(
+      run.filter((_, i) => run[i - 1] === '--network-alias'),
+      ['db', 'postgres'],
+    )
   })
 
   test('MySQL COM_QUERY through the tee', async t => {
@@ -683,7 +672,7 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
       },
       greeting,
     )
-    const { witnesses } = await withTap(
+    const { observed } = await withTap(
       t,
       'mysql',
       upstream,
@@ -707,7 +696,7 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
       ws => ws.length >= 2,
     )
     assert.deepEqual(
-      witnesses.map(w => w.event),
+      observed.map(o => o.event),
       [
         { protocol: 'mysql', command: 'handshake', user: 'app', database: 'appdb' },
         { protocol: 'mysql', command: 'query', sql: 'SELECT * FROM invoices WHERE id = 9' },
@@ -717,7 +706,7 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
 
   test('Redis RESP through the tee; a foreign-run peer is never attested (0% FP)', async t => {
     const upstream = await fakeUpstream(t, (_chunk, socket) => socket.write('+OK\r\n'))
-    const { witnesses } = await withTap(
+    const { observed } = await withTap(
       t,
       'redis',
       upstream,
@@ -725,12 +714,9 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
       port => talk(port, [Buffer.from('*2\r\n$3\r\nGET\r\n$7\r\nsess:u1\r\n')], false),
       ws => ws.length >= 1,
     )
-    assert.deepEqual(witnesses[0]?.event, { protocol: 'redis', args: ['GET', 'sess:u1'] })
-    assert.equal(witnesses[0]?.peer.kind, 'rejected')
-    assert.equal(
-      witnesses[0]?.peer.kind === 'rejected' ? witnesses[0].peer.reason : null,
-      'peer_foreign_run',
-    )
+    assert.deepEqual(observed[0]?.event, { protocol: 'redis', args: ['GET', 'sess:u1'] })
+    const peer = observed[0]?.peer
+    assert.equal(peer?.kind === 'rejected' ? peer.reason : null, 'peer_foreign_run')
   })
 })
 

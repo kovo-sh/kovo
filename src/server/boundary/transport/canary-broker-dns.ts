@@ -1,6 +1,6 @@
 /** Canary DNS wire codec: first-question parsing and authoritative answer encoding (RFC 1035). */
 import { toValidatedIpLiteral, type ValidatedIpLiteral } from '../../core/ports/floor-and-load.ts'
-import { secondOrderPattern, tokenPattern } from './canary-broker-callback.ts'
+import { tokenPattern } from './canary-broker-callback.ts'
 import type { CanaryDnsAnswer } from './canary-broker-types.ts'
 
 declare const rawDnsQnameBrand: unique symbol
@@ -23,9 +23,9 @@ export function dnsQnameForms(decoded: string): DnsQnameForms {
   }
 }
 
-/** The broker token (canary or second-order marker) a query name carries, else null. */
+/** The broker token a query name carries, else null. */
 export function dnsCallbackTokenOf(qname: CanonicalDnsQname): string | null {
-  return (tokenPattern.exec(qname) ?? secondOrderPattern.exec(qname))?.[0] ?? null
+  return tokenPattern.exec(qname)?.[0] ?? null
 }
 
 export const dnsTypeNameOf = (qtype: number): string => dnsTypeNames[qtype] ?? `TYPE${qtype}`

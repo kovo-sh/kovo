@@ -3,6 +3,7 @@
  * the real live binder against a loopback `/v1/responses` server (`liveBinder`): only the model and the container exec
  * boundary are stand-ins.
  */
+import { statedAs } from './stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -44,7 +45,7 @@ export const cite = (line: number) => ({
   ...{ path: 'src/keys.js', startLine: line, endLine: line },
 })
 export const CONVICTS = verdict({
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [cite(1), cite(2)],
 })
 

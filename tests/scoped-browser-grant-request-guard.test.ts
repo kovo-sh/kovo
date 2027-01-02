@@ -35,6 +35,7 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { scopedRenderSweepPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
+import type { RoundVisitOptions } from '../src/server/verify/coding-prove/prove-round-browser.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { LivePageWriteSeal } from '../src/server/verify/coding-prove/prove-live-page-write-seal.ts'
@@ -44,7 +45,7 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
+import { CANONICAL_LOGIN, type LoginUniverse } from '../src/server/broker-session-isolation.ts'
 
 const APP = 'http://127.0.0.1:9'
 
@@ -62,7 +63,7 @@ function illegalUnguardedVisits(runtime: ScopedBrowserRuntime): readonly unknown
   // @ts-expect-error -- an isolated visit request without its request guard is unrepresentable.
   const req: BrowserVisitRequest = { runId: null, origin: APP, pathAndQuery: '/' }
   // @ts-expect-error -- grant visit options without a request guard are unrepresentable.
-  const opts: ScopedBrowserVisitOptions = { timeoutMs: 1_000 }
+  const opts: ScopedBrowserVisitOptions = { universe: CANONICAL_LOGIN, timeoutMs: 1_000 }
   // @ts-expect-error -- a runtime visit cannot omit its options (and with them the guard).
   const visit = runtime.visitPage('alice', `${APP}/`)
   return [req, opts, visit]
@@ -116,8 +117,13 @@ function emptyVisit(url: string): RuntimeBrowserVisitResult {
 describe('scoped browser request guard is a required seam member', () => {
   test('the grant forwards the caller guard verbatim for both variants', async () => {
     const { runtime, seen } = recordingGrant()
-    await runtime.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
     await runtime.visitPage('alice', `${APP}/`, {
+      universe: CANONICAL_LOGIN,
+      requestGuard: GUARDED,
+      signal: undefined,
+    })
+    await runtime.visitPage('alice', `${APP}/`, {
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -129,7 +135,11 @@ describe('scoped browser request guard is a required seam member', () => {
   test('the round quiesce wrapper preserves the caller guard', async () => {
     const { runtime, seen } = recordingGrant()
     const round = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, CANONICAL_LOGIN)
-    await round.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
+    await round.visitPage('alice', `${APP}/`, {
+      universe: CANONICAL_LOGIN,
+      requestGuard: GUARDED,
+      signal: undefined,
+    })
     assert.deepEqual(
       seen.map(r => r.requestGuard),
       [GUARDED],
@@ -137,8 +147,30 @@ describe('scoped browser request guard is a required seam member', () => {
     assert.ok(seen.every(r => r.quiesceOf === HOP_LEASE_ONLY))
   })
 
+  test('the world of the round wins over the one the options carry', async () => {
+    const { runtime, seen } = recordingGrant()
+    const dial = {
+      ...{ forkId: 'kovo_fork_0000000000000001', loopbackOrigin: 'http://127.0.0.1:10' },
+      ...{ canonicalOrigin: APP, s0Epoch: null, templateId: null },
+    }
+    const onCopy: LoginUniverse = { kind: 'fork', dial }
+    // A bare `forkDial` is what the options carried before: it names no world any more.
+    const ofCopy = {
+      ...{ universe: onCopy, forkDial: dial },
+      ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
+    }
+    const live = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, CANONICAL_LOGIN)
+    await live.visitPage('alice', `${APP}/`, ofCopy)
+    const copy = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, onCopy)
+    await copy.visitPage('alice', `${APP}/`, { ...ofCopy, universe: CANONICAL_LOGIN })
+    assert.deepEqual(
+      seen.map(r => r.forkDial),
+      [undefined, dial],
+    )
+  })
+
   test('a visit the host settles rides the guard of the write seal opened for it', async () => {
-    const seen: ScopedBrowserVisitOptions[] = []
+    const seen: RoundVisitOptions[] = []
     const port = scopedRenderSweepPort(
       { visitPage: async (_p, url, opts) => (seen.push(opts), emptyVisit(url)) },
       new AbortController().signal,

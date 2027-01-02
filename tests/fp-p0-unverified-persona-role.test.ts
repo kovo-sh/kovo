@@ -11,6 +11,7 @@
  * The reviewer is scripted at the external model edge: it reads ONLY the brief text and applies the stated rule. The
  * model's own obedience to the prompt is a live property this file does not measure.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -198,7 +199,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
           kind: 'submitted',
           args: {
             reasoning: 'The rank check refuses this actor class, yet the delete was served.',
-            confidence: wireEstablishes(brief.caseFile) ? 'high' : 'low',
+            ...statedAs(wireEstablishes(brief.caseFile) ? 'high' : 'low'),
             citations: [{ path: 'src/runbooks.js', startLine: 8, endLine: 10 }],
           },
         }

@@ -13,7 +13,7 @@ import { incompleteStanding } from '../src/server/runtime/lab/account-standing.t
 import {
   forgetLabProvisioning,
   provisionLabPersonasAndCustody,
-  readLabProvisioning,
+  readAccountStanding,
 } from '../src/server/runtime/lab/lab-persona-provisioner.ts'
 import type { SeededPersonaSummary } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { Store } from '../src/server/store.ts'
@@ -39,11 +39,11 @@ function topology(seeded: readonly SeededPersonaSummary[]) {
     operatorAccounts: 0,
     emit: (_kind, _message, detail) => events.push(detail),
   })
-  assert.deepEqual(readLabProvisioning(runId), metadata)
+  assert.deepEqual(readAccountStanding(runId), incompleteStanding('membership_not_read'))
   forgetLabProvisioning(runId)
-  assert.equal(readLabProvisioning(runId), undefined)
+  assert.deepEqual(readAccountStanding(runId), incompleteStanding('no_set_up_record'))
   assert.equal(events.length, 1)
-  assert.equal(events[0]!.unattributedPersonas, metadata.unattributedPersonas)
+  assert.deepEqual(events[0], { ...metadata, accountStanding: 'membership_not_read' })
   return metadata
 }
 

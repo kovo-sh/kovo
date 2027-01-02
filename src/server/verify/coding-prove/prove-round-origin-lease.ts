@@ -2,10 +2,8 @@
  * Round origin-lease custody (`layer: verify`): the exclusive quiesce leases and the sentinel-lock hold a proof round
  * session acquires over the {@link ProveHostCore} ledgers, reads for its settlement clock and releases at round end.
  */
-import type {
-  OriginQuiesceLeaseSnapshot,
-  QuiesceHoldKind,
-} from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { isErr } from '../../core/fx/result.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore, RoundQuiesceHold } from './prove-host-core.ts'
 import type { QuiesceLeaseEnd } from './prove-host-port-seams.ts'
@@ -156,7 +154,7 @@ function untilGrantedOrAborted(pending: Promise<unknown>, signal: AbortSignal): 
  * C93 M1: the hold deadline of every origin lease the round session holds (granted acquisitions only; a pending one
  * holds nothing yet), read as its settlement phase opens. The hold on the round's private fork lane is renewed first: no
  * other worker waits there, so a long script phase never costs settlement its budget. A shared live lane keeps its one
- * deadline. A barrier that refuses the read (`barrier_disposed`, ...) is an `unreadable` hold: the settlement clock
+ * deadline. A lease that is gone (`barrier_disposed`, ...) is an `unreadable` hold: the settlement clock
  * fails closed on it, as on a hold already revoked (a renewal never brings one back).
  */
 export function roundSettlementHoldsOf(
@@ -168,16 +166,10 @@ export function roundSettlementHoldsOf(
   const reads: SettlementHoldRead[] = []
   for (const hold of core.roundLeases.get(session)?.values() ?? []) {
     if (hold.settled === null) continue
-    try {
-      if (hold.forkId === null) reads.push(port.holdDeadline(hold.settled))
-      else {
-        reads.push(port.renewHold(hold.settled))
-        core.onCounter?.('coding_prove.quiesce.fork_hold_renewed')
-      }
-    } catch (err) {
-      const code = (err as { code?: unknown } | null)?.code
-      reads.push({ kind: 'unreadable', code: typeof code === 'string' ? code : 'error' })
-    }
+    const onFork = hold.forkId !== null
+    const read = onFork ? port.renewHold(hold.settled) : port.holdDeadline(hold.settled)
+    reads.push(isErr(read) ? { kind: 'unreadable', code: read.error.code } : read.value)
+    if (onFork && !isErr(read)) core.onCounter?.('coding_prove.quiesce.fork_hold_renewed')
   }
   return reads
 }
@@ -203,7 +195,7 @@ export function releaseRoundQuiesce(core: ProveHostCore, session: string): void 
   }
 }
 
-/** Release one granted round lease, its window telemetry counted (a disposed barrier is counted, never rethrown). */
+/** Release one granted round lease, its window telemetry counted (so is a lease that a torn-down run took along). */
 export function settleRoundLease(
   core: ProveHostCore,
   leaseToken: string,
@@ -211,17 +203,12 @@ export function settleRoundLease(
 ): void {
   const port = core.originQuiesce
   if (port.kind !== 'bound') return
-  let window: OriginQuiesceLeaseSnapshot
-  try {
-    window = port.release(leaseToken, end)
-  } catch (err) {
-    // A torn-down run disposed its barrier (and the lease with it): counted by code, never rethrown into round end.
-    const code = (err as { code?: unknown } | null)?.code
-    core.onCounter?.(
-      `coding_prove.quiesce.release_failed.${typeof code === 'string' ? code : 'error'}`,
-    )
+  const released = port.release(leaseToken, end)
+  if (isErr(released)) {
+    core.onCounter?.(`coding_prove.quiesce.release_failed.${released.error.code}`)
     return
   }
+  const window = released.value
   core.onCounter?.('coding_prove.quiesce.lease_released')
   if (window.foreignMutationsInWindow > 0)
     core.onCounter?.('coding_prove.quiesce.foreign_mutations', window.foreignMutationsInWindow)

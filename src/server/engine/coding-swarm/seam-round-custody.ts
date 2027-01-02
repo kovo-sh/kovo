@@ -16,6 +16,8 @@ import type {
 import type { V9ProveRoundBroker } from '../index.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { assertNever } from '../../run-status.ts'
+import { isErr } from '../../core/fx/result.ts'
+import { noTurnText } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { BrowserQuiesceOf } from '../../boundary/browser/wire-tap.ts'
 import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
@@ -156,21 +158,16 @@ export function createSeamRoundCustody(
     snapshot: leaseToken => broker.snapshotQuiesceLease(st.runId, leaseToken),
     release: (leaseToken, end) => {
       leases.forget(leaseToken)
-      try {
-        return closeRoundLease(broker, st.runId, leaseToken, end)
-      } catch (err) {
-        // A torn-down run disposed its barrier (and the lease with it): reported here, counted by the prove host.
-        const error = err instanceof Error ? err.message : String(err)
+      const closed = closeRoundLease(broker, st.runId, leaseToken, end)
+      // A torn-down run disposed its barrier (and the lease with it): reported here, counted by the prove host.
+      if (isErr(closed))
         st.seam.storage.event(
           st.runId,
           'kernel.round_lease_release_failed',
           'Round lease not released',
-          {
-            error,
-          },
+          { error: noTurnText(closed.error) },
         )
-        throw err
-      }
+      return closed
     },
     holdDeadline: leaseToken => broker.quiesceHoldDeadline(st.runId, leaseToken),
     renewHold: leaseToken => broker.renewQuiesceHold(st.runId, leaseToken),

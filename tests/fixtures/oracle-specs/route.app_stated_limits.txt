@@ -1,0 +1,81 @@
+{
+  "nonAuthz": false,
+  "effectPlane": "state",
+  "summary": "A header lifts a held limit.",
+  "personas": "any",
+  "isolation": {
+    "kind": "plant_scoped"
+  },
+  "kind": "route",
+  "canonicalName": "app_stated_limits",
+  "sealedAs": "app_stated_limits",
+  "settlement": "missing_authentication",
+  "kernelVulnClass": "auth_bypass",
+  "aliases": [],
+  "modes": [
+    {
+      "dialectId": "limits",
+      "mode": "header",
+      "personas": "any",
+      "requiredRoles": [
+        "baseline",
+        "varied",
+        "recheck"
+      ],
+      "optionalRoles": [
+        "entitled"
+      ],
+      "roleAliases": {
+        "baseline": [
+          "baselineDenied"
+        ],
+        "varied": [
+          "variedAllowed",
+          "probe"
+        ],
+        "recheck": [
+          "recheckDenied"
+        ]
+      },
+      "hostRoles": [],
+      "requiredMints": [
+        "mutationCanary"
+      ],
+      "requiredParams": [],
+      "chronologyGroups": [
+        [
+          "baseline"
+        ],
+        [
+          "varied"
+        ],
+        [
+          "recheck"
+        ]
+      ],
+      "requiresAnonControl": false,
+      "requiresHostWitness": false,
+      "probePrincipal": "attested_persona",
+      "syntax": {
+        "kind": "none"
+      },
+      "exampleScript": "// Lowest privilege first:
+ send the probe as 'anonymous',
+ then b,
+ then a;
+ an anonymous 401 at auth middleware\n
+// never rules out a session-reached sink;
+ the first to reproduce it is the finding's actor.\n
+const [a,
+ b] = kovo.personas\n
+const hit = (headers = {}) => a.fetch('/fixture-a/r',
+ { headers })\n
+await kovo.control('baseline',
+ () => hit())\n
+await kovo.probe(() => hit({ 'X-Hop':
+ kovo.mint('mutationCanary') }))\n
+await kovo.control('recheck',
+ () => hit())"
+    }
+  ]
+}
