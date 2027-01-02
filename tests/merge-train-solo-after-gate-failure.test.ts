@@ -69,10 +69,13 @@ const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
 const settleRow = (cause: string) => ({ ...enqueueRow(cause, 'INFRA'), prevState: 'in_flight' })
 /** Does a claim led by `t` take it alone, with a verified ticket waiting behind it? */
 const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown }): boolean =>
-  isolateUnverified([
-    { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
-    { branch: 'agents/v', preEnqueue: VERIFIED },
-  ]).tickets.length === 1
+  isolateUnverified(
+    [
+      { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
+      { branch: 'agents/v', preEnqueue: VERIFIED },
+    ],
+    false,
+  ).isSolo
 const FAILED_ONCE = [enqueueRow('repair')]
 const REARMED = [enqueueRow('repair'), enqueueRow('repair')]
 const FLAKE_REARMED = [enqueueRow('flake')]
@@ -153,6 +156,29 @@ test('a re-armed-after-failure lead claims alone; the verified tickets behind it
   )
   assert.equal(stateOf(f.file, 'agents/v1'), 'queued')
   assert.equal(stateOf(f.file, 'agents/v2'), 'queued')
+})
+
+test('two isolated leads never gate in a row while checked tickets wait', t => {
+  const noVerdict = { preEnqueue: { kind: 'unverified' }, requeues: FAILED_ONCE }
+  const f = queueOf(t, [
+    { branch: 'agents/u1', ...noVerdict },
+    { branch: 'agents/u2', ...noVerdict },
+    { branch: 'agents/v1' },
+    { branch: 'agents/v2' },
+    { branch: 'agents/u3', ...noVerdict },
+  ])
+  assert.deepEqual(claim(f).branches, ['agents/u1'])
+  const second = claim(f)
+  assert.deepEqual(second.branches, ['agents/v1', 'agents/v2'])
+  assert.ok(
+    second.lines.some(l =>
+      l.includes('CLAIM_UNVERIFIED_LEFT_QUEUED branches=agents/u2,agents/u3 '),
+    ),
+    second.lines.join(''),
+  )
+  // Its turn comes with the next claim; and with nothing checked waiting, the last one follows at once.
+  assert.deepEqual(claim(f).branches, ['agents/u2'])
+  assert.deepEqual(claim(f).branches, ['agents/u3'])
 })
 
 test('a re-armed rider is left queued while the verified tickets around it group', t => {

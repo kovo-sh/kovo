@@ -89,7 +89,8 @@ export function storedSinkRouteOf(
  * the close deduplicate on. A batched exchange holds several operations, and one exchange may show effects of several
  * kinds (it discloses a record and changes one): each is its own question, so its own review. A stored script whose page
  * has a declared route is one question however many pages of that route, or uploads through that input of that write, showed
- * it; another input of the same write is another question.
+ * it; another input of the same write is another question. An accepted write and the change another capsule of the same
+ * exchange read back are one question: what that write did.
  */
 export const canonicalSealedEffectKeyOf = (
   lead: Pick<StoredVerificationLead, 'origin' | 'operationKey'>,
@@ -97,7 +98,11 @@ export const canonicalSealedEffectKeyOf = (
   storedSink: StoredSinkRoute | 'none',
 ): string =>
   storedSink === 'none'
-    ? JSON.stringify([effectOperationOf(lead), effect.probeExchangeId, effect.kind])
+    ? JSON.stringify([
+        effectOperationOf(lead),
+        effect.probeExchangeId,
+        effect.kind === 'accepted_write' ? 'state_delta' : effect.kind,
+      ])
     : JSON.stringify([
         normalizeOrigin(lead.origin),
         storedSink.writeOperation,

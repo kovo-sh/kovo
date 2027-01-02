@@ -44,6 +44,9 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
     case 'authority_gain':
     case 'credential_takeover':
       return scoreOf('POST', true)
+    case 'accepted_write':
+      // Nobody saw it change anything: it takes no money from an effect the host did see.
+      return scoreOf('GET', false)
     case 'minted_credential_reach':
       return scoreOf(effect.counterparty.kind === 'record_changed' ? 'POST' : 'GET', true)
     case 'disclosure': {

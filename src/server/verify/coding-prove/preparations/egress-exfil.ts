@@ -7,6 +7,7 @@ import {
   type EgressEvidence,
   type EgressRound,
 } from '../projector/builders/egress-exfil.ts'
+import { replaySilentDrainLive } from '../prove-auto-fork.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 
@@ -42,6 +43,7 @@ export const prepare: ArmPrepare<EgressEvidence> = async ctx => {
   const bound = egressRoundOf(ctx)
   if (bound.kind === 'gap') return { kind: 'ready', evidence: bound }
   const drain = await drainEgressArms(ctx.state, bound)
+  replaySilentDrainLive(ctx.core, ctx.state)
   const round = egressRoundOf(ctx)
   return {
     kind: 'ready',

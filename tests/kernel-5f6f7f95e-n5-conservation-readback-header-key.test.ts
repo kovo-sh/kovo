@@ -8,10 +8,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import type { HRec } from '../src/server/kernel/oracles/family-1.ts'
-import {
-  checkConservationWindow,
-  evaluateStateDeltaAndConservation,
-} from '../src/server/kernel/oracles/family-3.ts'
+import { checkConservationWindow } from '../src/server/kernel/oracles/family-3.ts'
+import { evaluateLegacyEquationConservation } from '../src/server/kernel/oracles/family-6.ts'
 
 const BAL = '/api/v1/balance'
 const rec = (
@@ -42,6 +40,14 @@ const window = (baseH: Record<string, string> | null, finH: Record<string, strin
   actions: [rec('act0', 'POST', 2000, 0, { authorization: 'Bearer tok-a' })],
   finalReadback: rec('fin', 'GET', 3000, 150, finH),
 })
+const mint = (w: ReturnType<typeof window>) =>
+  evaluateLegacyEquationConservation({
+    ...w,
+    equation: 'balance_minting',
+    balancesBefore: { w_1: 100 },
+    balancesAfter: { w_1: 150 },
+    authorizedDeposits: 0,
+  })
 
 describe('conservation window binds readback request headers (QA-5F6F7F95E n5)', () => {
   test('FP pin: unlisted selector header reads another wallet on one path', () => {
@@ -50,11 +56,7 @@ describe('conservation window binds readback request headers (QA-5F6F7F95E n5)',
       { authorization: 'Bearer tok-a', 'x-ledger-slot': 'w_2' },
     )
     assert.equal(checkConservationWindow(w), 'baseline_and_final_request_header_mismatch')
-    const d = evaluateStateDeltaAndConservation({
-      ...w,
-      quantitySelector: '$.balance',
-      authorizedDelta: 0,
-    })
+    const d = mint(w)
     assert.equal(d.satisfied, false)
   })
 
@@ -84,13 +86,9 @@ describe('conservation window binds readback request headers (QA-5F6F7F95E n5)',
       { authorization: ' Bearer tok-a', 'x-ledger-slot': 'w_1 ', 'x-csrf-token': 'n2' },
     )
     assert.equal(checkConservationWindow(w), null)
-    const d = evaluateStateDeltaAndConservation({
-      ...w,
-      quantitySelector: '$.balance',
-      authorizedDelta: 0,
-    })
+    const d = mint(w)
     assert.equal(d.satisfied, true)
-    assert.equal(d.reason, 'conservation_violated')
+    assert.equal(d.reason, 'balance_conservation_violated_value_minted')
   })
 
   test('both unrecorded still pass (no header evidence to diverge)', () => {

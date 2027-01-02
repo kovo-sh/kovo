@@ -188,6 +188,7 @@ async function round(o: {
         return {
           kind: 'loaded',
           hydration: r.hydration ?? QUIESCED_HYDRATION,
+          subresources: null,
           documentLoad: { finalUrl: `${ORIGIN}${r.path}`, status: 200 },
           startedAtMs,
           endedAtMs: startedAtMs + 1,

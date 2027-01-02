@@ -163,9 +163,49 @@ test('FP pin: a raw-labelled JSON body beside a URL GraphQL read is no proven wr
     assert.equal(effectAt('/graphql?query={b}', raw, body), 'unknown')
   // Past the document bound alone (no URL carrier), the value still types the body.
   assert.equal(effectAt('/graphql', raw, LONG_QUERY_BODY.filter_past_document_bound()), 'write')
-  const v = replayCase(byId('r305-raw-graphql-label-url-read-serial-pair-fp'))
+  const pinned = byId('r305-raw-graphql-label-url-read-serial-pair-fp')
+  const v = replayCase(pinned)
   assert.equal(v.confirmed, false)
   assert.match(v.reason, /economic_conservation/)
-  const twin = replayCase(byId('tp-backfill-econ-race-prg-coupon-double-redeem-tp'))
+  // The same pair sent as plain JSON writes: only the request's state effect differs.
+  const twin = replayCase({
+    ...pinned,
+    exchanges: pinned.exchanges.map(ex =>
+      ex.method === 'POST'
+        ? {
+            ...ex,
+            pathAndQuery: '/api/v1/coupons/redeem',
+            requestHeaders: { 'content-type': 'application/json' },
+          }
+        : ex,
+    ),
+  })
+  assert.equal(twin.confirmed, true, twin.reason)
+})
+
+test('FP pin: an upload form beside a URL GraphQL read is no proven write; its TP twin confirms', () => {
+  // The form of `r305-c60-2046-review-url-read-beside-upload-form-fp`, sent through the live balance equation.
+  const form = byId('r305-c60-2046-review-url-read-beside-upload-form-fp').exchanges.find(
+    ex => ex.id === 'p_redeem_1',
+  )
+  assert.ok(form)
+  const round = byId('r305-raw-graphql-label-url-read-serial-pair-fp')
+  const upload = (path: (original: string) => string): CorpusCase => ({
+    ...round,
+    exchanges: round.exchanges.map(ex =>
+      ex.method === 'POST'
+        ? {
+            ...ex,
+            pathAndQuery: path(ex.pathAndQuery),
+            requestJson: form.requestJson,
+            requestHeaders: form.requestHeaders ?? {},
+          }
+        : ex,
+    ),
+  })
+  const v = replayCase(upload(p => p))
+  assert.equal(v.confirmed, false)
+  assert.match(v.reason, /economic_conservation/)
+  const twin = replayCase(upload(() => '/api/v1/coupons/redeem'))
   assert.equal(twin.confirmed, true, twin.reason)
 })

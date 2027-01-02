@@ -15,8 +15,6 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   unsent: 0,
   live: 0,
   verbsSent: {},
-  getOnlyPaths: 0,
-  unsentAllowedPaths: 0,
   siblings: {
     unsentMutating: [],
     unsentSourceReads: [],

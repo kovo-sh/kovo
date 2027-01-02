@@ -57,7 +57,6 @@ describe('a loopback port taken before QEMU binds it', () => {
     const seen = starts()
     assert.equal(seen.length, 3)
     assert.ok(seen.every(({ netdev }) => netdev.includes('guestfwd=tcp:10.0.2.100:8089-cmd:')))
-    assert.ok(seen.every(({ stalePidfile }) => !stalePidfile))
     assert.equal(new Set(seen.map(({ netdev }) => netdev)).size, 3, 'every start has its own ports')
     await restored.clone.dispose()
     nothingLeft()

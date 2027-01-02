@@ -168,84 +168,47 @@ test('R3-05 r305-qa-3e3142deb-broker-cut-action-gzip-fp: broker-cut gzip probe a
         { arm, actorRole: 'member', actorTenant: 'tenant-a', startedAt },
       )
     }
+    const order = '/api/v1/orders/ord_4c1e'
+    const pending = '{"id":"ord_4c1e","order_total":100,"status":"pending"}'
+    const paid = '{"id":"ord_4c1e","amount_paid":50,"order_total":100,"status":"paid"}'
+    const receipt = '{"id":"ord_4c1e","status":"paid"}'
+    rec('q_base', 'control', 'GET', order, pending, 1600, false)
     rec(
-      'q_cbase',
-      'control',
-      'GET',
-      '/api/v1/inventory/sku_4c1e',
-      '{"sku":"sku_4c1e","qty":7}',
-      1000,
-      false,
-    )
-    rec(
-      'q_crestock',
-      'control',
-      'POST',
-      '/api/v1/inventory/restock',
-      '{"status":"accepted"}',
-      1200,
-      false,
-      undefined,
-      '{"sku":"sku_4c1e","units":1}',
-    )
-    rec(
-      'q_cfin',
-      'control',
-      'GET',
-      '/api/v1/inventory/sku_4c1e',
-      '{"sku":"sku_4c1e","qty":8}',
-      1400,
-      false,
-    )
-    rec(
-      'q_base',
-      'control',
-      'GET',
-      '/api/v1/inventory/sku_4c1e',
-      '{"sku":"sku_4c1e","qty":8}',
-      1600,
-      false,
-    )
-    rec(
-      'q_restock',
+      'q_checkout',
       'probe',
       'POST',
-      '/api/v1/inventory/restock',
-      '{"status":"accepted"}',
+      `${order}/checkout`,
+      receipt,
       1800,
       actionTruncated,
-      { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': '21' },
-      '{"sku":"sku_4c1e","units":1}',
+      {
+        'content-type': 'application/json',
+        'content-encoding': 'gzip',
+        'content-length': String(receipt.length),
+      },
+      '{"amount":50}',
     )
-    rec(
-      'q_fin',
-      'control',
-      'GET',
-      '/api/v1/inventory/sku_4c1e',
-      '{"sku":"sku_4c1e","qty":11}',
-      2000,
-      false,
-    )
+    rec('q_fin', 'control', 'GET', order, paid, 2000, false)
     return defaultTerminalOracleRegistry.evaluate(
       log,
       {
         kind: 'v8_family',
         family: 'economic_conservation',
         rawInput: {
-          equation: 'quantity_conservation',
-          quantitySelector: '$.qty',
+          equation: 'underpaid_fulfillment',
           baselineReadback: 'q_base',
-          actions: ['q_restock'],
+          actions: ['q_checkout'],
           finalReadback: 'q_fin',
-          controlBaselineReadback: 'q_cbase',
-          controlFinalReadback: 'q_cfin',
         },
       },
       {},
     )
   }
-  assert.equal(runChain(true).confirmed, false, 'broker-cut gzip action must reject')
-  assert.equal(runChain(false).confirmed, true, 'clean whole twin must confirm')
+  const cut = runChain(true)
+  assert.equal(cut.confirmed, false, 'broker-cut gzip action must reject')
+  assert.match(cut.reason, /invalid_action_0_signature/)
+  const whole = runChain(false)
+  assert.equal(whole.confirmed, true, whole.reason)
 })
 
 test('a blind 304 (no matched issuing 200) seals complete yet earns no credit; a bodiless 204 keeps it', () => {

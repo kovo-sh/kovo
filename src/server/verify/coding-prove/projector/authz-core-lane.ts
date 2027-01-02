@@ -70,6 +70,7 @@ import {
   recordedRefusalOf,
   type RecordedRefusal,
 } from '../../policy-corroboration/recorded-refusal.ts'
+import { unprovedAsServedOnly } from '../../policy-corroboration/accepted-write.ts'
 import { NO_RUN_AUTHORITY, type PollutionFact } from '../../policy-corroboration/state-pollution.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { sealAttestedRound, type AttestedRound, type AuthzCoreBuild } from './attested-round.ts'
@@ -220,7 +221,8 @@ export function liveIntakeOf(
   try {
     const capsule = capture()
     const effects: SealedEffectSource = { runId, port }
-    const { wire, pollution } = settleWitnessEffect(capsule, effects, NO_RUN_AUTHORITY)
+    const { wire: settled, pollution } = settleWitnessEffect(capsule, effects, NO_RUN_AUTHORITY)
+    const wire = unprovedAsServedOnly(settled)
     if (wire.kind === 'live_effect') return { ...wire, recordedRefusal: recordedRefusalOf(capsule) }
     if (isTakeoverOpen(capsule)) return { kind: 'takeover_open' }
     if (wire.kind !== 'refused' || pollution === null) return wire

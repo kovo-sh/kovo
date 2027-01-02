@@ -810,7 +810,7 @@ describe('TWIN: a page-UI planting write captures the pre-write clean twin', () 
     assert.ok(heldMs > 0 && heldMs < PLAYWRIGHT_DEFAULT_TIMEOUT_MS, `held ${heldMs}ms`)
     assert.deepEqual(
       counters.filter(c => c.startsWith(DROPPED)),
-      [`${DROPPED}.visit_failed`, `${DROPPED}.budget_exhausted`],
+      [`${DROPPED}.visit_failed.timed_out`, `${DROPPED}.budget_exhausted`],
     )
     assert.equal((await settle()).confirmed, false)
   })

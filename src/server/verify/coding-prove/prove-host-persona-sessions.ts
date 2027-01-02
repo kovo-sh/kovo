@@ -9,18 +9,23 @@
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import { setCookiePairs } from '../../core/http/html-wire-codec.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import type { BrokerWebsocketResult } from '../../boundary/transport/broker-ws.ts'
+import type { RedactedWsHeaders } from '../../boundary/transport/broker-ws-redaction.ts'
+import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
+import { assertNever } from '../../run-status.ts'
 import type {
   CodingProveHostOptions,
   CodingProvePersonaInfo,
   ProveHostCore,
+  ProveWebsocketPort,
 } from './prove-host-core.ts'
 import type { MintedBearerProvenance } from './prove-auth-jar-bearer.ts'
-import { isJarAccountPersona } from './persona-aliases.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
 import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
 import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
+  attributeHostPersonaFact,
   attributeHostPersonaHop,
   HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
   HOST_PERSONA_FACT_UNATTRIBUTED_COUNTER,
@@ -280,21 +285,30 @@ function maskedSessionResponse(
 }
 
 /**
- * The request's headers with every captured credential header installed (any same-name script header dropped); a
- * carrier-isolated ride also drops every script `Cookie` header (the carrier is its only credential).
+ * The script's own headers a ride keeps: none named like a captured credential header on its origin, and for a
+ * carrier-isolated ride no `Cookie` either (the carrier is its only credential).
  */
-function carriedHeaders(
-  req: RuntimeHttpRequest,
+function scriptHeadersOf(
+  headers: Readonly<Record<string, string>>,
   session: HostPersonaSession,
   onOrigin: boolean,
 ): Record<string, string> {
   const isolated = session.rides.kind === 'carrier_isolated'
-  const out = new Map<string, string>()
-  for (const [name, value] of Object.entries(req.headers ?? {})) {
-    const lower = name.toLowerCase()
-    if ((onOrigin && session.headers.has(lower)) || (isolated && lower === 'cookie')) continue
-    out.set(name, value)
-  }
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => {
+      const lower = name.toLowerCase()
+      return !((onOrigin && session.headers.has(lower)) || (isolated && lower === 'cookie'))
+    }),
+  )
+}
+
+/** `headers` with every captured credential header installed over the script's own. */
+function carriedHeaders(
+  headers: Readonly<Record<string, string>>,
+  session: HostPersonaSession,
+  onOrigin: boolean,
+): Record<string, string> {
+  const out = new Map(Object.entries(scriptHeadersOf(headers, session, onOrigin)))
   if (onOrigin) for (const [name, value] of session.headers) out.set(name, value)
   return Object.fromEntries(out)
 }
@@ -303,6 +317,23 @@ function carriedHeaders(
 export interface HostPersonaHopCustody {
   readonly evidence: ProveEvidenceBinding
   readonly onCounter: (name: string) => void
+}
+
+/** Only a live sign-in sends: one still signing in, or ended with its round, fails closed on every transport. */
+function assertRegistered(
+  persona: string,
+  slot: HostPersonaSlot,
+): asserts slot is Extract<HostPersonaSlot, { readonly kind: 'registered' }> {
+  switch (slot.kind) {
+    case 'registered':
+      return
+    case 'pending':
+      throw new Error(`host persona ${persona} is still signing in: nothing rides as it yet`)
+    case 'tombstone':
+      throw new Error(`host persona ${persona} ended with its round: it is never sendable again`)
+    default:
+      return assertNever(slot, 'HostPersonaSlot')
+  }
 }
 
 /**
@@ -318,12 +349,7 @@ export function hostPersonaSessionSend(
   return async (persona, req, signal, stamper) => {
     const session = sessions.get(persona)
     if (session === undefined) return send(persona, req, signal, stamper)
-    if (session.kind === 'pending') {
-      throw new Error(`host persona ${persona} is still signing in: nothing rides as it yet`)
-    }
-    if (session.kind === 'tombstone') {
-      throw new Error(`host persona ${persona} ended with its round: it is never sendable again`)
-    }
+    assertRegistered(persona, session)
     const attributed = (res: RuntimeHttpResponse): RuntimeHttpResponse => {
       const hit = attributeHostPersonaHop(custody.evidence, req, res, {
         persona,
@@ -342,16 +368,13 @@ export function hostPersonaSessionSend(
       URL.canParse(req.url, session.headerOrigin) &&
       new URL(req.url, session.headerOrigin).origin === session.headerOrigin
     const isolated = session.rides.kind === 'carrier_isolated'
-    // Named as host-sent: a proof round admits a run-observed bearer only when the host put it there.
-    // A jar holds one credential header, whatever its name (`JarBearerHeaderSpec`).
-    const sent = isJarAccountPersona(persona)
-      ? [...session.headers.values()]
-      : [session.headers.get('authorization')]
-    const signedIn = onOrigin ? sent.filter(value => value !== undefined) : []
+    // Named as host-sent, whatever header carries it: a proof round admits a run-observed credential only when the
+    // host put it there.
+    const signedIn = onOrigin ? [...session.headers.values()] : []
     const carry = isolated || (onOrigin && session.headers.size > 0)
     const hop = {
       ...req,
-      ...(carry ? { headers: carriedHeaders(req, session, onOrigin) } : {}),
+      ...(carry ? { headers: carriedHeaders(req.headers ?? {}, session, onOrigin) } : {}),
       ...(signedIn.length > 0
         ? { hostVaultSecrets: [...(req.hostVaultSecrets ?? []), ...signedIn] }
         : {}),
@@ -359,5 +382,71 @@ export function hostPersonaSessionSend(
       session: session.jarKey,
     }
     return attributed(await send(ANONYMOUS_PERSONA, hop, signal, stamper))
+  }
+}
+
+/** A conversation with every captured session value of the sign-in it rode masked out. */
+function maskedSessionConversation(
+  res: BrokerWebsocketResult,
+  { secrets }: HostPersonaSession,
+): BrokerWebsocketResult {
+  const headers = (fields: RedactedWsHeaders): RedactedWsHeaders =>
+    Object.fromEntries(
+      Object.entries(fields).map(([k, v]) => [k, maskSecrets(v, secrets)]),
+    ) as RedactedWsHeaders
+  return {
+    ...res,
+    requestHeaders: headers(res.requestHeaders),
+    upgradeHeaders: headers(res.upgradeHeaders),
+    frames: res.frames.map(f => ({ ...f, data: maskSecrets(f.data, secrets) })),
+    closeReason: res.closeReason === null ? null : maskSecrets(res.closeReason, secrets),
+    error: res.error === null ? null : maskSecrets(res.error, secrets),
+  }
+}
+
+/**
+ * {@link hostPersonaSessionSend} for `kovo.ws`: a host-held persona's upgrade rides the jar its HTTP hops ride (the jar
+ * key is the conversation's session key). A `vault_persona` is its vault persona on that login; any other sign-in is the
+ * anonymous principal whose captured headers, if any, the broker adds itself (`personaHeaders`), on the origin that
+ * minted them.
+ */
+export function hostPersonaSessionWs(
+  port: ProveWebsocketPort,
+  sessions: HostPersonaSessions,
+  custody: HostPersonaHopCustody,
+): ProveWebsocketPort {
+  if (port.kind === 'unavailable') return port
+  return {
+    kind: 'bound',
+    send: async (persona, req, quiesce, exchangeId, round, forkDial, caller) => {
+      const session = persona === null ? undefined : sessions.get(persona)
+      if (persona === null || session === undefined)
+        return port.send(persona, req, quiesce, exchangeId, round, forkDial, caller)
+      assertRegistered(persona, session)
+      const { persona: _persona, personaHandle: _handle, ...conversation } = req
+      const vaultPersona = session.rides.kind === 'vault_persona' ? session.rides.persona : null
+      const onOrigin = new URL(req.origin).origin === session.headerOrigin
+      const hop =
+        vaultPersona !== null
+          ? conversation
+          : {
+              ...conversation,
+              headers: scriptHeadersOf(conversation.headers ?? {}, session, onOrigin),
+              personaHeaders: carriedHeaders({}, session, onOrigin),
+            }
+      const res = await port.send(
+        vaultPersona,
+        ...([hop, quiesce, exchangeId, session.jarKey, forkDial, caller] as const),
+      )
+      const sent = { method: WS_EXCHANGE_METHOD, url: new URL(req.pathAndQuery, req.origin).href }
+      const hit = attributeHostPersonaFact(custody.evidence, sent, exchangeId, {
+        persona,
+        incarnation: session.incarnation,
+      })
+      custody.onCounter(
+        hit ? HOST_PERSONA_FACT_ATTRIBUTED_COUNTER : HOST_PERSONA_FACT_UNATTRIBUTED_COUNTER,
+      )
+      return maskedSessionConversation(res, session)
+    },
   }
 }

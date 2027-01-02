@@ -453,7 +453,7 @@ function boundSummaryOf(
   const latticeCls = classifyKernelRejectCode(code, witness)
   const stageE = stageEReadingOf(s, code)
   const refutes = refutationOf(s, latticeCls, code, stageE)
-  const isPromotable = isPromotableRejection(s, refutes, code)
+  const isPromotable = isPromotableRejection(s, probe, refutes, code)
   const cls = isPromotable ? selectionClassOf(s, probe, latticeCls, code) : latticeCls
   const space = op.indexOf(' ')
   const target = exactTargetOf(s, probe)

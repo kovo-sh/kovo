@@ -45,10 +45,12 @@
  *     did (`issued-handle-reach.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
  *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
  *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
- *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
- *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
- *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
- *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
+ *   - `accepted_write`: an access-control write answered `2xx`, and nothing else (`accepted-write.ts`). A silent zero-row
+ *     `200` / `204` looks exactly like a persisted write, and so does a route that ignores the id it was sent and writes the
+ *     caller's own row: it is reviewed as Tier 2, and the case says that no change was observed. It lifts no refusal;
+ *   - `served_only`: a success status of any other claim or of a read, or a redirect that acknowledges a write. It is never
+ *     reviewed as Tier 2. Only a sensor's `db_row_mutation` upgrades it. A claim on a sink
+ *     (`effectPlane: 'sink_boundary'`) is never more than this: neither
  *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing. The one
  *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isCrossPrincipalStoredExecution`).
  *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
@@ -60,6 +62,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   settleDbEffect,
+  type AcceptedWriteWitness,
   type CredentialTakeoverWitness,
   type DbEffectBearing,
   type DbEffectSettlement,
@@ -78,6 +81,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { acceptedWriteOf, withAcceptedWrite } from './accepted-write.ts'
 import { isPublicObjectOf } from './anon-crossing-proof.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { changesAuthorityOn, type AuthorityGain } from './authority-gain.ts'
@@ -125,7 +129,7 @@ export type ThinWireRefusalReason =
   | 'wire_read_lacks_counterparty_data'
   | 'db_sensor_confirmed_noop'
 
-/** What an access-control claim's probe obtained of another principal's: `served_only` and an own-mint read are not assignable. */
+/** What an access-control claim's probe obtained: `served_only` and an own-mint read are not assignable. */
 type AccessEffect =
   | (Omit<DisclosureWitness, 'bearing'> & {
       readonly bearing:
@@ -138,6 +142,7 @@ type AccessEffect =
   | (AuthorityGain & { readonly probeExchangeId: string })
   | CredentialTakeoverWitness
   | MintedCredentialReachWitness
+  | AcceptedWriteWitness
 /**
  * The live effect a claim of each scope can have. A defect claim has none: its safe twin answers and persists an ordinary
  * request just the same, so no recorded effect tells the two apart.
@@ -305,7 +310,8 @@ export function settleWitnessEffect(
   const signedIn = withCredentialTakeover(snapshot, settled, probe, axes)
   const reached = withMintedCredentialReach(snapshot, signedIn, probe, axes)
   const delivered = withSealedDelivery(snapshot, reached, effects)
-  return { wire: settledWireOf(snapshot, delivered, assessment.pollution), ...assessment }
+  const accepted = withAcceptedWrite(delivered, probe, axes)
+  return { wire: settledWireOf(snapshot, accepted, assessment.pollution), ...assessment }
 }
 
 /**
@@ -370,7 +376,7 @@ export function admissibleLiveEffectOf(
     case 'source_only':
       return changesAuthorityOn(snapshot, probe)
         ? { kind: 'authority_gain', probeExchangeId: probe.exchangeId }
-        : null
+        : acceptedWriteOf(settled, probe, axes)
     case 'obtained': {
       const { effect } = settled
       switch (effect.kind) {
@@ -387,6 +393,7 @@ export function admissibleLiveEffectOf(
           return isDeletionInDoubt(snapshot, probe) ? null : effect
         case 'credential_takeover':
         case 'minted_credential_reach':
+        case 'accepted_write':
           return effect
         case 'authority_gain':
         case 'stored_sink_execution':

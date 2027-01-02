@@ -1,6 +1,6 @@
 /**
- * The dispatcher's `PREFLIGHT_FAIL` stderr block: one producer (kovo-dispatch-validate.mts) and one parser for the hosts
- * that read a refused dispatch back from its log (post-merge-p0-dispatch.mts, post-merge-p0-repeat-patch.mts). The
+ * The dispatcher's `PREFLIGHT_FAIL` stderr block: one producer (kovo-dispatch-validate.mts) and one parser for the host
+ * that reads a refused dispatch back from its log (post-merge-p0-dispatch.mts). The
  * dispatcher prints its whole usage text after this block, so a log tail alone never says why it refused.
  */
 import type { PreflightError } from './kovo-dispatch-preflight.mts'
