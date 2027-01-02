@@ -11,6 +11,7 @@
  */
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { repeatsJsonKey } from '../wire-body-dispatch.ts'
 import { walkJsonLeavesBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 
@@ -30,10 +31,14 @@ export type ResponseBodyPlane =
 const NONE: ResponseBodyPlane = Object.freeze({ kind: 'none' })
 const UNKNOWN: ResponseBodyPlane = Object.freeze({ kind: 'unknown' })
 
-/** `f`'s response body plane under custody view `v` (decoded JSON first, then the sealed raw text). */
+/**
+ * `f`'s response body plane under custody view `v`: decoded JSON first, then the sealed raw text. JSON decoded from a text
+ * that repeats a key dropped one of its values, so that body is read as text.
+ */
 export function responseBodyPlane(v: FactCustodyView, f: FactExchange): ResponseBodyPlane {
-  if (f.responseJson !== undefined) return { kind: 'json', root: f.responseJson }
   const b = v.responsePayload(f)
+  if (f.responseJson !== undefined && !(b.kind === 'wire' && repeatsJsonKey(b.text)))
+    return { kind: 'json', root: f.responseJson }
   switch (b.kind) {
     case 'wire':
       return b.text === '' ? NONE : { kind: 'text', text: b.text }
@@ -47,10 +52,19 @@ export function responseBodyPlane(v: FactCustodyView, f: FactExchange): Response
   }
 }
 
-/** Exact scalar leaf `id` anywhere in `root`; a walk past the registered ceiling is `unknown`. */
+/**
+ * Exact scalar leaf `id` anywhere in `root`; a walk past the registered ceiling is `unknown`. So is a number the decode may
+ * have rounded (no safe integer) that `id` rounds to as well: the wire may have spelled `id` itself.
+ */
 function jsonLeafNamesId(root: unknown, id: string): BodyNaming {
-  const r = walkJsonLeavesBounded(root, l => typeof l.value !== 'boolean' && String(l.value) === id)
-  return r.kind === 'exhausted' ? 'unknown' : r.value ? 'names' : 'absent'
+  let isRounded = false
+  const r = walkJsonLeavesBounded(root, ({ value }) => {
+    if (typeof value === 'number' && !Number.isSafeInteger(value) && value === Number(id))
+      isRounded = true
+    return typeof value !== 'boolean' && String(value) === id
+  })
+  if (r.kind === 'exhausted') return 'unknown'
+  return r.value ? 'names' : isRounded ? 'unknown' : 'absent'
 }
 
 /** Undecoded wire text carries `id` raw or in any encoding the canary byte view decodes (case-insensitive). */
