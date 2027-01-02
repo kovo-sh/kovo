@@ -33,10 +33,13 @@ export function callbackCitationOf(
   canary: string,
   victimPage: Pick<SsoPageRef, 'session'>,
   callback: CrossSiteWireExchange,
-): Pick<SsoJudgedOutcome, 'exchangeIds' | 'navigatedTarget'> {
+): Pick<SsoJudgedOutcome, 'exchangeIds' | 'deciding'> {
   switch (minter.kind) {
     case 'exchange':
-      return { exchangeIds: [minter.exchangeId], navigatedTarget: null }
+      return {
+        exchangeIds: [minter.exchangeId],
+        deciding: { decidingExchangeId: minter.exchangeId },
+      }
     case 'page':
       return {
         exchangeIds: exchanges
@@ -47,7 +50,7 @@ export function callbackCitationOf(
               carriesCanaryBytes(ex.requestBody ?? '', canary),
           )
           .map(ex => ex.exchangeId),
-        navigatedTarget: navigatedTargetOf(victimPage, callback),
+        deciding: { navigatedTarget: navigatedTargetOf(victimPage, callback) },
       }
     default:
       return assertNever(minter, 'CallbackMinter')

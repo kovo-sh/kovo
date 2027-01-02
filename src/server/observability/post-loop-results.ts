@@ -116,7 +116,7 @@ const recordSchema = z.strictObject({
 /** What became of the run row. */
 export type StatusSettlement = Extract<
   DetailOf<'status_set'>['outcome'],
-  { kind: 'settled' | 'superseded' | 'already_left_running' }
+  { kind: 'settled' | 'superseded' | 'already_left_running' | 'none_requested' }
 >
 export interface SettlementFacts {
   readonly reason: string
@@ -124,19 +124,23 @@ export interface SettlementFacts {
   readonly stepsFailed: readonly string[]
 }
 export interface ReportFacts {
-  readonly partial: boolean
   readonly coverageSummaryFault: { readonly error: unknown } | null
   /** A read made for the timeline alone, once the report is saved. */
   contentsOf(reportId: string): Omit<Extract<ReportContents, { kind: 'counted' }>, 'kind'>
 }
-/** Runs the one write of the report, and returns the ID it gave. */
-export type WriteReport = (write: () => string) => string
+/** Runs the one write of the report. `settled`: what became of the run row, in the same transaction. */
+export type WriteReport = (settled: StatusSettlement, partial: boolean, write: () => string) => void
 
 type Times = ReturnType<ReturnType<CloseTrace['timer']>>
+interface ReportTry {
+  readonly settled: StatusSettlement
+  readonly partial: boolean
+  readonly times: Times
+}
 type ReportEnd =
   | { readonly kind: 'none' }
-  | { readonly kind: 'written'; readonly times: Times; readonly reportId: string }
-  | { readonly kind: 'threw'; readonly times: Times }
+  | (ReportTry & { readonly kind: 'written'; readonly reportId: string })
+  | (ReportTry & { readonly kind: 'threw' })
 
 export class PostLoopResultsRecorder {
   private readonly trace: CloseTrace
@@ -145,26 +149,28 @@ export class PostLoopResultsRecorder {
     this.trace = trace
   }
 
-  /** Runs `settle`, the whole transaction, which writes its report through the `WriteReport` it is given. */
+  /**
+   * Runs `settle`, the whole transaction, which writes its report through the `WriteReport` it is given. Returns the ID of
+   * that report; null: it wrote none.
+   */
   settling(
     facts: SettlementFacts,
     report: ReportFacts,
     settle: (writeReport: WriteReport) => StatusSettlement,
-  ): StatusSettlement {
+  ): string | null {
     const statusTook = this.trace.timer()
     let statusTimes: Times | null = null
     let end: ReportEnd = { kind: 'none' }
     // Read through a call: TypeScript does not see the assignments the callback makes.
     const reportEnd = (): ReportEnd => end
-    const writeReport: WriteReport = write => {
+    const writeReport: WriteReport = (row, partial, write) => {
       statusTimes = statusTook()
       const took = this.trace.timer()
       try {
         const reportId = write()
-        end = { kind: 'written', times: took(), reportId }
-        return reportId
+        end = { kind: 'written', settled: row, partial, times: took(), reportId }
       } catch (error) {
-        end = { kind: 'threw', times: took() }
+        end = { kind: 'threw', settled: row, partial, times: took() }
         throw error
       }
     }
@@ -175,25 +181,27 @@ export class PostLoopResultsRecorder {
       const times = statusTimes ?? statusTook()
       const tried = reportEnd()
       this.writeFailure(error, () => {
+        // A run that had ended before keeps its status: only one set here was undone.
+        if (tried.kind !== 'none' && tried.settled.kind !== 'settled')
+          return this.statusBody(facts, times, tried.settled)
         const kind = tried.kind === 'none' ? 'failed' : 'rolled_back'
         return this.statusBody(facts, times, { kind, error: this.described(error) })
       })
       // Also a report that was written: the transaction took it back.
       if (tried.kind !== 'none')
         this.writeFailure(error, () =>
-          this.reportBody(report, tried.times, { kind: 'failed', error: this.described(error) }),
+          this.reportBody(report, tried, { kind: 'failed', error: this.described(error) }),
         )
       throw error
     }
     const times = statusTimes ?? statusTook()
     this.write(() => this.statusBody(facts, times, settled))
     const written = reportEnd()
-    if (written.kind === 'written') {
-      const { reportId } = written
-      const outcome = { kind: 'written', reportId, contents: contentsOf(report, reportId) } as const
-      this.write(() => this.reportBody(report, written.times, outcome))
-    }
-    return settled
+    if (written.kind !== 'written') return null
+    const { reportId } = written
+    const outcome = { kind: 'written', reportId, contents: contentsOf(report, reportId) } as const
+    this.write(() => this.reportBody(report, written, outcome))
+    return reportId
   }
 
   /** The session ended without a status of its own: the run row is not its to settle. */
@@ -246,8 +254,8 @@ export class PostLoopResultsRecorder {
   }
 
   private reportBody(
-    { partial, coverageSummaryFault: fault }: ReportFacts,
-    times: Times,
+    { coverageSummaryFault: fault }: ReportFacts,
+    { partial, times }: ReportTry,
     outcome: DetailOf<'report_written'>['outcome'],
   ): PostLoopResultDetail {
     const coverageSummaryError = fault && this.described(fault.error)

@@ -38,6 +38,11 @@ import {
   crossPrincipalStoredExecutionOf,
   type StoredExecutionRefs,
 } from '../leads/stored-sink-outranked-writer.ts'
+import {
+  crossSiteRedirectExchangesOf,
+  decodeKisCrossSiteRedirect,
+  type CallbackDelivery,
+} from '../replay/kis-cross-site-redirect-codec.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { ranOnForeignFork, stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
@@ -200,6 +205,64 @@ export interface MintedReachRefs {
   readonly changedRecord: { readonly before: string; readonly after: string } | null
 }
 
+/** What both kinds of cross-site round hold, each exchange named by `X`: a capsule's id, or a case file's token and status. */
+type RedirectedRequest<X> = {
+  readonly redirected: X
+  /** The `Location` of that answer, resolved against its request. */
+  readonly location: string
+  /** What the same signed-out caller was then served at that address; `null`: no such exchange was recorded. */
+  readonly landing: X | null
+}
+
+/**
+ * The redirect a signed-out request of a cross-site round was answered with, beside the exchanges the round rests on. Raw
+ * facts alone: nothing here says what the address is.
+ */
+export type CrossSiteRedirectFacts<X> = RedirectedRequest<X> &
+  (
+    | { readonly kind: 'framed_load'; readonly framed: X }
+    | {
+        readonly kind: 'callback_redemption'
+        readonly senderOrigin: string
+        readonly delivery: CallbackDelivery
+        readonly redeem: X
+        readonly derived: { readonly baselineRead: X; readonly followUpRead: X } | null
+      }
+  )
+
+/** `facts` with every exchange renamed by `name` and its address by `text`. */
+export function renamedRedirectOf<X, Y>(
+  facts: CrossSiteRedirectFacts<X>,
+  name: (x: X) => Y,
+  text: (location: string) => string = location => location,
+): CrossSiteRedirectFacts<Y> {
+  const { landing } = facts
+  const shared = {
+    redirected: name(facts.redirected),
+    location: text(facts.location),
+    landing: landing === null ? null : name(landing),
+  }
+  switch (facts.kind) {
+    case 'framed_load':
+      return { kind: facts.kind, framed: name(facts.framed), ...shared }
+    case 'callback_redemption': {
+      const { kind, senderOrigin, delivery, derived } = facts
+      return {
+        ...{ kind, senderOrigin, delivery, redeem: name(facts.redeem), ...shared },
+        derived:
+          derived === null
+            ? null
+            : {
+                baselineRead: name(derived.baselineRead),
+                followUpRead: name(derived.followUpRead),
+              },
+      }
+    }
+    default:
+      return assertNever(facts, 'CrossSiteRedirectFacts')
+  }
+}
+
 /** Everything of a sealed capsule the case-file renderer may read. */
 export type ReviewerFacts = {
   /** The claim's exchanges, without the run-wide siblings nothing ties to the probe. */
@@ -240,6 +303,8 @@ export type ReviewerFacts = {
   readonly mintedReach: MintedReachRefs | null
   /** The route template of the parent collection the host chose not to read as the actor (`null`: none). */
   readonly unfetchedListing: string | null
+  /** `null`: the capsule seals no open redirect of a cross-site round. */
+  readonly crossSiteRedirect: CrossSiteRedirectFacts<string> | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -428,6 +493,20 @@ function mintedReachOf(
   }
 }
 
+function crossSiteRedirectFactsOf(
+  snapshot: KernelInputSnapshotV1,
+): CrossSiteRedirectFacts<string> | null {
+  const read = decodeKisCrossSiteRedirect(snapshot)
+  if (read.kind !== 'recorded') return null
+  const { redirect, location } = read
+  const { landing } = redirect
+  const shared = { redirected: redirect.redirected.exchangeId, location, landing }
+  if ('framed' in redirect) return { kind: 'framed_load', framed: redirect.framed, ...shared }
+  const { callback, redeem, derived } = redirect
+  const { senderOrigin, delivery } = callback
+  return { kind: 'callback_redemption', senderOrigin, delivery, redeem, derived, ...shared }
+}
+
 function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRefs | null {
   const minted = probeMintOf(snapshot)
   if (minted === null) return null
@@ -477,6 +556,7 @@ export function reviewerFactsOf(
       ? mintedReachOf(snapshot, credential)
       : null
   const mintedCredential = mintedCredentialOf(snapshot)
+  const crossSiteRedirect = crossSiteRedirectFactsOf(snapshot)
   const withheld = new Set(signedIn?.withheldValues)
   const shown = new Set([
     ...suspectedGrants,
@@ -485,6 +565,9 @@ export function reviewerFactsOf(
     ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
+    ...(snapshot.crossSiteRedirect && crossSiteRedirect !== null
+      ? crossSiteRedirectExchangesOf(snapshot.crossSiteRedirect)
+      : []),
     ...(gatedCredential === null
       ? []
       : [gatedCredential.withoutValue, gatedCredential.withOtherValue]),
@@ -535,5 +618,6 @@ export function reviewerFactsOf(
     gatedCredential,
     mintedReach,
     unfetchedListing: unfetchedListingOf(snapshot),
+    crossSiteRedirect,
   }
 }

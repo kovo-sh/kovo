@@ -1172,6 +1172,38 @@
             },
             "sentOrder": 110,
             "doneOrder": 120
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "requestBody": "{\"query\":\"query Team { team(id: \\\"t-1\\\") { id members { id __typename pay: salary } } }\"}",
+            "requestJson": {
+              "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Sign in first\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Sign in first",
+                  "extensions": {
+                    "code": "UNAUTHENTICATED"
+                  }
+                }
+              ]
+            },
+            "sentOrder": 121,
+            "doneOrder": 122,
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
           }
         ],
         "mintedCanaries": [

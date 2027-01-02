@@ -332,12 +332,7 @@ describe('same operation refusal', () => {
   })
 
   it('FP: a delta that is not the claimed framing, or none at all, proves nothing', () => {
-    for (const delta of [
-      'method_override',
-      'graphql_alias_or_batch',
-      'duplicate_json_key',
-      'content_type_or_next_action_framing',
-    ] as const)
+    for (const delta of ['graphql_alias_or_batch', 'content_type_or_next_action_framing'] as const)
       assert.equal(judge(REFUSAL, { ...REFUSED, delta }), 'semantic_delta_requires_policy', delta)
     const same = edit(
       REFUSAL,
@@ -361,7 +356,7 @@ describe('same operation refusal', () => {
       ['anon', post(NOTE_B)],
     )
     assert.equal(
-      judge(hops, { ...REFUSED, delta: 'method_override' }),
+      judge(hops, { ...REFUSED, delta: 'path_normalization' }),
       'semantic_delta_requires_policy',
     )
   })

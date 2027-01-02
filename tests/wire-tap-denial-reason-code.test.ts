@@ -1,6 +1,5 @@
 /**
- * WireTap ledger dispositions for broker denials are classified by the structured `BrokerDenied.reasonCode`
- * (closed-enum admission code), never by regex over the human-facing error message.
+ * WireTap ledger dispositions for broker denials are classified by the type of the broker's error, never by regex over the human-facing error message.
  *
  * H1-NEON-1: a declared body Chromium attests empty is sent; one it says exists but does not show is refused (B5).
  */
@@ -25,8 +24,6 @@ import type {
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
-import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
-import type { RequestAdmissionEngineOptions } from '../src/server/boundary/transport/request-admission.ts'
 import { exposesNoBody } from '../src/server/boundary/browser/wire-tap-native-hops.ts'
 import { loopbackLivePages, VAULT_COOKIE } from './helpers/loopback-live-pages.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -78,12 +75,13 @@ function site(runId: string, broker: RequestBroker): WireTapSite {
 async function tapOnce(
   broker: RequestBroker,
   headers: Record<string, string> = {},
+  path = '/api/orders',
 ): Promise<{ disposition: string; denyReason: string | undefined }> {
   const runId = `run-${randomUUID()}`
   let aborted: string | null = null
   const route: WireTapRoute = {
     request: () => ({
-      url: () => `${APP}/api/orders`,
+      url: () => `${APP}${path}`,
       method: () => 'GET',
       headers: () => headers,
       postData: () => null,
@@ -105,24 +103,13 @@ async function tapOnce(
   return { disposition: rows[0]!.disposition, denyReason: rows[0]!.denyReason ?? undefined }
 }
 
-/** A real broker whose admission engine runs the given budget / rate-limit hooks (denies before any dial). */
-function hookedBroker(
-  hooks: Pick<RequestAdmissionEngineOptions, 'budgetCheck' | 'rateLimitCheck'>,
-): RequestBroker {
-  return new SealedRunBroker({ admissionEngine: new RequestAdmissionEngine({ env: {}, ...hooks }) })
-}
-
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
 /**
  * A real broker over a stub outer-edge wire transport that answers every dial with a `302` to `location` (the broker
- * admits the redirect hop itself), plus optional real admission options (explicit denylist, kill switch).
+ * admits the redirect hop itself).
  */
-function wireBroker(
-  location: string | null,
-  admission: Pick<RequestAdmissionEngineOptions, 'explicitDenylist' | 'killSwitchCheck'> = {},
-  dialed: string[] = [],
-): RequestBroker {
+function wireBroker(location: string | null, dialed: string[] = []): RequestBroker {
   const transport = async (url: URL): Promise<RawHttpResponse> => {
     dialed.push(url.href)
     const body = location === null ? '{}' : ''
@@ -138,65 +125,21 @@ function wireBroker(
   return new SealedRunBroker({
     resolve: async () => [publicAddr],
     transport,
-    admissionEngine: new RequestAdmissionEngine({ env: {}, ...admission }),
   })
 }
 
-describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode', () => {
-  test('real admission budget hook denial (no code supplied -> budget_exhausted) records budget_exhausted', async () => {
-    // Message deliberately free of budget/quota/rate-limit words: classification must come from the code alone.
-    const broker = hookedBroker({
-      budgetCheck: () => ({ allowed: false, reason: 'Run allowance spent.' }),
-    })
-    const row = await tapOnce(broker)
-    assert.deepEqual(row, { disposition: 'budget_exhausted', denyReason: 'broker_budget' })
-  })
-
-  test('real admission rate-limit hook denial (rate_limited) records budget_exhausted', async () => {
-    const broker = hookedBroker({
-      rateLimitCheck: () => ({ allowed: false, reason: 'Slow down.', retryAfterMs: 250 }),
-    })
-    const row = await tapOnce(broker)
-    assert.deepEqual(row, { disposition: 'budget_exhausted', denyReason: 'broker_budget' })
-  })
-
-  test('the real budget denial carries the structured code through toBrokerDenied', async () => {
-    const broker = hookedBroker({
-      budgetCheck: () => ({ allowed: false, reason: 'Run allowance spent.' }),
-    })
-    const thrown = await broker
-      .executeHttp(
-        {
-          hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null },
-          origin: APP,
-          method: 'GET',
-          pathAndQuery: '/api/orders',
-        },
-        grant(),
-        AbortSignal.timeout(5_000),
-      )
-      .then(
-        () => null,
-        (e: unknown) => e,
-      )
-    assert.ok(thrown instanceof BrokerDenied)
-    assert.equal(thrown.reasonCode, 'budget_exhausted')
-  })
-
-  test('real policy-coded denials (redirect hop out_of_scope, explicit_denylist) record denied_policy', async () => {
+describe('WireTap broker-denial disposition is keyed on the error type', () => {
+  test('real policy-coded denials (redirect hop out_of_scope, malformed_path) record denied_policy', async () => {
     const dialed: string[] = []
-    const offGrant = await tapOnce(wireBroker('https://quota.other.lab/rate-limit', {}, dialed))
+    const offGrant = await tapOnce(wireBroker('https://quota.other.lab/rate-limit', dialed))
     assert.deepEqual(offGrant, { disposition: 'denied_policy', denyReason: 'broker_denied' })
     assert.deepEqual(dialed, [`${APP}/api/orders`], 'the off-grant redirect hop is never dialed')
-    const denylisted = await tapOnce(
-      wireBroker(null, { explicitDenylist: { pathPrefixes: ['/api/orders'] } }),
-    )
-    assert.deepEqual(denylisted, { disposition: 'denied_policy', denyReason: 'broker_denied' })
+    const malformed = await tapOnce(wireBroker(null), {}, '/api/orders%2F1')
+    assert.deepEqual(malformed, { disposition: 'denied_policy', denyReason: 'broker_denied' })
   })
 
   test('the real broker denials carry policy codes; a refused redirect settles its 3xx with one', async () => {
-    const codeOf = (broker: RequestBroker, g: Grant = grant()) =>
+    const codeOf = (broker: RequestBroker, g: Grant = grant(), pathAndQuery = '/api/orders') =>
       broker
         .executeHttp(
           {
@@ -204,7 +147,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
             egress: { plane: 'script_http', roundId: null },
             origin: APP,
             method: 'GET',
-            pathAndQuery: '/api/orders',
+            pathAndQuery,
             followRedirects: true,
           },
           g,
@@ -225,18 +168,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
       reasonCode: 'out_of_scope',
       refusedTarget: 'https://quota.other.lab/rate-limit',
     })
-    assert.equal(
-      await codeOf(wireBroker(null, { explicitDenylist: { pathPrefixes: ['/api/orders'] } })),
-      'explicit_denylist',
-    )
-  })
-
-  test('a non-budget code whose message says "Request budget exhausted" records denied_policy', async () => {
-    const broker = wireBroker(null, {
-      killSwitchCheck: () => ({ active: true, reason: 'Request budget exhausted for run.' }),
-    })
-    const row = await tapOnce(broker)
-    assert.deepEqual(row, { disposition: 'denied_policy', denyReason: 'broker_denied' })
+    assert.equal(await codeOf(wireBroker(null), grant(), '/api/orders%2F1'), 'malformed_path')
   })
 
   test('a real header denial whose message names budget-exhausted records denied_policy (no message classification)', async () => {

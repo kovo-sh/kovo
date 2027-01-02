@@ -31,6 +31,7 @@ import type {
   PreEnqueueStats,
 } from './pre-enqueue-check.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
+import { type CpuLimitOf, judgeTestCpu, withCpuVerdict } from './pre-enqueue-test-cpu.mts'
 import type { CheckedTsc } from './pre-enqueue-tree-result.mts'
 import {
   bundleMissingFor,
@@ -99,6 +100,8 @@ type TreeCheckDeps = PreEnqueueDeps & {
   warmBuildInfo?: string
   /** The suites to run, selected by the caller (pre-enqueue-test-scope.mts): this check never selects any. */
   tests: readonly string[]
+  /** How much processor time a changed test file may use (pre-enqueue-test-cpu.mts). */
+  cpuLimitOf: CpuLimitOf
   /**
    * `tests`: a test-only shard. `tsc-and-tests`: shard 1's checks; its suites run in a sibling `--test-only` process
    * (pre-enqueue-shard-cli.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
@@ -241,6 +244,9 @@ function checkMergedTreeTimed(
     },
     !deps.spawnSync,
   )
+  const { git, cpuLimitOf: limitOf } = deps
+  const rows = (!runnerFault && t.rows) || []
+  const cpu = judgeTestCpu({ wt, main: prep.main, rows, limitOf, git, env: childEnv, spawn })
   testsDone()
   if (runnerFault) return runnerFault
   const ended = {
@@ -248,8 +254,9 @@ function checkMergedTreeTimed(
     ...(t.slowTests ? { slowTests: t.slowTests } : {}),
     ...(t.suites ? { suites: t.suites } : {}),
   }
-  if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...ended })
-  return conclusive(suitesFailure(t, ended))
+  const result: PreEnqueueResult =
+    t.status === 0 ? { ok: true, tsc: tscState, ran: tests, ...ended } : suitesFailure(t, ended)
+  return conclusive(withCpuVerdict(result, rows, cpu))
 }
 
 /** A red suite run's branch failure: an off-pin node is `node-runtime`, anything else the failing suites. */

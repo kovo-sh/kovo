@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { TSC_BIN } from '../scripts/lib/incremental-tsc.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { formatPlanLine, PLAN_SCRIPT } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
+import { JUDGE_CPU_FLAG, noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
 import { checkMergedTree } from '../scripts/lib/pre-enqueue-tree-check.mts'
 import { RESULT_MARKER } from '../scripts/lib/pre-enqueue-tree-result.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
@@ -66,6 +67,7 @@ function realChecksReceipt(main: string, fail: boolean): PreEnqueueResult {
       spawnSync: tsc,
       env: { ...process.env, KOVO_NO_TSC_CACHE: '1' },
       tests: [],
+      cpuLimitOf: noCpuLimit,
       shard: { kind: 'tsc-and-tests', checksPassed: () => undefined },
     })
     assert.equal(r.kind, 'conclusive', JSON.stringify(r))
@@ -129,7 +131,7 @@ if (token) {
     say('[gate-batch] DONE ' + token + ' ' + n)
   }
 }
-const slowTests = ran.filter(f => f !== 'tests/a.test.ts').map(file => ({ file, ms: 40000, limitMs: 55000, loadPerCore: 1.5 }))
+const slowTests = ran.filter(f => f !== 'tests/a.test.ts').map(file => ({ file, ms: 40000, limitMs: 55000, loadPerCore: 1.5, ...(file === 'tests/b.test.ts' ? { unjudged: 'no time' } : {}) }))
 receipt({ ok: true, tsc: 'skipped:shard', ran, elapsedMs: 1, selected: ran.length, deferredBuild: 0, selection: 'sharded', slowTests })
 `
 
@@ -243,7 +245,17 @@ test('real process: a lost shard-1 plan + checks run is retried cross-node as tr
   assert.deepEqual([...(result.ran ?? [])].sort(), TESTS)
   // Every shard's slow files, whichever shard ran them.
   assert.deepEqual(result.slowTests?.map(s => s.file).sort(), TESTS.slice(1))
+  assert.deepEqual(
+    result.slowTests?.flatMap(s => (s.unjudged ? [[s.file, s.unjudged]] : [])),
+    [[TESTS[1], 'no time']],
+  )
   const runs = s.recorded()
+  const testRuns = runs.filter(x => x.role === 'tests')
+  assert.ok(testRuns.length > 0)
+  assert.ok(
+    testRuns.every(x => x.argv.includes(JUDGE_CPU_FLAG)),
+    'every shard refuses slow files',
+  )
   const planRuns = runs.filter(x => x.role === 'plan-checks')
   assert.deepEqual(
     planRuns.map(x => x.node),

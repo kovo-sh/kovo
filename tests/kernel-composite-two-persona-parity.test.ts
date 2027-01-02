@@ -191,7 +191,7 @@ test('TP twin: a same-tenant DELETE qualifies on the owner read that turned not-
       'rb',
     )
 })
-test('TP twin: distinct tenants qualify with a credential-free refusal on the object itself', () => {
+test('FP-18: a credential-free refusal proves nothing of the prober, in one tenant or across two', () => {
   const tenants = ['team_1', 'team_2'] as const
   for (const [chain, method, over] of [
     [READ, 'GET', {}],
@@ -199,8 +199,13 @@ test('TP twin: distinct tenants qualify with a credential-free refusal on the ob
     [DELETE, 'DELETE', {}],
   ] as const) {
     const anon = chain.map(e => (e.id === 'ctl' ? anonRefusal(method, over) : e))
-    qualifies(anon, tenants)
-    refuses(anon, UNPROVEN)
+    for (const pair of [tenants, undefined]) {
+      const verdict = judge(anon, pair)
+      assert.ok(verdict.kind === UNPROVEN, JSON.stringify(verdict))
+      assert.equal(verdict.reason, 'owner_planted_missing_denied_control')
+    }
+    // TP twin: the prober's own refusal qualifies the chain across tenants too.
+    qualifies(chain, tenants)
   }
 })
 test('TP twin: a DELETE still qualifies beside a credential-free 401 on the object', () => {

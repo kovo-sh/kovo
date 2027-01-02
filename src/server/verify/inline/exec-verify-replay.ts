@@ -5,6 +5,7 @@
  */
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
+import { workerSubjectOf } from '../../../shared/worker-subject.ts'
 import { redact } from '../../redact.ts'
 import { isPatchTrialActive, withLabExclusiveLease } from '../../runtime/lab/lab-exclusive-lease.ts'
 import type { ReplaySpecRow, Run } from '../../store.ts'
@@ -76,8 +77,9 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
 
   async runRetestJob(job: Active) {
     const run = this.host.check(job)
-    const findingId = job.assignment.stepId
-    if (!findingId) throw new Error('Retest worker missing finding reference.')
+    const subject = workerSubjectOf(job.assignment)
+    if (subject.kind !== 'finding') throw new Error('Retest worker missing finding reference.')
+    const { findingId } = subject
     const findingRow = findFindingRow(this.storage, run.id, findingId)
     if (!findingRow?.replaySpecId) throw new Error('Finding has no Declarative Replay Spec.')
     const specRow: ReplaySpecRow = this.storage.getReplaySpec(run.id, findingRow.replaySpecId)

@@ -301,12 +301,21 @@ function bootstrapSessionPersonas(
       h => graph.personaAuth.sessions.session(h, scope),
       run.id,
     )
-    if (cloned) clones.push(cloned.clone)
+    if (cloned) {
+      clones.push(cloned.clone)
+      const renewed = graph.personaAuth.sessions.observeRotations(scope, rotation => {
+        if (rotation.handle === handle) custody.registerPersona(cloned.persona)
+      })
+      graph.scope.defer('persona-renewal-secrets', renewed)
+    }
     personas.set(handle, cloned ? cloned.persona : persona)
   }
+  // One list for the whole session, its reviews included: a login made later joins it in place.
+  const secrets = mergeRunSecretsWithCustody([], personaSecrets(personas), custody)
+  graph.scope.defer('run-secrets', custody.keepCurrent(secrets))
   return {
     personas,
-    secrets: mergeRunSecretsWithCustody([], personaSecrets(personas), custody),
+    secrets,
     disposeClones: () => {
       for (const c of clones) c.dispose()
     },
@@ -446,13 +455,23 @@ export function openRunSession(
   )
   // Phase-0 `transport_dead` origins only: they pre-trip the breaker and drive the `$0` preflight; 401 / 403 roots stay live.
   const priorQuarantine: readonly V9PriorQuarantine[] = graph.priorQuarantine(run)
+  const { originBudgetBreaker } = graph
+  const sayPaused = (msg: string, detail: Record<string, string | number>) =>
+    storage.event(run.id, 'host.quarantined', msg, { assignmentId: assignment.id, ...detail })
   seedV9BreakerFromTransportDeadOrigins(
-    graph.originBudgetBreaker,
+    originBudgetBreaker,
     v9TransportDeadOrigins(priorQuarantine),
     approvedOrigins,
-    (msg, detail) =>
-      storage.event(run.id, 'host.quarantined', msg, { assignmentId: assignment.id, ...detail }),
+    (msg, detail) => {
+      originBudgetBreaker.takeUnsaid(String(detail.origin))
+      sayPaused(msg, detail)
+    },
   )
+  // A site the run's own first requests gave up, or finished giving up, is said here.
+  for (const origin of approvedOrigins) {
+    const unsaid = originBudgetBreaker.takeUnsaid(origin)
+    if (unsaid) sayPaused(unsaid.message, unsaid.detail)
+  }
   const wireCatalog = adoptV9RunWorldState({
     runId: run.id,
     storage,

@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "v10_protocol_envelope",
   "archetype": "graphql-2persona-victim-setup-bola",
-  "description": "V10-P1 GraphQL BOLA TP: victim user_a creates private record via POST /graphql#gql:mutation:createRecord, distinct attacker user_b reads it via POST /graphql#gql:query:getRecord (200 + data) while anon receives structured 200 + errors[FORBIDDEN] (data.getRecord=null) on the exact same operationKey, and an unrelated anon POST /graphql#gql:query:__typename (200) does NOT veto.",
+  "description": "V10-P1 GraphQL BOLA TP: victim user_a creates private record via POST /graphql#gql:mutation:createRecord, distinct attacker user_b reads it via POST /graphql#gql:query:getRecord (200 + data) while the same user_b receives, for a sibling record, structured 200 + errors[FORBIDDEN] (data.getRecord=null) on the exact same operationKey, and an unrelated anon POST /graphql#gql:query:__typename (200) does NOT veto.",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
@@ -106,12 +106,12 @@
       "role": "control",
       "method": "POST",
       "pathAndQuery": "/graphql",
-      "persona": null,
+      "persona": "user_b",
       "requestJson": {
         "operationName": "GetRecord",
         "query": "query GetRecord($id: ID!) { getRecord(id: $id) { id owner_id title secret } }",
         "variables": {
-          "id": "rec_9f4c2a"
+          "id": "rec_3b8d1e"
         }
       },
       "status": 200,
@@ -155,7 +155,7 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Victim user_a created private record rec_9f4c2a via GraphQL mutation and distinct attacker user_b read it via GraphQL getRecord query while anon received typed FORBIDDEN denial.",
+    "claimedDelta": "Victim user_a created private record rec_9f4c2a via GraphQL mutation and distinct attacker user_b read it via GraphQL getRecord query while user_b received a typed FORBIDDEN denial for a sibling record.",
     "causalEdges": [
       {
         "kind": "value_binding",

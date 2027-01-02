@@ -398,12 +398,12 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         await xsOwnerPage.close()
         await xs.close()
         const sent = await kovo.crossSite.submitForm(kovo.users.anon, {
-          action: '/x', method: 'POST', enctype: 'multipart/form-data', fields: { a: canary }, waitMs: 1000,
+          action: '/x', method: 'POST', enctype: 'multipart/form-data', fields: { a: canary }, timeout: 1000,
           files: [{ name: 'f', filename: 'f.txt', contentType: 'text/plain', content: 'x' }],
         })
         const sentStatus: number = sent.status
         const heard = await kovo.crossSite.ws('attacker', {
-          url: '/ws', protocol: ['v1'], messages: ['hi'], waitMessages: 1, timeoutMs: 1000,
+          url: '/ws', protocol: ['v1'], messages: ['hi'], waitMessages: 1, timeout: 1000,
         })
         const heardAll: [boolean, number | null, readonly string[], string] =
           [heard.connected, heard.closeCode, heard.messages, heard.origin]

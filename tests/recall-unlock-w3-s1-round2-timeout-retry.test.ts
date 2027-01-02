@@ -30,6 +30,7 @@ const CONFIRMED: RoundExecutionResult = {
   confirmed: true,
   pathTemplate: '/api/app-a/items/:id',
   reasonCode: 'kernel_confirmed:synthetic',
+  receipt: { decidingExchangeId: 'x1' },
 }
 const SANDBOX_TIMEOUT: RoundExecutionResult = {
   confirmed: false,

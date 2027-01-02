@@ -120,6 +120,8 @@ export interface SpanClaimProbe extends SpanClaimRecorded {
   readonly gatedCredential: DefenseCaseDoc['gatedCredential']
   /** The read that the credential issued by the probe opened, as the case file states it; present only when there is one. */
   readonly mintedReach?: NonNullable<DefenseCaseDoc['mintedReach']>
+  /** The redirect of a cross-site round's signed-out arm, as the case file states it; present only when there is one. */
+  readonly crossSiteRedirect?: NonNullable<DefenseCaseDoc['crossSiteRedirect']>
   /** The access the probe gave, as the case file states it; the shown JSON names it only when there is one. */
   readonly authorityGain: DefenseCaseDoc['authorityGain']
   /** Which values the host planted. The check is shown the bytes around them, never this list. */
@@ -217,6 +219,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     mintedCredential: doc.mintedCredential,
     gatedCredential: doc.gatedCredential,
     ...(doc.mintedReach === undefined ? {} : { mintedReach: doc.mintedReach }),
+    ...(doc.crossSiteRedirect === undefined ? {} : { crossSiteRedirect: doc.crossSiteRedirect }),
     authorityGain: doc.authorityGain,
     hostMints: doc.hostMints,
   }
@@ -231,7 +234,8 @@ export const PROBE_GUIDE = `\
   (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
   other routes, and what the application answered the probe's own party on reads that name no object or that party's own account (actorIdentity), and what it answered
   on such reads another party whose own account record states an id the probed record held (ownerIdentity: references are
-  the probed record's fields that state it). preWriteOwner (none for a read, or when nothing certain was recorded) holds the
+  the probed record's fields that state it; relationToProbedObject none_recorded marks instead another recorded account that
+  nothing recorded ties to the probed object, never its stated owner). preWriteOwner (none for a read, or when nothing certain was recorded) holds the
   ids the probed record stated before the probe's write, and the host's own reading of them as actor: is_owner (the record
   named the probe's own party), is_owner_refused_read (the same, yet that party was refused its own read of the record with a
   403 while another was served it), is_owner_moving_record (it named that party, and the write sets another reference), may_be_owner (an id

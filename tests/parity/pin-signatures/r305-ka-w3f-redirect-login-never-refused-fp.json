@@ -1,0 +1,4 @@
+{
+  "id": "r305-ka-w3f-redirect-login-never-refused-fp",
+  "signature": "surviving_evaluator/causal:causal_boundary_uncontrolled:fresh_login_after_baseline+causal_boundary_uncontrolled:fresh_login_granted_not_minting+causal_boundary_uncontrolled:fresh_login_still_granted"
+}

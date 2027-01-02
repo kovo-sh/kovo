@@ -18,7 +18,10 @@ import type {
   RaceRun,
   RaceSlot,
 } from '../../kernel/causal/effects/event-plane-race-effect.ts'
-import type { RecordedPlanes } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
+import type {
+  BlindExecActorBoundary,
+  RecordedPlanes,
+} from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import { boundedCanonicalEqual } from '../../kernel/support/bounded-json-walk.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'
@@ -268,10 +271,24 @@ function sealBlindExec(
   const planes = (r: RecordedPlanes): RecordedPlanes =>
     r.kind === 'whole' ? { kind: 'whole', planes: r.planes.map(x => sealed.get(x) ?? str(x)) } : r
   const ctl = c.exec.control
+  // A capsule recorded before the boundary was required states none: the kernel refuses it, and no tier is invented here.
+  const boundaryOf = (b: BlindExecActorBoundary | undefined) =>
+    b?.actor === 'privileged' && b.lowerReplay.kind === 'observed'
+      ? {
+          actorBoundary: {
+            ...b,
+            lowerReplay: {
+              ...b.lowerReplay,
+              probe: { ...b.lowerReplay.probe, request: planes(b.lowerReplay.probe.request) },
+            },
+          },
+        }
+      : {}
   const exec = {
     ...c.exec,
     probe: { ...c.exec.probe, request: planes(c.exec.probe.request) },
     control: ctl.kind === 'observed' ? { ...ctl, request: planes(ctl.request) } : ctl,
+    ...boundaryOf(c.exec.actorBoundary),
   }
   return { ...c, exec }
 }

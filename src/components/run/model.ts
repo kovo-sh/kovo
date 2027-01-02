@@ -7,6 +7,7 @@ import type { CanonicalSeverity, FindingsView } from '../../findings-view.ts'
 import { groupLeadsByCustody, projectRunLeads, reviewedLeadCounts } from '../../report-summary.ts'
 import type { LeadsByCustody, ReviewedLeadCounts, RunLead } from '../../report-summary.ts'
 import { isTerminalRunStatus } from '../../shared/run-status.ts'
+import { workerSubjectOf } from '../../shared/worker-subject.ts'
 import { capF, fmtN, host, plural, sharedApex, words } from './format.ts'
 import { covCat, FSTAT_ORDER, PHASE_ORDER, SEV, SEV_ORDER } from './meta.ts'
 import type { RiskTier } from './meta.ts'
@@ -277,6 +278,12 @@ export interface WorkflowModel {
   downstream: Map<string, WorkflowEdge[]>
 }
 
+/** The plan step a worker works on, if it works on one and the run still lists it. */
+export function planStepOf(ix: Pick<RunModel, 'stepById'>, a: Assignment): ChainStep | undefined {
+  const subject = workerSubjectOf(a)
+  return subject.kind === 'plan_step' ? ix.stepById.get(subject.stepId) : undefined
+}
+
 function buildWorkflow(d: Detail, ix: Pick<RunModel, 'workerById' | 'factById' | 'stepById'>): WorkflowModel {
   const base = ['discovery', 'threat_model', 'investigation', 'verification']
   const extra = [...new Set(d.assignments.map(a => a.phase))].filter(p => !base.includes(p)).sort((a, b) => (PHASE_ORDER[a] ?? 9) - (PHASE_ORDER[b] ?? 9))
@@ -295,7 +302,7 @@ function buildWorkflow(d: Detail, ix: Pick<RunModel, 'workerById' | 'factById' |
   for (const a of d.assignments) push(a.inputAssignmentId, a.id, 'handoff')
   for (const a of d.assignments) {
     for (const fid of a.parentFactIds) push(ix.factById.get(fid)?.assignmentId, a.id, 'causal')
-    const step = a.stepId ? ix.stepById.get(a.stepId) : undefined
+    const step = planStepOf(ix, a)
     if (step) {
       for (const fid of step.dependsOnFactIds) push(ix.factById.get(fid)?.assignmentId, a.id, 'causal')
     }

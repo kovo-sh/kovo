@@ -25,6 +25,7 @@ import {
   formatPlanLine,
   PLAN_SCRIPT,
 } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
+import { noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
 import { checkMergedTree } from '../scripts/lib/pre-enqueue-tree-check.mts'
 import { RESULT_MARKER, shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -91,6 +92,7 @@ function realChecksReceipt(): string {
       spawnSync: tsc,
       env: { ...process.env, KOVO_NO_TSC_CACHE: '1' },
       tests: [],
+      cpuLimitOf: noCpuLimit,
       shard: { kind: 'tsc-and-tests', checksPassed: () => undefined },
     })
     assert.ok(r.kind === 'conclusive' && r.value.ok, JSON.stringify(r))

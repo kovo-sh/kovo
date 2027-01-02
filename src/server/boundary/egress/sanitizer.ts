@@ -4,8 +4,8 @@
  * SQLite/UI logs, and exports.
  *
  * Orthogonal guarantees:
- *   1. Exact-value redaction (`redactSecrets`): redacts registered vault secrets, active session
- *      tokens, provider keys, and sealed capability values (>= 8 chars) across raw, URL-encoded
+ *   1. Exact-value redaction (`redactSecrets`): redacts the provider key and every value of `secrets`
+ *      (a run's list holds its personas' secrets and its custody's: `mergeRunSecretsWithCustody`) across raw, URL-encoded
  *      (upper/lower/form), base64 (padded/unpadded/URL-encoded), base64url, JSON-escaped, PHP
  *      slash-escaped, and HTML-entity encodings — with ZERO heuristic keyword regexes on tool
  *      arguments or code (preserves H-25, fixes M-13/M-14).
@@ -14,11 +14,8 @@
  *      `Proxy-Authorization`, CSRF/session headers) identically across HTTP/1, HTTP/2, and Browser
  *      results (fixes H-7/H-8).
  */
-import type { DerivedCapabilityVault } from '../custody/derived.ts'
 import type { KernelEgressChannel } from '../../core/ports/kernel-host-ports.ts'
-import { vaultScrubDescriptors } from '../custody/derived.ts'
 import {
-  DEFAULT_MAX_EXACT_SECRETS,
   SENSITIVE_HTTP_HEADER_RE,
   SecretMatcher,
   buildSecretEncodingVariants,
@@ -38,7 +35,6 @@ export type EgressChannel = KernelEgressChannel
 /** Every channel except `llm_tool_args` gets heuristic redaction and therefore yields Plane-2 `RedactedWireBody`. */
 export type EgressWireChannel = Exclude<EgressChannel, 'llm_tool_args'>
 
-const DEFAULT_MIN_CAPABILITY_SECRET_LENGTH = 6
 const EPHEMERAL_CAP_PLACEHOLDER_RE = /\[persona:(cap:hop_[A-Za-z0-9._-]+:[A-Za-z0-9._-]+):secret\]/g
 const RAW_COOKIE_FIELD_RE = /^(?:cookie|set-cookie)$/i
 const HEADER_OBJECT_KEYS: Readonly<Record<string, true>> = {
@@ -55,22 +51,13 @@ export interface EgressSanitizerOptions {
   secrets?: readonly NamedSecret[] | (() => readonly NamedSecret[])
   /** Optional provider API key (redacted as `[redacted]`). */
   providerKey?: string
-  /** Optional capability vaults whose sealed values (>= minCapabilityLength) are scrubbed on egress. */
-  capabilityVaults?: readonly DerivedCapabilityVault[] | (() => readonly DerivedCapabilityVault[])
   /** Minimum length for explicitly registered named secrets (default 4). */
   minSecretLength?: number
-  /** Minimum length for sealed capability values redacted on egress (default 8). */
-  minCapabilityLength?: number
-  /** Maximum deduplicated secrets compiled into the exact-match automaton (default 5000). */
-  maxSecrets?: number
 }
 
 export interface RedactSecretsOptions {
   providerKey?: string
-  capabilityVaults?: readonly DerivedCapabilityVault[]
   minSecretLength?: number
-  minCapabilityLength?: number
-  maxSecrets?: number
 }
 
 function normalizeEphemeralCapPlaceholders(text: string): string {
@@ -83,10 +70,7 @@ function collectDedupedSecrets(
   secrets: readonly NamedSecret[],
   options: {
     providerKey?: string
-    capabilityVaults?: readonly DerivedCapabilityVault[]
     minSecretLength: number
-    minCapLength: number
-    maxSecrets: number
   },
 ): NamedSecret[] {
   const combined: NamedSecret[] = []
@@ -100,14 +84,7 @@ function collectDedupedSecrets(
   if (options.providerKey && options.providerKey.length >= 4) {
     pushUnique({ value: options.providerKey, placeholder: '[redacted]' })
   }
-  for (const vault of options.capabilityVaults ?? []) {
-    for (const desc of vaultScrubDescriptors(vault, options.minCapLength)) {
-      if (desc.value.length >= options.minCapLength) pushUnique(desc)
-    }
-  }
-  const secretLimit = Math.max(options.maxSecrets, combined.length)
   for (const s of secrets) {
-    if (combined.length >= secretLimit) break
     if (s.value && s.value.length >= options.minSecretLength) pushUnique(s)
   }
   return combined
@@ -124,17 +101,12 @@ export function redactSecrets(
 ): string {
   if (!text) return text
   const minSecretLength = Math.max(1, options.minSecretLength ?? 4)
-  const minCapLength = Math.max(1, options.minCapabilityLength ?? DEFAULT_MIN_CAPABILITY_SECRET_LENGTH)
-  const maxSecrets = Math.max(1, options.maxSecrets ?? DEFAULT_MAX_EXACT_SECRETS)
   const combined = collectDedupedSecrets(secrets, {
     ...(options.providerKey ? { providerKey: options.providerKey } : {}),
-    ...(options.capabilityVaults ? { capabilityVaults: options.capabilityVaults } : {}),
     minSecretLength,
-    minCapLength,
-    maxSecrets,
   })
   if (combined.length === 0) return normalizeEphemeralCapPlaceholders(text)
-  const matcher = compileSecretMatcher(combined, { minLength: 1, maxSecrets: combined.length })
+  const matcher = compileSecretMatcher(combined, { minLength: 1 })
   return normalizeEphemeralCapPlaceholders(matcher.redact(text))
 }
 
@@ -148,7 +120,6 @@ function isPlainStringHeaderMap(value: unknown): value is Record<string, string 
 
 interface SanitizerMatcherCache {
   rawSecretsSnapshot: readonly NamedSecret[]
-  vaultDescriptorsSnapshot: readonly NamedSecret[]
   matcher: SecretMatcher
 }
 
@@ -162,56 +133,30 @@ function sameNamedSecretList(a: readonly NamedSecret[], b: readonly NamedSecret[
 
 export class EgressSanitizer {
   private readonly getSecretsFn: () => readonly NamedSecret[]
-  private readonly getVaultsFn: () => readonly DerivedCapabilityVault[]
   private readonly providerKey: string | undefined
   private readonly minSecretLength: number
-  private readonly minCapabilityLength: number
-  private readonly maxSecrets: number
   private cachedMatcher: SanitizerMatcherCache | null = null
 
   constructor(options: EgressSanitizerOptions = {}) {
     const rawSecrets = options.secrets
     this.getSecretsFn = typeof rawSecrets === 'function' ? rawSecrets : () => (rawSecrets ?? [])
-    const rawVaults = options.capabilityVaults
-    this.getVaultsFn = typeof rawVaults === 'function' ? rawVaults : () => (rawVaults ?? [])
     this.providerKey = options.providerKey
     this.minSecretLength = Math.max(1, options.minSecretLength ?? 4)
-    this.minCapabilityLength = Math.max(1, options.minCapabilityLength ?? DEFAULT_MIN_CAPABILITY_SECRET_LENGTH)
-    this.maxSecrets = Math.max(1, options.maxSecrets ?? DEFAULT_MAX_EXACT_SECRETS)
   }
 
   private getCompiledMatcher(): SecretMatcher {
     const rawSecrets = this.getSecretsFn()
-    const vaults = this.getVaultsFn()
-    const vaultDescriptors: NamedSecret[] = []
-    for (const vault of vaults) {
-      for (const desc of vaultScrubDescriptors(vault, this.minCapabilityLength)) {
-        if (desc.value.length >= this.minCapabilityLength) vaultDescriptors.push(desc)
-      }
-    }
-
-    if (
-      this.cachedMatcher &&
-      sameNamedSecretList(rawSecrets, this.cachedMatcher.rawSecretsSnapshot) &&
-      sameNamedSecretList(vaultDescriptors, this.cachedMatcher.vaultDescriptorsSnapshot)
-    ) {
+    if (this.cachedMatcher && sameNamedSecretList(rawSecrets, this.cachedMatcher.rawSecretsSnapshot)) {
       return this.cachedMatcher.matcher
     }
 
     const combined = collectDedupedSecrets(rawSecrets, {
       ...(this.providerKey ? { providerKey: this.providerKey } : {}),
-      ...(vaultDescriptors.length > 0 ? { capabilityVaults: vaults } : {}),
       minSecretLength: this.minSecretLength,
-      minCapLength: this.minCapabilityLength,
-      maxSecrets: this.maxSecrets,
     })
-    const matcher = compileSecretMatcher(combined, {
-      minLength: 1,
-      maxSecrets: Math.max(this.maxSecrets, combined.length),
-    })
+    const matcher = compileSecretMatcher(combined, { minLength: 1 })
     this.cachedMatcher = {
       rawSecretsSnapshot: rawSecrets.map(s => ({ value: s.value, placeholder: s.placeholder })),
-      vaultDescriptorsSnapshot: vaultDescriptors,
       matcher,
     }
     return matcher

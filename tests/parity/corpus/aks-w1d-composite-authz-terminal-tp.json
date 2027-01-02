@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "aks-w1d-composite-authz-terminal",
-  "description": "AuthZ kernel W1d. A chain whose terminal reads an invoice its owner created in the chain: the composite AuthZ adapter names the owner-planted object and qualifies the terminal, because the reply carries the terms only the owner wrote and an anonymous read is refused.",
+  "description": "AuthZ kernel W1d. A chain whose terminal reads an invoice its owner created in the chain: the composite AuthZ adapter names the owner-planted object and qualifies the terminal, because the reply carries the terms only the owner wrote and the prober is refused a sibling invoice.",
   "covers": {
     "files": [
       "src/server/kernel/authz/composite-authz-adapter.ts",
@@ -84,14 +84,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
-      "persona": null,
-      "status": 401,
+      "pathAndQuery": "/api/invoices/inv_4Hd8Ws3n",
+      "persona": "user_b",
+      "status": 403,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"unauthorized\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_prb",
@@ -120,7 +120,7 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and an anonymous read was refused.",
+    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and user_b was refused another invoice.",
     "causalEdges": [
       {
         "kind": "value_binding",

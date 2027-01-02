@@ -63,6 +63,8 @@ export type RaceShape =
       readonly kind: 'shaped'
       readonly request: ProtocolCustodyRequest
       readonly cited: readonly (RecordedRoundExchange | undefined)[]
+      /** The first racing request. */
+      readonly probe: RecordedRoundExchange
     }
   /** The run has no recording fact log: host custody unavailable. */
   | { readonly kind: 'no_custody' }
@@ -545,7 +547,7 @@ export function shapeSerialTwinRace(
     },
   })
   const cited = [p.fresh, p.before, ...parallel, p.after, s.fresh, s.before, ...serial, s.after]
-  return { kind: 'shaped', request, cited }
+  return { kind: 'shaped', request, cited, probe: parallel[0]! }
 }
 
 /** The declared `mixed_op_race` invariant (`--args` / `kovo.bind({ params })`). */
@@ -752,5 +754,6 @@ export function shapeMixedOpRace(
     kind: 'shaped',
     request: { family: 'protocol_state', input: { oracle: 'mixed_op_race', input } },
     cited,
+    probe: parallel[0]!.arms[0]!,
   }
 }

@@ -157,7 +157,7 @@ test('a closing step without a row of its own still marks the phase', async t =>
   assert.deepEqual([outcome, step], ['failed', 'succeeded'])
 })
 
-test('a resumed run shows each close apart, and a stopped one claims no success', async t => {
+test('a resumed run shows each close apart, and a stopped one writes its last report but claims no success', async t => {
   const s = await closeScan(t)
   s.seal(stripped())
   await close(s, convicts, { runStatus: 'budget_paused' })
@@ -172,11 +172,13 @@ test('a resumed run shows each close apart, and a stopped one claims no success'
       [first, 'status_set', 'succeeded'],
       [first, 'report_written', 'succeeded'],
       [second, 'status_set', 'not_run'],
+      [second, 'report_written', 'succeeded'],
     ],
   )
-  const last = results.steps.at(-1)!.state
+  const last = results.steps.at(-2)!.state
   assert.equal(last.kind === 'not_run' && last.why, 'the run was already stopped')
-  assert.deepEqual([outcome, step], ['partially_recorded', 'partially_recorded'])
+  // The step left every record it had to; the phase has no review to show.
+  assert.deepEqual([outcome, step], ['partially_recorded', 'succeeded'])
 })
 
 test('an older run says it was not recorded, also when only its last step is missing', async t => {
@@ -296,11 +298,12 @@ test('a locked store is not tried again for the record of the step it refused', 
   const contentsOf = () => assert.fail('no report was saved')
   assert.throws(
     () =>
-      results.settling(facts, { partial: false, coverageSummaryFault: null, contentsOf }, write => {
-        write(() => {
+      results.settling(facts, { coverageSummaryFault: null, contentsOf }, write => {
+        const settled = { kind: 'settled', status: 'complete' } as const
+        write(settled, false, () => {
           throw locked
         })
-        return { kind: 'settled', status: 'complete' }
+        return settled
       }),
     error => error === locked,
   )

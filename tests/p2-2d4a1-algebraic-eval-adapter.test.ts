@@ -141,7 +141,7 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
   /** The probe's actor tier; `replayed` answers the low persona's verbatim replay of challenge B with `status`. */
   type Actor =
     | Exclude<ActorTier<never>, { kind: 'privileged' }>
-    | { kind: 'privileged'; lowerReplay: LowerTierReplay<{ status: number }> }
+    | { kind: 'privileged'; lowerReplay: LowerTierReplay<{ status: number; evaluates: boolean }> }
   /** `frame`: the slot leaf is a serialized-JSON string around every value (invariant static text). */
   function recorded(
     fault: TwinFault,
@@ -199,12 +199,17 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
       }
     })
     const probe = challenges[1]!.delivery.arm
-    const replayOf = (status: number) => ({
+    const answerB = String(BigInt(challenges[1]!.factors[0]) * BigInt(challenges[1]!.factors[1]))
+    const replayOf = ({ status, evaluates }: { status: number; evaluates: boolean }) => ({
       privilege: 'low' as const,
       delivery: {
         kind: 'direct' as const,
         exchange: toOutcomeOracleExchange(
-          send((probe.requestJson as { tpl: string }).tpl, status, '<p>n/a</p>'),
+          send(
+            (probe.requestJson as { tpl: string }).tpl,
+            status,
+            `<p>${evaluates ? answerB : 'n/a'}</p>`,
+          ),
         ),
       },
     })
@@ -214,9 +219,7 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
       return {
         kind: 'privileged',
         lowerReplay:
-          lower.kind === 'replayed'
-            ? { kind: 'replayed', replay: replayOf(lower.replay.status) }
-            : lower,
+          lower.kind === 'replayed' ? { kind: 'replayed', replay: replayOf(lower.replay) } : lower,
       }
     }
     const boundary = actorTierBoundary(tierOf())
@@ -250,16 +253,19 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
     assert.equal(tag('calculator'), 'separator_twin_evaluated')
     assert.equal(tag('lenient'), 'malformed_twin_evaluated')
   })
-  test('a privileged actor confirms only when the lower tier is served ok or no lower persona exists', () => {
-    const settled = (lowerReplay: LowerTierReplay<{ status: number }>): string => {
+  test('a privileged actor confirms only when the lower tier is evaluated for or no lower persona exists', () => {
+    const settled = (
+      lowerReplay: LowerTierReplay<{ status: number; evaluates: boolean }>,
+    ): string => {
       const p = recorded('none', ['', ''], { kind: 'privileged', lowerReplay })
       return p.kind === 'sealed' ? reasonOf(settleAlgebraicEvalRound(p.round)) : p.reason
     }
-    const answered = (status: number) => settled({ kind: 'replayed', replay: { status } })
-    assert.equal(answered(200), 'confirmed')
+    const answered = (status: number, evaluates = false) =>
+      settled({ kind: 'replayed', replay: { status, evaluates } })
+    assert.equal(answered(200, true), 'confirmed')
     assert.equal(settled({ kind: 'no_lower_persona' }), 'confirmed')
     const code = 'privileged_actor_arithmetic_only'
-    for (const status of [400, 401, 404, 424, 500]) assert.equal(answered(status), code)
+    for (const status of [200, 400, 401, 404, 424, 500]) assert.equal(answered(status), code)
     for (const cause of ['transport', 'error'] as const)
       assert.equal(settled({ kind: 'replay_failed', cause }), code)
   })

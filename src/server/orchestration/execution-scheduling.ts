@@ -15,6 +15,7 @@ import {
 import { claimAssignment, reapOrphanedRunningAssignments } from '../assignment-claim.ts'
 import { settleOrReport } from '../run-disposers.ts'
 import { defaultWorkerConcurrency, maxWorkerConcurrency } from '../../domain.ts'
+import { workerSubjectOf } from '../../shared/worker-subject.ts'
 import { findings } from '../storage/schema.ts'
 import { and, eq } from 'drizzle-orm'
 import { demoteFindingAndRestoreDependents } from '../verify/inline/exec-verify-finding-store.ts'
@@ -113,7 +114,9 @@ function retireStoredReplays(
     )
     .all()
     .filter(f => f.finding.status === 'pending' && f.replaySpecId !== null)
-  const replays = workers.filter(w => w.status === 'queued' && w.stepId !== null)
+  const replays = workers.filter(
+    w => w.status === 'queued' && workerSubjectOf(w).kind === 'stored_proof',
+  )
   if (waiting.length === 0 && replays.length === 0) return false
   ctx.storage.transaction(
     () => {
@@ -149,7 +152,7 @@ export function driveVerification(ctx: ExecutionContext, run: Run): void {
       w =>
         w.phase === 'verification' &&
         w.assetId === asset.id &&
-        w.stepId === null &&
+        workerSubjectOf(w).kind === 'none' &&
         w.goalRevision === run.goalRevision &&
         w.status !== 'canceled',
     )

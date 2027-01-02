@@ -14,6 +14,7 @@ import {
   resolveBillingPricing,
 } from '../src/server/provider-runtime-policy.ts'
 import { privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { providerAccountIdText } from '../src/server/core/ids/provider-account-id.ts'
 import { Store } from '../src/server/store.ts'
 
 const deepInfra = knownProviders.find(known => known.id === 'deepinfra')!
@@ -73,7 +74,7 @@ test('moved to another listed provider with blank prices: billed at the new list
   assert.deepEqual(billed(storage, id), { endpoint: deepInfra.endpoint, price: deepInfraPrice })
   assert.deepEqual(billed(storage, onTogether.id).price, togetherPrice)
 
-  const { providerId } = onTogether
+  const providerId = providerAccountIdText(onTogether.providerId)
   await saveModelProfile({ id, providerId, name, model, ...blankLimits }, storage, offline)
 
   assert.deepEqual(billed(storage, id), { endpoint: together.endpoint, price: togetherPrice })
@@ -92,7 +93,9 @@ test('moved to an address with no listed price: billed at the conservative fallb
 
 test('saved again on the same provider with blank prices: a typed price stays', async t => {
   const storage = openStore(t)
-  const { id, providerId, name } = (await saveOneOnEach(storage)).onDeepInfra
+  const { onDeepInfra } = await saveOneOnEach(storage)
+  const { id, name } = onDeepInfra
+  const providerId = providerAccountIdText(onDeepInfra.providerId)
   const typed = { inputCostPerMtok: 0.2, cachedInputCostPerMtok: 0.004, outputCostPerMtok: 1 }
   await saveModelProfile({ id, providerId, name, model, ...typed }, storage, offline)
 

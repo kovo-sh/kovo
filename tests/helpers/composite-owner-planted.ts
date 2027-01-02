@@ -21,6 +21,22 @@ export const patched = (c: CorpusCase, id: string, patch: Partial<Ex>): CorpusCa
   ...c,
   exchanges: c.exchanges.map(e => (e.id === id ? { ...e, ...patch } : e)),
 })
+/**
+ * `c` with its control `hop2_ctl` sent by the prober for another object beside the terminal's, and refused by a `403`. An
+ * anonymous refusal says nothing of the prober, so it qualifies no chain (FP-18).
+ */
+export function refusedProber(c: CorpusCase): CorpusCase {
+  const own = String(exOf(c, 'hop2_prb').pathAndQuery)
+  const pathAndQuery = `${own.slice(0, -1)}${own.endsWith('7') ? '3' : '7'}`
+  const refusal = { persona: 'user_b', status: 403, body: '{"error":"forbidden"}' }
+  return patched(c, 'hop2_ctl', { ...refusal, pathAndQuery })
+}
+/** `c` with its control `hop2_ctl` sent without a credential for the terminal's own object, and refused by a `401`. */
+export const refusedAnonymous = (c: CorpusCase): CorpusCase =>
+  patched(c, 'hop2_ctl', {
+    ...{ persona: null, status: 401, body: '{"error":"unauthorized"}' },
+    pathAndQuery: exOf(c, 'hop2_prb').pathAndQuery,
+  })
 /** `c` with `extra` sent right before (`after`: right after) exchange `id`. */
 export const inserted = (
   c: CorpusCase,
