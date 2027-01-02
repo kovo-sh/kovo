@@ -9,6 +9,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { textOf } from '../../src/server/core/ids/lab-ids.ts'
 import { isLabName } from '../../src/domain/lab-copies.ts'
 import { bindLabCopySnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { InstalledLabCopies } from '../../src/server/runtime/lab/lab-fork-adapter-installed.ts'
@@ -59,7 +60,7 @@ const sizeOf = (rows: Awaited<ReturnType<typeof readForkRows>>) =>
 const before = await measured('every row, before', () => readForkRows(port, never), sizeOf)
 await (await fetch(fork.origin, { method: 'POST' })).text()
 const after = await measured('every row, after', () => readForkRows(port, never), sizeOf)
-const universe = { kind: 'fork', forkId: fork.forkId } as const
+const universe = { kind: 'fork', forkId: textOf(fork.forkId) } as const
 await measured(
   'what changed',
   () => rowChangeOf(universe, before, after),

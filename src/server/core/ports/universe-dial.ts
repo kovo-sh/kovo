@@ -9,6 +9,8 @@
  */
 import { isCopyId, isLabName } from '../../../domain/lab-copies.ts'
 import type { CopyId, LabName } from '../../../domain/lab-copies.ts'
+import type { LabForkId } from '../../../shared/brands.ts'
+import { labForkIds } from '../ids/lab-ids.ts'
 import { labAppsOf } from './floor-and-load.ts'
 import type { RuntimeForkDial } from './kovo-scan-runtime-http.ts'
 
@@ -90,7 +92,8 @@ export function installedLabOf(origin: string): LabName | null {
 
 const COPY_FORK_PREFIX = 'kovo-copy-'
 /** The fork id of a copy the lab copy gate made: its own id for the copy, which nobody else can guess. */
-export const labCopyForkId = (copy: CopyId): string => `${COPY_FORK_PREFIX}${copy}`
+export const labCopyForkId = (copy: CopyId): LabForkId =>
+  labForkIds.of(`${COPY_FORK_PREFIX}${copy}`)
 /** Whether `forkId` names a copy the lab copy gate made. */
 export const isLabCopyFork = (forkId: string): boolean =>
   forkId.startsWith(COPY_FORK_PREFIX) && isCopyId(forkId.slice(COPY_FORK_PREFIX.length))

@@ -14,6 +14,7 @@
  *   clean failure leaves an empty record (dropped when that boot ends) while a retained container stays named for
  *   `recoverAll()`.
  */
+import { textOf } from '../../core/ids/lab-ids.ts'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,7 +25,7 @@ import { planLabImageBuild } from './lab-build-executor.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, LabBootError, assertSafeLabImageReference } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
-import type { LabRunId } from './lab-run-id.ts'
+import type { LabRunId } from '../../../shared/brands.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
 import { safeResolveUnderRoot } from './lab-runner-repo-sandbox.ts'
 import {
@@ -262,8 +263,9 @@ export async function cloneLabPrimaryVolume(
     readonly signal: AbortSignal | undefined
   },
 ): Promise<LabPrimaryVolume> {
-  const { runId, data, fromVolume, imageName, signal } = input
-  const service = deps.supervisor.getActiveRun(runId)?.primaryService.name
+  const { data, fromVolume, imageName, signal } = input
+  const runId = textOf(input.runId)
+  const service = deps.supervisor.getActiveRun(input.runId)?.primaryService.name
   if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
   const volumeNonce = randomBytes(4).toString('hex')
   const volumeName = labDataVolumeName(runId, service, volumeNonce)

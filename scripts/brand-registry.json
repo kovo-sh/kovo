@@ -126,6 +126,12 @@
     "S0EpochId": {
       "ownerFile": "src/server/core/ids/state-plane.ts"
     },
+    "LabRunId": {
+      "ownerFile": "src/server/core/ids/lab-ids.ts"
+    },
+    "LabForkId": {
+      "ownerFile": "src/server/core/ids/lab-ids.ts"
+    },
     "AdmittedJob": {
       "ownerFile": "src/server/orchestration/active-jobs.ts"
     }

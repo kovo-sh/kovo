@@ -9,14 +9,15 @@
  */
 import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
+import type { LabRunId } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isErr, isOk } from '../../core/fx/result.ts'
+import { textOf } from '../../core/ids/lab-ids.ts'
 import { removeLabTempDirs, validateLabRunId } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { keep } from '../../interlock/memory.ts'
 import { Lab, lab, isBootingIn, isStoppingIn, On, servingIn, stackIn } from '../lab/lab-machine.ts'
 import type { LabTools } from '../lab/lab-machine.ts'
-import type { LabRunId } from '../lab/lab-run-id.ts'
 import {
   emptyResources,
   isDisowned,
@@ -336,7 +337,7 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   getActiveRun(runId: LabRunId): SupervisedTargetState | undefined {
-    return servingIn(this.labs.read(runId))
+    return servingIn(this.labs.read(textOf(runId)))
   }
 
   listActiveRuns(): SupervisedTargetState[] {

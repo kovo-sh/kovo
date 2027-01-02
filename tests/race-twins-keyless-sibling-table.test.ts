@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { scopeRowsOf } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type {
@@ -201,7 +202,7 @@ function walletLab(t: TestContext, app: App, seen: (read: Complete) => DbScopeRe
       const container = `kovo-lab-fork-${forkId}`
       const fork = pooledFork(
         {
-          forkId,
+          forkId: labForkIds.of(forkId),
           backend: 'sqlite_s0',
           origin,
           containerName: container,

@@ -3,6 +3,7 @@
  * boots, who gets it and when it is reaped; this edge freezes `S_0` from the live twin, serves every fork as its own copy
  * of it on its own loopback port, and takes virtual time to boot one.
  */
+import { labForkIds, textOf } from '../../src/server/core/ids/lab-ids.ts'
 import type { HostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { RunForkSource } from '../../src/server/engine/live-bootstrap.ts'
 import type {
@@ -156,7 +157,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
       kind: 'launched',
       lease: {
         universe: {
-          ...{ forkId, origin, containerName },
+          ...{ forkId: labForkIds.of(forkId), origin, containerName },
           ...(behavior.kind === 'database_free_clones'
             ? { backend: 'opaque_s0', sql: { kind: 'none' } }
             : {
@@ -169,7 +170,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
         },
         readmit: async () => ({ kind: 'admitted' }),
         vitality: FORK_ALIVE,
-        lifetime: openForkLifetime(forkId, reaperOf(forkId, containerName)),
+        lifetime: openForkLifetime(labForkIds.of(forkId), reaperOf(forkId, containerName)),
       },
     }
   }
@@ -204,7 +205,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
       const outcome = await pool.fork(runId, signal, need)
       if (outcome.kind === 'forked')
         events.push({
-          ...{ kind: 'checked_out', forkId: outcome.fork.forkId, askedAtMs, atMs: now() },
+          ...{ kind: 'checked_out', forkId: textOf(outcome.fork.forkId), askedAtMs, atMs: now() },
         })
       return outcome
     },

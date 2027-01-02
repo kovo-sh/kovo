@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { connect as tlsConnect } from 'node:tls'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { HostOrderStamp } from '../src/server/core/ports/kernel-host-ports.ts'
 import { registerWatchedRunSecret } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import {
@@ -36,7 +37,6 @@ import type { DisposableStreamListener } from '../src/server/runtime/disposable-
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
@@ -172,7 +172,7 @@ describe('SANDBOX-RULE --dns admits only the lab-bridge sinkhole', () => {
     assert.equal(planLabDbTap({ kind: 'postgres', isPrimary: true }).kind, 'untapped')
     assert.equal(planLabDbTap({ kind: 'sqlite', isPrimary: false }).kind, 'untapped')
     assert.equal(planLabDbTap({ kind: null, isPrimary: false }).kind, 'untapped')
-    const noLab = 'no-such-run' as LabRunId
+    const noLab = labRunIds.of('no-such-run')
     const unarmed = new LabRunWireSensors(async () => undefined).launchPlanFor(noLab, {
       kind: 'postgres',
       isPrimary: false,

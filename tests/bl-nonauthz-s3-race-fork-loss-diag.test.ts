@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
@@ -75,7 +76,7 @@ function walletLab(t: TestContext, kind: Wallet, forks: ForkLog[]) {
         kind: 'forked',
         fork: pooledFork(
           {
-            forkId,
+            forkId: labForkIds.of(forkId),
             backend: 'sqlite_s0',
             origin,
             containerName,

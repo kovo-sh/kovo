@@ -11,6 +11,7 @@
  *     the fork bridges, and never joins the operator's network. Its dir, bridge and container are claimed in the run's
  *     ledger before they exist, and go with the run's universe.
  */
+import type { LabForkId } from '../../../shared/brands.ts'
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import {
@@ -72,7 +73,7 @@ export async function exposeFork(
   io: Pick<ForkIo, 'pod'>,
   input: {
     readonly runId: string
-    readonly forkId: string
+    readonly forkId: LabForkId
     readonly container: string
     readonly forkNetwork: string
     /** The live peers the fork's bridges already carry, each on those that stand in for its networks. */

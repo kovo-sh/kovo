@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type Mock, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { labForkIds, textOf } from '../src/server/core/ids/lab-ids.ts'
 import { hostRuntimeOver, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { HostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
@@ -36,7 +37,7 @@ import { fromTest } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
-const FORK = 'kovo_fork_a'
+const FORK = labForkIds.of('kovo_fork_a')
 const NONE = { listeners: 0, sockets: 0 }
 const RELAY_BINDS = LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS.length + 1
 /** The live reading: this process's own held listener is in it wherever `/proc/net/tcp` exists. */
@@ -257,7 +258,7 @@ function checkoutOver(
         return {
           kind: 'forked',
           fork: {
-            ...{ forkId: FORK, origin: `http://127.0.0.1:${bound.port}` },
+            ...{ forkId: textOf(FORK), origin: `http://127.0.0.1:${bound.port}` },
             ...{ fsSentinel: { kind: 'not_armed' }, dbSnapshots: NO_FORK_DB },
             ...{ ...FRESH_FORK_POD, ...FORK_IDLE, dispose: async () => {} },
           },

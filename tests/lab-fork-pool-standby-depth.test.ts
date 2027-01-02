@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { textOf } from '../src/server/core/ids/lab-ids.ts'
 import {
   LAB_FORK_STANDBY_HOST_MEMORY_SHARE,
   resolveLabForkConcurrentBoots,
@@ -149,7 +150,7 @@ test('a template swap ends the stock of the old template: booted and booting', a
   assert.deepEqual([...h.running], [held.forkId], 'the stale booted fork is disposed')
   assert.deepEqual(h.cancelled, stale, 'the stale boots are cancelled')
   await h.bootAll()
-  assert.ok(Number(forkOf(await swapped).forkId.slice(1)) > 1 + stale.length + 1)
+  assert.ok(Number(textOf(forkOf(await swapped).forkId).slice(1)) > 1 + stale.length + 1)
 })
 
 test('run close and prewarm abort end the whole stock; a checked-out fork outlives only the abort', async t => {

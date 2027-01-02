@@ -6,6 +6,7 @@
  *   - A run is one {@link RunPoolPhase}. Leaving `ready` always goes through `retiring` or `disposing`, whose `done`
  *     includes the engine's `dropStarted`: a started universe is never merely forgotten.
  */
+import type { LabForkId } from '../../../shared/brands.ts'
 import type { ContractScope } from '../../core/contracts/index.ts'
 import type {
   CheckedOutForkEntropy,
@@ -74,7 +75,7 @@ export interface ForkLease<F extends PooledUniverse> {
 
 /** What the pool reads of a router's fork universe. */
 export interface PooledUniverse {
-  readonly forkId: string
+  readonly forkId: LabForkId
   /** What it was started from: a checkout that needs an independent boot never gets a template clone. */
   readonly entropy: CheckedOutForkEntropy
 }

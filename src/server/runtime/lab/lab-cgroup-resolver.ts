@@ -23,7 +23,7 @@ export type LabCgroupV2Id = string & { readonly __brand: 'LabCgroupV2Id' }
 /** Whose pids an engine reports. */
 export type CgroupEngineEndpoint =
   | { readonly kind: 'host' }
-  | { readonly kind: 'vm_guest'; readonly forkId: string }
+  | { readonly kind: 'vm_guest'; readonly vmId: string }
 
 /** Marks a runner of an engine that is not the host's. */
 export const ENGINE_ENDPOINT: unique symbol = Symbol('kovo.lab.engine_endpoint')
@@ -104,7 +104,7 @@ export async function resolveLabContainerCgroup(
     return unmapped('non_linux', `host platform is ${process.platform}`)
   const endpoint = engineEndpointOf(docker)
   if (endpoint.kind === 'vm_guest')
-    return unmapped('guest_engine', `VM fork ${endpoint.forkId}: guest pids are not host pids`)
+    return unmapped('guest_engine', `VM fork ${endpoint.vmId}: guest pids are not host pids`)
   const pid = await inspectInitPid(docker, container, signal)
   if (pid === 0) return unmapped('container_not_running', 'docker reports no running init pid')
   let procCgroup: string

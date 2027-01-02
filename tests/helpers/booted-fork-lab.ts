@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../../src/server/core/ids/lab-ids.ts'
 import { labEgressPreambleHeaderLine } from '../../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
 import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
@@ -305,7 +306,7 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
 
   /** Each checked-out fork exactly as the lab launched it. */
   const forks: LaunchedForkUniverse[] = []
-  const launched = router.portFor(RUN)
+  const launched = router.portFor(labRunIds.of(RUN))
   const port: LabForkPort = {
     forkability: signal => launched.forkability(signal),
     prewarm: signal => launched.prewarm(signal),

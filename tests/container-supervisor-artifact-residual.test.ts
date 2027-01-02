@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   ContainerSupervisor,
   writeLabRunRecord,
@@ -21,7 +22,6 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const OWNER_PID = 5_001
@@ -156,13 +156,13 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
 
   test('an active run tracks a launch/swap residual in state so teardown reaps it', async t => {
     const { d, stateDir, sup } = setup(t)
-    const runId = 'run-swap-fail-1' as LabRunId
+    const runId = 'run-swap-fail-1'
     putUp(sup, runId, activeState(runId))
     d.images.add(IMAGE)
     d.volumes.add('kovo-lab-data-next')
     await sup.cleanupDockerArtifacts({ runId, volumes: ['kovo-lab-data-next'], images: [IMAGE] })
-    assert.deepEqual(sup.getActiveRun(runId)?.builtImages, [IMAGE])
-    assert.deepEqual(sup.getActiveRun(runId)?.volumes, ['kovo-lab-data-next'])
+    assert.deepEqual(sup.getActiveRun(labRunIds.of(runId))?.builtImages, [IMAGE])
+    assert.deepEqual(sup.getActiveRun(labRunIds.of(runId))?.volumes, ['kovo-lab-data-next'])
     assert.deepEqual(readLabRunRecord(stateDir, runId)?.images, [IMAGE])
 
     d.busy = false

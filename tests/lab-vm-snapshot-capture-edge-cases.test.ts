@@ -337,7 +337,7 @@ describe('a live peer the sensors descriptor attests', () => {
   async function relaysTo(t: TestContext, peers: readonly ClonePeerTarget[]) {
     const [socketBaseDir, overlayDir] = [scratch(t, '/var/tmp'), scratch(t, '/var/tmp')]
     const relays = await openCloneRelays({
-      ...{ runId: 'run-peers', forkId: 'f1', socketBaseDir, overlayDir, env: {} },
+      ...{ runId: 'run-peers', vmId: 'f1', socketBaseDir, overlayDir, env: {} },
       ...{ sinkholeIp: null, ext: null, peers, emit: () => {} },
       peerTransports: HOST_BRIDGE,
     })
@@ -410,7 +410,7 @@ describe('a live peer the sensors descriptor attests', () => {
     const base = scratch(t, '/var/tmp')
     const input = {
       runId: 'run-peers',
-      forkId: 'f1',
+      vmId: 'f1',
       socketBaseDir: base,
       overlayDir: '/var/tmp/o',
     }

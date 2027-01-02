@@ -6,7 +6,6 @@ import {
 } from '../sandbox/container-supervisor.ts'
 import type { LabLaunchProfile, LabPrimaryData } from './lab-launch-profile.ts'
 import { profileIn } from './lab-machine.ts'
-import type { LabRunId } from './lab-run-id.ts'
 import type {
   LabContainerStore,
   LabRecoveryResult,
@@ -35,7 +34,9 @@ import type {
   LaunchedLabService,
   LaunchLabServiceParams,
 } from './lab-runner-types.ts'
+import type { LabRunId } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { labRunIds, textOf } from '../../core/ids/lab-ids.ts'
 import {
   type LabPatchRebuildOutcome,
   type LabPatchRebuildPlan,
@@ -91,18 +92,18 @@ export type LabPrimaryVolume = LabPrimaryData & { readonly kind: 'volume' }
 /** Facade-owned primary data-volume operations (the launch profile lives in the facade). */
 export interface LabPrimaryVolumePort {
   /** Re-points the run's primary at `data` (the next primary launch mounts its volume). */
-  repoint(runId: LabRunId, data: LabPrimaryData): void
+  readonly repoint: (runId: LabRunId, data: LabPrimaryData) => void
   /**
    * Creates a fresh labelled data volume holding a copy of `fromVolume`, made by an unprivileged `--network none`
    * helper on `imageName`; returns the primary data that mounts it. Removes its own volume on failure.
    */
-  clone(
+  readonly clone: (
     runId: LabRunId,
     data: LabPrimaryVolume,
     fromVolume: string,
     imageName: string,
     signal: AbortSignal | undefined,
-  ): Promise<LabPrimaryVolume>
+  ) => Promise<LabPrimaryVolume>
 }
 
 interface LabPatchContext {
@@ -161,13 +162,14 @@ function patchRebuildPlan(
 
 function volumeCloneSwap(
   ctx: LabPatchContext,
-  runId: LabRunId,
+  lab: LabRunId,
   data: LabPrimaryVolume,
   swap: LabPatchSwap,
   signal: AbortSignal | undefined,
 ): LabVolumeCloneSwap {
+  const runId = textOf(lab)
   const activeRun = () => {
-    const state = ctx.supervisor.getActiveRun(runId)
+    const state = ctx.supervisor.getActiveRun(lab)
     if (!state) throw new Error(`No active local-lab target found for run ${runId}.`)
     return state
   }
@@ -181,7 +183,7 @@ function volumeCloneSwap(
     },
     cloneVolume: async from => {
       clone = {
-        ...(await ctx.volumes.clone(runId, data, from, swap.prevImage, signal)),
+        ...(await ctx.volumes.clone(lab, data, from, swap.prevImage, signal)),
         baselineVolume,
       }
       activeRun().volumes.push(clone.volumeName)
@@ -191,11 +193,11 @@ function volumeCloneSwap(
     rebuild: async volume => {
       if (clone?.volumeName !== volume)
         throw new Error(`Lab patch rebuild: volume ${volume} is not the fresh clone.`)
-      ctx.volumes.repoint(runId, clone)
+      ctx.volumes.repoint(lab, clone)
       try {
         await swap.swapContainer()
       } catch (err) {
-        ctx.volumes.repoint(runId, data)
+        ctx.volumes.repoint(lab, data)
         throw err
       }
     },
@@ -285,12 +287,17 @@ export abstract class LabRunnerBase {
 
   /** The lab the run booted itself (never an adopted one). */
   getTarget(runId: string): LabTargetHandle | undefined {
-    return this.supervisor.getActiveRun(this.ownLabOf(runId))?.handle as LabTargetHandle | undefined
+    return this.targetOf(this.ownLabOf(runId))
+  }
+
+  /** What the lab started under `lab` serves now. */
+  protected targetOf(lab: LabRunId): LabTargetHandle | undefined {
+    return this.supervisor.getActiveRun(lab)?.handle as LabTargetHandle | undefined
   }
 
   /** The lab a patch of the run is tried on: its own, else the one it adopted. */
   getBackingTarget(runId: string): LabTargetHandle | undefined {
-    return this.getTarget(this.labOf(runId))
+    return this.targetOf(this.labOf(runId))
   }
 
   /** Stops the run's lab, a boot under way included, and lets go of all the run holds besides it. */
@@ -299,10 +306,16 @@ export abstract class LabRunnerBase {
   /** Scan run id -> the lab run (a CLI boot id) whose target it adopted; dropped when either run's lab stops. */
   protected readonly adoptedLabTargets = new Map<string, LabRunId>()
 
-  /** How the callback checks and sensors ask which lab backs a scan: they read these adoptions, never a copy. */
+  /**
+   * How the callback checks and sensors ask which lab backs a scan: they read these adoptions, never a copy. They know a lab
+   * by the text its callbacks are signed with.
+   */
   protected readonly adoptionSource = registerLabAdoptionSource({
-    labOf: runId => this.labOf(runId),
-    adoptersOf: lab => this.adoptersOf(lab).filter(runId => this.labOf(runId) === lab),
+    labOf: runId => textOf(this.labOf(runId)),
+    adoptersOf: signed => {
+      const lab = labRunIds.of(signed)
+      return this.adoptersOf(lab).filter(runId => this.labOf(runId) === lab)
+    },
   })
 
   /** Bind the lab booted under `bootRunId` to `runId`: its logs, topology, sensors, forks and patch trials; never its stop. */
@@ -320,23 +333,24 @@ export abstract class LabRunnerBase {
 
   /** The lab `runId` itself boots or stops: an adopter must never end the lab it adopted. */
   protected ownLabOf(runId: string): LabRunId {
-    return runId as LabRunId
+    return labRunIds.of(runId)
   }
 
   /** What the lab, or its boot, was launched with (FS sentinels + `t=0` boot origins); reused by patch rebuilds. */
   protected profileOf(labRunId: LabRunId): LabLaunchProfile | undefined {
-    return profileIn(this.supervisor.labs.read(labRunId))
+    return profileIn(this.supervisor.labs.read(textOf(labRunId)))
   }
 
-  /** The runs that adopted the lab booted under `bootRunId`: what they bind serves that lab's forks. */
-  protected adoptersOf(bootRunId: string): readonly string[] {
-    return [...this.adoptedLabTargets].flatMap(([run, boot]) => (boot === bootRunId ? [run] : []))
+  /** The runs that adopted `lab`: what they bind serves that lab's forks. */
+  protected adoptersOf(lab: LabRunId): readonly string[] {
+    return [...this.adoptedLabTargets].flatMap(([run, boot]) => (boot === lab ? [run] : []))
   }
 
   /** Either run's lab stopped, so neither is bound to the other. */
   protected forgetAdoptions(runId: string): void {
+    const lab = this.ownLabOf(runId)
     for (const [adopter, booted] of this.adoptedLabTargets)
-      if (adopter === runId || booted === runId) this.adoptedLabTargets.delete(adopter)
+      if (adopter === runId || booted === lab) this.adoptedLabTargets.delete(adopter)
   }
 
   listTargets(): LabTargetHandle[] {
@@ -369,12 +383,13 @@ export abstract class LabRunnerBase {
   ): Promise<LabTargetHandle> {
     assertLocalLabAllowed('local-lab')
     validateLabRunId(askingRunId)
-    const runId = this.labOf(askingRunId)
+    const lab = this.labOf(askingRunId)
+    const runId = textOf(lab)
     return withLabExclusiveLease(
       askingRunId,
       'patch_trial',
       async () => {
-        const state = this.supervisor.getActiveRun(runId)
+        const state = this.supervisor.getActiveRun(lab)
         if (!state) {
           throw new Error(`No active local-lab target found for run ${runId}.`)
         }
@@ -400,7 +415,7 @@ export abstract class LabRunnerBase {
         /** Launch the patched primary + health-gate it; a failed health gate removes the new container. */
         const swapContainer = async (): Promise<void> => {
           const next = await this.launchServiceContainer({
-            runId,
+            runId: lab,
             profile: state.profile,
             networkName: state.handle.networkName,
             sanitizedRepoDir: state.handle.sanitizedRepoDir,
@@ -482,7 +497,7 @@ export abstract class LabRunnerBase {
         const outcome = await rebuildLabWithPatch(
           patchRebuildPlan(
             { docker: this.docker, supervisor: this.supervisor, volumes: this.primaryVolumes },
-            runId,
+            lab,
             data,
             swap,
             signal,

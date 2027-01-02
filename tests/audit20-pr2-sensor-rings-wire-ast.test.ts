@@ -10,6 +10,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   readSensorFactEnvelope,
   signSensorFactEnvelope,
@@ -20,7 +21,6 @@ import { LAB_DB_TAP_SCRIPT } from '../src/server/runtime/lab/lab-db-tap-sidecar.
 import { recordDbWireAst } from '../src/server/runtime/lab/lab-db-wire-ast.ts'
 import type { DbWireEvent } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import {
   LabPhysicalSensorJournal,
@@ -195,7 +195,7 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
       return JSON.stringify({ 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-a20' })
     return ''
   }
-  const lab = 'run-a20' as LabRunId
+  const lab = labRunIds.of('run-a20')
   const sensors = new LabRunWireSensors(async () => undefined)
   t.after(() => sensors.releaseAll())
   const events: { kind: string; detail: Record<string, unknown> }[] = []

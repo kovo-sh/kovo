@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
@@ -88,7 +89,7 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
         kind: 'forked',
         fork: pooledFork(
           {
-            forkId,
+            forkId: labForkIds.of(forkId),
             backend: 'sqlite_s0',
             origin: server.origin,
             containerName: connection.container,

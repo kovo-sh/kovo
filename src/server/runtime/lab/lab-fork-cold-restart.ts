@@ -1,3 +1,4 @@
+import type { LabForkId } from '../../../shared/brands.ts'
 import { z } from 'zod'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkColdRestartOutcome, ForkColdRestartPort } from '../../core/ports/fork-entropy.ts'
@@ -16,7 +17,7 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 interface RestartSite {
   readonly docker: DockerRunner
   readonly containerId: string
-  readonly forkId: string
+  readonly forkId: LabForkId
   readonly isolation: Pick<ForkIsolation, 'network' | 'appBridges'>
   /** Every frozen sibling of the stack, and whose network its clone runs in. */
   readonly siblings: readonly (Pick<OpaqueSiblingS0, 'netnsOwner'> & {

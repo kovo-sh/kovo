@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import {
   buildLabContainerRunArgs,
@@ -24,7 +25,6 @@ import type {
   LaunchedLabService,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   createSeedLabPort,
@@ -213,7 +213,7 @@ describe('early lab container exit', () => {
     const repo = mkdtempSync(join(scratch, 'repo-'))
     await assert.rejects(
       runner.launch({
-        runId: 'run-early-exit' as LabRunId,
+        runId: labRunIds.of('run-early-exit'),
         networkName: 'kovo-lab-net',
         sanitizedRepoDir: repo,
         service: {

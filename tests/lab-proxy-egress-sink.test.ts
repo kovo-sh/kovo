@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { LAB_PROXY_SCRIPT, buildLabProxyRunArgs } from '../src/server/lab-proxy.ts'
 import {
   LAB_EGRESS_PREAMBLE_HOST,
@@ -99,7 +100,7 @@ async function setup(t: TestContext, docker = fakeDocker(DEFAULT_MEMBERS)) {
   const received = await startCanary(t, canaryPath)
   const events: Emitted[] = []
   const binding = await bindLabProxyEgressSink({
-    runId: RUN_ID,
+    runId: labRunIds.of(RUN_ID),
     proxyContainer: PROXY,
     proxyDir: dir,
     env: { KOVO_CANARY_RELAY_SOCKET: canaryPath },
@@ -232,7 +233,7 @@ describe('lab proxy egress sink', () => {
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const events: Emitted[] = []
     const binding = await bindLabProxyEgressSink({
-      runId: RUN_ID,
+      runId: labRunIds.of(RUN_ID),
       proxyContainer: PROXY,
       proxyDir: dir,
       env: {},

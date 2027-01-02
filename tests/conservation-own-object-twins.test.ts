@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   evaluateEconomicConservation,
   type EconomicConservationInput,
@@ -209,7 +210,7 @@ function cardLab(t: TestContext, kind: Card, db: 'fork_db' | 'no_fork_db') {
       const container = `kovo-lab-fork-${forkId}`
       const fork = pooledFork(
         {
-          forkId,
+          forkId: labForkIds.of(forkId),
           backend: 'sqlite_s0',
           origin,
           containerName: container,

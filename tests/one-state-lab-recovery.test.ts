@@ -8,9 +8,9 @@ import { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
@@ -86,7 +86,7 @@ describe('a start while the lab is being recovered', () => {
     await recovered
     const { networkName } = await starting
     assert.equal(readLabRunRecord(lab.stateDir, runId)?.networkName, networkName)
-    assert.equal(supervisor.hasActiveRun(runId as LabRunId), true)
+    assert.equal(supervisor.hasActiveRun(labRunIds.of(runId)), true)
   })
 
   test('a stop takes the waiting start back, and a second recovery waits for the first', async t => {
