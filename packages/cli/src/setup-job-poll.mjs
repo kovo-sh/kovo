@@ -42,6 +42,8 @@ import { assertNever, CliError } from './util.mjs'
  */
 
 export const SETUP_AGAIN = 'kovo setup --json'
+/** What setup names when a new server would cut off a scan. @type {import('./active-scans.mjs').StartLines} */
+export const SETUP_LINES = Object.freeze({ again: SETUP_AGAIN, now: 'kovo setup --force --json' })
 
 export const START_JOB = 'start'
 export const RUNTIME_JOB = 'runtime'

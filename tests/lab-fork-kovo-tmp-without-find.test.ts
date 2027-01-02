@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
@@ -75,7 +76,11 @@ async function forkDiscovery(t: TestContext, app: AppService) {
     },
     readSession: HERMETIC_READS,
   }
-  return discoverLabForkLiveDbs(exec, { kind: 'kovo_lab', runId: 'run-a' }, t.signal)
+  return discoverLabForkLiveDbs(
+    exec,
+    { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') },
+    t.signal,
+  )
 }
 
 describe('a booted lab whose app image ships no `find`', () => {

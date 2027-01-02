@@ -18,6 +18,8 @@ import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-o
 import type { KIS_CAUSAL_ORACLE } from '../../src/server/verify/replay/kis-causal-capsule.ts'
 import type { KisAuthzCoreCapsule } from '../../src/server/verify/replay/kis-authz-core-shape.ts'
 import type { KisScenarioFamily } from '../../src/server/verify/replay/kis-extended-capsules.ts'
+import type { ProtocolStateOracleId } from '../../src/server/kernel/oracles/protocol-state-helpers.ts'
+import type { KisRecordedCallFamily } from '../../src/server/verify/replay/kis-recorded-call-capsules.ts'
 import {
   inlineKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -44,7 +46,11 @@ type PersistedKisOracle =
   | 'matrix_sweep'
   | 'oob_custody'
   | typeof KIS_CAUSAL_ORACLE
-  | KisScenarioFamily
+  | Exclude<KisScenarioFamily, KisRecordedCallFamily>
+  // A directly called oracle's capsule is persisted under its claim's own route name.
+  | ProtocolStateOracleId
+  | 'auth_state_machine'
+  | 'browser_csrf'
 
 /**
  * Which prove settlements seal a capsule family. Capsules persist KERNEL oracle names while attempts carry ROUTE
@@ -88,7 +94,20 @@ const CAPSULE_SCOPE: Readonly<Record<PersistedKisOracle, CapsuleScope>> = {
   // No prove settlement taps these families.
   flow_canary: sealedBy(),
   matrix_sweep: sealedBy(),
-  economic_conservation: sealedBy(),
+  // Recorded calls: one settlement judges several routes, so a capsule stands for its own route alone.
+  economic_conservation: { kind: 'own_route' },
+  browser_csrf: { kind: 'own_route' },
+  auth_state_machine: { kind: 'own_route' },
+  jwt_oauth_bypass: { kind: 'own_route' },
+  protocol_state: { kind: 'own_route' },
+  csrf_bypass: { kind: 'own_route' },
+  serial_twin_race: { kind: 'own_route' },
+  mixed_op_race: { kind: 'own_route' },
+  authority_twin_mass_assign: { kind: 'own_route' },
+  step_up_bypass: { kind: 'own_route' },
+  prerequisite_omission: { kind: 'own_route' },
+  forced_session_invalidation: { kind: 'own_route' },
+  credential_redemption: { kind: 'own_route' },
   query_differential: sealedBy('query_differential'),
   field_scope_rls: sealedBy('field_scope_rls'),
   self_role_grant: sealedBy('intra_tenant_rbac'),

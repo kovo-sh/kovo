@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
+import { labRunIds, textOf } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
@@ -256,7 +256,7 @@ async function bootedHarness(
       return { kind: 'discovered', conns: [engineKind === 'postgres' ? LIVE_PG : live] }
     },
     supervisor,
-    templateFor: runId => (runId === RUN ? template : undefined),
+    templateFor: lab => (textOf(lab) === RUN ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),

@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
@@ -19,7 +20,7 @@ const signal = AbortSignal.timeout(10_000)
 const CTR = 'kovo-lab-db-0011aabbcc'
 const ROOT_PW = 'lab-root-pw'
 const APP_PW = 'lab-app-pw'
-const SCOPE = { kind: 'kovo_lab', runId: 'run-a' } as const
+const SCOPE = { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') } as const
 const SYSTEM = ['information_schema', 'mysql', 'performance_schema', 'sys']
 
 type Sql = (sql: string, database: string) => string

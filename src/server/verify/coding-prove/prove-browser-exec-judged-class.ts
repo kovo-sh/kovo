@@ -215,7 +215,7 @@ export function nonceEgressHint(reason: NonceEgressGap): string {
           'aborted or failed, or a page sent binary or unattributable socket frames after the nonce was typed into it)'
         )
       case 'recorded_frame_carried_nonce':
-        return "a page's own WebSocket also sent the browserExecNonce to the app, whole or in pieces, before it executed"
+        return "a page's own WebSocket also sent the app text that may hold the browserExecNonce, in any encoding, before it executed"
       case 'uncommitted_hop_carried_nonce':
         return (
           'a page sent a request that may have carried the browserExecNonce and that no recorded exchange shows as text (binary ' +

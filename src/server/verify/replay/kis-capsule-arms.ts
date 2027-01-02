@@ -21,6 +21,7 @@ import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import type { KisConservationTwin } from './kis-conservation-capsule.ts'
 import type { KisScenarioCapsule, KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
 import { type ArmSender, recordedSenderOf } from './kis-arm-sender.ts'
+import { isRecordedCall } from './kis-recorded-call-capsules.ts'
 import type { KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
 import type {
   KernelInputSnapshotV1,
@@ -138,6 +139,8 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
     const exchanges = c.input.exchanges.map(e => m.raw(e, 'round'))
     return { ...c, input: { ...c.input, exchanges } }
   }
+  if (isRecordedCall(c))
+    return { ...c, input: { ...c.input, arms: c.input.arms.map(e => m.raw(e, 'round')) } }
   if (c.family !== 'economic_conservation') return assertNever(c, 'KisScenarioCapsule')
   const twin = <T extends KisConservationTwin>(t: T): T => ({
     ...t,

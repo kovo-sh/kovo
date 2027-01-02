@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
+import { labRunIds, textOf } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
@@ -218,7 +218,7 @@ async function booted(
     exec,
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor,
-    templateFor: runId => (runId === RUN ? template : undefined),
+    templateFor: lab => (textOf(lab) === RUN ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),

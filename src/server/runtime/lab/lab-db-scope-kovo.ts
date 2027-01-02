@@ -2,7 +2,7 @@
  * DJ-DBDIFF S2: lab DB discovery for both lab shapes (`layer: runtime`), closing the `LabDbScope` gap for targets the
  * `LabRunner` booted itself. Both scopes reuse the ONE container-to-connection path (`candidateConnections`:
  * `inspectContainerMeta` env / `serverConnection` for PostgreSQL / MySQL / MariaDB, `findSqlite` for SQLite):
- *  - `kovo_lab`: the run's own booted services: every container stamped `dev.kovo.run=<runId>` (`LAB_LABELS.run`) that
+ *  - `kovo_lab`: the run's own booted services: every container stamped `dev.kovo.run=<labRunId>` (`LAB_LABELS.run`) that
  *    names a `dev.kovo.service` and no `dev.kovo.role`. Kovo stamps a role on all it adds beside them: a fork and its
  *    cloned DB servers (copies, never the live data), relays, sensors and SQLite helpers;
  *  - `compose_project`: a warm-farm compose project (`labDbConnections`, its DSN-alias anchoring included);
@@ -13,6 +13,8 @@
  * typed discovery gap (a refused `_FILE` secret, an unreachable or unresolved SQLite path, an engine-less DSN anchor) is
  * returned beside the connections, never dropped: a caller that must see every live DB (a fork) refuses on any gap.
  */
+import type { LabRunId } from '../../../shared/brands.ts'
+import { textOf } from '../../core/ids/lab-ids.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { dbUnreachable, inspectContainerMeta } from './lab-db-anchor.ts'
 import type { LabDbGap } from './lab-db-anchor.ts'
@@ -28,11 +30,12 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
 /**
- * Where the run's lab DBs live: its own `LabRunner`-booted containers, or an attached compose project. `runId` is what
- * the run's containers are labelled with: its SQLite helpers carry it, so its forks know them for their own.
+ * Where the run's lab DBs live: the containers of a lab that Kovo booted, or an attached compose project. The id is what
+ * the SQLite helpers are labelled with, so the forks know them for their own: for a booted lab that lab's id, which its own
+ * containers carry too; for an attached stack the scan's.
  */
 export type KovoLabDbScope =
-  | { readonly kind: 'kovo_lab'; readonly runId: string }
+  | { readonly kind: 'kovo_lab'; readonly labRunId: LabRunId }
   | {
       readonly kind: 'compose_project'
       readonly runId: string
@@ -59,7 +62,7 @@ export async function discoverKovoLabDbConnections(
   signal: AbortSignal,
   excludeContainerIds: ReadonlySet<string>,
 ): Promise<KovoLabDbDiscovery> {
-  const { runId } = scope
+  const runId = scope.kind === 'kovo_lab' ? textOf(scope.labRunId) : scope.runId // as labelled
   if (!SAFE_LABEL_VALUE.test(runId)) throw new Error('lab db discovery: unsafe run id')
   switch (scope.kind) {
     case 'compose_project': {

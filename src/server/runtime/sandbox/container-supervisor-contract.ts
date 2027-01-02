@@ -5,7 +5,7 @@
 import type { Server as TcpServer } from 'node:net'
 import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
 import type { LabLaunchProfile } from '../lab/lab-launch-profile.ts'
-import type { SeededPersonaSummary } from '../lab/lab-runner-types.ts'
+import type { LabTargetHandle } from '../lab/lab-runner-types.ts'
 
 export const LAB_OWNER_PID_LABEL = 'dev.kovo.owner-pid'
 export const LAB_OWNER_PID_NS_LABEL = 'dev.kovo.owner-pid-ns'
@@ -224,27 +224,8 @@ export interface LabRunResidual {
 /** Outcome of removing one Docker object: `absent` (already gone) completes cleanup like `removed`. */
 export type DockerRemovalOutcome = 'removed' | 'absent' | 'retained'
 
-export interface SupervisedTargetHandle {
-  targetId: string
-  runId: string
-  networkName: string
-  containerName: string
-  containerNames: string[]
-  containerIp: string
-  imageName: string
-  origin: string
-  baseUrls: Record<string, string>
-  hostPort: number
-  internalPort: number
-  healthPath: string
-  sanitizedRepoDir: string
-  seededPersonas: SeededPersonaSummary[]
-  startedAt: number
-  stop: () => Promise<void>
-}
-
 export interface SupervisedTargetState {
-  handle: SupervisedTargetHandle
+  handle: LabTargetHandle
   labConfig: LabConfig
   primaryService: LabServiceSpec
   builtImages: string[]

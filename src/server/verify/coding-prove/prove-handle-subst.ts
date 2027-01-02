@@ -279,7 +279,7 @@ export interface NonceBreach {
   readonly reason:
     | 'unrecorded_nonce_release'
     | 'uncommitted_hop_carried_nonce'
-    /** A page socket frame on the round ledger: a second way the nonce reached the app, beside the cited write. */
+    /** A page socket frame on the round ledger: a second way the nonce may have reached the app, beside the cited write. */
     | 'recorded_frame_carried_nonce'
 }
 

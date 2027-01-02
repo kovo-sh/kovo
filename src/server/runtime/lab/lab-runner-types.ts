@@ -74,7 +74,8 @@ export interface StartLabTargetParams {
 
 export interface LabTargetHandle {
   targetId: string
-  runId: string
+  /** The id the lab was started under. */
+  runId: LabRunId
   networkName: string
   containerName: string
   containerNames: string[]

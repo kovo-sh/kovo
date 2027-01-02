@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { describe, test } from 'node:test'
+import { deflateRawSync } from 'node:zlib'
 import type {
   LiveRoundHop,
   LiveRoundTap,
@@ -45,6 +46,9 @@ interface Shape {
     | 'binary_before_execution'
     | 'announces_before_execution'
     | 'announces_binary_before_execution'
+    | 'announces_byte_values_before_execution'
+    | 'announces_compressed_text_before_execution'
+    | 'announces_base64_chunks_before_execution'
 }
 
 async function pagePlantedRound({ posts: rendering, frame }: Shape) {
@@ -54,7 +58,8 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
   const events: { readonly what: 'typed' | 'executed' | 'frame'; readonly atMs: number }[] = []
   /** The writer page's round tap and the nonce typed into it. */
   let typed: { readonly tap: LiveRoundTap; readonly nonce: string } | null = null
-  const clientFrame = (text: string, binary = false) => {
+  /** `decoded`: what the app reads out of the frame, when that is not its text. */
+  const clientFrame = (text: string, binary = false, decoded = text) => {
     if (typed === null) throw new Error('the writer page typed nothing yet')
     events.push({ what: 'frame', atMs: Date.now() })
     typed.tap.onExposedSocketFrame({
@@ -64,7 +69,7 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
         ? { kind: 'binary' }
         : { kind: 'text', text, wireText: text, byteLength: Buffer.byteLength(text) },
     })
-    if (text !== 'ping') announcement = text
+    if (text !== 'ping') announcement = decoded
   }
 
   const visitPage: ProveBrowserPort['visitPage'] = async (persona, url, o) => {
@@ -155,6 +160,13 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
         if (frame === 'binary_before_execution') clientFrame('ping', true)
         if (frame === 'announces_before_execution') clientFrame(draft)
         if (frame === 'announces_binary_before_execution') clientFrame(draft, true)
+        if (frame === 'announces_byte_values_before_execution')
+          clientFrame(JSON.stringify([...Buffer.from(draft)]), false, draft)
+        if (frame === 'announces_compressed_text_before_execution')
+          clientFrame(deflateRawSync(draft).toString('base64'), false, draft)
+        if (frame === 'announces_base64_chunks_before_execution')
+          for (let end = 5; end < draft.length + 5; end += 5)
+            clientFrame(btoa(draft.slice(end - 5, end)), false, draft.slice(0, end))
         // The next host-clock reading is strictly later than anything the submit did.
         await delay(10)
       },
@@ -231,6 +243,9 @@ describe('a stored payload the writer submits from a page with a live socket', (
   for (const [frame, unsealed] of [
     ['announces_before_execution', CARRIED],
     ['announces_binary_before_execution', UNRECORDED],
+    ['announces_byte_values_before_execution', CARRIED],
+    ['announces_compressed_text_before_execution', CARRIED],
+    ['announces_base64_chunks_before_execution', CARRIED],
   ] as const)
     test(`escaped posts, and a socket frame before the execution that delivered the payload (${frame}): never confirms`, async () => {
       const round = await pagePlantedRound({ posts: 'escaped', frame })

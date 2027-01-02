@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
+import { labForkIds, labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { createSqlClient } from '../src/server/runtime/lab/db-plant-read-session.ts'
@@ -40,7 +40,7 @@ const WEB = 'kovo-lab-web-0011aabbcc'
 const DB = 'kovo-lab-db-0011aabbcc'
 const ROOT_PW = 'lab-root-pw'
 const APP_PW = 'lab-app-pw'
-const SCOPE = { kind: 'kovo_lab', runId: 'run-a' } as const
+const SCOPE = { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') } as const
 const WEB_PROCESSES = '/proc/1/comm:node\n/proc/42/comm:grep\n'
 
 interface Lab {

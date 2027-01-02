@@ -178,6 +178,10 @@ It asks the running server for its scans first and stops with exit code 1 if one
 such as a paused one, is kept: the upgrade goes on, and its answer names the command that goes on with the scan.
 An older server may not tell the two apart. Then a paused scan needs `--force` too.
 
+`kovo setup` asks the same before it replaces an older server. While a scan is at work, it leaves the server as it is and names the
+command that waits for the scan; the same setup then goes on. `kovo setup --force` does not wait, and interrupts the scan. A paused
+scan is kept, also on an older server. `kovo up` and `kovo lab boot` do not ask: they replace an older server at once.
+
 To roll back, go back to the previous CLI, which brings its server along. `kovo upgrade --tag <previous tag>` does
 not do it: a CLI refuses a server of another version, and the running one stays as it is.
 

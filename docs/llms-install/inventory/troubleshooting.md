@@ -6,6 +6,7 @@
 - Default npm source with integrity checks. «`npm audit signatures`»
 - A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
 - Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<commit>`» «`kovo up --pull --json`»
+- `kovo setup` waits with an update for a scan at work, unless the user wants it to end. «leaves it alone and answers `needs_human`» «ends the scan: run it only when the user asks for that»
 - An update that does not work is taken back with one command, after the user's yes. «`kovo upgrade --back --json`» «ask the user, and only after a yes run its last `remediation[].command`»
 - Labs that would stay off are settled before the way back. «advise the user to settle those labs first» «The last command goes back all the same»
 - What a way back leaves behind: labs that stay off, the newer database, and on Windows files in the sandbox. «Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's» «run it only when the user asks for that» «stay in Kovo's sandbox until the next update»

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   type ContainerMeta,
@@ -191,7 +192,7 @@ describe('an unread container is a transient gap', () => {
     const found = await labDbConnections(engine(listed), scope, signal())
     assert.ok(found.kind === 'connections')
     assert.deepEqual([found.containers, kinds(found.gaps)], [1, UNREAD])
-    const booted = { kind: 'kovo_lab', runId: 'run-a' } as const
+    const booted = { kind: 'kovo_lab', labRunId: labRunIds.of('run-a') } as const
     const own = await discoverKovoLabDbConnections(engine(listed), booted, signal(), new Set())
     assert.deepEqual(kinds(own.gaps), UNREAD)
   })
