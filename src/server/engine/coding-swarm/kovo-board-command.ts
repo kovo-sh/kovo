@@ -325,14 +325,20 @@ function besideOf({ beside }: BoardLeadRow): string {
   return proofs.length === 0 ? '' : ` (already confirmed here: ${proofs.join(', ')})`
 }
 
+/** What a re-claimed lead was ruled out on before (`''`: never). */
+const priorAcquittalOf = ({ priorAcquittal: p }: BoardLeadRow): string =>
+  p === null ? '' : ` (before: ${formatAcquittedLeadLabel(p.workerId, p.basis, p.reason)})`
+
+const historyOf = (r: BoardLeadRow): string => `${besideOf(r)}${priorAcquittalOf(r)}`
+
 const leadLine = (r: BoardLeadRow): string =>
-  `[${leadStateLabel(r.state)}] ${renderSwarmBoardEvent(r.lead)}${besideOf(r)}`
+  `[${leadStateLabel(r.state)}] ${renderSwarmBoardEvent(r.lead)}${historyOf(r)}`
 
 /** A lead the caller holds, with what the wire has answered on its route so far. */
 function heldLeadLine(row: BoardLeadRow, board: SwarmBoard, wire: readonly LeadWireRow[]): string {
   const { lead, state } = row
   const observed = heldFactsOf(board, lead, board.leads.rowsOnRoute(wire, lead))
-  return `held by you: [${leadStateLabel(state)}] ${observed} ${renderSwarmBoardEvent(lead)}${besideOf(row)}`
+  return `held by you: [${leadStateLabel(state)}] ${observed} ${renderSwarmBoardEvent(lead)}${historyOf(row)}`
 }
 
 /** `kovo-board leads [--open]`: every area's leads, one per line; `--open` keeps the open and reproduced ones and the caller's own claims. */
@@ -512,7 +518,7 @@ function claimedLeadOutput(
   const { seq } = claim.row.lead
   const lines = [
     `claimed #${seq} ${heldFactsOf(board, claim.row.lead, claim.wire)}`,
-    `${renderSwarmBoardEvent(claim.row.lead)}${besideOf(claim.row)}`,
+    `${renderSwarmBoardEvent(claim.row.lead)}${historyOf(claim.row)}`,
   ]
   for (const source of sources.leadPackets(seq)) {
     if (source.kind === 'refused') lines.push(`source not read: ${source.reason}`)

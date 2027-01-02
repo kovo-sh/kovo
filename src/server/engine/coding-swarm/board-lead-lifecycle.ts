@@ -7,6 +7,7 @@
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event), or gave
  *                                   it back (`kovo-board release`)
  *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked wire basis
+ *   acquitted -> claimed            `kovo-board claim` again, once a foothold may have changed the answer: never by itself
  *   claimed -> reproduced_unadmitted    the round an acquittal cited served the disclosure the lead claims
  *   open | claimed -> routed        `kovo-board attach`: an unrouted lead's request is known; its routed post carries on
  *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route, oracle and input (`LeadInput`);
@@ -75,6 +76,7 @@ import {
   type EnforcedControlWire,
   type LeadWireRow,
 } from './lead-wire-answer.ts'
+import { settleClaimedOracleAgnosticLead } from './oracle-agnostic-lead.ts'
 import type { PolicySealFact } from './policy-seal-facts.ts'
 import {
   isWorkedOn,
@@ -85,14 +87,13 @@ import {
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
-import { operationMatchesLeadRoute, type SwarmBoardEvent } from './swarm-board.ts'
+import type { SwarmBoardEvent } from './swarm-board.ts'
 import { leadMissingFromBoard } from './swarm-contracts.ts'
 import { servedAnomalously, type WireAnomaly } from './seam-surface-anomaly.ts'
 import {
   confirmationNamesLead,
   confirmationSettlesLead,
   leadOracleRefOf,
-  sameInput,
   type AttemptConfirmation,
   type SettleableLead,
 } from './worker-prefix-fork.ts'
@@ -143,6 +144,8 @@ export interface BoardLeadRow {
   readonly state: BoardLeadState
   /** Times a worker took its claim, the current one included. */
   readonly priorAttempts: number
+  /** The acquittal its latest re-claim took it back from (`null`: none did). */
+  readonly priorAcquittal: AcquittedLeadState | null
   /** Confirmations of its route and oracle on another, or on no stated, input: raw facts that settle nothing here. */
   readonly beside: readonly ConfirmedEvent[]
 }
@@ -190,9 +193,10 @@ export type ObservedProof = ProveOutcomeEvidence &
 
 /** An enforced-control proof round, and the leads its prover held when it settled: it rules out no lead claimed later. */
 interface EnforcedProof extends EnforcedControlWire {
-  readonly held: ReadonlySet<number>
+  readonly held: Set<number>
 }
 
+type AcquittedLeadState = Extract<BoardLeadState, { readonly kind: 'acquitted' }>
 type LiveLeadState = Extract<BoardLeadState, { readonly kind: 'open' | 'claimed' }>
 
 const open = (openRevision: number) => ({ kind: 'open', openRevision }) as const
@@ -212,37 +216,8 @@ function takeLease(holder: string | null, workerId: string): 'taken' | 'own' | '
   return holder === workerId ? 'own' : 'contended'
 }
 
-const holderOf = (s: LiveLeadState): string | null => (s.kind === 'claimed' ? s.workerId : null)
-
-/**
- * Whether `workerId`'s confirmation settles `row`, a lead naming no oracle: that worker holds its claim and proved it on
- * the lead's route (its origin and input too, where the lead names them). Without an oracle nothing says which flaw the
- * lead means but who claimed it, so a confirmation never settles another worker's, or an unclaimed one.
- */
-export function settleClaimedOracleAgnosticLead(
-  row: BoardLeadRow,
-  workerId: string,
-  confirmation: ConfirmedEvent,
-): boolean {
-  const { state, lead } = row
-  if (lead.oracle !== null || lead.route === null) return false
-  if (state.kind !== 'claimed' || state.workerId !== workerId) return false
-  const { operationKey, origin, mutation } = confirmation
-  if (confirmation.workerId !== workerId || operationKey === null) return false
-  if (
-    !operationMatchesLeadRoute({ origin: lead.origin, route: lead.route }, { origin, operationKey })
-  )
-    return false
-  switch (lead.input.kind) {
-    case 'named':
-      return mutation.kind === 'input' && sameInput(lead.input.input, mutation.input)
-    case 'unstated':
-    case 'whole_operation':
-      return true
-    default:
-      return assertNever(lead.input, 'LeadInput')
-  }
-}
+const holderOf = (s: LiveLeadState | AcquittedLeadState): string | null =>
+  s.kind === 'claimed' ? s.workerId : null
 
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
@@ -327,7 +302,7 @@ export class BoardLeadLifecycle {
     if (e.kind === 'note' && e.audience === 'lead') {
       const priorAttempts = this.attaching?.row.priorAttempts ?? 0
       const state = this.birthStateOf(e)
-      this.leads.set(e.seq, { lead: e, state, priorAttempts, beside: [] })
+      this.leads.set(e.seq, { lead: e, state, priorAttempts, priorAcquittal: null, beside: [] })
       if (state.kind === 'open') this.count('board.lead_opened')
       this.routes.board(e)
       for (const c of this.confirmations) this.settle(c)
@@ -466,7 +441,7 @@ export class BoardLeadLifecycle {
     return { openLeadCount: rows.length, opened }
   }
 
-  /** Take an open lead (its holder's re-claim is a no-op that keeps the first claim's wire cursor). */
+  /** Take an open or acquitted lead (its holder's re-claim is a no-op that keeps the first claim's wire cursor). */
   claim(seq: number, workerId: string, host: Pick<BoardLeadHost, 'readWire'>): LeadClaimResult {
     this.replaySeals()
     const row = this.leads.get(seq)
@@ -474,7 +449,8 @@ export class BoardLeadLifecycle {
     const { state } = row
     if (state.kind === 'reproduced_unadmitted')
       return refused(`#${seq} is ${leadStateLabel(state)}: prove it without a claim`)
-    if (!isLive(state)) return refused(`#${seq} is already settled: ${leadStateLabel(state)}`)
+    if (!isLive(state) && state.kind !== 'acquitted')
+      return refused(`#${seq} is already settled: ${leadStateLabel(state)}`)
     const lease = takeLease(holderOf(state), workerId)
     if (lease === 'contended') {
       this.count('board.lead_claim_contended')
@@ -483,9 +459,13 @@ export class BoardLeadLifecycle {
     const { rows, cursor } = host.readWire(0)
     const wire = this.rowsOnRoute(rows, row.lead)
     if (lease === 'own') return { kind: 'claimed', row, wire }
-    const attempted = { ...row, priorAttempts: row.priorAttempts + 1 }
+    const isReclaim = state.kind === 'acquitted'
+    if (isReclaim) this.forgetEnforced(seq)
+    const priorAcquittal = isReclaim ? state : row.priorAcquittal
+    const attempted = { ...row, priorAttempts: row.priorAttempts + 1, priorAcquittal }
     const claimed = this.apply(attempted, { kind: 'claimed', workerId, wireCursor: cursor })
     this.count('board.lead_claimed')
+    if (isReclaim) this.count('board.lead_reclaimed_acquitted')
     return { kind: 'claimed', row: claimed, wire }
   }
 
@@ -651,7 +631,7 @@ export class BoardLeadLifecycle {
     this.apply(row, { kind: 'routed', routedSeq: routed.lead.seq })
     const merged = { ...routed, priorAttempts: routed.priorAttempts + row.priorAttempts }
     this.leads.set(routed.lead.seq, merged)
-    if (state.kind === 'claimed') this.apply(merged, state)
+    if (state.kind === 'claimed' && routed.state.kind === 'open') this.apply(merged, state)
   }
 
   /** The kept anomalies that may be on the operation a lead names: each only keeps the lead open. */
@@ -715,14 +695,21 @@ export class BoardLeadLifecycle {
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const
   }
 
+  /** Whether lead `seq` is `as`, or the unrouted lead `as` took the place of when its route was attached. */
+  private standsAs(seq: number, as: number): boolean {
+    const state = this.leads.get(seq)?.state
+    return seq === as || (state?.kind === 'routed' && state.routedSeq === as)
+  }
+
+  /** A re-claimed lead is ruled out again only by a proof of its new claim. */
+  private forgetEnforced(as: number): void {
+    for (const { held } of this.enforcedRounds.values())
+      for (const seq of held) if (this.standsAs(seq, as)) held.delete(seq)
+  }
+
   /** Why an enforced-control proof says nothing of a lead (`null`: it may be cited): when it settled, or what it judged. */
   private unfitProofOf(proof: EnforcedProof, roundId: string, at: BoardLeadEvent): string | null {
-    // An attached lead took the place of the unrouted one its prover held.
-    const wasHeld = [...proof.held].some(seq => {
-      const state = this.leads.get(seq)?.state
-      return seq === at.seq || (state?.kind === 'routed' && state.routedSeq === at.seq)
-    })
-    if (!wasHeld)
+    if (![...proof.held].some(seq => this.standsAs(seq, at.seq)))
       return `proof ${roundId} settled before you claimed the lead: prove it again and cite the new [p<N>]`
     if (at.oracle === null) return null
     return oracleRefSettles(leadOracleRefOf(at.oracle), parseOracleRef(proof.oracle))

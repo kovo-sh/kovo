@@ -88,6 +88,7 @@ function openRound() {
     view: recorded => `${recorded.method} ${recorded.pathAndQuery}`,
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
+    isBlindExecHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

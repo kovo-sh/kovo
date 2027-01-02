@@ -5,7 +5,7 @@
  *    The verdict may not depend on which milliseconds a create's `createdAt` happens to carry.
  *  - Clean twins: the app refuses note 41 too; the terminal presents a value the create answered whole as a share token.
  * Reach: the create is bound to the terminal by a host-signed capability edge. A digest-only `value_binding`, the one edge a
- * live `kovo.chain()` round assembles, never binds a decimal id (`isBindingLeafToken`), so there the chain is refused at
+ * live multi-step round assembles, never binds a decimal id (`isBindingLeafToken`), so there the chain is refused at
  * `edge_binding` whatever the clock says. The last test pins that.
  */
 import assert from 'node:assert/strict'

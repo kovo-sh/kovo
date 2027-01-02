@@ -1,6 +1,6 @@
 /**
  * pmr-2b553cc963a3: a chain terminal that answers the caller's own records under the path's tenant name settles only
- * when the host's own-tenant reads were decided. Ordinary `kovo.chain()` scripts run on a REAL proof host over a
+ * when the host's own-tenant reads were decided. Ordinary multi-step scripts run on a REAL proof host over a
  * 127.0.0.1 app whose own-tenant reads fail on the wire.
  */
 import assert from 'node:assert/strict'
@@ -67,11 +67,9 @@ async function prove(t: TestContext, { extra, fault, timeoutMs }: App) {
   })
   t.after(() => rt.dispose())
   const script = `
-kovo.chain()
 const start = await kovo.users.anon.fetch('/api/start')
-kovo.hop(start)
-const token = kovo.bindFromHop(start, '/cursor')
-kovo.hop(await kovo.user('ann').fetch('/api/tenants/org-b/invoices?token=' + token))`
+const token = (await start.json()).cursor
+await kovo.user('ann').fetch('/api/tenants/org-b/invoices?token=' + token)`
   const out = await rt.kernel.runProofScript({
     oracle: 'bola',
     script,

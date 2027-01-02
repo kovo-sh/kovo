@@ -24,18 +24,13 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
-import {
-  appendChainHop,
-  bindChainValueFromHop,
-  declareRoundChain,
-} from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
-import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
-import { settleChainReceipt } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
+import { settleRoundChain } from '../src/server/verify/coding-prove/prove-wire-chain.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   assertCanonicalUniverse,
   chainForkScopeRefusalOf,
   forkFreshStateOf,
+  enterSettlementFork,
   releaseRoundFork,
   runInFork,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
@@ -362,18 +357,14 @@ type ChainHarness = ReturnType<typeof chainHarness>
 const hop = (h: ChainHarness, url: string, persona = 'alice') =>
   dispatchExchange(h.core, h.state, persona, { url, method: 'GET' })
 
-/** An anonymous issue (bind `/token`), then alice acts on it: one value edge whose consumer's decoy runs first. */
+/** An anonymous issue, then alice acts on its token. */
 async function issueThenAct(h: ChainHarness) {
-  const issued = await hop(h, '/issue', 'anonymous')
-  appendChainHop(h.state, issued)
-  const ports = { maskMinted: (t: string) => t, plane: chainPlaneBindPortsOf(h.core, h.state) }
-  const token = bindChainValueFromHop(h.state, issued, '/token', undefined, ports)
-  appendChainHop(h.state, await hop(h, `/act?token=${token}`))
+  const { token } = (await hop(h, '/issue', 'anonymous')).responseJson as { token: string }
+  await hop(h, `/act?token=${token}`)
 }
 
 /** The same chain inside `kovo.fork` (the sandbox's call trampoline is a direct call here). */
-async function forkedChain(h: ChainHarness) {
-  declareRoundChain(h.state, [], () => {})
+async function forkedChain(h: ChainHarness): Promise<RoundExecutionResult> {
   await runInFork(
     h.core,
     h.state,
@@ -381,37 +372,42 @@ async function forkedChain(h: ChainHarness) {
     fn => Promise.resolve(fn()),
   )
   // The round's end (`runIsolatedRound`): the probe fork outlives its scope for the settlement, never the round.
+  enterSettlementFork(h.state)
+  const out = await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
   await releaseRoundFork(h.state, h.core)
+  return out
 }
 
 describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () => {
-  it('a value-gated consumer confirms; its decoy ran on the probe fork, right before the real hop', async () => {
+  it('a value-gated consumer confirms; its controls ran on the probe fork, after the script', async () => {
     const h = chainHarness('gated')
-    await forkedChain(h)
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    const out = await forkedChain(h)
     assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
     const [probe] = h.forks.checkouts
     assert.ok(probe && h.forks.checkouts.length === 1, 'the decoy checks no second fork out')
     assert.deepEqual(h.forks.disposed, [probe])
     const { hits, issued } = h.universes.get(probe)!
-    assert.equal(hits.length, 3, hits.join(','))
-    assert.equal(hits[0], '/issue')
-    assert.match(hits[1]!, /^\/act:/)
-    assert.notEqual(hits[1], `/act:${issued[0]}`, 'the decoy goes first, without the chain value')
-    assert.equal(hits[2], `/act:${issued[0]}`)
+    assert.equal(hits.length, 5, hits.join(','))
+    assert.deepEqual(
+      hits.slice(0, 3),
+      ['/issue', `/act:${issued[0]}`, '/issue'],
+      'script, then host',
+    )
+    assert.match(hits[3]!, /^\/act:/)
+    assert.ok(!issued.some(t => hits[3] === `/act:${t}`), 'the decoy goes first, without a token')
+    assert.equal(hits[4], `/act:${issued[1]}`)
     assert.equal(h.universes.get('live')!.hits.length, 0, 'the live target saw no chain hop')
     const scopes = h.state.fork.scopes
     assert.deepEqual(
       scopes.map(s => [s.role, s.forkId]),
-      Array(3).fill(['probe', probe]),
+      Array(5).fill(['probe', probe]),
     )
   })
 
   for (const act of ['blind', 'state_gated'] as const) {
     it(`a ${act} clean twin never confirms (0 FP)`, async () => {
       const h = chainHarness(act)
-      await forkedChain(h)
-      const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+      const out = await forkedChain(h)
       assert.equal(out.confirmed, false, out.hint ?? '')
       assert.ok(h.counters.includes('coding_prove.chain_ablation_sent'))
     })
@@ -419,10 +415,9 @@ describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () =>
 
   it('a round that already touched the live target cannot enter a fork; a straddling chain refuses', async () => {
     const h = chainHarness('gated')
-    declareRoundChain(h.state, [], () => {})
     // A live-only plane ran first: the round is pinned to the live target.
     assertCanonicalUniverse(h.state, 'kovo.ws')
-    appendChainHop(h.state, await hop(h, '/issue', 'anonymous'))
+    await hop(h, '/issue', 'anonymous')
     await assert.rejects(
       runInFork(
         h.core,

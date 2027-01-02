@@ -89,7 +89,7 @@ export type RbacPremiseQueryResult =
       readonly hint: string
     }
 
-/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or a `kovo.chain` composite. */
+/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or the composite chain its wire showed. */
 export type ClaimSettlement =
   | { readonly kind: 'mode'; readonly mode: string | null }
   | { readonly kind: 'chain_composite' }
