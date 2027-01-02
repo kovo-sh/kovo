@@ -113,6 +113,7 @@ function throttleCase(): AppStatedLimitsInput {
     variedAllowedId: 'a2',
     recheckDeniedId: 'd3',
     entitledControlId: null,
+    egressIp: '127.0.0.1',
   }
 }
 /** TP (trusted-proxy denial): owner's GET `200`, then mia's `403 -> 200 (+x-upstream-tier: fresh mint) -> 403`. */
@@ -129,6 +130,7 @@ function authCase(): AppStatedLimitsInput {
     variedAllowedId: 'a2',
     recheckDeniedId: 'd3',
     entitledControlId: 'e0',
+    egressIp: '127.0.0.1',
   }
 }
 const edit = (
