@@ -181,7 +181,7 @@ const isRateLimitHeader = (name: string): boolean =>
 
 /** An answer's `Retry-After`, `RateLimit*` and `X-RateLimit*` headers, verbatim (`''`: it carried none). */
 const rateLimitHeadersOf = (exchange: XffRateLimitExchange): string =>
-  Object.entries(exchange.responseHeaders)
+  Object.entries(exchange.responseHeaders ?? {})
     .filter(([name]) => isRateLimitHeader(name.toLowerCase()))
     .map(([name, value]) => `${name.toLowerCase()}: ${JSON.stringify(value)}`)
     .join(', ')
@@ -223,7 +223,9 @@ function baselineBurstHint(arms: readonly NamedArm[]): string {
   return (
     ` Host-observed: ${baseline.length} baseline requests from egress IP ${egressIp} as actor ${actor} with one credential; ` +
     `statuses: ${[...counts].map(([status, n]) => `${status} x${n}`).join(', ')}. ${answers.join('; ')}. ` +
-    (noHeaders ? 'No baseline answer carried a Retry-After, RateLimit-* or X-RateLimit-* header. ' : '') +
+    (noHeaders
+      ? 'No baseline answer carried a Retry-After, RateLimit-* or X-RateLimit-* header. '
+      : '') +
     `No throttle boundary yet: ${brokenBurstOf(baseline.map(a => a.exchange))}. ` +
     'The baseline must pass with one repeated status, then answer 429 at least twice in a row, before spoofed.'
   )
