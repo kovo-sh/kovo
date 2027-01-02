@@ -231,7 +231,7 @@ describe('(3) compact plain text + --json v2', () => {
       truncation: { truncated: false },
     },
   }
-  const input = { oracle: 'intra_tenant_rbac', opId: 'PATCH /notes/7' }
+  const input = { oracle: 'intra_tenant_rbac' }
   const view: ProveTextView = {
     disposition: proveDispositionOf(input, outcome),
     outcome,
@@ -344,7 +344,7 @@ describe('(4) one disposition source', () => {
       reasonCode: 'not_applicable',
       unsatDiagnostic: { span: null },
     }
-    const d = proveDispositionOf({ oracle: 'intra_tenant_rbac', opId: 'PATCH /notes/7' }, tagged)
+    const d = proveDispositionOf({ oracle: 'intra_tenant_rbac' }, tagged)
     assert.deepEqual(Object.keys(d).sort(), [
       'kind',
       'operation',

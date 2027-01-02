@@ -4,10 +4,10 @@
  * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; `policy_sealed` hands the
  * round's sealed claim to the policy review and settles nothing operation-wide; a gap (`no_round`,
  * `host_unarmed` or `kernel_open`: `proveGapKindOf`) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
- * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing);
- * a confirmation keys on its receipt's attested probe method + path template + dispatch query, and a rejection on its
- * `decisive.probe` (host-anchored probe only, never a positional fallback); the prove's `--op` names the operation only
- * when the host attests none. The
+ * `PATCH` on the same path. Only host-attested facts name the operation: a confirmation keys on its receipt's attested
+ * probe method + path template + dispatch query, and a rejection on its `decisive.probe` (host-anchored probe only, never
+ * a positional fallback). A verdict that attests neither has no operation key and settles nothing: the prove's `--op` is
+ * the model's claim and never names the operation. The
  * attested method and dispatch are the hop tap's own (`request-dispatch-identity.ts`), so a settlement names the very
  * operation the route ledger sighted (`POST /index.php?action=x`, an override `POST` as `DELETE`).
  * A key keeps its protocol operation (`POST /graphql#gql:query:me`), so a verdict on one multiplexed operation never
@@ -79,7 +79,7 @@ export type ProveDispositionScope =
 
 export interface ProveDisposition {
   readonly kind: ProveDispositionKind
-  /** The settled `METHOD /path/template[?dispatch][#protocol-op]`; `null` when the prove named no method-exact one. */
+  /** The settled `METHOD /path/template[?dispatch][#protocol-op]`; `null` when the host attests no method-exact one. */
   readonly operation: CanonicalOperationKey | null
   /** The origin the host recorded the decisive probe on; `null` when it attests none. */
   readonly origin: CanonicalOrigin | null
@@ -107,6 +107,8 @@ export const dispositionKeyOf = (
 
 /** Whether a disposition settles its operation for every persona (`confirmed`, or an operation-wide `not_applicable`). */
 export function settlesOperation(d: ProveDisposition): boolean {
+  // The host attests no operation: there is none to settle.
+  if (d.operation === null) return false
   switch (d.kind) {
     case 'confirmed':
       return true
@@ -193,7 +195,7 @@ function tier1ReachIn(
   }
 }
 
-/** The settled verdict's host-attested facts the operation key reads before any `--op` the prove named. */
+/** The settled verdict's host-attested facts: the only source of its operation key. */
 type AttestedOperation = Pick<
   ProofScriptOutcome,
   'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'probeOrigin' | 'pathTemplate' | 'decisive'
@@ -240,17 +242,15 @@ function receiptOperationOf(
 }
 
 /**
- * A confirmed proof's board subject: the operation its receipt attests, else the `--op` the prove named; `null` when
- * neither is method-exact (the board then dedupes by receipt id alone, never `GET /x` vs `DELETE /x`). It keeps the
+ * A confirmed proof's board subject: the operation its receipt attests; `null` when it attests no method-exact one (the
+ * board then dedupes by receipt id alone, never `GET /x` vs `DELETE /x`). It keeps the
  * declarable query, so a confirmed query variant settles its own lead and no sibling's.
  */
 export const confirmedSubjectOf = (
   outcome: Parameters<typeof receiptOperationOf>[0],
-  op: string | undefined,
 ): CanonicalOperationKey | null => {
   const receipt = receiptSpellingOf(outcome)
-  const attested = receipt === null ? null : parseVariantOperationKey(receipt)
-  return attested ?? (op === undefined ? null : parseVariantOperationKey(op))
+  return receipt === null ? null : parseVariantOperationKey(receipt)
 }
 
 /** The origin the host recorded the decisive probe on (`null`: none attested). */
@@ -268,33 +268,19 @@ export function attestedOperationOf(outcome: AttestedOperation): CanonicalOperat
 }
 
 /**
- * The settled operation: the one the host attests, else the `opId` the prove named (precedence as `confirmedSubjectOf`):
- * a model-authored `--op` never re-keys a verdict whose probe went elsewhere.
- */
-function settledOperationOf(
-  input: Pick<ProofScriptInput, 'opId'>,
-  outcome: AttestedOperation,
-): CanonicalOperationKey | null {
-  return (
-    attestedOperationOf(outcome) ??
-    (input.opId === undefined ? null : parseCanonicalOperationKey(input.opId))
-  )
-}
-
-/**
  * Disposition of one settled prove. `enforced_control` (the host watched the target refuse this exact actor and
  * operation) renders like `not_applicable` but is `actor`-scoped: it never settles the operation for other personas. A
  * recorded timeline showing no refusal on the operation (a `302` write, an empty `200`) contradicts it: a gap. A
  * verdict no kernel round produced (`reachedNoProveRound`) is `no_round` (or transient), whatever its code says.
  */
 export function proveDispositionOf(
-  input: Pick<ProofScriptInput, 'oracle' | 'opId'>,
+  input: Pick<ProofScriptInput, 'oracle'>,
   outcome: ProveOutcomeEvidence &
     Pick<ProofScriptOutcome, 'timeline' | 'attestedOwners'> &
     AttestedOperation,
 ): ProveDisposition {
   const settlement = classifyProveSettlement(outcome)
-  const operation = settledOperationOf(input, outcome)
+  const operation = attestedOperationOf(outcome)
   // A universal proof keys under the oracle its set settlement confirmed through, never the `universal` placeholder.
   const oracle = settledOracleOf(input.oracle, outcome)
   const noRound = reachedNoProveRound(outcome)

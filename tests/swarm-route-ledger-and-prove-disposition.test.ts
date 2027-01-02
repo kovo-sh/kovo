@@ -7,17 +7,21 @@
  *   (c1) an open policy is `policy_sealed` only when the host attests the seal;
  *   (c2) a verdict no kernel round produced retires no route, a role-rank verdict judges only its probing actor, and
  *       operations multiplexed on one URL keep their `#protocol-op` in every ledger key;
- *   (d) the Root footer's `reject_split(...)` and the per-worker `last_reject` fact.
+ *   (d) the Root footer's `reject_split(...)` and the per-worker `last_reject` fact;
+ *   (e) every confirmed claim of one proof settles the operation its own receipt attests, under its own oracle.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import type { IncomingMessage } from 'node:http'
+import { afterEach, describe, it, type TestContext } from 'node:test'
 import type {
   ExploreScriptExchange,
   ExploreScriptOutcome,
+  ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
@@ -26,6 +30,7 @@ import {
   renderRouteLedgerDiff,
 } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import {
+  confirmedSubjectOf,
   dispositionKeyOf,
   proveDispositionOf,
   settlesOperation,
@@ -39,6 +44,8 @@ import {
   ROUTE_LEDGER_FILE,
   RunSurfaceAdapter,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realRoundLedger, realScanRuntime } from './helpers/real-scan-seam.ts'
 import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
 import { answered2xxOps } from './helpers/route-coverage.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
@@ -295,18 +302,18 @@ const verdict = (o: Partial<ProofScriptOutcome>): ProofScriptOutcome => ({
 describe('(c) proveDispositionOf', () => {
   it('keys GET and PATCH on one path apart and never settles a script error or setup gap', () => {
     const get = proveDispositionOf(
-      { oracle: 'intra_tenant_rbac', opId: 'GET /api/items/7' },
-      verdict({ reasonCode: 'not_applicable' }),
+      { oracle: 'intra_tenant_rbac' },
+      verdict({ reasonCode: 'not_applicable', ...decisiveOn('GET /api/items/7') }),
     )
     const patch = proveDispositionOf(
-      { oracle: 'intra_tenant_rbac', opId: 'patch /api/items/7' },
-      verdict({ errorClass: 'script_error' }),
+      { oracle: 'intra_tenant_rbac' },
+      verdict({ errorClass: 'script_error', ...decisiveOn('PATCH /api/items/7') }),
     )
     assert.deepEqual(get, {
       kind: 'not_applicable',
       operation: 'GET /api/items/:id',
       origin: null,
-      targetPath: null,
+      targetPath: '/api/items/7',
       oracle: 'intra_tenant_rbac',
       reasonCode: 'not_applicable',
       scope: { kind: 'operation' },
@@ -316,8 +323,8 @@ describe('(c) proveDispositionOf', () => {
     assert.equal(dispositionKeyOf(patch), 'PATCH /api/items/:id intra_tenant_rbac')
     assert.notEqual(dispositionKeyOf(get), dispositionKeyOf(patch))
     const gap = proveDispositionOf(
-      { oracle: 'x', opId: 'GET /a' },
-      verdict({ reasonCode: 'no_isolated_id' }),
+      { oracle: 'x' },
+      verdict({ reasonCode: 'no_isolated_id', ...decisiveOn('GET /a') }),
     )
     assert.equal(gap.kind, 'host_unarmed')
     const transient = proveDispositionOf({ oracle: 'x' }, verdict({ errorClass: 'http_error' }))
@@ -332,25 +339,48 @@ describe('(c) proveDispositionOf', () => {
       tier1Reach: null,
     })
     assert.equal(
-      dispositionKeyOf(proveDispositionOf({ oracle: 'x', opId: 'listItems' }, verdict({}))),
+      dispositionKeyOf(
+        proveDispositionOf({ oracle: 'x' }, verdict({ ...confirmedOn('GET /a'), probeMethod: null })),
+      ),
       null,
     )
     assert.equal(
-      proveDispositionOf(
-        { oracle: 'x', opId: 'GET /a' },
-        verdict({ confirmed: true, receiptId: 'rc' }),
-      ).kind,
+      proveDispositionOf({ oracle: 'x' }, verdict(confirmedOn('GET /a'))).kind,
       'confirmed',
     )
+  })
+
+  it('a named --op never stands in for the operation the host did not attest', () => {
+    const named: Pick<ProofScriptInput, 'oracle' | 'opId'> = {
+      oracle: 'intra_tenant_rbac',
+      opId: 'GET /api/items/7',
+    }
+    const settling = [
+      [verdict({ confirmed: true, receiptId: 'rc' }), confirmedOn('GET /api/items/7')],
+      [verdict({ reasonCode: 'not_applicable' }), decisiveOn('GET /api/items/7')],
+    ] as const
+    for (const [unanchored, attested] of settling) {
+      const d = proveDispositionOf(named, unanchored)
+      assert.equal(d.operation, null)
+      assert.equal(settlesOperation(d), false)
+      assert.equal(confirmedSubjectOf(unanchored), null)
+      // Control: the same verdict settles once the host attests its probe.
+      const control = proveDispositionOf(named, { ...unanchored, ...attested })
+      assert.equal(control.operation, 'GET /api/items/:id')
+      assert.equal(settlesOperation(control), true)
+    }
   })
 })
 
 describe('(c1) proveDispositionOf splits a sealed open policy from an unsealed one', () => {
-  const input = { oracle: 'intra_tenant_rbac', opId: 'PATCH /api/items/7' }
+  const input = { oracle: 'intra_tenant_rbac' }
   const sealedFacts = {
     witness: { kind: 'typed_fact', fact: { kind: 'policy_effect_sealed', effect: 'delta' } },
   } as unknown as NonNullable<ProofScriptOutcome['rejectionFacts']>
-  const policyOpen = verdict({ reasonCode: 'effect_policy_open' })
+  const policyOpen = verdict({
+    reasonCode: 'effect_policy_open',
+    ...decisiveOn('PATCH /api/items/7'),
+  })
   const sealed = { ...policyOpen, rejectionFacts: sealedFacts }
 
   it('a host-attested seal is policy_sealed and retires nothing operation-wide', () => {
@@ -362,7 +392,8 @@ describe('(c1) proveDispositionOf splits a sealed open policy from an unsealed o
 
   it('clean twin: no seal is kernel_open, a refusal is not_applicable, and none confirms', () => {
     const refused = {
-      ...verdict({ reasonCode: 'not_applicable' }),
+      ...policyOpen,
+      reasonCode: 'not_applicable',
       rejectionFacts: sealedFacts,
     }
     assert.equal(proveDispositionOf(input, policyOpen).kind, 'kernel_open')
@@ -432,22 +463,25 @@ describe('(c2) what a verdict may retire', () => {
     for (const reasonCode of ['oracle_not_routable', 'not_applicable', 'probe_not_2xx'])
       for (const opId of ['GET /api/items/7', 'GET /api/unsent']) {
         const d = proveDispositionOf(
-          { oracle: RBAC, opId },
-          verdict({ preflightRefused: true, reasonCode }),
+          { oracle: RBAC },
+          verdict({ preflightRefused: true, reasonCode, ...decisiveOn(opId) }),
         )
         assert.equal(d.kind, 'no_round', reasonCode)
         assert.deepEqual(d.scope, { kind: 'no_round' })
         assert.equal(settlesOperation(d), false)
       }
     // Control: the same code from a round that ran is an operation-wide verdict, for its own oracle only.
-    const input = { oracle: RBAC, opId: 'GET /api/items/7' }
-    const ran = proveDispositionOf(input, verdict({ reasonCode: 'oracle_not_routable' }))
+    const attested = decisiveOn('GET /api/items/7')
+    const ran = proveDispositionOf(
+      { oracle: RBAC },
+      verdict({ reasonCode: 'oracle_not_routable', ...attested }),
+    )
     assert.equal(settlesOperation(ran), true)
   })
 
   it('an origin outage stays transient and judges nobody', () => {
     const d = proveDispositionOf(
-      { oracle: RBAC, opId: 'GET /api/items/7' },
+      { oracle: RBAC },
       verdict({ errorClass: 'http_error', reasonCode: 'ECONNRESET' }),
     )
     assert.equal(d.kind, 'transient')
@@ -472,7 +506,7 @@ describe('(c2) what a verdict may retire', () => {
         },
       ]
       const d = proveDispositionOf(
-        { oracle: RBAC, opId: 'GET /api/items/7' },
+        { oracle: RBAC },
         verdict({ ...o, timeline, decisive: { probe: probe('alice') } }),
       )
       assert.equal(d.kind, 'not_applicable')
@@ -500,17 +534,12 @@ describe('(c2) what a verdict may retire', () => {
       ['POST', '/rpc', RPC],
     ])
     assert.deepEqual(answered(), [ME, WIPE, RPC])
-    const confirmed = { confirmed: true, receiptId: 'rc' }
-    const named = proveDispositionOf({ oracle: RBAC, opId: ME }, confirmed)
-    assert.equal(dispositionKeyOf(named), `${ME} ${RBAC}`)
     // A flagless proof, or one naming only the transport, takes the op the host attests on its probe.
-    const attested = {
-      ...confirmed,
-      probeMethod: 'POST',
-      pathTemplate: '/graphql',
-      probeProtocolOp: 'gql:mutation:wipe',
-    }
-    for (const input of [{ oracle: RBAC }, { oracle: RBAC, opId: 'POST /graphql' }])
+    const me = proveDispositionOf({ oracle: RBAC }, confirmedOn(ME))
+    assert.equal(dispositionKeyOf(me), `${ME} ${RBAC}`)
+    const attested = confirmedOn(WIPE)
+    const transportOnly = { oracle: RBAC, opId: 'POST /graphql' }
+    for (const input of [{ oracle: RBAC }, transportOnly])
       assert.equal(dispositionKeyOf(proveDispositionOf(input, attested)), `${WIPE} ${RBAC}`)
     const rejected = verdict({
       reasonCode: 'probe_not_2xx',
@@ -638,5 +667,118 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
       ),
       /reject_split/,
     )
+  })
+})
+
+describe('(e) every confirmed claim of one proof settles its own operation', () => {
+  const SEARCH = 'GET /api/search'
+  const PREVIEW = 'POST /api/preview'
+  const rows = [{ id: 1, name: 'first row' }]
+
+  /** A target whose search splices its term into a condition and whose preview evaluates arithmetic. */
+  const answer = (req: IncomingMessage, raw: string): unknown => {
+    const url = new URL(req.url ?? '/', TARGET)
+    if (url.pathname === '/api/preview') {
+      const product = (_: string, a: string, b: string) => String(BigInt(a) * BigInt(b))
+      const { text } = JSON.parse(raw) as { text: string }
+      return { html: text.replace(/\{\{(\d+)\*(\d+)\}\}/g, product) }
+    }
+    const pairs = [...(url.searchParams.get('q') ?? '').matchAll(/(\d+)=(\d+)/g)]
+    return { rows: pairs.every(([, a, b]) => a === b) ? rows : [] }
+  }
+
+  /** The run's real round ledger, each operation a browser showed posted as an unexplored lead. */
+  async function scan(
+    t: TestContext,
+    shown: readonly string[],
+    verdictOf?: () => ProofScriptOutcome,
+  ) {
+    const { origin } = await listenDisposable(t, (req, res) => {
+      let raw = ''
+      req.on('data', c => (raw += String(c)))
+      req.on('end', () =>
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify(answer(req, raw))),
+      )
+    })
+    const { runtime } = realScanRuntime(t, {
+      origins: [origin],
+      personas: [
+        { handle: 'owner', tenantRef: 'org-a', authKind: 'bearer', secret: 'tokenOfOwner42' },
+      ],
+    })
+    const counters: string[] = []
+    const counter = (name: string) => void counters.push(name)
+    const ledger = new RunSurfaceAdapter({
+      ...{ target: origin, ledger: new RunSurfaceLedger(), counter },
+      ...{ personas: runtime.personas ?? [], onAnomaly: () => {} },
+    })
+    const file = join(plane(), 'wire-index.jsonl')
+    const frames = shown.map((op, i) => {
+      const [method, path] = op.split(' ')
+      const at = { persona: 'owner', status: 200, visit: 'v1', line: i + 1 }
+      return JSON.stringify({ method, url: `${origin}${path}`, ...at })
+    })
+    writeFileSync(file, `${frames.join('\n')}\n`)
+    ledger.foldWireIndex(file)
+    const srt =
+      verdictOf === undefined
+        ? runtime
+        : { ...runtime, kernel: { ...runtime.kernel, runProofScript: async () => verdictOf() } }
+    const { kernel } = realRoundLedger(srt, origin, counter, ledger).rounds.runtimeFor('w1')
+    const count = (name: string) => counters.filter(c => c === name).length
+    return { kernel, count, ledger, origin }
+  }
+
+  it('two flaws one real proof confirms retire the lead of each operation', async t => {
+    const { kernel, count } = await scan(t, [SEARCH, PREVIEW, 'GET /api/other'])
+    assert.equal(count('wire_lead.posted'), 3)
+    const out = await kernel.runProofScript({
+      oracle: 'universal',
+      script: `
+        const u = kovo.user('owner')
+        const math = kovo.mint('mathChallenge')
+        const pair = kovo.mint('booleanPair', { baseValue: '42' })
+        const search = (q: string) => u.fetch('/api/search', { query: { q } })
+        const preview = (text: string) => u.fetch('/api/preview', { method: 'POST', json: { text } })
+        await kovo.control('baseline', () => search(pair.base))
+        await kovo.control('trueArm', () => search(pair.trueArm))
+        await kovo.control('falseArm', () => search(pair.falseArm))
+        await kovo.control(() => preview(math.benign))
+        await kovo.probe(() => preview(math.expr))`,
+    })
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.additionalConfirmations?.length, 1, JSON.stringify(out))
+    assert.equal(count('wire_lead.retired.unexplored_template'), 2, 'the unproved one stays open')
+    assert.equal(count('prove.projection_failed.route_ledger'), 0)
+  })
+
+  it('a further claim of a declared-oracle proof settles under its own oracle, else the declared one', async t => {
+    const claim = (oracle: string, op: string, id: string) => ({
+      ...{ oracle, round: 2 as const },
+      ...confirmedOn(op, id),
+    })
+    const DECLARED = 'cross_tenant_read'
+    for (const [own, retired] of [
+      // Only an access-control confirmation answers a persona split, so the counter shows which oracle it settled under.
+      ['query_differential', 0],
+      ['intra_tenant_rbac', 1],
+      ['', 1],
+    ] as const) {
+      const { kernel, count, ledger, origin } = await scan(t, [SEARCH], () => ({
+        ...claim(DECLARED, 'GET /api/first', 'rc-1'),
+        additionalConfirmations: [claim(own, 'GET /api/docs/7', 'rc-2')],
+      }))
+      const exchanges = [ex('owner', 'GET', '/api/docs/7', 200), ex('peer', 'GET', '/api/docs/7', 403)]
+      ledger.foldExplore({
+        ...{ workerId: 'w1', roundId: 'r1', personaCount: 2, plane: plane() },
+        exchanges: tapExchanges(ledger, origin, exchanges),
+      })
+      await kernel.runProofScript({ oracle: DECLARED, script: '' })
+      const splits = ['principal_split', 'authentication_split']
+      const total = splits.reduce((n, k) => n + count(`wire_lead.retired.${k}`), 0)
+      assert.equal(total, retired, own)
+    }
   })
 })

@@ -146,7 +146,7 @@ export class ProveRejectTally {
     transient: 0,
   }
 
-  settle(input: Pick<ProofScriptInput, 'oracle' | 'opId'>, outcome: ProofScriptOutcome): void {
+  settle(input: Pick<ProofScriptInput, 'oracle'>, outcome: ProofScriptOutcome): void {
     if (outcome.confirmed) return
     const disposition = proveDispositionOf(input, outcome)
     const { reasonCode } = disposition

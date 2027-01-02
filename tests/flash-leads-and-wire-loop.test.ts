@@ -8,6 +8,7 @@
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones are handed off once with their round, and
  *      `proveDispositionOf` verdicts retire them run-wide.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { operationKey } from './helpers/branded-seams.ts'
@@ -364,12 +365,15 @@ describe('wire anomalies: bind, hand off once, retire', () => {
     assert.equal(posted.length, 1)
     ledger.settleProve(
       proveDispositionOf(
-        { oracle: 'bola', opId: 'GET /api/x/1' },
-        { confirmed: true, receiptId: 'r' },
+        { oracle: 'bola' },
+        confirmedOn('GET /api/x/1', 'r'),
       ),
     )
     ledger.settleProve(
-      proveDispositionOf({ oracle: 'bola', opId: 'PUT /api/x/1' }, { confirmed: false }),
+      proveDispositionOf(
+        { oracle: 'bola' },
+        { confirmed: false, ...decisiveOn('PUT /api/x/1') },
+      ),
     )
     assert.equal(
       counters['wire_lead.retired.multi_persona_write'],
@@ -378,8 +382,8 @@ describe('wire anomalies: bind, hand off once, retire', () => {
     )
     ledger.settleProve(
       proveDispositionOf(
-        { oracle: 'bola', opId: 'PUT /api/x/3' },
-        { confirmed: true, receiptId: 'r9' },
+        { oracle: 'bola' },
+        confirmedOn('PUT /api/x/3', 'r9'),
       ),
     )
     assert.equal(counters['wire_lead.retired.multi_persona_write'], 1)
