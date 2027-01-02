@@ -28,6 +28,7 @@ import {
   type SeedRecipeStep,
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, type Result } from '../../core/fx/result.ts'
 import { applySeedRecipe, type SeedApplyInput } from './seed-apply.ts'
 import {
   renderSeedSynthDossier,
@@ -88,8 +89,13 @@ export interface SeedSynthTurnResult {
   readonly spendUsd: number
 }
 
-/** Turn-driver seam (the engine adapts `createV9TurnDriver`; cassette tests script it). */
-export type SeedSynthTurnDriver = (request: SeedSynthTurnRequest) => Promise<SeedSynthTurnResult>
+/**
+ * Turn-driver seam (the engine adapts `createV9TurnDriver`; cassette tests script it). `over_budget`: the operator's budget
+ * does not pay for the turn. Any other turn without a reply throws.
+ */
+export type SeedSynthTurnDriver = (
+  request: SeedSynthTurnRequest,
+) => Promise<Result<SeedSynthTurnResult, { readonly kind: 'over_budget' }>>
 
 /** Dirty exploratory stack: resolves a symbolic step's `$ref` slots, runs it, returns raw host facts. */
 export interface SeedExplorePort {
@@ -608,9 +614,9 @@ export async function synthesizeSeedRecipe(
     if (hashHead(messages) !== frozenHash) kvMutations += 1
     const remainingMs = Math.max(0, governance.timeoutSec * 1000 - (governance.nowMs() - startedMs))
     const signal = AbortSignal.any([governance.signal, AbortSignal.timeout(remainingMs)])
-    let result: SeedSynthTurnResult
+    let served: Awaited<ReturnType<SeedSynthTurnDriver>>
     try {
-      result = await input.driver({
+      served = await input.driver({
         branchId: input.branchId,
         turn,
         messages: Object.freeze([...messages]),
@@ -625,6 +631,11 @@ export async function synthesizeSeedRecipe(
       if (outcome === null) throw err
       break
     }
+    if (isErr(served)) {
+      outcome = limitOutcome() ?? { kind: 'budget_exhausted' }
+      break
+    }
+    const result = served.value
     spendUsd += result.spendUsd
     messages.push({
       role: 'assistant',

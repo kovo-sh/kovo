@@ -51,8 +51,12 @@ export function reviewFailureOf(error: unknown): ReviewFailureKind {
   return 'failed_host'
 }
 
-/** A refused turn says only that the run refused it: gives `error` the limit behind it as its cause, message untouched. */
+/**
+ * A refused turn says only that the run refused it: gives `error` the limit behind it as its cause, message untouched. One
+ * that no longer fits the budget names its own limit, whatever else has ended by then.
+ */
 export function withRefusalCause(error: unknown, limit: V9TerminationReason): unknown {
+  if (error instanceof TurnOverBudgetError) return error
   if (isRunRefusal(error) && error instanceof Error && limit !== 'completed')
     error.cause ??= runLimitErrorOf(limit)
   return error

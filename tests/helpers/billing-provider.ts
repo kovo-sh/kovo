@@ -5,6 +5,7 @@
 import { rmSync } from 'node:fs'
 import type { TestContext } from 'node:test'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { isErr } from '../../src/server/core/fx/result.ts'
 import type { LlmSpendPart } from '../../src/server/core/ports/llm-spend.ts'
 import type { Option7TurnRequest } from '../../src/server/engine/engine-contracts.ts'
 import type { V9LiveMetrics } from '../../src/server/engine/live-bootstrap.ts'
@@ -15,7 +16,6 @@ import {
 } from '../../src/server/engine/live-turn-driver.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
-import { LlmCallOverBudgetError } from '../../src/server/runtime/llm/provider.ts'
 import type { Store } from '../../src/server/store.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
@@ -158,12 +158,10 @@ export function driverOn(
       ...{ asset: { assetId: 'a' }, branchId, turn: 0, toolNames: [], role: 'tactical' },
       messages,
     } as unknown as Option7TurnRequest
-    try {
-      return (await driver(request)).length > 0 ? 'served' : 'refused'
-    } catch (err) {
-      if (err instanceof LlmCallOverBudgetError) return 'refused'
-      return 'failed'
-    }
+    const result = await driver(request).catch(() => null)
+    if (result === null) return 'failed' // nothing typed explains it
+    if (!isErr(result)) return 'served'
+    return result.error.kind === 'provider_failed' ? 'failed' : 'refused'
   }
   /** A conversation of one turn. */
   const turn = (branchId: string, chars = 1_000) =>

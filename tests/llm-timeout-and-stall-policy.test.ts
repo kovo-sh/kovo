@@ -31,6 +31,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { servedBy as servedTurn } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -121,8 +122,7 @@ async function rig(t: TestContext, faults: Readonly<Record<string, FaultScript>>
     permits: (profileId: string) => llmConcurrencyGovernorFor(profileId, runtime).snapshot(),
     /** Serve one turn; the profiles that received a request, in order. */
     async servedBy(): Promise<readonly string[]> {
-      const actions = await runtime.run(() => driver(request))
-      assert.ok(actions.length > 0)
+      await servedTurn(runtime.run(() => driver(request)))
       return provider.requests.map(r => r.profileId)
     },
   }

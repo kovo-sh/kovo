@@ -24,6 +24,7 @@ import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/
 import { sanitizeProviderStream, sanitizeProviderValue } from '../src/server/runtime/llm/provider-stream.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { answerOf } from './helpers/served-turn.ts'
 
 function makeProfile(overrides: Partial<ResolvedModelProfile> & {
   id: string
@@ -503,7 +504,7 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
     })
     const port = (server.address() as AddressInfo).port
 
-    const answer = await agentTurn({
+    const turn = agentTurn({
       spend: unlimitedSpend(),
       directory: dir,
       sessionId: 'ws7-live-scrub-session',
@@ -523,6 +524,7 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
       signal: AbortSignal.timeout(10_000),
       secrets: () => liveSecrets,
     })
+    const answer = await answerOf(turn)
 
     // H-8: the outbound request scrubbed the initial secret.
     assert.equal(receivedRequestBodies.length, 1)

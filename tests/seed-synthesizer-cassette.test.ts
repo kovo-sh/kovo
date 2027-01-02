@@ -27,6 +27,7 @@ import {
   type SeedSynthTurnResult,
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -262,7 +263,7 @@ function cassette(turns: readonly Turn[]): {
       seen.push(req)
       const turn = turns[req.turn - 1]
       if (!turn) throw new Error(`cassette exhausted at turn ${req.turn}`)
-      return turn(req)
+      return ok(turn(req))
     },
   }
 }

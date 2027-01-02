@@ -324,6 +324,7 @@ async function* runPoolAttempt(
     }
 
     if (!failed) {
+      box.lastFailure = undefined // of a profile this one took over from
       if (result?.stopReason === 'aborted') return ok({ kind: 'final' })
       // E2-A: closes (or burst-cools) the candidate pool-locally and pins the now-warm profile.
       ctx.noteCandidateSuccess(
@@ -529,11 +530,14 @@ type ModelStream = ReturnType<Models['streamSimple']>
 /**
  * `pi-ai` flattens thrown errors into `{ stopReason: 'error', errorMessage }`. This view throws the call's typed
  * `ProviderFailureError` / budget / abort error instead, and attaches a non-enumerable `providerFailure` to the
- * mid-stream `stopReason: 'error'` results it keeps.
+ * mid-stream `stopReason: 'error'` results it keeps. `lastCallFailure` is for a caller behind a library that flattens
+ * what the stream throws.
  */
 export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof openProviderPool>) {
+  let latest: PoolCallBox = {}
   const typed = (open: (models: Models) => ModelStream): ModelStream => {
     const box: PoolCallBox = {}
+    latest = box
     const inner = open(modelsFor(box))
     const view = {
       async *[Symbol.asyncIterator]() {
@@ -563,7 +567,13 @@ export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof op
     typed(own => own.stream(selected, context, streamOptions))
   models.streamSimple = (selected, context, streamOptions) =>
     typed(own => own.streamSimple(selected, context, streamOptions))
-  return { models, model }
+  /** Why the newest call has no answer, asked once it ended without one; `null`: an abort, the run's limit, or a bug. */
+  const lastCallFailure = (): ModelCallFailure | null => {
+    const { end, lastFailure } = latest
+    if (end !== undefined) return end.kind === 'threw' ? null : end
+    return lastFailure ? { kind: 'provider_failed', failure: lastFailure } : null
+  }
+  return { models, model, lastCallFailure }
 }
 
 /** Why the synthetic call of the connection test does not prove the model usable. */

@@ -34,6 +34,7 @@ import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
 import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { err, isErr, ok } from '../../core/fx/result.ts'
 import { createStallCreditedRunTimeHorizon } from '../../engine/coding-swarm/seam-contracts.ts'
 import { assertRunLimit, checkRunLimit } from '../../engine/live-egress.ts'
 import { isTextOnlySettle, readAssistantOutput } from '../../engine/live-transcript-writer.ts'
@@ -622,7 +623,8 @@ function seedToolCall(action: InvestigatorAction, turn: number, index: number): 
 /**
  * The production `synthesize` port: `explore` opens the dirty-stack session over the shared step executor; each model
  * turn goes through the run's shared live turn driver (opened on the first turn, once exploration is bound). A turn the
- * driver refuses (operator limit, abort) throws, so the synthesizer reports the limit or surfaces the failure.
+ * budget does not pay for is `over_budget`; any other turn without a reply (deadline, abort, a provider failure) throws, so
+ * the synthesizer reports the limit or surfaces the failure.
  */
 export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
   let origin: string | null = null
@@ -633,7 +635,7 @@ export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
     session ??= openSeedSynthSession(host, origin, req)
     const { metrics } = session
     const spentBefore = metrics.costUsd
-    const actions = await session.driver({
+    const served = await session.driver({
       asset: session.asset,
       branchId: req.branchId,
       turn: req.turn,
@@ -642,14 +644,27 @@ export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
       signal: req.signal,
     })
     const spendUsd = metrics.costUsd - spentBefore
-    if (actions.length === 0)
-      throw new Error(
-        `SEED_SYNTH_TURN_UNSERVED: the live turn driver stopped (${metrics.terminationReason}, $${spendUsd})`,
-      )
+    if (isErr(served)) {
+      const { error } = served
+      switch (error.kind) {
+        case 'over_budget':
+          return err({ kind: 'over_budget' })
+        case 'stopped':
+          if (metrics.terminationReason === 'budget_exhausted') return err({ kind: 'over_budget' })
+          throw new Error(
+            `SEED_SYNTH_TURN_UNSERVED: the live turn driver stopped (${metrics.terminationReason}, $${spendUsd})`,
+          )
+        case 'provider_failed':
+          throw error.failure
+        default:
+          return assertNever(error, 'TurnFailure')
+      }
+    }
+    const actions = served.value
     const calls = actions
       .filter(action => !isTextOnlySettle(action))
       .map((action, i) => seedToolCall(action, req.turn, i))
-    return { text: readAssistantOutput(actions)?.text ?? '', calls, spendUsd }
+    return ok({ text: readAssistantOutput(actions)?.text ?? '', calls, spendUsd })
   }
   return {
     kind: 'available',

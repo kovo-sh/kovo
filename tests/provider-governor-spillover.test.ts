@@ -40,6 +40,7 @@ import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { granted } from './helpers/unlimited-spend.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -335,7 +336,7 @@ async function driverRig(t: TestContext, profileIds: readonly string[]) {
     }),
     ...{ checkRunLimit: () => null, assertRunLimit: () => undefined },
   })
-  const turn = (branchId: string, n = 1) => {
+  const turn = async (branchId: string, n = 1) => {
     const request: Option7TurnRequest = {
       asset: {
         ...{ assetId: 'asset', title: 'asset', score: 1 },
@@ -347,7 +348,9 @@ async function driverRig(t: TestContext, profileIds: readonly string[]) {
         { role: 'user', content: 'Dossier.' },
       ],
     }
-    return driver(request)
+    const result = await driver(request)
+    await servedBy(result)
+    return result
   }
   /** The persisted permit events, in grant order. */
   const permits = () =>

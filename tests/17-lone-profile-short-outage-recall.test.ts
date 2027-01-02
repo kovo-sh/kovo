@@ -13,7 +13,6 @@ import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { defaultMaxTransportRetries } from '../src/server/runtime/llm/provider-core-options.ts'
-import { ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer, SHELL } from './helpers/post-loop-close.ts'
@@ -23,6 +22,8 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { err } from '../src/server/core/fx/result.ts'
+import { providerFailureOf } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -136,25 +137,19 @@ describe('what spends the bounded re-sends of a lone profile', () => {
   ] as const)
     test(`${name} stay bounded, also after an outage`, async t => {
       const r = await turnOver(t, n => (n <= REFUSALS ? DOWN : fault))
-      await assert.rejects(
-        r.turn,
-        (err: unknown) => err instanceof ProviderFailureError && err.kind === kind,
-      )
+      assert.equal((await providerFailureOf(r.turn)).kind, kind)
       assert.equal(r.requests.length, REFUSALS + defaultMaxTransportRetries + 1)
     })
 
   test('a caller that allows no re-sends gets none, also for a refusal', async t => {
     const r = await turnOver(t, () => DOWN, HOUR_MS, 0)
-    await assert.rejects(
-      r.turn,
-      (err: unknown) => err instanceof ProviderFailureError && err.kind === 'server',
-    )
+    assert.equal((await providerFailureOf(r.turn)).kind, 'server')
     assert.equal(r.requests.length, 1)
   })
 
   test('an outage that never ends stops at the wall', async t => {
     const r = await turnOver(t, () => DOWN, 60_000)
-    assert.deepEqual([...(await r.turn)], [])
+    assert.deepEqual(await r.turn, err({ kind: 'stopped' }))
     assert.equal(r.metrics.terminationReason, 'timed_out')
   })
 })
