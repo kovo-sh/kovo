@@ -36,7 +36,8 @@ QUESTION. Judge from the recorded wire facts and the source code whether this is
 even when the application forgot its guards across the whole resource, or whether it is intentional sharing, a public or
 catalog lookup, or self-owned access.
 A restriction on a broader operation (such as full update or delete) does not by itself forbid a separate narrower endpoint \
-that updates a limited subset of fields or creates a new submission.
+that updates a limited subset of fields or creates a new submission, and creating a pending intake or request record that \
+changes no existing state and grants no access until it is approved is intentional onboarding or intake, not a boundary break.
 Read the handler that served the operation and everything on its call path, then how the same resource is read, changed and
 guarded elsewhere (sibling handlers on any transport, policies, middleware, query scopes, config). Then weigh:
 - Whose data or authority the exchange exposed or changed, and what gives this actor access to it: ownership, membership, a role,

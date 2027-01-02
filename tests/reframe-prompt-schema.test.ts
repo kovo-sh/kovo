@@ -70,12 +70,14 @@ test('1. the prompt defines each level once and presumes a missing guard in one 
   assert.match(prompt, /even when the application forgot its guards across the whole resource/)
 })
 
-test('the review question distinguishes restrictions on broader and narrower operations', () => {
+test('the review question separates broader from narrower operations and clears approval-gated intake', () => {
   const prompt = defenseAttorneySystemPromptOf()
   assert.ok(
     prompt.includes(
       'A restriction on a broader operation (such as full update or delete) does not by itself forbid ' +
-        'a separate narrower endpoint that updates a limited subset of fields or creates a new submission.',
+        'a separate narrower endpoint that updates a limited subset of fields or creates a new submission, ' +
+        'and creating a pending intake or request record that changes no existing state and grants no access ' +
+        'until it is approved is intentional onboarding or intake, not a boundary break.\n',
     ),
   )
 })
