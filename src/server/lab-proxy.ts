@@ -1,4 +1,5 @@
-import { chmodSync, chownSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, chownSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { awaitOriginRecovery, recordOriginBootFacts } from './boundary/transport/origin-recovery-probe.ts'
@@ -421,7 +422,7 @@ export function buildLabProxyRunArgs(input: LabProxyRunArgsInput): string[] {
 }
 
 /**
- * `mkdtemp` prefix of the proxy handshake dir whose deepest socket (a fork sinkhole's `f<6>/sink.sock`) still fits
+ * Path prefix of the proxy handshake dir whose deepest socket (a fork sinkhole's `f<6>/sink.sock`) still fits
  * AF_UNIX `sun_path`: under `baseDir` with the run slug, else without it, else under the short `/tmp`. Every choice
  * keeps `LAB_PROXY_DIR_PREFIX`, which the recorded-path cleanup (`safeRemoveLabTempDir`) matches on.
  */
@@ -432,9 +433,10 @@ function labProxyDirTemplate(baseDir: string, slug: string): string {
   return underBase.find(deepestSocketFits) ?? join('/tmp', LAB_PROXY_DIR_PREFIX)
 }
 
-/** Create the owner-only proxy handshake dir (socket + target file live here). */
+/** Create the owner-only proxy handshake dir (socket + target file live here). `onNamed` hears its path before it exists. */
 export function createLabProxyDir(
   runId: string,
+  onNamed: (dir: string) => void,
   containerUser = resolveLabContainerUser(),
   baseDir = tmpdir(),
 ): string {
@@ -449,14 +451,17 @@ export function createLabProxyDir(
     )
   }
   const slug = runId.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || 'run'
-  const dir = mkdtempSync(labProxyDirTemplate(baseDir, slug))
+  // Six characters, as the budget of the template counts them.
+  const dir = labProxyDirTemplate(baseDir, slug) + randomBytes(6).toString('base64url').slice(0, 6)
+  onNamed(dir)
+  mkdirSync(dir, { mode: 0o700 })
   chmodSync(dir, 0o700)
   if (hostUid === 0) {
     const [uidRaw, gidRaw] = containerUser.split(':')
     try {
       chownSync(dir, Number(uidRaw), Number(gidRaw))
     } catch (err) {
-      rmSync(dir, { recursive: true }) // no caller knows the dir yet
+      rmSync(dir, { recursive: true })
       throw err
     }
   }

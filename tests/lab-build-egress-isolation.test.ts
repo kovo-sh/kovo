@@ -55,6 +55,7 @@ function staged(t: TestContext, repo: string): string {
   const stage = stageSanitizedRepo(
     repo,
     'kovo-c58-build-ctx-',
+    () => {},
     scratch(t, 'kovo-c58-build-scratch-'),
   )
   return stage.dir

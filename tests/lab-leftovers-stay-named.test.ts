@@ -8,15 +8,18 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import type { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -284,6 +287,36 @@ putUp(crashed, ${JSON.stringify(RUN)}, { ...${state}, forwarder: new EventEmitte
       assert.equal(h.text().includes(proxyDir), locked)
     })
 
+  test('a failed boot keeps the name of a source copy that stayed', async t => {
+    let copy = ''
+    let unlock = () => {}
+    const docker: DockerRunner = async args => {
+      if (args[0] !== 'network' || args[1] !== 'create') return ''
+      copy = String((JSON.parse(h.text()) as Partial<LabRunRecord>).leftDirs?.[0])
+      unlock = lock(t, copy)
+      throw new Error('engine refused the network')
+    }
+    const h = harness(t, docker)
+    const repoDir = join(h.root, 'repo')
+    mkdirSync(repoDir)
+    const ambient = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_TMPDIR: h.root })
+    t.after(() => ambient[Symbol.dispose]())
+    const { supervisor } = h
+    const runner = new LabRunner({ docker, supervisor, listSqliteFiles: noSqliteSearch })
+    const labConfig = { enabled: true, image: 'node:24-bookworm-slim', startCommand: 'node a.js' }
+    await assert.rejects(
+      runner.startLabTarget({ runId: RUN, environment: 'local-lab', repoDir, labConfig }),
+      /engine refused the network/,
+    )
+    t.after(h.cleanup)
+    assert.ok(basename(copy).startsWith(LAB_PATHS.repoPrefix))
+    assert.ok(existsSync(copy) && h.text().includes(copy))
+    unlock()
+    await supervisor.recoverAll()
+    assert.ok(!existsSync(copy))
+    assert.equal(h.text(), '')
+  })
+
   test('the fork proxy of an attached run gives up its slot, not the name of its folder', async t => {
     t.mock.method(console, 'warn', () => undefined)
     const stack = await attachedStack(t, { user: '1000:1000' })
@@ -327,4 +360,49 @@ test('startup recovery names a corrupt record, leaves it, and recovers the other
     assert.ok(h.warned().includes(name), h.warned())
     assert.equal(readFileSync(join(h.stateDir, name), 'utf8'), text)
   }
+})
+
+test('startup recovery removes a half-written record only when no live process writes it', async t => {
+  const h = harness(t)
+  t.after(h.cleanup)
+  const NS = 'pid:[4026531836]'
+  const [dead, live, recycled] = [4_001, 4_002, 4_003]
+  // The real writer, killed before its rename: the name of each file is the one it gives.
+  const names = new Map<string, string>()
+  const halfWrite = (what: string, pid: number, pidNs: string) => {
+    const before = new Set(existsSync(h.stateDir) ? readdirSync(h.stateDir) : [])
+    mkdirSync(h.path, { recursive: true }) // the rename onto a folder fails
+    const unlink = t.mock.method(fs, 'unlinkSync', () => {})
+    syncBuiltinESMExports()
+    assert.throws(() => h.write({ pid, pidNs, pidStartTime: '77' }))
+    unlink.mock.restore()
+    syncBuiltinESMExports()
+    rmSync(h.path, { recursive: true })
+    const [name = ''] = readdirSync(h.stateDir).filter(n => n.endsWith('.tmp') && !before.has(n))
+    names.set(name, what)
+    return join(h.stateDir, name)
+  }
+  halfWrite('dead', dead, NS)
+  halfWrite('live', live, NS)
+  halfWrite('recycled pid', recycled, NS)
+  halfWrite('other namespace', dead, 'pid:[1]')
+  const old = halfWrite('other namespace, old', dead, 'pid:[1]')
+  const unnamed = ['new', 'old'].map(age => {
+    const name = `.run-a-0123abcd.json.${age}.tmp`
+    writeFileSync(join(h.stateDir, name), '{')
+    names.set(name, `no writer, ${age}`)
+    return join(h.stateDir, name)
+  })
+  for (const path of [old, unnamed[1]!]) utimesSync(path, 1, 1)
+  await new ContainerSupervisor({
+    ...{ docker: async () => '', stateDir: h.stateDir, env: {}, ownerPid: 4_004, ownerPidNs: NS },
+    isPidAlive: pid => pid !== dead,
+    readPidStartTime: pid => (pid === live ? '77' : '78'),
+  }).recoverAll()
+  assert.deepEqual(
+    readdirSync(h.stateDir)
+      .map(name => names.get(name))
+      .sort(),
+    ['live', 'no writer, new', 'other namespace'],
+  )
 })

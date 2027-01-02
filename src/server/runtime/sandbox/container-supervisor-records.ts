@@ -37,12 +37,19 @@ export function labRunRecordPath(stateDir: string, runId: string): string {
   return join(stateDir, labRunRecordFileName(runId))
 }
 
-export function writeLabRunRecord(stateDir: string, record: LabRunRecord): void {
+/** `writer` is the process that writes: the record's owner, unless the record is disowned. */
+export function writeLabRunRecord(
+  stateDir: string,
+  record: LabRunRecord,
+  writer: Pick<LabRunRecord, 'pid' | 'pidNs' | 'pidStartTime'> = record,
+): void {
   validateLabRunId(record.runId)
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   chmodSync(stateDir, 0o700)
   const target = labRunRecordPath(stateDir, record.runId)
-  const tmpPath = join(stateDir, `.${basename(target)}.${randomUUID()}.tmp`)
+  // The name says who writes: a half-written body cannot. `halfWrittenRecord` reads it back.
+  const by = `${writer.pid}.${writer.pidNs ?? ''}.${writer.pidStartTime ?? ''}`
+  const tmpPath = join(stateDir, `.${basename(target)}.${by}.${randomUUID()}.tmp`)
   writeFileSync(
     tmpPath,
     `${JSON.stringify({ ...record, version: 1, updatedAt: Date.now() }, null, 2)}\n`,
@@ -68,6 +75,39 @@ export function removeLabRunRecord(stateDir: string, runId: string): void {
     unlinkSync(labRunRecordPath(stateDir, runId))
   } catch {
     // Idempotent: no record is a success.
+  }
+}
+
+/** A record that was written but not yet renamed, and the process that wrote it. */
+interface HalfWrittenLabRunRecord {
+  entry: string
+  writer: { pid: number; pidNs: string | null; startTime: string | null; createdAtMs: number }
+}
+
+function halfWrittenRecord(stateDir: string, entry: string): HalfWrittenLabRunRecord | null {
+  if (!entry.startsWith('.') || !entry.includes('.json.') || !entry.endsWith('.tmp')) return null
+  const st = lstatSync(join(stateDir, entry), { throwIfNoEntry: false })
+  if (!st?.isFile()) return null
+  // Older names carry no writer. Read this way they give a foreign pid namespace, so only their age frees them.
+  const [pid, pidNs, startTime] = entry.split('.').slice(-5)
+  return {
+    entry,
+    writer: {
+      pid: Number(pid) || 1,
+      pidNs: pidNs || null,
+      startTime: startTime || null,
+      createdAtMs: st.mtimeMs,
+    },
+  }
+}
+
+export function removeHalfWrittenLabRunRecord(stateDir: string, entry: string): void {
+  try {
+    unlinkSync(join(stateDir, entry))
+  } catch (err) {
+    console.warn(
+      `[container-supervisor] half-written lab state record ${entry} not removed: ${String(err)}`,
+    )
   }
 }
 
@@ -199,6 +239,8 @@ export interface TrustedLabRunRecordScan {
   records: Array<{ entry: string; text: string }>
   /** Refused paths with a structured reason (directory-level refusal uses `entry: '.'`). */
   refused: Array<{ entry: string; reason: LabStateTrustReason }>
+  /** Left by a killed writer, or about to be renamed by a live one. */
+  halfWritten: HalfWrittenLabRunRecord[]
 }
 
 /**
@@ -206,7 +248,7 @@ export interface TrustedLabRunRecordScan {
  * foreign-owned, or world-writable, and refusing any individual untrusted record fail-closed.
  */
 export function scanTrustedLabRunRecords(stateDir: string): TrustedLabRunRecordScan {
-  const out: TrustedLabRunRecordScan = { records: [], refused: [] }
+  const out: TrustedLabRunRecordScan = { records: [], refused: [], halfWritten: [] }
   let dirStat: Stats
   try {
     dirStat = lstatSync(stateDir)
@@ -226,6 +268,8 @@ export function scanTrustedLabRunRecords(stateDir: string): TrustedLabRunRecordS
     return out
   }
   for (const entry of entries) {
+    const half = halfWrittenRecord(stateDir, entry)
+    if (half) out.halfWritten.push(half)
     if (!entry.endsWith('.json')) continue
     const result = readTrustedLabRunRecordText(join(stateDir, entry))
     if (result.ok) out.records.push({ entry, text: result.text })
