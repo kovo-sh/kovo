@@ -27,13 +27,11 @@ import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
-import {
-  planProveWebsocket,
-  ProveWsRequestError,
-} from '../src/server/verify/coding-prove/prove-ws-external.ts'
+import { planProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { wsResolver } from './helpers/ws-handle-resolver.ts'
+import { assertFailure, valueOf } from './helpers/result-arms.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-c38-9d1e7a4f2b'
@@ -339,25 +337,23 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
     canaryOrigins: new Set<string>(),
     uncoveredOrigins: new Set<string>(),
   }
-  assert.throws(
-    () => planProveWebsocket({ url: 'ftp://127.0.0.1/graphql' }, scope, wsResolver()),
-    (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
-  )
+  const ftp = planProveWebsocket({ url: 'ftp://127.0.0.1/graphql' }, scope, wsResolver())
+  assertFailure(ftp, 'invalid_request', /^kovo\.ws: unsupported scheme "ftp:"$/)
   // The gateway of a lab whose scan does not cover it: refused like any other address, and named as the project's own.
   const uncovered = { ...scope, uncoveredOrigins: new Set(['http://gateway.test:8000']) }
-  assert.throws(
-    () => planProveWebsocket({ url: 'ws://gateway.test:8000/realtime' }, uncovered, wsResolver()),
-    (err: unknown) =>
-      err instanceof ProveWsRequestError &&
-      err.code === 'off_scope' &&
-      err.message.includes('is an address of this project, but this run does not cover it'),
+  assertFailure(
+    planProveWebsocket({ url: 'ws://gateway.test:8000/realtime' }, uncovered, wsResolver()),
+    'off_scope',
+    /is an address of this project, but this run does not cover it/,
   )
   // A GraphQL dialect name is a plain subprotocol offer: the script's frames go out verbatim, no host plan.
   assert.deepEqual(
-    planProveWebsocket(
-      { url: '/graphql', protocol: 'graphql-ws', initMessage: { type: 'connection_init' } },
-      scope,
-      wsResolver(),
+    valueOf(
+      planProveWebsocket(
+        { url: '/graphql', protocol: 'graphql-ws', initMessage: { type: 'connection_init' } },
+        scope,
+        wsResolver(),
+      ),
     ),
     {
       origin: lb.origin,
@@ -369,10 +365,12 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
     },
   )
   // untilFirstNext rides only the broker GraphQL-over-WS conversation: without a subscribe frame it fails closed.
-  assert.throws(
-    () => planProveWebsocket({ url: '/graphql', untilFirstNext: true }, scope, wsResolver()),
-    (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
+  const frameless = planProveWebsocket(
+    { url: '/graphql', untilFirstNext: true },
+    scope,
+    wsResolver(),
   )
+  assertFailure(frameless, 'invalid_request', /untilFirstNext needs subscribeMessage/)
 
   const counted: string[] = []
   const portless = hostFor(lb.origin, reportingSend([]), { onCounter: n => counted.push(n) })

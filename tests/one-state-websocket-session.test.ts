@@ -12,6 +12,7 @@ import { setImmediate as turn } from 'node:timers/promises'
 
 import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { assertFailure, failureOf, valueOf } from './helpers/result-arms.ts'
 
 const TEST_OPTS = { timeout: 5_000 }
 const BUDGET = 1024
@@ -69,7 +70,7 @@ async function until(done: () => boolean, t: TestContext): Promise<void> {
 /** Write `frames` in one chunk behind a marker message, and read that marker: the rest is then received, unread. */
 async function deliver(session: WebSocketSession, peer: Socket, ...frames: Buffer[]) {
   peer.write(Buffer.concat([frame(TEXT, 'marker'), ...frames]))
-  assert.equal((await session.nextMessage(2_000))?.text, 'marker')
+  assert.equal(valueOf(await session.nextMessage(2_000))?.text, 'marker')
 }
 
 const codeOf = (err: Error | undefined): unknown => (err as NodeJS.ErrnoException | undefined)?.code
@@ -86,7 +87,7 @@ test(
     await until(() => session.socketError !== undefined, t)
     assert.equal(codeOf(session.socketError), 'ECONNRESET')
     assert.deepEqual(session.closeInfo, { code: 4001, reason: 'bye' })
-    assert.equal(await session.nextMessage(50), null)
+    assert.equal(valueOf(await session.nextMessage(50)), null)
   },
 )
 
@@ -94,7 +95,7 @@ test('a reset wakes the waiting read, which ends without an error', TEST_OPTS, a
   const { session, peer } = await open(t)
   const read = session.nextMessage(4_000)
   peer.resetAndDestroy()
-  assert.equal(await read, null)
+  assert.equal(valueOf(await read), null)
   assert.equal(codeOf(session.socketError), 'ECONNRESET')
   assert.deepEqual(session.closeInfo, { code: null, reason: null })
 })
@@ -111,7 +112,7 @@ test(
     assert.equal(session.undeliveredBytes, 'unread'.length + 0x0800)
     assert.deepEqual(session.closeInfo, { code: 4002, reason: 'done' })
     assert.equal(session.socketError, undefined)
-    await assert.rejects(session.nextMessage(50), { name: 'WebSocketBudgetError' })
+    assert.equal(failureOf(await session.nextMessage(50)).kind, 'byte_budget')
   },
 )
 
@@ -122,18 +123,18 @@ test(
     const waiting = await open(t)
     const read = waiting.session.nextMessage(4_000)
     waiting.peer.write(Buffer.concat([closeFrame(4003, 'first'), frame(TEXT, 'late')]))
-    assert.equal((await read)?.text, 'late')
+    assert.equal(valueOf(await read)?.text, 'late')
 
     const idle = await open(t)
     idle.peer.write(Buffer.concat([closeFrame(4003, 'first'), frame(TEXT, 'late')]))
     await until(() => !idle.session.isOpen, t)
-    assert.equal(await idle.session.nextMessage(50), null)
+    assert.equal(valueOf(await idle.session.nextMessage(50)), null)
     // Later bytes are still read, and a second close frame replaces the first.
     idle.peer.write(closeFrame(4004, 'second'))
     await until(() => idle.session.closeInfo.code === 4004, t)
     assert.deepEqual(idle.session.closeInfo, { code: 4004, reason: 'second' })
-    assert.equal((await idle.session.nextMessage(50))?.text, 'late')
-    assert.equal(await idle.session.nextMessage(50), null)
+    assert.equal(valueOf(await idle.session.nextMessage(50))?.text, 'late')
+    assert.equal(valueOf(await idle.session.nextMessage(50)), null)
   },
 )
 
@@ -142,9 +143,9 @@ test('a reset, then a violation read from the queue: both are reported', TEST_OP
   await deliver(session, peer, frame(CONTINUATION, 'orphan'))
   peer.resetAndDestroy()
   await until(() => session.socketError !== undefined, t)
-  await assert.rejects(session.nextMessage(50), OUT_OF_SEQUENCE)
+  assertFailure(await session.nextMessage(50), 'frame_protocol', OUT_OF_SEQUENCE)
   assert.equal(codeOf(session.socketError), 'ECONNRESET')
-  await assert.rejects(session.nextFrame(50), OUT_OF_SEQUENCE)
+  assertFailure(await session.nextFrame(50), 'frame_protocol', OUT_OF_SEQUENCE)
 })
 
 test(
@@ -163,12 +164,13 @@ test(
       await turn()
       await session.sendText('x')
     }
-    const failed = await session.nextMessage(50).catch((err: unknown) => err)
+    const failed = failureOf(await session.nextMessage(50))
     assert.equal(session.socketError, undefined, 'the violation came first')
     await until(() => session.socketError !== undefined, t)
     assert.equal(codeOf(session.socketError), 'EPIPE')
-    assert.match(String(failed), OUT_OF_SEQUENCE)
-    await assert.rejects(session.nextFrame(50), err => err === failed)
+    assert.equal(failed.kind, 'frame_protocol')
+    assert.match(failed.message, OUT_OF_SEQUENCE)
+    assert.equal(failureOf(await session.nextFrame(50)), failed)
   },
 )
 
@@ -180,8 +182,8 @@ test(
     await deliver(session, peer, frame(TEXT, 'kept'), frame(CONTINUATION, 'orphan'))
     session.close()
     assert.equal(session.isOpen, false)
-    assert.equal((await session.nextMessage(50))?.text, 'kept')
-    await assert.rejects(session.nextMessage(50), OUT_OF_SEQUENCE)
+    assert.equal(valueOf(await session.nextMessage(50))?.text, 'kept')
+    assertFailure(await session.nextMessage(50), 'frame_protocol', OUT_OF_SEQUENCE)
     assert.deepEqual(session.closeInfo, { code: null, reason: null })
     assert.equal(session.socketError, undefined)
     await assert.rejects(session.sendText('x'), /session is closed/)
@@ -192,7 +194,7 @@ test("the client's own close ends a waiting read", TEST_OPTS, async t => {
   const { session } = await open(t)
   const read = session.nextMessage(4_000)
   session.close()
-  assert.equal(await read, null)
+  assert.equal(valueOf(await read), null)
   assert.equal(session.socketError, undefined)
 })
 
@@ -202,12 +204,12 @@ test(
   async t => {
     const { session, peer } = await open(t)
     await deliver(session, peer, frame(0x2, 'one-', false))
-    assert.equal(await session.nextMessage(20), null)
+    assert.equal(valueOf(await session.nextMessage(20)), null)
     peer.write(Buffer.concat([frame(CONTINUATION, 'two'), closeFrame(1000, '')]))
     await until(() => !session.isOpen, t)
-    const message = await session.nextMessage(50)
+    const message = valueOf(await session.nextMessage(50))
     assert.deepEqual([message?.opcode, message?.text], ['binary', 'one-two'])
-    assert.equal(await session.nextMessage(50), null)
+    assert.equal(valueOf(await session.nextMessage(50)), null)
   },
 )
 
@@ -219,17 +221,17 @@ test('fragments count against the budget until their message is whole', TEST_OPT
   // Two messages of 1,000 bytes: the second fits only because the first one's bytes were given back.
   for (let round = 0; round < 2; round += 1) {
     await deliver(session, peer, frame(TEXT, part, false), ...parts(4, false))
-    assert.equal(await session.nextMessage(20), null)
+    assert.equal(valueOf(await session.nextMessage(20)), null)
     peer.write(Buffer.concat(parts(5, true)))
-    assert.equal((await session.nextMessage(2_000))?.text, part.repeat(10))
+    assert.equal(valueOf(await session.nextMessage(2_000))?.text, part.repeat(10))
   }
   // Ten fragments held by a read that ended, then one more: over the budget.
   await deliver(session, peer, frame(TEXT, part, false), ...parts(8, false))
-  assert.equal(await session.nextMessage(20), null)
+  assert.equal(valueOf(await session.nextMessage(20)), null)
   peer.write(Buffer.concat(parts(2, false)))
   await until(() => session.undeliveredBytes > 0, t)
   assert.equal(session.undeliveredBytes, 1_100)
-  await assert.rejects(session.nextMessage(50), { name: 'WebSocketBudgetError' })
+  assert.equal(failureOf(await session.nextMessage(50)).kind, 'byte_budget')
 })
 
 test(
@@ -243,12 +245,13 @@ test(
       ...[frame(TEXT, 'one-', false), frame(TEXT, 'intruder'), frame(CONTINUATION, 'two')],
       frame(CONTINUATION, 'orphan'),
     )
-    const failed = await session.nextMessage(50).catch((err: unknown) => err)
-    assert.match(String(failed), OUT_OF_SEQUENCE)
+    const failed = failureOf(await session.nextMessage(50))
+    assert.equal(failed.kind, 'frame_protocol')
+    assert.match(failed.message, OUT_OF_SEQUENCE)
     assert.equal(session.isOpen, false)
-    assert.equal((await session.nextMessage(50))?.text, 'one-two')
+    assert.equal(valueOf(await session.nextMessage(50))?.text, 'one-two')
     // The second violation reports the first one's error.
-    await assert.rejects(session.nextMessage(50), err => err === failed)
-    await assert.rejects(session.nextMessage(50), err => err === failed)
+    assert.equal(failureOf(await session.nextMessage(50)), failed)
+    assert.equal(failureOf(await session.nextMessage(50)), failed)
   },
 )

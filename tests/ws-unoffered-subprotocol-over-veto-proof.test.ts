@@ -12,6 +12,7 @@ import { test } from 'node:test'
 
 import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const HARD_CODED = 'acme.chat.v3'
 
@@ -62,6 +63,6 @@ test('a hard-coded subprotocol refuses a bare script actionably; offering it kee
 
   const offered = await connect([HARD_CODED])
   assert.deepEqual(offered.handshake.verdict, { kind: 'accepted', subprotocol: HARD_CODED })
-  const frame = await offered.nextMessage(2_000)
+  const frame = valueOf(await offered.nextMessage(2_000))
   assert.equal(frame?.text, '{"tenant":"other"}')
 })

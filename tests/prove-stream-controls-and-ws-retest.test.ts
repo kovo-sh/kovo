@@ -299,6 +299,22 @@ describe('a failed anonymous replay is typed and retried', () => {
     assert.equal(h.state.exchanges.at(-1)?.actorPersona, 'anonymous')
   })
 
+  test('a replay the host cannot plan sends nothing and names the refusal', async () => {
+    const h = harness({})
+    await runProveWebsocket(h.core, ['alice', { url: '/graphql', messages: [INIT] }], h.state)
+    const probe = h.state.exchanges[0]!
+    const unplanned = async (over: Partial<typeof h.core>, code: string) => {
+      const core = { ...h.core, ...over }
+      await ensureAnonControl(core, h.state, probe, { placement: 'any', keepSecrets: [] })
+      assert.equal(h.counters.get(`coding_prove.anon_control_failed.code.${code}`), 1)
+    }
+    await unplanned({ ws: { kind: 'unavailable', reason: 'no broker' } }, 'ws_unavailable')
+    await unplanned({ allowedOrigins: new Set() }, 'ws_off_scope')
+    assert.equal(h.counters.get('coding_prove.anon_control_failed.transport'), 2)
+    assert.equal(h.counters.get('coding_prove.anon_control_failed.error'), undefined)
+    assert.equal(h.wsCalls.length, 1, 'only the probe was sent')
+  })
+
   const NO_UPGRADE_ANSWER: Partial<BrokerWebsocketResult> = {
     ...{ connected: false, upgradeStatus: null, upgradeHeaders: recordedWsHeaders(), frames: [] },
     error: 'connect ECONNREFUSED',

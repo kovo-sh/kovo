@@ -86,8 +86,6 @@ const LISTED: readonly string[] = [
   'UnansweredChangeError',
   'UnprovenSessionHeadersError',
   'V9BrokerPolicyRejection',
-  'WebSocketBudgetError',
-  'WebSocketFrameError',
   'WorkerSandboxStartupError',
 ]
 
