@@ -21,7 +21,10 @@ import {
   recordedReadsCapsuleOf,
   streamRunWireSummaries,
 } from '../src/server/verify/leads/run-wire-rows.ts'
-import { priorRunExchangesOf, probeReachOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import {
+  priorRunExchangesOf,
+  probeReachOf,
+} from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -147,7 +150,13 @@ describe('an answer a prove round sealed', () => {
     ...{ actorTenant: 'org-a', isAnonymous: false },
     ...over,
   })
-  const probe = fact({ exchangeId: 'p', seq: 2, method: 'GET', path: DOC, actorPersona: 'member_b' })
+  const probe = fact({
+    exchangeId: 'p',
+    seq: 2,
+    method: 'GET',
+    path: DOC,
+    actorPersona: 'member_b',
+  })
   const bytes = (body: Buffer, truncated = false): Partial<KisFact> => ({
     responseBody: body.toString(),
     responseBinary: { bodyBase64: body.toString('base64'), truncated },
