@@ -458,7 +458,8 @@ const SAME_REQUEST = ['origin', 'object', 'operation', 'requestPlane'] as const
 
 /**
  * A refusal the run may skip: one by status (`401` / `403` or another clean `4xx`). A redirect to sign-in may follow a
- * committed write, so it counts only for a cited control's own request, which the bracket shows to change nothing.
+ * committed write, so it counts only for a decoded read (the sign-in wall of a page) or for a cited control's own request,
+ * which the bracket shows to change nothing.
  */
 export function refusedUnchanged(
   p: FactEvidenceProjection,
@@ -467,7 +468,7 @@ export function refusedUnchanged(
 ): boolean {
   if (!cleanlyRefused(p, x)) return false
   const o = foldSealedOutcome(p.view, x.ref)
-  if (o.kind !== 'denied' || o.outcome.kind !== 'redirect') return true
+  if (o.kind !== 'denied' || o.outcome.kind !== 'redirect' || isDecodedRead(p, x)) return true
   return controls.some(
     c =>
       isCreditedAnonDenial(p, c) &&
