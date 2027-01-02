@@ -334,18 +334,15 @@ export function sweptRecordOf(
   render: SweptRender,
   tag: string,
 ): BrowserAttestationRecord {
+  const { persona, finalPageUrl, attestationNonce, startedAtMs, endedAtMs } = render
   const rec: BrowserAttestationRecord = Object.freeze({
     ...render.attestation,
+    ...{ persona, finalPageUrl, attestationNonce, startedAtMs, endedAtMs },
     navigationId: `${state.session}:sweep:${tag}`,
     committedUrls: [render.url] as const,
-    finalPageUrl: render.finalPageUrl,
     entry: 'visit',
     stepsCarryNonce: false,
-    persona: render.persona,
     roleTag: tag,
-    attestationNonce: render.attestationNonce,
-    startedAtMs: render.startedAtMs,
-    endedAtMs: render.endedAtMs,
     priorExchangeCount: render.priorExchangeCount,
   })
   return recordNavigationSubresources(rec, render.subresources)
@@ -693,26 +690,28 @@ export async function observedVisitOf(
       return { kind: 'unrun', reason: 'visit_aborted' }
     case 'loaded': {
       const { documentLoad, startedAtMs, endedAtMs, attestation, hydration, subresources } = visit
-      const served = documentLoad.status >= 200 && documentLoad.status < 300
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
-      if (!served || !onPage(documentLoad.finalUrl))
+      if (!isHttp2xx(documentLoad.status) || !onPage(documentLoad.finalUrl))
         return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
       const at = { persona, url, documentLoad, startedAtMs, endedAtMs, priorExchangeCount }
       const facts = { ...at, attestation, subresources, attestationNonce: nonce }
       const render = { ...facts, finalPageUrl: visit.finalUrl }
-      const { callbackCount } = attestation
       switch (hydration.kind) {
-        case 'quiesced':
+        case 'quiesced': {
+          const { callbackCount } = attestation
           return callbackCount > 0 || attestation.binding.kind === 'attached'
             ? { kind: 'observed', render, callbackCount }
             : { kind: 'unrun', reason: 'binding_unattached' }
+        }
         case 'dom_idle_network_unobserved':
         case 'budget_exhausted':
-        case 'unreadable':
+        case 'unreadable': {
+          const { callbackCount } = attestation
           return callbackCount > 0
             ? { kind: 'observed', render, callbackCount }
             : { kind: 'unrun', reason: 'hydration_unsettled' }
+        }
         default:
           return assertNever(hydration, 'RuntimeBrowserHydration')
       }

@@ -72,7 +72,12 @@ function browserOf(landing: Landing, callbackCount = 0, status = 200) {
         const finalUrl = landing(new URL(url))
         return {
           ...{ kind: 'loaded', hydration: QUIESCED_HYDRATION, wire: [], finalUrl },
-          ...{ documentLoad: { finalUrl, status }, startedAtMs: 4, endedAtMs: 5, subresources: null },
+          ...{
+            documentLoad: { finalUrl, status },
+            startedAtMs: 4,
+            endedAtMs: 5,
+            subresources: null,
+          },
           attestation: attestationOf(finalUrl, callbackCount),
         }
       },

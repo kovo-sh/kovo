@@ -349,7 +349,10 @@ describe('cross-principal render sweep', () => {
       assert.ok(counters.every(c => c.startsWith(name)))
       return { kept: twins?.of('bob').size, reasons: counters.map(c => c.slice(name.length)) }
     }
-    assert.deepEqual(await dropped(), { kept: 1, reasons: ['wire_unsafe_method', 'visit_failed.browser_error'] })
+    assert.deepEqual(await dropped(), {
+      kept: 1,
+      reasons: ['wire_unsafe_method', 'visit_failed.browser_error'],
+    })
     assert.deepEqual(await dropped(() => 0), { kept: 0, reasons: ['budget_exhausted'] })
     assert.deepEqual(await dropped(() => null), { kept: 0, reasons: ['round_clock_unarmed'] })
   })
