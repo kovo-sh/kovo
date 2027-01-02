@@ -102,7 +102,8 @@ test('"Load older" that fails is said, and the next try clears it', async t => {
   const { storage, runId, open } = await scanned(t)
   // The page opens with the newest events only, so the ones before these are left to load.
   storage.client.exec('BEGIN')
-  for (let n = 1; n <= MAX_CLIENT_RUN_EVENTS; n += 1) storage.event(runId, 'broker.allowed', `Allowed ${n}`, {})
+  for (let n = 1; n <= MAX_CLIENT_RUN_EVENTS; n += 1)
+    storage.event(runId, 'broker.allowed', `Allowed ${n}`, {})
   storage.client.exec('COMMIT')
   const page = await open('view=activity')
   await settle(600)

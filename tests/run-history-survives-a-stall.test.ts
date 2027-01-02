@@ -10,7 +10,10 @@ import { Readable } from 'node:stream'
 import test, { type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { answer, openPage, settle } from './helpers/web-page.ts'
-import { historyBackfillNotice, hydrateHistoricalEvents } from '../src/components/run/history-backfill.ts'
+import {
+  historyBackfillNotice,
+  hydrateHistoricalEvents,
+} from '../src/components/run/history-backfill.ts'
 import { eventsResponse } from '../src/actions/run-events.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { runProjectionRpc } from '../src/server/app/rpc/run-projection.ts'
@@ -32,7 +35,8 @@ async function activityAfter(t: TestContext, quietMs: number) {
     const { store } = runtime
     const { runId } = await setupApprovedRun(store, {})
     store.client.exec('BEGIN')
-    for (let n = 1; n <= EVENTS; n += 1) store.event(runId, 'broker.allowed', `Allowed request ${n}.`, {})
+    for (let n = 1; n <= EVENTS; n += 1)
+      store.event(runId, 'broker.allowed', `Allowed request ${n}.`, {})
     store.client.exec('COMMIT')
     const ids = store.eventsAfter(runId, 0, EVENTS * 2).map(event => event.id)
 
@@ -78,8 +82,14 @@ async function activityAfter(t: TestContext, quietMs: number) {
       const shown = page.text()
       const loaded = Number(/Showing the latest ([\d,]+) of/.exec(shown)?.[1]?.replaceAll(',', ''))
       assert.ok(loaded > 0, shown)
-      const newestRow = Math.max(...[...shown.matchAll(/Allowed request (\d+)\./g)].map(m => Number(m[1])))
-      assert.equal(newestRow, EVENTS, `the newest event is listed; "the latest ${loaded}" end at request ${newestRow}`)
+      const newestRow = Math.max(
+        ...[...shown.matchAll(/Allowed request (\d+)\./g)].map(m => Number(m[1])),
+      )
+      assert.equal(
+        newestRow,
+        EVENTS,
+        `the newest event is listed; "the latest ${loaded}" end at request ${newestRow}`,
+      )
       // "The latest N" are the newest N of the log: what comes next is right before them, so nothing is skipped.
       await page.click('Load older')
       assert.equal(askedBefore.at(-1), ids.at(-loaded))
@@ -105,7 +115,10 @@ test('a history that stops early keeps the newest events and says where it stopp
       readPage: async ({ beforeId, limit }, signal) => {
         calls += 1
         if (calls === 2) return second(signal)
-        const events = Array.from({ length: limit }, (_, i) => ({ id: beforeId - limit + i, kind: 'k' }))
+        const events = Array.from({ length: limit }, (_, i) => ({
+          id: beforeId - limit + i,
+          kind: 'k',
+        }))
         return { events, hasMore: true, oldestId: events[0]!.id }
       },
       onBatch: batch => void loaded.unshift(...batch.map(event => event.id)),
@@ -114,20 +127,27 @@ test('a history that stops early keeps the newest events and says where it stopp
     assert.equal(loaded.at(-1), 5000, 'the history touches the cursor the live stream resumes at')
     assert.equal(loaded[0], outcome.reachedId)
     assert.equal(loaded.length, 5000 - outcome.reachedId + 1, 'no hole')
-    return { status: outcome.status, notice: historyBackfillNotice(outcome) ?? '', from: outcome.reachedId }
+    return {
+      status: outcome.status,
+      notice: historyBackfillNotice(outcome) ?? '',
+      from: outcome.reachedId,
+    }
   }
   const failed = await load(() => Promise.reject(new TypeError('Failed to fetch')))
   assert.equal(failed.status, 'failed')
   assert.ok(failed.notice.includes(`before #${failed.from} could not be loaded`), failed.notice)
 
-  const silent = await load(signal => new Promise((_, reject) => {
-    // `AbortSignal.timeout` alone does not keep Node alive; a pending request would.
-    const pending = setInterval(() => {}, 1000)
-    signal.addEventListener('abort', () => {
-      clearInterval(pending)
-      reject(signal.reason)
-    })
-  }))
+  const silent = await load(
+    signal =>
+      new Promise((_, reject) => {
+        // `AbortSignal.timeout` alone does not keep Node alive; a pending request would.
+        const pending = setInterval(() => {}, 1000)
+        signal.addEventListener('abort', () => {
+          clearInterval(pending)
+          reject(signal.reason)
+        })
+      }),
+  )
   assert.equal(silent.status, 'timeout')
   assert.ok(silent.notice.includes(`stopped at #${silent.from}`), silent.notice)
 })

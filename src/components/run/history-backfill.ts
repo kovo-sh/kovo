@@ -39,7 +39,10 @@ export async function hydrateHistoricalEvents(
     signal: AbortSignal
     maxEvents: number
     /** Must reject once `signal` aborts. */
-    readPage: (page: { beforeId: number; limit: number }, signal: AbortSignal) => Promise<HistoryPage>
+    readPage: (
+      page: { beforeId: number; limit: number },
+      signal: AbortSignal,
+    ) => Promise<HistoryPage>
     onBatch: (batch: RunEvent[]) => void
     /** Malformed historical events, kept out of the batch. */
     onQuarantine: (samples: QuarantineSample[]) => void
@@ -47,14 +50,21 @@ export async function hydrateHistoricalEvents(
 ): Promise<HistoryBackfillOutcome> {
   let reachedId = 0
   let remaining = opts.maxEvents
-  const outcome = (status: HistoryBackfillStatus): HistoryBackfillOutcome => ({ status, targetCursor, reachedId })
+  const outcome = (status: HistoryBackfillStatus): HistoryBackfillOutcome => ({
+    status,
+    targetCursor,
+    reachedId,
+  })
   while (remaining > 0) {
     if (opts.signal.aborted) return outcome('cancelled')
     const wait = AbortSignal.timeout(HISTORY_PAGE_WAIT_MS)
     let page: HistoryPage
     try {
       page = await opts.readPage(
-        { beforeId: reachedId || targetCursor + 1, limit: Math.min(HISTORY_PAGE_EVENTS, remaining) },
+        {
+          beforeId: reachedId || targetCursor + 1,
+          limit: Math.min(HISTORY_PAGE_EVENTS, remaining),
+        },
         AbortSignal.any([opts.signal, wait]),
       )
     } catch {
