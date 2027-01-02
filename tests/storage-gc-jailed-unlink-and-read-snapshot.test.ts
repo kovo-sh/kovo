@@ -24,6 +24,7 @@ import {
   ORPHAN_SWEEP_WALK_MAX_ENTRIES,
   TTL_TEMP_PURGE_WALK_MAX_ENTRIES,
 } from '../src/server/core/budgets/run-safety-budgets-storage.ts'
+import { hiddenText } from '../src/server/core/redact/hidden-text.ts'
 import { isEligibleForArtifactTtlPurge } from '../src/server/run-status.ts'
 import { purgeExpiredArtifacts } from '../src/server/storage/artifact-ttl.ts'
 import type { ArtifactTtlPurgeRequest } from '../src/server/storage/artifact-ttl.ts'
@@ -143,7 +144,7 @@ test('TTL purge computes evidence protection inside the delete transaction (late
     realTransaction(() => {
       if (!cited && options?.behavior === 'immediate') {
         cited = true
-        store.message(seeded.runId, 'thread-late', 'worker', 'late citation', undefined, [
+        store.message(seeded.runId, 'thread-late', 'worker', hiddenText`late citation`, undefined, [
           seeded.evidenceId,
         ])
       }
@@ -161,7 +162,7 @@ test('TTL purge: a corrupt citation in any run rolls back every evidence delete 
   const now = Date.now()
   const healthy = seedRun(store, now)
   const corrupt = seedRun(store, now)
-  store.message(corrupt.runId, 'thread-corrupt', 'worker', 'corrupt citation', undefined, ['x'])
+  store.message(corrupt.runId, 'thread-corrupt', 'worker', hiddenText`corrupt citation`, undefined, ['x'])
   store.flushNow()
   store.client
     .prepare('UPDATE messages SET evidence_ids = ? WHERE run_id = ?')

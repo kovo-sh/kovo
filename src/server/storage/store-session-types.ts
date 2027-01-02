@@ -397,17 +397,24 @@ export interface PendingExchangeWrite {
 
 export type StoreDb = ReturnType<typeof drizzle>
 
-/** An answer of the model is stored only with its secrets hidden. What the operator typed is stored as typed. */
+/** Every message is stored only with its secrets hidden, except that what the operator typed is stored as typed. */
 export type MessageArgs =
   | [runId: string, threadId: string, role: 'coordinator', content: HiddenText, replyTo: string]
   | [
       runId: string,
       threadId: string,
-      role: 'operator' | 'worker' | 'kovo',
+      role: 'worker' | 'kovo',
+      content: HiddenText,
+      replyTo?: string | undefined,
+      evidenceIds?: string[] | undefined,
+    ]
+  | [
+      runId: string,
+      threadId: string,
+      role: 'operator',
       content: string,
       replyTo?: string | undefined,
       evidenceIds?: string[] | undefined,
-      secrets?: readonly NamedSecret[] | undefined,
     ]
 
 /**

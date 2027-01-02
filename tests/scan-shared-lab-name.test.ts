@@ -17,6 +17,7 @@ import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vend
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Execution } from '../src/server/execution.ts'
 import { err, ok, type Result } from '../src/server/core/fx/result.ts'
+import { requireOwnAddresses } from '../src/server/orchestration/run-own-addresses.ts'
 import type { EngineArgvFailure } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
@@ -299,6 +300,28 @@ test('nothing starts while Docker does not say whose the name is', async t => {
   const [event] = kovo.events('lab.address_refused')
   assert.ok(event?.message.includes(PLAIN), event?.message)
   assert.ok(event.message.includes('Cannot connect to the Docker daemon'), event.message)
+})
+
+test('what Docker says is shown without the password it repeats, in the event, the chat and the answer', async t => {
+  const fake = docker(new Set([MINE]))
+  fake.broken = 'Cannot read /data/Password!42x/config'
+  const kovo = await server(t, PLAIN, fake.place)
+  kovo.approve()
+  await kovo.settled()
+  const answer = await requireOwnAddresses(kovo.execution, kovo.runId, AbortSignal.timeout(5_000)).then(
+    () => '',
+    (error: Error) => error.message,
+  )
+  const shown = [
+    ...kovo.events('lab.address_refused').map(e => e.message),
+    ...kovo.store.runDetail(kovo.runId).messages.map(m => m.content),
+    answer,
+  ].filter(text => text.includes('Kovo could not check whether'))
+  assert.equal(shown.length, 3)
+  for (const [index, text] of shown.entries()) {
+    assert.equal(text.includes('Password!42x'), false, `text ${index} holds the password`)
+    assert.equal(text.includes('Cannot read /data/[persona:alice:secret]/config'), true)
+  }
 })
 
 for (const [what, broken] of [

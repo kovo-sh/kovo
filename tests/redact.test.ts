@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { hideSecrets } from '../src/server/core/redact/hidden-text.ts'
 import { messages } from '../src/server/storage/schema.ts'
 import { Execution } from '../src/server/execution.ts'
 import {
@@ -141,10 +142,10 @@ test('the outcome, result file and message of a finished worker hold no secret, 
   execution['completeWorker'](
     worker,
     run,
-    `Observed ${spelled.join(' and ')}, rsn_secret=TOP_42`,
+    hideSecrets(`Observed ${spelled.join(' and ')}, rsn_secret=TOP_42`, [
+      { value, placeholder: '[p]' },
+    ]),
     [],
-    undefined,
-    [{ value, placeholder: '[p]' }],
   )
   const results = store.runDetail(run.id).evidence.filter(a => a.title === 'result.md')
   const written = [
