@@ -1093,6 +1093,54 @@ test('set up by an older Kovo, with the newest model added by the user: a new ke
   }
 })
 
+/** Kovo as an older one has set it up (1017), and a 1214 with a key of its own that the user has added in the dashboard. */
+async function setUpByOlder(t, limits, mineIs) {
+  const h = await withModelServer(t)
+  await h.edit(h.own, { model: `${FLASH}1017`, ...limits })
+  const state = h.state()
+  state.steps.model_key.details.model = `${FLASH}1017`
+  writeFileSync(h.stateFile, JSON.stringify(state))
+  assert.equal(h.state().steps.model_key.details.model, `${FLASH}1017`)
+  const mine = await h.add(h.own, { name: 'Mine', model: `${FLASH}1214`, key: THIRD, ...mineIs })
+  return { h, mine }
+}
+
+test('set up by an older Kovo, a 1214 of the user ranked first, --reset: the new 1017 does not take prompt storage from the 1214', async t => {
+  const { h, mine } = await setUpByOlder(t, {}, { priority: 900, retention: 'allowed' })
+  await h.run(['--reset', '--app-current'])
+  done(await h.pipe(NEXT))
+  const next = added(h, h.own, mine)
+  assert.deepEqual([next.model, next.retention], [`${FLASH}1017`, 'none'])
+})
+
+test('set up by an older Kovo, --reset, another provider and back without a key: the 1017 limited to the EU, not the 1214', async t => {
+  const { h } = await setUpByOlder(t, { region: 'eu' }, { priority: 900 })
+  await h.run(['--reset', '--app-current'])
+  done(await h.pipe(THIRD, ...DEEPINFRA))
+  done(await h.run(['--model-provider', 'openrouter']))
+  assert.deepEqual(
+    h.on().map(({ id, region }) => [id, region]),
+    [[h.own, 'eu']],
+  )
+})
+
+test('set up by an older Kovo, another provider, --reset and back with a new key: the limit to the EU holds', async t => {
+  const { h, mine } = await setUpByOlder(t, { region: 'eu' }, { priority: 900 })
+  done(await h.pipe(THIRD, ...DEEPINFRA))
+  await h.run(['--reset', '--app-current'])
+  done(await h.pipe(NEXT, '--model-provider', 'openrouter'))
+  const next = h.on().find(({ id }) => id !== mine)
+  assert.deepEqual([next.model, next.region], [`${FLASH}1017`, 'eu'])
+})
+
+test('set up by an older Kovo, the 1017 switched off for the 1214 of the user, --reset and a new key: the 1214 stays on', async t => {
+  const { h, mine } = await setUpByOlder(t, {}, {})
+  h.toggle(h.own, false)
+  await h.run(['--reset', '--app-current'])
+  done(await h.pipe(NEXT))
+  assert.deepEqual([h.find(mine).enabled, added(h, h.own, mine).model], [true, `${FLASH}1017`])
+})
+
 test('after a reinstall, and after a no to the kept key, a new key keeps the region of the model before', async t => {
   for (const no of [false, true]) {
     const h = await withModelServer(t)
