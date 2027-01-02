@@ -10,18 +10,11 @@
  * (`messages[2]`). Both end only by `end_task`.
  */
 import { assertNever } from './seam-contracts.ts'
-import type { LiveSourceDirs } from './live-source-dirs.ts'
 
 export type SubWorkerDuty = 'auditor' | 'prover'
 
 /** Every duty, in schema order. */
 export const SUB_WORKER_DUTIES: readonly SubWorkerDuty[] = ['auditor', 'prover']
-
-/** Where a sub-worker's source is. Every run has it mounted. */
-export type WorkerSource = 'mounted'
-
-/** Kept so `root-orchestration.ts` still compiles: every run mounts its source, so there is nothing to read here. */
-export const workerSourceOf = (_live: LiveSourceDirs): WorkerSource => 'mounted'
 
 const AUDITOR_REFUSAL =
   'Source Auditors are read-only; emit leads via kovo-board lead and keep reading.'
