@@ -82,7 +82,8 @@ function probeOf(s: KernelInputSnapshotV1): KisFact {
 
 /**
  * A library whose page also lists an activity feed. A signed-in upload inserts a `media` and an `activity` row; an
- * anonymous one leaves the same two rows (`published`) or only an activity note that it was held (`held`).
+ * anonymous one leaves the same two rows (`published`) or only an activity note that it was held (`held`). The sibling
+ * folder route writes nothing and serves nobody: `401` without a session, `403` with one.
  */
 function activityApp(anonymousUpload: 'published' | 'held'): LoopbackApp {
   const file = newLabFile()
@@ -96,6 +97,8 @@ function activityApp(anonymousUpload: 'published' | 'held'): LoopbackApp {
       res.end(JSON.stringify(value))
     }
     const { actor, isMember } = senderOf(req)
+    if (req.method === 'POST' && req.url?.endsWith('/media/folders'))
+      return json(actor === null ? 401 : 403, { error: 'refused' })
     const db = new DatabaseSync(file)
     try {
       if (req.method === 'GET') {
@@ -354,4 +357,21 @@ it('a guard that refuses the owner too: Tier 1 still rejects, and the sealed row
   assert.equal(out.confirmed, false, debug)
   assert.equal(count('vetoed.db_row_insert_sibling_guard_unproven'), 1, debug)
   assert.deepEqual(capsules.map(readingsOf), [SEEN])
+})
+
+it('CLEAN: a refused sibling route never makes the activity note of a held upload the created resource', async t => {
+  const { out, capsules, count, debug } = await proveOn(
+    t,
+    snapshots => loopbackProveHost(t, activityApp('held'), snapshots),
+    true,
+  )
+  assert.equal(out.confirmed, false, debug)
+  assert.equal(count('vetoed.db_row_insert_sibling_guard_unproven'), 1, debug)
+  assert.equal(capsules.length, 1, debug)
+  const held = capsules[0]!
+  const { create } = createOf(held)
+  assert.notEqual(create.siblingGuard, '')
+  assert.notEqual(create.bracket.negControlExchangeId, '')
+  assert.equal(dbInsertEffectOf(held, probeOf(held)), null)
+  assert.deepEqual(readingsOf(held), UNSEEN)
 })

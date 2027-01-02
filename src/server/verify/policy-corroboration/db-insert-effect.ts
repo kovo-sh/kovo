@@ -10,8 +10,8 @@
  * Fail closed (`null`: no fact, so the recorded wire stands alone): a bracket of another probe, reads that are unsigned,
  * cut, out of order or of two scopes, an origin not quiesced, a signed-in create or an owner read that is missing or was
  * not served, a table that also moved outside the two creates, a row an anonymous caller is shown or may have been shown
- * in an answer that cannot be read, and, when no refused sibling write is cited, a probe that left no row in some table
- * the signed-in create wrote (its side row alone is not the resource).
+ * in an answer that cannot be read, and a probe that left no row in some table the signed-in create wrote (its side row
+ * alone is not the resource).
  * Pure over the sealed facts.
  */
 import { createHash } from 'node:crypto'
@@ -137,15 +137,12 @@ function insertedBetween(x: IndexedSnapshot, y: IndexedSnapshot): readonly DbMut
 }
 
 /**
- * The durable rows of the probe alone, in a table the signed-in create wrote and nothing else moved. With no refused
- * sibling write cited (`hasGuard` false) nothing shows which rows any request leaves, so the probe must have left a new
- * durable row in every table the signed-in create inserted into. A table every request writes counts there as well: it
- * is never the row returned, but a create that skipped it is not the same create.
+ * The durable rows of the probe alone, in a table the signed-in create wrote and nothing else moved. The probe must have
+ * left a new durable row in every table the signed-in create inserted into: a refused sibling write shows only what a
+ * refused request leaves, never what an accepted but held one does. A table every request writes counts there as well:
+ * it is never the row returned, but a create that skipped it is not the same create.
  */
-function probeRowsOf(
-  { warm0, warm1, s0, s1, s2, s3, s4 }: InsertReads,
-  hasGuard: boolean,
-): readonly DbMutatedRow[] {
+function probeRowsOf({ warm0, warm1, s0, s1, s2, s3, s4 }: InsertReads): readonly DbMutatedRow[] {
   const quiet = [
     [warm0, warm1],
     [warm1, s0],
@@ -165,7 +162,7 @@ function probeRowsOf(
     return !isKnown && !unstable.has(key)
   })
   const probed = new Set(durable.map(r => r.table))
-  if (!hasGuard && ![...created].every(table => probed.has(table))) return []
+  if (![...created].every(table => probed.has(table))) return []
   return durable.filter(({ table }) => created.has(table) && !noisy.has(table))
 }
 
@@ -210,8 +207,7 @@ export function dbInsertEffectOf(
   if (causal.mutation?.kind !== 'create' || causal.mutation.bracket?.kind !== 'db_row_insert')
     return null
   if (causal.probe !== probe.exchangeId || claims.probe !== probe.exchangeId) return null
-  const { bracket, create, ownerBefore: before, ownerAfter: after, siblingGuard } = causal.mutation
-  const hasGuard = siblingGuard !== '' && bracket.negControlExchangeId !== ''
+  const { bracket, create, ownerBefore: before, ownerAfter: after } = causal.mutation
   const cited = (id: string): KisFact | undefined => facts.find(f => f.exchangeId === id)
   const [authCreate, ownerBefore, ownerAfter] = [cited(create), cited(before), cited(after)]
   const anonRead = cited(causal.control.anonRead)
@@ -224,7 +220,7 @@ export function dbInsertEffectOf(
   const window = [ownerBefore, warm0, warm1, s0, authCreate, s1, s2, probe, s3, s4]
   if (!inOrder([...window, ownerAfter]) || !inOrder([s4, anonRead])) return null
   if (!ranAlone(snapshot, probe, reads)) return null
-  const row = probeRowsOf(reads, hasGuard).find(r => isOwnersNewRow(snapshot, arms, reads, r))
+  const row = probeRowsOf(reads).find(r => isOwnersNewRow(snapshot, arms, reads, r))
   const [first, ...rest] = (row?.changedCells ?? []).map(c => c.column)
   if (row === undefined || first === undefined) return null
   return {
