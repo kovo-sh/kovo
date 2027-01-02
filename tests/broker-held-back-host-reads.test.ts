@@ -166,6 +166,19 @@ describe('a question of the host that was held back stays open', () => {
     }
   })
 
+  it('TP twin: an own record the app gave out is read once, and the write to another row leaves', async t => {
+    const run = startRun(t)
+    for (const who of ['owner', 'member'] as const)
+      assert.equal(await run.send(who, 'GET', '/api/users/me'), 200)
+    for (const reads of [1, 0]) {
+      const before = run.wire.length
+      assert.equal(await run.send('member', 'PATCH', '/api/timesheets/3'), 200)
+      const now = run.wire.slice(before)
+      assert.equal(now.filter(line => line === 'GET /api/users/3').length, reads)
+      assert.equal(now.filter(line => line === 'PATCH /api/timesheets/3').length, 1)
+    }
+  })
+
   it('(d) the retry after a new sign-in, held back: the app had the request before', async t => {
     const run = startRun(t)
     await assert.rejects(
