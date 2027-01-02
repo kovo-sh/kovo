@@ -202,7 +202,9 @@ export const isRevocationReceipt = perFact((f): boolean => {
     v.includes(REDACTED) || showsSealedCredential(v) || readsAsIssued(v)
   return (
     !sent.some(([keys, v]) => keys.some(isRedeemingKey) || publicishScalar(v)) &&
-    !answered.leaves.some(([keys, v]) => keys.some(isRedeemingKey) && mayBeIssued(`${v}`.toLowerCase()))
+    !answered.leaves.some(
+      ([keys, v]) => keys.some(isRedeemingKey) && mayBeIssued(`${v}`.toLowerCase()),
+    )
   )
 })
 

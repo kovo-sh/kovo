@@ -97,9 +97,7 @@ function goneStateOf(
 ): readonly string[] {
   const { before } = window
   if (flipped(window, isServed, isGone))
-    return namesObjectOf(snapshot, before, probe, reach)
-      ? servedStateOf(before)
-      : []
+    return namesObjectOf(snapshot, before, probe, reach) ? servedStateOf(before) : []
   const views = quietViewsOf(snapshot, probe, window)
   if (views === null) return []
   const change = collectionChangeOf(views.was, views.now)

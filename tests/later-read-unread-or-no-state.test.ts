@@ -235,6 +235,33 @@ describe('what a read shows, by kind', () => {
     })
 })
 
+describe('an answer to a multiplexed call', () => {
+  const RPC = { jsonrpc: '2.0', id: 1 }
+  const error = { code: -32000, message: 'busy' }
+  const ENTRIES = [{ id: 'doc-1' }]
+  const kindOf = (path: string, sent: unknown, answer: unknown): string => {
+    const over = { requestHeaders: JSON_TYPE, requestBody: JSON.stringify(sent), ...ok(answer) }
+    return stateLeavesOf(fact('r', 1, 'owner', ['POST', path], over)).kind
+  }
+  const rpc = (answer: unknown) => kindOf('/rpc', { ...RPC, method: 'docs/list' }, answer)
+  const gql = (answer: unknown) => kindOf('/graphql', { query: READ }, answer)
+  test('only errors: no state', () => {
+    assert.equal(rpc({ ...RPC, error }), 'no_state')
+    assert.equal(gql({ errors: [error] }), 'no_state')
+    assert.equal(gql({ data: { team: null }, errors: [error] }), 'no_state')
+    assert.equal(gql({ data: null, errors: [error], extensions: { cost: 1 } }), 'no_state')
+  })
+  test('data, beside an error or outside the envelope of the protocol: state', () => {
+    assert.equal(rpc({ ...RPC, result: { entries: ENTRIES } }), 'state')
+    assert.equal(rpc({ entries: ENTRIES }), 'state')
+    assert.equal(rpc({ entries: ENTRIES, error }), 'state')
+    assert.equal(rpc({ entries: ENTRIES, error: { code: 403, message: 'no' } }), 'state')
+    assert.equal(gql({ entries: ENTRIES }), 'state')
+    assert.equal(gql({ entries: ENTRIES, errors: [error] }), 'state')
+    assert.equal(gql({ data: { team: { id: 7 } }, errors: [error] }), 'state')
+  })
+})
+
 describe('4. the answer of a write', () => {
   const removal = (answer: Answer): KisFact => fact('d', 1, 'owner', ['DELETE', NOTE], answer)
 

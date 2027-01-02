@@ -9,7 +9,7 @@ import { KERNEL_JSON_WALK_MAX_DEPTH } from '../../kernel/support/bounded-json-wa
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import { decodeProtocolResponse, rpcEventStreamOf } from '../../protocol/operation-ir.ts'
-import type { ProtocolResponseInput } from '../../protocol/operation-types.ts'
+import type { ProtocolResponseInput, TargetOutcome } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import {
   authDenialOf,
@@ -21,6 +21,8 @@ import {
   statusAdmitsOk,
   type OutcomeExchange,
 } from '../../protocol/wire-outcome.ts'
+import { isRecord } from '../../protocol/wire-error.ts'
+import { multiplexedEnvelopeServesNoData } from '../../protocol/wire-outcome-control.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   NonAuthzLeafDepthExceededError,
@@ -177,17 +179,55 @@ export const isDataFreeRefusal = (f: KisFact): boolean => servingOf(f).kind === 
  * (an archive, a page, a CSV export), so an `error` counts only when the body has a JSON or JSON-RPC event-stream reading.
  * A cut body refuses nothing.
  */
-export function statesDataFreeRefusal(f: KisFact): boolean {
-  if (carriesBrokerCutMark(f.responseHeaders)) return false
-  if (f.responseBinary !== undefined && f.responseBinary.truncated !== false) return false
+export const statesDataFreeRefusal = (f: KisFact): boolean => refusalOutcomeOf(f) !== null
+
+/** What a whole body that states a data-free refusal refused with (`statesDataFreeRefusal`); `null`: it states none. */
+function refusalOutcomeOf(f: KisFact): Exclude<TargetOutcome, 'ok'> | null {
+  if (carriesBrokerCutMark(f.responseHeaders)) return null
+  if (f.responseBinary !== undefined && f.responseBinary.truncated !== false) return null
   const serving = servingOf(f)
-  if (serving.kind !== 'data_free') return false
-  return (
+  if (serving.kind !== 'data_free') return null
+  const isRead =
     serving.outcome !== 'error' ||
     f.responseJson !== undefined ||
     parseJsonSafe(f.responseBody).ok ||
     rpcEventStreamOf(decodedRequestOf(f), protocolResponseOf(f)).kind === 'reply'
-  )
+  return isRead ? serving.outcome : null
+}
+
+/** A GraphQL answer without its `extensions`, which hold neither data nor an error (GraphQL §7.1). */
+const withoutExtensions = (json: unknown): unknown =>
+  Array.isArray(json)
+    ? json.map(withoutExtensions)
+    : isRecord(json)
+      ? Object.fromEntries(Object.entries(json).filter(([member]) => member !== 'extensions'))
+      : json
+
+/**
+ * The answer holds only errors. A multiplexed call answered outside the envelope of its protocol (`{"entries":[...]}`)
+ * decodes as an `error` as well, but its values are a record's.
+ */
+function statesErrorsAlone(f: KisFact): boolean {
+  const outcome = refusalOutcomeOf(f)
+  if (outcome === null) return false
+  const json = answeredJsonOf(f)
+  if (json === undefined) return true
+  const { transport } = decodedRequestOf(f)
+  switch (transport) {
+    case 'graphql':
+      return multiplexedEnvelopeServesNoData(transport, withoutExtensions(json))
+    case 'trpc':
+    case 'jsonrpc':
+      return multiplexedEnvelopeServesNoData(transport, json)
+    case 'rest':
+    case 'ws':
+    case 'socketio':
+    case 'next-action':
+      // No envelope reader tells their plain values from an error, so only a typed refusal is no state.
+      return outcome !== 'error'
+    default:
+      return assertNever(transport, 'ProtocolTransport')
+  }
 }
 
 /** What a later read shows of the state it was answered from. */
@@ -208,7 +248,7 @@ export type StateReading =
  */
 export const stateLeavesOf = perFact((f): StateReading => {
   if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'unread', why: 'cut_off' }
-  if (statesDataFreeRefusal(f)) return { kind: 'no_state' }
+  if (statesErrorsAlone(f)) return { kind: 'no_state' }
   if (f.responseJson !== undefined) {
     const scalars = scalarsWithinCeiling(f.responseJson)
     return scalars === null
