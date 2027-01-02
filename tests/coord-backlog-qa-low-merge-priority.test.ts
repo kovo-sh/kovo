@@ -16,7 +16,12 @@ import {
   readDrainerFleet,
 } from '../scripts/lib/coord-backlog-drainer.mts'
 import type { ProbedNode } from '../scripts/lib/coord-backlog-drainer-capacity.mts'
-import { type BacklogItem, type DagJob, compileDag, readBacklog } from '../scripts/lib/coord-backlog.mts'
+import {
+  type BacklogItem,
+  type DagJob,
+  compileDag,
+  readBacklog,
+} from '../scripts/lib/coord-backlog.mts'
 import { parseDispatchArgs } from '../scripts/lib/kovo-dispatch-args.mts'
 import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
 import { compileCacheEnv, runNode } from './helpers/drainer-fixture.ts'
@@ -46,13 +51,13 @@ const ROWS = [
   row('qa-room', { source: 'design-jam', originRooms: ['another-room', QA] }),
   row('qa-p0', { priority: 'p0' }),
   row('qa-wrong', { defect: 'wrong_confirmation' }),
-  row('recall-p1', { source: 'recall-strategist' }),
+  row('strategist-p1', { source: 'recall-strategist' }),
   row('merge-ops-p1', { source: 'merge-ops', originRooms: ['another-room'] }),
 ]
 const LANES = {
   ...{ 'qa-p1': 'low', 'qa-missed': 'low', 'qa-room': 'low' },
   ...{ 'qa-p0': undefined, 'qa-wrong': undefined },
-  ...{ 'recall-p1': undefined, 'merge-ops-p1': undefined },
+  ...{ 'strategist-p1': undefined, 'merge-ops-p1': undefined },
 }
 
 const compiled = (item: BacklogItem): DagJob => {
