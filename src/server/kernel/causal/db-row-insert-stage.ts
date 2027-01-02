@@ -30,12 +30,10 @@
  *  - anonymous carriers (`anon-create-entitlement.ts` rules 2 / 3): the probe carries nothing a principal handed it
  *    (`probeCarriesNothingHanded`), so a by-design capability-gated upload never reads as missing authentication.
  */
-import {
-  computeDbSnapshotDigest,
-  verifyHostDbRowSnapshotFact,
-  type DbCellObservation,
-  type DbRowObservation,
-  type HostDbRowSnapshotFact,
+import type {
+  DbCellObservation,
+  DbRowObservation,
+  HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import { principalPlanesOf } from '../support/principal-planes.ts'
@@ -68,13 +66,14 @@ import type {
   DbRowInsertStageInput,
   DbRowInsertStageOutcome,
 } from './db-row-diff-types.ts'
-import { carriesToken, rowKey } from './db-row-ownership.ts'
+import { carriesToken, indexSnapshot, rowKey } from './db-row-ownership.ts'
 import type {
   CausalPrimitiveMiss,
   CausalProofEvaluation,
   CausalProofFail,
   CausalRejectCode,
 } from './evaluator-helpers.ts'
+import { sentByPrincipal } from './neg-control.ts'
 import type { PremiseHandoff } from './premise-chain.ts'
 import { isConfirmedCreate } from './prg-confirmed-create.ts'
 
@@ -87,23 +86,13 @@ type Read = ReadonlyMap<string, DbRowObservation>
 
 // ---- integrity ----
 
+/** The bracket family's ONE integrity judge (`indexSnapshot`: a read that omitted a table proves no absence), unphased. */
 function indexRead(s: HostDbRowSnapshotFact, signingKey: string | null): Read | null {
-  const c = s.capture
-  if (c.kind !== 'complete' || s.phase !== undefined || s.tables.length === 0) return null
-  if (!verifyHostDbRowSnapshotFact(s, signingKey)) return null
-  if (c.rowCount !== c.rows.length || c.digest !== computeDbSnapshotDigest(c.rows, c.links))
-    return null
-  const rows = new Map<string, DbRowObservation>()
-  const seen = new Set<string>()
-  for (const r of c.rows) {
-    const key = rowKey(r.table, r.pk)
-    const columns = new Set(r.cells.map(cell => cell.column))
-    if (!s.tables.includes(r.table) || seen.has(key) || columns.size !== r.cells.length) return null
-    if (r.presence === 'absent' && r.cells.length !== 0) return null
-    seen.add(key)
-    if (r.presence === 'present') rows.set(key, r)
-  }
-  return rows
+  if (s.phase !== undefined || s.tables.length === 0) return null
+  const indexed = indexSnapshot(s, signingKey)
+  if (typeof indexed === 'string') return null
+  const present = [...indexed.rows].filter(([, r]) => r.row.presence === 'present')
+  return new Map(present.map(([key, r]) => [key, r.row] as const))
 }
 
 const SLOTS = [
@@ -197,12 +186,6 @@ function credentialFree(p: FactEvidenceProjection, x: CustodyArm): boolean {
   if (standing === 'unattested') return p.facts.every(f => f.wireAuthCustody === null)
   return standing === 'credential_free' && x.fact.wireAuthCustody?.livenessAblatedAtomHmac === null
 }
-/**
- * Signed in: a credential header, or a vault credential sealed off the header plane. Never the complement of
- * {@link credentialFree}: a lone unbound atom (a guest or ambient jar cookie any visitor is handed) is neither.
- */
-const credentialed = (x: CustodyArm): boolean =>
-  credentialStandingOf(x.fact) === 'header' || vaultPersonaOf(x) !== null
 /** `x`'s whole credential identity: its credential headers, vault persona and sealed wire atoms. */
 const credentialsOf = (x: CustodyArm): string =>
   JSON.stringify([
@@ -244,8 +227,13 @@ function refused(p: FactEvidenceProjection, x: CustodyArm): boolean {
   return o.kind === 'other' && o.outcome.kind === 'refused' && o.outcome.source === 'wire'
 }
 
-/** `ctrl` is a credited denial bound to `served`'s exact request (a login wall counts: a guard, not an authz claim). */
-function boundDenial(p: FactEvidenceProjection, ctrl: CustodyArm, of: CustodyArm): boolean {
+/** `ctrl`, sent as a principal, is a credited denial bound to `of`'s exact request: a login wall denies no principal. */
+function principalDenied(p: FactEvidenceProjection, ctrl: CustodyArm, of: CustodyArm): boolean {
+  if (!outcomeAdmits(foldSealedOutcome(p.view, ctrl.ref), 'denied', 'credit')) return false
+  return assessBoundDenialControl(p, ctrl, of).kind === 'bound_denial'
+}
+/** `ctrl`, sent without credentials, is a credited denial bound to `of`'s exact request: a login wall is its guard. */
+function anonDenied(p: FactEvidenceProjection, ctrl: CustodyArm, of: CustodyArm): boolean {
   if (!outcomeAdmits(foldSealedOutcome(p.view, ctrl.ref), 'denied', 'credit')) return false
   const premise = assessBoundDenialControl(p, ctrl, of)
   return premise.kind === 'bound_denial' || premise.gap === 'login_wall_only'
@@ -371,7 +359,7 @@ function armsFit(
   if (!all.every(x => p.owns(x)) || refs.size !== all.length - repeats) return false
   const owner = credentialsOf(a.ownerBefore)
   const ownerRead = (x: CustodyArm): boolean =>
-    credentialed(x) && credentialsOf(x) === owner && sameTarget(x, a.ownerBefore)
+    sentByPrincipal(x) && credentialsOf(x) === owner && sameTarget(x, a.ownerBefore)
   return (
     credentialFree(p, a.anonSafeGet) &&
     verbOf(a.anonSafeGet) === 'GET' &&
@@ -380,7 +368,7 @@ function armsFit(
     probeCarriesNothingHanded(p, a.probe, ledger) &&
     MUTATING_METHODS.has(verbOf(a.probe)) &&
     accepted(p, a.probe) &&
-    credentialed(a.authControl) &&
+    sentByPrincipal(a.authControl) &&
     sameOperation(a.authControl, a.probe) &&
     accepted(p, a.authControl) &&
     credentialFree(p, a.negControl) &&
@@ -391,7 +379,7 @@ function armsFit(
       x => ownerRead(x) && outcomeAdmits(foldSealedOutcome(p.view, x.ref), 'ok', 'credit'),
     ) &&
     credentialFree(p, a.anonReadback) &&
-    credentialed(a.outsiderReadback) &&
+    sentByPrincipal(a.outsiderReadback) &&
     otherPrincipal(a.outsiderReadback, a.ownerBefore)
   )
 }
@@ -435,7 +423,7 @@ function prgServed(
   const accepted = entries.find(e => armOf(e).ref === twin.ref)
   const denied = entries.filter(e => {
     const x = armOf(e)
-    return x.ref === g.ref || (credentialFree(p, x) && sameTarget(x, g) && boundDenial(p, x, twin))
+    return x.ref === g.ref || (credentialFree(p, x) && sameTarget(x, g) && anonDenied(p, x, twin))
   })
   if (accepted === undefined) return false
   return isConfirmedCreate(accepted, denied, entries, {
@@ -443,7 +431,7 @@ function prgServed(
       const o = foldSealedOutcome(p.view, armOf(e).ref)
       return o.kind === 'denied' && o.outcome.kind !== 'forbidden'
     },
-    signedIn: e => credentialed(armOf(e)),
+    signedIn: e => sentByPrincipal(armOf(e)),
     served: e => outcomeAdmits(foldSealedOutcome(p.view, armOf(e).ref), 'ok', 'credit'),
     sameActor: (a, b) => credentialsOf(armOf(a)) === credentialsOf(armOf(b)),
     precedes: (a, b) => before(armPlace(armOf(a)), armPlace(armOf(b))),
@@ -462,11 +450,11 @@ function siblingGuarded(
   const [g, twin] = [a.siblingGuard, a.siblingGuardServed]
   return (
     credentialFree(p, g) &&
-    credentialed(twin) &&
+    sentByPrincipal(twin) &&
     sameVerb(g, a.probe) &&
     isDirectSiblingRoute(pathOf(a.probe.fact.pathAndQuery), pathOf(g.fact.pathAndQuery)) &&
     sameTarget(g, twin) &&
-    boundDenial(p, g, twin) &&
+    anonDenied(p, g, twin) &&
     (outcomeAdmits(foldSealedOutcome(p.view, twin.ref), 'ok', 'credit') ||
       prgServed(p, g, twin, ledger))
   )
@@ -665,7 +653,7 @@ function severalRowsUnfit(
     return 'db_row_insert_no_shared_domain_table'
   const all = [...new Set(marks.flat())]
   const shows = (x: CustodyArm): boolean => {
-    if (x.ref === a.probe.ref || credentialed(x) || !served(p, x)) return false
+    if (x.ref === a.probe.ref || sentByPrincipal(x) || !served(p, x)) return false
     const body = bodyOf(p, x)
     if (body === null) return true
     const text = `${body}\n${decodeHtmlWireCharRefs(body)}\n${decodedPlaneSpellings(body, body)}`
@@ -700,14 +688,14 @@ function publicReadback(
   others: ReturnType<typeof otherInsertedValues> | null,
 ): boolean {
   const { p, arms: a } = input
-  if (!boundDenial(p, a.anonReadback, a.ownerAfter)) return true
-  if (!boundDenial(p, a.outsiderReadback, a.ownerAfter)) return true
+  if (!anonDenied(p, a.anonReadback, a.ownerAfter)) return true
+  if (!principalDenied(p, a.outsiderReadback, a.ownerAfter)) return true
   const carries = (text: string, x: CustodyArm) =>
     carriesToken(text, values.auth) ||
     others?.shownAuth(text) ||
     (x.ref !== a.probe.ref && (carriesToken(text, values.anon) || others?.shownAnon(text)))
   return input.ledger.some(x => {
-    if (credentialed(x)) return false
+    if (sentByPrincipal(x)) return false
     const planes = principalPlanesOf(x.fact)
     if (planes.response.kind === 'unreadable' || carries(planes.response.text, x)) return true
     const headers = Object.entries(x.fact.responseHeaders).map(([n, v]) => `${n}: ${v}`)

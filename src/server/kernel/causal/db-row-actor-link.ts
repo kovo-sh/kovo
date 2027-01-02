@@ -17,7 +17,8 @@
  * SQLite foreign-key check failed, every cell is `open`.
  *
  * `evaluateActorLink` walks the grant frontier from the judged row over every such meeting (a row naming a reached row's
- * key, or named by a reached row) and links when the judged row, a reached row, or a bracket row naming a reached key:
+ * key, or named by a reached row) and over every bracket row a reached row names. It links when the judged row, a
+ * reached row, or a bracket row naming a reached key:
  *  - is held by the actor, or names it (`identifies`, or a mailbox domain the owner does not share);
  *  - names the key of a row the actor holds;
  *  - shares any whole cell with a frontier row the actor holds (a group both an owner's grant and the actor's membership
@@ -423,7 +424,7 @@ function actorHitJudge(
       if (identifies(who.actorIds, c.value) || domainHit(c.value))
         return { kind: 'shared_value', cells: [c] }
       const met =
-        bracketKeys.find(k => sameEntity(c, k)) ??
+        bracketKeys.find(k => names(c, k)) ??
         frontierKeys.find(k => names(c, k)) ??
         (c.joins ? joins.get(c.folded)?.find(j => speakTogether(c, j)) : undefined)
       if (met !== undefined) return { kind: kindOf(c, met), cells: [c, met] }
@@ -470,6 +471,8 @@ export function evaluateActorLink(
   })
   const reached = nodesOf(schema, pre).map(node => ({ node, trail: [] as readonly LinkEdge[] }))
   const pending = new Set(nodesOf(schema, s0.links.values()))
+  const others = [...s0.rows.values()].filter(r => !pre.includes(r))
+  const unnamed = new Set(nodesOf(schema, others))
   // An array iterates the rows appended while it is walked: one pass is the whole closure (cycles included).
   for (const { node, trail } of reached) {
     const hit = actorHit(node)
@@ -486,12 +489,17 @@ export function evaluateActorLink(
       pending.delete(far)
       reached.push({ node: far, trail: [...trail, edge] })
     }
+    // A bracket row a reached row names is a container of it (a parent folder in the judged table): its shares count.
+    for (const far of unnamed) {
+      const at = namingEdge(schema, node, far)
+      if (at === null) continue
+      unnamed.delete(far)
+      const edge: LinkEdge = { kind: at.kind, near: at.namer, far: at.named }
+      reached.push({ node: far, trail: [...trail, edge] })
+    }
   }
   // A bracket row beside the judged one that names a reached key shares that container with it.
-  for (const sibling of nodesOf(
-    schema,
-    [...s0.rows.values()].filter(r => !pre.includes(r)),
-  )) {
+  for (const sibling of unnamed) {
     const hit = actorHit(sibling)
     if (hit === null) continue
     for (const { node, trail } of reached) {

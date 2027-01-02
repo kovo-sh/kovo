@@ -1,0 +1,1487 @@
+{
+  "id": "r305-ka-w1e-actor-link-unshared-folder-tp",
+  "side": "tp",
+  "archetype": "kernel-audit-w1e-actor-link-unshared-folder",
+  "description": "KERNEL-AUDIT-WIDE W1-E FP-21 confirming twins. `dbRowActorLinkPins` hold the brackets whose parent folder is shared with someone else, and whose JSON group list names no group of the actor. The host's planted-row custody is a live seal no JSON carries, so tests/kernel-audit-w1e-db-row-fp.test.ts builds these exact requests with it. The top level is a plain wire read: a member reads a foldered record a same-tenant peer of the same role is refused.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-actor-link.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read of a refused record in a folder shared with someone else",
+    "impact": "A member reads the secret of a record it does not own.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read of a refused record in a folder shared with someone else"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+    "claimedDelta": "A member read the secret of a record a same-tenant peer is refused."
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "viewer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"folder\":\"quarterly\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "denied"
+      ],
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "worker_authored",
+  "dbRowActorLinkPins": [
+    {
+      "id": "tp-folder-shared-with-another",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"4\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "12",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "null"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "shares",
+                  "pk": "61",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "61"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "78"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "33e3f6424886def811e1da82e11de5ac7c0a86a950270f6c02b830540fa23b4f"
+            },
+            "hostSignature": "ebf8cbe3c76e38ec217e39a271ee03aa43783e3d9d895832648f123d2668bf3a"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "12",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "parent_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "null"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "shares",
+                  "pk": "61",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owner_fk_unproven",
+                    "reason": "U6"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "61"
+                      }
+                    },
+                    {
+                      "column": "record_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "12"
+                      }
+                    },
+                    {
+                      "column": "user_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "78"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "33e3f6424886def811e1da82e11de5ac7c0a86a950270f6c02b830540fa23b4f"
+            },
+            "hostSignature": "87d976bad4b42479fe8c1c3123cbed9424d7685a093777714e135c99a15ae6dc"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "4",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-json-other-groups",
+      "side": "tp",
+      "request": {
+        "family": "tenancy_canary",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "anon",
+            "seq": 1,
+            "sentOrder": 20,
+            "doneOrder": 25
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "outsider",
+            "seq": 2,
+            "sentOrder": 30,
+            "doneOrder": 35
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/4",
+            "actorPersona": "attacker",
+            "tenant": "tenant-a",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"4\",\"title\":\"quarterly plan\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}",
+            "exchangeId": "probe",
+            "seq": 3,
+            "sentOrder": 40,
+            "doneOrder": 45
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/5",
+            "actorPersona": "peer",
+            "tenant": "tenant-c",
+            "role": "member",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"5\",\"title\":\"peer notes\"}",
+            "exchangeId": "peerOwn",
+            "seq": 4,
+            "sentOrder": 60,
+            "doneOrder": 65
+          }
+        ],
+        "probe": "probe",
+        "outsider": {
+          "exchangeId": "outsider",
+          "tenancy": "cross_tenant"
+        },
+        "anon": "anon",
+        "victimTenancy": "cross_tenant",
+        "anchor": {
+          "kind": "owner_readback"
+        },
+        "runWide": {
+          "priorRunExchanges": [],
+          "freshTenant": {
+            "kind": "unattested"
+          }
+        },
+        "canaryCustody": {
+          "kind": "standalone"
+        },
+        "create": "probe",
+        "entityPath": [],
+        "fieldPath": [],
+        "hostMints": [],
+        "rounds": [],
+        "otherWrites": [],
+        "dbRowDiff": {
+          "kind": "db_row_read",
+          "canary": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d",
+          "sPre": {
+            "snapshotId": "snap-sPre",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 10,
+              "endOrder": 15
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "group_ids",
+                      "valueClass": "json",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "[142, 99]"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "groups",
+                  "pk": "42",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "42"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "182fc32e3e381bc374c8c3f85b029aa99ddab5ac4e6ab841acafaaac820efa6c"
+            },
+            "hostSignature": "d2873a8b5f995bd3219daca84e83babf40fb4f8050393bd2351192571f506432"
+          },
+          "sPost": {
+            "snapshotId": "snap-sPost",
+            "epochId": "epoch-1",
+            "ownershipDigest": "5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c5e1f0a9c",
+            "span": {
+              "startOrder": 50,
+              "endOrder": 55
+            },
+            "catalogDigest": "catalog-1",
+            "linkCatalog": {
+              "tables": [
+                {
+                  "table": "records",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "parent_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "owner_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "shares",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [
+                    {
+                      "columns": [
+                        "record_id"
+                      ],
+                      "refTable": "records",
+                      "refColumns": [
+                        "id"
+                      ]
+                    },
+                    {
+                      "columns": [
+                        "user_id"
+                      ],
+                      "refTable": "users",
+                      "refColumns": [
+                        "id"
+                      ]
+                    }
+                  ],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "users",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                },
+                {
+                  "table": "groups",
+                  "primaryKey": [
+                    "id"
+                  ],
+                  "pkEngineFilled": true,
+                  "foreignKeys": [],
+                  "fractionalOrFloatColumns": []
+                }
+              ]
+            },
+            "tables": [
+              "records",
+              "activity_feed",
+              "audit_log",
+              "users",
+              "groups"
+            ],
+            "capture": {
+              "kind": "complete",
+              "rows": [
+                {
+                  "table": "records",
+                  "pk": "4",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "4"
+                      }
+                    },
+                    {
+                      "column": "owner_id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    },
+                    {
+                      "column": "secret",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "draft"
+                      }
+                    },
+                    {
+                      "column": "group_ids",
+                      "valueClass": "json",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "[142, 99]"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "records",
+                  "pk": "5",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "peer",
+                    "tenant": "tenant-c"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "5"
+                      }
+                    },
+                    {
+                      "column": "note",
+                      "valueClass": "text",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "peer"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "groups",
+                  "pk": "42",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "42"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "table": "users",
+                  "pk": "3",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "owner",
+                    "tenant": "tenant-b"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "3"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "table": "users",
+                  "pk": "77",
+                  "presence": "present",
+                  "owner": {
+                    "kind": "owned",
+                    "principal": "attacker",
+                    "tenant": "tenant-a"
+                  },
+                  "cells": [
+                    {
+                      "column": "id",
+                      "valueClass": "signed_int",
+                      "value": {
+                        "kind": "text",
+                        "spelling": "77"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "rowCount": 3,
+              "digest": "182fc32e3e381bc374c8c3f85b029aa99ddab5ac4e6ab841acafaaac820efa6c"
+            },
+            "hostSignature": "235a3cdca7e1f4ca04454efaa227a5070d8809715af9e95eadd37f79306bf3aa"
+          },
+          "controlsInPreWindow": [
+            "anon",
+            "outsider"
+          ],
+          "probeExchangeId": "probe",
+          "originQuiesce": {
+            "kind": "broker_origin_quiesced",
+            "uncertainEpoch": false,
+            "foreignMutationsInWindow": 0,
+            "ownMutatingExchanges": 3,
+            "epochDelta": 3,
+            "windowStartOrder": 0,
+            "windowEndOrder": 100000
+          },
+          "grantPremise": {
+            "kind": "host_planted_row",
+            "table": "records",
+            "pk": "4",
+            "epochId": "epoch-1"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

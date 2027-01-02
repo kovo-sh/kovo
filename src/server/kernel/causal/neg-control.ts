@@ -437,7 +437,7 @@ function dominance(
  * made-up token, on either plane. No header value is read: a replay capsule fingerprints it, so the verdict would
  * drift. A round recorded without custody has its credential headers alone.
  */
-function sentByPrincipal({ fact }: CustodyArm): boolean {
+export function sentByPrincipal({ fact }: CustodyArm): boolean {
   const c = fact.wireAuthCustody
   return c === null
     ? credentialHeaderEntries(fact).length > 0
