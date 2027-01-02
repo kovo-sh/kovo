@@ -451,18 +451,23 @@ export function evaluateBlindExecEffect(i: BlindExecEffectInput): BlindExecEffec
   return fault === null ? r : miss('blind_exec', 'causal_boundary_uncontrolled', fault)
 }
 
-/** Every declared tier below `privileged`: its own round already crosses the boundary. */
-const UNPRIVILEGED: Readonly<Record<Exclude<BlindExecActorBoundary['actor'], 'privileged'>, true>> =
-  Object.freeze({ anon: true, low: true, undeclared: true })
-
 /** Why an observed round's actor tier crosses no boundary, or `null`. A recorded input is untyped: it may state none. */
 function actorFault(
   i: BlindExecEffectInput,
 ): 'actor_boundary_missing' | 'privileged_actor_exec_only' | null {
   const b: BlindExecActorBoundary | undefined = i.actorBoundary
-  if (b?.actor === 'privileged')
-    return lowerTierExecutes(i, b.lowerReplay) ? null : 'privileged_actor_exec_only'
-  return b !== undefined && Object.hasOwn(UNPRIVILEGED, b.actor) ? null : 'actor_boundary_missing'
+  switch (b?.actor) {
+    case 'privileged':
+      return lowerTierExecutes(i, b.lowerReplay) ? null : 'privileged_actor_exec_only'
+    // Every declared tier below `privileged`: its own round already crosses the boundary.
+    case 'anon':
+    case 'low':
+    case 'undeclared':
+      return null
+    default:
+      b satisfies undefined
+      return 'actor_boundary_missing'
+  }
 }
 
 /** The lower tier's replay carried a challenge of its own, and the channel shows that one evaluated too. */
