@@ -139,9 +139,7 @@ test('fsSentinel: a served secret is a disclosure; an echo of the request is not
   })
   const echo = exchange('p', { responseBody: 'no f00d', sentPlaintexts: new Set(['f00d']) })
   assert.deepEqual(read(echo, exchange('q')), { kind: 'planted' })
-  const listed = [
-    { secret: 'f00d', nonce: 'beef', snapshots: [{ seq: 1, atMs: 1, entries: [] }] },
-  ]
+  const listed = [{ secret: 'f00d', nonce: 'beef', snapshots: [{ seq: 1, atMs: 1, entries: [] }] }]
   assert.deepEqual(digest({ fsSentinels: listed }).fsSentinel, { kind: 'planted' })
 })
 
@@ -191,10 +189,16 @@ describe('dbDiff', () => {
   })
 
   test('a delta that is not whole, or moved without the probe, is unavailable, never "no mutation"', () => {
-    assert.deepEqual(read({ kind: 'truncated', cause: 'row_ceiling' }), unavailable('capture_incomplete'))
+    assert.deepEqual(
+      read({ kind: 'truncated', cause: 'row_ceiling' }),
+      unavailable('capture_incomplete'),
+    )
     assert.deepEqual(read(rows(row({})), ['notes']), unavailable('ambient_only'))
     const omittedTables = [{ table: 'audit', reason: 'no_primary_key' }] as const
-    assert.deepEqual(read({ kind: 'complete', rows: [], omittedTables }), unavailable('tables_omitted'))
+    assert.deepEqual(
+      read({ kind: 'complete', rows: [], omittedTables }),
+      unavailable('tables_omitted'),
+    )
     assert.deepEqual(digest({ dbWrite: { kind: 'unsealed' } }).dbDiff, unavailable('unsealed'))
   })
 })

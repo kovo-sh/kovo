@@ -250,7 +250,15 @@ export async function prove(
     return settled.kind === 'live_effect' ? settled.effect.kind : settled.kind
   })
   const dump = JSON.stringify([
-    ...[out.confirmed, out.reasonCode, out.hint, universes, httpEffects, [...counters], [...kis.counters]],
+    ...[
+      out.confirmed,
+      out.reasonCode,
+      out.hint,
+      universes,
+      httpEffects,
+      [...counters],
+      [...kis.counters],
+    ],
   ])
   assert.deepEqual(live.writes, [], dump)
   assert.equal(toProbe.at(-1)?.who, 'alice', dump)

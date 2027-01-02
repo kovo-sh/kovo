@@ -219,7 +219,10 @@ describe('rendering', () => {
       [{ browserExec: { kind: 'minted_silent' } }, /no page executed/],
       [{ browserExec: { kind: 'fired', navigationIds: ['nav-1'] } }, /executed in nav-1/],
       [{ fsSentinel: { kind: 'planted' } }, /no response disclosed/],
-      [{ fsSentinel: { kind: 'landed', entries: 1 } }, /1 dropped entry\(s\) carry the write nonce/],
+      [
+        { fsSentinel: { kind: 'landed', entries: 1 } },
+        /1 dropped entry\(s\) carry the write nonce/,
+      ],
       [{ fsSentinel: { kind: 'unexpected_entry', entries: 2 } }, /2 entry\(s\) .*none carrying/],
       [{ fsSentinel: { kind: 'disclosed', exchangeIds: ['2'] } }, /disclosed by #2/],
     ]

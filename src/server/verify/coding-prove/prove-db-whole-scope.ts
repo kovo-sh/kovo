@@ -44,8 +44,7 @@ export async function openWholeScope(
   signal: AbortSignal,
 ): Promise<void> {
   const preDigest = await digestOf(core, state, signal)
-  state.dbRowSnapshots.wholeScope =
-    preDigest === null ? UNPROVEN : { kind: 'opened', preDigest }
+  state.dbRowSnapshots.wholeScope = preDigest === null ? UNPROVEN : { kind: 'opened', preDigest }
 }
 
 /** Digest them again as the probe lands. */

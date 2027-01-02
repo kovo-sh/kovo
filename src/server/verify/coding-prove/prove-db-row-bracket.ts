@@ -636,11 +636,8 @@ export async function armDbRowDiffRequest(
   const landed = controls.some(e => !isReplaySafeReadMethod(e.method) && !isWireRefusedWrite(e))
   const controlWrites = landed ? 'may_have_landed' : 'all_refused'
   await settleWholeScope(core, state, controlWrites, signal)
-  sealRoundMutationWitness(
-    core,
-    state,
-    { exchangeId: probe.exchangeId, controlWrites },
-    () => originQuiesceOf(core, state, scope.cursor),
+  sealRoundMutationWitness(core, state, { exchangeId: probe.exchangeId, controlWrites }, () =>
+    originQuiesceOf(core, state, scope.cursor),
   )
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({

@@ -279,7 +279,9 @@ export async function liveExecutionReadingsOf(
   const deadline = AbortSignal.timeout(LIVE_PAGE_SEAL_DEADLINE_MS)
   const crossSitePage = async ({
     session,
-  }: ReturnType<typeof roundCrossSitePagesOf>[number]): Promise<readonly LiveExecutionReading[]> => {
+  }: ReturnType<typeof roundCrossSitePagesOf>[number]): Promise<
+    readonly LiveExecutionReading[]
+  > => {
     const { attestation: armed, browserContextId } = session
     if (armed.kind === 'unarmed') return []
     const calls = await armed.attestor.settle(deadline)

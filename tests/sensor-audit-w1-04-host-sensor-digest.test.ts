@@ -24,13 +24,7 @@ import {
   type CrossSitePageRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
-import {
-  planted,
-  probeOf,
-  prove,
-  readAs,
-  type Beside,
-} from './helpers/db-bracket-peer-loopback.ts'
+import { planted, probeOf, prove, readAs, type Beside } from './helpers/db-bracket-peer-loopback.ts'
 import { attestorHelper, leasePage, newState } from './helpers/live-witness-round.ts'
 import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import {
@@ -158,17 +152,26 @@ describe('fs_sentinel reads the drop directory', () => {
     ({ json }: FixtureRequest): void => {
       if (kind === 'vulnerable') writeFileSync(join(String(json.dir), 'up.txt'), String(json.text))
     }
-  const cases: readonly [string, string, 'vulnerable' | 'hardened', HostSensorDigest['fsSentinel']][] =
+  const cases: readonly [
+    string,
+    string,
+    'vulnerable' | 'hardened',
+    HostSensorDigest['fsSentinel'],
+  ][] = [
     [
-      ['TP twin: a dropped nonce has landed', 's.nonce', 'vulnerable', { kind: 'landed', entries: 1 }],
-      [
-        'another file is an unexpected entry',
-        "'unrelated'",
-        'vulnerable',
-        { kind: 'unexpected_entry', entries: 1 },
-      ],
-      ['clean twin: nothing dropped', 's.nonce', 'hardened', { kind: 'planted' }],
-    ]
+      'TP twin: a dropped nonce has landed',
+      's.nonce',
+      'vulnerable',
+      { kind: 'landed', entries: 1 },
+    ],
+    [
+      'another file is an unexpected entry',
+      "'unrelated'",
+      'vulnerable',
+      { kind: 'unexpected_entry', entries: 1 },
+    ],
+    ['clean twin: nothing dropped', 's.nonce', 'hardened', { kind: 'planted' }],
+  ]
   for (const [name, text, kind, expected] of cases)
     test(`${name}, though the script listed nothing`, async t => {
       const r = await exploreWith(t, {}, () => upload(text), target(kind))
