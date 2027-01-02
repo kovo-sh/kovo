@@ -92,7 +92,13 @@ export async function scanOf(
     ...{ ...profile, contextWindow: 128_000, maxTokens, thinkingLevel: 'off' as const },
     ...{ inputCostPerMtok: 10, cachedInputCostPerMtok: 1, outputCostPerMtok: 100 },
   }
-  const backup = { ...priced, id: 'backup', name: 'Backup fixture', model: 'backup-model', priority: 1 }
+  const backup = {
+    ...priced,
+    id: 'backup',
+    name: 'Backup fixture',
+    model: 'backup-model',
+    priority: 1,
+  }
   const app = await startHttpFixture(t, (_req, _body, res) => res.end('ok'))
   const { graph, run: seeded, stored } = realGrant({ after }, { origins: [app.origin] })
   const { store } = stored
@@ -102,7 +108,10 @@ export async function scanOf(
   const session = openRunSession(
     {
       ...graph,
-      ...{ profiles: hasBackup ? [priced, backup] : [priced], config: { ...graph.config, turnTimeouts: { firstEventTimeoutMs } } },
+      ...{
+        profiles: hasBackup ? [priced, backup] : [priced],
+        config: { ...graph.config, turnTimeouts: { firstEventTimeoutMs } },
+      },
       signal: brandPhase1AbortSignal(AbortSignal.any([graph.signal, stop.signal])),
     },
     store.run(seeded.id),

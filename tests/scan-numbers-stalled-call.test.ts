@@ -27,7 +27,9 @@ for (const [name, reason, deadlineStalls] of [
   ['by a deadline', new DOMException('deadline', 'TimeoutError'), 1],
 ] as const)
   test(`a call cut off ${name} before its first answer is saved at the estimate it was charged`, async t => {
-    const { asked, turn, stop, closed } = await scanOf(t, ['silent'], { firstEventTimeoutMs: 10_000 })
+    const { asked, turn, stop, closed } = await scanOf(t, ['silent'], {
+      firstEventTimeoutMs: 10_000,
+    })
     const waiting = turn()
     while (asked.length === 0) await new Promise(r => setTimeout(r, 5))
     stop.abort(reason)
