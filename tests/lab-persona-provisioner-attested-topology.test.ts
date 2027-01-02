@@ -9,6 +9,7 @@ import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
+import { incompleteStanding } from '../src/server/runtime/lab/account-standing.ts'
 import {
   forgetLabProvisioning,
   provisionLabPersonasAndCustody,
@@ -34,6 +35,8 @@ function topology(seeded: readonly SeededPersonaSummary[]) {
   const metadata = provisionLabPersonasAndCustody({
     runId,
     seeded,
+    seededStanding: incompleteStanding('membership_not_read'),
+    operatorAccounts: 0,
     emit: (_kind, _message, detail) => events.push(detail),
   })
   assert.deepEqual(readLabProvisioning(runId), metadata)
