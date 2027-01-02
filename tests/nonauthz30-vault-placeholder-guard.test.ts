@@ -37,7 +37,7 @@ interface Hit {
 }
 
 /** A login app that echoes each request body back as it was sent. */
-async function loginApp(t: TestContext) {
+async function loginApp(t: TestContext, scope: 'target' | 'with_sibling' = 'target') {
   const hits: Hit[] = []
   const listen = async (): Promise<string> => {
     const srv = createServer((req, res) => {
@@ -59,10 +59,10 @@ async function loginApp(t: TestContext) {
     return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
   }
   const target = await listen()
-  const sibling = await listen()
+  const sibling = scope === 'with_sibling' ? await listen() : null
   const rt = await createSeamScanRuntime({
     target,
-    siblingOrigins: [sibling],
+    siblingOrigins: sibling === null ? [] : [sibling],
     personas: { alice: { headers: { authorization: `Bearer ${VAULT_VALUE}` } } },
   })
   t.after(() => rt.dispose())
@@ -241,7 +241,7 @@ test('the secret a user.fetch refused rides a signed-in jar, as the refusal says
 })
 
 test('a jar refuses a placeholder in the URL, a multipart body or at a foreign origin, each by its own cause', async t => {
-  const app = await loginApp(t)
+  const app = await loginApp(t, 'with_sibling')
   const out = await app.explore(`
     const password = alice.secret('secret')
     const multipart = new FormData()
