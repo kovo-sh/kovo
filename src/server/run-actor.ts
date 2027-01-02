@@ -28,6 +28,7 @@ import { RunContext, type RunDrainReport, type RunResourceRegistration } from '.
 import { sendAsHolder } from './assignment-claim.ts'
 import { OnWorker } from './storage/assignment-machine.ts'
 import type { Assignment, Run, Store } from './store.ts'
+import { workerSubjectOf } from '../shared/worker-subject.ts'
 import { TaskSupervisor } from './orchestration/run-actor-state.ts'
 import {
   canTransition,
@@ -323,17 +324,18 @@ export function recordVerificationOrRetestFailure(
       assignmentId: claimed.id,
       attempt: nextAttempt,
     })
-    if (isVerification && claimed.stepId) {
+    const subject = workerSubjectOf(claimed)
+    if (isVerification && subject.kind === 'stored_proof') {
       const latestRun = storage.run(run.id)
       const rows = storage.db.select().from(findings).where(and(
         eq(findings.runId, run.id),
         eq(findings.goalRevision, claimed.goalRevision),
-        eq(findings.replaySpecId, claimed.stepId),
+        eq(findings.replaySpecId, subject.replaySpecId),
       )).all()
       for (const row of rows) {
         if (row.finding.status !== 'pending') continue
         storage.updateProposedFinding(latestRun, row.id, {
-          replaySpecId: claimed.stepId,
+          replaySpecId: subject.replaySpecId,
           verificationTier: null,
           finding: {
             status: 'inconclusive',
