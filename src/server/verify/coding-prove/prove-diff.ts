@@ -119,7 +119,7 @@ import {
   type PhaseSpine,
 } from './prove-phase-runner.ts'
 import type { KovoPage } from './prove-playwright-page.ts'
-import { resolveFileBoundaryReadPhaseArm } from './prove-file-boundary-staged.ts'
+import { stagedReadArmOf, type StagedReadPort } from './prove-file-boundary-staged.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
@@ -305,7 +305,8 @@ export type DiffCrossSitePort =
       readonly enrol: (pages: readonly CrossSitePageRecord[]) => Promise<void>
     }
 
-export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
+export interface KovoDiffDeps
+  extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'>, StagedReadPort {
   /** Bind recorded exchanges to settlement slots (`bindSlotArms`). */
   readonly bind: (slots: ProveSlotMap) => void
   /** The script-visible response view of a recorded exchange of this round. */
@@ -316,8 +317,6 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
   readonly isSinkHandle: (handle: string) => boolean
   /** True iff `handle` is a `blindExecChallenge` mint: the only one whose inert literal a control also plants. */
   readonly isBlindExecHandle: (handle: string) => boolean
-  /** True iff this round settles as an `out_of_root_read` of an `fsSentinel` it already minted (`settlesSentinelRead`). */
-  readonly readsFsSentinel: () => boolean
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: DiffCallRecord) => void
   /**
@@ -417,14 +416,14 @@ function plantedHandleOf(
 
 /** The one exchange a phase is attributed to; every unrecorded hop it leaves as background is counted by cause. */
 function attributedExchange(
-  deps: Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle' | 'isBlindExecHandle' | 'readsFsSentinel'>,
+  deps: StagedReadPort & Pick<KovoDiffDeps, 'onCounter' | 'isSinkHandle' | 'isBlindExecHandle'>,
   label: AttributedPhase,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
-  const hasFsSentinel = (label === 'control' || label === 'probe') && deps.readsFsSentinel()
+  const staged = label === 'control' || label === 'probe' ? deps : null
   const planted = plantedHandleOf(deps, label)
-  const exchange = attributionOf(label, run, browserReceipt, planted, hasFsSentinel)
+  const exchange = attributionOf(label, run, browserReceipt, planted, staged)
   for (const hop of run.unrecordedPageHops)
     deps.onCounter?.(`${BACKGROUND_HOP_UNRECORDED}.${hop.cause}`)
   return exchange
@@ -436,7 +435,7 @@ function attributionOf(
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
   isSinkHandle: (handle: string) => boolean,
-  hasFsSentinel: boolean,
+  stagedRead: StagedReadPort | null,
 ): RecordedProveExchange {
   const unanswered = run.unrecordedPageHops.filter(isUnanswered)
   if (unanswered.length < run.unrecordedPageHops.length)
@@ -472,8 +471,8 @@ function attributionOf(
   const writes = units.filter(e => !isReadOperationRequest(e))
   // Only a write ambiguity: two jars stay refused whatever the round minted.
   const staged =
-    slot.kind === 'refused' && slot.refusal.kind === 'ambiguous_writes'
-      ? resolveFileBoundaryReadPhaseArm(writes, { hasFsSentinel, returned: returned ?? null })
+    stagedRead !== null && slot.kind === 'refused' && slot.refusal.kind === 'ambiguous_writes'
+      ? stagedReadArmOf(stagedRead, writes, returned ?? null)
       : null
   const resolved: typeof slot = staged === null ? slot : { kind: 'resolved', exchange: staged }
   if (id !== undefined) {
@@ -705,8 +704,7 @@ export function runDiffArms(
       attribute: (label, run) => attributedExchange(deps, label, run, arms.browserReceipt),
       isStagedProbe: (exchange, earlier) => {
         const writes = [...earlier.filter(e => !isReadOperationRequest(e)), exchange]
-        const hasFsSentinel = deps.readsFsSentinel()
-        return resolveFileBoundaryReadPhaseArm(writes, { hasFsSentinel }) === exchange
+        return stagedReadArmOf(deps, writes, null) === exchange
       },
       misuse,
       ledger,

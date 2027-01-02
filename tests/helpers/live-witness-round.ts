@@ -361,6 +361,7 @@ const ARM_DEPS: KovoDiffDeps = {
   isSinkHandle: () => false,
   isBlindExecHandle: () => false,
   readsFsSentinel: () => false,
+  onStagedSentinelRead: () => {},
   record: () => undefined,
   afterControl: async () => undefined,
   observesBeforeProbe: () => false,

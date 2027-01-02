@@ -628,6 +628,9 @@ export function openRoundSandbox(
     },
     isBlindExecHandle: handle => state.mints.get(handle)?.kind === 'blindExecChallenge',
     readsFsSentinel: () => settlesSentinelRead(state, input),
+    onStagedSentinelRead: () => {
+      state.usedStagedSentinelRead = true
+    },
     record: () => {}, // settlement reads the phase ledger (`state.phases`), never this per-call tap
     afterControl: (control, slot) =>
       protocolStateDiffAfterControl(sendCore, state, input, control, slot),

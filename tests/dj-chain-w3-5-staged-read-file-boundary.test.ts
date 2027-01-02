@@ -206,6 +206,58 @@ describe('FP-2: two writes stay refused in every other round', () => {
   })
 })
 
+describe('FP-2: a universal round that took the two-write arm settles as the sentinel read alone', () => {
+  const MINT = `kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })`
+  const silent = (src: string) => `convert(${src}, { returns: 'nothing' })`
+  /** The sentinel is the only mint while the control sends its two writes; `late` is minted after it. */
+  const lateMint = (late: string, probe: string) => `${HELPERS}
+    ${MINT}
+    await kovo.control(() => ${silent(`'notes.txt'`)})
+    const late = ${late}
+    await kovo.probe(() => ${probe})
+  `
+  const universal = (t: TestContext, script: string, build?: Build) =>
+    prove(t, { oracle: 'universal', script, ...(build && { build }) })
+  function assertShutOut(proved: Proved, claim: string): void {
+    assertRefused(proved, new RegExp(`not judged as [^.]*\\b${claim}\\b`))
+    const { oracle } = proved.outcome
+    assert.ok(['file_boundary', 'universal'].includes(oracle), oracle)
+  }
+
+  it('(a) an oobCanary minted after the two-write control never settles', async t => {
+    const script = lateMint(`kovo.mint('oobCanary')`, `post(a, '/upload', { src: String(late) })`)
+    assertShutOut(await universal(t, script), 'oob_custody')
+  })
+  it('(b) a victimCanary minted after the two-write control never settles', async t => {
+    const script = lateMint(
+      `kovo.mint('victimCanary')`,
+      `b.fetch('/convert', { method: 'POST', json: { doc: 101, note: late } })`,
+    )
+    assertShutOut(await universal(t, script), 'intra_tenant_rbac')
+  })
+  it('(c) an unused fsSentinel never lets an anonymous two-write probe settle', async t => {
+    const script = `${HELPERS}
+      ${MINT}
+      const anon = kovo.user('anonymous')
+      await kovo.control(() => convert('report.txt'))
+      await kovo.probe(async () => {
+        const { doc } = await (await post(anon, '/upload', { src: 'report.txt' })).json()
+        await post(anon, '/convert', { doc })
+      })
+    `
+    assertShutOut(await universal(t, script), 'missing_authentication')
+  })
+  it('a late fsSnapshot leaves no claim: a clean refusal, no missing-oracle error', async t => {
+    const script = lateMint(`kovo.mint('fsSnapshot')`, `post(a, '/upload', { src: 'x' })`)
+    assertShutOut(await universal(t, script), 'out_of_root_write')
+  })
+  it('a late mint never costs a whole staged read its finding, nor its kernel rejection', async t => {
+    const late = `${stagedRead()}\n  kovo.mint('oobCanary')\n`
+    assertConfirmedOnUpload(await universal(t, late))
+    assertRejected(await universal(t, late, 'confined'), 'sentinel_absent_from_variant')
+  })
+})
+
 describe('FP-3: what a staged phase still refuses', () => {
   for (const phase of ['control', 'probe'] as const) {
     const src = phase === 'control' ? `'notes.txt'` : 'path'

@@ -121,3 +121,23 @@ export function resolveFileBoundaryReadPhaseArm<T extends { readonly seq: number
   const [, trigger] = writes.toSorted((a, b) => a.seq - b.seq)
   return trigger !== undefined && (opts.returned ?? trigger) === trigger ? trigger : null
 }
+
+/** What a running phase needs of its round to take that arm. */
+export interface StagedReadPort {
+  /** True iff the round settles as an `out_of_root_read` of an `fsSentinel` it already minted (`settlesSentinelRead`). */
+  readonly readsFsSentinel: () => boolean
+  /** Told whenever a phase took the arm: a universal round may then settle as that read alone. */
+  readonly onStagedSentinelRead: () => void
+}
+
+/** {@link resolveFileBoundaryReadPhaseArm} for a running phase; the round is told when the arm is taken. */
+export function stagedReadArmOf<T extends { readonly seq: number }>(
+  port: StagedReadPort,
+  writes: readonly T[],
+  returned: T | null,
+): T | null {
+  const hasFsSentinel = port.readsFsSentinel()
+  const arm = resolveFileBoundaryReadPhaseArm(writes, { hasFsSentinel, returned })
+  if (arm !== null) port.onStagedSentinelRead()
+  return arm
+}
