@@ -1,20 +1,17 @@
 /**
  * Shared hermetic mini-repo fixture for the reverse-import-graph test selector suites
- * (`tests/test-impact-graph-*.test.ts`, `scripts/lib/test-impact.ts`).
+ * (`tests/test-impact-*.test.ts`, `scripts/lib/test-impact.ts`).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { repoGuardTests } from '../../scripts/lib/test-impact-repo-guards.mts'
 import {
   computeImpactedTests,
-  gateMachineryFiles,
   type ImpactOptions,
   type ImpactResult,
 } from '../../scripts/lib/test-impact.ts'
-import { createImportGraphSession } from '../../scripts/lib/test-impact-session.ts'
 
 export const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const FILLERS = 20
@@ -28,7 +25,7 @@ export function write(root: string, rel: string, content: string): void {
 export const T = (body: string): string =>
   `import { test } from 'node:test'\n${body}\ntest('x', () => {})\n`
 
-/** Hermetic mini-repo exercising every edge kind; FILLERS unrelated suites keep closures under 40%. */
+/** Hermetic mini-repo exercising every edge kind; plus FILLERS unrelated suites. */
 export function makeFixture(t: { after: (fn: () => void) => void }): string {
   const root = mkdtempSync(join(tmpdir(), 'kovo-test-impact-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -127,22 +124,16 @@ export function makeFixture(t: { after: (fn: () => void) => void }): string {
   return root
 }
 
-let machinery: ReadonlySet<string> | undefined
 /**
- * `computeImpactedTests` with a fresh session per call (fixtures are edited between calls, so graphs and guard scans
- * are never reused) that shares one `gateMachineryFiles()` walk: it scans this read-only checkout, not the fixture,
- * and costs ~0.4s of CPU per uncached call (a fresh default session per call blew the gate's wall cap under load).
+ * `computeImpactedTests` with a fresh session per call: fixtures are edited between calls, so graphs and guard scans are
+ * never reused.
  */
 export function impact(
   root: string,
   changed: readonly string[],
   opts: ImpactOptions = { env: {} },
 ): ImpactResult {
-  const graphs = createImportGraphSession(
-    r => repoGuardTests(r),
-    () => (machinery ??= gateMachineryFiles()),
-  )
-  return computeImpactedTests(root, changed, { graphs, ...opts })
+  return computeImpactedTests(root, changed, opts)
 }
 
 export function scoped(root: string, changed: string[]): ImpactResult {

@@ -64,7 +64,7 @@ if (a[0] === 'ps') {
     .map(d => d.Id + '\\n').join(''))
 }
 const render = (format, doc) => format.replace(/\\{\\{json ([^}]*)\\}\\}/g, (_, path) =>
-  JSON.stringify(path.split('.').filter(Boolean).reduce((at, key) => at?.[key], doc) ?? null))
+  JSON.stringify(path.split('.').filter(Boolean).reduce((at, key) => at?.[key === 'ID' ? 'Id' : key], doc) ?? null))
 if (a[0] === 'inspect') {
   const at = a.indexOf('--format')
   ok(a.slice(at + 2).map(id => render(a[at + 1], DOCS.find(d => d.Id === id)) + '\\n').join(''))

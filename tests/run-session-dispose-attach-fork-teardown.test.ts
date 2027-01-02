@@ -72,7 +72,7 @@ if (a[0] === 'info') ok(JSON.stringify({ Name: require('node:os').hostname(), Do
 if (a[0] === 'inspect' && !a.includes('--format') && a.slice(3).join() === ID) ok(JSON.stringify([DOC]) + '\\n')
 if (a[0] === 'inspect') {
   const fmt = a[a.indexOf('--format') + 1]
-  if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+  if (fmt.startsWith('[{{json .ID}},{{json .NetworkSettings.Ports}}'))
     ok(JSON.stringify([ID, PORTS, { 'com.docker.compose.project': PROJECT }]) + '\\n')
   if (fmt === '{{json .}}')
     ok(JSON.stringify(DOC) + '\\n')

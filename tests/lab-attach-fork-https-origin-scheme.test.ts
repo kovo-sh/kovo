@@ -75,7 +75,7 @@ async function forksOverTls(
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
     if (verb !== 'inspect') return ''
     const labels = { 'com.docker.compose.project': 'app-a' }
-    if (format.startsWith('[{{json .Id}}'))
+    if (format.startsWith('[{{json .ID}}'))
       return [
         JSON.stringify([PRIMARY_ID, attachedPorts, labels]),
         JSON.stringify([DB_ID, { '5432/tcp': null }, labels]),

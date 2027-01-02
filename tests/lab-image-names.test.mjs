@@ -350,7 +350,7 @@ test(
       assert.equal(res.code, 0, res.stderr)
       return res.stdout
     }
-    const idOf = ref => realDocker(['image', 'inspect', '--format', '{{.Id}}', ref]).stdout.trim()
+    const idOf = ref => realDocker(['image', 'inspect', '--format', '{{.ID}}', ref]).stdout.trim()
     for (const ref of [mine, extra])
       assert.equal(realDocker(['import', join(dir, 'rootfs.tar'), ref]).code, 0)
     const before = [idOf(mine), idOf(extra)]

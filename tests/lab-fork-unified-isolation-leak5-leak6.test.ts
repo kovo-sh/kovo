@@ -299,7 +299,7 @@ async function attached(t: TestContext, opts: AttachedOptions) {
     const [verb] = args
     const target = args.at(-1) ?? ''
     if (verb === 'ps') return `${PRIMARY.id}\n`
-    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}'))
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .ID}}'))
       return JSON.stringify([PRIMARY.id, ports('18080'), { 'com.docker.compose.project': 'app-a' }])
     if (verb === 'inspect' && args[4] === '{{json .}}' && target === PRIMARY.id)
       return JSON.stringify({

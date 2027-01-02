@@ -42,7 +42,7 @@ function pgEngine(logLines: () => readonly string[]): TargetLogEngine {
         argv.find(a => a.startsWith('--command=') && !a.includes("log_statement = 'none'")) ?? ''
       let out = ''
       if (cmd === '--command=SHOW logging_collector') out = 'off\n'
-      else if (argv.includes('{{.Id}}')) out = idOf(argv.at(-1) ?? '')
+      else if (argv.includes('{{.ID}}')) out = idOf(argv.at(-1) ?? '')
       else if (argv.includes('{{json .Mounts}}')) out = '[]\n'
       else if (argv[0] === 'inspect') out = 'json-file\n'
       else if (argv[0] === 'logs') out = `${logLines().join('\n')}\n`

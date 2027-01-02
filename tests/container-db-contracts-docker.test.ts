@@ -548,7 +548,7 @@ for (const engine of TARGETS) {
       const cache = await run.startShell(PG, 'cache', {
         mounts: ['--mount', `type=volume,source=${run.runId}-memory,target=/cache`],
       })
-      const id = (await run.must(['container', 'inspect', '--format', '{{.Id}}', cache])).trim()
+      const id = (await run.must(['container', 'inspect', '--format', '{{.ID}}', cache])).trim()
       const signal = AbortSignal.timeout(30_000)
       const mountCache = new LabForkMountCache()
       const listed = await otherContainerMounts(run.exec, {
@@ -611,12 +611,12 @@ for (const engine of TARGETS) {
       const env = JSON.parse(await fact('{{json .Config.Env}}')) as string[]
       assert.ok(!env.some(e => e.startsWith('POSTGRES_')), 'the sidecar carries no POSTGRES_* env')
       assert.equal(await fact('{{.HostConfig.NetworkMode}}'), 'none')
-      const id = await fact('{{.Id}}')
+      const id = await fact('{{.ID}}')
 
       const primaryName = await run.startShell(PG, 'primary', {
         mounts: ['--mount', `type=volume,source=${sockets},target=/sockets`],
       })
-      const primaryId = await run.must(['container', 'inspect', '--format', '{{.Id}}', primaryName])
+      const primaryId = await run.must(['container', 'inspect', '--format', '{{.ID}}', primaryName])
       const primary = { name: primaryName, id: primaryId.trim() }
       const signal = AbortSignal.timeout(30_000)
       const others = await otherContainerMounts(run.exec, {

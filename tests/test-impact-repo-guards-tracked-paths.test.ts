@@ -1,9 +1,8 @@
 /**
  * A test that reads the repository's tracked-file list (`git ls-files` over the repo root, directly or through a
  * `tests/` or `scripts/` helper) observes every path, a stray root file such as `-c` included. The repo-guard scan
- * derives it as a guard of unbounded reach (`unboundedReach`), so the pre-enqueue matched-guard floor selects it for
- * ANY branch change. Controls: `git ls-files` over a fresh temp repo is no guard; an exact file read and a spawned
- * repo script stay bounded by their edges, so a root `-c` add does not match them.
+ * derives it as a guard, which every check runs. Controls: `git ls-files` over a fresh temp repo and an exact file read are
+ * no guards.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -11,9 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { matchedGuardTests } from '../scripts/lib/pre-enqueue-matched-guards.mts'
 import { repoGuardTests, type RepoGuardScan } from '../scripts/lib/test-impact-repo-guards.mts'
-import { importGraphSession } from '../scripts/lib/test-impact.ts'
 import { T, write } from './helpers/test-impact-fixture.ts'
 
 type After = { after: (fn: () => void) => void }
@@ -90,16 +87,14 @@ function scanOf(t: After, root: string): RepoGuardScan {
   return repoGuardTests(root, env)
 }
 
-test('tests reading the tracked-file list are guards of unbounded reach; controls stay bounded', t => {
+test('tests reading the tracked-file list are guards; a temp repo and an exact read make none', t => {
   const scan = scanOf(t, fixture(t))
   for (const reader of TRACKED_READERS) {
     assert.ok(
       scan.tests.includes(reader),
       `${reader} is a guard: ${JSON.stringify(scan.entries[reader])}`,
     )
-    assert.ok(scan.unboundedReach.includes(reader), `${reader} has unbounded reach`)
   }
-  assert.deepEqual(scan.unboundedReach, TRACKED_READERS)
   assert.ok(
     !scan.tests.includes('tests/fixture-ls.test.ts'),
     'a temp-repo ls-files reads no repo path',
@@ -113,22 +108,6 @@ test('tests reading the tracked-file list are guards of unbounded reach; control
     'a script spawned over the repo is a guard',
   )
   assert.deepEqual(scan.edges.get('tests/runs-script.test.ts'), [['scripts/check.mts', 'import']])
-})
-
-test('pre-enqueue matched-guard floor: a stray root "-c" selects every tracked-list reader, no bounded guard', t => {
-  const root = fixture(t)
-  const scan = scanOf(t, root)
-  write(root, '-c', '')
-  const graphs = { ...importGraphSession(), guards: () => scan }
-  const matched = matchedGuardTests(root, { changed: ['-c'], mainChanged: [] }, new Set(), graphs)
-  assert.deepEqual(matched.tests, TRACKED_READERS, matched.why)
-  const viaEdge = matchedGuardTests(
-    root,
-    { changed: ['scripts/check.mts'], mainChanged: [] },
-    new Set(),
-    graphs,
-  )
-  assert.ok(viaEdge.tests.includes('tests/runs-script.test.ts'), viaEdge.why)
 })
 
 test('a helper that may return nothing is analysed: its caller is no failed, never cached guard', t => {

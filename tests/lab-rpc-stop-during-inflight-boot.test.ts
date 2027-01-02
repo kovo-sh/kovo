@@ -51,7 +51,7 @@ function gatedDocker() {
       const name = args[args.length - 1] ?? ''
       const format = args[2] ?? ''
       if (!live.has(name)) throw new Error(`Error: No such container: ${name}`)
-      if (format === '{{.Id}}') return 'c0000000000a1'
+      if (format === '{{.ID}}') return 'c0000000000a1'
       if (format.includes('NetworkSettings')) return '172.18.0.2'
       if (format.includes('State.Status')) return 'running exit=0'
       if (format.includes('Labels')) return 'run-stop-mid-boot'

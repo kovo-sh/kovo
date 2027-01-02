@@ -160,7 +160,7 @@ export async function dsnAliasAnchors(
   }
   if (outside.size === 0) return { anchored: [], gaps: [] }
   const ids = [...outside].sort()
-  const format = '[{{json .Id}},{{json .NetworkSettings.Networks}}]'
+  const format = '[{{json .ID}},{{json .NetworkSettings.Networks}}]'
   let neighbours: { readonly id: string; readonly endpoints: readonly NetworkEndpoint[] }[]
   try {
     const out = await listed(

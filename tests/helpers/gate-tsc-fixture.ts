@@ -46,7 +46,6 @@ export function writeStubTypescript(
  * module's own imports resolve via realpath in this checkout, so linking the entry points ships their closure.
  */
 const GATE_SELECTOR_MODULES: readonly string[] = [
-  'scripts/lib/gate-lane-plan.mts',
   'scripts/lib/gate-graph-select.mts',
   'scripts/lib/test-impact.ts',
   'scripts/lib/preflight-test-select.ts',
