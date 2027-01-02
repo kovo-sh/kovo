@@ -4,7 +4,7 @@
  */
 import { REJECT_EXAMPLES } from './prove-reject-plain-text.ts'
 import { fence, memberOf, prose, routeOf } from './sdk-docs-page-kit.ts'
-import { CSRF_WRITE_SECTION } from './sdk-docs-recipes.ts'
+import { CSRF_WRITE_SECTION, PAGE_FORM_WRITE_RECIPE } from './sdk-docs-recipes.ts'
 
 export const domAndForms = (): readonly string[] =>
   prose(
@@ -189,6 +189,12 @@ export const browserPlaywright = (): readonly string[] =>
     '`route.fulfill` (`route_fulfill_forbidden`); a callback that sets no session rejects as `sso_no_session_swap`.',
     '',
     'Worked scripts: `/kovo-sdk/oracles/browser_sso.md`.',
+    '',
+    '## Minimal proof script: one form, two users',
+    '',
+    'The app renders the form and its hidden fields for each user; `owner` and `outsider` are bound as above:',
+    '',
+    ...fence(...PAGE_FORM_WRITE_RECIPE),
   )
 
 export const websockets = (): readonly string[] =>

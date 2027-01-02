@@ -37,6 +37,23 @@ export const QUEUED_JOB_RECIPE: readonly string[] = [
   'await kovo.probe(() => create(m.expr), { observe: poll })',
 ]
 
+/** One write through the app's own form, as two users, with the page's selector shorthands. */
+export const PAGE_FORM_WRITE_RECIPE: readonly string[] = [
+  'const viewer = outsider // the user under test',
+  'const save = async (page: KovoPage, title: string) => {',
+  "  await page.goto('/items/42/edit')",
+  "  await page.fill('input[name=title]', title)",
+  '  const [res] = await Promise.all([',
+  "    page.waitForResponse(r => r.request().method() === 'POST'),",
+  "    page.click('button[type=submit]'),",
+  '  ])',
+  '  return res',
+  '}',
+  "const observe = () => owner.fetch('/api/items/42')",
+  "await kovo.control(async () => save(await owner.newPage(), 'plain'), { observe })",
+  "await kovo.probe(async () => save(await viewer.newPage(), kovo.mint('mutationCanary')), { observe })",
+]
+
 /** A form or CSRF-protected write: prerequisites in `kovo.setup`, one state-changing request per arm (`tenancy_canary`). */
 export const CSRF_WRITE_RECIPE = `const alice = kovo.user('alice'), bob = kovo.user('bob') // by persona id
 const csrf = { from: { kind: 'json', pointer: '/token', fromPath: '/api/csrf' }, to: { kind: 'header', name: 'x-csrf-token' } } satisfies CsrfBinding

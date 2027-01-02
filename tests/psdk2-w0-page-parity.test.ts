@@ -25,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-page-policy.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { PAGE_FORM_WRITE_RECIPE } from '../src/server/verify/coding-prove/sdk-docs-recipes.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -329,6 +330,52 @@ describe('(a) the standard page surface', () => {
     assert.match(frames, /"method":"POST"[^\n]*\/upload/)
     assert.ok(!frames.includes(ALICE_SID), 'no vault cookie in the capture')
   })
+})
+
+describe('the documented form write', () => {
+  const USERS = `const { owner, outsider } = kovo.users
+if (!owner || !outsider) throw new Error('needs two tenants')\n`
+  for (const clean of [false, true])
+    it(`runs verbatim: ${clean ? 'the clean twin refuses the write' : 'the write lands and is left open for policy review'}`, async t => {
+      if (gap) return t.skip(gap)
+      let title = 'first'
+      const writes: string[] = []
+      const { origin } = await listenDisposable(t, async (req, res) => {
+        let raw = ''
+        for await (const chunk of req) raw += String(chunk)
+        const by = /sid=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
+        const reply = (status: number, type: string, body: string) =>
+          void res.writeHead(status, { 'content-type': type }).end(body)
+        if (by === undefined) return reply(401, 'application/json', '{"error":"unauthorized"}')
+        if (req.method === 'POST') {
+          if (clean && by !== 'ann') return reply(403, 'application/json', '{"error":"forbidden"}')
+          title = new URLSearchParams(raw).get('title') ?? ''
+          writes.push(by)
+          return reply(200, 'application/json', JSON.stringify({ id: 42, title }))
+        }
+        if (req.url === '/api/items/42')
+          return clean && by !== 'ann'
+            ? reply(404, 'application/json', '{"error":"not_found"}')
+            : reply(200, 'application/json', JSON.stringify({ id: 42, title, owner: 'ann' }))
+        const form = `<form method="POST" action="/items/42"><input name="title"><button type="submit">Save</button></form>`
+        reply(200, 'text/html', doc('Edit', form))
+      })
+      const rt = await createSeamScanRuntime({
+        target: origin,
+        browser: true,
+        personas: {
+          ann: { cookies: { sid: 'ann' }, tenant: 'tenant-a', role: 'member' },
+          ben: { cookies: { sid: 'ben' }, tenant: 'tenant-b', role: 'member' },
+        },
+      })
+      t.after(() => rt.dispose())
+      const script = USERS + PAGE_FORM_WRITE_RECIPE.join('\n')
+      const out = await rt.kernel.runProofScript({ oracle: 'cross_tenant_write', script })
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(writes.includes('ben'), !clean, JSON.stringify(out))
+      assert.equal(out.reasonCode === 'effect_policy_open', !clean, JSON.stringify(out))
+      assert.equal(out.errorClass, undefined, JSON.stringify(out))
+    })
 })
 
 describe('(b) refusals say what to run instead', () => {
