@@ -25,6 +25,7 @@ import {
   type LegacyTemporalArm as WitnessedWireExchange,
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 // ── field_scope_rls ────────────────────────────────────────────────────────────────────────────
 const C = 'kovo_c60s4b_7d2e9a4c1b6f30e8'
@@ -92,7 +93,10 @@ const MINT: MintedCanaryInput = {
 }
 const fieldScope = (exchanges: readonly Ex[]) =>
   evaluateFieldScopeRls({
-    graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: [MINT] }),
+    graph: buildEvidenceFactGraph({
+      exchanges: withAnonControl(exchanges, 'bypass'),
+      mintedCanaries: [MINT],
+    }),
     claim: {
       canary: C,
       objectId: OBJ,

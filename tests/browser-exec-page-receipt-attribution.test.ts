@@ -261,7 +261,7 @@ describe('browser_exec receipt attribution (P0)', () => {
     const { persist, confirms } = persistence(state)
     const page = hostReceiptTargetOf(out.receipt ?? null, null)
     assert.equal(persist(receiptOf(cited, { kind: 'probe_exchange', exchangeId: 'ex-2' })), null)
-    assert.equal(persist(receiptOf(cited, { kind: 'last_cited_exchange' })), null)
+    assert.equal(persist(receiptOf(cited, { kind: 'probe_exchange', exchangeId: 'ex-1' })), null)
     assert.equal(persist(receiptOf(cited, { kind: 'unattributed' })), null)
     assert.equal(persist(receiptOf(cited, page, 'file_boundary')), null)
     assert.equal(confirms.length, 0)
@@ -272,9 +272,8 @@ describe('browser_exec receipt attribution (P0)', () => {
       kind: 'probe_exchange',
       exchangeId: 'p-1',
     })
-    assert.deepEqual(hostReceiptTargetOf({ exchangeIds: [] }, null), {
-      kind: 'last_cited_exchange',
-    })
+    // A round that names no deciding request is refused: the host never picks one for it.
+    assert.deepEqual(hostReceiptTargetOf({ exchangeIds: ['ex-1'] }, null), { kind: 'unattributed' })
     for (const executingPage of [
       null,
       { navigationId: 'n', origin: 'javascript:x', path: '/a' },

@@ -518,6 +518,7 @@ async function settleOnce(
     const { verdict: witness, family } = verdict
     const receipt = {
       ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
+      decidingExchangeId: probe.exchangeId,
       exchangeIds,
     }
     return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)

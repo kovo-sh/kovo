@@ -132,6 +132,7 @@ export type StepUpShape =
   | {
       readonly request: ProtocolCustodyRequest
       readonly cited: readonly (RecordedRoundExchange | undefined)[]
+      readonly probe: RecordedRoundExchange
       readonly vulnClass: string
     }
   | {
@@ -365,7 +366,8 @@ function shapeInSessionStepUp(
   }
   const cited = [...arms, guard].filter(ex => ex !== undefined)
   const windowGap = runWindowGap(core, state, factLog, cited)
-  return windowGap ?? { request, cited, vulnClass: 'auth_bypass' }
+  const probeArm = arms[STEP_UP_ARMS.indexOf('probe')]!
+  return windowGap ?? { request, cited, probe: probeArm, vulnClass: 'auth_bypass' }
 }
 
 /**
@@ -773,6 +775,7 @@ function shapeSessionElevation(
   return {
     request,
     cited,
+    probe,
     vulnClass: 'auth_bypass',
   }
 }

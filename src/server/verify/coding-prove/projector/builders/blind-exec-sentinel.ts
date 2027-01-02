@@ -36,6 +36,7 @@ import { roundFactExchanges } from '../../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, FS_SENTINEL_UNAVAILABLE } from '../../prove-host-ports.ts'
+import { probeSlotOf } from '../../prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -274,6 +275,9 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
   if (last === undefined || last.kind === 'unarmed' || !last.result.ok)
     throw new TypeError('blind_exec settlement: unreachable refusal')
   count(`confirmed.${armer.mode}`)
+  // Both pairs send one operation: the one the script marked as its probe, else the first.
+  const slot = probeSlotOf(state.exchanges)
+  const marked = pairs.find(p => slot.kind === 'one' && p.exchangeId === slot.probe.exchangeId)
   const lowerIds =
     actorBoundary.actor === 'privileged' && actorBoundary.lowerReplay.kind === 'observed'
       ? [actorBoundary.lowerReplay.pair.exchangeId]
@@ -284,6 +288,7 @@ export const settle: ProjectorSettle<BlindExecEvidence> = ctx => {
     mode: armer.mode,
     vulnClass: 'rce',
     causalFamily: last.result.family,
+    decidingExchangeId: (marked ?? pairs[0]).exchangeId,
     exchangeIds: [literal.exchangeId, ...pairs.map(p => p.exchangeId), ...lowerIds],
   })
 }

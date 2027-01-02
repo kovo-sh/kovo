@@ -575,6 +575,25 @@
               "title": "Launch plan",
               "notes": null
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/support/records",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
           }
         ],
         "mintedCanaries": [
@@ -717,6 +736,25 @@
               "id": "rec_82a0",
               "title": "Launch plan",
               "notes": null
+            }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/support/digest",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
             }
           }
         ],

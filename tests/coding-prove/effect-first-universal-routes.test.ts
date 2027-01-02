@@ -432,7 +432,7 @@ const by = (oracle: string, kernel: string, id: string): ConfirmedSibling => ({
   result: {
     confirmed: true,
     reasonCode: 'kernel_confirmed',
-    receipt: { oracle: kernel, exchangeIds: [id] },
+    receipt: { oracle: kernel, decidingExchangeId: id, exchangeIds: [id] },
   },
 })
 const round = (

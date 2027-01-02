@@ -321,6 +321,7 @@ export function settleXffRateLimitRound(
     mode: input.mode ?? null,
     vulnClass: XFF_RATELIMIT_ORACLE,
     evidence: res.evidence ?? {},
+    decidingExchangeId: singles[0]!.exchangeId,
     exchangeIds: [...baselineArms, ...singles].map(e => e.exchangeId),
   })
 }

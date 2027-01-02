@@ -393,7 +393,7 @@ describe('P48 host seam and diagnostics', () => {
     vetoes('fork B', v, 'blind_redeemer')
     const lines = proveRejectionDetailOf({
       probeAdjudication: null,
-      result: tenancyVerdictResult(v, DOC, []),
+      result: tenancyVerdictResult(v, { path: DOC, exchangeId: 'probe' }, []),
       exchanges: [],
       evidence: { kind: 'unbound', reason: 'no_fact_log' },
     })

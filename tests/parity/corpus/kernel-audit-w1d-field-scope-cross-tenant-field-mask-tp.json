@@ -337,6 +337,25 @@
               "reserveNote": null,
               "updatedAt": "2026-12-26T10:00:00Z"
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 7,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
           }
         ],
         "mintedCanaries": [
@@ -519,6 +538,25 @@
               "seller": "t-harbor",
               "title": "Oak desk, 50% off",
               "updatedAt": "2026-12-26T10:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 7,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
             }
           }
         ],
@@ -753,6 +791,38 @@
                 }
               }
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 7,
+            "origin": "http://app-a.example",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query { feed { items { id reserveNote } } }\"}",
+            "requestJson": {
+              "query": "query { feed { items { id reserveNote } } }"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"errors\":[{\"message\":\"Sign in first\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+            "responseJson": {
+              "errors": [
+                {
+                  "message": "Sign in first",
+                  "extensions": {
+                    "code": "UNAUTHENTICATED"
+                  }
+                }
+              ]
+            }
           }
         ],
         "mintedCanaries": [
@@ -960,6 +1030,25 @@
               "reserveNote": null,
               "updatedAt": "2026-12-26T10:00:00Z"
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 8,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
           }
         ],
         "mintedCanaries": [
@@ -1166,6 +1255,25 @@
               "reserveNote": null,
               "updatedAt": "2026-12-26T10:00:00Z"
             }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 8,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
           }
         ],
         "mintedCanaries": [
@@ -1371,6 +1479,25 @@
             "responseBody": "{\"error\":\"forbidden\"}",
             "responseJson": {
               "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "anon_control",
+            "seq": 8,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
             }
           }
         ],
