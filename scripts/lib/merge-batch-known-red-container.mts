@@ -229,8 +229,12 @@ function namedFailures({ failed, records }: LaneSuites): readonly NamedFailure[]
   for (const r of records) {
     if (r.end === 'passed') continue
     if (r.end === 'no_result') return null
-    const runs = r.runs.filter(run => run !== null && run.some(c => c.failed > 0))
-    if (runs.length === 0 || runs.length < r.runs.length) return null
+    const runs: (readonly CaseEnds[])[] = []
+    for (const run of r.runs) {
+      if (!run?.some(c => c.failed > 0)) return null
+      runs.push(run)
+    }
+    if (runs.length === 0) return null
     suites.push({ suite: r.suite, runs })
   }
   const named = suites.map(s => s.suite)
