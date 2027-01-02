@@ -171,7 +171,7 @@ function sdkDts(personaIds: string): string {
     'const kovo: KovoSandbox & KovoMintedTokenJar',
     '/**',
     ' * Register a cleanup that runs AFTER the host settles the verdict (LIFO, on every round). Its requests never join',
-    ' * the settled transcript; a non-2xx response or a throw is reported in `cleanup_warnings`, never swallowed. Undo',
+    ' * the settled transcript; a non-2xx response, a throw or a timeout is listed in `cleanup_warnings`. Undo',
     ' * writes here, never in a `finally` before settlement (`post_probe_mutation_before_settlement`). `mutatedUsers`:',
     ' * every user that sent a state-changing request in the settled round (a host-synthesized twin included).',
     ' */',
