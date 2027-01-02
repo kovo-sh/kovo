@@ -10,6 +10,7 @@
  */
 import type { Context } from 'node:vm'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr } from '../../core/fx/result.ts'
 import type { ProofCleanupWarning, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   closeAndDrainScope,
@@ -24,11 +25,7 @@ import { armSettlementClock } from './prove-settlement-clock.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 import { PROOF_ROUND_IO } from './prove-explore.ts'
 import { type VmRejectionScope } from './vm-rejection-scope.ts'
-import {
-  ProveSandboxApiMisuseError,
-  recordProveNote,
-  type ProveScriptNote,
-} from './prove-sandbox-api.ts'
+import { recordProveNote, type ProveScriptNote } from './prove-sandbox-api.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origin-lease.ts'
@@ -61,7 +58,7 @@ import {
   tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
 import type { CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'
-import { proveAutoForkDialOf } from './prove-auto-fork.ts'
+import { copyDialError, proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import { ranOnCopiesOnly } from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
@@ -239,14 +236,16 @@ async function heldForkRefusal(
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult | null> {
   if (state.asyncFsControlHoldMs === 0) return null
-  let why = 'the target serves no fork'
-  try {
-    const dial = await proveAutoForkDialOf(core, state, new URL(core.targetOrigin).origin)
-    if (dial !== null) return null
-  } catch (err) {
-    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
-    why = err.message
-  }
+  // A live replay is pinned before it opens: its target may well serve copies, and the round may use none.
+  const isPinnedLive =
+    core.forkUniverse.kind === 'bound' && state.fork.universe.plan.kind === 'shared_recon_readonly'
+  const dial = await proveAutoForkDialOf(core, state, new URL(core.targetOrigin).origin)
+  if (!isErr(dial) && dial.value !== null) return null
+  const why = isErr(dial)
+    ? copyDialError(dial.error).message
+    : isPinnedLive
+      ? 'this round must stay on the original target, the only one that serves all it uses'
+      : 'the target serves no fork'
   core.onCounter?.('coding_prove.file_boundary.async_control_hold.no_fork')
   return rejectedSettlement(
     inferPathTemplate(input, state),
