@@ -980,6 +980,8 @@ function slotNeverFirst(burst: readonly RaceOperation[], relations: readonly Ren
  * The twin hands one burst slot's own target to another slot: `buy(0), transfer(1)` is no `transfer(0), buy(1)`, so that
  * twin never shows `transfer(1)` going first. An object every burst slot targets tells none of them apart (a fresh team
  * may take the id of the burst's shift). Only the path and query count: a client may number its bodies in send order.
+ * Read only when no setup served a value the runs send: else every renamed value is proven fresh ({@link freshSlot}), and
+ * order 6 of a twin is not booking 6 of the burst, though two tables count alike.
  */
 function tradesTargets(burst: readonly RaceOperation[], { ops }: Renaming): boolean {
   const targets = burst.map(
@@ -1038,12 +1040,12 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
   if (!split) {
     const relations = twins.flatMap(t => sameObjectRelation(burst, t) ?? [])
     if (relations.length !== twins.length) return true
-    if (relations.some(known => tradesTargets(burst, known))) return true
     const served = (i: number) => {
       const values = [burstSetup, setupOf(i)].flatMap(r => r.writes.flatMap(w => w.served))
       const sent = new Set([...burst, ...twins[i]!].flatMap(o => o.atoms.map(a => a.value)))
       return values.some(([, v]) => sent.has(v))
     }
+    if (relations.some((known, i) => !served(i) && tradesTargets(burst, known))) return true
     if (relations.some(({ to }, i) => served(i) && ![...to].every(([x, y]) => isFresh(i, x, y))))
       return true
     return diverge(relations, served) || slotNeverFirst(burst, relations)
