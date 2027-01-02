@@ -21,6 +21,7 @@ import {
   formatPrivateFinding,
   guardPublicRange,
 } from '../scripts/lib/public-push-guard.mts'
+import { installSpawnMeter, spawnCeilingBreach } from '../scripts/lib/static-check-spawn-meter.mts'
 import { doorRig, publisher } from './helpers/private-push-doors.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import {
@@ -939,7 +940,7 @@ test('a key added and deleted again, in a message or in a file name fails the ch
     assert.ok(out.includes(`${place} commit=${commit!.slice(0, 12)}`), out)
 })
 
-test('a private key block counts by its header and body, a range without common history fails', t => {
+test('a private key block counts by its header and body, a range without common history is read whole', t => {
   const r = pushRig(t)
   const block = (kind: string) => `-----BEGIN ${kind}-----\n${body(64)}\n-----END ${kind}-----\n`
   r.commit({ 'id.pem': block(['RSA', 'PRIVATE', 'KEY'].join(' ')), 'c.pem': block('CERTIFICATE') })
@@ -959,8 +960,25 @@ test('a private key block counts by its header and body, a range without common 
     [['k.pem', 1, 'pem-private-key']],
   )
   const orphan = r.git('commit-tree', 'HEAD^{tree}', '-m', 'other root')
-  const read = () => providerSecretFindings({ cwd: r.repo, base: orphan, head: 'HEAD' })
-  assert.throws(read, /no merge-base/)
+  assert.deepEqual(providerSecretFindings({ cwd: r.repo, base: orphan, head: 'HEAD' }), found)
+  const unknown = () => providerSecretFindings({ cwd: r.repo, base: 'no-such-ref', head: 'HEAD' })
+  assert.throws(unknown, /git rev-list failed/)
+})
+
+test('the key check stays under the process limit of a static check for a range of any length', t => {
+  const r = pushRig(t)
+  let head = r.commit({
+    'id.pem': `${['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ')}\n${body(64)}\n`,
+  })
+  for (let i = 0; i < 60; i++) head = r.git('commit-tree', `${head}^{tree}`, '-p', head, '-m', 'x')
+  const meter = installSpawnMeter()
+  meter.take()
+  const found = providerSecretFindings({ cwd: r.repo, base: 'origin/main', head })
+  assert.equal(spawnCeilingBreach('scripts/check-provider-secrets.mts', meter.take()), null)
+  assert.deepEqual(
+    found.map(f => f.file),
+    ['id.pem'],
+  )
 })
 
 test('a private key is new when a line of its body is new, not when the line above it is', t => {

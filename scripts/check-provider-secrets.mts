@@ -16,7 +16,7 @@
  */
 
 import { parseArgs } from 'node:util'
-import { type PublicCommit, gitOutput, publicCommits } from './lib/public-push-commits.mts'
+import { type PublicCommit, publicCommits } from './lib/public-push-commits.mts'
 
 /** worker-gate.sh static phase label (`static: <label>`); the pre-enqueue check renders the same phase. */
 export const PROVIDER_SECRET_LABEL = 'provider secret shapes (GitHub push protection)'
@@ -224,7 +224,7 @@ function commitFindings({ sha: commit, texts, files }: PublicCommit): ProviderSe
   ]
 }
 
-/** Findings in every commit of `base..head`; throws when the range is unreadable. */
+/** Findings in every commit of `base..head`, all of `head` when `base` shares no history; throws when the range is unreadable. */
 export function providerSecretFindings({
   cwd,
   base,
@@ -234,10 +234,10 @@ export function providerSecretFindings({
   base: string
   head: string
 }): ProviderSecretFinding[] {
-  if (gitOutput(cwd, ['merge-base', base, head]) === null)
-    throw new Error(`no merge-base of ${base} and ${head}`)
   const findings: ProviderSecretFinding[] = []
-  for (const commit of publicCommits(cwd, [base], head)) findings.push(...commitFindings(commit))
+  // All commits in one read: as a static check it starts the same few processes for a range of any length.
+  for (const commit of publicCommits(cwd, [base], head, Infinity))
+    findings.push(...commitFindings(commit))
   return findings
 }
 

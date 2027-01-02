@@ -198,7 +198,7 @@ function textsOf(repo: string, sha: string, commit: Buffer): CommitText[] {
   return [...texts, read(COMMIT_PEOPLE, '%an <%ae>%n%cn <%ce>'), read(COMMIT_MESSAGE, '%B')]
 }
 
-/** Objects are read for this many commits at once, so a long history is never held in memory whole. */
+/** Objects are read for this many commits at once, unless the caller says otherwise, so a long history is never held in memory whole. */
 const COMMITS_PER_READ = 50
 /** Blobs of a tree asked from git at once. */
 const BLOBS_PER_READ = 2000
@@ -208,10 +208,11 @@ export function* publicCommits(
   repo: string,
   known: readonly string[],
   head: string,
+  perRead = COMMITS_PER_READ,
 ): Generator<PublicCommit> {
   const all = commitsBeyond(repo, known, head)
-  for (let i = 0; i < all.length; i += COMMITS_PER_READ) {
-    const shas = all.slice(i, i + COMMITS_PER_READ)
+  for (let i = 0; i < all.length; i += perRead) {
+    const shas = all.slice(i, i + perRead)
     const texts = new Map<string, CommitText[]>()
     for (const [sha, commit] of readObjects(repo, 'commit', shas))
       texts.set(sha, textsOf(repo, sha, commit))
