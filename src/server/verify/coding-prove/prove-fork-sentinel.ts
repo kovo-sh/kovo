@@ -4,11 +4,12 @@
  * mirrors each planted tree (`kovo-fs-*`: secret file + empty drop dir) into the fork the round enters, under the same
  * name, so every path `kovo.mint('fsSentinel')` handed out resolves inside the fork, and lists the FORK's drop dir.
  *
- * One listing sequence never spans universes: entering a fork drops the listings taken before it, and a listing after
- * the fork was left, or when the one asked for never came, or inside a fork without a sentinel mount, is a named failure instead of reading the live dir,
- * which that fork never wrote. Entering such a fork with a sentinel already planted refuses too: a read proof takes no
- * listing, so it would dial a fork that lacks the planted file and read as unconfirmed. The same holds for a read-only
- * lab's pre-planted sentinel: nothing is mirrored, so the fork must have been launched with the run's read file.
+ * One listing sequence never spans universes: entering a fork drops the listings taken before it. A listing once the round
+ * left its fork, or never got the one it asked for, or inside a fork without a sentinel mount, is a named failure instead
+ * of a read of the live dir, which that fork never wrote. Entering such a fork with a sentinel already planted refuses
+ * too: a read proof takes no listing, so it would dial a fork that lacks the planted file and read as unconfirmed. The
+ * same holds for a read-only lab's pre-planted sentinel: nothing is mirrored, so the fork must have been launched with the
+ * run's read file. Which world a round is on is asked of the round's own state (`roundMarkerSiteOf`), never noted here.
  */
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
