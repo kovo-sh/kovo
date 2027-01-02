@@ -246,12 +246,10 @@ test('a sibling login that yields no credential to escrow: the eviction is class
   await warmShared(app, custody, p, w)
   w.set(16_000)
   await app.login()
-  await custody.probeSessionConcurrency(
-    { runKey: RUN, handle: 'm', persona: p },
-    16_000,
-    w.host,
-    { mintedHeaders: null, sharedHeaders: currentHeaders(p) },
-  )
+  await custody.probeSessionConcurrency({ runKey: RUN, handle: 'm', persona: p }, 16_000, w.host, {
+    mintedHeaders: null,
+    sharedHeaders: currentHeaders(p),
+  })
   assert.equal(w.detail('broker.persona_session_concurrency_classified')?.mode, 'single_session')
   w.set(16_300)
   const dead = exchange(p, app.origin, { template: '/api/me', status: 401, startedAt: 16_250 })
