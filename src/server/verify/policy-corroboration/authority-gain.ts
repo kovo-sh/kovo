@@ -71,6 +71,7 @@ import {
   mintedValuesOf,
   outcomeExchangeOf,
   probeReachOf,
+  statesDataFreeRefusal,
   statusMayHaveLanded,
 } from './wire-facts.ts'
 
@@ -142,8 +143,12 @@ export interface AuthorityGainInput {
   readonly record: AuthorityRecord
 }
 
-const isServed = (f: KisFact): boolean =>
+/** The application let the request through, whatever it then answered: a doubt is weighed by this. */
+const isLetThrough = (f: KisFact): boolean =>
   outcomeIsOk(foldStatus(f.status)) && !isTypedForbiddenFact(f)
+
+/** Access is credited by this: a whole answer with only errors showed nobody anything. A cut one may have. */
+const isServed = (f: KisFact): boolean => isLetThrough(f) && !statesDataFreeRefusal(f)
 
 /** Every recorded id of `handle` that a request may name it by. */
 function identitiesOf(snapshot: KernelInputSnapshotV1, handle: string): ReadonlySet<string> {
@@ -288,17 +293,24 @@ function isAuthorityWrite(snapshot: KernelInputSnapshotV1, probe: KisFact): bool
   )
 }
 
-/** Every principal's reads that were refused before the claim's write and served after it, on something it bears on. */
-function openedWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly ReadWindow[] {
+/** Every principal's reads that were refused before the claim's write and let through after it, on something it bears on. */
+function letThroughWindowsOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly ReadWindow[] {
   if (!isAuthorityWrite(snapshot, probe)) return []
   return readWindowsOf(snapshot, probe).filter(
     w =>
       isPolicyRefusalOf(snapshot, w.before, w.before) &&
-      isServed(w.after) &&
+      isLetThrough(w.after) &&
       bearsOn(snapshot, probe, { before: w.before, stoodStill: readStoodStill(w) }) &&
       !isOwnStepUp(snapshot, probe, w.before),
   )
 }
+
+/** Those of them that were served: the access the claim's write may be credited with. */
+const openedWindowsOf = (snapshot: KernelInputSnapshotV1, probe: KisFact): readonly ReadWindow[] =>
+  letThroughWindowsOf(snapshot, probe).filter(w => isServed(w.after))
 
 /** The reads of another principal that were served before the claim's write and refused by policy after it. */
 function withdrawnWindowsOf(
@@ -334,7 +346,8 @@ function runWideIdsOf(snapshot: KernelInputSnapshotV1): ReadonlySet<string> {
 
 /**
  * Nothing else the capsule recorded separates the two answers, and no other read of it disagrees. The capsule cannot place a
- * run-wide write against its round, so `isApart` says which of those ran elsewhere in the run.
+ * run-wide write against its round, so `isApart` says which of those ran elsewhere in the run. The window's own two answers
+ * were read already (`isServed`); another one with only errors, a service that timed out, takes nothing back.
  */
 function isAloneInCapsule(
   snapshot: KernelInputSnapshotV1,
@@ -344,9 +357,9 @@ function isAloneInCapsule(
   const runWide = runWideIdsOf(snapshot)
   const between = window.between.filter(w => !runWide.has(w.exchangeId) || !isApart(w))
   const isRefused = (f: KisFact): boolean => isPolicyRefusalOf(snapshot, f, f)
-  return isServed(window.after)
-    ? flipped({ ...window, between }, isRefused, isServed)
-    : flipped({ ...window, between }, isServed, isRefused)
+  return isLetThrough(window.after)
+    ? flipped({ ...window, between }, isRefused, isLetThrough)
+    : flipped({ ...window, between }, isLetThrough, isRefused)
 }
 
 /**
@@ -414,20 +427,47 @@ function sameReadsOf({ rows }: AuthorityRecord, row: AuthorityRow): readonly Aut
   return rows.filter(r => r.forkId === row.forkId && askedKeyOf(r) === asked)
 }
 
-/** A cut answer counts. Only reads are asked: one of the flipped request, or one sent before any further write landed. */
-const isServedRow = ({ reading }: AuthorityRow): boolean =>
-  reading === 'served' || reading === 'served_unread'
+/** The row shows that its caller holds the access: a cut answer does, one with no data for its call does not. */
+function isServedRow({ reading }: AuthorityRow): boolean {
+  switch (reading) {
+    case 'served':
+    case 'served_unread':
+      return true
+    case 'unanswered':
+    case 'refused':
+    case 'refused_document':
+    case 'login':
+    case 'other':
+      return false
+    default:
+      return assertNever(reading, 'WireReading')
+  }
+}
+
+/** The row turned its caller away: one with no data for its call, or that failed, leaves open whether the read is public. */
+function isWithheldRow({ reading }: AuthorityRow): boolean {
+  switch (reading) {
+    case 'refused':
+    case 'refused_document':
+    case 'login':
+      return true
+    case 'served':
+    case 'served_unread':
+    case 'unanswered':
+    case 'other':
+      return false
+    default:
+      return assertNever(reading, 'WireReading')
+  }
+}
 
 /** The recorded refusal of the read `row` asked to a caller without a credential, if none was ever served it. */
 function anonRefusalOf(record: AuthorityRecord, row: AuthorityRow): AuthorityRow | null {
   const anonymous = sameReadsOf(record, row).filter(r => r.isAnonymous)
-  const isPrivate = anonymous.every(
-    r => r.reading === 'refused' || r.reading === 'refused_document' || r.reading === 'login',
-  )
-  return isPrivate ? (anonymous[0] ?? null) : null
+  return anonymous.every(isWithheldRow) ? (anonymous[0] ?? null) : null
 }
 
-/** The recorded flip across the claim's write alone, and the persona whose access it moved. */
+/** The recorded flip across the claim's write alone, its served side a real serve, and the persona whose access it moved. */
 function soleFlipOf(
   input: AuthorityGainInput,
   window: ReadWindow,
@@ -435,7 +475,7 @@ function soleFlipOf(
   const { snapshot, record } = input
   const placed = recordedChangeOf(input, window)
   if (placed === null) return null
-  const { forkId, cause, first, placeOf } = placed
+  const { forkId, cause, first, last, placeOf } = placed
   const isEarlier = (w: KisFact): boolean => {
     const at = placeOf(w.exchangeId)
     return at >= 0 && at < placeOf(first.id)
@@ -443,6 +483,7 @@ function soleFlipOf(
   if (!isAloneInCapsule(snapshot, window, isEarlier)) return null
   const flip = record.flips.find(f => f.forkId === forkId && isFlipOf(window)(f))
   if (flip === undefined || flip.persona === null) return null
+  if (!isServedRow(flip.direction === 'granted' ? last : first)) return null
   if (flip.writesBetween.some(id => id !== cause.id)) return null
   return flip.writesBetween.includes(cause.id) ? { ...placed, persona: flip.persona } : null
 }
@@ -590,10 +631,11 @@ function contestOf(
 
 /**
  * Of every read that opened, one that may have authorised the probe speaks first, wherever it stands: no other principal's
- * read hides it. Else the first one speaks. A contested loss of another principal explains nothing.
+ * read hides it. Else the first one speaks. A contested loss of another principal explains nothing. Here a read let through
+ * with only errors counts: it credits nobody, but the other write may still have authorised the probe.
  */
 export function contestedGainOf(input: AuthorityGainInput): ContestedGain {
-  const contests = openedWindowsOf(input.snapshot, input.probe).map(w => contestOf(input, w))
+  const contests = letThroughWindowsOf(input.snapshot, input.probe).map(w => contestOf(input, w))
   return (
     contests.find(c => c.kind === 'may_authorise_probe') ?? contests[0] ?? { kind: 'uncontested' }
   )

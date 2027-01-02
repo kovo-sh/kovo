@@ -8,7 +8,7 @@ import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-pers
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
-import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
 import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
@@ -123,29 +123,92 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
 }
 
 /**
- * What a recorded answer says about a persona's authority over the target (the `authorityFlipsOf` rules): a clean typed
- * refusal inside a protocol `2xx` refuses like a `403`, but only the document it answered; else the status alone speaks.
+ * What a recorded answer says about a persona's authority over the target (the `authorityFlipsOf` rules). `served`: it holds
+ * data; `served_unread`: a `2xx` Kovo does not have whole, so its content is unknown; `served_no_data`: a protocol `2xx`
+ * that carries no data for its call (GraphQL `errors[]`); `refused`: a `403`, or a clean typed refusal inside a `2xx`,
+ * which speaks only for the document it answered.
  */
-type AuthorityAnswer = 'served' | 'refused' | 'anonymous_401' | 'missing'
-function authorityAnswerOf({ status, reading, isAnonymous }: AuthorityRow): AuthorityAnswer | null {
+export type AuthorityAnswer =
+  | 'served'
+  | 'served_unread'
+  | 'served_no_data'
+  | 'refused'
+  | 'anonymous_401'
+  | 'missing'
+
+/** `null`: the answer says nothing of the persona's authority, so it opens and closes no flip. */
+function authorityAnswerOf(row: AuthorityRow): AuthorityAnswer | null {
+  const { reading } = row
   switch (reading) {
+    case 'served':
+      return 'served'
+    case 'served_unread':
+      return 'served_unread'
+    case 'unanswered':
+      return 'served_no_data'
     case 'refused_document':
       return 'refused'
-    case 'served':
-    case 'served_unread':
-    case 'unanswered':
     case 'refused':
     case 'login':
     case 'other':
-      break
+      return statusAnswerOf(row)
     default:
       return assertNever(reading, 'WireReading')
   }
+}
+
+/** The answer of a row whose status alone speaks. */
+function statusAnswerOf({ status, isAnonymous }: AuthorityRow): AuthorityAnswer | null {
   const outcome = foldStatus(status)
-  if (outcomeIsOk(outcome)) return 'served'
-  if (outcome.kind === 'forbidden') return 'refused'
-  if (outcome.kind === 'unauthenticated') return isAnonymous ? 'anonymous_401' : null
-  return outcome.kind === 'not_found' && !outcome.gone ? 'missing' : null
+  switch (outcome.kind) {
+    case 'ok':
+      // The decoder reads every `2xx` more closely than this; one it did not would be a serve of unknown content.
+      return 'served_unread'
+    case 'forbidden':
+      return 'refused'
+    case 'unauthenticated':
+      // An account's `401` is a lapsed session, not a policy line.
+      return isAnonymous ? 'anonymous_401' : null
+    case 'not_found':
+      // A `410` says the object was there and is gone: a delete, never a hidden object.
+      return outcome.gone ? null : 'missing'
+    case 'redirect':
+      // Sent elsewhere, to sign in or to another address: the target itself was neither served nor refused.
+      return null
+    case 'throttled':
+      // Too many requests: the answer turns on the rate, not on who asked.
+      return null
+    case 'error':
+      // The server failed before it could say who may read.
+      return null
+    case 'refused':
+      // The request was malformed or clashed with the state (`400`, `409`, `412`, `422`), whoever sent it.
+      return null
+    case 'ambiguous':
+      // A status with no agreed meaning for access.
+      return null
+    default:
+      return assertNever(outcome, 'TypedOutcome')
+  }
+}
+
+/**
+ * The application let the request through, whatever it then answered. An answer cut off or with only errors counts: a flip
+ * is first a doubt about somebody else's write (`state-pollution.ts`). Who credits access reads the row (`authority-gain.ts`).
+ */
+function isLetThrough(answer: AuthorityAnswer): boolean {
+  switch (answer) {
+    case 'served':
+    case 'served_unread':
+    case 'served_no_data':
+      return true
+    case 'refused':
+    case 'anonymous_401':
+    case 'missing':
+      return false
+    default:
+      return assertNever(answer, 'AuthorityAnswer')
+  }
 }
 
 interface PriorAnswer {
@@ -227,8 +290,9 @@ class AuthorityTimeline {
     // An answer is stored with its own write counted, so no request is ever its own intervening write.
     if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes.push(id)
     if (answer === null) return
+    const isGranted = isLetThrough(answer)
     // Of a caller recorded under no handle, only the lifted `401` gate is read.
-    if (!personaHandle && answer !== 'anonymous_401' && answer !== 'served') return
+    if (!personaHandle && answer !== 'anonymous_401' && !isGranted) return
     const concrete = concreteRequestKeyOf({
       personaHandle: persona ?? '',
       origin,
@@ -256,12 +320,11 @@ class AuthorityTimeline {
     const isSignIn = row.issuesCredential && !isSafeMethod(method)
     const lineMoved = priors.find(
       prior =>
-        (prior.answer === 'refused' && answer === 'served') ||
-        (prior.answer === 'anonymous_401' && answer === 'served' && !isSignIn) ||
-        (prior.answer === 'served' && answer === 'refused'),
+        (prior.answer === 'refused' && isGranted) ||
+        (prior.answer === 'anonymous_401' && isGranted && !isSignIn) ||
+        (isLetThrough(prior.answer) && answer === 'refused'),
     )
-    const moved =
-      lineMoved ?? priors.find(prior => prior.answer === 'missing' && answer === 'served')
+    const moved = lineMoved ?? priors.find(prior => prior.answer === 'missing' && isGranted)
     if (moved === undefined) return
     const path = queryFreePathOf(pathAndQuery)
     const event =
@@ -272,7 +335,6 @@ class AuthorityTimeline {
     const { forkId } = this
     const { target } = row
     const writesBetween = this.writes.slice(moved.writes, writesBefore)
-    const isGranted = answer === 'served'
     this.flips.push({
       ...{ persona, origin, forkId, path, target, reach, writesBetween, event },
       direction: isGranted ? 'granted' : 'withdrawn',
