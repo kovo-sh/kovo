@@ -5,7 +5,8 @@
  * broker's `HostPersonaBinding`), never taken from an adapter's self-certified label:
  *  - unattested custody (no broker projection reached the fact) is `probe_credential_unattested`, and a probe with no
  *    credential atom is `probe_credential_absent` (a credential-free write is `existing_entity_anon_mutation`'s);
- *  - `host_issued`: the broker transmitted a persona's vault credentials on the probe's wire (`persona` binding);
+ *  - `host_issued`: the broker transmitted a persona's vault credentials on the probe's wire (`persona` binding), or the
+ *    session cookies the server renewed from them (`renewed_persona`);
  *  - `server_minted`: an unbound probe atom the server itself minted (`Set-Cookie`) on any projected exchange — a jar
  *    session the host's own traffic was issued, never a credential the host lacks;
  *  - `not_host_issued`: credential atoms that no persona binding covers and no projected response minted.
@@ -53,12 +54,16 @@ import {
 /**
  * C104a W0-A2 (Edge E1): host custody of an authn probe's credential, read off the broker wire-auth custody of the
  * probe's host fact (`HostWireAuthCustody`). `host_issued`: the broker transmitted a persona's vault credential atoms
- * (`binding.atomHmacs`) on the probe. `not_host_issued`: the probe carried credential atoms no persona binding covers.
+ * (`binding.atomHmacs`) on the probe, or session cookies the server itself renewed from that vault (`renewed_persona`).
+ * `not_host_issued`: the probe carried credential atoms no persona binding covers.
  */
 export type AuthnCredentialCustody =
   | {
       readonly kind: 'host_issued'
-      readonly binding: Extract<HostPersonaBinding, { readonly kind: 'persona' }>
+      readonly binding: Extract<
+        HostPersonaBinding,
+        { readonly kind: 'persona' | 'renewed_persona' }
+      >
       readonly probeAtoms: readonly WireCredentialAtom[]
     }
   | { readonly kind: 'not_host_issued'; readonly probeAtoms: readonly WireCredentialAtom[] }
@@ -116,7 +121,8 @@ export function probeCredentialCustodyOf(
   const probeAtoms = custody.wireCredentialAtoms
   if (probeAtoms.length === 0) return ABSENT
   const binding = custody.hostPersonaBinding
-  if (binding.kind === 'persona') return Object.freeze({ kind: 'host_issued', binding, probeAtoms })
+  if (binding.kind === 'persona' || binding.kind === 'renewed_persona')
+    return Object.freeze({ kind: 'host_issued', binding, probeAtoms })
   const minted = serverMintedHmacs(p)
   return probeAtoms.some(a => minted.has(a.valueHmac))
     ? Object.freeze({ kind: 'server_minted', probeAtoms })
@@ -143,9 +149,8 @@ const rejected = (reason: CredentialCustodyReject): CredentialCustodyMiss =>
  * Post-Redirect-Get bounce onto the request's own origin that neither returns to the request's own path (a redirect
  * back to the form is a refusal) nor carries a return-to residue naming the request (a login bounce): `acknowledged`.
  * A login / SSO sink is a sealed denial, never served; `301` / `307` / `308` re-send the request elsewhere, so they never
- * show THIS request was served. 2B-Pre-4k4: an empty-bodied `2xx` write (a bare `200`) is `empty_ok`, admitted only beside an
- * independently witnessed `servedBefore -> deniedAfter` effect (it acknowledges nothing by itself). Never proves the
- * revocation took effect: the cited effect arm does.
+ * show THIS request was served. 2B-Pre-4k4: an empty-bodied `2xx` write (a bare `200`) is `empty_ok`. Neither ack proves
+ * the revocation took effect: only an independently witnessed `servedBefore -> deniedAfter` effect does.
  */
 export type RevocationAck = 'acknowledged' | 'empty_ok' | 'unserved'
 
@@ -230,9 +235,10 @@ const EFFECT_BASELINE = all(
 )
 
 /**
- * 2B-Pre-4k4: an `empty_ok` revoke stands only on an independently witnessed effect: some sealed exchange served the
- * effect arm's very request (same origin, object, operation, credential atoms and request plane) strictly before the
- * revoke, so `servedBefore -> deniedAfter` is re-derived here from the projection, never taken from a citation.
+ * 2B-Pre-4k4 / FP-20a: every revoke, acknowledged or `empty_ok`, stands only on an independently witnessed effect: some
+ * sealed exchange served the effect arm's very request (same origin, object, operation, credential atoms and request
+ * plane) strictly before the revoke, so `servedBefore -> deniedAfter` is re-derived here from the projection, never
+ * taken from a citation.
  */
 function effectBaselineWitnessed(
   p: FactEvidenceProjection,
@@ -288,7 +294,11 @@ export function judgeCredentialCustody(
         return rejected('revocation_host_order_malformed')
       const ack = revocationAck(p, standing.revoke)
       if (ack === 'unserved') return rejected('revocation_not_served_write')
-      if (ack === 'empty_ok' && !effectBaselineWitnessed(p, standing.revoke, standing.deniedAfter))
+      const refused = p.view.decodedOperation(standing.deniedAfter.ref)
+      // A refused write is refused for its own reasons (a consumed token), never because G0 was revoked.
+      if (!refused.ok || !refused.value.isReadOperation)
+        return rejected('revocation_effect_undenied')
+      if (!effectBaselineWitnessed(p, standing.revoke, standing.deniedAfter))
         return rejected('revocation_effect_baseline_unwitnessed')
       const denial = foldSealedOutcome(p.view, standing.deniedAfter.ref)
       if (
