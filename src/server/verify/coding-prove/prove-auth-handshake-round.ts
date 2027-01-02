@@ -63,7 +63,13 @@ import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { NO_MINTED_BEARER } from './prove-auth-jar-bearer.ts'
-import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
+import { parseAuthHandshakeSpec } from './prove-auth-handshake-spec.ts'
+import { HTTP_CARRIER_HANDLES } from './prove-form-carriers.ts'
+import {
+  snapshotRealmInput,
+  type RealmSnapshotKey,
+  type RealmSnapshotPolicy,
+} from './prove-realm-snapshot.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
@@ -136,13 +142,22 @@ export interface RoundAuthHandshakeApi {
 /** Every key a script-built `loginAs` external flow may carry (anything else is a misuse, never silently dropped). */
 const EXTERNAL_FLOW_KEYS: Readonly<Record<'label' | 'steps', true>> = { label: true, steps: true }
 
+/** `steps[i].request` crosses the membrane as a `user.fetch` init does (`URLSearchParams`, `Headers` by reference). */
+const FLOW_REQUEST_HANDLES: RealmSnapshotPolicy = Object.freeze({
+  keepsHandle: (v: object, path: readonly RealmSnapshotKey[]) =>
+    path.length === 4 &&
+    path[0] === 'steps' &&
+    path[2] === 'request' &&
+    HTTP_CARRIER_HANDLES.keepsHandle(v, path.slice(2)),
+})
+
 /** The handshake spec of one `loginAs` target; an external flow is snapshotted off the realm first. */
 function handshakeSpecOf(target: UserLoginTarget): Record<string, unknown> {
   switch (target.kind) {
     case 'persona_login':
-      return { mode: 'persona_login', persona: target.persona, repeat: 1 }
+      return { mode: 'persona_login', persona: target.persona }
     case 'external_flow': {
-      const flow = snapshotRealmInput(target.flow, 'flow', NO_REALM_HANDLES, p =>
+      const flow = snapshotRealmInput(target.flow, 'flow', FLOW_REQUEST_HANDLES, p =>
         misuse(`user.loginAs: ${p}`),
       )
       if (flow === null || typeof flow !== 'object' || Array.isArray(flow)) {
@@ -492,12 +507,10 @@ export function openRoundAuthHandshake(
     )
       throw misuse(`user.loginAs: ${target.persona} is not this round's disposable user`)
     const raw = handshakeSpecOf(target)
-    const label = raw['mode'] === 'external_flow' ? raw['label'] : undefined
+    // Read whole before anything is reserved or sent; race twins compare this encoded form, never a live carrier handle.
+    const spec = parseAuthHandshakeSpec(raw)
     // Reserved synchronously, BEFORE the first await: a concurrent same-label handshake gets another id.
-    const reserved =
-      typeof label === 'string' && label.trim() !== ''
-        ? reserve(externalPersonaOf(label.trim()))
-        : null
+    const reserved = spec.mode === 'external_flow' ? reserve(externalPersonaOf(spec.label)) : null
     let result: AuthHandshakeResult
     try {
       result = await runProveAuthHandshake(session, raw, signal)
@@ -516,19 +529,16 @@ export function openRoundAuthHandshake(
     }
     core.onCounter?.(AUTH_HANDSHAKE_SIGNED_IN_COUNTER)
     if (result.mode === 'persona_login') {
-      const [g, ...extra] = result.generations
-      if (g === undefined || extra.length > 0) {
-        throw new Error(`auth handshake: one login minted ${result.generations.length} generations`)
-      }
-      assertUnregistered(g.generation, 'user.loginAs', false)
-      const base = personaInfoOf(core, g.generation.slice(0, g.generation.lastIndexOf('#g')))
-      const login = vaultLogins.get(generationJarKey(session, g.generation))
-      if (login === undefined) throw new Error(`auth handshake: ${g.generation} has no vault login`)
+      const { generation } = result
+      assertUnregistered(generation, 'user.loginAs', false)
+      const base = personaInfoOf(core, generation.slice(0, generation.lastIndexOf('#g')))
+      const login = vaultLogins.get(generationJarKey(session, generation))
+      if (login === undefined) throw new Error(`auth handshake: ${generation} has no vault login`)
       const info: CodingProvePersonaInfo = {
         ...base,
-        id: g.generation,
+        id: generation,
         authenticated: true,
-        credentialFingerprint: g.mintedCredentialFingerprint,
+        credentialFingerprint: result.mintedCredentialFingerprint,
       }
       register(
         info,
@@ -542,7 +552,7 @@ export function openRoundAuthHandshake(
     }
     if (reserved === null) throw misuse('label must be a non-empty string')
     const persona = reserved.id
-    if (!sameSignInFlow(signInFlows, reserved.flowKey, raw)) {
+    if (!sameSignInFlow(signInFlows, reserved.flowKey, spec)) {
       release(persona)
       throw misuse(
         `user.loginAs: ${persona} re-signed in with other steps: race twins sign in alike`,
