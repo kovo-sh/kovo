@@ -15,10 +15,19 @@ import {
   type RecordedBody,
 } from '../../core/http/body-observation.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
+import { isErr, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { RuntimeMultipartPart } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { decodeBodyBase64, ProveHttpBodyError, type ProveWireBody } from './prove-http-body.ts'
+import { KOVO_HTTP_USAGE } from './prove-fetch-init.ts'
+import {
+  type BodyNotBuilt,
+  bodyNotBuilt,
+  decodeBodyBase64,
+  type ProveWireBody,
+  withinBodyBound,
+} from './prove-http-body.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { remapHostArchive } from './prove-sandbox-archive.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 
 /** Byte length of the shortest host mint handle (a shorter plaintext cannot be length-matched). */
@@ -30,64 +39,83 @@ export function proveWireBodyOf(req: ProveWireBody): ProveWireBody | undefined {
   return req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : undefined
 }
 
-/** Map every script-authored text of a wire body (each part's name, filename, content type and value, and encoded bytes). */
-export function mapProveWireBodyText(
+/** A body that could not be built, as the script whose request it was sees it. */
+export const bodyMisuse = (unbuilt: BodyNotBuilt): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(
+    `user.fetch: ${unbuilt.message}`,
+    KOVO_HTTP_USAGE,
+    unbuilt.reasonCode,
+  )
+
+/** {@link swapWireBodyText} of the request a script wrote: what cannot be built is thrown into the script. */
+export const mapProveWireBodyText = (
   body: ProveWireBody,
   fn: (t: string) => string,
-): ProveWireBody {
+): ProveWireBody => unwrapOrThrow(swapWireBodyText(body, fn), bodyMisuse)
+
+/** Map every script-authored text of a wire body (each part's name, filename, content type and value, and encoded bytes). */
+export function swapWireBodyText(
+  body: ProveWireBody,
+  fn: (t: string) => string,
+): Result<ProveWireBody, BodyNotBuilt> {
   if (!body.multipartParts) {
-    if (body.bodyBase64 === undefined) return body
-    return { bodyBase64: mapEncodedBytes(body.bodyBase64, fn) }
+    if (body.bodyBase64 === undefined) return ok(body)
+    const mapped = mapBytes(hostBodyBytes(body.bodyBase64), fn)
+    if (isErr(mapped)) return mapped
+    return mapResult(withinBodyBound(mapped.value.length), () => ({
+      bodyBase64: mapped.value.toString('base64'),
+    }))
   }
-  return {
-    multipartParts: body.multipartParts.map(p => ({
-      ...p,
-      name: fn(p.name),
-      ...(p.contentType !== undefined ? { contentType: fn(p.contentType) } : {}),
-      ...(p.value !== undefined ? { value: fn(p.value) } : {}),
-      ...(p.contentBase64 !== undefined
-        ? { contentBase64: mapEncodedBytes(p.contentBase64, fn) }
-        : {}),
+  const multipartParts: RuntimeMultipartPart[] = []
+  for (const p of body.multipartParts) {
+    const name = fn(p.name)
+    const contentType = p.contentType === undefined ? {} : { contentType: fn(p.contentType) }
+    const value = p.value === undefined ? {} : { value: fn(p.value) }
+    const bytes =
+      p.contentBase64 === undefined ? undefined : mapBytes(hostBodyBytes(p.contentBase64), fn)
+    if (bytes !== undefined && isErr(bytes)) return bytes
+    multipartParts.push({
+      ...{ ...p, name, ...contentType, ...value },
+      ...(bytes === undefined ? {} : { contentBase64: bytes.value.toString('base64') }),
       ...(p.filename !== undefined ? { filename: fn(p.filename) } : {}),
-    })),
+    })
   }
+  return ok({ multipartParts })
 }
 
-function mapEncodedBytes(base64: string, fn: (text: string) => string): string {
-  const bytes = decodeBodyBase64(base64)
-  const mapped = mapBytes(bytes, fn)
-  return mapped === bytes ? base64 : mapped.toString('base64')
-}
+/** The bytes of a body the host already accepted once: one that does not decode is a bug of ours. */
+const hostBodyBytes = (base64: string): Buffer =>
+  unwrapOrThrow(decodeBodyBase64(base64), ({ message }) => new Error(`host wire body: ${message}`))
 
 /**
  * `bytes` with its text mapped by `fn` (the same buffer when nothing changed): a host-built archive entry by entry, then
  * rebuilt (valid CRCs, sizes and offsets at any length); other text freely; other binary bytes at equal length only.
  */
-function mapBytes(bytes: Buffer, fn: (text: string) => string): Buffer {
+function mapBytes(bytes: Buffer, fn: (text: string) => string): Result<Buffer, BodyNotBuilt> {
   let changed = false
   const rebuilt = remapHostArchive(bytes, entry => {
     const mapped = mapBytes(entry, fn)
-    changed ||= mapped !== entry
+    changed ||= isErr(mapped) || mapped.value !== entry
     return mapped
   })
-  if (rebuilt !== undefined) return changed ? rebuilt : bytes
+  if (rebuilt !== undefined) return changed ? rebuilt : ok(bytes)
   const binary = isBinaryResource(bytes)
   const text = bytes.toString(binary ? 'latin1' : 'utf8')
   const mapped = fn(text)
-  if (mapped === text) return bytes
-  if (!binary) return Buffer.from(mapped, 'utf8')
+  if (mapped === text) return ok(bytes)
+  if (!binary) return ok(Buffer.from(mapped, 'utf8'))
   // Binary bytes are mapped in Latin-1 space (one char per byte): every byte outside a substituted span stays
   // exact, and a substitution must keep the byte length (offset tables, CRCs and length fields stay valid). Host
   // handles are byte-length-matched to their plaintext (`mintHandle`), so only a plaintext shorter than the minimum
   // handle (or a non-Latin-1 one) can still change it: that fails closed, never re-laid-out.
   if (mapped.length !== text.length || !isLatin1(mapped))
-    throw new ProveHttpBodyError(
+    return bodyNotBuilt(
       'binary_substitution_length_mismatch',
       `a mint handle substituted inside a binary body changes its byte length (${text.length} -> ` +
         `${Buffer.byteLength(mapped, 'utf8')} bytes): its plaintext is shorter than the ${MINT_HANDLE_MIN_BYTES}-byte ` +
         'minimum handle; send the handle in a UTF-8 text field or part instead',
     )
-  return Buffer.from(mapped, 'latin1')
+  return ok(Buffer.from(mapped, 'latin1'))
 }
 
 /** Every char is one Latin-1 byte (the byte-exact round-trip domain of a binary body). */
@@ -95,7 +123,7 @@ const isLatin1 = (text: string): boolean => Buffer.from(text, 'latin1').toString
 
 /** The bounded decoded carrier used only for host-side handle custody, never for the public transcript. */
 export function proveWireBodyHandleCarrier(body: ProveWireBody): string {
-  if (body.bodyBase64 !== undefined) return decodeBodyBase64(body.bodyBase64).toString('latin1')
+  if (body.bodyBase64 !== undefined) return hostBodyBytes(body.bodyBase64).toString('latin1')
   return (body.multipartParts ?? [])
     .filter(p => p.contentBase64 !== undefined)
     .map(p => Buffer.from(p.contentBase64!, 'base64').toString('latin1'))
@@ -121,7 +149,7 @@ export const proveWireBodyScanText = (body: ProveWireBody): string =>
 /** Host-visible request text for UTF-8 byte bodies; opaque binary remains digest-only. */
 export function proveWireBodyRequestText(body: ProveWireBody): string {
   const utf8OrDigest = (base64: string): RecordedBody => {
-    const bytes = decodeBodyBase64(base64)
+    const bytes = unwrapOrThrow(decodeBodyBase64(base64), bodyMisuse)
     return isUtf8(bytes) ? { kind: 'text', text: bytes.toString('utf8') } : digestLeaf(base64)
   }
   if (body.bodyBase64 !== undefined) return renderRecordedBody(utf8OrDigest(body.bodyBase64))
@@ -177,12 +205,14 @@ export function retagRecordedExchange<E extends { readonly roleTag?: string }>(
   return (roleTag === undefined ? rest : { ...rest, roleTag }) as E
 }
 
-/** Replay fields of a recorded exchange: its wire body (text-mapped by `fn`), or nothing for text exchanges. */
-export function replayProveWireBody(
-  exchange: Pick<RecordedProveExchange, 'wireRequestBody'>,
-  fn?: (t: string) => string,
-): ProveWireBody {
-  const body = exchange.wireRequestBody
-  if (!body) return {}
-  return fn ? mapProveWireBodyText(body, fn) : body
-}
+type WithWireBody = Pick<RecordedProveExchange, 'wireRequestBody'>
+
+/** Replay fields of a recorded exchange: its wire body as it was sent, or nothing for text exchanges. */
+export const replayProveWireBody = (exchange: WithWireBody): ProveWireBody =>
+  exchange.wireRequestBody ?? {}
+
+/** {@link replayProveWireBody} with its text mapped by `fn`. */
+export const swapRecordedWireBody = (
+  exchange: WithWireBody,
+  fn: (t: string) => string,
+): Result<ProveWireBody, BodyNotBuilt> => swapWireBodyText(replayProveWireBody(exchange), fn)

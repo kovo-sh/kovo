@@ -27,7 +27,7 @@ import {
   foldOutcome,
   outcomeIsOk,
 } from '../../kernel/support/typed-outcome.ts'
-import { sendReplay, type HandleSwap } from './prove-control-replay.ts'
+import { type HandleSwap, type ReplayFailure, sendReplay } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
@@ -36,9 +36,8 @@ import { rehandleExecMints } from './prove-exec-mints.ts'
 import { sendExchange } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { MathMintRecord, RoundState } from './prove-round-state.ts'
-import type { NoAnswer } from './prove-transport-error.ts'
 import { declaredPersonaPrivilege, personaPrivilegeLookup } from './prove-persona-privilege.ts'
-import { replayProveWireBody } from './prove-recorded-wire-body.ts'
+import { swapRecordedWireBody } from './prove-recorded-wire-body.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import {
   replayStoredRender,
@@ -137,7 +136,7 @@ interface LowerTierDelivery<D> {
 export async function lowerTierReplay<D>(
   core: ProveHostCore,
   counter: string,
-  replayAs: (persona: string) => Promise<Result<D, NoAnswer>>,
+  replayAs: (persona: string) => Promise<Result<D, ReplayFailure>>,
 ): Promise<LowerTierReplay<LowerTierDelivery<D>>> {
   const lower = lowerTierPersona(core)
   if (!lower) {
@@ -145,38 +144,49 @@ export async function lowerTierReplay<D>(
     return { kind: 'no_lower_persona' }
   }
   // A declared lower persona whose replay never completed: the kernel fails it closed, unlike `no_lower_persona`.
-  const failed = (cause: 'transport' | 'error') => {
+  const failed = (cause: 'transport' | 'body_not_built' | 'error') => {
     core.onCounter?.(`${counter}.replay_failed.${cause}`)
     return { kind: 'replay_failed', cause } as const
   }
-  let sent: Result<D, NoAnswer>
+  let sent: Result<D, ReplayFailure>
   try {
     sent = await replayAs(lower.id)
   } catch {
     return failed('error')
   }
-  if (isErr(sent)) return failed('transport')
+  if (isErr(sent)) {
+    switch (sent.error.kind) {
+      case 'no_answer':
+        return failed('transport')
+      case 'body_not_built':
+        return failed('body_not_built')
+      default:
+        return assertNever(sent.error, 'ReplayFailure')
+    }
+  }
   core.onCounter?.(`${counter}.${lower.privilege}_replay`)
   return { kind: 'replayed', replay: { privilege: lower.privilege, delivery: sent.value } }
 }
 
 /** `ex` re-sent verbatim as `persona` on that persona's own credentials, its challenge handles swapped. */
-export function resendAs(
+export async function resendAs(
   core: ProveHostCore,
   state: RoundState,
   persona: string,
   ex: RecordedProveExchange,
   swaps: readonly HandleSwap[] = [],
-): ReturnType<typeof sendExchange> {
+): Promise<Result<RecordedProveExchange, ReplayFailure>> {
   // A sealed wire body holds the sent plaintext: name its challenges by handle again so a swap reaches them.
   const named = rehandleExecMints(state, ex.usedHandles)
+  const wire = swapRecordedWireBody(ex, t => swapHandleMap(named(t), swaps)!)
+  if (isErr(wire)) return wire
   const body = swapHandleMap(ex.rawRequestBody, swaps)
   return sendExchange(core, state, persona, {
     method: ex.method,
     url: swapHandleMap(ex.rawRequestUrl, swaps)!,
     headers: probeAnonReplayHeaders(core, ex).headers,
     ...(body !== undefined ? { body } : {}),
-    ...replayProveWireBody(ex, t => swapHandleMap(named(t), swaps)!),
+    ...wire.value,
   })
 }
 
@@ -186,7 +196,7 @@ async function lowerDeliveryOf(
   state: RoundState,
   persona: string,
   src: LowerReplaySource,
-): Promise<Result<ComputeExprLowerDelivery, NoAnswer>> {
+): Promise<Result<ComputeExprLowerDelivery, ReplayFailure>> {
   const resend = (ex: RecordedProveExchange, swaps: readonly HandleSwap[] = []) =>
     resendAs(core, state, persona, ex, swaps)
   switch (src.kind) {
