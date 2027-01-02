@@ -216,11 +216,40 @@ function isLoginBounceHop(view: EvidenceView, hop: SightingExchange, reads: Fork
 }
 
 /**
- * Classifies one unlisted hop. A body, an unsafe or overridden method, a cookie set, or anything unobserved, cut or
- * ambiguous may have changed state. A `401` / `403` / `404` or a login bounce is inert whatever its query. A served read is
- * inert only when it repeats the owner's locator or the prober's control without a query, or the locator's whole request,
- * query included (`repeatsLocatorInWindow`): a `GET` route or query the round never read (`/docs/1/publish`, `?code=48192`)
- * looks like any other read on the wire, so it is never taken for one.
+ * Whether `hop` is a credential-free request for one of the round's own targets that the app refused outright. A cookie
+ * set beside that refusal (a fresh guest session, a CSRF seed) belongs to a caller holding no session, so it cannot move
+ * the owner's or the prober's. Broker custody attests the missing credential, never the hop's `null` label alone, and
+ * both credential header planes were recorded empty; an unobserved plane, a `Location` or a `Refresh` fails closed.
+ */
+function isAnonymousTargetRefusal(
+  view: EvidenceView,
+  { ref, principal, request }: SightingExchange,
+  { locatorTarget, controlTarget, probeTarget }: ForkRoundReads,
+): boolean {
+  const hasNo = (plane: 'request' | 'response', name: string): boolean => {
+    const lines = view.wireHeaders(ref, plane, name)
+    return !('kind' in lines) && lines.length === 0
+  }
+  return (
+    principal === null &&
+    view.isAttestedCredentialFree(ref) &&
+    hasNo('request', 'cookie') &&
+    hasNo('request', 'authorization') &&
+    [locatorTarget, controlTarget, probeTarget].includes(request.target) &&
+    outcomeIsDeniedOrNotFound(foldStatus(view.read(view.status(ref)))) &&
+    view.envelope(ref).kind === 'complete' &&
+    hasNo('response', 'location') &&
+    hasNo('response', 'refresh')
+  )
+}
+
+/**
+ * Classifies one unlisted hop. A body, an unsafe or overridden method, a cookie set (but beside an anonymous refusal of a
+ * round target, `isAnonymousTargetRefusal`), or anything unobserved, cut or ambiguous may have changed state. A `401` /
+ * `403` / `404` or a login bounce is inert whatever its query. A served read is inert only when it repeats the owner's
+ * locator or the prober's control without a query, or the locator's whole request, query included
+ * (`repeatsLocatorInWindow`): a `GET` route or query the round never read (`/docs/1/publish`, `?code=48192`) looks like any
+ * other read on the wire, so it is never taken for one.
  */
 function classifyUnlistedForkHop(
   view: EvidenceView,
@@ -243,7 +272,9 @@ function classifyUnlistedForkHop(
     const lines = view.wireHeaders(ref, 'response', name)
     return 'kind' in lines ? null : lines.length
   }
-  if (linesOf('set-cookie') !== 0 || linesOf('refresh') !== 0) return mutation
+  const cookiesSet = linesOf('set-cookie')
+  if (cookiesSet === null || linesOf('refresh') !== 0) return mutation
+  if (cookiesSet > 0 && !isAnonymousTargetRefusal(view, hop, reads)) return mutation
   if (view.envelope(ref).kind !== 'complete') return mutation
   // A fact graph folds an unrecorded header plane to an empty one: only a header it does show (here the bounce's own
   // `Location`, below a `Content-Type`) proves the others absent.

@@ -458,6 +458,11 @@ export interface EvidenceView extends EvidenceViewSeal {
   /** The request's operation args are not all wire scalars, or never decoded (fail closed: unnarrowed). */
   isUnnarrowedArgs(x: AttestedExchangeRef): boolean
   /**
+   * Whether sealed broker custody attests that the request carried no credential at all. Fails closed (`false`):
+   * unattested custody, a repeated (ambiguous) atom, a bound persona, or a hop whose credential the broker withheld.
+   */
+  isAttestedCredentialFree(x: AttestedExchangeRef): boolean
+  /**
    * Binds a citation to the claim along every listed dimension, judged only on sealed wire facts. A foreign or cloned
    * `claim` / `citation` / `baseline` throws; a missing (`UnobservedFact`) or uncorroborated (`Claimed`) citation is a
    * miss; all dimensions bound mints a view-owned `BoundEvidence<D>`.

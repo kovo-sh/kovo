@@ -1,0 +1,186 @@
+{
+  "id": "t1-2c-anon-cookie-forged-fp",
+  "side": "fp",
+  "archetype": "t1-2c-anon-cookie-auth-rotation",
+  "description": "Clean twin beside the anonymous-refusal cookie boundary: between the owner's document create and the member's read probe, the signed-in member requests the very document the probe reads, and the 403 refusal rotates the member's session cookie. The rotated session may carry a role the old one lacked, so the probe's 200 proves no broken guard. Only a credential-free request, attested by broker custody, may have a cookie set beside its refusal, so isAnonymousTargetRefusal must return false and evaluateUniverseIsolation must refuse the round as in_fork_intervening_mutation. Variants and the confirming twin: tests/krn-t1-2c-anon-cookie-fork.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/universe-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Session rotated beside an authenticated refusal inside a fork window",
+    "impact": "No tenant guard was bypassed; the refusal rotated the member session before the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Session rotated beside an authenticated refusal inside a fork window"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t12c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t12c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Tc8mW3j\",\"title\":\"mine\"}",
+      "requestJson": {
+        "title": "mine"
+      }
+    },
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5Tc8mW3j",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Tc8mW3j\",\"title\":\"mine\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Hb6rY2v\",\"title\":\"kovo_tc_b83d6f0c2e9a4517c8e1a5d7f3092b64\"}",
+      "requestJson": {
+        "title": "kovo_tc_b83d6f0c2e9a4517c8e1a5d7f3092b64"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Hb6rY2v",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Hb6rY2v\",\"title\":\"kovo_tc_b83d6f0c2e9a4517c8e1a5d7f3092b64\"}"
+    },
+    {
+      "id": "cookie_refusal",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Hb6rY2v",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=rotated-member-b; Path=/; HttpOnly"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Hb6rY2v",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Hb6rY2v\",\"title\":\"kovo_tc_b83d6f0c2e9a4517c8e1a5d7f3092b64\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Hb6rY2v",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"rejected: in_fork_intervening_mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "own_read"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

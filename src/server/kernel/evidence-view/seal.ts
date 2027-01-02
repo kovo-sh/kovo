@@ -307,6 +307,12 @@ function custodyAtoms(c: AttestedAuth) {
   }
   return atoms
 }
+/** Broker custody attests a request with no credential (`isAttestedCredentialFree`); anything unattested is `false`. */
+const attestedCredentialFree = (c: SealedWireAuthCustody): boolean =>
+  c !== null &&
+  c.livenessAblatedAtomHmac === null &&
+  c.hostPersonaBinding.kind === 'unbound' &&
+  custodyAtoms(c)?.length === 0
 /** Both principal arms read one atom contrast: only a no-shared-value contrast is a different principal. */
 const CONTRAST_REASON: Readonly<Record<CredentialAtomContrast, EvidenceUnboundReason | null>> = {
   same: null,
@@ -687,6 +693,8 @@ function sealView(
       const decoded = decodeRequestOperation(placed(handle, 'isUnnarrowedArgs'))
       return !decoded.ok || Object.values(decoded.value.args).some(isStructuredValue)
     },
+    isAttestedCredentialFree: (handle: AttestedExchangeRef): boolean =>
+      attestedCredentialFree(placed(handle, 'isAttestedCredentialFree').auth),
   }
   const view = {
     ref: (exchangeId: string): AttestedExchangeRef | UnobservedFact =>
