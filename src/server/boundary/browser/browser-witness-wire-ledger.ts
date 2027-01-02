@@ -397,7 +397,9 @@ export class CdpWireLedger {
     if (this.overflowedAt !== null) return false
     return [...this.chains.values()].some(chain => {
       const last = chain.hops.at(-1)
-      return !chain.released && chain.end.kind === 'open' && last !== undefined && !binaryAsset(last)
+      return (
+        !chain.released && chain.end.kind === 'open' && last !== undefined && !binaryAsset(last)
+      )
     })
   }
 

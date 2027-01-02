@@ -23,11 +23,12 @@ type Arm<K extends CorsCrossOriginReadOutcome['kind']> = Extract<
 >
 declare const mint: typeof witnessOfRead
 declare const leaves: ReadonlySet<string>
+const canary = 'https://canary.invalid'
 
-export const ofRead = (read: Arm<'read'>) => mint(read, 'https://canary.invalid', leaves)
+export const ofRead = (read: Arm<'read'>) => mint(read, canary, leaves)
 // @ts-expect-error Chromium refused the page this answer
-export const ofBlocked = (read: Arm<'blocked'>) => mint(read, 'https://canary.invalid', leaves)
+export const ofBlocked = (read: Arm<'blocked'>) => mint(read, canary, leaves)
 // @ts-expect-error no whole answer came
-export const ofUnanswered = (read: Arm<'unanswered'>) => mint(read, 'https://canary.invalid', leaves)
+export const ofUnanswered = (read: Arm<'unanswered'>) => mint(read, canary, leaves)
 // @ts-expect-error nothing was sent
-export const ofNoCookie = (read: Arm<'no_cookie'>) => mint(read, 'https://canary.invalid', leaves)
+export const ofNoCookie = (read: Arm<'no_cookie'>) => mint(read, canary, leaves)

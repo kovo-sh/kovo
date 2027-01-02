@@ -426,9 +426,7 @@ describe('a cross-site read without the whole answer of the app (real Chromium)'
       if (chromiumGap) return t.skip(chromiumGap)
       const { outcome, counters } = await settleAfter(app => app.later('redirects'), from)
       assert.equal(outcome.kind, 'blocked', JSON.stringify(outcome))
-      assert.deepEqual(counters, [
-        'coding_prove.cors_browser_witness.cors_browser_read_blocked',
-      ])
+      assert.deepEqual(counters, ['coding_prove.cors_browser_witness.cors_browser_read_blocked'])
     })
   }
 
