@@ -11,6 +11,9 @@ import { projectReposDir } from '../../src/server/remediation/github-repo-sync-a
 /** The committed checkout itself. Runs mount a copy, so nothing may write here. */
 export const SOURCE_REPO_DIR = fileURLToPath(new URL('../fixtures/source-repo', import.meta.url))
 
+/** The `sourceRepo` port of a hand-built prove host, over the same checkout. */
+export const TEST_SOURCE_REPO = { kind: 'mounted', repoRoot: SOURCE_REPO_DIR } as const
+
 /** The `repo` port of a hand-built runtime, as the seam opens it over the committed checkout. */
 export const sourceRepoPort = () => createSeamRepoPort(SOURCE_REPO_DIR)
 

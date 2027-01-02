@@ -162,7 +162,8 @@ export type PatchLlmCall = (prompt: { systemPrompt: string; userPrompt: string }
 export interface PatchLabRetestContext {
   labRunner: LabRunner
   runId: string
-  sanitizedRepoDir?: string
+  /** The lab's sanitized source workspace. */
+  sanitizedRepoDir: string
   replaySpec: DeclarativeReplaySpec
   replaySpecId?: string
   envelopeTrust?: 'host_persisted' | 'untrusted'

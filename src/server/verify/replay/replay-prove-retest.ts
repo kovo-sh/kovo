@@ -241,17 +241,6 @@ function refusal(
   }
 }
 
-/**
- * The project repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL
- * handler) re-attest over the current checkout; no mounted repo fails every such settlement closed.
- */
-function replaySourceRepo(reposDir: string | undefined): RetestProveScriptDeps['sourceRepo'] {
-  const repoRoot = reposDir ? resolveWhiteBoxRepoRoot(reposDir) : null
-  return repoRoot
-    ? { kind: 'mounted', repoRoot }
-    : { kind: 'unavailable', reason: 'replay_retest_no_mounted_repo' }
-}
-
 const EXPECTED =
   'Persisted proof script re-settled by the confirmation kernel against the current target.'
 
@@ -310,6 +299,16 @@ export async function retestPersistedProveArtifact(
       origin,
     })
   }
+  // The repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL handler)
+  // re-attest over the current checkout. Without one the retest sends nothing.
+  const repoRoot = params.reposDir ? resolveWhiteBoxRepoRoot(params.reposDir) : null
+  if (repoRoot === null) {
+    return refusal(
+      'source_missing',
+      'The project has no mounted source code. Add the repository of the app to the project, then retest.',
+      { origin },
+    )
+  }
   const exchanges: BrokerExchangeResult[] = []
   const exchangeIds: string[] = []
   const personas = provePersonasOfGrant(params.grant)
@@ -320,7 +319,6 @@ export async function retestPersistedProveArtifact(
     factLog,
     brokerProveSend(params, factLog, tenantOf, exchanges, exchangeIds),
   )
-  const sourceRepo = replaySourceRepo(params.reposDir)
   // The retest owns a fresh fact log + kernel; RBAC settles on the persisted role premise; the broker drops its jars per round.
   const endListing = listSignIns(loaded.runId, params.grant, factLog)
   // The scan of the run may still be going on: its requests stand on the retest's ordered list too.
@@ -333,7 +331,7 @@ export async function retestPersistedProveArtifact(
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
     endSession: brokerRetestSessionEnd(params.broker, loaded.runId),
-    sourceRepo,
+    sourceRepo: { kind: 'mounted', repoRoot },
     sendWebsocket: recording.websocket(
       brokerRetestWebsocketPort({
         ...{ runId: loaded.runId, broker: params.broker, grant: params.grant },

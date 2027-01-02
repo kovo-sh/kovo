@@ -50,6 +50,7 @@ import {
   attestedPersonas,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 type TargetMode = 'uncontained' | 'contained' | 'no_preamble' | 'in_band_too' | 'in_band_cut'
 
@@ -230,7 +231,7 @@ async function proveSentinelEgress(
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, hostNow),
-    sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    sourceRepo: TEST_SOURCE_REPO,
     declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },

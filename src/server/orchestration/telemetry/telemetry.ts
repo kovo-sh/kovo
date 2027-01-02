@@ -153,7 +153,7 @@ const EVENT_SCHEMAS: Readonly<Record<string, Readonly<Record<string, Guard>>>> =
   },
   kovo_run_completed: {
     outcome: oneOf(['completed', 'failed', 'cancelled', 'budget_stopped']),
-    run_mode: oneOf(['whitebox', 'blackbox']),
+    run_mode: oneOf(['whitebox']),
     duration_sec_bucket: oneOf(['<1m', '1-5m', '5-15m', '15-30m', '30m+']),
     total_runs_count: oneOf(RUN_COUNT_BUCKETS),
     findings_critical: count(0),
@@ -392,7 +392,7 @@ export function getTelemetryState(store: TelemetryStore, opts: TelemetryOptions 
     ['kovo_telemetry_opted_in', { os_platform: osPlatform(), deployment_mode: deploymentMode(env) }],
     ['kovo_onboarding_milestone', { milestone: 'model_configured', model_provider_class: 'openrouter', model_id: 'anthropic/claude-sonnet-5-5' }],
     ['kovo_run_completed', {
-      outcome: 'completed', run_mode: 'blackbox', duration_sec_bucket: '5-15m', total_runs_count: '1',
+      outcome: 'completed', run_mode: 'whitebox', duration_sec_bucket: '5-15m', total_runs_count: '1',
       findings_critical: 0, findings_high: 1, findings_medium: 2, findings_low: 0, findings_confirmed_total: 3,
     }],
   ]

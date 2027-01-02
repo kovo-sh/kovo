@@ -86,7 +86,7 @@ export interface RetestProveScriptDeps {
   readonly getRoleDenialWitnesses: CodingProveHostOptions['getRoleDenialWitnesses']
   readonly kernel: CodingProveHostOptions['kernel']
   readonly endSession: CodingProveHostOptions['endSession']
-  /** The trial lab's source workspace for host AST witnesses (signed-URL handler); `unavailable` fails them closed. */
+  /** The trial lab's source workspace for host AST witnesses (signed-URL handler). */
   readonly sourceRepo: CodingProveHostOptions['sourceRepo']
   /** The lab's brokered `kovo.ws` port ({@link brokerRetestWebsocketPort}); `unavailable` fails `kovo.ws` closed. */
   readonly sendWebsocket: ProveWebsocketPort

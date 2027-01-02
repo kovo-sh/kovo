@@ -18,6 +18,7 @@ import {
   postRevocationHops,
   revocableSessionRun,
 } from './helpers/real-never-casts.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -37,7 +38,12 @@ function gate6ProveSend({ run }: ReturnType<typeof bearerSignInRun>, targetOrigi
     { id: PERSONA, tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
   ]
   const { send, evidence } = gate6ProveRetestDeps({
-    ...{ runId: run.run.id, broker: run.broker, grant: run.grant, sanitizedRepoDir: null },
+    ...{
+      runId: run.run.id,
+      broker: run.broker,
+      grant: run.grant,
+      sanitizedRepoDir: SOURCE_REPO_DIR,
+    },
     artifact: buildPersistedProveArtifact({
       ...{ proof: { oracle: 'temporal_revocation', script: SCRIPT }, targetOrigin, personas },
       createdAt: 0,

@@ -163,11 +163,10 @@ function soleMintedUrl(read: MintedUrlRead): MintedUrlChoice {
 /**
  * The script names only WHICH handler (`kovo.args.handler` = `{ handlerFile, handlerSymbol }`); the host derives the
  * minted bucket from the wire URL (the kernel's own parse) and attests it as a static literal of that handler over the
- * run's mounted repo. No mounted repo or a failed attestation yields no witness: the settlement fails closed.
+ * run's mounted repo. A failed attestation yields no witness: the settlement fails closed.
  */
 function attestSignedUrlHandlerOf(core: ProveHostCore, raw: unknown, mintedUrl: MintedUrlRead) {
   const gap = (reason: string) => ({ attested: false, gap: 'custody', reason }) as const
-  if (core.sourceRepo.kind !== 'mounted') return gap(`no_source_repo:${core.sourceRepo.reason}`)
   if (!isPlainRecord(raw) || typeof raw.handlerFile !== 'string') return gap('handler_ref_missing')
   const minted = soleMintedUrl(mintedUrl)
   if (minted.kind === 'none') return gap(minted.reason)

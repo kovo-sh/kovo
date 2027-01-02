@@ -24,7 +24,7 @@ export type RetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
 export interface VerifyReplaySpecParams {
   spec: DeclarativeReplaySpec | unknown
   broker: RequestBroker
-  /** Host path of the read-only repo mount; required for static_ast_proof. */
+  /** Host path of the project's repos mount; a prove-artifact retest without a repo there is refused (`source_missing`). */
   reposDir?: string
   grant: Grant
   signal: AbortSignal

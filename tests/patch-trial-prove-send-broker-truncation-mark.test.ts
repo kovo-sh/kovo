@@ -23,6 +23,7 @@ import {
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const EVIDENCE_PAST_CUT = 'victim-record-marker-7f3a'
 
@@ -109,7 +110,7 @@ async function gate6Send(origin: string, path: string) {
     broker,
     grant,
     artifact: artifactFor(origin, grant),
-    sanitizedRepoDir: null,
+    sanitizedRepoDir: SOURCE_REPO_DIR,
   })
   assert.equal(deps.evidence.kind, 'recorded')
   if (deps.evidence.kind !== 'recorded') throw new Error('unreachable')
