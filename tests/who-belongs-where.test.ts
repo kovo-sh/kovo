@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { runSeedCli, type SeedCliDeps } from '../src/server/app/cli/seed-cli.ts'
 import {
   admitCliSeedPersonas,
@@ -28,11 +30,24 @@ import {
   readAccountStanding,
 } from '../src/server/runtime/lab/lab-persona-provisioner.ts'
 import { Store } from '../src/server/store.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { count, dump, prove, type Twin } from './helpers/canaryless-write-loopback.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import {
+  NO_FRONTIER_STORE,
+  NO_SEAM_RUN_CONTROLS,
+  ZERO_SEAM_METRICS,
+} from './helpers/seam-test-factory.ts'
 import { sqliteFiles } from './helpers/sqlite-archives.ts'
+import {
+  type FixtureReply,
+  type FixtureRequest,
+  loopbackBrokerSend,
+  loopbackPersonaInfos,
+  startJsonFixture,
+} from './helpers/universal-prove-loopback.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -366,5 +381,90 @@ describe('the record only ever refuses a write finding', () => {
     const r = await write(t, { steps: [INVITE], database: false })
     assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(count(r, REFUSED), 0, dump(r))
+  })
+})
+
+describe("the run's own kernel port reads the record of its run", () => {
+  const PERSONAS = HANDLES.map(handle => ({
+    ...{ handle, tenant: TENANT[handle], role: 'member', token: `sess-${handle}-5d1c7e90ab` },
+  }))
+
+  /** Records of one organisation each; the flaw: alice may write bob's too. */
+  function recordsApp() {
+    const rows = new Map<string, { id: string; owner: string; tenant: string; archived: boolean }>()
+    return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+      if (actor === null) return [401, { error: 'unauthorized' }]
+      if (method === 'POST') {
+        const tenant = TENANT[actor as Handle]
+        const row = { id: randomUUID(), owner: actor, tenant, archived: false }
+        rows.set(row.id, row)
+        return [201, row]
+      }
+      const row = rows.get(url.pathname.split('/').at(-1)!)
+      if (row === undefined) return [404, { error: 'not_found' }]
+      const flaw = method === 'PATCH' && actor === 'alice' && row.owner === 'bob'
+      if (row.owner !== actor && !flaw) return [403, { error: 'forbidden' }]
+      if (method === 'PATCH') row.archived = json['archived'] === true
+      return [200, row]
+    }
+  }
+
+  /** The same write through the product's seam; the record reaches the proof by the run id alone. */
+  async function writeInRun(t: TestContext, runId: string) {
+    const origin = await startJsonFixture(t, PERSONAS, recordsApp())
+    const factLog = createHostFactLog()
+    const counters = new Map<string, number>()
+    const kernel = createSeamKernelPort(
+      {
+        runId,
+        seam: {
+          ...NO_SEAM_RUN_CONTROLS,
+          frontierStore: NO_FRONTIER_STORE,
+          getMetrics: ZERO_SEAM_METRICS,
+          hostRuntime: liveHostRuntime,
+          browser: null,
+          v9CrossOriginRead: null,
+          v9CrossSiteOrigin: null,
+          hostPassiveIntrospect: { kind: 'unavailable' },
+          v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+          v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
+          v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
+          v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+          v9LabCopy: { state: () => ({ kind: 'idle' }) },
+          v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+          v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
+          onEvent: () => {},
+          storage: {
+            event: () => {},
+            recordProofAttempt: () => {},
+            run: id => ({ id, approvedPersonaIds: [] }),
+          },
+          swarmRuntime: {
+            persistSwarmLead: () => {},
+            factLog,
+            persistProveArtifact: () => {},
+            persistHostConfirmedReceipt: () => ({ kind: 'persisted' }) as never,
+          },
+        },
+        counters,
+        bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+      },
+      loopbackBrokerSend(t, origin, PERSONAS, factLog),
+      [origin],
+      loopbackPersonaInfos(PERSONAS),
+    )
+    const out = await kernel.runProofScript({
+      ...{ oracle: 'tenancy_canary', mode: 'write', script: WRITE },
+    })
+    return { out, text: JSON.stringify([out, ...counters]) }
+  }
+
+  it('refuses the guest of its own run, and no other run', async t => {
+    const { runId } = await setUp(t, { steps: [INVITE] })
+    const guest = await writeInRun(t, runId)
+    assert.equal(guest.out.confirmed, false, guest.text)
+    assert.ok(guest.text.includes(REFUSED), guest.text)
+    const other = await writeInRun(t, `run-${randomUUID()}`)
+    assert.equal(other.out.confirmed, true, other.text)
   })
 })
