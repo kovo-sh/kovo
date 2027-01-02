@@ -15,6 +15,7 @@ import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import { isSessionUnattested, type RawFactExchangeInput } from '../fact-graph/types.ts'
 import { custodyWitness } from '../support/custody-token.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { namesHandle } from '../support/first-sight.ts'
 import {
   credentialAtomContrast,
@@ -91,7 +92,10 @@ function isCutItemRefused(
     carriesBrokerCutMark(fact.responseHeaders) &&
     isPlainOkStatus(fact.status) &&
     fact.method === 'GET' &&
-    fact.origin === asked.fact.origin &&
+    bindEvidence([
+      operationRequirement(fact, asked.fact),
+      { dimension: 'origin', claim: fact.origin, citation: asked.fact.origin },
+    ]).bound &&
     fact.pathAndQuery === asked.fact.pathAndQuery &&
     !isSessionUnattested(asked.fact) &&
     (isCreditedForbidden(p, asked) ||
