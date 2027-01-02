@@ -12,7 +12,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { ok } from '../src/server/core/fx/result.ts'
 import type { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import {
   type SeedSynthesizeInput,
