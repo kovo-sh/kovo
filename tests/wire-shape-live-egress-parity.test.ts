@@ -102,6 +102,7 @@ import {
 } from './helpers/wire-codec-fuzz-cases.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant, type RealPersona } from './helpers/real-grant.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -248,7 +249,7 @@ function liveEgress(
     ),
   )
   const { factLog } = ctx
-  const transport = createV9BrokerTransport(ctx)
+  const transport = answering(createV9BrokerTransport(ctx))
   let lastEndedAt = 0
   return {
     factLog,

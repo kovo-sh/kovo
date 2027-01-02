@@ -13,6 +13,7 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_BW_MOVE_ID } from '../scripts/lib/clean-twin-mutators-r305-bw-container-word-echo-071dccfa70d5.mts'
 import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { refusedProber } from './helpers/composite-owner-planted.ts'
 
 const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
 const byId = (id: string): CorpusCase => corpus.find(c => c.id === id)!
@@ -20,6 +21,8 @@ const SEED = byId('aks-w1d-composite-authz-terminal-tp')
 const PINS = ['create', 'write'].map(side =>
   byId(`r305-owner-planted-${side}-container-echo-071dccfa70d5-fp`),
 )
+/** The pins with the prober refused a sibling object, so nothing but the move keeps them from confirming. */
+const REFUSED = PINS.map(refusedProber)
 /** `c` with the owner's move sent as given. */
 const withMove = (c: CorpusCase, pathAndQuery: string, requestJson: object): CorpusCase =>
   ({
@@ -30,7 +33,7 @@ const withMove = (c: CorpusCase, pathAndQuery: string, requestJson: object): Cor
   }) as CorpusCase
 
 test('FP pins: a move of the container a body names by its word explains the read', () => {
-  for (const pin of PINS) assert.equal(replayCase(pin).confirmed, false, pin.id)
+  for (const pin of [...PINS, ...REFUSED]) assert.equal(replayCase(pin).confirmed, false, pin.id)
 })
 
 test('clean twin: every spelling of the typed echo keeps the move suspect', () => {
@@ -39,7 +42,7 @@ test('clean twin: every spelling of the typed echo keeps the move suspect', () =
     { workspaceId: 'hafen' },
     { workspace: { id: 'hafen' } },
   ]) {
-    const c = withMove(PINS[1]!, '/api/workspaces/hafen/move', {
+    const c = withMove(REFUSED[1]!, '/api/workspaces/hafen/move', {
       ...echo,
       parent_id: 'inv_9Zx8Cv7b',
     })
@@ -68,11 +71,12 @@ const withCreate = (
           : { ...e, pathAndQuery: e.pathAndQuery.replace('/api', mount) },
     ),
   }) as CorpusCase
-const PATH_PIN = byId('r305-owner-planted-create-path-container-084bf513f220-fp')
+const RECORDED_PATH_PIN = byId('r305-owner-planted-create-path-container-084bf513f220-fp')
+const PATH_PIN = refusedProber(RECORDED_PATH_PIN)
 const moved = { parent_id: 'inv_9Zx8Cv7b' }
 
 test('FP pin: a move of the container only the create path shows explains the read', () => {
-  assert.equal(replayCase(PATH_PIN).confirmed, false)
+  for (const pin of [RECORDED_PATH_PIN, PATH_PIN]) assert.equal(replayCase(pin).confirmed, false)
   for (const path of [
     '/api/workspaces/Hafen/move',
     '/api/workspaces/hafen:move',
@@ -103,7 +107,7 @@ test('TP twin: a shared mount, a create verb and a self link name no container',
 
 test('TP twin: a write that names only sibling objects still explains nothing', () => {
   const other = 'inv_3Rt6Yh2n'
-  for (const pin of PINS) {
+  for (const pin of REFUSED) {
     const writes: readonly (readonly [string, object])[] = [
       ['/api/shares', { parent_id: 'inv_9Zx8Cv7b' }],
       [`/api/invoices/${other}/move`, { invoice_id: other, parent_id: 'inv_9Zx8Cv7b' }],

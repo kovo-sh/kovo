@@ -185,6 +185,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
     const { kernel, calls } = spyKernel()
     const host = createCodingProveHost({
       runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
+      accountStanding: { kind: 'incomplete', why: 'no_set_up_record' },
       runId: 'evidence-binding',
       runtime: proveHostTestPorts().runtime,
       targetOrigin: ORIGIN,

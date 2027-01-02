@@ -83,7 +83,7 @@ function harness(refusal: 401 | 403 = 403, home: EgressUniverse = LIVE) {
     if (url.pathname.startsWith('/use')) {
       const token = url.searchParams.get('token') ?? key
       if (token === undefined || !issued.has(token)) return [refusal, '{"error":"refused"}']
-      if (url.pathname === '/use') return [200, '{"done":true}']
+      if (url.pathname === '/use') return [200, '{"done":true,"tenant_id":"t-b"}']
     } else if (method === 'GET' && !url.pathname.startsWith('/issue')) return [200, '{"ok":true}']
     const token = randomBytes(16).toString('hex')
     issued.add(token)

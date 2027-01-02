@@ -70,7 +70,7 @@ async function startChainLoopbackTarget(decoy: 'denied' | 'served'): Promise<Cha
         const token = url.searchParams.get('token')
         const ok = decoy === 'served' || (token !== null && issued.includes(token))
         return ok
-          ? reply(200, { done: true, action: 'rotate-keys' })
+          ? reply(200, { done: true, action: 'rotate-keys', tenant_id: 't-b' })
           : reply(403, { error: 'forbidden' })
       }
       if (req.method === 'GET' && path === '/items/new') {

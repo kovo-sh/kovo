@@ -166,7 +166,7 @@ describe('4. what the runtime accepts is never refused', () => {
       `await kovo.user('alice').fetch('/x', { headers: new Headers({ a: 'b' }), body: new URLSearchParams('a=1') })`,
       `await kovo.user('alice').fetch('/x', {
         method: 'POST',
-        multipart: [{ name: 'f', contentBase64: 'AA==' }, { name: 't', content: 'x' }],
+        multipart: [{ name: 'f', base64: 'AA==' }, { name: 't', value: 'x' }],
       })`,
       `console.log(kovo.users.owner.EventSource.CLOSED)`,
       // The realm's V8 has members the ES2022 lib view of an inherited type lacks.

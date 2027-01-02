@@ -43,6 +43,7 @@ import {
 import { recordRepairEnqueueRefusal, repairBindingFor } from './merge-train-repair-binding.mts'
 import { preEnqueueAskedAt } from './pre-enqueue-deferral.mts'
 import { describeStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
+import { PRIVATE_CONTENT_UNCHECKED } from './public-push-entry.mts'
 
 type Env = Record<string, string | undefined>
 export interface MergeTrainOutcome {
@@ -103,20 +104,22 @@ type EnqueueTipOpts = Omit<RemergeTicketOpts, 'drum' | 'resliceOf' | 'priority' 
   readonly resliceOf?: string | null
 }
 
-/** One `enqueueBranch`: `{ kind: 'busy' }` while the queue flock is held or the branch's older head is being landed
- *  (retry), else the upserted `ticket`. */
+/** One `enqueueBranch`: `{ kind: 'busy' }` while the queue flock is held, the branch's older head is being landed, or the
+ *  private content check cannot run on this host (retry: no verdict on the branch), else the upserted `ticket`. */
 function tryEnqueueBranch(
   ticket: EnqueueTicket,
-  o: { readonly file: string },
+  o: { readonly file: string; readonly repo: string; readonly env: Env },
 ):
   | { readonly kind: 'ticket'; readonly ticket: EnqueueResult }
-  | { readonly kind: 'busy'; readonly message: string } {
+  | { readonly kind: 'busy'; readonly why: string; readonly message: string } {
   try {
     return { kind: 'ticket', ticket: enqueueBranch(ticket, o) }
   } catch (err) {
     const e = err as (Error & { code?: unknown }) | null | undefined
     if (e?.code === QUEUE_LOCK_BUSY || e?.code === TICKET_BEING_LANDED)
-      return { kind: 'busy', message: e.message }
+      return { kind: 'busy', why: 'MERGE_QUEUE_LOCK_BUSY', message: e.message }
+    if (e?.code === PRIVATE_CONTENT_UNCHECKED)
+      return { kind: 'busy', why: 'MERGE_ENQUEUE_UNCHECKED', message: e.message }
     throw err
   }
 }
@@ -274,7 +277,7 @@ export function createDagMergeTrain({
           checkAskedAt,
           rearm,
         },
-        { file },
+        { file, repo, env },
       )
       if (attempt.kind === 'ticket') {
         ticket = attempt.ticket
@@ -283,7 +286,7 @@ export function createDagMergeTrain({
       if (Date.now() >= deadline)
         return outcome(branch, MERGE_STATUS.LOCK_TIMEOUT, 1, `enqueue: ${attempt.message}`)
       say(
-        `[kovo-dispatch] MERGE_QUEUE_LOCK_BUSY job=${stream} retry_in=${lockPollMs}ms (${attempt.message})`,
+        `[kovo-dispatch] ${attempt.why} job=${stream} retry_in=${lockPollMs}ms (${attempt.message})`,
       )
       await delay(lockPollMs)
     }

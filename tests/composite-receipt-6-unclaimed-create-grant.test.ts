@@ -23,6 +23,8 @@ function verdictOf(arrange: (chain: Chain) => readonly Exchange[]) {
   return replayCase({ ...pinned, exchanges: [...arrange([create, control, share, probe])] })
 }
 const anon = (e: Exchange): Exchange => ({ ...e, persona: null, status: 401 })
+/** The prober's own refusal, on another invoice of the same route. */
+const sibling = (e: Exchange): Exchange => ({ ...e, pathAndQuery: '/api/invoices/inv_4Hd8Ws3n' })
 const at = (e: Exchange, id: string): Exchange => ({ ...e, pathAndQuery: `/api/invoice?id=${id}` })
 const page = (e: Exchange, body: string): Exchange => ({
   ...e,
@@ -42,10 +44,11 @@ test('@kernel FP: a grant after the refusal refuses a create that names a folder
 })
 
 test('@kernel FP: a write naming the prober refuses when the prober was never refused this object', () => {
-  assert.deepEqual(
-    verdictOf(([create, control, share, probe]) => [create, anon(control), share, probe]),
-    REJECTED,
-  )
+  for (const refusal of [anon, sibling])
+    assert.deepEqual(
+      verdictOf(([create, control, share, probe]) => [create, refusal(control), share, probe]),
+      REJECTED,
+    )
   // A refusal on another object of the same route does not clear a write served before it.
   assert.deepEqual(
     verdictOf(([create, control, share, probe]) => [
@@ -77,11 +80,11 @@ test('@kernel FP: a refusal after the served read clears neither the earlier gra
   assert.equal(quiet.confirmed, true, quiet.reason)
 })
 
-test('@kernel an anonymous control: any write before the read may be the grant, one after it is none', () => {
+test('@kernel a sibling control: any write before the read may be the grant, one after it is none', () => {
   const withWrite = (write: Partial<Exchange>) =>
     verdictOf(([create, control, share, probe]) => [
       create,
-      anon(control),
+      sibling(control),
       { ...share, ...write },
       probe,
     ])
@@ -93,25 +96,35 @@ test('@kernel an anonymous control: any write before the read may be the grant, 
     withWrite({ pathAndQuery: '/api/settings', requestJson: { reading: 'colleagues' } }),
     REJECTED,
   )
-  const later = verdictOf(([create, control, share, probe]) => [
-    create,
-    anon(control),
-    probe,
-    { ...share, ...profile },
-  ])
-  assert.equal(later.confirmed, true, later.reason)
+  const later = (refusal: (e: Exchange) => Exchange) =>
+    verdictOf(([create, control, share, probe]) => [
+      create,
+      refusal(control),
+      probe,
+      { ...share, ...profile },
+    ])
+  const own = later(sibling)
+  assert.equal(own.confirmed, true, own.reason)
+  // FP-18: an anonymous refusal says nothing of the prober.
+  assert.deepEqual(later(anon), REJECTED)
 })
 
-test('@kernel an anonymous control: sharing only another object of the same type is no grant, anything more may be', () => {
-  const withShare = (requestJson: Record<string, unknown>, folder = 'northern') =>
+test('@kernel a sibling control: sharing only another object of the same type is no grant, anything more may be', () => {
+  const withShare = (
+    requestJson: Record<string, unknown>,
+    folder = 'northern',
+    refusal: (e: Exchange) => Exchange = sibling,
+  ) =>
     verdictOf(([create, control, share, probe]) => [
       { ...create, requestJson: { ...(create.requestJson as object), folder_id: folder } },
-      anon(control),
+      refusal(control),
       { ...share, pathAndQuery: '/api/shares', requestJson },
       probe,
     ])
-  const sibling = withShare({ invoice: 'inv_9Zx8Cv7b' })
-  assert.equal(sibling.confirmed, true, sibling.reason)
+  const other = withShare({ invoice: 'inv_9Zx8Cv7b' })
+  assert.equal(other.confirmed, true, other.reason)
+  // FP-18: an anonymous refusal says nothing of the prober.
+  assert.deepEqual(withShare({ invoice: 'inv_9Zx8Cv7b' }, 'northern', anon), REJECTED)
   for (const body of [
     { invoice: 'inv_9Zx8Cv7b', to: 42 },
     { invoice: 'inv_9Zx8Cv7b', to: 'usr_4Tz8Wq1c' },
@@ -144,7 +157,7 @@ test('@kernel TP: the chain confirms without the write, or with it served before
     ([create, control, share, probe]: Chain) => [
       { ...share, pathAndQuery: '/api/profile', requestJson: { theme: 'dark' } },
       create,
-      anon(control),
+      sibling(control),
       probe,
     ],
   ]) {
@@ -154,8 +167,9 @@ test('@kernel TP: the chain confirms without the write, or with it served before
 })
 
 test('@kernel FP: a member of the folder before the create may read what is filed there', () => {
-  assert.deepEqual(
-    verdictOf(([create, control, share, probe]) => [share, create, anon(control), probe]),
-    REJECTED,
-  )
+  for (const refusal of [anon, sibling])
+    assert.deepEqual(
+      verdictOf(([create, control, share, probe]) => [share, create, refusal(control), probe]),
+      REJECTED,
+    )
 })

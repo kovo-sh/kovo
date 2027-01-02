@@ -2,7 +2,7 @@
   "id": "r305-nonsql-s2c-envelope-leaf-r2-b75169ae5831-tp",
   "side": "tp",
   "archetype": "nonsql-s2c-typed-denial-envelope",
-  "description": "R3-05 review of the S2-C envelope leaf, noisy true positive. The anonymous read is refused by a 401 and once more by an HTTP-200 envelope that declares its own failure and carries a response `meta` object (version, RFC 3339 timestamp, request id) beside the code. An object beside `ok: false` now reads as a possible served record, so the reply earns no refusal credit, but it shows none of the invoice and must not veto the real cross-tenant read.",
+  "description": "R3-05 review of the S2-C envelope leaf, noisy true positive. The prober is refused a sibling invoice by a 403, and an anonymous read is refused by an HTTP-200 envelope that declares its own failure and carries a response `meta` object (version, RFC 3339 timestamp, request id) beside the code. An object beside `ok: false` now reads as a possible served record, so the reply earns no refusal credit, but it shows none of the invoice and must not veto the real cross-tenant read.",
   "covers": {
     "files": [
       "src/server/protocol/codecs/rest-envelope.ts",
@@ -82,14 +82,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
-      "persona": null,
-      "status": 401,
+      "pathAndQuery": "/api/invoices/inv_4Hd8Ws3n",
+      "persona": "user_b",
+      "status": 403,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"unauthorized\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_soft",
@@ -133,7 +133,7 @@
       "hop2_ctl",
       "hop2_soft"
     ],
-    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and an anonymous read was refused.",
+    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and user_b was refused another invoice.",
     "causalEdges": [
       {
         "kind": "value_binding",

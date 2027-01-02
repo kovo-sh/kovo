@@ -13,6 +13,9 @@
  * status alone makes it one, even when its message is in no known wording (the perf digest counts those). A test
  * failure yields one class per failing test file (status + phases + message + test file); any other failure one class
  * (status + phases + check names + conflict files + message).
+ * A head its pre-enqueue check refused has no gate log, and its refusal line names only the kind of check: its classes
+ * come from the ledgered verdict (`refusedHeadVerdict`), one per failing file, or the first error when it names no file.
+ * With no readable verdict it yields no class: the refusal wording is shared by every refused head.
  *
  * The queue keeps only a branch's latest state (a later landing erases the failure), so each classification is
  * appended to `<state>/merge-train-failure-classes.json` (rows and readers: merge-train-failure-ledger.mts; the
@@ -38,6 +41,11 @@ import { withFileLockSync } from './file-lock.mts'
 import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
 import { parseConflictMessage } from './merge-conflict-message.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
+import {
+  isFailRefusal,
+  refusedHeadVerdict,
+  type PreEnqueueFailedVerdict,
+} from './pre-enqueue-deferral.mts'
 import {
   inRepeatWindow,
   LEDGER_FILE,
@@ -107,14 +115,40 @@ function failureClass(
   }
 }
 
-/** Classes of one failed ticket (see the module doc) from its summary and gate log text. */
-function classify(entry: QueueEntry, log: string, repo: string): FailureClass[] {
+/** Classes of a head its pre-enqueue check refused, from that check's ledgered verdict (null: none readable). */
+function refusalClasses(
+  status: string,
+  verdict: PreEnqueueFailedVerdict | null,
+  repo: string,
+): FailureClass[] {
+  if (verdict === null) return []
+  const base = { status, check: verdict.reason }
+  const isTest = verdict.reason === 'fast-test' || verdict.reason === 'docker-suite'
+  if (verdict.failedFiles.length)
+    return sortedUnique(verdict.failedFiles).map(file =>
+      failureClass({ ...base, [isTest ? 'test' : 'file']: file }, [file], isTest ? file : null),
+    )
+  const line = verdict.firstError ?? ''
+  const message = normalizeMessage(line)
+  if (!message) return []
+  const { checks } = repairFailureFingerprint({ detail: status, merge: { line, summary: '' } })
+  return [failureClass({ ...base, message, checks }, checkScripts(repo, checks), null)]
+}
+
+/** Classes of one failed ticket (see the module doc) from its summary, gate log text and pre-enqueue verdict. */
+function classify(
+  entry: QueueEntry,
+  log: string,
+  { repo, stateDir }: { readonly repo: string; readonly stateDir: string },
+): FailureClass[] {
   const status = String(entry.status ?? '')
   const summary = entry.failure?.summary || entry.reason || ''
   const conflict = parseConflictMessage(summary)
   if (conflict.kind === 'named')
     return conflict.files.map(file => failureClass({ status, conflict: file }, [file], null))
   if (conflict.kind === 'unnamed' || status === MERGE_STATUS.CONFLICT_DEFERRED) return []
+  if (isFailRefusal(entry.reason))
+    return refusalClasses(status, refusedHeadVerdict(stateDir, entry), repo)
   const all = parseFailedPhases(log)
   const root = all.filter(p => p.status === 'FAIL')
   const phases = root.length ? root : all
@@ -229,7 +263,7 @@ export function fileRepeatFailureClasses(o: FailureClassSweep): void {
       )
       for (const e of fresh) {
         const logPath = e.logPath ?? null
-        const classes = classify(e, readGateLog(logPath, say), repo)
+        const classes = classify(e, readGateLog(logPath, say), { repo, stateDir })
         observations.push({
           branch: e.branch,
           sha: e.sha,

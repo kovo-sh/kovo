@@ -37,6 +37,7 @@ import { recordRepairEnqueueRefusal, repairBindingFor } from './merge-train-repa
 import { markLandedIn } from './merge-train-settlement.mts'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
 import { preEnqueueAskedAt, preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { runPublicPushEntry } from './public-push-entry.mts'
 
 /** CLI verbs that read / write the queue: run only on the merge-train host (merge-train-host.mts routeTrainCli). */
 const TRAIN_HOST_COMMANDS: ReadonlySet<string | undefined> = new Set([
@@ -154,6 +155,10 @@ async function enqueueHead(
     return (process.stderr.write(`merge-train: ${standing.line}\n`), 1)
   const rearm = rearmRefusal(current, sha, mainHead(repo), MAIN_MOVED_REARM) // enqueueBranch would no-op: say so
   if (rearm.kind === 'refused') return (process.stderr.write(`merge-train: ${rearm.line}\n`), 1)
+  // `enqueueBranch` asks this of every ticket; asked here as well, private content is refused before a check is placed.
+  const guard = runPublicPushEntry({ repo, branch, sha }, process.env)
+  if (guard.kind !== 'enqueue')
+    return (process.stderr.write(`merge-train: ${guard.line}\n`), guard.kind === 'refused' ? 1 : 75)
   // A behavioural kernel change enqueues only with its pre-landing R3-05 review, before any pre-enqueue work.
   const kernelLane = runEnqueueKernelLane({ repo, branch, sha, env: process.env }, log)
   if (kernelLane.kind === 'refused')
@@ -198,7 +203,7 @@ async function enqueueHead(
     jobStartedAt: jobStartFor(process.env, branch), // null: somebody enqueues by hand
     checkAskedAt: preEnqueueAskedAt(queueStateDir(), { branch, sha: checkedSha }, checkFrom), // null: no check ran
   }
-  const r = enqueueBranch(ticket)
+  const r = enqueueBranch(ticket, { repo })
   // A docs-only ticket skips the priority line: it lands through the operator fast lane (merge-batch-docs-lane.mts).
   const fast =
     docs.kind === 'docs-only' && r.enqueued === true

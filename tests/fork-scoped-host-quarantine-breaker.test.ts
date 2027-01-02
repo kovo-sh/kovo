@@ -12,7 +12,6 @@ import { BrokerCircuitOpen, type Grant } from '../src/server/boundary/transport/
 import type { BrokerLoadEvent } from '../src/server/boundary/transport/broker-types.ts'
 import {
   type BreakerScope,
-  HostQuarantinedError,
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
   resolveRunOriginBudgetBreaker,
@@ -32,6 +31,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
+import { answering, failureOf } from './helpers/result-arms.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -71,7 +71,7 @@ async function hangStreak(send: () => Promise<unknown>): Promise<void> {
   for (const r of out) {
     assert.equal(r.status, 'rejected')
     assert.ok(!(r.reason instanceof BrokerCircuitOpen), String(r.reason))
-    assert.ok(!(r.reason instanceof HostQuarantinedError), String(r.reason))
+    assert.doesNotMatch(String(r.reason), /not asked|quarantined/i)
   }
 }
 
@@ -86,14 +86,16 @@ describe('live egress (`sendThroughHostBreaker`): host.quarantined is per fork',
     const egress = { ...realEgressContext(of), breaker }
     const http = createV9BrokerTransport(egress)
     const ws = createV9BrokerWebSocketTransport(egress)
-    const get = async (path: string, forkDial: RuntimeForkDial | null) => {
-      const res = await http({
+    const send = (path: string, forkDial: RuntimeForkDial | null) =>
+      http({
         ...{ origin, method: 'GET', path, headers: {}, hopCustody: 'isolated_prove' },
         round: { kind: 'no_round', reason: 'test' },
         ...(forkDial ? { forkDial } : {}),
       })
-      return res.status
-    }
+    const get = async (path: string, forkDial: RuntimeForkDial | null) =>
+      (await answering(send)(path, forkDial)).status
+    const refusedGet = async (forkDial: RuntimeForkDial | null) =>
+      failureOf(await send('/ok', forkDial)).kind
     const upgrade = async (forkDial: RuntimeForkDial | null) => {
       const res = await ws(
         null,
@@ -110,7 +112,7 @@ describe('live egress (`sendThroughHostBreaker`): host.quarantined is per fork',
         .filter(e => e.kind === 'host.quarantined')
         .map(({ message, detail }) => ({ message, ...detail }))
     }
-    return { ...c, origin, breaker, get, upgrade, quarantines }
+    return { ...c, origin, breaker, get, refusedGet, upgrade, quarantines }
   }
 
   it('a hung fork quarantines itself; its sibling and the live target keep answering', async t => {
@@ -123,8 +125,8 @@ describe('live egress (`sendThroughHostBreaker`): host.quarantined is per fork',
     assert.match(String(event?.message), /^Quarantined fork lane /)
 
     const dialed = h.a.hits.length
-    await assert.rejects(h.get('/ok', h.forkA), HostQuarantinedError)
-    await assert.rejects(h.upgrade(h.forkA), HostQuarantinedError)
+    assert.equal(await h.refusedGet(h.forkA), 'quarantined')
+    await assert.rejects(h.upgrade(h.forkA), { code: 'HOST_QUARANTINED' })
     assert.equal(h.a.hits.length, dialed, 'a quarantined fork is never dialed')
 
     for (const dial of [h.forkB, null]) {
@@ -146,8 +148,8 @@ describe('live egress (`sendThroughHostBreaker`): host.quarantined is per fork',
     assert.equal(event?.origin, h.origin)
     assert.equal(event !== undefined && 'forkLane' in event, false)
     assert.equal(h.breaker.isQuarantined(h.origin), true)
-    await assert.rejects(h.get('/ok', null), HostQuarantinedError)
-    await assert.rejects(h.upgrade(null), HostQuarantinedError)
+    assert.equal(await h.refusedGet(null), 'quarantined')
+    await assert.rejects(h.upgrade(null), { code: 'HOST_QUARANTINED' })
     assert.equal(await h.get('/ok', h.forkA), 200)
     assert.equal(await h.upgrade(h.forkB), 101)
     assert.equal(

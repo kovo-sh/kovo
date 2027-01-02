@@ -2,7 +2,7 @@
  * No-OSS-vuln-leak guard (public-repo hygiene, permanent, fail closed, <2s). The public repo must never carry the
  * private planning ledger, real-app vulnerability disclosure ids, or the names of audited OSS benchmark targets.
  * Scans every tracked path + working-tree content (minus PSL data and lockfiles) and the
- * commit messages of `merge-base(--base, HEAD)..HEAD` plus `HEAD` itself for:
+ * whole commit object and added lines of every commit of `merge-base(--base, HEAD)..HEAD` (of `HEAD` when that is empty) for:
  *
  *   1. `plans` — any tracked or untracked (unignored) path under top-level `plans/`.
  *   2. `upper-bound-spec` — an `upper-bound-*` real-app spec/data file (`.json`/`.yaml`/`.yml`/`.md`/`.txt`).
@@ -18,18 +18,22 @@
  *   node scripts/check-no-oss-vuln-leaks.mts [--base main] [--private-targets <file>]
  */
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import {
+  NAME_EXEMPT_PATH,
+  type NameMatcher,
+  type NameTargets,
+  lineFinder,
+  nameMatcher,
+  readNameList,
+  targetsOfTokens,
+} from './lib/private-names.mts'
+import { isBinary, publicCommits } from './lib/public-push-commits.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const NAME = 'check-no-oss-vuln-leaks'
-/** Public, fixed salt: the hashes only hide the target list from casual reading, not from a dictionary probe. */
-const SALT = 'kovo-oss-leak-guard-v1:'
-/** Rolling-hash slots in the scanner (g1/g2/g3): a target token spans at most this many `-`-joined parts. */
-const CHAIN_SLOTS = 3
-
 /**
  * `[tokenPoly, tokenHash]` of each normalized private target name (`-`-joined parts; multi-part names also as their
  * compact join). Regenerate from the private list with the same two salted hashes; never commit the names.
@@ -115,6 +119,9 @@ const TARGET_TOKENS: ReadonlyArray<readonly [number, string]> = [
   [0x9870921b, 'fbb23cf9d6572959'],
 ]
 
+/** Parts of the longest name of `TARGET_TOKENS`, which the hashes do not tell. */
+const TARGET_PARTS = 3
+
 type LeakKind = 'plans' | 'upper-bound-spec' | 'disclosure-id' | 'target-token'
 type Hit = {
   readonly kind: LeakKind
@@ -123,169 +130,30 @@ type Hit = {
   readonly text: string
 }
 
-const EXEMPT_PATH = [
-  /(?:^|\/)public-suffix-list\.ts$/,
-  /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|uv\.lock|poetry\.lock)$/,
-  /(?:^|\/)(?:Gemfile\.lock|composer\.lock|Cargo\.lock|go\.sum|mix\.lock|Pipfile\.lock)$/,
-]
 const UPPER_BOUND_SPEC = /(?:^|\/)upper-bound-[^/]*\.(?:json|ya?ml|md|txt)$/i
 const DISCLOSURE_ID = new RegExp(
   ['[a-z0-9]-vuln-0[0-9]+', '\\bdecoy-0[0-9]+', '\\b0-?day\\b', '\\bzero-day\\b'].join('|'),
   'gi',
 )
-const BINARY_PROBE_BYTES = 8000
 
-/** Salted SHA-256 (first 16 hex chars): the authoritative target-token test. */
-function tokenHash(token: string): string {
-  return createHash('sha256')
-    .update(SALT + token)
-    .digest('hex')
-    .slice(0, 16)
+/** What a tracked path alone says: planning ledgers and real-app spec files are never public. */
+function pathHits(path: string): Hit[] {
+  const hits: Hit[] = []
+  if (path === 'plans' || path.startsWith('plans/'))
+    hits.push({ kind: 'plans', where: path, line: 0, text: path })
+  if (UPPER_BOUND_SPEC.test(path))
+    hits.push({ kind: 'upper-bound-spec', where: path, line: 0, text: path })
+  return hits
 }
 
-/**
- * Polynomial rolling hash mod 2^32 of a lowercased token: a cheap prefilter in front of `tokenHash`. It composes, so
- * the scanner derives an n-gram's value from its parts: `poly(a + '-' + b) = (poly(a) * B + '-') * B^len(b) + poly(b)`.
- */
-const POLY_BASE = 0x01000193
-const DASH = 45
-const lower = (c: number): number => (c >= 65 && c <= 90 ? c + 32 : c)
-function tokenPoly(token: string): number {
-  let h = 0
-  for (let i = 0; i < token.length; i++)
-    h = (Math.imul(h, POLY_BASE) + lower(token.charCodeAt(i))) >>> 0
-  return h
-}
-
-/** Normalized name: ASCII alnum runs, split again at each lower/digit-to-upper camelCase step, lowercased, `-`-joined. */
-function normalizeName(name: string): string {
-  return name
-    .split(/[^A-Za-z0-9]+/)
-    .flatMap(run => run.split(/(?<=[a-z0-9])(?=[A-Z])/))
-    .filter(Boolean)
-    .join('-')
-    .toLowerCase()
-}
-
-/** Char class: 0 other, 1 lowercase/digit, 2 uppercase, 3 `-`/`_`/`.` joint. */
-const CHAR_CLASS = new Uint8Array(128)
-for (let c = 0; c < 128; c++)
-  CHAR_CLASS[c] =
-    (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
-      ? 1
-      : c >= 65 && c <= 90
-        ? 2
-        : c === 45 || c === 95 || c === 46
-          ? 3
-          : 0
-const PREFILTER_BITS = 16
-
-type Targets = { readonly poly: ReadonlySet<number>; readonly sha: ReadonlySet<string> }
-/** Every target token in a byte buffer, with its byte offset. */
-type TargetMatcher = (
-  bytes: Uint8Array,
-) => Array<{ readonly token: string; readonly index: number }>
-
-/**
- * Word parts are maximal ASCII alnum runs, split again at each lower/digit-to-upper camelCase step (`doneTick` is
- * `done` + `tick`; `GHub` stays whole). Consecutive parts chain across one `-`/`_`/`.` joint or a camelCase step; every
- * chain n-gram of up to CHAIN_SLOTS (3) parts, `-`-joined and lowercased, is a candidate token. One closure-free
- * pass over raw bytes (non-ASCII bytes are separators); a candidate allocates only after the prefilter bitmap and the
- * poly set both hit, and `tokenHash` confirms it.
- */
-function targetMatcher(targets: Targets): TargetMatcher {
-  const bitmap = new Uint8Array(1 << (PREFILTER_BITS - 3))
-  const mask = (1 << PREFILTER_BITS) - 1
-  for (const h of targets.poly) bitmap[(h & mask) >>> 3]! |= 1 << (h & 7)
-  const confirm = (
-    bytes: Uint8Array,
-    start: number,
-    end: number,
-    out: Array<{ token: string; index: number }>,
-  ) => {
-    const token = normalizeName(
-      Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start).toString('latin1'),
-    )
-    if (targets.sha.has(tokenHash(token))) out.push({ token, index: start })
-  }
-  return bytes => {
-    const out: Array<{ token: string; index: number }> = []
-    // g1/g2/g3: poly of the last 1/2/3 chained parts, s1/s2/s3 their starts; ph/pp/ps: the open part's poly, B^len, start.
-    let chain = 0
-    let g1 = 0
-    let g2 = 0
-    let g3 = 0
-    let s1 = 0
-    let s2 = 0
-    let s3 = 0
-    let ph = 0
-    let pp = 1
-    let ps = -1
-    const n = bytes.length
-    for (let i = 0; i <= n; i++) {
-      const c = i < n ? bytes[i]! : 0
-      const cls = c < 128 ? CHAR_CLASS[c]! : 0
-      const alnum = cls === 1 || cls === 2
-      const camel = alnum && ps !== -1 && cls === 2 && CHAR_CLASS[bytes[i - 1]!] === 1
-      if (ps !== -1 && (!alnum || camel)) {
-        // Close the open part [ps, i) and test the 1/2/3-part n-grams ending here.
-        if (chain >= 2) g3 = (Math.imul((Math.imul(g2, POLY_BASE) + DASH) >>> 0, pp) + ph) >>> 0
-        if (chain >= 1) g2 = (Math.imul((Math.imul(g1, POLY_BASE) + DASH) >>> 0, pp) + ph) >>> 0
-        g1 = ph
-        s3 = s2
-        s2 = s1
-        s1 = ps
-        if (chain < CHAIN_SLOTS) chain++
-        if ((bitmap[(g1 & mask) >>> 3]! & (1 << (g1 & 7))) !== 0 && targets.poly.has(g1))
-          confirm(bytes, s1, i, out)
-        if (
-          chain >= 2 &&
-          (bitmap[(g2 & mask) >>> 3]! & (1 << (g2 & 7))) !== 0 &&
-          targets.poly.has(g2)
-        )
-          confirm(bytes, s2, i, out)
-        if (
-          chain >= 3 &&
-          (bitmap[(g3 & mask) >>> 3]! & (1 << (g3 & 7))) !== 0 &&
-          targets.poly.has(g3)
-        )
-          confirm(bytes, s3, i, out)
-        ps = -1
-        // Only a single `-`/`_`/`.` joint followed by alnum (or a camelCase step) keeps the chain.
-        if (!camel) {
-          const next = i + 1 < n ? bytes[i + 1]! : 0
-          if (!(cls === 3 && next < 128 && CHAR_CLASS[next]! !== 0 && CHAR_CLASS[next]! !== 3))
-            chain = 0
-        }
-      } else if (!alnum) chain = 0
-      if (alnum) {
-        if (ps === -1) {
-          ps = i
-          ph = 0
-          pp = 1
-        }
-        ph = (Math.imul(ph, POLY_BASE) + (cls === 2 ? c + 32 : c)) >>> 0
-        pp = Math.imul(pp, POLY_BASE) >>> 0
-      }
-    }
-    return out
-  }
-}
-
-/** 1-based line of byte `index`. */
-function lineAt(bytes: Uint8Array, index: number): number {
-  let line = 1
-  for (let i = bytes.indexOf(10); i !== -1 && i < index; i = bytes.indexOf(10, i + 1)) line++
-  return line
-}
-
-function scanBytes(bytes: Uint8Array, where: string, matcher: TargetMatcher): Hit[] {
+function scanBytes(bytes: Uint8Array, where: string, matcher: NameMatcher): Hit[] {
   const hits: Hit[] = []
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1')
+  const lineAt = lineFinder(bytes)
   for (const m of text.matchAll(DISCLOSURE_ID))
-    hits.push({ kind: 'disclosure-id', where, line: lineAt(bytes, m.index), text: m[0] })
+    hits.push({ kind: 'disclosure-id', where, line: lineAt(m.index), text: m[0] })
   for (const { token, index } of matcher(bytes))
-    hits.push({ kind: 'target-token', where, line: lineAt(bytes, index), text: token })
+    hits.push({ kind: 'target-token', where, line: lineAt(index), text: token })
   return hits
 }
 
@@ -304,39 +172,31 @@ function git(cwd: string, args: readonly string[]): string {
 /** Every target token (normalized, `-`-joined) a text carries. */
 export type TargetScanner = (text: string) => readonly string[]
 
-function targetsOf(privateTargets: string | undefined): Targets {
-  const poly = new Set(TARGET_TOKENS.map(t => t[0]))
-  const sha = new Set(TARGET_TOKENS.map(t => t[1]))
-  if (privateTargets !== undefined)
-    for (const name of readPrivateTargets(privateTargets))
-      (poly.add(tokenPoly(name)), sha.add(tokenHash(name)))
-  return { poly, sha }
+function targetsOf(privateTargets: string | undefined): NameTargets {
+  const listed =
+    privateTargets === undefined ? [] : readNameList(readFileSync(privateTargets, 'utf8'))
+  const own = targetsOfTokens(listed.flatMap(n => n.tokens))
+  return {
+    poly: new Set([...TARGET_TOKENS.map(t => t[0]), ...own.poly]),
+    sha: new Set([...TARGET_TOKENS.map(t => t[1]), ...own.sha]),
+    parts: Math.max(TARGET_PARTS, own.parts),
+  }
 }
 
 /** The target-name scanner of this guard for one text (`privateTargets`: the `--private-targets` file). */
 export function targetScanner(privateTargets?: string): TargetScanner {
-  const matcher = targetMatcher(targetsOf(privateTargets))
+  const matcher = nameMatcher(targetsOf(privateTargets))
   return text => [...new Set(matcher(Buffer.from(text)).map(m => m.token))]
-}
-
-/** Plaintext private names as tokens, under the `TARGET_TOKENS` contract: `-`-joined parts plus, when multi-part, the compact join. */
-function readPrivateTargets(file: string): string[] {
-  return readFileSync(file, 'utf8')
-    .split('\n')
-    .map(l => l.trim())
-    .filter(l => l !== '' && !l.startsWith('#'))
-    .map(normalizeName)
-    .filter(Boolean)
-    .flatMap(name => (name.includes('-') ? [name, name.replaceAll('-', '')] : [name]))
 }
 
 type Scan = {
   readonly fileHits: Hit[]
-  readonly commitHits: Hit[]
+  /** One printable line per hit in a commit of the branch. */
+  readonly commitHits: string[]
   readonly files: number
 }
 
-function scanRepo(root: string, base: string, matcher: TargetMatcher): Scan {
+function scanRepo(root: string, base: string, matcher: NameMatcher): Scan {
   const fileHits: Hit[] = []
   let files = 0
   for (const entry of git(root, ['ls-files', '-s', '-z']).split('\0')) {
@@ -344,11 +204,8 @@ function scanRepo(root: string, base: string, matcher: TargetMatcher): Scan {
     const tab = entry.indexOf('\t')
     const mode = entry.slice(0, 6)
     const path = entry.slice(tab + 1)
-    if (path === 'plans' || path.startsWith('plans/'))
-      fileHits.push({ kind: 'plans', where: path, line: 0, text: path })
-    if (UPPER_BOUND_SPEC.test(path))
-      fileHits.push({ kind: 'upper-bound-spec', where: path, line: 0, text: path })
-    if (EXEMPT_PATH.some(re => re.test(path))) continue
+    fileHits.push(...pathHits(path))
+    if (NAME_EXEMPT_PATH.some(re => re.test(path))) continue
     fileHits.push(...scanBytes(Buffer.from(path), path, matcher).map(h => ({ ...h, line: 0 })))
     if (mode === '120000' || mode === '160000') continue
     let buf: Buffer
@@ -359,7 +216,7 @@ function scanRepo(root: string, base: string, matcher: TargetMatcher): Scan {
       throw err
     }
     files++
-    if (buf.subarray(0, BINARY_PROBE_BYTES).includes(0)) continue
+    if (isBinary(buf)) continue
     fileHits.push(...scanBytes(buf, path, matcher))
   }
   // Planning ledgers are never public: an untracked (unignored) `plans/` file fails as hard as a tracked one.
@@ -373,17 +230,33 @@ function scanRepo(root: string, base: string, matcher: TargetMatcher): Scan {
   ]).split('\0'))
     if (path) fileHits.push({ kind: 'plans', where: path, line: 0, text: path })
   const fork = git(root, ['merge-base', base, 'HEAD']).trim()
-  // ONE `git log` for every message in fork..HEAD (records `<sha>\0<body>\0`); HEAD itself when the range is empty.
-  const fmt = ['-z', '--format=%H%x00%B']
-  const logged =
-    git(root, ['log', ...fmt, `${fork}..HEAD`]) || git(root, ['log', '-1', ...fmt, 'HEAD'])
-  const parts = logged.split('\0')
-  const commitHits: Hit[] = []
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const sha = parts[i]!
-    if (!/^[0-9a-f]{40,64}$/.test(sha))
-      throw new Error(`unparsable git log record near ${JSON.stringify(sha.slice(0, 40))}`)
-    commitHits.push(...scanBytes(Buffer.from(parts[i + 1]!), `commit ${sha.slice(0, 12)}`, matcher))
+  const atTip = new Set(fileHits.map(h => `${h.kind}\t${h.where}\t${h.text}`))
+  const range = [...publicCommits(root, [fork], 'HEAD')]
+  const commitHits: string[] = []
+  // HEAD itself when the range is empty.
+  for (const c of range.length ? range : publicCommits(root, [], 'HEAD^!')) {
+    const at = `commit ${c.sha.slice(0, 12)}`
+    for (const { place, text } of c.texts)
+      for (const h of scanBytes(Buffer.from(text), at, matcher)) {
+        const where = place.slice(1, -1).replace('commit ', '')
+        commitHits.push(`${at} ${where} line ${h.line}: ${h.kind} ${h.text}`)
+      }
+    // A later commit that deletes it does not unpublish it; what is still there is reported as a file hit.
+    for (const f of c.files) {
+      const hits = f.created ? pathHits(f.path) : []
+      if (!NAME_EXEMPT_PATH.some(re => re.test(f.path))) {
+        if (f.created)
+          hits.push(
+            ...scanBytes(Buffer.from(f.path), f.path, matcher).map(h => ({ ...h, line: 0 })),
+          )
+        if (!isBinary(f.content))
+          for (const h of scanBytes(f.added, f.path, matcher))
+            hits.push({ ...h, line: f.lines[h.line - 1]! })
+      }
+      for (const h of hits)
+        if (!atTip.has(`${h.kind}\t${h.where}\t${h.text}`))
+          commitHits.push(`${at} added ${h.where}:${h.line}: ${h.kind} ${h.text}`)
+    }
   }
   return { fileHits, commitHits, files }
 }
@@ -424,7 +297,7 @@ export function main(args: string[] = process.argv.slice(2), ctx?: StaticCheckCo
       'rev-parse',
       '--show-toplevel',
     ]).trim()
-    scan = scanRepo(root, values.base, targetMatcher(targets))
+    scan = scanRepo(root, values.base, nameMatcher(targets))
   } catch (err) {
     console.error(
       `${NAME}: ERROR (fail closed): ${err instanceof Error ? err.message : String(err)}`,
@@ -435,7 +308,7 @@ export function main(args: string[] = process.argv.slice(2), ctx?: StaticCheckCo
   const content = contentFailures(scan.fileHits)
   const ms = Math.round(performance.now() - started)
   if (structural.length + content.length + scan.commitHits.length === 0) {
-    console.log(`${NAME}: OK (${scan.files} files, ${values.base}...HEAD commit messages, ${ms}ms)`)
+    console.log(`${NAME}: OK (${scan.files} files, ${values.base}...HEAD commits, ${ms}ms)`)
     return 0
   }
   console.error(
@@ -450,8 +323,7 @@ export function main(args: string[] = process.argv.slice(2), ctx?: StaticCheckCo
       if (h.where === path && (h.kind === 'disclosure-id' || h.kind === 'target-token'))
         console.error(`    ${h.where}:${h.line} ${h.kind} ${h.text}`)
   }
-  for (const h of scan.commitHits)
-    console.error(`  FAIL ${h.where} message line ${h.line}: ${h.kind} ${h.text}`)
+  for (const hit of scan.commitHits) console.error(`  FAIL ${hit}`)
   return 1
 }
 

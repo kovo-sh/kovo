@@ -82,7 +82,7 @@ if (lock) {
   const args = [${JSON.stringify(QUEUE_CLI)}, 'drop', '--branch', branch, '--reason', 'obsolete']
   const r = spawnSync(process.execPath, args, { encoding: 'utf8' })
   out.drop = { code: r.status, err: r.stderr }
-  out.enqueue = ask(() => q.enqueueBranch({ branch, sha: ${JSON.stringify(NEW_HEAD)} }, { file }).enqueued)
+  out.enqueue = ask(() => q.enqueueBranch({ branch, sha: ${JSON.stringify(NEW_HEAD)} }, { file, env: { ...process.env, KOVO_PRIVATE_SOURCES: file + '.none' } }).enqueued)
   out.dropUnrelated = ask(() => q.dropBranch(${JSON.stringify(OTHER)}, 'obsolete', file))
 }
 writeFileSync(${JSON.stringify(out)}, JSON.stringify(out))

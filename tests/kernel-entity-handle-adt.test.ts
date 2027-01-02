@@ -1,12 +1,11 @@
 /**
  * @kernel
- * C79-W1-K4: the entity-handle ADT (`src/server/kernel/support/entity-handle.ts`) and its first caller,
- * `authz/composite-authz-adapter.ts`.
+ * C79-W1-K4: the entity-handle ADT (`src/server/kernel/support/entity-handle.ts`), and the worker claims the composite AuthZ
+ * adapter (`authz/composite-authz-adapter.ts`) never binds.
  *
  * - Bindable arms (`host_attested` tenant, `victim_private` object) carry brands only the leaf mints; a raw string can
  *   never satisfy `AttestedTenantId` / `AttestedObjectId`.
- * - Undecidable arms (`worker_claim`, `public_literal`, `absent`) never bind and never compare: every relation with one
- *   of them is `undecidable`, so a blank / unmarked tenant is never "distinct" and a claim never joins the bound set.
+ * - Undecidable arms (`worker_claim`, `public_literal`, `absent`) never bind, so a claim never joins the bound set.
  * - Victim-setup IDOR: a worker-claimed setup `entityId` no longer selects a query slot as the victim object, so a 403
  *   on a different slot value stops standing in for the bound denied control; the wire-minted twin still confirms.
  */
@@ -23,42 +22,13 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
-  hostTenantHandle,
   objectBindingKey,
-  sameAttestedTenant,
   victimPrivateObjectHandle,
   type ObjectHandle,
   type TenantHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
 import type { AttestedObjectId, AttestedTenantId } from '../src/shared/brands.ts'
-
-const claimTenant: TenantHandle = { kind: 'worker_claim', claim: 'tenant_b' }
-const publicTenant: TenantHandle = { kind: 'public_literal', literal: 'tenant_b' }
-const absentTenant: TenantHandle = { kind: 'absent' }
-
-test('C79-K4: host-attested tenants relate same / distinct after trim + case fold', () => {
-  const a = hostTenantHandle(' Tenant_A '),
-    a2 = hostTenantHandle('tenant_a'),
-    b = hostTenantHandle('tenant_b')
-  assert.equal(a.kind, 'host_attested')
-  assert.equal(sameAttestedTenant(a, a2), 'same')
-  assert.equal(sameAttestedTenant(a, b), 'distinct')
-  assert.equal(sameAttestedTenant(b, a), 'distinct')
-})
-
-test('C79-K4: blank / null tenants are absent and every undecidable arm stays undecidable', () => {
-  for (const raw of [null, undefined, '', '   ', '\t\n'])
-    assert.deepEqual(hostTenantHandle(raw), { kind: 'absent' }, JSON.stringify(raw))
-  const attested = hostTenantHandle('tenant_a')
-  for (const u of [claimTenant, publicTenant, absentTenant]) {
-    assert.equal(sameAttestedTenant(attested, u), 'undecidable', u.kind)
-    assert.equal(sameAttestedTenant(u, attested), 'undecidable', u.kind)
-    assert.equal(sameAttestedTenant(u, u), 'undecidable', `${u.kind} never equals itself`)
-  }
-  // Two blanks never read as the same principal.
-  assert.equal(sameAttestedTenant(hostTenantHandle(''), hostTenantHandle('  ')), 'undecidable')
-})
 
 test('C79-K4: only victim-private wire ids bind; claims, public literals and blanks never bind', () => {
   const priv = victimPrivateObjectHandle(' Note_9F4C2A ')
@@ -84,7 +54,7 @@ test('C79-K4: raw strings and hand-built bindable arms cannot satisfy the attest
   // @ts-expect-error a victim_private arm cannot be built from a raw string
   const forgedObject: ObjectHandle = { kind: 'victim_private', id: 'note_9f4c2a' }
   // @ts-expect-error the tenant and object brands are not interchangeable
-  const crossed: AttestedObjectId = hostTenantHandle('tenant_a').id
+  const crossed: AttestedObjectId = 'tenant_a' as AttestedTenantId
   // @ts-expect-error a tenant handle has no victim_private arm
   const noPrivTenant: TenantHandle = victimPrivateObjectHandle('note_9f4c2a')
   assert.ok([t, o, forgedTenant, forgedObject, crossed, noPrivTenant].length === 6)

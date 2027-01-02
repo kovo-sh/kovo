@@ -23,6 +23,7 @@ const id = own.split('/').at(-1)!
 const CONTENT = 'Settlement terms agreed with the northern office'
 const page = (over: Partial<Ex>): Ex => ({
   ...exOf(READ, 'hop2_ctl'),
+  persona: null,
   id: 'anon_page',
   arm: 'cleanup',
   method: 'GET',

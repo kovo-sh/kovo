@@ -5,6 +5,8 @@
  * sandboxing, DNS pinning, WebRTC/QUIC hardening, and Playwright resolution error handling
  * never drift across browser entrypoints.
  */
+import { channel } from 'node:diagnostics_channel'
+import type { BrowserStartCause } from '../../../shared/browser-starts.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { LAB_HOST } from '../../core/ports/floor-and-load.ts'
 import {
@@ -240,6 +242,20 @@ export function isChromiumSandboxFailure(error: unknown): boolean {
   return CHROMIUM_SANDBOX_FAILURE_RE.test(parts.join('\n'))
 }
 
+/** One message per launch that the computer itself kept from starting; the run's record reads it (`run-browser-start-log.ts`). */
+export const BROWSER_START_FAILED = 'browser.start.failed'
+export type BrowserStartFailed = { readonly cause: BrowserStartCause }
+
+/** What of the computer kept Chromium from starting; `null` for any other failure. The texts are Playwright's and the loader's. */
+function browserStartCauseOf(error: unknown, chromiumSandbox: boolean): BrowserStartCause | null {
+  if (chromiumSandbox && isChromiumSandboxFailure(error)) return 'sandbox_blocked'
+  const text = error instanceof Error ? error.message : String(error)
+  if (text.includes("Executable doesn't exist at")) return 'not_installed'
+  const lacksLibraries = text.includes('error while loading shared libraries')
+    || text.includes('Host system is missing dependencies')
+  return lacksLibraries ? 'missing_libraries' : null
+}
+
 /** Wrap a Chromium sandbox launch failure into a fail-closed, actionable error. */
 export function formatChromiumSandboxError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error ?? 'unknown error')
@@ -318,9 +334,9 @@ export async function launchPlaywrightChromium<TBrowser>(
   try {
     return await launchFn(withoutSessionBus(launchOptions))
   } catch (err) {
-    if (launchOptions.chromiumSandbox && isChromiumSandboxFailure(err)) {
-      throw formatChromiumSandboxError(err)
-    }
+    const cause = browserStartCauseOf(err, launchOptions.chromiumSandbox)
+    if (cause !== null) channel(BROWSER_START_FAILED).publish({ cause } satisfies BrowserStartFailed)
+    if (cause === 'sandbox_blocked') throw formatChromiumSandboxError(err)
     throw err
   }
 }
