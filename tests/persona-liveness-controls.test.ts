@@ -16,7 +16,6 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { PersonaVerifyRequest } from '../src/domain.ts'
-import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import { NOTHING_TYPED } from '../src/server/boundary/auth/login-observation.ts'
 import { describeRateLimit } from '../src/server/boundary/auth/sign-in-rate-limit.ts'
@@ -33,11 +32,12 @@ import {
   type LivenessTemplate,
 } from '../src/server/boundary/transport/persona-custody-host.ts'
 import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
+import { hostRuntimeOver, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { immediateRefreshTargetOf } from '../src/server/core/http/html-refresh.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
-import { scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
+import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const load = (file: string) =>
@@ -52,11 +52,28 @@ function tempDir(t: TestContext) {
   return dir
 }
 
+/** The live clock, but a wait for a request slot is over at once and moves it by as much; time limits stay real. */
+function waitsSkipped() {
+  let skippedMs = 0
+  return hostRuntimeOver({
+    monotonicNow: () => liveHostRuntime.monotonicNow() + skippedMs,
+    wallNow: () => liveHostRuntime.wallNow() + skippedMs,
+    schedule: (ms, fire, liveness) => {
+      if (liveness === 'unref') return liveHostRuntime.schedule(ms, fire, liveness)
+      const over = () => {
+        skippedMs += ms
+        fire()
+      }
+      return liveHostRuntime.schedule(0, over, liveness)
+    },
+  })
+}
+
 /** What the app answers for the user of a live session (null: signed out) on its `n`th page request. */
 type Page = (user: string | null, n: number) => { status?: number; body: string }
 
 /** An app whose every sign-in issues a new session; `signOutEveryone` is a changed cookie secret. */
-async function app(t: TestContext, page: Page) {
+async function app(t: TestContext, answers: Page) {
   const live = new Set<string>()
   let signIns = 0
   let asked = 0
@@ -67,7 +84,7 @@ async function app(t: TestContext, page: Page) {
       return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     }
     const session = /sid=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
-    const { status = 200, body } = page(live.has(session ?? '') ? 'ada' : null, (asked += 1))
+    const { status = 200, body } = answers(live.has(session ?? '') ? 'ada' : null, (asked += 1))
     res.writeHead(status, { 'content-type': 'text/html' }).end(body)
   })
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -82,18 +99,18 @@ async function app(t: TestContext, page: Page) {
     ...{ originAllowlist: [origin], authKind: 'login', secret: 'controls-pass-3e8' },
     ...{ canaryMarkers: [], loginConfig: { adapter: 'browser_session', email: 'ada@app-a.test' } },
   })
-  const manager = new PersonaAuthManager({
-    launchBrowser: scriptedSignInBrowser(origin, {
-      signedIn: async () => {},
-      // Read when the browser starts, before its sign-in issues the next session.
-      get cookies() {
-        return [{ name: 'sid', value: `s${signIns + 1}` }]
-      },
-    }),
+  const page = {
+    signedIn: async () => {},
+    // Read when the browser starts, before its sign-in issues the next session.
+    get cookies() {
+      return [{ name: 'sid', value: `s${signIns + 1}` }]
+    },
+  }
+  const manager = new ScriptedSignInManager(origin, page, {
     timeoutMs: 2_000,
     resolveHost: async () => ['127.0.0.1'],
   })
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new RequestBroker({ rejectUnauthorized: false, runtime: waitsSkipped() })
   return {
     check: async (request?: PersonaVerifyRequest) => {
       const named = request === undefined ? {} : { request }

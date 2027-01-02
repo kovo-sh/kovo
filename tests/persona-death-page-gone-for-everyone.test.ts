@@ -9,12 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  type LabWireRequest,
-  labPersona,
-  personaBrokerLab,
-  tick,
-} from './helpers/persona-broker-lab.ts'
+import { type LabWireRequest, labPersona, personaBrokerLab } from './helpers/persona-broker-lab.ts'
+import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const LIVE = 'sid=live'
 const PAGES = ['/home', '/profile', '/settings', '/billing']
@@ -26,6 +22,7 @@ const memberLab = (
   personaBrokerLab(t, {
     personas: [labPersona('member', 'cookie', LIVE)],
     route: req => ({ status: answer(req, req.cookie === LIVE) }),
+    clock: virtualHostRuntime(),
   })
 
 for (const outage of [404, 429, 500, 503])
@@ -37,7 +34,7 @@ for (const outage of [404, 429, 500, 503])
     })
     for (const path of PAGES) {
       assert.equal((await lab.send('member', 'GET', path)).status, 200)
-      await tick()
+      lab.advance(2)
     }
     down = true
     assert.equal((await lab.send('member', 'GET', '/billing')).status, 401)
@@ -55,9 +52,9 @@ test('the member deleted the only record it had read, then a page refuses it: al
     return method === 'DELETE' ? 204 : 200
   })
   assert.equal((await lab.send('member', 'GET', '/items/7')).status, 200)
-  await tick()
+  lab.advance(2)
   assert.equal((await lab.send('member', 'DELETE', '/items/7')).status, 204)
-  await tick()
+  lab.advance(2)
   assert.equal((await lab.send('member', 'GET', '/admin')).status, 401)
   assert.equal(lab.count('broker.persona_dead'), 0)
   assert.equal(lab.count('broker.session_self_brick_quarantined'), 0)
@@ -71,7 +68,7 @@ test('twin: the session ended, one page answers 503 to everyone and the others r
   })
   for (const path of PAGES) {
     assert.equal((await lab.send('member', 'GET', path)).status, 200)
-    await tick()
+    lab.advance(2)
   }
   ended = true
   assert.equal((await lab.send('member', 'GET', '/billing')).status, 401)
