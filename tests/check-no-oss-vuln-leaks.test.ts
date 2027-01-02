@@ -60,6 +60,23 @@ test('every commit message in the branch range is scanned, not only HEAD', t => 
   assert.doesNotMatch(r.stderr, new RegExp(`commit ${git('rev-parse', 'HEAD').slice(0, 12)}`))
 })
 
+test('what one commit of the branch adds and a later one deletes is still a hit in that commit', t => {
+  const { dir, git, run } = repo(t)
+  git('checkout', '-q', '-b', 'feat')
+  mkdirSync(join(dir, 'plans'))
+  writeFileSync(join(dir, 'plans', 'x.md'), 'ledger\n')
+  writeFileSync(join(dir, 'a.ts'), `export const a = 1\n// ${CASE_ID}\n`)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'add')
+  git('rm', '-q', '-r', 'plans', 'a.ts')
+  git('commit', '-q', '-m', 'remove')
+  const r = run()
+  assert.equal(r.status, 1, r.stdout)
+  const at = `FAIL commit ${git('rev-parse', 'HEAD~1').slice(0, 12)} added`
+  assert.ok(r.stderr.includes(`${at} a.ts:2: disclosure-id ${CASE_ID.slice(2)}`), r.stderr)
+  assert.ok(r.stderr.includes(`${at} plans/x.md:0: plans`), r.stderr)
+})
+
 test('an untracked plans/ file fails closed; an ignored one does not', t => {
   const { dir, run } = repo(t)
   mkdirSync(join(dir, 'plans'))

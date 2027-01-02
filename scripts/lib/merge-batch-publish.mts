@@ -194,7 +194,7 @@ export interface HookDeps {
   readonly gitTimeoutMs?: number
   readonly warn?: (m: string) => void
   readonly info?: (m: string) => void
-  /** A failed push (default: warn "push manually"); the landing publisher turns it into a landing incident. */
+  /** A failed push (default: a warning); the landing publisher turns it into a landing incident. */
   readonly onPushFailed?: (f: { readonly block: PushBlockReason; readonly detail: string }) => void
 }
 export interface HookOutcome {
@@ -237,7 +237,7 @@ export function runPostLandingHooks(opts: HookOpts, deps: HookDeps = {}): HookOu
     const failure = catchUpPush(opts, run, timeoutMs)
     out.push = failure ? 'failed' : 'ok'
     if (failure && deps.onPushFailed) deps.onPushFailed(failure)
-    else if (failure) warn(`--push: ${failure.detail}; landed locally — push manually`)
+    else if (failure) warn(`--push: ${failure.detail}; landed locally, not on origin`)
   }
   if (opts.syncWarmFarm) {
     const bin = process.env.KOVO_SYNC_WARM_FARM_BIN || join(SCRIPTS_DIR, 'sync-warm-farm.sh')

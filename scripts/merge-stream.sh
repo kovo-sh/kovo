@@ -49,8 +49,9 @@
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
-#   --push                   After a PASS fast-forward of <base>: push <base> to origin through lib/public-push.mts (non-fatal warning
-#                            on failure; the local landing stands). Never on --dry-run or a failed gate.
+#   --push                   After a PASS fast-forward of <base>: push <base> to origin through
+#                            lib/public-push.mts, which refuses private content (non-fatal warning on failure;
+#                            the local landing stands). Never on --dry-run or a failed gate.
 #   --sync-warm-farm         After a PASS fast-forward: `bash scripts/sync-warm-farm.sh --ref <base>` (blocking,
 #                            incremental bundle; offline host / sync failure = non-fatal warning)
 #   --json                   Emit machine-readable JSON summary to stdout
@@ -1966,7 +1967,11 @@ post_landing_hooks() {
     else
       rc=$?
       HOOK_NOTES+=" push=failed"
-      hook_warn "--push: push of ${BASE_REF} to origin failed (rc=${rc}; 3 = refused, see above); '${BASE_REF}' landed locally — push manually"
+      if (( rc == 3 )); then
+        hook_warn "--push: refused before the push, private content or no usable sources (log: LANDING_PUSH_BLOCKED); '${BASE_REF}' landed locally — never push it by hand"
+      else
+        hook_warn "--push: push of ${BASE_REF} to origin failed (rc=${rc}); '${BASE_REF}' landed locally — push manually"
+      fi
     fi
   fi
   if (( AUTO_SYNC_FARM == 1 )); then
