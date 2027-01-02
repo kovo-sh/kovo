@@ -460,8 +460,13 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
       maxFrames!: number,
       maxBytes!: number,
       timeoutMs!: number,
-      started!: number
+      started!: number,
+      wireStartedAt!: number
     let deadline!: AbortSignal, secrets!: NamedSecret[]
+    const restartDeadline = (caller: AbortSignal): void => {
+      const limit = AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs)
+      deadline = AbortSignal.any([caller, limit])
+    }
     let wsScopeRunKey!: string, admissionLane!: string, wsTelemetryRunId!: string | null
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
     let wsLive!: ReturnType<WsConversationCustody['begin']>
@@ -546,10 +551,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
       },
       // WS binds its deadline and snapshots redaction secrets + target class once the scope is bound.
       'dns-pin': async ctx => {
-        deadline = AbortSignal.any([
-          boundSignal(ctx),
-          AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs),
-        ])
+        restartDeadline(boundSignal(ctx))
         wsScopeRunKey = this.resolveScopeRunKey(
           req.custody.kind === 'run' ? { runId: req.custody.runId } : undefined,
           grant,
@@ -614,8 +616,6 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           this.enterOriginQuiesce({
             runKey: wsScopeRunKey,
             origins: [lane],
-            mode: 'EXPLORE_MUTATION',
-            mutating: true,
             leaseToken,
             workerId: hold ? hold.workerId : 'broker:ws',
             signal,
@@ -627,9 +627,10 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             },
           })
         const quiesce = await quiesceHop(
-          deadline,
+          boundSignal(ctx),
           'WebSocket upgrade admitted at the origin quiesce barrier',
         )
+        restartDeadline(boundSignal(ctx)) // its turn has come: the wait for it cost no time
         req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
         admissionLane = this.forkAdmission.laneOf(wsScopeRunKey, {
           origin: initialOrigin,
@@ -694,10 +695,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           `${initialOrigin}${redact(decision.normalizedPath, secrets)}`,
           () => this.now(),
         )
-        deadline = AbortSignal.any([
-          boundSignal(ctx),
-          AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs),
-        ]) // wire clock starts after admission
+        restartDeadline(boundSignal(ctx)) // wire clock starts after admission
+        wireStartedAt = this.runtime.monotonicNow()
         ctx.hop.method = 'WS'
         ctx.hop.wire = {
           protocol: 'ws',
@@ -733,6 +732,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             runId: wsTelemetryRunId,
             storage: grant.storage,
             lane: admissionLane,
+            dial: { wireMs: this.runtime.monotonicNow() - wireStartedAt, ownBurst: false },
           })
         }
       },
