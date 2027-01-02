@@ -83,10 +83,12 @@ const waitOf = (v: unknown, what: string, fallback: number, refuse: Refuse): num
     : refuse(`${what} must be a number of ms above 0`)
 }
 
-/** Attribute text. CR and LF are spelled as references: the HTML parser would rewrite a raw CR. */
 // @syntactic-regex: rfc WHATWG HTML attribute value — the characters spelled as numeric references
+const ATTR_ESCAPED = /[&<>"'\r\n]/g
+
+/** Attribute text. CR and LF are spelled as references: the HTML parser would rewrite a raw CR. */
 const attr = (text: string): string =>
-  text.replace(/[&<>"'\r\n]/g, c => `&#${String(c.charCodeAt(0))};`)
+  text.replace(ATTR_ESCAPED, c => `&#${String(c.charCodeAt(0))};`)
 
 /** A JSON value inside an inline `<script>`: no `<` can end the element or open a comment. */
 const inlineJson = (value: unknown): string => JSON.stringify(value).replaceAll('<', '\\u003c')
