@@ -26,7 +26,8 @@ function tempHome(t) {
 }
 
 async function goesOn(commands) {
-  for (const command of commands) assert.deepEqual(await command(), { checked: true, active: [] })
+  for (const command of commands)
+    assert.deepEqual(await command(), { checked: true, active: [], kept: [] })
 }
 async function isRefused(commands) {
   for (const command of commands)
@@ -64,6 +65,30 @@ for (const restarting of [true, false])
     await (restarting ? goesOn : isRefused)(commands)
   })
 
+test('a silent server that says it changes its database has no scans, and kovo upgrade goes on with it', async t => {
+  const home = tempHome(t)
+  materializeStack(home)
+  const CHANGE = '{"code":"DATABASE_CHANGE","stage":"change","step":1,"of":2}\n'
+  const sandbox = dockerIn({ containers: new Map(), did: [] })
+  let ups = 0
+  const docker = args => {
+    if (args[0] === 'logs') return { code: 0, stdout: '', stderr: CHANGE }
+    if (args.includes('up')) ups++
+    if (args[0] === 'ps' || args.slice(-3).join(' ') === 'ps -q kovo')
+      return { code: 0, stdout: 'f00d\n', stderr: '' }
+    const isAboutServer = args.some(arg => /\{\{json \.(State|RestartCount)|"Labels"/.test(arg))
+    return (isAboutServer ? dockerWith(home, RUNS) : sandbox)(args)
+  }
+  await goesOn(checks(home, 'kovo', docker))
+  const { ctx } = computer(home, 'kovo', docker)
+  ctx.env.KOVO_DISABLE_UPDATE_CHECK = '1'
+  ctx.readTextFile = () => {
+    throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
+  }
+  assert.equal(await cmdUpgrade(ctx, { dir: home, wait: false }), 0)
+  assert.equal(ups, 1)
+})
+
 /** What `kovo-cli.json` says after a start: which server it was, and which one was healthy last. */
 function started(home, { server, worked }) {
   const { pin } = computer(home, 'kovo', () => ({ code: 0, stdout: '', stderr: '' })).config
@@ -77,15 +102,18 @@ const signIn = home => {
   const url = 'http://127.0.0.1:8000'
   writeSession(home, { url, origin: url, token: 'a'.repeat(64) })
 }
-/** `/health` does this, and the list of scans has one at work. */
-const withScan = health => async url => {
-  if (String(url).endsWith('/health')) return health()
-  const workspace = { projects: [], recentRuns: [], openRuns: [{ id: 'run-7', status: 'running' }] }
-  return {
-    ...{ status: 200, headers: {} },
-    text: JSON.stringify(encodePayload({ result: workspace }).t),
+const AT_WORK = { id: 'run-7', status: 'running' }
+/** `/health` does this, and the list of scans has this one. */
+const withScan =
+  (health, scan = AT_WORK) =>
+  async url => {
+    if (String(url).endsWith('/health')) return health()
+    const workspace = { projects: [], recentRuns: [], openRuns: [scan] }
+    return {
+      ...{ status: 200, headers: {} },
+      text: JSON.stringify(encodePayload({ result: workspace }).t),
+    }
   }
-}
 
 test('a silent server that is up may have scans, whatever Kovo has on record of it', async t => {
   const home = tempHome(t)
@@ -140,6 +168,9 @@ test('kovo upgrade --back asks for --force when the server of an upgrade --no-wa
     refuseWhileScanning(ctx, config, {}, { ...COMMANDS[1], say: () => {} }),
     /^CliError: Active scan\(s\) in progress/,
   )
+  const paused = { id: 'run-8', status: 'paused', sendsRequests: false }
+  request = withScan(noAnswer('timed out'), paused)
+  await assert.rejects(cmdBack(ctx, { dir: home }, null), /^CliError: Unfinished scan\(s\)/)
   const degraded = async url =>
     String(url).endsWith('/health')
       ? { status: 503, headers: {}, text: '{"status":"degraded"}' }

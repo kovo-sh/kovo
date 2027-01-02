@@ -32,7 +32,7 @@ import type {
 } from './canary-broker-listener-bind.ts'
 import type { InternalSentinelUnavailableReason } from './canary-broker-types.ts'
 
-export const BindFailure = failures({
+export const BindFailure = failures('boundary.transport.canary-broker-listener.BindFailure', {
   NotBound: { error: cause },
   /** A co-bind beside a public base on an address that is not private: reported, never thrown. */
   Refused: { refusal: live<Refusal>('reason') },
@@ -53,7 +53,7 @@ type Open =
 type Then = { readonly kind: 'rest' } | { readonly kind: 'bind'; readonly bind: ListenerBind }
 const rest: Then = { kind: 'rest' }
 
-const Listener = states({
+const Listener = states('boundary.transport.canary-broker-listener.Listener', {
   Unbound: {},
   Binding: { bind: live<ListenerBind>('open') },
   Bound: { listener: live<CanaryListener>('address') },
@@ -65,7 +65,7 @@ const Listener = states({
 type Listener = AnyOf<typeof Listener>
 type In<K extends Listener['kind']> = Extract<Listener, { kind: K }>
 
-const On = events({
+const On = events('boundary.transport.canary-broker-listener.On', {
   Bind: { bind: live<ListenerBind>('open') },
   /** The listener is open. Its own bind says so. */
   Up: { listener: live<CanaryListener>('address') },

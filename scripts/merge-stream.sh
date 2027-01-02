@@ -1535,7 +1535,7 @@ run_docker_fidelity() {
   # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
   local -A suite_images=()
   run_docker_suites() {
-    local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=() second_dir=""
+    local what="$1" suite suite_rc i alive stands ended names rc=0 mac_group="" mac_dir="" mac_args=() second_dir=""
     local -A running=()
     shift
     ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
@@ -1552,13 +1552,16 @@ run_docker_fidelity() {
       running["$!"]="$suite"
     done
     while (( ${#running[@]} > 0 )); do
+      # The landing first, then the suites: one that ended before the landing was seen has its own exit code read below.
+      stands=0
+      ! landing_stands || stands=1
       # Not `wait -n`: before bash 5.3 it knows no job that ended before the call. `wait <pid>` keeps every exit code.
       alive=" $(jobs -pr | paste -sd ' ' -) " ended=""
       for i in "${!running[@]}"; do
         [[ "$alive" == *" $i "* ]] || { ended="$i"; break; }
       done
       if [[ -z "$ended" ]]; then
-        landing_stands || { sleep 0.1; continue; }
+        (( stands == 1 )) || { sleep 0.1; continue; }
         names="$(printf '%s\n' "${running[@]}" | sort | paste -sd, -)"
         stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         echo "merge-stream: stopped ${names}: ${gives_way}" >&2

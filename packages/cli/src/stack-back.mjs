@@ -488,7 +488,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}, did = 'changed n
   const settle = asks ? labsToSettle(ctx, home, labs.stay) : null
   if (copy === null && settle !== null && !(await saidYes(ctx, flags, emit, overrides, settle, did))) return 0
   const isSandboxDue = mayBeLeft && (opens || labs.due || isHalf)
-  const stopping = { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', say }
+  const stopping = { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', keeps: false, say }
   if (copy === null && !isSandboxDue) {
     // A new server that is not healthy may still change the database: what is said here has to be true afterwards too.
     const isOpen = look.kind === 'database' && isOpenIn(servers) && !(await checkHealth(ctx, config)).ok

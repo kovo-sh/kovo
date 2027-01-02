@@ -290,6 +290,7 @@ describe('the text of a stop, over a written process table', { skip: MAC && 'no 
     assert.deepEqual(await stopOf(root), {
       limitMs: LIMIT_MS,
       text: `${LIMIT} [threads: 1 runnable, in D: ${blocked}; 0.0s CPU]`,
+      cpuMs: 0,
     })
   })
 
@@ -301,10 +302,9 @@ describe('the text of a stop, over a written process table', { skip: MAC && 'no 
     const stopped = stopOf(root)
     // After the first poll; the 5 s from before it are not this file's.
     setTimeout(() => write(`${PID}/stat`, stat('node', 'S', 530)), LIMIT_MS / 4)
-    assert.equal(
-      (await stopped).text,
-      `${LIMIT} [threads: 0 runnable, none in D, 2 asleep; 0.3s CPU]`,
-    )
+    const { text, cpuMs } = await stopped
+    assert.equal(text, `${LIMIT} [threads: 0 runnable, none in D, 2 asleep; 0.3s CPU]`)
+    assert.equal(cpuMs, 300)
   })
 
   test('without a readable thread it names the limit only, and the stop still comes', async () => {

@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -94,6 +95,12 @@ function rig(t: TestContext, count: number, nodes: readonly string[], probes = I
   const toHost = 'while [ "$1" != -- ]; do shift; done\n'
   fakeTool(join(bin, 'docker'), 'exit 1\n')
   fakeTool(join(bin, 'ssh'), `${toHost}shift 2\nexec sh -c "$*"\n`)
+  // `paste` ends the lane's look at which suites still run: the lane named in `freeze` stops right after that look.
+  const freeze = join(dir, 'freeze')
+  fakeTool(
+    join(bin, 'paste'),
+    `/usr/bin/paste "$@"\n[ -e '${freeze}' ] || exit 0\nmv '${freeze}' '${freeze}.taken' && kill -s STOP "$(cat '${freeze}.taken')"\n`,
+  )
   fakeTool(join(bin, 'scp'), `${toHost}shift\nexec cp "\${1#*:}" "\${2#*:}"\n`)
   const base: NodeJS.ProcessEnv = {
     ...process.env,
@@ -125,6 +132,11 @@ function rig(t: TestContext, count: number, nodes: readonly string[], probes = I
   }
   return {
     dir,
+    /** Stops the lane `shell` between its look at the suites and what it does next. */
+    freezeAfterLook: (shell: number) => {
+      writeFileSync(`${freeze}.new`, String(shell))
+      renameSync(`${freeze}.new`, freeze)
+    },
     state,
     main,
     merged,
@@ -246,9 +258,9 @@ describe('a landing and the checks in front of the queue', { concurrency: 3 }, (
       const pool = rig(t, 2, [A])
       const check = pool.check(ONE_ENDS(code))
       await until(t, () => check.suites().length === 2)
-      // Frozen, the check finds both at once: the suite that ended and the landing.
+      // Frozen right after it saw both suites run, the check finds both at once: the suite that ended and the landing.
       const shell = check.shell()
-      process.kill(shell, 'SIGSTOP')
+      pool.freezeAfterLook(shell)
       await until(t, () => /\) T /.test(readFileSync(`/proc/${shell}/stat`, 'utf8')))
       const jobs = suiteJobs(shell)
       assert.equal(jobs.length, 2)

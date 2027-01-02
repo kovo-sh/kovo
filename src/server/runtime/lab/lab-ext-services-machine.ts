@@ -35,7 +35,7 @@ export type SensorEnd =
   | { readonly kind: 'none' }
   | { readonly kind: 'reported'; readonly report: LabRunSensorReport }
 
-export const Services = states({
+export const Services = states('runtime.lab.lab-ext-services.Services', {
   Unbound: {},
   Bound: { services: live<BoundServices>('close') },
   Closing: { services: live<BoundServices>('close') },
@@ -47,7 +47,7 @@ export const Services = states({
 export type Services = AnyOf<typeof Services>
 type Closing = Extract<Services, { kind: 'Closing' }>
 
-export const On = events({
+export const On = events('runtime.lab.lab-ext-services.On', {
   Bind: { services: live<BoundServices>('close') },
   Close: {},
   /** The report was read, or nobody will. */

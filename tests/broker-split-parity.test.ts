@@ -131,7 +131,6 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'getStorage',
   'invalidateAndRemintPersonaSession',
   'isCircuitOpen',
-  'isOriginExclusivelyHeld',
   'isRouteCircuitOpen',
   'probeWebsocket',
   'purgeSessionJars',

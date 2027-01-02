@@ -98,6 +98,7 @@ import {
   type KisUnfetchedListingPlane,
   type UnfetchedListing,
 } from './kis-unfetched-listing-codec.ts'
+import type { CrossSiteRedirect } from './kis-cross-site-redirect-codec.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
 import {
@@ -298,6 +299,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly zeroMutationPostReads?: readonly SealedZeroMutationPostRead[]
   /** The prober's parent listing the host left unread (`kis-unfetched-listing-codec.ts`); absent: none, or an older capsule. */
   readonly unfetchedListing?: UnfetchedListing
+  /** The open redirect of a cross-site host-gap capsule (`kis-cross-site-redirect-codec.ts`); absent on every other one. */
+  readonly crossSiteRedirect?: CrossSiteRedirect
   /** Every claim a host-gap capsule seals, when several (`kis-sealed-claims-codec.ts`); absent: its `oracle` alone. */
   readonly sealedClaims?: readonly string[]
   /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp every capture family writes; absent = a pre-W1 capsule. */
@@ -621,6 +624,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   }
   // Only a host-gap capsule seals several claims: a kernel judged every other one under its own oracle.
   if (v.sealedClaims !== undefined) return null
+  // Likewise an open cross-site redirect: no codec capsule holds one.
+  if (v.crossSiteRedirect !== undefined) return null
   // Exactly one version per family: `3` is the causal capsule (a v2 one upcast losslessly), `1` every other.
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null

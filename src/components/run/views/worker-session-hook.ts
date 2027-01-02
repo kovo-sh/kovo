@@ -5,6 +5,7 @@ import { readWorkerSessionAction } from '../../../actions.ts'
 import type { WorkerSessionData } from '../../../shared/worker-session.ts'
 import { useRun, useRunModel } from '../data.tsx'
 import { deriveRound0PipelineState, isRound0ThreatModelWorker } from '../format.ts'
+import { planStepOf } from '../model.ts'
 import type { Assignment } from '../model.ts'
 import { createWorkerSessionPoller } from './worker-session-poll.ts'
 import type { WorkerSessionPoller, WorkerSessionPollState } from './worker-session-poll.ts'
@@ -60,7 +61,7 @@ export function useWorkerInspectorData(id: string) {
     a,
     session,
     round0,
-    step: a.stepId ? model.stepById.get(a.stepId) : undefined,
+    step: planStepOf(model, a),
     msgs: detail.messages.filter(m => m.threadId === a.id),
     exs: (model.exchangesByWorker.get(a.id) ?? [])
       .slice()

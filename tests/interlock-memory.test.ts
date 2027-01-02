@@ -18,8 +18,8 @@ import { keep, keepOne } from '../src/server/interlock/memory.ts'
 interface Tag {
   readonly tag: string
 }
-const Failure = failures({ Refused: { error: cause } })
-const Door = states({
+const Failure = failures('test.interlock-memory.Failure', { Refused: { error: cause } })
+const Door = states('test.interlock-memory.Door', {
   Shut: {},
   Opening: { by: live<Tag>('tag') },
   Open: {},
@@ -27,7 +27,7 @@ const Door = states({
   Jammed: {},
 })
 type Door = AnyOf<typeof Door>
-const On = events({ Open: { by: live<Tag>('tag') }, Close: {} })
+const On = events('test.interlock-memory.On', { Open: { by: live<Tag>('tag') }, Close: {} })
 const No = { Opening: 'The door is already opening.' } as const
 
 type End = Result<void, ReturnType<typeof Failure.Refused>>
@@ -159,8 +159,8 @@ test('what must change with a state can refuse it: an event throws, an outcome c
 })
 
 test('one state is read and changed without an id, and a refusal leaves it as it is', () => {
-  const Light = states({ Off: {}, On: {} })
-  const Press = events({ Up: {}, Down: {} })
+  const Light = states('test.interlock-memory.Light', { Off: {}, On: {} })
+  const Press = events('test.interlock-memory.Press', { Up: {}, Down: {} })
   const one = keepOne(
     liveMachine<typeof Light, typeof Press, 'It is on.', object>(Light, Press, {
       Off: { work: nothing, on: { Up: () => Light.On(), Down: ignore } },
