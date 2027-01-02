@@ -100,7 +100,6 @@ export async function settledRound(shape: RoundShape) {
       >[2]),
     ),
     visitPage,
-    runSession: async (p, u, _s, o) => visitPage(p, u, o),
   }
   const requests: CausalProofRequest[] = []
   const persona = (id: string, p: Principal) => ({

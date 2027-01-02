@@ -65,7 +65,7 @@ async function armedRecord(
 ): Promise<{ live: BrowserAttestationRecord; judged: BrowserAttestationRecord }> {
   const state = armedState(NONCE)
   const render = async () => result
-  const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+  const runtime = withRenderedLivePages({ visitPage: render })
   const nav = { persona: 'admin', url: `${ORIGIN}${path}`, nonce: NONCE, role: 'probe' } as const
   const live = await liveNavigation(runtime, nav, state)
   const judged = await observedLiveRecordOf(state, live, 'probe', {

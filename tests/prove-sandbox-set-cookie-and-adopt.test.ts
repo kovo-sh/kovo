@@ -114,7 +114,6 @@ async function pageRound(fail: () => never, script: string) {
   const calls: string[] = []
   const port: ScopedBrowserRuntime = withRenderedLivePages({
     visitPage: async (_persona, url) => (calls.push(url), fail()),
-    runSession: async (_persona, url) => (calls.push(url), fail()),
   })
   const host = createCodingProveHost({
     ...proveHostTestPorts(),

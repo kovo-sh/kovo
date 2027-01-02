@@ -173,7 +173,6 @@ function feedHost(twin: 'vulnerable' | 'clean') {
       return { ...page, goto }
     },
     visitPage: async (persona, url, o) => render(persona, url, o?.attestationNonce),
-    runSession: async (persona, url, _steps, o) => render(persona, url, o?.attestationNonce),
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts(run.evidence),
