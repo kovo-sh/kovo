@@ -89,26 +89,52 @@ export interface ThirdTenantPeerClaim {
 }
 
 /**
- * Whether `id`'s denial can stand for a tenancy boundary: a live persona of a tenant that is neither `ownerTenant` nor
- * `proberTenant`, never a `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is
- * instance-wide authority, never an outsider), and never one whose declared rank sits strictly BELOW the prober's
- * declared rank (its denial may be a role gate; an undeclared side never orders the pair). A host-picked peer and a
- * peer the script recorded pass this same test.
+ * Whether `id` is an outsider of the claim: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`,
+ * never a `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is instance-wide
+ * authority, never an outsider).
  */
-export function isThirdTenantPeer(
+function isThirdTenantOutsider(
   personaMap: PeerCustodyMap,
-  { ownerTenant, proberTenant, prober }: ThirdTenantPeerClaim,
+  { ownerTenant, proberTenant }: ThirdTenantPeerClaim,
   id: string,
 ): boolean {
   const tenant = liveTenantOf(personaMap, id)
   const info = custodiedPersonaOf(personaMap, id)
   if (tenant === null || info === undefined) return false
   if (tenant === ownerTenant || tenant === proberTenant) return false
-  if (personaCustodyOf(info) === 'recon_only' || holdsPlatformScope(info)) return false
-  const proberInfo = custodiedPersonaOf(personaMap, prober)
+  return personaCustodyOf(info) !== 'recon_only' && !holdsPlatformScope(info)
+}
+
+/**
+ * Whether the host may pick `id` as the claim's peer: an outsider (`isThirdTenantOutsider`) whose declared rank is not
+ * strictly BELOW the prober's (its denial may be a role gate; an undeclared side never orders the pair).
+ */
+function isThirdTenantPeer(
+  personaMap: PeerCustodyMap,
+  claim: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  if (!isThirdTenantOutsider(personaMap, claim, id)) return false
+  const [info, proberInfo] = [id, claim.prober].map(p => custodiedPersonaOf(personaMap, p))
+  const rank = info === undefined ? null : declaredPersonaRank(info)
   const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
-  const rank = declaredPersonaRank(info)
   return proberRank === null || rank === null || rank >= proberRank
+}
+
+/**
+ * Whether a denial the script recorded as `id` may be cited: `id` is a peer the host could pick itself. A platform-scope
+ * prober outranks every outsider, so no rank can qualify one: its recorded outsider denial still reaches the kernel,
+ * which names the real veto (the prober's own instance-wide grant). The host never sends a replay for such a prober.
+ */
+export function isCitableThirdTenantPeer(
+  personaMap: PeerCustodyMap,
+  claim: ThirdTenantPeerClaim,
+  id: string,
+): boolean {
+  const prober = custodiedPersonaOf(personaMap, claim.prober)
+  return prober !== undefined && holdsPlatformScope(prober)
+    ? isThirdTenantOutsider(personaMap, claim, id)
+    : isThirdTenantPeer(personaMap, claim, id)
 }
 
 /**

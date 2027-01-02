@@ -35,7 +35,7 @@ import {
   type ArmerCounterSink,
   foreignPeerReplayPort,
   liveTenantOf,
-  isThirdTenantPeer,
+  isCitableThirdTenantPeer,
   thirdTenantPeerOf,
 } from '../support/prove-armer-helpers.ts'
 import type { TenancyCanaryInput } from '../../../kernel/index.ts'
@@ -464,8 +464,8 @@ export function isControlFirstControlOf(
 /**
  * Arms the `cross_tenant` negative control beside a served tenancy probe: a principal of a THIRD tenant (neither the
  * owner's nor the prober's, by host custody) denied the probe's exact request after the anchor's create. A recorded
- * denial is reused only from a peer the host itself could pick (`isThirdTenantPeer`: a lower-ranked member's refusal may
- * be a role gate), while any recorded served foreign principal fails closed; otherwise the `thirdTenantPeerOf` peer (equal-rank
+ * denial is reused only from a citable peer (`isCitableThirdTenantPeer`: a lower-ranked member's refusal may be a role
+ * gate), while any recorded served foreign principal fails closed; otherwise the `thirdTenantPeerOf` peer (equal-rank
  * first) replays the probe once. An unsafe probe cites its CONTROL_FIRST control (`isControlFirstControlOf`, the
  * latest pre-probe denial) over any post-probe one, so a script's own post-probe replay never displaces it; with none
  * recorded it is `control_first_peer_missing` (DJ-3): a post-probe replay of an unsafe write may itself commit and
@@ -520,14 +520,15 @@ export async function armForeignTenantPeerControl(
   const served = recorded.find(e => !isPeerDenialStatus(e.status))
   if (served !== undefined) return settle('recorded', served.actorPersona, served)
   // A stale or session-doubted refusal denies nobody: it is never cited, and never displaces a sound denial.
-  // A denial counts only from a peer the host could pick itself: an ineligible one never displaces the host's replay.
+  // An uncitable peer's denial (a possible role gate) never displaces the host's replay.
   const claim = {
     ownerTenant: input.ownerTenantId,
     proberTenant: prober.tenant,
     prober: input.proberPersona,
   }
   const sound = recorded.filter(
-    e => !isSessionUnattested(e) && isThirdTenantPeer(deps.personaMap, claim, e.actorPersona),
+    e =>
+      !isSessionUnattested(e) && isCitableThirdTenantPeer(deps.personaMap, claim, e.actorPersona),
   )
   const denied = sound.findLast(e => isControlFirstControlOf(e, input.probe)) ?? sound[0]
   if (denied !== undefined) return settle('recorded', denied.actorPersona, denied)

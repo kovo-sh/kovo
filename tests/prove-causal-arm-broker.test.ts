@@ -304,6 +304,16 @@ describe('armForeignTenantPeerControl', () => {
       assert.deepEqual(outcome, { ok: false, reason: 'control_first_peer_missing' })
     })
 
+    test('a platform-scope prober: a recorded outsider denial reaches the kernel, never a replay', async () => {
+      const platform = { ...ranked('attacker', 't-b', 'admin'), platformScope: true }
+      const own = exchange('ex-admin', 3, 'admin-c', 403)
+      const recorded = await arm(platform, [own], 403)
+      assert.ok(recorded.outcome.ok && recorded.outcome.source === 'recorded')
+      const none = await arm(platform, [], 403)
+      assert.deepEqual(none.outcome, { ok: false, reason: 'no_foreign_tenant_persona' })
+      assert.deepEqual([...recorded.calls, ...none.calls], [])
+    })
+
     test('a recorded higher-ranked or undeclared-role denial is still reused', async () => {
       for (const peer of [ranked('owner-c', 't-c', 'owner'), persona('plain-c', 't-c')]) {
         const { outcome, calls } = await arm(peer, [exchange('ex-peer', 3, peer.id, 404)], 200)
