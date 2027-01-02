@@ -11,16 +11,18 @@ import {
   type ComputeExprEvidence,
   type ComputeExprReplay,
   type ComputeExprRound,
+  type ComputeExprTwins,
   type ComputeExprVulnClass,
   type StoredChallenge,
   type UsedChallenge,
 } from '../projector/builders/compute-expr.ts'
-import type { HostEvalChallenge, HostEvalDelivery } from '../prove-algebraic-eval-producer.ts'
+import type { HostEvalChallenge } from '../prove-algebraic-eval-producer.ts'
 import { attestComputeExprActorBoundary } from '../prove-compute-expr-actor-boundary.ts'
 import {
   replayDifferentialArm,
   replayExchange,
   replayTwinnedChallenge,
+  type ChallengeReplaySource,
   type ControlReplayOutcome,
 } from '../prove-control-replay.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -28,6 +30,7 @@ import { mintMathChallenge, mintMathTwins } from '../prove-host-mints.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import type { MathMintRecord, RoundState } from '../prove-round-state.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from '../prove-stored-created-id-remap.ts'
+import { newReplayPatience, type ReplayPatience } from '../prove-stored-render-replay.ts'
 
 type RoundOf<K extends ComputeExprRound['kind']> = Extract<ComputeExprRound, { readonly kind: K }>
 type ReplayContext = Pick<RouteSettlementContext, 'core' | 'state' | 'usedPlaintexts'>
@@ -62,12 +65,13 @@ async function replaySameExchange(
     : await replayedControlArms(ctx, vulnClass, first)
   if (arms.kind === 'refused') return { kind: 'refused', path, refusal: arms.refusal }
   const { benignEx, aEx, secondMc, secondEx } = arms
-  const challenges = await twinnedChallenges(core, state, [
-    { mc: first.mc, delivery: { kind: 'same_exchange', arm: aEx }, renderReads: 1 },
-    { mc: secondMc, delivery: { kind: 'same_exchange', arm: secondEx }, renderReads: 1 },
-  ])
+  const settled = [
+    { mc: first.mc, src: { kind: 'same_exchange', arm: aEx } },
+    { mc: secondMc, src: { kind: 'same_exchange', arm: secondEx } },
+  ] as const
+  const twins = await twinnedChallenges(core, state, settled, newReplayPatience())
   return {
-    ...{ kind: 'twinned', path, vulnClass, challenges },
+    ...{ kind: 'twinned', path, vulnClass, twins },
     control: { kind: 'same_exchange', arm: benignEx },
     actorBoundary: await attestComputeExprActorBoundary(core, state, {
       kind: 'same_exchange',
@@ -80,24 +84,25 @@ async function replaySameExchange(
 /**
  * Host twin auto-replay for the `algebraic_eval` round: per settled challenge, in order, its byte-exact separator twin
  * and malformed-eval deletion twin, then the challenge re-sent in its own slot (`replayTwinnedChallenge`). Runs before
- * the actor-boundary attestation, so a lower-tier replay still follows every challenge. `null`: a challenge expression
- * carries no in-order operands, so no twin exists to replay (nothing is sent for it or any later challenge).
+ * the actor-boundary attestation, so a lower-tier replay still follows every challenge. `no_twin`: a challenge expression
+ * carries no in-order operands, so no twin exists to replay; `separator_pending`: a separator twin's queued job never
+ * landed (nothing is sent for a later challenge of either).
  */
 async function twinnedChallenges(
   core: ProveHostCore,
   state: RoundState,
   settled: readonly {
     readonly mc: MathMintRecord
-    readonly delivery: HostEvalDelivery
-    /** Reads of the recorded render series (`1` for a same-exchange delivery). */
-    readonly renderReads: number
+    readonly src: ChallengeReplaySource
   }[],
-): Promise<HostEvalChallenge[] | null> {
+  patience: ReplayPatience,
+): Promise<ComputeExprTwins> {
   const out: HostEvalChallenge[] = []
-  for (const { mc, delivery, renderReads } of settled) {
+  for (const { mc, src } of settled) {
     const twins = mintMathTwins(state, mc)
-    if (twins === null) return null
-    const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins, renderReads)
+    if (twins === null) return { kind: 'no_twin' }
+    const r = await replayTwinnedChallenge(core, state, src, mc.exprHandle, twins, patience)
+    if (r.kind === 'separator_pending') return r
     out.push({
       expr: mc.expr,
       factors: mc.factors,
@@ -106,7 +111,7 @@ async function twinnedChallenges(
       twins: { separator: r.separatorTwin, malformed: r.malformedTwin },
     })
   }
-  return out
+  return { kind: 'challenges', challenges: out }
 }
 
 /** The same-exchange custody arms: benign control, challenge A and challenge B (with B's host-minted challenge). */
@@ -198,18 +203,22 @@ async function replayStored(
   const b = second
     ? { challenge: second, verbatim: false }
     : await replayStoredSibling(ctx, vulnClass, first)
-  const stored = ({ mc, store, series }: StoredChallenge) => ({
+  const patience = newReplayPatience()
+  const stored = ({ mc, store, series }: StoredChallenge, pacedBy: StoredChallenge) => ({
     mc,
-    delivery: { kind: 'stored', store, render: series.settled } as const,
-    renderReads: series.reads,
+    src: {
+      ...({ kind: 'stored', store, render: series.settled } as const),
+      step: { store: pacedBy.store, reads: pacedBy.series.reads },
+    },
   })
-  const [a, sibling] = [stored(first), stored(b.challenge)]
-  const challenges = await twinnedChallenges(core, state, [a, sibling])
+  // A host-replayed sibling read its render once, unpaced: the script's own challenge A paces its replay.
+  const [a, sibling] = [stored(first, first), stored(b.challenge, second ?? first)]
+  const twins = await twinnedChallenges(core, state, [a, sibling], patience)
   return {
-    ...{ kind: 'twinned', path, vulnClass, control, challenges },
+    ...{ kind: 'twinned', path, vulnClass, control, twins },
     actorBoundary: await attestComputeExprActorBoundary(core, state, {
-      ...a.delivery,
-      renderReads: a.renderReads,
+      ...a.src,
+      patience,
       exprHandle: first.mc.exprHandle,
       mintFresh: () => mintSiblingChallenge(ctx, vulnClass, first.mc),
     }),
@@ -240,7 +249,7 @@ async function replayStoredSibling(
   const renderSrc = { ...render, rawRequestUrl: remapCreatedIdUrl(render.rawRequestUrl, swaps) }
   const settled = await replayExchange(core, state, renderSrc, [])
   return {
-    challenge: { mc, store, series: { settled, reads: first.series.reads } },
+    challenge: { mc, store, series: { settled, reads: [settled] } },
     verbatim: swaps.length === 0,
   }
 }

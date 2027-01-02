@@ -26,6 +26,7 @@
  */
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import type { AttestedSentCookieSource } from '../../core/ports/kernel-host-ports.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -371,6 +372,17 @@ export function createdLocationDocument(ex: RecordedProveExchange): CreatedLocat
       query: Object.fromEntries(named.target.searchParams),
     },
   }
+}
+
+/**
+ * The link a `202 Accepted` names its deferred job by: the one custodied, same-origin `Location` (the same custody as
+ * {@link custodiedCreatedLocation}), else `null`. It names where the job is read, never that an object was created.
+ */
+export function acceptedLocationOf(ex: RecordedProveExchange): string | null {
+  if (!isDeferredAccept(ex.status) || ex.headerCustody?.locationCount !== 1) return null
+  if (locationCustodyBroken(ex)) return null
+  const at = URL.parse(headerCI(ex.responseHeaders, 'location'), new URL(ex.path, ex.origin))
+  return at !== null && at.origin === ex.origin ? at.href : null
 }
 
 /** One path segment of a created `Location`: its slot in {@link CreatedLocationDocument}'s path and its decoded value. */
