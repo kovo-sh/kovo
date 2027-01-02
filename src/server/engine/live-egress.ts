@@ -192,19 +192,27 @@ export interface V9EgressCtx {
 /**
  * GraphQL opId -> transport mount observed on this origin's captured wire exemplars (`POST /metadata#gql:query:x` was
  * served at `/metadata`). An opId seen on two mounts is ambiguous and never re-routes (the caller's base path wins).
+ * The catalog holds the live target's traffic (Phase 0 included); the fact log adds the hops to a fork, where GraphQL
+ * documents are explored. Only the mount is read off a fork hop, never an id of its answer.
  */
 function graphqlMountIndexOf(
-  catalog: WireTemplateCatalog | undefined,
-  origin: string,
+  { wireCatalog, factLog }: Pick<V9EgressCtx, 'wireCatalog' | 'factLog'>,
+  rawOrigin: string,
 ): ReadonlyMap<string, string> | undefined {
-  if (!catalog || !URL.canParse(origin)) return undefined
+  if (!URL.canParse(rawOrigin)) return undefined
+  const { origin } = new URL(rawOrigin)
+  const served = [
+    ...(wireCatalog?.list({ origin }) ?? []).map(ex => ({ key: ex.operationKey, path: ex.path })),
+    ...(factLog?.orderedExchanges() ?? [])
+      .filter(f => f.origin === origin && f.status !== null && f.status >= 200 && f.status < 400)
+      .map(f => ({ key: f.operation.operationKey, path: f.pathAndQuery })),
+  ]
   const index = new Map<string, string>()
   const ambiguous = new Set<string>()
-  for (const ex of catalog.list({ origin: new URL(origin).origin })) {
-    const key = ex.operationKey ?? ''
+  for (const { key = '', path } of served) {
     const split = stripSyntheticOperationFragment(key.slice(key.indexOf(' ') + 1))
     if (!split.ok || split.suffix?.protocol !== 'gql') continue
-    const mount = ex.path.split('?', 1)[0] ?? ''
+    const mount = path.split('?', 1)[0] ?? ''
     const opId = split.suffix.opId
     for (const k of new Set([opId, opId.slice(opId.indexOf(':') + 1)])) {
       if (ambiguous.has(k)) continue
@@ -275,7 +283,7 @@ export function assertRunLimit(
 }
 
 export function toBrokerRequest(
-  e: Pick<V9EgressCtx, 'run' | 'assignmentId' | 'grant' | 'secrets' | 'wireCatalog'>,
+  e: Pick<V9EgressCtx, 'run' | 'assignmentId' | 'grant' | 'secrets' | 'wireCatalog' | 'factLog'>,
   req: V9EngineHttpRequest,
   onRaw: (raw: RawResponseCapture) => void,
   timeoutMs?: number,
@@ -285,9 +293,7 @@ export function toBrokerRequest(
   const method = normalizeHttpMethod(req.method)
   // Synthetic opKey suffixes (`#gql:` / `#next-action:` / ...) never reach the wire, with or without a query record.
   const rawPath = typeof req.path === 'string' ? req.path : ''
-  const mounts = rawPath.includes('#gql:')
-    ? graphqlMountIndexOf(e.wireCatalog, req.origin)
-    : undefined
+  const mounts = rawPath.includes('#gql:') ? graphqlMountIndexOf(e, req.origin) : undefined
   const wire = translateSyntheticWireTarget({
     method,
     path: rawPath,
