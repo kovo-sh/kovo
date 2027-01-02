@@ -17,6 +17,17 @@ import type { V9TurnTimeoutOverrides } from './live-turn-timeouts.ts'
 import type { LlmSpendMeter, LlmSpendPart } from '../core/ports/llm-spend.ts'
 import { LLM_SPEND_PERSIST_FAILED_COUNTER, runSpendMeter } from './llm-spend-ledger.ts'
 
+/** Run event: one answered model turn, and the profile that served it, after any retry or failover. */
+export const TURN_SERVED_EVENT = 'llm.turn_served'
+export interface TurnServedDetail {
+  readonly assetId: string
+  readonly branchId: string
+  readonly turn: number
+  readonly profileId: string
+  /** The model the serving profile calls. */
+  readonly model: string
+}
+
 export interface V9TurnDriverMetrics {
   costUsd: number
   tokens: number
