@@ -9,11 +9,15 @@ import type { RoundState } from './prove-round-state.ts'
 type RoundMints = Pick<RoundState, 'mints'>
 type MintKind = NonNullable<ReturnType<RoundState['mints']['get']>>['kind']
 
+/** A value the target made, no host mint. It reads a plain string, so it compiles whether or not the ledger has the kind. */
+const isChainValue = (kind: string): kind is 'chainValue' => kind === 'chainValue'
+
 /**
  * Arithmetic expressions count with their host-replayed deletion twins, which keep the template's opening syntax. A
  * `boolean_arm` is no evaluation challenge, so it admits no upload, but a replay swaps it like one. `null`: neither.
  */
 function execMintKindOf(kind: MintKind): RuntimeHostExecMint['mintKind'] | 'boolean_arm' | null {
+  if (isChainValue(kind)) return null
   switch (kind) {
     case 'blindExecChallenge':
       return 'blind_exec'
@@ -46,7 +50,6 @@ function execMintKindOf(kind: MintKind): RuntimeHostExecMint['mintKind'] | 'bool
     case 'stepUpFactor':
     case 'webhookKey':
     case 'webauthnKeypair':
-    case 'chainValue':
       return null
     default:
       return assertNever(kind, 'MintKind')
