@@ -123,29 +123,6 @@ export type VmGuestWitnessOp =
       readonly secretHex: string
     }
 
-interface BoundForkWitness {
-  readonly kind: 'bound'
-  readonly arm: (subDir: string, signal: AbortSignal) => Promise<void>
-  /** What arrived after `sinceSeq`: raw bytes and request targets, never a match result. */
-  readonly fence: (
-    subDir: string,
-    sinceSeq: number,
-    signal: AbortSignal,
-  ) => Promise<{ readonly nextSeq: number; readonly capture: RawWitnessCapture }>
-}
-
-/** One witness surface for KVM clones (Round 1) and cold container forks (Round 2). */
-export type ForkWitnessPort =
-  | (BoundForkWitness & {
-      readonly backend: 'kvm_guest'
-      /** The drop directory and the sink URL as the target's own process reaches them. */
-      readonly witnessDir: string
-      readonly witnessUrl: string
-    })
-  /** It names neither yet: nothing hands them to code in a cold fork. */
-  | (BoundForkWitness & { readonly backend: 'cold_docker' })
-  | { readonly kind: 'unavailable'; readonly reason: 'no_lab' | 'witness_mount_occupied' }
-
 /** A cloned server's statement journal as `S_0` attested it (an app role may not be allowed to ask the server again). */
 export type ForkStatementJournalSpec =
   | {

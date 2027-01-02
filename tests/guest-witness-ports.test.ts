@@ -7,7 +7,6 @@ import {
   hostMonotonicNsOf,
   outOfScopeSqlTableOf,
   type ForkStatementJournalSpec,
-  type ForkWitnessPort,
   type GuestExecNonceDraw,
   type GuestExecNonceEffectInput,
   type HostFenceInterval,
@@ -209,16 +208,6 @@ test('every closed union is switched exhaustively', () => {
         return assertNever(trust)
     }
   }
-  const portOf = (port: ForkWitnessPort): string => {
-    switch (port.kind) {
-      case 'bound':
-        return port.backend
-      case 'unavailable':
-        return port.reason
-      default:
-        return assertNever(port)
-    }
-  }
   assert.equal(opOf({ op: 'witness_arm', subDir: 'w', netnsPids: [1, 2] }), '1,2')
   assert.equal(opOf({ op: 'witness_fence', subDir: 'w', sinceSeq: 3, maxFileBytes: 64 }), '3/64')
   assert.equal(opOf({ op: 'sentinel_plant', name: 'n', secretName: 's', secretHex: '00' }), 's')
@@ -239,7 +228,6 @@ test('every closed union is switched exhaustively', () => {
   assert.equal(journalOf({ kind: 'no_admin_login', engine: 'mariadb', container: 'c' }), 'mariadb')
   assert.equal(absenceProves('non_superuser_complete'), true)
   assert.equal(absenceProves('superuser_positive_only'), false)
-  assert.equal(portOf({ kind: 'unavailable', reason: 'no_lab' }), 'no_lab')
   assert.throws(() => opOf({ op: 'unknown' } as unknown as VmGuestWitnessOp))
 })
 
