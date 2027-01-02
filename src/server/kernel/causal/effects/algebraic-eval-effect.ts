@@ -2,11 +2,9 @@
  * P2-2A-5a: the `algebraic_eval` causal effect primitive (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM,
  * zero-regex, zero-wordlist). It witnesses server-side evaluation of host-minted algebra placed in ONE decoded request
  * leaf (the slot), judged only on host-recorded facts stamped on the ONE shared host order clock (`HostOrderClock`):
- *  - ops: `mul` / `add` (decimal operands) and `split_concat` / `reverse_concat` (lower-hex operands) only; standalone
- *    encode or reverse transforms are never an op (a reflection filter can produce them). The answer's uniform span is
- *    computed here from the operands (never claimed): a hex challenge reaches 127 bits alone; decimal operands stay
- *    6-9 digits (every answer fits a 64-bit integer target) and the round's decimal challenges are bound jointly,
- *    so a round needs >= 2 independent decimal challenges (4 disjoint operands) or none;
+ *  - ops: `mul` / `add` over decimal operands only; string transforms are never an op (a reflection filter can produce
+ *    them). The answer's uniform span is computed here from the operands (never claimed): operands stay 6-9 digits
+ *    (every answer fits a 64-bit integer target) and the round's challenges are bound jointly (4 disjoint operands);
  *  - >= 2 independent challenges, each `prefix + left + separator + right + suffix` as the whole slot leaf value: both
  *    operands strictly interior, a printable-ASCII separator (space / tab admitted, no other control byte), and a
  *    wrapper that adds non-calculator syntax;
@@ -21,9 +19,9 @@
  *  - the ported compute-expr guards: added code syntax, operands outside the expression, bare operands in other
  *    requests, stale cross-talk, a render request carrying the expression, an answer in the baseline, and the
  *    privileged-only witness ({@link privilegedOnlyWitness}: a privileged actor's arithmetic counts only when the
- *    declared lower tier's verbatim replay was served ok or solved the challenge on the challenge's own outcome plane,
- *    or its store of a fresh challenge was served ok or evaluated ({@link lowerStoreEvaluates}); any other answer, or a
- *    failed replay, leaves authoring as the privileged feature);
+ *    declared lower tier's later verbatim replay solved the challenge in a served body or on the challenge's own outcome
+ *    plane, or its store of a fresh challenge was evaluated ({@link lowerStoreEvaluates}); any other answer (a `200`
+ *    that only echoes or stores the text included), or a failed replay, leaves authoring as the privileged feature);
  *  - C-30: a decimal answer is read plain or in one closed digit grouping ({@link NumericMatch}: `1,234,567`), and
  *    SYMMETRICALLY: every veto (a request or control echo, a twin, a baseline, cross-talk) reads the same spellings the
  *    credit does, so a pre-formatted answer the request already carried never confirms;
@@ -46,15 +44,11 @@ import { echoViews } from '../../support/compute-expr-wire.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
-/** Uniform answer span floor (bits) of one hex challenge: a coincidental answer occurs with probability <= 2^-127. */
-const UNIFORM_SPAN_FLOOR_BITS = 127
 /** Decimal operand band (digits): the narrowest draw the joint bound admits, the widest a 64-bit answer holds. */
 const DECIMAL_OPERAND_MIN_DIGITS = 6
 const DECIMAL_OPERAND_MAX_DIGITS = 9
-/** Independent decimal challenges a round binds jointly (each answer solved in its own response). */
-const DECIMAL_JOINT_CHALLENGES = 2
 
-export type AlgebraicOp = 'mul' | 'add' | 'split_concat' | 'reverse_concat'
+export type AlgebraicOp = 'mul' | 'add'
 /** Send / completion stamps (canonical decimal ns) on the one shared host order clock. */
 export interface NsSpan {
   readonly orderEpochId: OrderEpochId
@@ -200,7 +194,6 @@ const uncontrolled = (reason: string): Fail => miss('causal_boundary_uncontrolle
 const unwitnessed = (reason: string): Fail => miss('causal_effect_unwitnessed', reason)
 
 const isDigit = (c: number): boolean => c >= 0x30 && c <= 0x39
-const isLowerHex = (c: number): boolean => isDigit(c) || (c >= 0x61 && c <= 0x66)
 /** Printable ASCII plus space and horizontal tab (spaced syntax); every other control byte (`\0`, `\r`, `\n`) rejects. */
 const isPrintable = (c: number): boolean => c === 0x09 || (c >= 0x20 && c <= 0x7e)
 const CALCULATOR_PUNCT = ' \t\r\n+-*/%^().,=!'
@@ -219,13 +212,13 @@ const count = (hay: string, needle: string): number => {
   for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) n++
   return n
 }
-/** `needle` occurs in `hay` with no same-alphabet char on either side (a longer numeral / token is not it). */
-const shows = (hay: string, needle: string, tok: (c: number) => boolean): boolean => {
+/** `needle` occurs in `hay` with no digit on either side (a longer numeral is not it). */
+const shows = (hay: string, needle: string): boolean => {
   for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
     const after = i + needle.length
     if (
-      (i === 0 || !tok(hay.charCodeAt(i - 1))) &&
-      (after >= hay.length || !tok(hay.charCodeAt(after)))
+      (i === 0 || !isDigit(hay.charCodeAt(i - 1))) &&
+      (after >= hay.length || !isDigit(hay.charCodeAt(after)))
     )
       return true
   }
@@ -268,12 +261,12 @@ function numericSpellings(digits: string): readonly NumericMatch[] {
     })),
   ]
 }
-/** The wire texts one value may be spelled as (a hex answer has only its own). */
-const spellingsOf = (value: string, numeric: boolean): readonly string[] =>
-  numeric ? numericSpellings(value).map(m => (m.kind === 'plain' ? m.digits : m.matched)) : [value]
+/** The wire texts one decimal value may be spelled as. */
+const spellingsOf = (value: string): readonly string[] =>
+  numericSpellings(value).map(m => (m.kind === 'plain' ? m.digits : m.matched))
 /** Veto reading: `text` holds any spelling of the answer, at any boundary. */
-const mayShow = (text: string, j: Pick<Judged, 'answer' | 'numeric'>): boolean =>
-  spellingsOf(j.answer, j.numeric).some(v => text.includes(v))
+const mayShow = (text: string, j: Pick<Judged, 'answer'>): boolean =>
+  spellingsOf(j.answer).some(v => text.includes(v))
 /** `matched` stands alone in `hay`: no digit, and no further group of its own separator, on either side. */
 function showsGrouped(hay: string, matched: string, separator: GroupingSeparator): boolean {
   const digitAt = (i: number): boolean => isDigit(hay.charCodeAt(i))
@@ -287,11 +280,10 @@ function showsGrouped(hay: string, matched: string, separator: GroupingSeparator
 }
 /** Credit reading: the answer stands alone in `hay`, bare or grouped. */
 function solvedIn(hay: string, j: Judged): boolean {
-  if (!j.numeric) return shows(hay, j.answer, isLowerHex)
   return numericSpellings(j.answer).some(m => {
     switch (m.kind) {
       case 'plain':
-        return shows(hay, m.digits, isDigit)
+        return shows(hay, m.digits)
       case 'grouped':
         return showsGrouped(hay, m.matched, m.separator)
       default:
@@ -316,7 +308,6 @@ interface Judged {
   readonly expr: string
   readonly answer: string
   readonly bits: number
-  readonly numeric: boolean
   readonly sep: EvalDelivery
   readonly bad: EvalDelivery
 }
@@ -329,13 +320,11 @@ function shapeOf(ch: AlgebraicChallenge): Shape {
   const o = ch.operands
   if (o.kind !== 'host_minted') return no(spec('operands_not_host_minted'))
   const { left, right } = o
-  let numeric: boolean
   let answer: string
   let bits: number
   switch (op) {
     case 'mul':
     case 'add':
-      numeric = true
       if (![left, right].every(v => every(v, isDigit) && v[0] !== '0'))
         return no(spec('operands_not_host_minted'))
       if (
@@ -350,18 +339,9 @@ function shapeOf(ch: AlgebraicChallenge): Shape {
           ? digitSpanBits(left.length) + digitSpanBits(right.length) - 1
           : Math.min(digitSpanBits(left.length), digitSpanBits(right.length))
       break
-    case 'split_concat':
-    case 'reverse_concat':
-      numeric = false
-      if (![left, right].every(v => every(v, isLowerHex)))
-        return no(spec('operands_not_host_minted'))
-      answer = op === 'split_concat' ? left + right : [...(left + right)].reverse().join('')
-      bits = 4 * (left.length + right.length)
-      break
     default:
       return no(spec(`op_unsupported:${String(op satisfies never)}`))
   }
-  if (!numeric && bits < UNIFORM_SPAN_FLOOR_BITS) return no(spec('uniform_span_too_narrow'))
   if (!every(ch.separator, isPrintable)) return no(spec('separator_not_printable'))
   if (ch.prefix.length === 0 || ch.suffix.length === 0) return no(spec('operand_not_interior'))
   const expr = ch.prefix + left + ch.separator + right + ch.suffix
@@ -372,14 +352,13 @@ function shapeOf(ch: AlgebraicChallenge): Shape {
     expr.includes(answer)
   )
     return no(spec('challenge_trivial'))
-  if (numeric && (answer.includes(left) || answer.includes(right)))
-    return no(spec('challenge_trivial'))
+  if (answer.includes(left) || answer.includes(right)) return no(spec('challenge_trivial'))
   if (every(ch.prefix + ch.suffix, isCalculator)) return no(uncontrolled('adds_no_code_syntax'))
   if (ch.separatorTwin.kind !== 'observed') return no(uncontrolled('separator_twin_missing'))
   if (ch.malformedTwin.kind !== 'observed') return no(uncontrolled('malformed_twin_missing'))
   const sep = ch.separatorTwin.delivery
   const bad = ch.malformedTwin.delivery
-  return { ok: true, j: { ch, left, right, expr, answer, bits, numeric, sep, bad } }
+  return { ok: true, j: { ch, left, right, expr, answer, bits, sep, bad } }
 }
 
 const reqArm = (d: EvalDelivery): EvalArm => (d.kind === 'stored' ? d.store : d.arm)
@@ -431,7 +410,7 @@ const vetoViews = (text: string): readonly string[] =>
     .flatMap(echoViews)
     .flatMap(v => [v, utf8Reading(v)])
 /** Veto reading of a whole response: a view of its body or of any recorded `Location` holds a spelling of the answer. */
-const armMayShow = (a: EvalArm, j: Pick<Judged, 'answer' | 'numeric'>): boolean =>
+const armMayShow = (a: EvalArm, j: Pick<Judged, 'answer'>): boolean =>
   [...evalEchoPlanes(a), ...(a.response.kind === 'whole' ? a.response.locations : [])].some(
     p => mayShow(p, j) || vetoViews(p).some(v => mayShow(v, j)),
   )
@@ -460,10 +439,11 @@ function samePlane(a: EvalArm, b: EvalArm): boolean {
     x.kind === y.kind && ('status' in x ? x.status : null) === ('status' in y ? y.status : null)
   )
 }
+const servedOk = (a: EvalArm): boolean =>
+  a.response.kind === 'whole' && a.response.outcome.kind === 'ok'
 /** A non-2xx plane shows the inert slot value verbatim (a `2xx` body needs no echo). */
 const inertlyShown = (a: EvalArm, value: string): boolean =>
-  (a.response.kind === 'whole' && a.response.outcome.kind === 'ok') ||
-  creditPlanes(a).some(p => p.includes(value))
+  servedOk(a) || creditPlanes(a).some(p => p.includes(value))
 const carries = (a: EvalArm, needle: string): boolean => planes(a).some(p => p.includes(needle))
 /** The request's route + non-slot leaves (canonical) and its single slot leaf value, or `null` (not one slot leaf). */
 function slotted(
@@ -507,10 +487,6 @@ export function evaluateAlgebraicEvalEffect(
     own = s.j
   }
   const minted = own === null ? js : [...js, own]
-  // Decimal challenges are bound jointly: one decimal answer alone is a low-entropy round.
-  const decimal = js.filter(j => j.numeric)
-  if (decimal.length > 0 && decimal.length < DECIMAL_JOINT_CHALLENGES)
-    return unwitnessed('single_decimal_challenge')
   const operands = minted.flatMap(j => [j.left, j.right])
   const answers = minted.map(j => j.answer)
   if (
@@ -555,12 +531,10 @@ export function evaluateAlgebraicEvalEffect(
   ]
   if (renders.some(r => [...minted.map(j => j.expr), ...operands].some(v => carries(r, v))))
     return unwitnessed('eval_request_carries_expr')
-  const answerTexts = minted.flatMap(j => spellingsOf(j.answer, j.numeric))
+  const answerTexts = minted.flatMap(j => spellingsOf(j.answer))
   if (!all.every(a => answerTexts.every(n => custodyWitness(planes(a), n, 'absence'))))
     return unwitnessed('answer_in_request')
-  const operandTexts = minted.flatMap(j =>
-    [j.left, j.right].flatMap(v => spellingsOf(v, j.numeric)),
-  )
+  const operandTexts = minted.flatMap(j => [j.left, j.right].flatMap(spellingsOf))
   if (
     ctl.literal.length === 0 ||
     [...answerTexts, ...operandTexts].some(v => ctl.literal.includes(v))
@@ -624,12 +598,8 @@ export function evaluateAlgebraicEvalEffect(
   if (sinkFail) return sinkFail
   if (privilegedOnlyWitness(b, js, own, i.slot))
     return uncontrolled('privileged_actor_arithmetic_only')
-  const jointDecimalBits = decimal.reduce((n, j) => n + j.bits, 0)
-  const spans = [
-    ...js.filter(j => !j.numeric).map(j => j.bits),
-    ...(decimal.length ? [jointDecimalBits] : []),
-  ]
-  return Object.freeze({ ok: true, entropyBits: Math.min(...spans) })
+  // Every answer was solved in its own response, so the round's challenges are bound jointly.
+  return Object.freeze({ ok: true, entropyBits: js.reduce((n, j) => n + j.bits, 0) })
 }
 
 /** The arm's credited response planes hold the challenge's answer. */
@@ -658,23 +628,21 @@ function lowerArms(b: EvalActorBoundary): {
   }
 }
 /**
- * The lower tier's own store is evaluated: it was served ok, or its answer (or a later render's) shows the product of the
- * challenge only that store carried. No other request held `own`'s operands, so whoever reads the render, and whatever
+ * The lower tier's own store is evaluated: its answer (or a later render's) shows the product of the challenge only that
+ * store carried. An accepted store (`200`, `204`) proves storage, not evaluation. No other request held `own`'s operands, so whoever reads the render, and whatever
  * else it shows, the server evaluated the lower tier's input.
  */
 const lowerStoreEvaluates = (
   { store, renders }: Extract<LowerReplay, { readonly kind: 'observed_stored' }>,
   own: Judged,
-): boolean =>
-  (store.response.kind === 'whole' && store.response.outcome.kind === 'ok') ||
-  solves(store, own) ||
-  renders.some(r => nsBefore(store, r) && solves(r, own))
+): boolean => solves(store, own) || renders.some(r => nsBefore(store, r) && solves(r, own))
 
 /**
  * A privileged actor's arithmetic that no lower tier is shown to reach. Reachability is positive: the lower tier's later
- * verbatim replay of a challenge request must be served ok, or solve that challenge on the challenge's own outcome plane
- * (a shared `302` / `404` route evaluates for it too). A store of its `own` challenge that only redirects says nothing by
- * itself ({@link lowerStoreEvaluates}). Any other answer rejects, whatever its status.
+ * verbatim replay of a challenge request must solve that challenge in a served (`2xx`) body or on the challenge's own
+ * outcome plane (a shared `302` / `404` route evaluates for it too). A store of its `own` challenge that is only accepted
+ * or redirected says nothing by itself ({@link lowerStoreEvaluates}). Any other answer, and a replay that is not later or
+ * not verbatim, rejects.
  */
 function privilegedOnlyWitness(
   b: EvalActorBoundary,
@@ -692,10 +660,8 @@ function privilegedOnlyWitness(
     case 'observed_stored':
       return own === null || !lowerStoreEvaluates(lower, own)
     case 'observed': {
-      const { response } = lower.arm
-      if (response.kind === 'whole' && response.outcome.kind === 'ok') return false
       const r = slotted(lower.arm, slot)
-      return js.some(j => {
+      return !js.some(j => {
         const c = slotted(reqArm(j.ch.delivery), slot)
         return (
           r !== null &&
@@ -703,7 +669,8 @@ function privilegedOnlyWitness(
           r.rest === c.rest &&
           r.value === c.value &&
           nsBefore(obsArm(j.ch.delivery), lower.arm) &&
-          !(samePlane(obsArm(j.ch.delivery), lower.arm) && solves(lower.arm, j))
+          (servedOk(lower.arm) || samePlane(obsArm(j.ch.delivery), lower.arm)) &&
+          solves(lower.arm, j)
         )
       })
     }

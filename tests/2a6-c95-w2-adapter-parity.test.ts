@@ -269,7 +269,7 @@ describe('P2-2A6 blind_exec: legacy sentinel slot / grammar vetoes on adaptBlind
     const raws = [stamped(controlRaw, 100, 110), stamped(probeRaw, 200, 210)]
     const s = seal(raws)
     const exec: BlindExecEffectInput = {
-      channel: { kind: 'oob_listener' },
+      channel: { kind: 'fs_sentinel_drop', mount: { kind: 'writable' } },
       challenge: { kind: 'host_minted', fragments: [A, B], evaluated: EVALUATED, entropyBits: 128 },
       probe: {
         exchange: span(s.ids[1]!, 200, 210),
@@ -283,6 +283,7 @@ describe('P2-2A6 blind_exec: legacy sentinel slot / grammar vetoes on adaptBlind
       },
       observations: [{ kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: 205 }],
       observedUntilMs: 400,
+      actorBoundary: { actor: 'low' },
     }
     const e: BlindExecEvidence = {
       family: 'blind_exec',

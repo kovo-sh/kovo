@@ -20,6 +20,7 @@
  * never sent (its refusal could be the token's, not a missing principal's).
  */
 import { unwrapOrThrow } from '../../core/fx/result.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
@@ -32,8 +33,10 @@ import { extractBaselineObjectIds } from '../inline/live-tenancy-baseline-helper
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { ReceiptTranscriptEntry } from '../../proof-receipt.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { withoutForeignAntiForgery } from './choreography/anon-control.ts'
 import { runArmSandwich, type CausalArm } from './choreography/control-arm-builders.ts'
 import { probeAnonReplayHeaders, type ReplayableProbe } from './prove-anon-replay-headers.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { ROUND_DIAL } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
@@ -254,16 +257,27 @@ export async function brokerVisitorReads(
       },
     })),
   ]
-  const arms = reads.map((read): CausalArm => {
+  const arms: CausalArm[] = []
+  for (const read of reads) {
     const url = `${control.origin}${read.target}`
-    const { headers } = probeAnonReplayHeaders(core, read.like)
-    return {
+    // The member's anti-forgery token says who asks as much as its session does.
+    const { headers } = await withoutForeignAntiForgery(
+      state,
+      control.origin,
+      activeDialOf(state.fork),
+      {
+        headers: asRawCallerHeaders(probeAnonReplayHeaders(core, read.like).headers),
+        body: undefined,
+      },
+      name => core.onCounter?.(name),
+    )
+    arms.push({
       ...{ code: 'missing_auth_witness', placement: 'post_probe', role: null },
       persona: ANONYMOUS_PERSONA,
       request: { method: read.method, url, headers },
       demandKey: `visitor_read\0${read.method}\0${url}`,
-    }
-  })
+    })
+  }
   await runArmSandwich(
     state,
     {
