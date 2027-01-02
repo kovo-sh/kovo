@@ -35,6 +35,7 @@ import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-orac
 import {
   forkNeedOf,
   sensorReachesClone,
+  type RoundMintKind,
 } from '../src/server/verify/coding-prove/prove-sensor-clone-reach.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -223,8 +224,56 @@ describe('Round 2 never decides on a template clone', () => {
   })
 })
 
+type Sensor = Parameters<typeof sensorReachesClone>[0]
+
+/** Every sensor there is: a missing one does not compile. */
+const SENSORS = {
+  fs_sentinel: 'fs_sentinel',
+  vfs_access: 'vfs_access',
+  host_exec_observer: 'host_exec_observer',
+  net_sinkhole: 'net_sinkhole',
+  db_wire_ast: 'db_wire_ast',
+  smtp_delivery: 'smtp_delivery',
+  webhook_delivery: 'webhook_delivery',
+} satisfies { readonly [S in Sensor]: S }
+
+/** What a round that holds one mint of each kind, and nothing else, needs: a missing kind does not compile. */
+const NEED_OF_MINT = {
+  fsSentinel: HOST_BOUND,
+  // No real round holds a listing without the file mint.
+  fsSnapshot: HOST_BOUND,
+  blindExecChallenge: HOST_BOUND,
+  // One no broker backs; a backed one is in `oobMints` too, which raises the need.
+  oobCanary: FRESH,
+  mutationCanary: FRESH,
+  victimCanary: FRESH,
+  mathChallenge: FRESH,
+  mathBenign: FRESH,
+  mathTwin: FRESH,
+  booleanPair: FRESH,
+  booleanOperands: FRESH,
+  booleanBase: FRESH,
+  booleanTrue: FRESH,
+  booleanFalse: FRESH,
+  booleanOperandA: FRESH,
+  booleanOperandEqual: FRESH,
+  booleanOperandUnequal: FRESH,
+  corsCanaryOrigin: FRESH,
+  redirectCanary: FRESH,
+  archiveEntryCanary: FRESH,
+  timingDose: FRESH,
+  browserExecNonce: FRESH,
+  passwordCanary: FRESH,
+  membershipDecoy: FRESH,
+  stepUpFactor: FRESH,
+  webhookKey: FRESH,
+  webauthnKeypair: FRESH,
+} satisfies Record<RoundMintKind, ForkNeed>
+
+const isMintKind = (kind: string): kind is RoundMintKind => Object.hasOwn(NEED_OF_MINT, kind)
+
 describe('a round that needs a host-bound sensor', () => {
-  const mints = (kind: 'fsSentinel' | 'blindExecChallenge' | 'victimCanary') =>
+  const mints = (kind: RoundMintKind) =>
     new Map([['h', { handle: 'h', kind, plaintext: 'p' }]])
 
   it('needs an independent boot, as Round 2 always does', () => {
@@ -248,14 +297,18 @@ describe('a round that needs a host-bound sensor', () => {
     assert.deepEqual(forkNeedOf({ round: 2, mints: new Map(), oobMints: [], fork }), ROUND_TWO)
   })
 
-  it('no sensor is assumed to see into a guest, declared or not', () => {
-    for (const sensor of [
-      'fs_sentinel',
-      'vfs_access',
-      'host_exec_observer',
-      'undeclared',
-      'toString',
-    ])
+  it('every kind of mint says what its round needs', () => {
+    const fork = { boot: 'by_need' } as const
+    for (const kind of Object.keys(NEED_OF_MINT).filter(isMintKind))
+      assert.deepEqual(
+        forkNeedOf({ round: 1, mints: mints(kind), oobMints: [], fork }),
+        NEED_OF_MINT[kind],
+        kind,
+      )
+  })
+
+  it('no sensor is assumed to see into a guest', () => {
+    for (const sensor of Object.values(SENSORS))
       assert.equal(sensorReachesClone(sensor), false, sensor)
   })
 
