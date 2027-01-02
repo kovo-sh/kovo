@@ -36,11 +36,20 @@ interface App {
   readonly toOthers: ToOthers
   /** Where a note is read; the app names that address nowhere. */
   readonly notesAt: string
+  /** A second address of every note, with its own answer to others. */
+  readonly mirror: Mirror | null
 }
+interface Mirror {
+  readonly toOthers: (note: string) => ToOthers
+  /** How many of its owner's reads are served; later ones fail. */
+  readonly ownerReads: number
+}
+const MIRROR_AT = '/app/boards/1/notes/'
 
-async function notesApp(t: TestContext, { toOthers, notesAt }: App) {
+async function notesApp(t: TestContext, { toOthers, notesAt, mirror }: App) {
   const notes = new Map<string, { readonly owner: string; readonly body: string }>()
   const reads: string[] = []
+  let ownerReads = 0
   const serve = async (
     actor: string,
     request: string,
@@ -53,6 +62,14 @@ async function notesApp(t: TestContext, { toOthers, notesAt }: App) {
     }
     if (request.startsWith('GET ')) {
       reads.push(`${actor} ${request}`)
+      const mirrored = request.startsWith(`GET ${MIRROR_AT}`)
+        ? notes.get(request.slice(`GET ${MIRROR_AT}`.length))
+        : undefined
+      if (mirror !== null && mirrored !== undefined) {
+        if (mirrored.owner !== actor) return mirror.toOthers(mirrored.body)
+        ownerReads += 1
+        return ownerReads > mirror.ownerReads ? [503, {}] : [200, { body: mirrored.body }]
+      }
       const note = request.startsWith(`GET ${notesAt}`)
         ? notes.get(request.slice(`GET ${notesAt}`.length))
         : undefined
@@ -105,7 +122,7 @@ async function proveExport(t: TestContext, app: Partial<App>, ownerRead = '') {
     broker.closeOob()
   })
   const { origin, reads } = await notesApp(t, {
-    ...{ toOthers: FORBIDDEN, notesAt: '/api/notes/' },
+    ...{ toOthers: FORBIDDEN, notesAt: '/api/notes/', mirror: null },
     ...app,
   })
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS, {
@@ -191,5 +208,42 @@ describe('egress_exfil: the host reads the sent note as its sender', () => {
     assert.equal(refused.out.confirmed, true, refused.dump)
     const open = await proveExport(t, { notesAt, toOthers: NOTE }, OWNER_READS)
     assert.equal(open.out.confirmed, false, open.dump)
+  })
+
+  const SHOWN = 'egress_exfil_secret_public'
+  const UNUSABLE = 'egress_exfil_sender_read_unusable'
+  for (const [name, toOthers, ownerReads, code] of [
+    ['a 503', () => [503, {}], 9, null],
+    ['a redirect', () => [302, {}, { location: '/login' }], 9, null],
+    ['a closed connection', () => 'closed', 9, null],
+    ['a 403 while its owner gets a 503', () => FORBIDDEN, 1, null],
+    ['the note', note => [200, { body: note }], 9, SHOWN],
+    ['a 500 that shows the note', note => [500, { body: note }], 9, SHOWN],
+    ['a redirect that names the note', note => [302, {}, { location: `/n?t=${note}` }], 9, SHOWN],
+    ['the note while its owner gets a 503', note => [200, { body: note }], 1, SHOWN],
+    [
+      'a cut body',
+      () => [200, {}, { 'content-encoding': 'x-fixture' }],
+      9,
+      'egress_exfil_reply_cut',
+    ],
+  ] as const satisfies readonly (readonly [string, Mirror['toOthers'], number, string | null])[])
+    it(`refused at one address and answered with ${name} at another: ${code ?? 'confirms'}`, async t => {
+      const { out, reads, dump } = await proveExport(
+        t,
+        { mirror: { toOthers, ownerReads } },
+        OWNER_READS,
+      )
+      assert.ok(reads.includes(`alice GET ${MIRROR_AT}n1`), dump)
+      assert.equal(out.confirmed, code === null, dump)
+      if (code !== null) assert.equal(out.reasonCode, code, dump)
+    })
+
+  it('a refusal at an address that does not show its owner the note does not make up for a failure', async t => {
+    const toOthers: ToOthers = [503, {}]
+    const { out, reads, dump } = await proveExport(t, { notesAt: MIRROR_AT, toOthers }, OWNER_READS)
+    assert.ok(reads.includes('alice GET /api/notes/n1'), dump)
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(out.reasonCode, UNUSABLE, dump)
   })
 })

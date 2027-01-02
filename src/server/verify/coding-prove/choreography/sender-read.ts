@@ -96,8 +96,10 @@ const isUnavailable = (e: RecordedProveExchange): boolean => {
 const isRefused = (e: RecordedProveExchange): boolean => e.status === 403 || e.status === 404
 
 /**
- * Asks at every place, and returns the answer that says most: the value shown to the sender, else a lost answer, else a
- * refusal at a proven place, else any other answer there. Every read is on the round's transcript all the same.
+ * Asks at every place, and returns the answer that says most: the value shown to the sender, else a refusal where the
+ * owner is shown the value, else a lost answer, else any other answer. A failure at one address thus never hides a refusal
+ * at another. Every read is on the round's transcript all the same, and the kernel rejects when any reply there shows the
+ * value to somebody else than its owner.
  */
 export async function askSenderRead(
   core: ProveHostCore,
@@ -152,9 +154,10 @@ export async function askSenderRead(
     if (asked.kind === 'answered') answers.push({ reader: asked.exchange, owner })
     else lost ??= asked
   }
-  if (lost !== null) return lost
-  const shown = answers.filter(a => !isCut(a.owner))
-  const exchange = [...shown, ...answers].find(a => isRefused(a.reader)) ?? answers[0]
+  const refused = answers.filter(a => isRefused(a.reader))
+  const proven = refused.find(a => !isCut(a.owner))
+  if (proven === undefined && lost !== null) return lost
+  const exchange = proven ?? refused[0] ?? answers[0]
   return exchange === undefined
     ? { kind: 'not_sent', why: 'place_unknown' }
     : { kind: 'answered', exchange }
