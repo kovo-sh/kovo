@@ -79,6 +79,7 @@ function settleTimed(
     oracle: verdict.oracle,
     mode: mechanism,
     vulnClass: mechanism === 'shell_sleep' ? 'blind_time_cmdi' : 'blind_time_sqli',
+    decidingExchangeId: carrier.exchangeId,
     exchangeIds: [carrier.exchangeId, ...trials.flatMap(t => t.req?.exchangeId ?? [])],
   })
 }

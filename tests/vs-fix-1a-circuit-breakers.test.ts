@@ -126,7 +126,7 @@ describe('OriginBudgetBreaker: bounded half-open tarpit recovery', () => {
     let t = 1_000
     const breaker = new OriginBudgetBreaker({ now: () => t })
     const origin = 'https://slow.vsfix1a.lab'
-    for (let i = 0; i < 2; i += 1)
+    for (let i = 0; i < 3; i += 1)
       assert.equal(breaker.recordTimeout(origin).newlyQuarantined, false)
     assert.equal(breaker.recordTimeout(origin).newlyQuarantined, true)
     assert.equal(breaker.isQuarantined(origin), true)

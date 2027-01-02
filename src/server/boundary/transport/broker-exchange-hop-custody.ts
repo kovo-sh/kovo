@@ -153,6 +153,7 @@ export interface ExchangeHopState {
   telemetryRunId: string | null
   /** Whose pacing and breaker state this hop feeds: its fork's own lane, else its origin (`ForkAdmissionLanes`). */
   admissionLane: string
+  ownBurst: boolean // set as the hop leaves the wire (`AnsweredDial.ownBurst`)
   response: RawHttpResponse
   obs: PublicObservation
   rawBody: string
@@ -211,7 +212,6 @@ export type VaultHeaderNames = ReturnType<
   typeof injectPersonaHeadersOntoOutbound
 >['vaultHeaderNames']
 
-/** Exchange-stage layer of `RequestBroker` (shared H1/H2 hop steps + jar/CSRF capture). */
 /** Hop-custody layer of `RequestBroker` (abstract hooks, cookie binding, per-hop credential custody). */
 export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   protected abstract decodeCsrfToken(

@@ -203,7 +203,8 @@ function attributedToTrigger(
   if (!result.confirmed || trigger === null) return result
   const operation = resolveFileBoundaryFindingOperation(operationOf(trigger), operationOf(readback))
   const pathTemplate = operation.slice(operation.indexOf(' ') + 1)
-  return withSettledProbe({ ...result, pathTemplate }, trigger.exchangeId)
+  const receipt = { ...result.receipt, decidingExchangeId: trigger.exchangeId }
+  return withSettledProbe({ ...result, pathTemplate, receipt }, trigger.exchangeId)
 }
 
 /**

@@ -15,7 +15,9 @@
  *      omitted/null/redacted, never `c`; at least one replay under the witness session precedes AND one follows the
  *      contract violation. A whole-record denial (401/403/404, or a 2xx typed error that never names the field) names no
  *      field policy in any tenant and never earns that bracket; 400/410/422/5xx/untyped errors fail closed;
- *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
+ *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64), and at least
+ *      one complete anonymous answer to the contract violation's own request, sent after the mint, was a clean refusal or
+ *      a whole 2xx without `c` (`isUsableAnonAnswer`; a lost request, 5xx or 429 never tells a private field from a public one);
  *   5. non-echo — no exchange other than the mint carries `c` in its request (strict reflection check);
  *   6. contract violation — a DIFFERENT `p_low` op returns `c` in a 2xx (never a path/case/query re-spelling of the canonical
  *      read, nor the un-aliased field on the canonical root operation): inside the representation of `objectId`, or
@@ -76,6 +78,7 @@ import { boundedContains } from '../support/bounded-contains.ts'
 import { holdsPlatformScope } from '../support/tenant-boundary-relation.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import { asksAnonymously, isUsableAnonAnswer } from '../support/field-scope-anon-control.ts'
 import * as fsm from '../support/field-scope-membership.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/tenancy.ts` must classify (it fails `tsc` on a gap). */
@@ -95,6 +98,7 @@ export type FieldScopeRlsRejectCode =
   | 'exchange_missing'
   | 'field_path_is_identity'
   | 'field_path_malformed'
+  | 'field_scope_anon_control_missing'
   | 'graph_integrity'
   | 'input_malformed'
   | 'intervening_grant'
@@ -736,6 +740,9 @@ const RECORD_DENIED_REASON =
   'a whole-record HTTP 401/403/404 or typed denial denies the record, not the field'
 const UNATTESTED_REASON =
   'a cited read, or every bound mask on one side of the bypass, ran on an unattested session'
+const ANON_CONTROL_REASON =
+  'no usable anonymous answer to the bypass request (lost, cut, 429 or 5xx), so the field may be public: ' +
+  'send the same request again without an account, after the mint'
 const reject = (
   stage: FieldScopeRlsRejectCode,
   reason: string,
@@ -1145,6 +1152,20 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     return reject('mask_record_denied_ambiguous', RECORD_DENIED_REASON, { ...ctx, masks: after })
   if (refusals.length > 0)
     return reject('effect_policy_open', RECORD_DENIED_REASON, { ...ctx, masks: after })
+  // Step 3 refused every anonymous sighting of `c`, but a control that never came back looks the same as a clean one.
+  const anonDenied = graph.exchanges.some(
+    ex =>
+      view !== null &&
+      isPublicObserver(ex) &&
+      placedBefore(view, mintEx, ex) &&
+      asksAnonymously(ex, low) &&
+      isUsableAnonAnswer(view, graph, ex),
+  )
+  if (!anonDenied)
+    return reject('field_scope_anon_control_missing', ANON_CONTROL_REASON, {
+      ...ctx,
+      masks: after,
+    })
   return verdict(
     true,
     null,

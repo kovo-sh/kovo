@@ -239,7 +239,8 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   const sessionPath = join(sessionsDir, `${options.sessionId}.sqlite`)
   const runtime = options.runtime ?? liveHostRuntime
   const secrets = options.secrets ?? []
-  const matcher: SecretMatcher | undefined = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
+  // Compiled per use (cached while the list is unchanged): a login made during the run adds its secrets to the list.
+  const matcher = (): SecretMatcher | undefined => secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
   let written = 0
   let recorded = 0
   let dropped = 0
@@ -275,7 +276,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   const opened: Promise<Opened | null> = open().catch(err => { fail(`could not open durable transcript: ${errorMessage(err)}`); return null })
   let queue: Promise<unknown> = opened
 
-  const clean = (value: string): string => capString(redactWithMatcher(value, matcher))
+  const clean = (value: string): string => capString(redactWithMatcher(value, matcher()))
   const cleanArgs = (args: Record<string, unknown>): Record<string, unknown> => {
     const capped = capJson(redactJsonValue(args, secrets), 0)
     return capped && typeof capped === 'object' && !Array.isArray(capped) ? capped as Record<string, unknown> : {}

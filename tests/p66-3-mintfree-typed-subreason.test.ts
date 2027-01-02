@@ -199,7 +199,9 @@ describe('the sub-reason changes no verdict', () => {
 
 describe('the sub-reason projection', () => {
   const probe = { exchangeId: 'hx-1', actorPersona: 'alice' } as RecordedProveExchange
-  const subreasonOf = (over: Partial<RoundExecutionResult>): MintFreeMissSubreason =>
+  const subreasonOf = (
+    over: Partial<Omit<RoundExecutionResult, 'confirmed' | 'receipt'>>,
+  ): MintFreeMissSubreason =>
     mintFreeWriteMissOf(
       'causal_transition',
       { confirmed: false, reasonCode: 'causal_write_unarmed', ...over },

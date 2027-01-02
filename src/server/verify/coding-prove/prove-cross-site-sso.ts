@@ -48,6 +48,7 @@ import {
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
+import type { DecidingRequest } from './settlement-result.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserSso } from '../../kernel/index.ts'
 
@@ -73,8 +74,11 @@ export interface SsoJudgedOutcome {
   readonly judgement: CrossSiteSsoJudgement
   readonly path: string | null
   readonly exchangeIds: readonly string[]
-  /** The request the finding names when no cited exchange is it (`null`: a cited exchange is). */
-  readonly navigatedTarget: ProofNavigatedTarget | null
+  /** The request the finding names: a cited exchange, or the one Chromium sent. */
+  readonly deciding: Extract<
+    DecidingRequest,
+    { readonly decidingExchangeId: string } | { readonly navigatedTarget: ProofNavigatedTarget }
+  >
   /** The 3A attempts refused for their baseline alone, in judging order (`[]`: 3B, or one baseline leaked the canary). */
   readonly refusedBaselines: readonly LeakAttempt[]
 }
@@ -488,7 +492,7 @@ export function judgeCrossSiteSso3A(
                 redeem.recorded.exchangeId,
                 ...exchangeIds,
               ],
-              navigatedTarget: null,
+              deciding: { decidingExchangeId: redeem.recorded.exchangeId },
               refusedBaselines: [],
             }
             if (v.reasonCode === 'sso_baseline_invalid')

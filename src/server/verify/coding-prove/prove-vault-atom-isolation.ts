@@ -40,6 +40,7 @@ import type {
   VaultAtomRead,
 } from './prove-round-state.ts'
 import { sameTarget } from './prove-sealed-round-facts.ts'
+import { beside } from './settlement-result.ts'
 
 const FSI = 'forced_session_invalidation'
 const BYSTANDER_READ_UNPROVEN = `${FSI}_bystander_read_unproven`
@@ -152,7 +153,7 @@ export async function withVaultAtomCandidates(
     state.standingSettlement = null
   }
   core.onCounter?.(`${COUNTER}.${candidates.length > 0 ? 'candidates_found' : 'no_candidate'}`)
-  return candidates.length > 0 ? { ...settled, vaultAtomCandidates: candidates } : settled
+  return candidates.length > 0 ? beside(settled, { vaultAtomCandidates: candidates }) : settled
 }
 
 /**

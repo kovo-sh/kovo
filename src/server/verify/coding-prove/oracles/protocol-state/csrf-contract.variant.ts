@@ -108,6 +108,7 @@ export const variant: ProtocolVariant = {
     return {
       request,
       cited,
+      probe,
       vulnClass: 'csrf',
       tokenGap: CSRF_KEPT_VALUE_GAP,
       ...(picked.mismatch && { targetGap: picked.mismatch }),

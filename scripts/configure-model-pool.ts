@@ -25,6 +25,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { readProviderAccountId } from '../src/server/core/ids/provider-account-id.ts'
 import { openProviderKeyReader, saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import {
   checkModelConnection,
@@ -440,7 +441,7 @@ function openExistingStore(rawDataDir: string): Store {
 }
 
 function requireProviderRow(storage: Store, providerId: string) {
-  const provider = storage.modelProviderRows.find(providerId)
+  const provider = storage.modelProviderRows.find(readProviderAccountId(providerId))
   if (!provider) throw new Error(`model provider ${providerId} is missing.`)
   return provider
 }
@@ -514,7 +515,7 @@ async function updateExistingModelProfile(options: UpdateModelProfileOptions): P
       retention: changes.retention ?? existing.retention,
       region: changes.region ?? existing.region,
     }
-    const profileInput = { ...profileFields, providerId: provider.id }
+    const profileInput = { ...profileFields, providerId: existing.providerId }
 
     // `saveModelProfile` repeats these checks, but only after a protocol change has already been committed.
     const parsed = modelOnProviderInput.safeParse(profileInput)
@@ -545,7 +546,7 @@ async function updateExistingModelProfile(options: UpdateModelProfileOptions): P
       const key = openProviderKeyReader(storage).read(provider)
       const target = { name: provider.name, endpoint: provider.endpoint, protocol: nextProtocol, key }
       if (options.verifyConnection) await checkModelConnection({ ...target, ...profileFields }, storage)
-      saveModelProvider({ ...target, id: provider.id }, storage)
+      saveModelProvider({ ...target, id: existing.providerId }, storage)
     }
     await saveModelProfile(profileInput, storage, { skipConnectionCheck: !options.verifyConnection })
 

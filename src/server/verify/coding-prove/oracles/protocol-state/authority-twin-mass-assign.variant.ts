@@ -261,7 +261,7 @@ export const variant: ProtocolVariant = {
       ...(premiseGap ? { premiseGap } : {}),
       ...(writerRoleGap ? { writerRoleGap } : {}),
     }
-    return { request, cited, vulnClass, ...gaps }
+    return { request, cited, probe, vulnClass, ...gaps }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
 }

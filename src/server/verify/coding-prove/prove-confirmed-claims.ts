@@ -55,7 +55,7 @@ function confirmationsOf(result: RoundExecutionResult): readonly Confirmation[] 
 function receiptOnFactLog(
   { result: { receipt }, attempt }: ConfirmedRound,
   factLog: HostFactLog | undefined,
-): RoundExecutionResult['receipt'] | null {
+): Readonly<Record<string, unknown>> | null {
   if (receipt === undefined) return null
   if (factLog === undefined || confirmedChainCompositeOf(receipt) !== null) return receipt
   const cited = receiptExchangeIdsOf(receipt)

@@ -148,6 +148,7 @@ export function settleAppStatedLimitsRound(
     mode: input.mode ?? null,
     vulnClass: vulnClassOf(verdict.limit),
     evidence: { operationKey: verdict.operationKey, variedHeaders: verdict.variedHeaders },
+    decidingExchangeId: variedAllowedId,
     exchangeIds: armIds,
   })
 }

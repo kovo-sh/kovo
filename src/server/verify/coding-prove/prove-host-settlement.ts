@@ -272,7 +272,7 @@ async function settleUniversal(
   called: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   const { core, state, roundPlaintexts, onCounter } = round
-  const seal = () => {
+  const seal = async () => {
     const facts = sealedRoundFactsOf(
       state,
       core.personaMap,
@@ -280,7 +280,7 @@ async function settleUniversal(
       NON_AUTHZ_PREMISE_MINTS,
       crossSiteSurfaceOf(state),
       claimFactsOf(core, state),
-      roundSensorDigestOf(core, state),
+      await roundSensorDigestOf(core, state),
     )
     return { facts, ...admittedClaimsOf(facts, called, state) }
   }
@@ -296,7 +296,7 @@ async function settleUniversal(
   // One pass over the round's CURRENT transcript (sealed facts and claims re-derived on every pass) of the claims `isDue`
   // selects, beside what earlier claims were already judged (`held`).
   const pass = async (
-    { facts, claims }: ReturnType<typeof seal>,
+    { facts, claims }: Awaited<ReturnType<typeof seal>>,
     isDue: (c: AdmittedClaim) => boolean,
     held: Pick<UniversalPass, 'judged' | 'plaintexts'>,
   ): Promise<UniversalPass> => {
@@ -309,9 +309,10 @@ async function settleUniversal(
     const settledOf = new Map<string, SettledCandidate>()
     // The results that settled while the phase ran: one an aborted send produced is never kept.
     const judged = new Map(held.judged.map(({ claim, result }) => [claim.key, result]))
-    const settleSet = (resultOf: (c: AdmittedClaim) => RoundExecutionResult) =>
+    // The candidates' own settlements seal sensor records (the probe's row delta), so the set reads the sensors again.
+    const settleSet = async (resultOf: (c: AdmittedClaim) => RoundExecutionResult) =>
       settleUniversalSet(
-        facts,
+        { ...facts, sensors: await roundSensorDigestOf(core, state) },
         all.map(c => ({ oracle: c.oracle, mode: c.mode, settle: async () => resultOf(c) })),
         onCounter,
       )
@@ -368,15 +369,15 @@ async function settleUniversal(
       plaintexts,
     }
   }
-  let firstSnapshot: ReturnType<typeof seal> | undefined = seal()
+  let firstSnapshot: Awaited<ReturnType<typeof seal>> | undefined = await seal()
   const scope: RoundClaims = firstSnapshot
   const opening = scope.claims
   const loop = (isDue: (c: AdmittedClaim) => boolean, held: Parameters<typeof pass>[2]) =>
     runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
-      pass: () => {
+      pass: async () => {
         // Take the opening snapshot before the first pass can send. Every later pass reseals.
-        const snapshot = firstSnapshot ?? seal()
+        const snapshot = firstSnapshot ?? (await seal())
         firstSnapshot = undefined
         return pass(snapshot, isDue, held)
       },

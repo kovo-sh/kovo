@@ -31,7 +31,6 @@ import { toRbacExchange } from './prove-exchange-views.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
 import { anchorRootIdsOf, ownerLineageAfter } from './prove-object-binding-facts.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
-import { withSettledProbe } from './prove-receipt-probe.ts'
 import type {
   RoundRejectFacts,
   TenancyTopologyGapFacts,
@@ -305,10 +304,7 @@ export function tenancySettledResult(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
 ): RoundExecutionResult {
-  const result = withSettledProbe(
-    tenancyVerdictResult(verdict, probe.path, exchanges),
-    probe.exchangeId,
-  )
+  const result = tenancyVerdictResult(verdict, probe, exchanges)
   const isUnobserved =
     verdict.rejectedBy === 'canary_absent_from_probe_data' && probe.binaryCustody !== undefined
   if (!isUnobserved) return result

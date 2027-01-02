@@ -77,6 +77,7 @@ export function settlePreparedDisclosure(
     oracle: SENSITIVE_DISCLOSURE_ORACLE,
     mode: prepared.mode,
     vulnClass: resolveOracleRoute(SENSITIVE_DISCLOSURE_ORACLE)?.kernelVulnClass,
+    decidingExchangeId: prepared.exposure.exchangeId,
     exchangeIds: citedArmsOf(request),
   })
 }

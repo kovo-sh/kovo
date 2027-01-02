@@ -655,7 +655,7 @@ export function createSeamKernelPort(
       reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
       exchangeIds: allRoundIds(outcome, 'exchangeIds'),
       oobEventIds: allRoundIds(outcome, 'oobEventIds'),
-      target: hostReceiptTargetOf(confirmingRound(outcome), citedProbeOf(outcome, probeExchangeId)),
+      target: hostReceiptTargetOf(confirmingRound(outcome), probeExchangeId),
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'two_round',
       ...(input.parentReceiptIds?.length ? { parentReceiptIds: input.parentReceiptIds } : {}),
@@ -674,21 +674,6 @@ export function createSeamKernelPort(
       factLog === null ? { kind: 'unrecorded' } : hostReceiptMutationOf(receipt, factLog)
     publishHostConfirmedProof(st.runId, persisted.ref, artifact, mutation)
     return { ...outcome, receiptId, ...calibrationFieldOf(persisted.ref) }
-  }
-
-  /**
-   * P0-PROVE-HOST-PROBE-ATTRIBUTION defense in depth: a decisive probe the confirming receipt never cited (a baseline
-   * read of another route) never names the finding; it resolves within the receipt (its last cited exchange).
-   */
-  function citedProbeOf(
-    outcome: ProofScriptOutcome,
-    probeExchangeId: string | null,
-  ): string | null {
-    const cited = receiptExchangeIdsOf(confirmingRound(outcome))
-    if (probeExchangeId === null || cited.size === 0 || cited.has(probeExchangeId))
-      return probeExchangeId
-    st.bump('kernel.script_probe_outside_receipt')
-    return null
   }
 
   /**

@@ -21,6 +21,7 @@ import type {
   MintedCanaryInput,
   RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 /* ─────────────────────────────── egress_exfil ─────────────────────────────── */
 
@@ -218,7 +219,10 @@ function runFieldScope(lowCookie: string, privCookie: string) {
     gql(4, 'bob', lowCookie, NESTED_Q, bypass, 'bypass'),
     gql(5, 'bob', lowCookie, CANON_Q, masked),
   ]
-  const graph = buildEvidenceFactGraph({ exchanges, mintedCanaries: [MINT] })
+  const graph = buildEvidenceFactGraph({
+    exchanges: withAnonControl(exchanges, 'bypass'),
+    mintedCanaries: [MINT],
+  })
   return evaluateFieldScopeRls({ graph, claim: CLAIM })
 }
 

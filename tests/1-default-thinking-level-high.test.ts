@@ -12,6 +12,7 @@ import {
   VERCEL_GATEWAY_PRESETS,
 } from '../scripts/configure-model-pool.ts'
 import { DEFAULT_PROVIDER, providerSettings } from '../src/domain.ts'
+import { readProviderAccountId } from '../src/server/core/ids/provider-account-id.ts'
 import { modelProfiles } from '../src/server/storage/schema.ts'
 import { CORE_SCHEMA_MIGRATION } from '../src/server/storage/store-facade-migrations-core.ts'
 import { sqliteMigrationContext } from '../src/server/storage/store-session.ts'
@@ -76,7 +77,7 @@ test('a fresh store fills an omitted thinking_level with high, for raw SQL and D
       .values({
         id: 'drizzle',
         workspaceId: storage.workspace.id,
-        providerId: 'p',
+        providerId: readProviderAccountId('p'),
         name: 'Drizzle',
         model: 'vendor/model-x',
         updatedAt: 1,

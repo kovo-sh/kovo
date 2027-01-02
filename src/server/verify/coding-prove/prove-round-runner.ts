@@ -431,7 +431,7 @@ async function judgeRound(
       )
       await withSettlementPacing(() => sendDecoyHandleRead(core, state, result))
       forkIsolation = countForkIsolation(state, core.onCounter)
-      countHostSensors(core, state)
+      await countHostSensors(core, state)
       return close(result)
     }),
   ).catch(async (err: unknown): Promise<RoundExecutionResult> => {

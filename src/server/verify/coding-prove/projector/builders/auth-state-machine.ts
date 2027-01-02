@@ -174,6 +174,7 @@ function settleStateMachine({
     mechanism: verdict.mechanism,
     vulnClass: 'auth_bypass',
     evidence: verdict.evidence,
+    decidingExchangeId: transition.exchangeId,
     exchangeIds: [
       baseline.exchangeId,
       control.exchangeId,
