@@ -328,7 +328,7 @@ export function resolveProfileContextWindow(profile?: { model?: string; contextW
  * keeps the stored window; otherwise the schema applies `defaultContextWindowForModel` (1M only for the known Flash
  * family, the 200K unknown-model default for unknown / custom / local models).
  */
-export function preserveExistingContextWindow<T extends { model?: unknown; contextWindow?: number | null }>(
+export function preserveExistingContextWindow<T extends { model?: unknown; contextWindow?: unknown }>(
   input: T,
   existing?: { readonly model: string; readonly contextWindow: number },
 ): T {
@@ -542,7 +542,7 @@ export function resolveProviderRuntimePolicy(
 
   const timeouts = resolveTierTimeouts(timeoutTier, purpose)
   const contextBudget = resolveContextBudget(contextWindow, maxTokens, opts.poolMinContextWindow)
-  const cacheStrategy = resolveCacheStrategy({ endpoint: profile?.endpoint, protocol: profile?.protocol, model: profile?.model })
+  const cacheStrategy = resolveCacheStrategy(profile ?? {})
   const pricing = resolveProfilePricing(profile)
 
   return {
