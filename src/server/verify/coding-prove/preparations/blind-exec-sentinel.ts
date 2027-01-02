@@ -3,10 +3,17 @@
  * the planted sentinel's drop tree, or (mountless) the lab exec observer, whose watch closes only after the
  * synchronous BPF ringbuf-drain fence: every exec the kernel committed before it is journaled (or a gap) when the host
  * stamps the watch end, so a late-delivered literal-control exec can never be missed (it vetoes; never a silent pass).
+ * It also attests the actor tier (FP-13). A privileged actor's own hook or job runner executes what that actor writes by
+ * design, so once both of its products showed, the host re-sends probe B as the declared lower tier with fresh
+ * operands in the recorded expression and closes the watch again over that replay.
  */
+import { createHash, randomBytes } from 'node:crypto'
+import { isErr, ok } from '../../../core/fx/result.ts'
 import { abortableDelay, pollUntil, SYSTEM_POLL_CLOCK } from '../../../core/async/poll-until.ts'
 import type { HostExecSensor } from '../../../kernel/causal/effects/oob-blind-exec-effect.ts'
+import { authDenialOf, foldOutcome } from '../../../protocol/wire-outcome.ts'
 import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../../run-safety-budgets.ts'
+import { assertNever } from '../../../run-status.ts'
 import { processHostOrderClock } from '../../../runtime/lab/physical-sensor-envelope.ts'
 import { openOobDrainWindow } from '../oob/custody-session.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
@@ -16,14 +23,26 @@ import {
   type BlindExecRound,
   type DropWatch,
 } from '../projector/builders/blind-exec-sentinel.ts'
-import type { BlindExecObserverWatch } from '../prove-blind-exec-mints.ts'
+import {
+  blindExecChallengesOf,
+  type BlindExecObserverWatch,
+  type BlindExecPairMint,
+} from '../prove-blind-exec-mints.ts'
 import {
   blindExecWatchDue,
+  type BlindExecCausalPair,
+  type BlindExecHostActor,
   type BlindExecObserverWatchClose,
   type WatchDue,
 } from '../prove-causal-blind-exec-producer.ts'
+import { lowerTierReplay, resendAs } from '../prove-compute-expr-actor-boundary.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { snapshotFsSentinel, type FsSentinelRecord } from '../prove-host-mints-nonauthz.ts'
+import {
+  mintHandle,
+  snapshotFsSentinel,
+  type FsSentinelRecord,
+} from '../prove-host-mints-nonauthz.ts'
+import { personaPrivilegeLookup } from '../prove-persona-privilege.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
@@ -103,10 +122,13 @@ async function closeExecWatch(
   return { kind: 'exec_closed', close }
 }
 
+type BoundRound = Extract<BlindExecRound, { readonly kind: 'bound' }>
+
 /** Closes the watch the round's bound arms wait on. */
 async function closedWatchOf(
   ctx: RouteSettlementContext,
-  { ledger, pairs, custody }: Extract<BlindExecRound, { readonly kind: 'bound' }>,
+  { ledger, custody }: BoundRound,
+  pairs: readonly BlindExecCausalPair[],
 ): Promise<DropWatch> {
   if (custody.kind === 'host_exec_observer')
     return closeExecWatch(ctx.core, ctx.state, custody.watch)
@@ -116,14 +138,128 @@ async function closedWatchOf(
   )
 }
 
+/** Whether the closed watch shows every pair's product: a round without them misses anyway, so nothing is replayed. */
+function productsShown({ ledger, pairs, custody }: BoundRound, watch: DropWatch): boolean {
+  if (custody.kind === 'fs_sentinel_drop')
+    return pairs.every(p => blindExecWatchDue(ledger, p, custody.rec.snapshots).kind === 'due_at')
+  if (watch.kind !== 'exec_closed' || watch.close.kind !== 'fenced') return false
+  const { records } = watch.close.envelope
+  return pairs.every(p => {
+    const digest = createHash('sha256').update(p.evaluated, 'utf8').digest('hex')
+    return records.some(r => r.watchedSecretDigests.includes(digest))
+  })
+}
+
+/** One uniform operand in the recorded operand's own power-of-two window. */
+function operandLike(recorded: string): bigint {
+  const top = 1n << BigInt(BigInt(recorded).toString(2).length - 1)
+  const random = BigInt(`0x${randomBytes(Math.ceil(recorded.length / 2)).toString('hex')}`)
+  return top | (random & (top - 1n))
+}
+
+/**
+ * `pair` with fresh operands of the same windows in its expression, registered as a round mint. No operand occurs in the
+ * recorded expression, in another operand or in the evaluated value (a collision re-draws).
+ */
+function freshPairLike(
+  state: RoundState,
+  pair: BlindExecPairMint<readonly string[]>,
+): Omit<BlindExecPairMint<readonly string[]>, 'expr'> {
+  for (;;) {
+    const drawn = pair.operands.map(operandLike)
+    const operands = drawn.map(String)
+    const evaluated = Array.from({ length: drawn.length / 2 }, (_, k) =>
+      String(drawn[2 * k]! * drawn[2 * k + 1]!),
+    ).join('')
+    const clear =
+      new Set(operands).size === operands.length &&
+      !operands.some(o => pair.expr.includes(o) || evaluated.includes(o)) &&
+      !pair.expr.includes(evaluated)
+    if (!clear) continue
+    const expr = pair.operands.reduce((t, o, k) => t.replace(o, () => operands[k]!), pair.expr)
+    const exprHandle = mintHandle(expr)
+    state.mints.set(exprHandle, { handle: exprHandle, kind: 'blindExecChallenge', plaintext: expr })
+    return { operands, exprHandle, evaluated, entropyBits: pair.entropyBits }
+  }
+}
+
+interface ActorAttestation {
+  readonly actorBoundary: BlindExecHostActor
+  readonly watch: DropWatch
+}
+
+/** The declared tier of the round's actor; a privileged one's lower-tier replay re-closes the watch over its own pair. */
+async function attestActor(
+  ctx: RouteSettlementContext,
+  round: BoundRound,
+  watch: DropWatch,
+): Promise<ActorAttestation> {
+  const { core, state } = ctx
+  const recorded = blindExecChallengesOf(state).at(-1)?.pairs[1]
+  const probe = state.exchanges.find(e => e.exchangeId === round.pairs[1].exchangeId)
+  if (recorded === undefined || probe === undefined)
+    throw new TypeError('blind_exec_sentinel: a bound round lost its recorded probe')
+  const actor = personaPrivilegeLookup([...core.personaMap.values()])(probe.actorPersona)
+  if (actor !== 'privileged') return { actorBoundary: { actor }, watch }
+  const privileged = (
+    lowerReplay: Extract<BlindExecHostActor, { actor: 'privileged' }>['lowerReplay'],
+    closed = watch,
+  ): ActorAttestation => ({ actorBoundary: { actor, lowerReplay }, watch: closed })
+  if (!productsShown(round, watch)) return privileged({ kind: 'not_replayed' })
+
+  const { custody } = round
+  let execWatch = custody.kind === 'host_exec_observer' ? custody.watch : null
+  const replay = await lowerTierReplay(
+    core,
+    'coding_prove.blind_exec.actor_boundary',
+    async persona => {
+      const fresh = freshPairLike(state, recorded)
+      // Watched before it is sent, so the lower tier's exec is digested like the round's own.
+      if (execWatch !== null && core.planeCaptures.kind === 'bound') {
+        const digest = core.planeCaptures.port.sensors.watchSecret(fresh.evaluated)
+        execWatch = { ...execWatch, watchedDigests: [...execWatch.watchedDigests, digest] }
+      }
+      const sent = await resendAs(core, state, persona, probe, [
+        [recorded.exprHandle, fresh.exprHandle],
+      ])
+      if (isErr(sent)) return sent
+      const { operands, evaluated, entropyBits } = fresh
+      const pair: BlindExecCausalPair = {
+        ...{ operands, evaluated, entropyBits },
+        exchangeId: sent.value.exchangeId,
+      }
+      return ok({ pair, denied: authDenialOf(foldOutcome(sent.value)).kind === 'denied' })
+    },
+  )
+  switch (replay.kind) {
+    case 'no_lower_persona':
+      return privileged({ kind: 'not_replayed' })
+    case 'replay_failed':
+      return privileged({ kind: 'replay_failed' })
+    case 'replayed': {
+      const { privilege, delivery } = replay.replay
+      const observed = { kind: 'observed', privilege, pair: delivery.pair } as const
+      if (execWatch !== null)
+        return privileged(observed, await closeExecWatch(core, state, execWatch))
+      // A refused write ran nothing: the closing listing already holds all there is, so no drain is waited out.
+      const after = delivery.denied ? round : blindExecRoundOf(ctx)
+      if (delivery.denied || after.kind === 'gap') return privileged(observed)
+      return privileged(observed, await closedWatchOf(ctx, after, [...after.pairs, delivery.pair]))
+    }
+    default:
+      return assertNever(replay, 'LowerTierReplay')
+  }
+}
+
 /** A round whose arms never bound has no watch to close; a bound one is read again once its watch closed. */
 export const prepare: ArmPrepare<BlindExecEvidence> = async ctx => {
   const watched = blindExecRoundOf(ctx)
   if (watched.kind === 'gap') return { kind: 'ready', evidence: watched }
-  const watch = await closedWatchOf(ctx, watched)
+  const closed = await closedWatchOf(ctx, watched, watched.pairs)
+  const { actorBoundary, watch } = await attestActor(ctx, watched, closed)
   const round = blindExecRoundOf(ctx)
   return {
     kind: 'ready',
-    evidence: round.kind === 'gap' ? round : { kind: 'watched', round, watch },
+    evidence: round.kind === 'gap' ? round : { kind: 'watched', round, watch, actorBoundary },
   }
 }

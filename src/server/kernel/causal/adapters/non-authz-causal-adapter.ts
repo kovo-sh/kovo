@@ -469,7 +469,7 @@ export interface BlindExecEvidence {
   readonly probe: CustodyArm
   /** The same sink fed the host literal control (sent before the probe). */
   readonly literalControl: CustodyArm
-  /** The `blind_exec` leaf input: attested channel, host challenge, literal control, channel observations. */
+  /** The `blind_exec` leaf input: attested channel, host challenge, literal control, observations, actor boundary. */
   readonly exec: BlindExecEffectInput
   readonly premises: readonly PremiseHandoff[]
 }
@@ -482,13 +482,13 @@ const LITERAL_CONTROL = all(
   ),
 )
 
-/** P2-2A6 blind-exec slot custody (each only vetoes; runs on the arms' sealed planes). */
+/** P2-2A6 blind-exec slot custody (each only vetoes; runs on the arms' sealed planes): the slot's expression, or why not. */
 function slotGate(
   p: FactEvidenceProjection,
   e: BlindExecEvidence,
   fragments: readonly string[],
   literal: string,
-): CausalAdapterFail | null {
+): CausalAdapterFail | { readonly ok: true; readonly expr: string } {
   const fam = 'blind_exec'
   const expr = blindExecSlotExpression(p, e.probe, e.literalControl, fragments, literal)
   if (expr === null)
@@ -500,7 +500,61 @@ function slotGate(
     )
   return bareArithmetic(expr, fragments)
     ? adapterMiss('causal_boundary_uncontrolled', fam, 'bare_arithmetic', 'bind_host_token')
-    : null
+    : { ok: true, expr }
+}
+
+/** FP-13: the lower tier's replay follows the literal control on the probe's own origin and operation. */
+const LOWER_REPLAY = all(
+  need({ kind: 'before', a: 'ctrl', b: 'lower' }, 'lower_replay_unordered'),
+  need(
+    { kind: 'same', a: 'probe', b: 'lower', axis: ['origin', 'operation'] },
+    'lower_replay_unbound',
+  ),
+)
+const SAME_ACTOR = need({ kind: 'same', a: 'probe', b: 'lower', axis: ['principal'] }, 'same_actor')
+
+/**
+ * Whether a privileged actor's `lowerReplay` is the sealed exchange it names: its span and planes are that arm's, another
+ * persona sent it, it carries the probe's slot expression `expr` with its own operands in place, and no other exchange
+ * of the ledger carried those operands. The rest of the request may differ (each persona binds its own credentials and
+ * anti-forgery token). The leaf already judged what the channel shows of it.
+ */
+function lowerReplaySealed(
+  p: FactEvidenceProjection,
+  e: BlindExecEvidence,
+  fragments: readonly string[],
+  expr: string,
+): boolean {
+  const b = e.exec.actorBoundary
+  if (b.actor !== 'privileged') return true
+  const lower = b.lowerReplay
+  if (lower.kind !== 'observed' || lower.challenge.kind !== 'host_minted') return false
+  const arm = sealedArmById(p, lower.probe.exchange.exchangeId)
+  const own = lower.challenge.fragments
+  if (arm === null || own.length !== fragments.length) return false
+  const [probe, ctrl, low] = [e.probe, e.literalControl, arm].map(a => a.fact.exchangeId)
+  const ctx = { arms: { probe: probe!, ctrl: ctrl!, lower: low! }, groups: {} }
+  return (
+    low !== probe &&
+    low !== ctrl &&
+    arm.fact.actorPersona !== null &&
+    arm.fact.actorPersona !== e.probe.fact.actorPersona &&
+    bindSealedArmSpans([arm], [lower.probe.exchange]) &&
+    requestPlanesSealed(p, arm, lower.probe.request) &&
+    obligationGate(p, LOWER_REPLAY, ctx, 'causal_boundary_uncontrolled') === null &&
+    // The same credentials under another persona's name are still the privileged actor.
+    obligationGate(p, SAME_ACTOR, ctx, 'causal_boundary_uncontrolled') !== null &&
+    requestCarries(
+      p,
+      arm,
+      fragments.reduce((t, f, k) => t.split(f).join(own[k]!), expr),
+    ) &&
+    p.facts.every(f => {
+      if (f.exchangeId === low) return true
+      const other = p.arm(f)
+      return other !== null && !own.some(t => requestCarries(p, other, t))
+    })
+  )
 }
 
 export function adaptBlindExec(
@@ -560,7 +614,16 @@ export function adaptBlindExec(
   // P2-2A6: the slot premise is judged on a discharged leaf (host-minted challenge and literal), so every leaf miss
   // keeps its own typed reason.
   if (!r.ok || ch.kind !== 'host_minted' || lit === '') return r
-  return slotGate(p, e, ch.fragments, lit) ?? r
+  const slot = slotGate(p, e, ch.fragments, lit)
+  if (!slot.ok) return slot
+  return lowerReplaySealed(p, e, ch.fragments, slot.expr)
+    ? r
+    : adapterMiss(
+        'causal_boundary_uncontrolled',
+        fam,
+        'privileged_actor_exec_only',
+        'bind_host_token',
+      )
 }
 
 // ---- sensitive_disclosure ----

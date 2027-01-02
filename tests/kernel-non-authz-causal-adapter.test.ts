@@ -455,7 +455,7 @@ function blind(o: BlindOpts = {}) {
   const [cs, ce] = o.ctrlSpan ?? ctrlStamps ?? [100, 110]
   const [ps, pe] = o.probeSpan ?? probeStamps ?? [200, 210]
   const exec: BlindExecEffectInput = {
-    channel: { kind: 'oob_listener' },
+    channel: { kind: 'fs_sentinel_drop', mount: { kind: 'writable' } },
     challenge: {
       kind: 'host_minted',
       fragments: [FRAG_A, FRAG_B],
@@ -476,6 +476,7 @@ function blind(o: BlindOpts = {}) {
       { kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: o.observedAtMs ?? 230 },
     ],
     observedUntilMs: o.observedUntilMs ?? 400,
+    actorBoundary: { actor: 'low' },
   }
   const e: BlindExecEvidence = {
     family: 'blind_exec',

@@ -239,7 +239,7 @@ const probePlanes = [`POST /render HTTP/1.1`, `{"template":"slot(${FRAG_A},${FRA
 const controlPlanes = [`POST /render HTTP/1.1`, `{"template":"${LITERAL}"}`]
 
 const blind = (over: Partial<BlindExecEffectInput> = {}): BlindExecEffectInput => ({
-  channel: { kind: 'oob_listener' },
+  channel: { kind: 'fs_sentinel_drop', mount: { kind: 'writable' } },
   challenge: {
     kind: 'host_minted',
     fragments: [FRAG_A, FRAG_B],
@@ -255,14 +255,15 @@ const blind = (over: Partial<BlindExecEffectInput> = {}): BlindExecEffectInput =
   },
   observations: [{ kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: 205 }],
   observedUntilMs: 400,
+  actorBoundary: { actor: 'low' },
   ...over,
 })
 
 describe('blind_exec causal effect', () => {
-  test('TP: the evaluated value reaches the listener after the probe; literal control silent', () => {
+  test('TP: the evaluated value reaches the drop dir after the probe; literal control silent', () => {
     const r = evaluateBlindExecEffect(blind())
     assert.equal(r.ok, true)
-    assert.ok(r.ok && r.channel === 'oob_listener' && r.observedAtMs === 205)
+    assert.ok(r.ok && r.channel === 'fs_sentinel_drop' && r.observedAtMs === 205)
   })
 
   test('TP: the evaluated value lands in a writable sentinel drop dir', () => {
