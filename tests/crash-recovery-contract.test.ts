@@ -438,7 +438,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
         assert.equal(coord.state, 'waiting', `non-terminal "${status}" resets working board member to waiting`)
         assert.equal(coord.activeAssignmentId, null)
         if (status === 'running' || status === 'paused' || status === 'budget_paused') {
-          assert.equal(storeBeforeRecover.worker(fx.parkedWorkerId).status, 'waiting_approval', `non-terminal "${status}" preserves parked approval worker`)
+          assert.notEqual(storeBeforeRecover.worker(fx.parkedWorkerId).status, 'waiting_approval', `non-terminal "${status}" leaves no worker waiting for an approval nobody gives`)
           assert.equal(storeBeforeRecover.worker(fx.unparkedWaitWorkerId).status, 'queued', `non-terminal "${status}" requeues unparked approval worker`)
         }
       }

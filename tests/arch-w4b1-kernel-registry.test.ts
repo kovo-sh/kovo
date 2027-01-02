@@ -202,11 +202,10 @@ test('W4-B1.8: R3-05 runtime immutability & ES private encapsulation of sealed T
   assert.equal(defaultTerminalOracleRegistry.sealed, true)
   assert.throws(() => defaultTerminalOracleRegistry.registerV8Family('economic_conservation', sentinelV8Handler('post-tamper')), TypeError)
 
-  // Handler Maps and budget ledger are ES #private fields — never exposed via reflection.
+  // Handler Maps are ES #private fields — never exposed via reflection.
   const ownNames = new Set(Object.getOwnPropertyNames(defaultTerminalOracleRegistry))
   assert.equal(ownNames.has('singleHopRules'), false)
   assert.equal(ownNames.has('v8Families'), false)
-  assert.equal(ownNames.has('defaultPublicnessReplayBudget'), false)
   assert.equal((defaultTerminalOracleRegistry as unknown as Record<string, unknown>).singleHopRules, undefined)
   assert.equal((defaultTerminalOracleRegistry as unknown as Record<string, unknown>).v8Families, undefined)
 
@@ -310,7 +309,7 @@ test('W4-B1.9: R3-05 monotonic guard blocks permissive extraTerminalOracles from
   assert.throws(() => createKernel({ extraTerminalOracles: { singleHopRules: [] } as never }), TypeError)
 })
 
-test('W4-B1.10: R3-05 composite oracleEvaluator cannot be hijacked and kernel instances isolate publicness budgets', () => {
+test('W4-B1.10: R3-05 composite oracleEvaluator cannot be hijacked and kernel instances share the sealed default registry', () => {
   const log = signedFactLog()
   const spoofEvaluator = {
     evaluate: () => ({ confirmed: true, kind: 'v8_family' as const, familyOrRule: 'dual_tenant_abac', reason: 'spoofed' }),
@@ -321,77 +320,11 @@ test('W4-B1.10: R3-05 composite oracleEvaluator cannot be hijacked and kernel in
     () => defaultTerminalOracleRegistry.evaluate(log, { kind: 'composite', receipt: {} }, { compositeOptions: { oracleEvaluator: spoofEvaluator } }),
     TypeError,
   )
-  const RECEIPT_ORIGIN = 'https://app.example.test'
 
-  // Two independent createKernel() instances sharing defaultTerminalOracleRegistry do not leak publicness replay counts.
   const k1 = createKernel()
   const k2 = createKernel()
   assert.equal(k1.terminalOracles, defaultTerminalOracleRegistry)
   assert.equal(k2.terminalOracles, defaultTerminalOracleRegistry)
-  const pubLog = new HostFactLog({ signingKey: SIGNING_KEY })
-  pubLog.recordExchange({
-    exchangeId: 'pub-ctl',
-    arm: 'control',
-    actor: 'member_a',
-    actorRole: 'member',
-    actorTenant: 'tenant-a',
-    method: 'GET',
-    origin: RECEIPT_ORIGIN,
-    pathAndQuery: '/v1/private/item-1',
-    status: 403,
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: '{"error":"forbidden"}',
-  })
-  pubLog.recordExchange({
-    exchangeId: 'pub-prb',
-    arm: 'probe',
-    actor: 'member_a',
-    actorRole: 'member',
-    actorTenant: 'tenant-a',
-    method: 'GET',
-    origin: RECEIPT_ORIGIN,
-    pathAndQuery: '/v1/private/item-1',
-    status: 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    rawResponseBody: '{"id":"item-1","tenant":"tenant-b","secret":"s1"}',
-  })
-  const pubReceipt = {
-    vulnClass: 'bola',
-    target: { origin: RECEIPT_ORIGIN, method: 'GET', pathAndQuery: '/v1/private/item-1' },
-    claimedDelta: 'publicness isolation test',
-    exchangeIds: ['pub-ctl', 'pub-prb'],
-    oobEventIds: [],
-    browserTraceIds: [],
-  }
-  let k1Probes = 0
-  let k2Probes = 0
-  // Exhaust default per-route cap (default 2) on k1 for runId='shared-run', then verify k2 still executes its own probe.
-  for (let i = 0; i < 4; i++) {
-    k1.evaluateTerminalOracle(
-      pubLog,
-      { kind: 'single_hop', receipt: pubReceipt },
-      {
-        runId: 'w4b1-shared-run',
-        publicnessReplayProbe: () => {
-          k1Probes++
-          return null
-        },
-      },
-    )
-  }
-  k2.evaluateTerminalOracle(
-    pubLog,
-    { kind: 'single_hop', receipt: pubReceipt },
-    {
-      runId: 'w4b1-shared-run',
-      publicnessReplayProbe: () => {
-        k2Probes++
-        return null
-      },
-    },
-  )
-  assert.ok(k1Probes >= 1, 'k1 should execute bounded publicness replay probes')
-  assert.equal(k2Probes, 1, 'k2 must have its own isolated publicness replay budget independent of k1')
 })
 
 test('W4-B1.11: R3-05 createKernelEnv freezes custom clocks and rejects hostile metadata/clock inputs', () => {

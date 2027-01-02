@@ -597,7 +597,7 @@ export function createSeamKernelPort(
   function persistProveArtifact(
     input: ProofScriptInput,
     findingId: string,
-    { receipt, settledClaim }: ProofScriptOutcome,
+    { receipt, settledClaim, antiForgeryWrites }: ProofScriptOutcome,
     artifacts: ProofArtifacts,
   ): PersistedProveArtifact | null {
     const persist = st.seam.swarmRuntime?.persistProveArtifact
@@ -612,6 +612,7 @@ export function createSeamKernelPort(
         personas,
         receipt,
         ...(settledClaim === undefined ? {} : { settledClaim }),
+        ...(antiForgeryWrites === undefined ? {} : { antiForgeryWrites }),
         createdAt: st.seam.hostRuntime.wallNow(),
       })
       const held = artifacts.get(findingId)

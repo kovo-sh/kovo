@@ -1,17 +1,14 @@
 /**
- * Remediation -> kernel and verify -> orchestration/worker DAG (Council 15 Phase 2B), static half of
- * `tests/dag-remediation-and-verify.test.ts`:
+ * Remediation -> kernel and verify -> orchestration/worker DAG (Council 15 Phase 2B):
  *
  * - `remediation/patch-workflow*.ts` keeps only type-only kernel edges;
  * - `verify/inline/exec-verify*.ts` adds no orchestration/worker/engine/app/remediation edge beyond the down-only
- *   residual pin;
- * - `core/ports/remediation-and-verify.ts` imports only shared/core.
+ *   residual pin.
  */
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 
 const REMEDIATION = 'src/server/remediation'
 const INLINE_VERIFY = 'src/server/verify/inline'
-const PORT = 'src/server/core/ports/remediation-and-verify.ts'
 const VERIFY_UPWARD: ReadonlySet<string> = new Set([
   'orchestration',
   'worker',
@@ -55,8 +52,7 @@ const siblings = (ctx: RepoInvariantContext, dir: string, prefix: string): strin
 
 export const invariant: RepoInvariant = {
   id: 'dag-remediation-and-verify',
-  description:
-    'patch-workflow keeps type-only kernel edges; exec-verify adds no upward edge; remediation-and-verify port is leaf',
+  description: 'patch-workflow keeps type-only kernel edges; exec-verify adds no upward edge',
   check(ctx) {
     const out: string[] = []
     const workflow = siblings(ctx, REMEDIATION, 'patch-workflow')
@@ -71,8 +67,6 @@ export const invariant: RepoInvariant = {
         if (VERIFY_UPWARD.has(e.layer) && !allowed.has(e.to))
           out.push(`${file} -> ${e.to} (${e.layer})`)
     }
-    for (const e of crossLayerEdges(ctx, PORT, out))
-      if (e.layer !== 'shared') out.push(`${PORT} -> ${e.to} (${e.layer})`)
     return out
   },
   fixtures: {
@@ -87,8 +81,6 @@ export const invariant: RepoInvariant = {
       [`${INLINE_VERIFY}/exec-verify.ts`]:
         "import { x } from '../../orchestration/exec-exchange.ts'\nexport const v = x\n",
       'src/server/orchestration/exec-exchange.ts': 'export const x = 1\n',
-      [PORT]: "import type { S } from '../../../shared/s.ts'\nexport type P = S\n",
-      'src/shared/s.ts': 'export type S = 1\n',
     },
     violating: {
       [`${REMEDIATION}/patch-workflow.ts`]:
@@ -97,7 +89,6 @@ export const invariant: RepoInvariant = {
       [`${INLINE_VERIFY}/exec-verify-replay.ts`]:
         "import type { Board } from '../../orchestration/board.ts'\nexport type B = Board\n",
       'src/server/orchestration/board.ts': 'export type Board = 1\n',
-      [PORT]: "import type { Board } from '../../orchestration/board.ts'\nexport type P = Board\n",
     },
   },
 }

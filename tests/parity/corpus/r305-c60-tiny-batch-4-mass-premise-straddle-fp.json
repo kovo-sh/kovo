@@ -2,7 +2,7 @@
   "id": "r305-c60-tiny-batch-4-mass-premise-straddle-fp",
   "side": "fp",
   "archetype": "r3-05-protocol-state-mass-assign-mint-straddle-fp",
-  "description": "C60-TINY-BATCH-4 R3-05 pin (authority_twin_mass_assign cross_tenant_reference). The host mint record carries only a completion seq, while the probe write carries prove-host [sentOrder, doneOrder] stamps: the mint seq precedes the probe's completion seq, but the probe may have been sent before the mint landed (the foreign object did not exist when the server accepted the reference). Pre-migration the kernel compared completion seqs and credited the premise; the sealed host-window order never orders a stamped probe against a bare seq. r305Pins carry the straddle variant (must reject with authority_twin_mass_assign_cross_tenant_unproven) plus the wholly unstamped confirming clean twin.",
+  "description": "C60-TINY-BATCH-4 R3-05 pin (authority_twin_mass_assign cross_tenant_reference). The host mint record carries only a completion seq, while the probe write carries prove-host [sentOrder, doneOrder] stamps: the mint seq precedes the probe's completion seq, but the probe may have been sent before the mint landed (the foreign object did not exist when the server accepted the reference). A foreign tenant's id stored in the writer's own field crosses no boundary, so the cross_tenant_reference kind is retired (KERNEL-AUDIT FP-10) and every such premise rejects with authority_twin_mass_assign_restricted_premise_missing. The clean twin confirms on a schema_read_only read_only premise for the same arms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state-mass-premise.ts",
@@ -256,7 +256,7 @@
         },
         "transcript": []
       },
-      "expectedRejectedBy": "authority_twin_mass_assign_cross_tenant_unproven"
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_missing"
     },
     {
       "id": "mint-before-unstamped-probe-clean-twin",
@@ -364,7 +364,7 @@
           "tenant": "tenant-a"
         },
         "restrictedFieldPremise": {
-          "kind": "cross_tenant_reference",
+          "kind": "schema_read_only",
           "hostVerified": true,
           "target": {
             "method": "PATCH",
@@ -373,14 +373,10 @@
           "fieldPath": [
             "orgId"
           ],
-          "mint": {
-            "canary": "kovo_org_7c1e9a42d5b3f0",
-            "ownerPersona": "victor",
-            "ownerTenant": "tenant-b",
-            "purpose": "victim_seed",
-            "mintedInExchangeId": "mint-1",
-            "mintedSeq": 0
-          }
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/UserUpdate/properties/orgId",
+          "file": "https://app.example.test/openapi.json",
+          "line": 42
         },
         "transcript": []
       }

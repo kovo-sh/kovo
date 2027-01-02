@@ -93,7 +93,7 @@ export interface SeamScanRuntimeOptions {
   /** The run's lab ext capture planes (physical sensor journal + exec observer fence); default: the cell's own. */
   readonly planeCaptures?: ProvePlaneCapturePort
   readonly seedTemplates?: readonly RuntimeWireTemplate[]
-  readonly capabilityTier?: 0 | 1 | 2 | 3
+  readonly capabilityTier?: 1 | 2 | 3
   readonly goal?: string
   readonly maxDurationMs?: number
   /** Shared listening canary broker (OOB custody tests); absent => a fresh per-cell broker. */

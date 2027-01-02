@@ -74,6 +74,7 @@ import { composeRunS0, freezeOpaqueS0, limitEstimateBytes } from './lab-fork-run
 import type { RunS0 } from './lab-fork-run-s0.ts'
 import { admissionMounts } from './lab-fork-shared-mounts.ts'
 import type { ForkFsSentinel } from './lab-fork-shared-mounts.ts'
+import { ensureLabHelperImage } from './lab-image-presence.ts'
 import { refusedSqliteOf } from './lab-fork-sqlite-check.ts'
 import { heldMountOf } from './lab-fork-stack-mounts.ts'
 import type { AttestedCleanS0Heap } from './vm/vm-clone-gates.ts'
@@ -268,6 +269,9 @@ interface ReadyStart<Facts> {
   readonly template: RunForkTemplate
 }
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
 const throwAll = (failures: readonly unknown[], message: string): void => {
   if (failures.length === 1) throw failures[0]
   if (failures.length > 1) throw new AggregateError(failures, message)
@@ -456,6 +460,13 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const { primaryMounts: mounts, hostOwnedMounts } = admission
     const { image: appImage, primary, primaryUser, externalBridgePeerIds } = target
     const helperImage = relayImageOf(this.#deps.relayImage)
+    // Before anything is paused or copied: every copy helper runs this image with `--pull=never`.
+    try {
+      await ensureLabHelperImage(metered.pod.docker, helperImage, runtimeConfigEnv(), signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      return unsettled('fork_helper_image_missing', messageOf(error))
+    }
     const opaque = await freezeOpaqueS0(metered, {
       ...{ runId, stack: plan.stack, mounts, databases, hostOwnedMounts, primaryUser },
       ...{ externalBridgePeerIds, mountCache: this.#mountCache, helperImage, signal },

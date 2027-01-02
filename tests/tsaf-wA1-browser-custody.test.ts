@@ -101,11 +101,9 @@ describe('browser_exec settles on the observed install, never an assumed one', (
 
   it('a chain pivot has no pre-plant clean twin on a page the binding never reached (0 FP)', async () => {
     const script = `
-      kovo.chain()
       const n = kovo.mint('browserExecNonce')
       ${CONTROL_VISIT('root', "'/notes/100'")}
       const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
-      kovo.hop(w)
       ${PROBE_VISIT('root', "'/notes/' + (await w.json()).id")}
     `
     const armed = await runPivot('raw', script)

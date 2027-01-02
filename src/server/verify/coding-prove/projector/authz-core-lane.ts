@@ -40,15 +40,7 @@ import {
   isTakeoverOpen,
   OPEN_TAKEOVER_MOVE,
 } from '../../policy-corroboration/credential-takeover-effect.ts'
-import type { KisJarTakeoverPlane } from '../../replay/kis-takeover-db-codecs.ts'
-import { jarTakeoverPlaneOf } from '../prove-auth-jar-takeover.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { evidenceFactLog } from '../prove-host-ports.ts'
-import { zeroMutationPostPlaneOf } from '../prove-post-read-bracket.ts'
-import { capsuleCustodyOf } from '../prove-prior-run-custody.ts'
-import type { KisZeroMutationPostPlane } from '../../replay/kis-zero-mutation-post-codec.ts'
-import type { KisUnfetchedListingPlane } from '../../replay/kis-unfetched-listing-codec.ts'
-import { unfetchedListingPlaneOf } from '../choreography/refuters.ts'
 import type { PriorRunGrant } from '../prove-prior-run-grants.ts'
 import { readbackAdviceLines, type ReadbackAdvice } from '../prove-rbac-next-witness.ts'
 import {
@@ -78,6 +70,7 @@ import { buildAuthzEffectInput, openReasonOf } from './authz-effect-input.ts'
 import { buildWireRbacInput } from './wire-rbac-input.ts'
 import type { JudgeBuffer } from './judge-buffer.ts'
 import { judgeKernelWithKis } from './kernel-kis-judge.ts'
+import { roundCapsuleCustodyOf, type RoundCapsuleCustody } from './round-capsule-custody.ts'
 
 export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
 
@@ -109,14 +102,11 @@ function openingHopsOf({ round, claim }: AuthzEffectInput): readonly AttestedExc
 
 /** One family's reading of the round: its build, to be judged by its core. */
 function readingOf(
-  core: ProveHostCore,
   round: AttestedRound,
   family: AuthzCoreFamily,
   priorRun: PriorRunReader,
-  planes: KisJarTakeoverPlane & KisZeroMutationPostPlane & KisUnfetchedListingPlane,
+  custody: RoundCapsuleCustody,
 ): AuthzCoreBuild<CoreJudge> {
-  const { actorPersona } = round.probe.ex
-  const custody = capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona, core.onCounter)
   const { identity } = custody.runGrantCustody
   const judged = <I extends { readonly claim: { readonly kind: CoreJudge['claimKind'] } }>(
     build: AuthzCoreBuild<I>,
@@ -135,7 +125,6 @@ function readingOf(
         capture: outcome => {
           const meta: KisAuthzCaptureMeta = {
             ...custody,
-            ...planes,
             exchanges: round.rawExchanges,
             priorRunGrants: priorRun().map(kisFactOf),
           }
@@ -459,11 +448,8 @@ export function settleOnAuthzCore(
       : keep()
   const round = sealAttestedRound(core, state)
   if (round === null) return stand()
-  const reading = readingOf(core, round, family, priorRun, {
-    ...jarTakeoverPlaneOf(state),
-    ...zeroMutationPostPlaneOf(state, round.probe.ex.exchangeId),
-    ...unfetchedListingPlaneOf(state, round.probe.ex.exchangeId),
-  })
+  const custody = roundCapsuleCustodyOf(core, state, round.probe.ex)
+  const reading = readingOf(round, family, priorRun, custody)
   const opened = (reason: PolicyOpenReason, readIntake: () => LiveIntake): RoundExecutionResult => {
     // The open policy is the served probe's; the refused write that landed is proved on the wire without it.
     if (provesRefusedWrite(standing)) {

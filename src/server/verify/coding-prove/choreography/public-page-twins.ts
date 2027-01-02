@@ -29,7 +29,7 @@ import { type NoAnswer, proveSendFailureOf } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import type { AnonControlLane, AnonControlSend } from './anon-control.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from './control-arm-builders.ts'
-import { sendWarmUp } from './csrf-surface-custody.ts'
+import { PAGE_VISIT_ACCEPT, sendWarmUp } from './csrf-surface-custody.ts'
 import { type GuestEntry, guestEntriesOf } from './guest-entry-pages.ts'
 import {
   madeUpTwinLaneOf,
@@ -292,7 +292,7 @@ async function walkEntryPage(
   // What a browser's first visit asks for, and the routing headers the target rejects every request without.
   const headers = asRawCallerHeaders({
     ...scriptAnonReplayHeaders(core, probe.actorPersona, {}),
-    accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+    accept: PAGE_VISIT_ACCEPT,
   })
   let dial: HopDial
   try {

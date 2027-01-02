@@ -414,6 +414,10 @@ function sameReadsOf({ rows }: AuthorityRecord, row: AuthorityRow): readonly Aut
   return rows.filter(r => r.forkId === row.forkId && askedKeyOf(r) === asked)
 }
 
+/** A cut answer counts. Only reads are asked: one of the flipped request, or one sent before any further write landed. */
+const isServedRow = ({ reading }: AuthorityRow): boolean =>
+  reading === 'served' || reading === 'served_unread'
+
 /** The recorded refusal of the read `row` asked to a caller without a credential, if none was ever served it. */
 function anonRefusalOf(record: AuthorityRecord, row: AuthorityRow): AuthorityRow | null {
   const anonymous = sameReadsOf(record, row).filter(r => r.isAnonymous)
@@ -458,7 +462,7 @@ function readOpenedOf(input: AuthorityGainInput, window: ReadWindow): AuthorityG
   const anon = anonRefusalOf(record, flip.first)
   const isThird = isThirdTo(input, flip.persona)
   const superior = sameReadsOf(record, flip.first).find(
-    r => !r.isAnonymous && r.reading === 'served' && isThird(r),
+    r => !r.isAnonymous && isServedRow(r) && isThird(r),
   )
   if (anon === null || superior === undefined) return null
   return {
@@ -484,7 +488,7 @@ function readWithdrawnOf(input: AuthorityGainInput, window: ReadWindow): Authori
   const next = landedWritesOf(record, forkId).find(w => placeOf(w.id) > placeOf(cause.id))
   const quiet = record.rows
     .slice(placeOf(cause.id) + 1, next === undefined ? undefined : placeOf(next.id))
-    .filter(r => r.forkId === forkId && !r.isAnonymous && r.reading === 'served')
+    .filter(r => r.forkId === forkId && !r.isAnonymous && isServedRow(r))
   const asked = askedKeyOf(first)
   const isThird = isThirdTo(input, persona)
   const superior = quiet.find(r => askedKeyOf(r) === asked && isThird(r))

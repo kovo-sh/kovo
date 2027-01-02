@@ -1,0 +1,163 @@
+{
+  "id": "r305-u02-review-late-setup-credit-before-baseline-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "economic-conservation-setup-write-before-baseline",
+  "description": "R3-05 review pin for U-02. A deposit is answered 200 and landed, by the run-wide host order, before the baseline wallet read was sent, but the read does not show its credit yet (the ledger posts late). A conserving transfer follows and the final read shows the deposit. Landing first does not prove that the baseline shows the effect, so the setup write stays an action and the window refuses it. Dropping it would report the late deposit as minted value.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/ir/transcript-entry.ts",
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A transfer raises the wallet total",
+    "impact": "Value minted by an internal transfer.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A transfer raises the wallet total"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_setup",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/1001/deposits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deposit_id\":\"dep-77\",\"ok\":true}",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 50,
+      "runSentOrder": 2,
+      "runDoneOrder": 3
+    },
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balances\":{\"checking\":0,\"savings\":0}}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150,
+      "runSentOrder": 5,
+      "runDoneOrder": 6
+    },
+    {
+      "id": "w_act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "checking",
+        "to": "savings",
+        "amount": 10
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250,
+      "runSentOrder": 8,
+      "runDoneOrder": 9
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/wallets/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"balances\":{\"checking\":90,\"savings\":10}}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350,
+      "runSentOrder": 11,
+      "runDoneOrder": 12
+    }
+  ],
+  "composite": {
+    "chainId": "R305_U02_REVIEW_LATE_SETUP_CREDIT_BEFORE_BASELINE_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_act",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "finalReadback": "w_fin"
+      }
+    },
+    "hostClocks": true
+  }
+}

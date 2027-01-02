@@ -118,7 +118,8 @@ export interface BrowserVisitRequest {
   session?: string
   sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup'
   csrfBind?: CsrfBind
-  runId?: string
+  /** The scan the visit belongs to; `null` only for a visit outside any scan. */
+  runId: string | null
   assignmentId?: string
   traceId?: string
   /** The one lab fork every hop of the visit dials (`BrokerHttpRequest.forkDial`); absent = the live target. */

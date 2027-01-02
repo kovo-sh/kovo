@@ -982,15 +982,14 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     const dialog = page.getByRole('dialog')
     await dialog.waitFor({ state: 'visible', timeout: 10_000 })
 
-    // Verify 3-card Scan mode picker exists with Passive / Supervised / Autonomous.
+    // The Scan mode picker offers exactly Passive and Supervised.
     const scanModeGroup = dialog.getByRole('radiogroup', { name: 'Scan mode' })
     await scanModeGroup.waitFor({ state: 'visible', timeout: 5_000 })
     const passiveCard = scanModeGroup.getByRole('radio', { name: /Passive Scan/ })
     const supervisedCard = scanModeGroup.getByRole('radio', { name: /Supervised Scan/ })
-    const autonomousCard = scanModeGroup.getByRole('radio', { name: /Autonomous Scan/ })
     await passiveCard.waitFor({ state: 'visible', timeout: 5_000 })
     await supervisedCard.waitFor({ state: 'visible', timeout: 5_000 })
-    await autonomousCard.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.equal(await scanModeGroup.getByRole('radio').count(), 2)
     assert.equal(await supervisedCard.getAttribute('aria-checked'), 'true', 'Supervised Scan must be selected by default')
     await assertLayoutGates(page, { label: 'New Run dialog', cta: dialog.getByRole('button', { name: 'Start run', exact: true }) })
 
@@ -1005,7 +1004,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
       0,
       'Separate 3-card Approval Policy picker must be removed',
     )
-    assert.equal(await dialog.getByRole('radiogroup').count(), 1, 'Only the single 3-card Scan mode radiogroup should exist')
+    assert.equal(await dialog.getByRole('radiogroup').count(), 1, 'Only the single Scan mode radiogroup should exist')
 
     // Start run and verify fast navigation to /runs/:runId in Scope Review with right-hand Coordinator <aside> hidden.
     const navStartedAt = Date.now()

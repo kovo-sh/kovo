@@ -217,7 +217,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
     // A real grant scope policy that targets only another origin: the broker's own scope check refuses the dial.
     const offPolicy: Grant = {
       ...grant(),
-      scopePolicy: { mode: 'staging_isolated', targetOrigins: ['https://other.lab'] },
+      scopePolicy: { mode: 'ephemeral_lab', targetOrigins: ['https://other.lab'] },
     }
     assert.equal(await codeOf(wireBroker(null), offPolicy), 'out_of_scope')
     assert.deepEqual(await codeOf(wireBroker('https://quota.other.lab/rate-limit')), {
