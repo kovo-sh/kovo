@@ -285,7 +285,7 @@ describe('sendBrokerProveHop -> recordBrokerExchange -> xff_ratelimit_bypass rou
   test('clean twin: a peer-socket limiter never confirms and passes attestation (0 FP)', async t => {
     const { res } = await brokeredRound(t, 'peer_socket', true)
     assert.equal(res.confirmed, false)
-    assert.equal(reasonOf(res), 'effect_policy_open', JSON.stringify(res))
+    assert.equal(res.reasonCode, 'effect_policy_open', JSON.stringify(res))
   })
 
   test('an exchange genuinely missing timestampMs still fails closed as xff_arm_unattested', async t => {

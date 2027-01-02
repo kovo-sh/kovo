@@ -156,7 +156,8 @@ describe('bare `kovo-run --prove` of the XFF rate-limit differential', () => {
         [302, 302, 429, 429, 429, 429, 429],
       )
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      // The XFF candidate settled, it was not skipped.
+      // The bare round leads with its first candidate's own reject; the XFF candidate settled too, it was not skipped.
+      assert.equal(out.reasonCode, 'missing_arms', JSON.stringify(out))
       assert.match(out.hint ?? '', /xff_ratelimit_bypass: effect_policy_open/)
     })
 
