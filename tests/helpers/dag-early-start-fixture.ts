@@ -126,8 +126,8 @@ interface Scenario {
   readonly launch?: 'dag' | 'single'
   /** The merge train of the run (say = the dispatcher's log), instead of the scripted `git merge`. */
   readonly mergeTrain?: (say: (line: string) => void) => Rec
-  /** Stands in for the `--promote-main` merge-stream.sh child. */
-  readonly mergeSpawnSync?: (cmd: string, args: string[]) => Rec
+  /** Receives the run's SIGTERM / SIGINT. */
+  readonly signalTarget?: EventEmitter
 }
 
 export const writes =
@@ -301,8 +301,7 @@ export async function run(f: Fixture, s: Scenario) {
     stderr,
     runBatch,
     mergeTrain,
-    ...(s.mergeSpawnSync ? { mergeSpawnSync: s.mergeSpawnSync } : {}),
-    signalTarget: new EventEmitter(),
+    signalTarget: s.signalTarget ?? new EventEmitter(),
   })
   const log = `${lines.join('\n')}\n${summary}`
   return { code, log, lines, events, enqueued, bases, summary }
