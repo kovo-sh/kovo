@@ -7,7 +7,9 @@ import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { keyPlace, keyReceived, keyReceivedText, withReceivedKey } from './model-key-state.mjs'
-import { aKey, askedPlace, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
+import {
+  aKey, askedPlace, placeOfCall, samePlace, wantedPlace, withAskedPlace, withoutAnyWish,
+} from './model-providers.mjs'
 import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord, signInNow } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
 import { withCreditWarning } from './model-credit.mjs'
@@ -60,7 +62,7 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import {
   declineWaitingKey, emitRunningAndKey, keepGivenKey, keptKeyOutcome, keyAhead, keyStanding, lostKeyWarnings, modelKeyStep,
-  wantsOtherKey,
+  settleRegionWish, wantsOtherKey,
 } from './setup-kept-key.mjs'
 import { proxyNote } from './preflight.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
@@ -247,7 +249,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     }
     let typed = null
     if (flags['key-prompt']) {
-      const place = wantedPlace(stateOfCall())
+      const place = placeOfCall(flags, stateOfCall())
       const got = await deps.promptKey(place)
       if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, home, got, place)
       // From here on the typed key takes the exact `--key-stdin` path.
@@ -422,7 +424,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // A new wish: a key of that provider that was passed over before counts again.
     if (!samePlace(asked, wantedPlace(state))) state = { ...state, passedKeys: [] }
     saveSetupState(home, (state = withAskedPlace(state, asked)))
-    movePendingKey(home, asked)
+    movePendingKey(home, placeOfCall(flags, state))
   }
   if (flags['found-key'] === 'no') state = await declineWaitingKey(ctx, home, state, deps)
   // No agent has driven setup: a terminal `--key-prompt` goes on through the later steps like plain `kovo setup`.
@@ -433,6 +435,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // A browser sign-in listener an earlier call started has no one to wait for.
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
+    saveSetupState(home, (state = withoutAnyWish(state)))
   }
   // A key kept since is newer than a recorded "Later".
   const keyChoice = keyReceived(home) ? 'ask' : modelKeyChoice(flags, state)
@@ -748,6 +751,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   /** Save a key after its step has passed. @returns the answer that ends this call, or null once the key is saved */
   const redoKey = async () => {
     const kept = pendingKeyRecord(home)
+    // The key can come in a later call. Setup can have noted that very region, and the dashboard has moved the model since.
+    const wish = flags['model-region'] === undefined ? null : askedPlace(flags, state)
+    if (wish !== null) saveSetupState(home, (state = { ...state, modelProvider: wish }))
     const outcome = await takeKey(FINISH_MODEL_KEY, false)
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, home, state, outcome)
@@ -764,6 +770,10 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (isPassed(state.steps.model_key) && (hasNewKey || (await wantsOtherKey(ctx, home, state, flags, deps, keyNotKnown)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
+  } else if (state.modelProvider !== undefined) {
+    const settled = await settleRegionWish(ctx, home, state, deps)
+    if (settled.state !== state) saveSetupState(home, (state = settled.state))
+    tellLabWarnings(settled.warnings)
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')

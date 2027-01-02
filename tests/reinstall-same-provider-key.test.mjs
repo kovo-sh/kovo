@@ -54,7 +54,7 @@ async function reinstalled(t, id) {
   const done = await pipe(FIRST, '--app-current', '--model-provider', id)
   assert.equal(done.data.complete, true, done.stdout)
   const { endpoint, model } = MODEL_PROVIDERS.find(other => other.id !== id)
-  const added = { providerId: 'p', enabled: true }
+  const added = { providerId: 'p', enabled: true, region: 'any' }
   models.push(
     { ...added, id: 'own', name: 'Mine', endpoint: 'https://models.example.test/v1', model: 'm' },
     { ...added, id: 'failover', name: 'Failover', endpoint, model },
