@@ -31,6 +31,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 const LIMIT = 6
 const PATH = '/api/search?q=kovo'
@@ -162,7 +163,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
         })
       : await broker.executeHttp(brokerRequest, grant, signal).then(
           response => (
-            factLog.recordBrokerExchange(exchangeId, brokerRequest, response),
+            factLog.recordBrokerExchange(exchangeId, brokerRequest, kernelExchangeOf(response)),
             {
               ...response,
               headers: response.respHeaders,

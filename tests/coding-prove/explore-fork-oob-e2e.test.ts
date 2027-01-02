@@ -3,7 +3,8 @@
  * dial, a real `CanaryBroker` and loopback servers for the live target, its fork and a second approved origin. Each server
  * fetches a posted URL as the containers a case names, under the host-signed preamble the lab's egress sink injects.
  *
- *   - The app or a sibling worker of the round's own fork lands, also once an explicit `kovo.fork()` is over.
+ *   - A sibling worker of the round's own fork lands, also once an explicit `kovo.fork()` is over; its app, on a real copy:
+ *     `seam-private-copy-to-proof.test.ts`.
  *   - Another fork or the live stack never answers for a forked exchange, and stays counted.
  *   - Without a sink that names the fork's senders, or without a lab relay, silence is said to prove nothing.
  *   - A hop of the same round to a second approved origin stays on the live target, whose containers answer for it.
@@ -136,20 +137,6 @@ const SILENT = { kind: 'minted_silent', liveCount: 1 } as const
 const CREDITED = { kind: 'credited' } as const
 
 describe('an explore round on a booted lab fork', () => {
-  test("TP-1: the callback of the fork's app lands on the exchange that carried it", async t => {
-    const r = await explore(t, { forkSenders: [P1], oobPeers: FORK_A }, () => importAt('/import'))
-    assert.equal(r.atFork.length, 1)
-    const { digest, oobCredit, unadmittedOobCallbacks } = r.sensors
-    assert.ok(digest.oob.kind === 'landed', JSON.stringify(digest.oob))
-    assert.deepEqual(
-      digest.oob.hits.map(h => h.exchangeId),
-      r.ids,
-    )
-    assert.deepEqual([oobCredit, unadmittedOobCallbacks], [CREDITED, 0])
-    assert.match(r.text, /^ {2}oob: callback landed for #1 \(\w+\)$/m)
-    assert.doesNotMatch(r.text, /not evidence of silence|does not admit/)
-  })
-
   test("TP-2: a sibling worker's callback still lands once an explicit kovo.fork() is over", async t => {
     const script = `await kovo.fork(async () => { ${importAt('/import')} })`
     const r = await explore(t, { forkSenders: [S1], oobPeers: FORK_A }, () => script)

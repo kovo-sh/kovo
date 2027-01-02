@@ -77,6 +77,7 @@ import {
   createForkRoleWitnessPort,
   createRoleWitnessPort,
   reportPreflightRefusal,
+  rejectTelemetryOf,
   reportSeamVerdict,
   seamKernelSnapshotPort,
   seamVerdictPathOf,
@@ -219,6 +220,11 @@ function allRoundIds(outcome: ProofScriptOutcome, key: 'exchangeIds' | 'oobEvent
   })
   return [...new Set(ids)]
 }
+
+/** The exchanges the deciding round of a confirmation cites (`[]`: a rejection, or a receipt that cites none). */
+const citedExchangesOf = (outcome: ProofScriptOutcome): readonly string[] => [
+  ...receiptExchangeIdsOf(confirmingRound(outcome)),
+]
 
 /** The run FindingSink's answer to one host-confirmed receipt: its finding id, or the structured refusal code. */
 type HostReceiptPersistence =
@@ -450,11 +456,21 @@ export function createSeamKernelPort(
           reasonCode: settled.reasonCode ?? null,
           failedStage: settled.failedStage ?? 'kernel_prove',
           findingId: settled.receiptId ?? null,
-          witnessKind: settled.confirmed ? null : (settled.rejectionFacts?.witness?.kind ?? null),
+          reject: rejectTelemetryOf(settled),
         },
         unroutable
           ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-          : seamVerdictPathOf(settled, probeExchangeId, verdicts.kis),
+          : seamVerdictPathOf(
+              settled,
+              {
+                kind: 'kernel',
+                probeExchangeId,
+                proofExchanges: settled.confirmed
+                  ? citedExchangesOf(head!.outcome)
+                  : (decisive.hostGap?.claims.transcript ?? citedExchangesOf(outcome)),
+              },
+              verdicts.kis,
+            ),
         route,
       )
     for (const c of additional) reportAdditionalClaim(c)
@@ -511,9 +527,10 @@ export function createSeamKernelPort(
       'agent_prove',
       {
         ...{ confirmed, oracle, reasonCode: reasonCode ?? null },
-        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null, witnessKind: null },
+        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null },
+        reject: rejectTelemetryOf(outcome),
       },
-      { kind: 'kernel', probeExchangeId },
+      { kind: 'kernel', probeExchangeId, proofExchanges: citedExchangesOf(outcome) },
       outcomeTargetRouteOf(factLog, outcome, probeExchangeId),
     )
   }

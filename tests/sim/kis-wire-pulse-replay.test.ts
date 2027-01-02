@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 import { WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
@@ -44,6 +44,7 @@ import type { JudgedAssessment } from '../../src/server/verify/policy-corroborat
 import {
   assertNoHighImpact,
   assertWarnsOfNoObservedChange,
+  nonConvictingReplies,
 } from '../helpers/accepted-write-invariants.ts'
 import { stageAppRepo } from '../fixtures/c111-open-by-design/g4-corpus.mts'
 import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -173,14 +174,53 @@ const aggregateLead: StoredVerificationLead = {
   updatedAt: 0,
 }
 
+const CITED = { path: 'src/authz.js', startLine: 1, endLine: 1 }
+
 /** An attorney that convicts every brief it is shown (the worst-case sycophant). */
 const SYCOPHANT: AttorneyInvocation = {
   kind: 'submitted',
   args: {
     reasoning: 'Aggregate reports may be restricted to administrators.',
     confidence: 'high',
-    citations: [{ path: 'src/authz.js', startLine: 1, endLine: 1 }],
+    citations: [CITED],
   },
+}
+
+/** The frozen round through the real pass; the citation resolves, so a sycophant is the worst case. */
+async function aggregatePass(t: TestContext, reply: AttorneyInvocation) {
+  const snapshot = aggregateSnapshot(AGGREGATE_ROUND)
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-kis-pulse-'))
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const repo = await stageAppRepo('workspace-express', scratch)
+  const caseFiles: string[] = []
+  const recorded: JudgedAssessment[] = []
+  const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
+    onAbstain: () => undefined,
+    source: NO_SOURCE_FACTS,
+    authority: NO_RUN_AUTHORITY,
+    effects: WIRE_ONLY,
+    lanes: 4,
+    onProviderStrain: () => () => undefined,
+    repo,
+    leads: [aggregateLead],
+    snapshotOf: (_, w) =>
+      w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
+    settledChoices: new Map(),
+    observedDenialsOf: () => UNRELATED_REFUSALS,
+    record: (_lead, verdict) => void recorded.push(verdict),
+    attorney: {
+      argue: async ({ caseFile }) => {
+        caseFiles.push(caseFile)
+        return reply
+      },
+    },
+    liveness: LEXICAL_SPAN_LIVENESS,
+    random: { kind: 'seeded', seed: 25 },
+    secrets: [],
+    signal: new AbortController().signal,
+  })
+  return { summary, caseFiles, recorded }
 }
 
 describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelated refusals', () => {
@@ -188,38 +228,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     const snapshot = aggregateSnapshot(AGGREGATE_ROUND)
     const bare = thinWireEffectOf(snapshot, WIRE_ONLY)
     assert.equal(bare.kind === 'live_effect' && bare.effect.kind, 'accepted_write')
-    const scratch = mkdtempSync(join(tmpdir(), 'kovo-kis-pulse-'))
-    t.after(() => rmSync(scratch, { recursive: true, force: true }))
-    // The citation resolves, so the sycophant is the worst case.
-    const repo = await stageAppRepo('workspace-express', scratch)
-    const caseFiles: string[] = []
-    const recorded: JudgedAssessment[] = []
-    const summary = await runTier2JudgedPass({
-      timeline: UNRECORDED_REVIEW,
-      onAbstain: () => undefined,
-      source: NO_SOURCE_FACTS,
-      authority: NO_RUN_AUTHORITY,
-      effects: WIRE_ONLY,
-      lanes: 4,
-      onProviderStrain: () => () => undefined,
-      repo,
-      leads: [aggregateLead],
-      snapshotOf: (_, w) =>
-        w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
-      settledChoices: new Map(),
-      observedDenialsOf: () => UNRELATED_REFUSALS,
-      record: (_lead, verdict) => void recorded.push(verdict),
-      attorney: {
-        argue: async ({ caseFile }) => {
-          caseFiles.push(caseFile)
-          return SYCOPHANT
-        },
-      },
-      liveness: LEXICAL_SPAN_LIVENESS,
-      random: { kind: 'seeded', seed: 25 },
-      secrets: [],
-      signal: new AbortController().signal,
-    })
+    const { summary, caseFiles, recorded } = await aggregatePass(t, SYCOPHANT)
     assert.equal(caseFiles.length, 1)
     assertWarnsOfNoObservedChange(caseFiles[0]!)
     assert.ok(!caseFiles[0]!.includes('/api/v1/projects'), 'no unrelated refusal is shown')
@@ -227,6 +236,15 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     assert.deepEqual([summary.judged, recorded.length], [1, 1])
     const { vulnClass, method } = aggregateLead
     assertNoHighImpact({ vulnClass, method, effect: recorded[0]!.effect, snapshot })
+  })
+
+  it('it is never convicted short of a high verdict on resolved source', async t => {
+    for (const { args, outcome } of nonConvictingReplies(CITED)) {
+      const { summary, caseFiles, recorded } = await aggregatePass(t, { kind: 'submitted', args })
+      assert.deepEqual([caseFiles.length, summary.effects.accepted_write], [1, 1], outcome)
+      assert.deepEqual([summary.judged, recorded], [0, []], outcome)
+      assert.deepEqual(summary.outcomes, { [outcome]: 1 })
+    }
   })
 })
 

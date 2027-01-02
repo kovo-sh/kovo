@@ -30,7 +30,7 @@ import { settleUniversalSet } from '../src/server/verify/coding-prove/choreograp
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { grantReadingOf } from './helpers/earlier-grants.ts'
+import { grantReadingOf, shownEventsOf } from './helpers/earlier-grants.ts'
 import {
   crossScript,
   ONE_WORKSPACE,
@@ -177,7 +177,9 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/settings'))`,
     })
     assert.equal(r.out.confirmed, false, r.why)
     assert.match(r.header, /^SEALED \[policy_sealed\] effect_policy_open /, r.why)
-    const shown = r.rows.flatMap(({ snapshot }) => grantReadingOf(snapshot).shown?.events ?? [])
+    const shown = r.rows.flatMap(({ snapshot }) =>
+      shownEventsOf(snapshot, grantReadingOf(snapshot).shown),
+    )
     assert.ok(shown.includes('PUT /api/members/usr_mia_41c7/role -> 200'), JSON.stringify(shown))
   })
 
@@ -291,7 +293,7 @@ describe('the run port stores every open AuthZ claim of a round once', () => {
         return { id: row.id, snapshot: read.snapshot }
       })
       reader.dispose()
-      const linked = kis.linkage.linkOf(claims.probe, false)
+      const linked = kis.linkage.linkOf(claims.probe, false, [])
       await kis.close()
       return { rows, linked, probe: claims.probe, folded: counts.get(CROSS_ORACLE) ?? 0 }
     } finally {

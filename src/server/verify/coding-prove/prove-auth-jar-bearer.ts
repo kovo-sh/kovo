@@ -26,6 +26,7 @@
 import { createHash } from 'node:crypto'
 import {
   type RedeemedForkScope,
+  type RedeemedTokenRegistration,
   redeemedForkScopeOf,
 } from '../../boundary/transport/broker-redeemed-tokens.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
@@ -50,6 +51,7 @@ import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { readPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { isWholeOkStatus } from '../../protocol/wire-outcome.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import { forkDialWireOf } from './prove-fork-universe.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import { maskHopResponse, type HopResponseCarriers } from './prove-hop-vault-secrets.ts'
@@ -70,6 +72,58 @@ export type JarBearerGap =
   | 'minted_bearer_not_fresh'
   | 'minted_bearer_prefix_unread'
   | 'minted_bearer_custody_refused'
+
+/** Why the host may not hold a served token (closed): each counts on its own. */
+export type BearerCustodyCause =
+  /** The leaf holds a placeholder: the host already masked a secret of the run in it. */
+  | 'leaf_masked'
+  | 'leaf_length_out_of_bounds'
+  /** No single value the jar's scheme can send. */
+  | 'leaf_off_grammar'
+  /** The transport owns no run broker. */
+  | 'broker_unavailable'
+  /** The run's retired-credential custody overflowed, so no value is provably fresh. */
+  | 'custody_saturated'
+  | 'registration_scope_invalid'
+  /** The run's registered-token ceiling was reached. */
+  | 'token_ceiling_reached'
+  /** The value is a credential the run holds for a persona. */
+  | 'run_credential'
+  /** The value registered, but the broker binds no atom for it: a `key:secret` pair whose secret the run holds. */
+  | 'bind_refused'
+
+/** A token that is not held: why, and for a custody refusal which cause. */
+export type JarBearerRefusal =
+  | {
+      readonly kind: 'refused'
+      readonly reason: Exclude<JarBearerGap, 'minted_bearer_custody_refused'>
+    }
+  | {
+      readonly kind: 'refused'
+      readonly reason: 'minted_bearer_custody_refused'
+      readonly cause: BearerCustodyCause
+    }
+
+const custodyRefusal = (cause: BearerCustodyCause): JarBearerRefusal => ({
+  kind: 'refused',
+  reason: 'minted_bearer_custody_refused',
+  cause,
+})
+
+/** Why the broker bound no atom for a token it was just asked to register. */
+function unboundCauseOf(registration: RedeemedTokenRegistration): BearerCustodyCause {
+  switch (registration.kind) {
+    case 'custody_saturated':
+      return 'custody_saturated'
+    case 'invalid_scope':
+      return 'registration_scope_invalid'
+    case 'registered':
+      if (registration.clipped > 0) return 'token_ceiling_reached'
+      return registration.refused > 0 ? 'run_credential' : 'bind_refused'
+    default:
+      return assertNever(registration)
+  }
+}
 
 /** The request header a jar's token rides in. */
 export interface JarBearerHeaderSpec {
@@ -102,7 +156,7 @@ export function jarBearerHeaderSpecOf(
 /** What one jar hop's `bearer` leaf settled as; a hop that served no token has no outcome. */
 export type JarBearerOutcome =
   | { readonly kind: 'minted'; readonly valueHmac: WireBindingHmac }
-  | { readonly kind: 'refused'; readonly reason: JarBearerGap }
+  | JarBearerRefusal
 
 /**
  * Where the bearer a jar rides was minted. `minted_bearer`: a `kovo.jar({ bearer, from })` token, by the recorded
@@ -148,7 +202,7 @@ interface HeldBearer {
 type LeafReading =
   | { readonly kind: 'none' }
   | { readonly kind: 'token'; readonly token: string }
-  | { readonly kind: 'refused'; readonly reason: JarBearerGap }
+  | JarBearerRefusal
 
 const NO_LEAF: LeafReading = Object.freeze({ kind: 'none' })
 
@@ -264,30 +318,53 @@ function token68Under(scheme: string, value: string): string | null {
 }
 
 /**
- * The token a leaf holds, or `null` when the broker would never admit it. Under a scheme it is a token68, and some logins
+ * The token a leaf holds, or why the broker would never admit it. Under a scheme it is a token68, and some logins
  * serve the whole header value (`Bearer x`). With no scheme it is the whole leaf (`key:secret`), unless the host masked a
  * part of it.
  */
-function sendableTokenOf(leaf: string, scheme: string | null): string | null {
+function sendableTokenOf(
+  leaf: string,
+  scheme: string | null,
+): { readonly kind: 'token'; readonly token: string } | JarBearerRefusal {
   const bare = isVisibleAscii(leaf) && !holdsPlaceholder(leaf) ? leaf : null
   const token =
     scheme === null
       ? bare
       : (token68Under(scheme, leaf) ?? token68Under(scheme, `${scheme} ${leaf}`))
   const { minLeafChars, maxLeafChars } = EPHEMERAL_TOKEN_SCAN_BUDGETS
-  return token === null || token.length < minLeafChars || token.length > maxLeafChars ? null : token
+  if (token === null)
+    return custodyRefusal(holdsPlaceholder(leaf) ? 'leaf_masked' : 'leaf_off_grammar')
+  return token.length < minLeafChars || token.length > maxLeafChars
+    ? custodyRefusal('leaf_length_out_of_bounds')
+    : { kind: 'token', token }
 }
 
-/** Live counters: a jar's token was held, or refused for `reason`. */
-export const countBearerOutcome = (
+/** Why `from` names no exchange that mints a token this jar may hold (closed). */
+export type MintSourceGap =
+  | 'from_not_round_response'
+  | 'from_safe_method'
+  | 'from_carried_vault_secret'
+  | 'from_persona_signed_in_jar'
+  | 'minted_bearer_universe_split'
+
+/** A refusal of `kovo.jar({ bearer, from })` itself, before any token was read (`prove-auth-jar-mint-source.ts`). */
+export interface MintSourceRefusal {
+  readonly kind: 'refused'
+  readonly reason: MintSourceGap
+}
+
+/** Live counters: a jar's token was held, or refused for `reason` (a custody refusal: for its cause). */
+export function countBearerOutcome(
   core: Pick<ProveHostCore, 'onCounter'>,
-  outcome: { readonly kind: 'minted' } | { readonly kind: 'refused'; readonly reason: string },
-): void =>
-  core.onCounter?.(
-    outcome.kind === 'minted'
-      ? 'coding_prove.auth_jar.bearer_minted'
-      : `coding_prove.auth_jar.bearer_refused.${outcome.reason}`,
-  )
+  outcome: { readonly kind: 'minted' } | JarBearerRefusal | MintSourceRefusal,
+): void {
+  if (outcome.kind === 'minted') return core.onCounter?.('coding_prove.auth_jar.bearer_minted')
+  const why =
+    outcome.reason === 'minted_bearer_custody_refused'
+      ? `${outcome.reason}.${outcome.cause}`
+      : outcome.reason
+  core.onCounter?.(`coding_prove.auth_jar.bearer_refused.${why}`)
+}
 
 /** One jar's minted-bearer custody (module doc). It is dropped with its jar at round end. */
 export class JarBearerCustody {
@@ -438,10 +515,7 @@ export class JarBearerCustody {
     this.#mask(leaf)
     if (!isWholeOkStatus(status) || status === 206 || carriesBrokerCutMark(res.headers))
       return { kind: 'refused', reason: 'mint_not_whole_2xx' }
-    const token = sendableTokenOf(leaf, this.scheme)
-    return token === null
-      ? { kind: 'refused', reason: 'minted_bearer_custody_refused' }
-      : { kind: 'token', token }
+    return sendableTokenOf(leaf, this.scheme)
   }
 
   #tokenAt(json: unknown): string | null {
@@ -468,7 +542,7 @@ export class JarBearerCustody {
     if (reading.kind === 'token' && reading.token === this.#held?.token) return
     const outcome: JarBearerOutcome =
       reading.kind === 'refused'
-        ? { kind: 'refused', reason: reading.reason }
+        ? reading
         : this.#hold(
             core,
             session,
@@ -493,7 +567,8 @@ export class JarBearerCustody {
     token: string,
     allowUnreadPrefix: boolean,
   ): JarBearerOutcome {
-    const refused = (reason: JarBearerGap): JarBearerOutcome => ({ kind: 'refused', reason })
+    type PrefixGap = Exclude<JarBearerGap, 'minted_bearer_custody_refused'>
+    const refused = (reason: PrefixGap): JarBearerOutcome => ({ kind: 'refused', reason })
     const factLog = evidenceFactLog(core.evidence)
     const facts = factLog?.orderedExchanges() ?? []
     const mint = facts.find(f => f.exchangeId === exchangeId)
@@ -505,11 +580,11 @@ export class JarBearerCustody {
     const needles = forms(token)
     if (carriesAny(requestTexts(mint), needles)) return refused('minted_bearer_request_echo')
     const port = core.wire.redeemedTokens
-    if (port.kind === 'unavailable') return refused('minted_bearer_custody_refused')
+    if (port.kind === 'unavailable') return custodyRefusal('broker_unavailable')
     const prior = facts.filter(
       f => f.exchangeId !== exchangeId && dispatches.dispatchedAfterSeq(f) < mint.seq,
     )
-    const prefixGapOf = (hmacs: readonly WireBindingHmac[]): JarBearerGap | null => {
+    const prefixGapOf = (hmacs: readonly WireBindingHmac[]): PrefixGap | null => {
       const prefix = prefixBeforeMint(dispatches, prior, mintedOn, needles, hmacs)
       if (prefix === 'carried') return 'minted_bearer_not_fresh'
       return prefix === 'unread' && !allowUnreadPrefix ? 'minted_bearer_prefix_unread' : null
@@ -517,12 +592,12 @@ export class JarBearerCustody {
     const textGap = prefixGapOf([])
     if (textGap !== null) return refused(textGap)
     const digest = createHash('sha256').update(token, 'utf8').digest('hex')
-    port.register(session, origin, [digest], forkScope)
+    const registration = port.register(session, origin, [digest], forkScope)
     const boundAs = (scheme: string | null): WireBindingHmac | null =>
       port.bindBearer(session, origin, token, forkScope, scheme)
     // `null` whenever the registration was refused: a vault value, a clipped digest or saturated custody.
     const valueHmac = boundAs(this.scheme)
-    if (valueHmac === null) return refused('minted_bearer_custody_refused')
+    if (valueHmac === null) return custodyRefusal(unboundCauseOf(registration))
     // The bindings also find a request that carried the token only as a credential the host masked. An HMAC covers the
     // whole header value, so the token is looked for as a bearer and alone too, not only as this jar sends it.
     const atomHmacs = [valueHmac, boundAs('Bearer'), boundAs(null)].filter(h => h !== null)

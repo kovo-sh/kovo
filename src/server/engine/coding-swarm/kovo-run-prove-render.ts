@@ -25,7 +25,8 @@ export type ProveExampleCard =
  * Session-scoped prove recipes: the FIRST rejection of an (oracle, mode) whose settlement reported missing roles
  * (`expectedRoles.missing`) carries the one-line registry recipe; later misses of the same contract do not repeat the
  * recipe (bounded by the registry's mode count). The missing-roles guidance itself is never suppressed: every miss
- * renders its `roles:` line and persists it in `p<N>.json` (`proveDiagnosticsOf`).
+ * renders its `roles:` line and persists it in `p<N>.json` (`proveDiagnosticsOf`). A faulted round (a thrown
+ * script) reports no role contract, so it never uses up the recipe.
  */
 export class KovoRunRecipeCards {
   private readonly carded = new Set<string>()

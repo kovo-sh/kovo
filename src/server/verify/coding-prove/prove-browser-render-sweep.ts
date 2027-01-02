@@ -30,14 +30,13 @@
  *
  * Every sweep visit is armed with the round's host-minted `browserExecNonce` (`RenderSweepHost.attestationNonce`), so a
  * swept render carries the C-8 attestor facts (`armedVisitFactsOf`) the `browser_exec` settlement shapes into the
- * untouched kernel. The production port (`scopedRenderSweepPort`) rides `ScopedBrowserRuntime` with a pre-send WireTap
+ * untouched kernel. The production port (`prove-browser-render-sweep-port.ts`) rides `ScopedBrowserRuntime` with a pre-send WireTap
  * request guard (`BrowserRequestGuard`), so a refused request never reaches the target.
  */
 import type {
   RuntimeBrowserHydration,
   RuntimeBrowserSubresources,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type {
   BrowserRequestGuard,
   BrowserWireGuardEvent,
@@ -52,7 +51,7 @@ import {
 } from './prove-run-render-targets.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { assertNever } from '../../run-status.ts'
-import { armedVisitFactsOf, type ArmedVisitFacts } from './prove-browser.ts'
+import type { ArmedVisitFacts } from './prove-browser.ts'
 import {
   bindPlantingWriteViewer,
   findHandlePlantingWrites,
@@ -60,7 +59,7 @@ import {
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 import {
   browserPrincipalOf,
-  distinctPrincipals,
+  signedInViewerOf,
   type BrowserCredentialOf,
   type BrowserPrincipal,
 } from './prove-browser-principal.ts'
@@ -69,7 +68,6 @@ import { unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
 import {
   countDroppedTwin,
   countReusedTwin,
-  thrownVisitCauseOf,
   type VisitFailureCause,
 } from './prove-browser-sweep-telemetry.ts'
 import {
@@ -235,7 +233,8 @@ function telling(earlier: SweptRender, later: SweptRender): SweptRender {
 }
 
 /**
- * Pre-write clean twins, keyed by `(viewer persona, render URL)`: each viewer's twin is its own render. Nominal (the `#` field): only `capturePrewriteTwins` can construct one, since
+ * Pre-write clean twins, keyed by `(viewer persona, render URL)`: each viewer's twin is its own render. A set holds every
+ * render the round's captures made, whoever wrote, and answers only for the viewers of its own `writer`. Nominal (the `#` field): only `capturePrewriteTwins` can construct one, since
  * the class itself is not exported.
  */
 class PrewriteTwins {
@@ -243,49 +242,52 @@ class PrewriteTwins {
   readonly writer: string
   /** `exchanges.length` when capture finished: a write recorded at or past this index came after every twin. */
   readonly ledgerLength: number
+  readonly #viewers: ReadonlySet<string>
   readonly #byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>
   readonly #standIns: ReadonlyMap<string, readonly SweptRender[]>
   constructor(
     writer: string,
     ledgerLength: number,
+    viewers: ReadonlySet<string>,
     byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>,
     standIns: ReadonlyMap<string, readonly SweptRender[]>,
   ) {
     this.writer = writer
     this.ledgerLength = ledgerLength
+    this.#viewers = viewers
     this.#byViewer = byViewer
     this.#standIns = standIns
   }
-  /** `viewer`'s own twins by render URL; empty when none was captured (another viewer's twin never stands in). */
+  /** `viewer`'s own twins by render URL; empty for no viewer of `writer` (another viewer's twin never stands in). */
   of(viewer: string): ReadonlyMap<string, SweptRender> {
-    return this.#byViewer.get(viewer) ?? new Map()
+    return (this.#viewers.has(viewer) ? this.#byViewer.get(viewer) : undefined) ?? new Map()
   }
   /** `viewer`'s twins that may stand in for another record of their page template (`RunRenderPlan.standInUrls`). */
   standInsOf(viewer: string): readonly SweptRender[] {
-    return this.#standIns.get(viewer) ?? []
+    return (this.#viewers.has(viewer) ? this.#standIns.get(viewer) : undefined) ?? []
   }
   /**
-   * This capture merged over an `earlier` one of the same writer and nonce, by viewer and URL ({@link telling}). A write
-   * must still follow this later capture; another writer's capture rendered for other viewers, so it is dropped.
+   * This capture merged over an `earlier` one of the same nonce, by viewer and URL ({@link telling}). A write must still
+   * follow this later capture. A viewer's render is the same page whoever wrote next, so another writer's capture (an
+   * anonymous sign-in) counts too; the viewers stay those of this capture's writer.
    */
   over(earlier: PrewriteTwins): PrewriteTwins {
-    if (earlier.writer !== this.writer) return this
     const byViewer = new Map<string, ReadonlyMap<string, SweptRender>>()
     const standIns = new Map<string, readonly SweptRender[]>()
     for (const viewer of new Set([...earlier.#byViewer.keys(), ...this.#byViewer.keys()])) {
-      const renders = new Map(earlier.of(viewer))
-      for (const [url, later] of this.of(viewer)) {
+      const renders = new Map(earlier.#byViewer.get(viewer))
+      for (const [url, later] of this.#byViewer.get(viewer) ?? []) {
         const first = renders.get(url)
         renders.set(url, first === undefined ? later : telling(first, later))
       }
-      const likely = [...earlier.standInsOf(viewer), ...this.standInsOf(viewer)].map(r => r.url)
+      const likely = [earlier, this].flatMap(t => t.#standIns.get(viewer) ?? []).map(r => r.url)
       byViewer.set(viewer, renders)
       standIns.set(
         viewer,
         [...new Set(likely)].flatMap(url => renders.get(url) ?? []),
       )
     }
-    return new PrewriteTwins(this.writer, this.ledgerLength, byViewer, standIns)
+    return new PrewriteTwins(this.writer, this.ledgerLength, this.#viewers, byViewer, standIns)
   }
   /** Runtime check too: a structurally-shaped object (no `#` slot) never passes as captured twins. */
   static isCaptured(x: PrewriteTwins): boolean {
@@ -335,16 +337,15 @@ const distinctViewersOf = (
   writer: { readonly persona: string; readonly principal: BrowserPrincipal },
   host: RenderSweepHost,
 ): readonly string[] => {
-  const anonymousWriter = isAnonymous(writer.persona)
-  const attested = writer.principal.kind === 'attested'
-  return host.personas.filter(p => {
-    if (isAnonymous(p))
-      return !anonymousWriter && attested && host.declaredPrivilegeOf(writer.persona) === 'low'
-    const viewer = browserPrincipalOf(p, host.credentialOf, null)
-    return anonymousWriter && !attested
-      ? viewer.kind === 'attested'
-      : distinctPrincipals(writer.principal, viewer)
-  })
+  const visitorViews =
+    !isAnonymous(writer.persona) &&
+    writer.principal.kind === 'attested' &&
+    host.declaredPrivilegeOf(writer.persona) === 'low'
+  return host.personas.filter(p =>
+    isAnonymous(p)
+      ? visitorViews
+      : signedInViewerOf(writer, browserPrincipalOf(p, host.credentialOf, null)),
+  )
 }
 
 export type VisitSettlement =
@@ -434,7 +435,7 @@ export async function capturePrewriteTwins(
   /** Canonical operation of the write about to leave. */
   operationKey: string,
   kind: TwinCaptureKind = 'script_hop',
-  /** The round's earlier capture on this state universe under the same nonce, over which this one is merged. */
+  /** The round's earlier captures on this state universe under the same nonce, over which this one is merged. */
   earlier: PrewriteTwinSet | null = null,
 ): Promise<PrewriteTwinSet | null> {
   const principal = browserPrincipalOf(writer, host.credentialOf, null)
@@ -449,7 +450,7 @@ export async function capturePrewriteTwins(
     return { viewer, plan, standInUrls, twins, standIns: new Array<SweptRender>() }
   })
   const reused = (viewer: string, url: string): boolean => {
-    if (earlier?.writer !== writer || !standsForLater(earlier.of(viewer).get(url))) return false
+    if (!standsForLater(earlier?.of(viewer).get(url))) return false
     countReusedTwin(host)
     return true
   }
@@ -516,7 +517,7 @@ export async function capturePrewriteTwins(
   }
   const byViewer = new Map(own.map(o => [o.viewer, o.twins]))
   const standIns = new Map(own.map(o => [o.viewer, o.standIns]))
-  return new PrewriteTwins(writer, host.exchanges.length, byViewer, standIns)
+  return new PrewriteTwins(writer, host.exchanges.length, new Set(viewers), byViewer, standIns)
 }
 
 /**
@@ -746,84 +747,4 @@ function settleCandidate(
     probe,
     write: { exchangeId: write.exchangeId, completedAtMs: write.completedAtMs },
   }
-}
-
-/**
- * The production sweep port over the round's `ScopedBrowserRuntime`: each visit is a fresh isolated lease armed with
- * the sweep nonce, under the pre-send WireTap request guard `guard` names. A `consult` guard is asked before every
- * request. The first refusal aborts the request in the WireTap (it never reaches the target) and cancels the visit; the refused event comes back as `aborted`.
- */
-export function scopedRenderSweepPort(
-  runtime: Pick<ScopedBrowserRuntime, 'visitPage'>,
-  roundSignal: AbortSignal,
-  emitCounter: (name: string) => void,
-): RenderSweepBrowserPort {
-  return Object.freeze({
-    async visit(req: Parameters<RenderSweepBrowserPort['visit']>[0]): Promise<RenderSweepVisit> {
-      const wire: RenderSweepWireEvent[] = []
-      const refused: { event: RenderSweepWireEvent | null } = { event: null }
-      const stop = new AbortController()
-      const consulted = (
-        consult: Extract<RenderSweepGuard, { kind: 'consult' }>['consult'],
-      ): BrowserRequestGuard => ({
-        kind: 'guarded',
-        consult: event => {
-          wire.push(event)
-          if (refused.event === null && consult(event) === 'proceed') return 'proceed'
-          if (refused.event === null) {
-            refused.event = event
-            emitCounter('coding_prove.browser_render_sweep.wire_refused')
-            stop.abort(new Error('render sweep wire guard refused a request'))
-          }
-          return 'abort'
-        },
-      })
-      const requestGuard =
-        req.guard.kind === 'consult' ? consulted(req.guard.consult) : req.guard.requestGuard
-      const startedAtMs = Date.now()
-      const aborted = (event: RenderSweepWireEvent): RenderSweepVisit => ({
-        kind: 'aborted',
-        event,
-        startedAtMs,
-        endedAtMs: Date.now(),
-      })
-      const opts = {
-        attestationNonce: req.attestationNonce,
-        timeoutMs: req.timeoutMs,
-        signal: AbortSignal.any([roundSignal, stop.signal]),
-        requestGuard,
-      }
-      const outcome = await runtime.visitPage(req.persona, req.url, opts).then(
-        result => ({ ok: true as const, result }),
-        (err: unknown) => ({ ok: false as const, err }),
-      )
-      if (refused.event !== null) return aborted(refused.event)
-      if (!outcome.ok) {
-        const reason = outcome.err instanceof Error ? outcome.err.message : String(outcome.err)
-        const tookMs = Date.now() - startedAtMs
-        const visit = { roundEnded: roundSignal.aborted, tookMs, timeoutMs: req.timeoutMs }
-        return { kind: 'failed', cause: thrownVisitCauseOf(outcome.err, visit), reason }
-      }
-      const { result } = outcome
-      // No WireTap-brokered document load: the render cannot be placed, never guessed from the requested URL.
-      if (result.documentLoad === undefined) {
-        const cause = 'document_load_unrecorded'
-        return { kind: 'failed', cause, reason: cause }
-      }
-      return {
-        kind: 'loaded',
-        documentLoad: {
-          finalUrl: result.documentLoad.finalUrl,
-          status: result.documentLoad.status,
-        },
-        startedAtMs,
-        endedAtMs: Date.now(),
-        wire,
-        finalUrl: result.finalUrl,
-        attestation: armedVisitFactsOf(result, req.attestationNonce, emitCounter),
-        hydration: result.hydration,
-        subresources: result.subresources ?? null,
-      }
-    },
-  })
 }

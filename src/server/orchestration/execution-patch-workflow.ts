@@ -74,6 +74,7 @@ export interface PatchWorkflowHost {
   labRunner: LabRunner
   claimRegistry: AssignmentClaimRegistry
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
+  /** The lab that backs the run, adopted or its own. */
   getLabTargetHandle: (runId: string) => LabTargetHandle | undefined
   approvedOriginsSet: (run: Run) => Set<string>
   active: Pick<ActiveJobs, 'admit'>

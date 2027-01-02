@@ -8,6 +8,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
+import { type SentRequestHeaders, sentHeaderFields } from '../../core/http/header-planes.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeHostAddedOriginLine,
@@ -229,7 +230,7 @@ export function responseWireRequestAttestationOf(
   callerHeaders: HeaderBag,
   brokerReq: { readonly csrfBind?: unknown },
   res: {
-    readonly reqHeaders: HeaderBag
+    readonly reqHeaders: SentRequestHeaders
     readonly csrfWireCarriers?: CsrfWireCarriers | undefined
     readonly csrfWireBinding?: WireCsrfBinding | null | undefined
     readonly wireCredentialProvenance?: { readonly vaultHeaderNames: readonly string[] } | undefined
@@ -239,11 +240,12 @@ export function responseWireRequestAttestationOf(
   const vault = new Set(
     (res.wireCredentialProvenance?.vaultHeaderNames ?? []).map(k => k.toLowerCase()),
   )
-  const wire = new Set(Object.keys(res.reqHeaders ?? {}).map(k => k.toLowerCase()))
+  const sent = sentHeaderFields(res.reqHeaders)
+  const wire = new Set(Object.keys(sent).map(k => k.toLowerCase()))
   const added = [...wire].filter(k => !caller.has(k))
   const named = added.filter(k => !vault.has(k))
   const masked = named.length < added.length ? [PERSONA_VAULT_HEADER_LABEL] : []
-  const originLines = hostAddedOriginLinesOf(res.reqHeaders, named)
+  const originLines = hostAddedOriginLinesOf(sent, named)
   const literal = res.csrfWireBinding?.literalPlaceholderCarriers ?? []
   return {
     wireRequest: {

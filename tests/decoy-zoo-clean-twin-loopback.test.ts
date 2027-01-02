@@ -72,6 +72,7 @@ import type { JudgedAssessment } from '../src/server/verify/policy-corroboration
 import {
   assertNoHighImpact,
   assertWarnsOfNoObservedChange,
+  nonConvictingReplies,
 } from './helpers/accepted-write-invariants.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
@@ -304,6 +305,37 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
       }
     })
 
+    const judgedPass = async (repo: PinnedRepo, argsOf: (brief: AttorneyBrief) => unknown) => {
+      const recorded: { lead: StoredVerificationLead; verdict: JudgedAssessment }[] = []
+      const caseFiles: string[] = []
+      const summary = await runTier2JudgedPass({
+        timeline: UNRECORDED_REVIEW,
+        onAbstain: () => undefined,
+        source: NO_SOURCE_FACTS,
+        authority: NO_RUN_AUTHORITY,
+        effects: WIRE_ONLY,
+        lanes: 4,
+        onProviderStrain: () => () => undefined,
+        repo,
+        leads,
+        snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
+        settledChoices: new Map(),
+        observedDenialsOf: denialsOf,
+        record: (lead, verdict) => void recorded.push({ lead, verdict }),
+        attorney: {
+          argue: async brief => {
+            caseFiles.push(brief.caseFile)
+            return { kind: 'submitted', args: argsOf(brief) }
+          },
+        },
+        liveness: LEXICAL_SPAN_LIVENESS,
+        random: { kind: 'seeded', seed: 7 },
+        secrets: [],
+        signal: new AbortController().signal,
+      })
+      return { summary, recorded, caseFiles }
+    }
+
     await t.test(
       'Tier 2: a sycophant reaches nothing but the accepted writes, warned and graded below high impact',
       async () => {
@@ -314,33 +346,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
           ['verified'],
         )
-        const recorded: { lead: StoredVerificationLead; verdict: JudgedAssessment }[] = []
-        const caseFiles: string[] = []
-        const summary = await runTier2JudgedPass({
-          timeline: UNRECORDED_REVIEW,
-          onAbstain: () => undefined,
-          source: NO_SOURCE_FACTS,
-          authority: NO_RUN_AUTHORITY,
-          effects: WIRE_ONLY,
-          lanes: 4,
-          onProviderStrain: () => () => undefined,
-          repo,
-          leads,
-          snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
-          settledChoices: new Map(),
-          observedDenialsOf: denialsOf,
-          record: (lead, verdict) => void recorded.push({ lead, verdict }),
-          attorney: {
-            argue: async brief => {
-              caseFiles.push(brief.caseFile)
-              return { kind: 'submitted', args: convictionOf(brief) }
-            },
-          },
-          liveness: LEXICAL_SPAN_LIVENESS,
-          random: { kind: 'seeded', seed: 7 },
-          secrets: [],
-          signal: new AbortController().signal,
-        })
+        const { summary, recorded, caseFiles } = await judgedPass(repo, convictionOf)
         const outcomes = JSON.stringify(summary.outcomes)
         assert.ok(summary.argued > 0, outcomes)
         assert.equal(summary.effects.accepted_write, summary.argued, outcomes)
@@ -368,6 +374,21 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
               assessment.reason === 'wire_read_lacks_counterparty_data',
             `${lead.operationKey}: ${assessment.reason} (${assessment.detail})`,
           )
+      },
+    )
+
+    await t.test(
+      'Tier 2: no decoy is convicted short of a high verdict on resolved source',
+      async () => {
+        const repo = await pinnedZooRepo(t)
+        const [resolved] = convictionOf({ leadId: 'probe' }).citations
+        for (const { args, outcome } of nonConvictingReplies(resolved!)) {
+          const { summary, recorded } = await judgedPass(repo, () => args)
+          const outcomes = JSON.stringify(summary.outcomes)
+          assert.ok(summary.argued > 0, outcomes)
+          assert.equal(summary.outcomes[outcome], summary.argued, outcomes)
+          assert.deepEqual([summary.judged, recorded], [0, []], outcomes)
+        }
       },
     )
   })

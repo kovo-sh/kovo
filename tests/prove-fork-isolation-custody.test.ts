@@ -288,7 +288,7 @@ const refusalOf = (round: ForkIsolationFacts) => {
 }
 
 describe('sealForkIsolationAttestation', () => {
-  it('attests a round whose every exchange rode the vault, or a login of its own fork', () => {
+  it('attests a round whose every exchange rode the vault, a login of its own fork, or no session', () => {
     const attested = (custody: string, exchangeIds: readonly string[]) => ({
       ...{ kind: 'attested', forkId: FORK, s0Epoch: 's0-a', heapEpoch: 0 },
       ...{ sessionCustody: custody, exchangeIds },
@@ -299,6 +299,10 @@ describe('sealForkIsolationAttestation', () => {
     assert.deepEqual(
       sealForkIsolationAttestation(roundOf([vault(), login()])),
       attested('fork_local_login', ['x0', 'x1']),
+    )
+    assert.deepEqual(
+      sealForkIsolationAttestation(roundOf([anonymous])),
+      attested('anonymous_only', ['x0']),
     )
   })
 
@@ -314,7 +318,6 @@ describe('sealForkIsolationAttestation', () => {
         'x1',
       ])
     assert.deepEqual(refusalOf(roundOf([UNREAD_FORK_SESSION])), ['channel_unread', 'x0'])
-    assert.deepEqual(refusalOf(roundOf([anonymous])), ['no_persona_session', null])
     assert.deepEqual(refusalOf(roundOf([])), ['no_persona_session', null])
   })
 

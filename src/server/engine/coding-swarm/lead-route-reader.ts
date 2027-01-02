@@ -47,7 +47,10 @@ import { operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
 
 /** The ledger facts leads are matched on. */
 export type LeadRouteLedger = DeclaredVariants &
-  Pick<RunSurfaceLedger, 'answerRevision' | 'snapshot' | 'recordDroppedProof' | 'droppedProofs'>
+  Pick<
+    RunSurfaceLedger,
+    'answerRevision' | 'snapshot' | 'recordDroppedProof' | 'droppedProofs' | 'refusedPathsOf'
+  >
 
 /** A request as it was sent; one with no attested origin is matched to no mount. */
 export interface SentOperation {
@@ -94,6 +97,7 @@ const NO_LEDGER: LeadRouteLedger = {
   declaredPairsOf: () => new Set(),
   answerRevision: 0,
   droppedProofs: () => [],
+  refusedPathsOf: () => null,
   recordDroppedProof: () => {
     throw new Error('a dropped case reached a board no surface ledger is bound to')
   },

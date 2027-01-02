@@ -133,14 +133,14 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', async t 
   )
   await roomy.close()
   assert.equal(
-    roomy.linkage.linkOf('probe-open', judgeRecordedTenancy(input).confirmed).kind,
+    roomy.linkage.linkOf('probe-open', judgeRecordedTenancy(input).confirmed, []).kind,
     'linked',
   )
-  assert.deepEqual(roomy.linkage.linkOf('unseen', false), {
+  assert.deepEqual(roomy.linkage.linkOf('unseen', false, []), {
     kind: 'uncaptured',
     reason: 'no_snapshot_for_probe',
   })
-  assert.deepEqual(roomy.linkage.linkOf(null, false), {
+  assert.deepEqual(roomy.linkage.linkOf(null, false, []), {
     kind: 'uncaptured',
     reason: 'no_decisive_probe',
   })
@@ -156,7 +156,7 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', async t 
   assert.equal(clip.port.kind, 'bound')
   if (clip.port.kind !== 'bound') return
   assert.deepEqual(
-    clip.linkage.linkOf('not-yet', false),
+    clip.linkage.linkOf('not-yet', false, []),
     { kind: 'uncaptured', reason: 'no_snapshot_for_probe' },
     'before any clip an unlinked probe is a plain capture gap',
   )
@@ -173,15 +173,15 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', async t 
   await clip.close()
   assert.equal(tight.rows().length, 1)
   assert.equal(
-    clip.linkage.linkOf('kept', judgeRecordedTenancy(tenancyInput('kept')).confirmed).kind,
+    clip.linkage.linkOf('kept', judgeRecordedTenancy(tenancyInput('kept')).confirmed, []).kind,
     'linked',
     'a pre-clip capsule stays linked',
   )
-  assert.deepEqual(clip.linkage.linkOf('clipped', false), {
+  assert.deepEqual(clip.linkage.linkOf('clipped', false, []), {
     kind: 'uncaptured',
     reason: 'storage_ceiling_clipped',
   })
-  assert.deepEqual(clip.linkage.linkOf(null, false), {
+  assert.deepEqual(clip.linkage.linkOf(null, false, []), {
     kind: 'uncaptured',
     reason: 'no_decisive_probe',
   })
@@ -215,12 +215,12 @@ test("the run ceiling admits a capsule's externalized bodies before writing: no 
   assert.equal(run.bodies().length, 0)
   const persisted = bytesOf(run)
   assert.ok(persisted <= ceiling, `persisted ${persisted} B <= ceiling ${ceiling} B`)
-  assert.deepEqual(kis.linkage.linkOf('big', false), {
+  assert.deepEqual(kis.linkage.linkOf('big', false, []), {
     kind: 'uncaptured',
     reason: 'storage_ceiling_clipped',
   })
   assert.equal(
-    kis.linkage.linkOf('small', judgeRecordedTenancy(tenancyInput('small')).confirmed).kind,
+    kis.linkage.linkOf('small', judgeRecordedTenancy(tenancyInput('small')).confirmed, []).kind,
     'linked',
   )
   assert.equal(run.counters.get('kis.run_storage_ceiling_clipped'), 1)

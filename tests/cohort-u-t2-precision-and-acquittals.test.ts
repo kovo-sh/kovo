@@ -13,7 +13,7 @@ import { describe, test } from 'node:test'
 import { exclusionDetailOf } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 
 describe('4. an unwitnessed exclusion says what the wire showed', () => {
-  const entry = { kind: 'excluded', sourceLeadRef: 'lead-1', absorbed: [] } as const
+  const entry = { kind: 'excluded', sourceLeadRef: 'lead-1' } as const
   const detailOf = (
     wire: Extract<
       Parameters<typeof exclusionDetailOf>[0],

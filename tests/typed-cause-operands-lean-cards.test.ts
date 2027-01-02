@@ -228,7 +228,7 @@ describe('typed causeOperands and lean rejection cards (real loopback -> untouch
     // The first candidate's own registry row, never the empty contract of an unregistered `universal`.
     assert.equal(out.expectedRoles?.settlement, 'tenancy')
     assert.deepEqual(out.expectedRoles.required, ['victimSetup', 'probe'])
-    assert.deepEqual(doc.kernel?.gaps, ['role', 'mint'])
+    assert.deepEqual(doc.kernel?.gaps, ['role:victimSetup', 'mint:victimCanary'])
     // A sibling candidate's primitive miss keeps its operands too.
     const sibling = lines.find(l => l.startsWith(`candidate: ${EXPORT_ORACLE} `)) ?? ''
     assert.ok(

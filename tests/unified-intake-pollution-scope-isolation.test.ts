@@ -35,6 +35,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const DOC = '/api/docs/7'
@@ -292,7 +293,7 @@ describe('3. what the run already knew before the round (real store)', () => {
         ...{ run, assignmentId: worker.id, secrets: [] },
         exchange: {
           ...{ origin: ORIGIN, method, pathAndQuery, personaHandle: who, status },
-          reqHeaders: brokerHeaderFields(JSON_TYPE),
+          reqHeaders: sentHeadersOf(JSON_TYPE),
           respHeaders: brokerHeaderFields(JSON_TYPE),
           ...{ mediaType: 'application/json', body: JSON.stringify(answer), bodyTruncated: false },
           reqBody:

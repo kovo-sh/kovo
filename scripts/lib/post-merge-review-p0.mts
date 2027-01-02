@@ -64,6 +64,11 @@ export function p0PinSignaturePattern(leadId: string): string {
   return `tests/parity/pin-signatures/*-${p0PinToken(leadId)}-fp.json`
 }
 
+/** The type test a repair adds when two values could be swapped: a name of its own, so two repairs share no file. */
+export function p0TypeTestPattern(leadId: string): string {
+  return `tests/type-contracts/*-${p0PinToken(leadId)}.typecheck.ts`
+}
+
 /** The clean-twin mutator family a kernel P0 fix adds (auto-discovered by file name, so no registry edit). */
 export function p0MutatorFamilyPattern(leadId: string): string {
   return `scripts/lib/clean-twin-mutators-r305-*-${p0PinToken(leadId)}.mts`
@@ -131,6 +136,7 @@ export function p0FindingLease(
     lease.add(siblingTestGlob(p.path))
     kernel ||= isKernel(p.path)
   }
+  lease.add(p0TypeTestPattern(findings[0]!.id))
   if (kernel) for (const g of p0KernelLane(findings[0]!.id)) lease.add(g)
   // A kernel file needs the kernel lane, which only a kernel finding's dispatch opens.
   for (const g of widenedLeaseOf(p0Dir, findings[0]!.id)) if (kernel || !isKernel(g)) lease.add(g)
