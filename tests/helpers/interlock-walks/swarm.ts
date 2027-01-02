@@ -244,7 +244,10 @@ const copyOf = (entry: 'auto' | 'explicit', forkId: string, installedAt: number)
   }) as unknown as Copy
 const copies = [copyOf('auto', 'f1', 1), copyOf('explicit', 'f2', 2)] as const
 const dialOf = (role: string) =>
-  ({ dial: { kind: 'fork', role }, peers: { kind: role } }) as unknown as Dialed
+  ({
+    dial: { kind: 'fork', role, fsSentinel: { kind: 'not_armed' } },
+    peers: { kind: role },
+  }) as unknown as Dialed
 const dials = [dialOf('one'), dialOf('two')] as const
 const noFork = ['uncommitted', 'live', 'twins_live', 'fork_scope', 'fork_spent']
 type OnCopy = Extract<Universe, { kind: 'prove_auto_fork' | 'fork_settling' }>

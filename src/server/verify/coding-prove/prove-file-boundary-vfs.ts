@@ -19,7 +19,6 @@
  */
 import { createHash } from 'node:crypto'
 import { lstatSync } from 'node:fs'
-import { basename, join } from 'node:path'
 import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
 import type {
   VfsArmWindow,
@@ -30,7 +29,10 @@ import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelop
 import { replayExchange } from './prove-control-replay.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { FsSentinelRecord } from './prove-host-mints-nonauthz.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { isDecisiveEntropy } from '../../core/ports/fork-entropy.ts'
+import { roundMarkerSiteOf } from './prove-fork-round-ledger.ts'
+import { markerOnHost } from './prove-fork-sentinel.ts'
 import { roundHostNsSpan, type HostOrderFields } from './prove-host-order.ts'
 import { openOobDrainWindow } from './oob/custody-session.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -65,25 +67,6 @@ export interface VfsReadSources {
 
 const notRun = (reason: string): VfsReadOutcome => ({ kind: 'not_run', reason })
 
-/** The host file the round's universe mounts as `rec.path`, spelled as the collector's sentinel root spells it. */
-function mountedSentinelFile(
-  core: ProveHostCore,
-  state: RoundState,
-  rec: FsSentinelRecord,
-): { readonly path: string; readonly forkId: string | null } | null {
-  const port = core.fsSentinels
-  if (port.kind !== 'mounted_lab' || rec.access !== 'planted' || rec.mountedName === null)
-    return null
-  const file = basename(rec.hostSecretPath)
-  const { universe } = state.fork
-  if (universe.kind === 'live')
-    return { path: join(port.mount.hostDir, 'write', rec.mountedName, file), forkId: null }
-  if (universe.kind !== 'fork_settling' || universe.fork.fsSentinel.kind !== 'private_write_dir')
-    return null
-  const { forkId, fsSentinel } = universe.fork
-  return { path: join(fsSentinel.hostDir, rec.mountedName, file), forkId }
-}
-
 /** The kernel identity of a host regular file (`null`: gone, or no longer a regular file). */
 function inodeOf(path: string): VfsInodeId | null {
   const st = lstatSync(path, { bigint: true, throwIfNoEntry: false })
@@ -105,13 +88,14 @@ export async function runVfsReadArms(
   const { universe } = state.fork
   const onClone = universe.kind === 'fork_settling' && !isDecisiveEntropy(universe.fork.entropy)
   if (onClone && !sensorReachesClone('vfs_access')) return notRun('sensor_blind_to_clone')
-  const mounted = mountedSentinelFile(core, state, rec)
-  if (mounted === null) return notRun('sentinel_not_mounted')
-  const inode = inodeOf(mounted.path)
+  const site = roundMarkerSiteOf(state.fork)
+  const { file } = markerOnHost(rec.place, site)
+  if (rec.place.kind !== 'shared_dir' || isErr(file)) return notRun('sentinel_not_mounted')
+  const inode = inodeOf(file.value)
   if (inode === null) return notRun('sentinel_inode_unresolved')
   const { sensors, execObserver } = captures.port
   const clock = processHostOrderClock()
-  const pathDigest = `sha256:${createHash('sha256').update(mounted.path).digest('hex')}`
+  const pathDigest = `sha256:${createHash('sha256').update(file.value).digest('hex')}`
   const drained = async (): Promise<boolean> => {
     const { controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
     const fenced = await execObserver.fence(controlWatch.signal)
@@ -130,7 +114,7 @@ export async function runVfsReadArms(
     return notRun(unwatched ? 'fork_sensor_unwatched' : 'sentinel_unopened')
   }
 
-  if (mounted.forkId !== null) core.onCounter?.('coding_prove.fs_sentinel.fork_mounted')
+  if (site.kind === 'copy') core.onCounter?.('coding_prove.fs_sentinel.fork_mounted')
   const recordedBefore = new Set(state.exchanges)
   const start = clock.stamp()
   const spanOf = (x: { readonly exchangeId: string }): HostOrderFields => {

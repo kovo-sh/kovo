@@ -318,7 +318,7 @@ async function directRound(tweak: { readonly resendA?: true } = {}) {
     template: `{{ write('${s.dir}/k', {a}*{b}) }}`,
   }) as { control: string; exprA: string; exprB: string }
   const [A, B] = blindExecChallengesOf(state).at(-1)!.pairs
-  const drop = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)!.hostDropDir
+  const drop = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)!.dir
   send(state, c.control)
   send(state, c.exprA)
   writeFileSync(join(drop, 'k'), `${A.evaluated}\n`)
@@ -381,7 +381,7 @@ async function stalledRound(stallMs: number) {
     recordedIds.add(ex.exchangeId)
   }
   const [A, B] = blindExecChallengesOf(state).at(-1)!.pairs
-  writeFileSync(join(rec.hostDropDir, 'k'), `${A.evaluated}\n${B.evaluated}\n`)
+  writeFileSync(join(rec.dir, 'k'), `${A.evaluated}\n${B.evaluated}\n`)
   const realNow = Date.now.bind(Date)
   let stalledMs = 0
   const clock = mock.method(Date, 'now', () => realNow() + stalledMs)

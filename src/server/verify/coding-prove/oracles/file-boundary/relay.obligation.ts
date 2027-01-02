@@ -6,12 +6,14 @@
  */
 import { existsSync } from 'node:fs'
 import { posix } from 'node:path'
+import { isErr } from '../../../../core/fx/result.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type {
   FileBoundaryReasonCode,
   FileBoundaryVerdict,
 } from '../../../../kernel/oracles/file-boundary.ts'
 import type { KernelWitnessedVerdict } from '../../../../kernel/index.ts'
+import { markerOnHost, type RoundMarkerSite } from '../../prove-fork-sentinel.ts'
 import type { FsSentinelRecord } from '../../prove-host-mints.ts'
 import { resolveOracleRoute } from '../../prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
@@ -26,20 +28,27 @@ import {
 /** The `fsSentinel` mint line every `file_boundary` repair hint quotes. */
 export const FS_SENTINEL_MINT =
   "const s = kovo.mint('fsSentinel', { webRoot: '/abs/served/root' }) // { path, dir, nonce }"
+/** Whether the world the round is on still holds the marker's file. */
+function heldOn({ place }: FsSentinelRecord, site: RoundMarkerSite): string {
+  if (site.kind === 'left') return 'GONE with the copy of the target that held it'
+  const { file } = markerOnHost(place, site)
+  return !isErr(file) && existsSync(file.value) ? 'present on the host' : 'MISSING on the host'
+}
+
 /**
  * Host facts behind an `out_of_root_read` variant that missed the sentinel (kernel `variant_not_2xx` /
  * `sentinel_absent_from_variant`): the variant's status + body size, whether it replayed the benign control's body or
- * reflected only the sentinel's file name, and whether the host still holds the sentinel file. Never body bytes.
+ * reflected only the sentinel's file name, and whether the round's world (`site`) still holds the sentinel file. Never body bytes.
  */
 export function fileBoundaryReadFacts(
   rec: FsSentinelRecord,
+  site: RoundMarkerSite,
   variant: RecordedRoundExchange,
   benignControl: RecordedRoundExchange,
 ): string {
   const body = variant.responseBody
-  const kind = rec.access === 'pre_planted_read_only' ? 'pre-planted read-only' : 'host-planted'
-  const held = existsSync(rec.hostSecretPath) ? 'present on the host' : 'MISSING on the host'
-  const sentinel = `${kind} sentinel s.path=${rec.path} (${held})`
+  const kind = rec.place.kind === 'pre_planted' ? 'pre-planted read-only' : 'host-planted'
+  const sentinel = `${kind} sentinel s.path=${rec.path} (${heldOn(rec, site)})`
   const got = `the variant slot got HTTP ${variant.status} with a ${body.length}-byte body`
   if (variant.status < 200 || variant.status > 299)
     return `${got} (non-2xx): the target refused or failed the request before any file bytes came back; ${sentinel}.`

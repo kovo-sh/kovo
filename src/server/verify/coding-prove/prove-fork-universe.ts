@@ -61,12 +61,12 @@ import {
   hasServedFork,
   type ForkCheckout,
 } from './prove-fork-checkout.ts'
-import { enterForkSentinels, leaveForkSentinels } from './prove-fork-sentinel.ts'
+import { carryMarkersInto } from './prove-fork-sentinel.ts'
 import {
   activeDialOf,
   CANONICAL_DIAL,
   forkEntryOpen,
-  forkHopDialOf,
+  copyDialOf,
   livePlaneOf,
   roundUniverseUseOf,
   secondOriginLive,
@@ -412,8 +412,8 @@ async function exploreHopDialOf(
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
   if (universe.kind === 'uncommitted' || universe.kind === 'live') {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
-    enterForkSentinels(ledger.sentinels, out.fork, core.onCounter)
-    const dial = forkHopDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch)
+    carryMarkersInto(ledger.sentinels, out.fork, core.onCounter)
+    const dial = copyDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch)
     ledger.send(On.ExploreForkInstalled({ dial, peers: out.fork.oobPeers }))
   }
   return ledgerDialOf(state, origin)
@@ -436,7 +436,6 @@ export async function releaseRoundFork(
   const onProveFork = universe.kind === 'prove_auto_fork' || universe.kind === 'fork_settling'
   if (onProveFork) universe.roles.close()
   if (!plansFork(plan)) return
-  if (state.fork.sentinels.universe.kind === 'fork') leaveForkSentinels(state.fork.sentinels)
   if (plan.kind !== 'fork_checkout') return
   // A checkout that threw broke a contract: it failed every hop that awaited it, and its fork is disposed already.
   const [settled] = await Promise.allSettled([plan.checkout])
@@ -537,14 +536,13 @@ async function onFork<T>(
   }
   const { fork, s0Epoch } = checkout
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
-  const dial = forkHopDialOf(role, fork, core.targetOrigin, s0Epoch)
+  const dial = copyDialOf(role, fork, core.targetOrigin, s0Epoch)
   try {
-    enterForkSentinels(state.fork.sentinels, fork, core.onCounter)
+    carryMarkersInto(state.fork.sentinels, fork, core.onCounter)
     state.fork.send(On.ScopeDialed({ dial, peers: fork.oobPeers }))
     return await body(fork)
   } finally {
     state.fork.send(On.ScopeForkEnded())
-    leaveForkSentinels(state.fork.sentinels)
     await (role === 'probe' ? disposeExploreFork(fork, core.onCounter) : fork.dispose())
   }
 }

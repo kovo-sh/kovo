@@ -27,7 +27,7 @@ import {
 } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import {
   newRoundForkLedger,
-  type ForkHopDial,
+  type CopyDial,
 } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { watchRunSecret } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import type { ProvePlaneCapturePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -239,7 +239,8 @@ test('an unobserved clone is counted and refused, and the round moves to an inde
 })
 
 const NO_PEERS = { kind: 'unattributed', reason: 'no_egress_sink' } as const
-const dialOf = (forkId: string): ForkHopDial => ({
+const dialOf = (forkId: string): CopyDial => ({
+  fsSentinel: { kind: 'template_clone' },
   ...{ kind: 'fork', role: 'twin_sibling' },
   fork: {
     ...{ forkId, loopbackOrigin: 'http://127.0.0.1:2', canonicalOrigin: 'http://127.0.0.1:1' },

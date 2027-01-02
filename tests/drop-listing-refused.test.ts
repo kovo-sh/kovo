@@ -17,10 +17,6 @@ import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-ty
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
 import {
-  leaveForkSentinels,
-  newForkSentinelLedger,
-} from '../src/server/verify/coding-prove/prove-fork-sentinel.ts'
-import {
   fsNotListedMisuse,
   type FsSentinelRecord,
   listFsSentinel,
@@ -28,6 +24,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -37,6 +34,7 @@ import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/pr
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { enterScopeCopy } from './helpers/round-universes.ts'
 import { failureOf } from './helpers/result-arms.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
@@ -233,7 +231,10 @@ describe('file_boundary settlement after the round released its copy', () => {
     mint('fsSnapshot')
     send('variant', `${s.dir}/out.txt`, s.nonce)
     mint('fsSnapshot')
-    if (released) leaveForkSentinels(state.fork.sentinels)
+    if (released) {
+      enterScopeCopy(state.fork, 'fork-1', { kind: 'not_armed' })
+      state.fork.send(On.ScopeForkEnded())
+    }
     const out = await settlePrepared(core, state, {
       ...{ oracle: 'file_boundary', mode: 'out_of_root_write', script: '' },
     })
@@ -245,7 +246,7 @@ describe('file_boundary settlement after the round released its copy', () => {
   test('the missing folder is ours, never a file the app wrote', async () => {
     const out = await settle(true)
     assert.equal(out.reasonCode, 'fs_sentinel_unavailable', JSON.stringify(out))
-    assert.match(out.hint ?? '', /the round released its fork, and the sentinel drop dir with it/)
+    assert.match(out.hint ?? '', /it left its copy, or kovo\.fork\(\) never got one/)
   })
 
   test('twin: a folder still there is listed, and shows no write', async () => {
@@ -321,17 +322,20 @@ describe('blind_exec_sentinel: the closing listing of the host watch', () => {
 
 describe('listFsSentinel names why, and the script sees the error it always saw', () => {
   function planted(over: Partial<FsSentinelRecord> = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-unlisted-'))
-    disposers.push(() => rmSync(dir, { recursive: true, force: true }))
+    const root = mkdtempSync(join(tmpdir(), 'kovo-unlisted-'))
+    disposers.push(() => rmSync(root, { recursive: true, force: true }))
+    const dir = join(root, 'drop')
+    mkdirSync(dir)
     const rec: FsSentinelRecord = {
-      ...{ access: 'planted', hostSecretPath: '', secret: '', nonce: 'a1'.repeat(32), path: '' },
-      ...{ dir, hostDropDir: dir, mountedName: null, webRoot: '/srv', mintedSeq: 0 },
+      place: { kind: 'host_tmp', root, secretName: 'secret-a' },
+      ...{ secret: '', nonce: 'a1'.repeat(32), path: '', dir, webRoot: '/srv', mintedSeq: 0 },
       ...{ plantedAtMs: 0, snapshots: [], ...over },
     }
-    const ledgers = { ...newRoundExecLedgers(), fork: { sentinels: newForkSentinelLedger() } }
-    const state = { ...ledgers, seq: 0, mints: new Map() } as unknown as RoundState
+    const state = { ...newRoundExecLedgers(), seq: 0, mints: new Map() } as unknown as RoundState
     return { dir, rec, state }
   }
+  const shared = (labDir: string) =>
+    ({ kind: 'shared_dir', labDir, name: 'kovo-fs-a', secretName: 'secret-a' }) as const
   const assertScriptSees = (
     state: RoundState,
     rec: FsSentinelRecord,
@@ -361,18 +365,19 @@ describe('listFsSentinel names why, and the script sees the error it always saw'
   })
 
   test('a released copy is never the app writing a file', () => {
-    const { rec, state } = planted({ mountedName: 'kovo-fs-a' })
-    leaveForkSentinels(state.fork.sentinels)
+    const { rec, state } = planted({ place: shared(tmpdir()) })
+    enterScopeCopy(state.fork, 'fork-1', { kind: 'not_armed' })
+    state.fork.send(On.ScopeForkEnded())
     assert.deepEqual(failureOf(listFsSentinel(state, rec)), { kind: 'copy_released' })
     const why =
-      /^kovo\.mint\("fsSentinel"\): the round released its fork, and the sentinel drop dir with it\./
+      /^kovo\.mint\("fsSentinel"\): the round is on no copy of the target .* in a new round\./
     assertScriptSees(state, rec, 'fs_sentinel_unavailable', why)
   })
 
   test('a copy without a sentinel dir names the copy and the cause', () => {
-    const { rec, state } = planted({ mountedName: 'kovo-fs-a' })
+    const { rec, state } = planted({ place: shared(tmpdir()) })
     const site = { kind: 'not_carried', why: 'target_occupied' } as const
-    state.fork.sentinels.universe = { kind: 'fork', fork: { forkId: 'fork-1', fsSentinel: site } }
+    enterScopeCopy(state.fork, 'fork-1', site)
     const failure = failureOf(listFsSentinel(state, rec))
     assert.deepEqual(failure, { kind: 'copy_without_dir', forkId: 'fork-1', site })
     const why = /fork fork-1 mounts no FS sentinel dir \(not_carried: target_occupied\)/
@@ -380,7 +385,7 @@ describe('listFsSentinel names why, and the script sees the error it always saw'
   })
 
   test('a read-only sentinel has no drop dir', () => {
-    const { rec, state } = planted({ access: 'pre_planted_read_only' })
+    const { rec, state } = planted({ place: { kind: 'pre_planted', file: '/srv/read' } })
     assert.deepEqual(failureOf(listFsSentinel(state, rec)), { kind: 'read_only' })
     assertScriptSees(
       state,

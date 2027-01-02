@@ -379,7 +379,7 @@ function sentinelRoundOf(
 ): EgressRound {
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   // A pre-planted read-only lab file may have been read in an earlier round: only a fresh plant is unseen custody.
-  if (rec?.access !== 'planted')
+  if (rec === undefined || rec.place.kind === 'pre_planted')
     return gap(
       'missing_fs_sentinel',
       "fs_sentinel_egress needs a freshly planted kovo.mint('fsSentinel', { webRoot }) in this round.",

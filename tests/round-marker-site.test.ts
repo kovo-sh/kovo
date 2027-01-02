@@ -91,13 +91,14 @@ async function startWorlds(t: TestContext, { lab, copy, copies }: Worlds) {
     if (copies === 'none') return { kind: 'unavailable', reason: 'engine_unforkable' } as const
     const hostDir = mkdtempSync(join(mount.hostDir, 'fork-'))
     made += 1
-    const universe: ProveForkUniverse = {
+    const fsSentinel: ProveForkUniverse['fsSentinel'] =
+      copies === 'bare'
+        ? { kind: 'not_carried', why: 'target_occupied' }
+        : { kind: 'private_write_dir', hostDir }
+    const universe = {
       forkId: `kovo_fork_${String(made).padStart(16, '0')}`,
       origin: await serve('copy', copy, hostDir),
-      fsSentinel:
-        copies === 'bare'
-          ? { kind: 'not_carried', why: 'target_occupied' }
-          : { kind: 'private_write_dir', hostDir },
+      fsSentinel,
       ...{ dbSnapshots: NO_FORK_DB, ...FRESH_FORK_POD, ...FORK_IDLE },
       dispose: async () => rmSync(hostDir, { recursive: true, force: true }),
     }

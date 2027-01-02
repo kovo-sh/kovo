@@ -166,7 +166,8 @@ type MintChannel =
 
 function mintChannelOf(captures: ProvePlaneCapturePort, state: RoundState): MintChannel {
   const sentinel = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
-  if (sentinel?.access === 'planted') return { kind: 'fs_sentinel_drop' }
+  if (sentinel !== undefined && sentinel.place.kind !== 'pre_planted')
+    return { kind: 'fs_sentinel_drop' }
   const exec = execObservationOf(captures)
   if (sentinel !== undefined)
     throw new ProveSandboxApiMisuseError(

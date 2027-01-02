@@ -410,7 +410,7 @@ function oobCreditOf(readings: HostSensorReadings, fork: ForkDialed): ExploreOob
  */
 function listFsDrops(core: ProveHostCore, state: RoundState): void {
   for (const rec of nonAuthzMintLedgerOf(state).fsSentinels) {
-    if (rec.access === 'pre_planted_read_only') continue
+    if (rec.place.kind === 'pre_planted') continue
     try {
       snapshotFsSentinel(state, rec)
     } catch (err) {

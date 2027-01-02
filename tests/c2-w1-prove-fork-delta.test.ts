@@ -435,16 +435,16 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
   })
 
   it('an explore auto-fork and a twins scope never serve a DB bracket', () => {
-    const peers = fork.oobPeers
+    const { oobPeers: peers, fsSentinel } = fork
     const explore = newRoundForkLedger({ kind: 'fork_on_first_hop' })
     const checkout = Promise.resolve({ kind: 'forked', fork, s0Epoch: null } as const)
     explore.send(On.CheckoutStarted({ checkout }))
-    explore.send(On.ExploreForkInstalled({ dial: { ...dial, role: 'explore' }, peers }))
+    explore.send(On.ExploreForkInstalled({ dial: { ...dial, role: 'explore', fsSentinel }, peers }))
     assert.equal(explore.universe.kind, 'explore_fork')
     assert.deepEqual(roundDbUniverseOf(explore), { kind: 'none' })
     const twins = newSharedRoundForkLedger()
     twins.send(On.ScopeOpened())
-    twins.send(On.ScopeDialed({ dial, peers }))
+    twins.send(On.ScopeDialed({ dial: { ...dial, fsSentinel }, peers }))
     assert.equal(twins.universe.kind, 'fork_scope')
     assert.deepEqual(roundDbUniverseOf(twins), { kind: 'none' })
   })

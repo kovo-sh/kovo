@@ -18,6 +18,7 @@ import {
 } from '../../../../kernel/oracles/file-boundary.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
+import { roundMarkerSiteOf } from '../../prove-fork-round-ledger.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints.ts'
 import {
   FS_SENTINEL_READ_ONLY,
@@ -444,7 +445,7 @@ function fileBoundaryCustodyOf({
         },
         variant,
         cited,
-        () => fileBoundaryReadFacts(rec, variant, benignControl),
+        () => fileBoundaryReadFacts(rec, roundMarkerSiteOf(state.fork), variant, benignControl),
         readback ? null : { rec, sources: { baseline, benignControl, variant } },
         null,
         readTriggerOf(state, rec, [baseline, benignControl], variant),
@@ -489,7 +490,7 @@ function vfsReadCustody(
     },
     variant,
     [run.baseline.exchange, control, variant],
-    () => fileBoundaryReadFacts(rec, variant, control),
+    () => fileBoundaryReadFacts(rec, roundMarkerSiteOf(state.fork), variant, control),
   )
   const { relay } = built
   return {

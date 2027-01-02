@@ -26,7 +26,7 @@ import {
   words,
 } from '../../interlock/machine.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
-import type { ForkHopDial, HopDial } from './prove-fork-round-ledger.ts'
+import type { CopyDial, ForkHopDial } from './prove-fork-round-ledger.ts'
 import type { ProveForkRoleWitnesses, ProveForkUniverse } from './prove-host-ports.ts'
 import type { OriginStateEpochLedger } from './prove-origin-state-epoch.ts'
 
@@ -105,11 +105,11 @@ const Universe = states('verify.coding-prove.prove-round-universe.Universe', {
   /** The settlement's controls and readbacks dial that fork. */
   fork_settling: { ...any, ...copy, plan: started },
   /** Inside a twins scope, or an explore round's `kovo.fork`. On the canonical dial it is between two forks: a hop refuses. */
-  fork_scope: { ...any, dial: live<HopDial>('kind') },
+  fork_scope: { ...any, dial: live<{ readonly kind: 'canonical' } | CopyDial>('kind') },
   /** A twins scope running on a target attested as never forkable. */
   twins_live: any,
   /** An explore round's fork is installed: every canonical-origin hop dials it. */
-  explore_fork: { ...any, plan: started, dial: live<ForkHopDial>('role') },
+  explore_fork: { ...any, plan: started, dial: live<CopyDial>('fsSentinel') },
   /** The round's fork is over (left, disposed or released): no later hop reaches any universe. */
   fork_spent: any,
 })
@@ -130,7 +130,7 @@ export const On = events('verify.coding-prove.prove-round-universe.On', {
   },
   CheckoutStarted: { checkout: live<Promise<ForkCheckout>>('then') },
   ProofForkInstalled: { ...copy, peers: live<ForkOobPeers>('kind') },
-  ExploreForkInstalled: { dial: live<ForkHopDial>('role'), peers: live<ForkOobPeers>('kind') },
+  ExploreForkInstalled: { dial: live<CopyDial>('fsSentinel'), peers: live<ForkOobPeers>('kind') },
   /** `kovo.fork` joined the round's fork: the script asked for the isolation itself. */
   JoinedByScript: {},
   /** A plane only the live target serves was refused. */
@@ -139,7 +139,7 @@ export const On = events('verify.coding-prove.prove-round-universe.On', {
   /** An explicit checkout failed, or the round left its main fork for a twin's. */
   ForkLost: {},
   ScopeOpened: {},
-  ScopeDialed: { dial: live<ForkHopDial>('role'), peers: live<ForkOobPeers>('kind') },
+  ScopeDialed: { dial: live<CopyDial>('fsSentinel'), peers: live<ForkOobPeers>('kind') },
   ScopeForkEnded: {},
   TwinsOnLive: {},
   ScopeClosed: {},
