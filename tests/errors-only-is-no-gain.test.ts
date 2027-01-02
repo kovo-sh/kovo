@@ -200,7 +200,8 @@ describe('3. an answer with only errors beside answers with data', () => {
 describe('4. the row of the run', () => {
   test('CLEAN: a capsule that cannot read the answer is told by the run that it held no data', () => {
     // The capsule holds the answer cut, the run holds it whole.
-    const change = (after: Answer) => settle(opened(FORBIDDEN, CUT), opened(FORBIDDEN, after)).change
+    const change = (after: Answer) =>
+      settle(opened(FORBIDDEN, CUT), opened(FORBIDDEN, after)).change
     assert.equal(change(ERRORS_ONLY), null)
     assert.equal(change(DATA), 'read_opened')
     assert.equal(change(CUT), 'read_opened')

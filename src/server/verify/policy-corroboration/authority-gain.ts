@@ -294,7 +294,10 @@ function isAuthorityWrite(snapshot: KernelInputSnapshotV1, probe: KisFact): bool
 }
 
 /** Every principal's reads that were refused before the claim's write and let through after it, on something it bears on. */
-function letThroughWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly ReadWindow[] {
+function letThroughWindowsOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly ReadWindow[] {
   if (!isAuthorityWrite(snapshot, probe)) return []
   return readWindowsOf(snapshot, probe).filter(
     w =>
@@ -306,10 +309,7 @@ function letThroughWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): r
 }
 
 /** Those of them that were served: the access the claim's write may be credited with. */
-const openedWindowsOf = (
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): readonly ReadWindow[] =>
+const openedWindowsOf = (snapshot: KernelInputSnapshotV1, probe: KisFact): readonly ReadWindow[] =>
   letThroughWindowsOf(snapshot, probe).filter(w => isServed(w.after))
 
 /** The reads of another principal that were served before the claim's write and refused by policy after it. */
@@ -467,7 +467,7 @@ function anonRefusalOf(record: AuthorityRecord, row: AuthorityRow): AuthorityRow
   return anonymous.every(isWithheldRow) ? (anonymous[0] ?? null) : null
 }
 
-/** The recorded flip across the claim's write alone, its served side a real serve (`isServedRow`), and the persona whose access it moved. */
+/** The recorded flip across the claim's write alone, its served side a real serve, and the persona whose access it moved. */
 function soleFlipOf(
   input: AuthorityGainInput,
   window: ReadWindow,
@@ -635,8 +635,7 @@ function contestOf(
  * with only errors counts: it credits nobody, but the other write may still have authorised the probe.
  */
 export function contestedGainOf(input: AuthorityGainInput): ContestedGain {
-  const contests = letThroughWindowsOf(input.snapshot, input.probe).map(w =>
-    contestOf(input, w))
+  const contests = letThroughWindowsOf(input.snapshot, input.probe).map(w => contestOf(input, w))
   return (
     contests.find(c => c.kind === 'may_authorise_probe') ?? contests[0] ?? { kind: 'uncontested' }
   )
