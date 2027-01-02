@@ -12,10 +12,7 @@ import { describe, test } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import '../src/server/storage/oob-relay.ts'
-import {
-  secondOrderPattern,
-  tokenPattern,
-} from '../src/server/boundary/transport/canary-broker-callback.ts'
+import { tokenPattern } from '../src/server/boundary/transport/canary-broker-callback.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   adaptBrowserNavigationExec,
@@ -41,7 +38,6 @@ import { browserSinkCustody, SINK_NONCE, withSidPersona } from './helpers/browse
 const RUN = 'run-c100-canary-128b'
 const HEX_DIGITS = TYPED_STATE_DELTA_ENTROPY_BAR_BITS / 4
 const FULL_WIDTH = /^kovo-canary-[0-9a-f]+$/
-const MARKER = /^gn2o_[0-9a-f]+$/
 
 /** The broker digest (the hex run after the grammar prefix). */
 const digestOf = (token: string): string => token.slice(token.lastIndexOf('-') + 1)
@@ -51,19 +47,15 @@ function freshBroker(): CanaryBroker {
 }
 
 describe('CanaryBroker mints full-width 128-bit carriers', () => {
-  test('every live token and second-order marker carries exactly the registered 128 bits', () => {
+  test('every live token carries exactly the registered 128 bits', () => {
     assert.equal(TYPED_STATE_DELTA_ENTROPY_BAR_BITS, 128)
     const broker = freshBroker()
     const seen = new Set<string>()
-    for (let i = 0; i < 64; i += 1) {
+    for (let i = 0; i < 128; i += 1) {
       const { token } = broker.mintCanary(RUN, `carrier-${i}`)
       assert.match(token, FULL_WIDTH)
       assert.equal(digestOf(token).length * 4, TYPED_STATE_DELTA_ENTROPY_BAR_BITS)
       seen.add(token)
-      const { marker } = broker.mintSecondOrderCanary({ runId: RUN })
-      assert.match(marker, MARKER)
-      assert.equal(marker.slice('gn2o_'.length).length * 4, TYPED_STATE_DELTA_ENTROPY_BAR_BITS)
-      seen.add(marker)
     }
     assert.equal(seen.size, 128, 'no two carriers of one broker collide')
     broker.closeOob()
@@ -84,8 +76,6 @@ describe('wire grammar extracts the whole minted token, never a prefix', () => {
     const { token } = broker.mintCanary(RUN, 'grammar')
     for (const carrier of [`/c/${token}`, `${token}.oob.example.test`, `?u=${token}&x=1`])
       assert.equal(tokenPattern.exec(carrier)?.[0], token)
-    const { marker } = broker.mintSecondOrderCanary({ runId: RUN })
-    assert.equal(secondOrderPattern.exec(`/c/${marker}`)?.[0], marker)
     broker.closeOob()
   })
 
@@ -99,7 +89,6 @@ describe('wire grammar extracts the whole minted token, never a prefix', () => {
       null,
       'never a 128-bit prefix of a longer run',
     )
-    assert.equal(secondOrderPattern.exec('/c/gn2o_0123abcd'), null, 'legacy 32-bit marker')
     assert.deepEqual(brokerCanaryOf(truncated), { kind: 'model_supplied' })
     assert.deepEqual(brokerCanaryOf(token), {
       kind: 'host_minted',
