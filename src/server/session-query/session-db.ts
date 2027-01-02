@@ -83,6 +83,8 @@ function rowUsageOf(u: Option7TurnUsage): SessionUsage {
     reasoningTokens: u.reasoningTokens ?? null,
     totalTokens: Math.max(u.inputTokens, u.cachedInputTokens) + u.outputTokens,
     costUsd: u.costUsd,
+    ...(u.costSource ? { costSource: u.costSource } : {}),
+    ...(u.upstreamProvider ? { upstreamProvider: u.upstreamProvider } : {}),
   }
 }
 

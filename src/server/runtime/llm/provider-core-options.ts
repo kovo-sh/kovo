@@ -22,7 +22,12 @@ import type {
   LlmCallRates,
   LlmSpendMeter,
 } from '../../core/ports/llm-spend.ts'
-import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
+import type {
+  ProviderFailureKind,
+  UsageCallback,
+  UsageCostSource,
+  UsageEvent,
+} from '../../core/ports/llm-judge.ts'
 import {
   resolveBillingPricing,
   resolveCacheWriteCostPerMtok,
@@ -261,7 +266,7 @@ export function costTelemetry(
   const { costUsd, costSource, upstreamProvider } = usage
   return {
     costUsd,
-    ...(costSource !== undefined ? { costSource } : {}),
+    costSource,
     ...(upstreamProvider !== undefined ? { upstreamProvider } : {}),
   }
 }
@@ -395,7 +400,7 @@ export function estimateAbortUsage(
 
 /** The usage event of one settled HTTP 2xx attempt; `reported` is false when it billed nothing worth reporting. */
 export interface AttemptUsageSettlement {
-  readonly usage: Omit<UsageEvent, 'profileId'>
+  readonly usage: Omit<UsageEvent, 'profileId'> & { readonly costSource: UsageCostSource }
   readonly reported: boolean
 }
 

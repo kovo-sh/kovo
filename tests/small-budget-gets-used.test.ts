@@ -313,7 +313,11 @@ describe('the last calls', () => {
       outputTokens: 20_000,
       usdPerOutputToken: 1e-6,
     }
-    const settled = { kind: 'known', usd: 0.0001, tokens: 100, outputTokens: 100 } as const
+    const settled = {
+      kind: 'known',
+      ...{ usd: 0.0001, tokens: 100, outputTokens: 100 },
+      origin: { upstreamProvider: null, costSource: 'provider_reported', cachedInputTokens: 0 },
+    } as const
     granted(await meter.reserve(ask, never)).settle(settled)
     const underWay = granted(await meter.reserve(ask, never))
     const waiting = meter.reserve(ask, never)
@@ -405,7 +409,10 @@ describe('what is kept for judging is what judgings use', () => {
       const meter = runSpendMeter(storage, runId, { part, turnsPerCall: 1 })
       const hold = granted(await meter.reserve({ ...ask, inputUsd: usd }, never))
       hold.sent()
-      hold.settle({ kind: 'known', usd, tokens: 1, outputTokens: 1 })
+      hold.settle({
+        ...{ kind: 'known', usd, tokens: 1, outputTokens: 1 },
+        origin: { upstreamProvider: null, costSource: 'provider_reported', cachedInputTokens: 0 },
+      })
     }
     for (const [caseId, usd] of [
       ['a', 0.03],

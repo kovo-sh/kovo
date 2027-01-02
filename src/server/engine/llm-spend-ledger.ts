@@ -18,6 +18,7 @@ import type {
   LlmCallHold,
   LlmCallOverBudget,
   LlmCharge,
+  LlmCostShare,
   LlmListedHosts,
   LlmPriceList,
   LlmReservation,
@@ -71,7 +72,26 @@ interface RunHolds {
   firstCallUsd: number
 }
 
-const NOTHING: SpendWrite = { usd: 0, judgingUsd: 0, tokens: 0, turns: 0, releaseUsd: 0 }
+const NOTHING: SpendWrite = {
+  ...{ usd: 0, judgingUsd: 0, tokens: 0, turns: 0, releaseUsd: 0 },
+  shares: [],
+}
+
+/** One share per origin, so a backlog the store keeps refusing grows with the origins, not with the calls. */
+function mergeShares(shares: readonly LlmCostShare[]): readonly LlmCostShare[] {
+  const byOrigin = new Map<string, LlmCostShare>()
+  for (const share of shares) {
+    const key = JSON.stringify([share.upstreamProvider, share.costSource])
+    const sum = byOrigin.get(key)
+    byOrigin.set(key, {
+      ...share,
+      calls: share.calls + (sum?.calls ?? 0),
+      usd: share.usd + (sum?.usd ?? 0),
+      cachedInputTokens: share.cachedInputTokens + (sum?.cachedInputTokens ?? 0),
+    })
+  }
+  return [...byOrigin.values()]
+}
 
 /** The holds of every run with a model call in this process. */
 class RunHoldsRegistry {
@@ -284,6 +304,7 @@ export function runSpendMeter(
       tokens: backlog.tokens + delta.tokens,
       turns: backlog.turns + delta.turns,
       releaseUsd: backlog.releaseUsd + delta.releaseUsd,
+      shares: mergeShares([...backlog.shares, ...delta.shares]),
     }
     try {
       storage.recordLlmSpend(runId, pending)
@@ -328,6 +349,8 @@ export function runSpendMeter(
   const holdOf = (ask: LlmCallAsk, outputTokens: number): LlmCallHold => {
     let heldUsd = costOf(ask, outputTokens)
     let state: 'held' | 'sent' | 'settled' = 'held'
+    /** What the settled call was charged, until the upstream that served it is known. */
+    let unnamed: LlmCostShare | null = null
     const underWay = (usd: number): void => {
       holds.underWayUsd = holds.underWay === 0 ? 0 : holds.underWayUsd + usd
       if (!isMain) judging.underWayUsd = Math.max(0, judging.underWayUsd + usd)
@@ -351,7 +374,9 @@ export function runSpendMeter(
           const tokens = Math.max(0, charge.tokens)
           if (conversation !== null) judging.charged(conversation, usd)
           if (charge.kind === 'known') noteReply(ask.purpose, charge.outputTokens)
-          write({ usd, judgingUsd, tokens, turns: turnsPerCall, releaseUsd })
+          const share: LlmCostShare = { ...charge.origin, calls: 1, usd }
+          if (share.upstreamProvider === null) unnamed = share
+          write({ usd, judgingUsd, tokens, turns: turnsPerCall, releaseUsd, shares: [share] })
           break
         }
         default:
@@ -378,6 +403,16 @@ export function runSpendMeter(
         if (state === 'held') state = 'sent'
       },
       settle,
+      servedBy(upstreamProvider) {
+        if (unnamed === null) return
+        const { calls, usd, cachedInputTokens } = unnamed
+        const taken = {
+          ...{ ...unnamed, calls: -calls, usd: -usd },
+          cachedInputTokens: -cachedInputTokens,
+        }
+        write({ ...NOTHING, shares: [taken, { ...unnamed, upstreamProvider }] })
+        unnamed = null
+      },
       release() {
         if (state === 'held') settle({ kind: 'not_charged' })
       },
