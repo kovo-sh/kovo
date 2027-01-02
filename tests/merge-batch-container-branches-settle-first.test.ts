@@ -53,7 +53,7 @@ const MYSQL = 'src/server/runtime/lab/lab-fork-mysql-server.ts'
 /** The one file a member changes, where its name does not say it (`batch`). */
 const CHANGES: Readonly<Record<string, readonly [path: string, text: string]>> = {
   bad: [SUITE, `${TAG}process.exitCode = 1\n`],
-  fine: ['src/server/runtime/lab/pg-server.ts', 'x\n'],
+  fine: ['docker-compose.yml', 'x\n'], // the boundary suite is about it, the lab suite is not
   sound: [PG, 'x\n'],
   breaker: [SHARED, 'broken\n'],
   c1: [PG, 'x\n'],

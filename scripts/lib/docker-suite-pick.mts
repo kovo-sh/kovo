@@ -4,11 +4,14 @@
  *
  * GitHub runs most suites on every commit of `main` (.github/workflows/verify.yml). Such a suite runs before a landing only
  * when the diff is about it: it changes the suite file, a file the suite imports itself, or what its worker image is built
- * from. A type-only import does not count: nothing of it is left at run time, and the type check covers it.
+ * from. An `import(name)` counts for the files that the code says it can load (docker-suite-links.mts), and for every file
+ * when it does not say. A type-only import does not count: nothing of it is left at run time, and the type check covers it.
  *
  * A suite that GitHub does not run (it needs KVM or Podman, or no step there starts it) has no second chance, so its wide
- * path rule starts it as well: `WARM_FORK_PATHS` or `CONTAINER_POOL_PATHS`. Which ones these are is read from the workflow
- * and from the tags in the suite's header, never from a list.
+ * path rule starts it as well: `WARM_FORK_PATHS` or `CONTAINER_POOL_PATHS`. So does a changed kernel file that its imports
+ * lead to at any distance: such a suite may assert what the kernel confirms. Only the kernel counts so far off: with every
+ * file, 200 landings of `main` would have started 899 suites instead of 379. Which suites these are is read from the
+ * workflow and from the tags in the suite's header, never from a list.
  *
  *   node scripts/lib/docker-suite-pick.mts --repo <dir> --boundary <suite> --pool <suite> --base <sha> --tip <sha>
  *   node scripts/lib/docker-suite-pick.mts --repo <dir> --boundary <suite> --pool <suite> --list <sha>
@@ -18,12 +21,12 @@
  * Prints `<group><tab><suite><tab><image> ...<tab><path>,...` per suite to run, the paths being why. `--list` prints
  * `<github|before_landing><tab><suite>` for every suite. Exit: 0, NO_TAGGED_SUITE_EXIT, anything else no answer.
  */
-import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { parseArgs } from 'node:util'
+import { CommitImports, git, readBlobs } from './docker-suite-links.mts'
 import { plainDockerSuites, SUITE_FILES } from './mac-docker-suites.mts'
-import { scanSource } from './test-impact-scan.mts'
+import { KERNEL_DIRS } from './test-impact.ts'
 
 const WORKFLOW = '.github/workflows/verify.yml'
 const TREE_IMAGE = 'kovo-worker:tree'
@@ -73,34 +76,6 @@ interface Untagged {
 interface PickedSuite extends Suite {
   /** The changed paths that start it. */
   readonly touched: readonly string[]
-}
-
-function git(
-  repo: string,
-  args: readonly string[],
-  okExits: readonly number[],
-  input = '',
-): Buffer {
-  const r = spawnSync('git', ['-C', repo, ...args], { input, maxBuffer: Number.POSITIVE_INFINITY })
-  if (r.status === null || !okExits.includes(r.status))
-    throw new Error(`git ${args[0]}: ${r.stderr?.toString() || String(r.error ?? r.signal)}`)
-  return r.stdout
-}
-
-/** The text of each `<rev>:<path>` that exists. */
-function readBlobs(repo: string, names: readonly string[]): ReadonlyMap<string, string> {
-  const out = git(repo, ['cat-file', '--batch'], [0], names.map(n => `${n}\n`).join(''))
-  const texts = new Map<string, string>()
-  let at = 0
-  for (const name of names) {
-    const end = out.indexOf(10, at)
-    const size = / blob (\d+)$/.exec(out.toString('utf8', at, end))?.[1]
-    at = end + 1
-    if (size === undefined) continue
-    texts.set(name, out.toString('utf8', at, at + Number(size)))
-    at += Number(size) + 1
-  }
-  return texts
 }
 
 /** Every suite of these commits. A tag at any of them counts, so a diff that untags or deletes a suite answers for it. */
@@ -164,11 +139,6 @@ function isWorkerImageFile(dockerfiles: readonly string[]): (path: string) => bo
     paths.some(p => path === p || path.startsWith(`${p.replace(/\/$/, '')}/`))
 }
 
-const directImports = (suite: string, text: string): readonly string[] =>
-  scanSource(text, true)
-    .deps.filter(dep => dep.kind === 'import' && dep.spec.startsWith('.'))
-    .map(dep => posix.join(posix.dirname(suite), dep.spec))
-
 /** The suites of both commits, and those of them that GitHub runs. */
 function surveySuites(repo: string, revs: readonly string[], untagged: Untagged) {
   const read = readSuites(repo, revs, untagged)
@@ -193,15 +163,17 @@ function pickDockerSuites(
   if (tagged.size === 0 && changed.some(path => WARM_FORK_PATHS.test(path)))
     return 'no_tagged_suite'
 
-  const names = changed.map(path => posix.basename(path))
+  const suiteFiles = suites.map(suite => suite.file)
+  const commits = [...new Set([base, tip])].map(rev => new CommitImports(repo, rev, suiteFiles))
   const about = (suite: Suite): readonly string[] => {
-    // Only a text that names a changed file is scanned: nearly every diff names none.
-    const texts = textsOf(suite.file).filter(text => names.some(name => text.includes(name)))
-    const imports = new Set(texts.flatMap(text => directImports(suite.file, text)))
+    const own = commits.map(commit => commit.of(suite.file))
+    const imports = new Set(own.flatMap(({ files }) => files))
+    const unknown = own.some(found => found.unknown)
     const treeImage = suite.images.split(' ').includes(TREE_IMAGE)
     return changed.filter(
       path =>
         path === suite.file ||
+        unknown ||
         imports.has(path) ||
         (treeImage && inImage(path)) ||
         (suite.group === 'boundary' && SHIPPED_DOCKER_FILES.has(path)),
@@ -211,11 +183,17 @@ function pickDockerSuites(
     suite.group === 'pool'
       ? changed.filter(path => path === suite.file || CONTAINER_POOL_PATHS.has(path))
       : changed.filter(path => WARM_FORK_PATHS.test(path) || tagged.has(path))
+  const kernel = changed.filter(path => KERNEL_DIRS.some(dir => path.startsWith(`${dir}/`)))
+  const kernelOf = (suite: Suite): readonly string[] => {
+    if (kernel.length === 0) return []
+    const led = commits.map(commit => commit.reach(suite.file))
+    return kernel.filter(path => led.some(({ files, unknown }) => unknown || files.has(path)))
+  }
   const touchedBy = (suite: Suite): readonly string[] => {
     const narrow = about(suite)
     if (suite.group === 'boundary') return narrow
-    const kept = wide(suite)
-    if (kept.length === 0 || gitHubRuns(suite)) return narrow
+    if (gitHubRuns(suite)) return narrow
+    const kept = [...wide(suite), ...kernelOf(suite)]
     return changed.filter(path => narrow.includes(path) || kept.includes(path))
   }
   return suites.flatMap(suite => {

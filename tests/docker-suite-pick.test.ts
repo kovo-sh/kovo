@@ -19,6 +19,7 @@ const KVM = 'tests/guest.test.ts'
 const PODMAN = 'tests/podman.test.ts'
 const TREE = 'tests/tree-docker.test.ts'
 const UNNAMED_TREE = 'tests/other-tree-docker.test.ts'
+const LOADER = 'tests/loader-docker.test.ts'
 const FORK_FILE = 'src/server/runtime/lab/lab-fork-pg-server.ts'
 
 const header = (...tags: string[]) => `/**\n${tags.map(t => ` * @landing-${t}\n`).join('')} */\n`
@@ -53,6 +54,15 @@ const late = await import('../src/server/runtime/late.ts')
 `,
   [KVM]: `${header('docker-images x:1', 'requires-kvm')}import '../src/server/only-the-guest.ts'\n`,
   [PODMAN]: header('docker-images x:1', 'requires-podman'),
+  [LOADER]: `${header('docker-images x:1')}import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+const SRC = resolve(import.meta.dirname, '..', 'packages', 'app', 'src')
+const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
+const { copy } = await cli('copy.mjs')
+`,
+  'packages/app/src/copy.mjs': "import './inner.mjs'\n",
+  'packages/app/src/inner.mjs': '',
+  'packages/app/src/unnamed.mjs': '',
   [TREE]: header('docker-images x:1 kovo-worker:tree'),
   [UNNAMED_TREE]: header('docker-images kovo-worker:tree'),
   [FIDELITY]: "import '../src/server/runtime/sandbox/worker-backend.ts'\n",
@@ -153,6 +163,83 @@ test('a tagged suite that ends in .test.mjs counts like any other', () => {
   commit({ [suite]: null })
 })
 
+describe('a file that a suite loads by a name put together at run time', () => {
+  test('starts it, and a neighbour or what that file imports does not', () => {
+    assert.deepEqual(suitesFor(['packages/app/src/copy.mjs']), [LOADER])
+    assert.deepEqual(suitesFor(['packages/app/src/unnamed.mjs', 'packages/app/src/inner.mjs']), [])
+  })
+
+  test('is any file when the code does not tell the name', () => {
+    const text = `${header('docker-images x:1')}await import(process.env['ENTRY']!)\n`
+    const tip = commit({ [LOADER]: text })
+    assert.deepEqual(suitesFor(['docs/a.md'], tip), [LOADER])
+    assert.deepEqual(suitesFor(['docs/a.md'], base, tip), [LOADER], 'at the base alone too')
+  })
+})
+
+describe('a kernel file', () => {
+  const ORACLE = 'src/server/kernel/oracles/one.ts'
+  const chain = {
+    'tests/helpers/prover.ts': "import { prove } from '../../src/server/prove.ts'\n",
+    'src/server/prove.ts': "export { verdict as prove } from './kernel/index.ts'\n",
+    'src/server/kernel/index.ts': "export * from './oracles/one.ts'\n",
+    [ORACLE]: 'export const verdict = 1\n',
+    'src/server/kernel/oracles/two.ts': '',
+  }
+  const asking = (suite: string) =>
+    commit({ ...chain, [suite]: `${FILES[suite]}import './helpers/prover.ts'\n` })
+
+  test('starts a suite that GitHub does not run and that leads to it, however far', () => {
+    const tip = asking(KVM)
+    assert.deepEqual(suitesFor([ORACLE], tip), [KVM])
+    assert.deepEqual(suitesFor([ORACLE], base, tip), [KVM], 'a diff that cuts the link too')
+    assert.deepEqual(suitesFor(['src/server/kernel/oracles/two.ts'], tip), [])
+    assert.deepEqual(
+      suitesFor(['src/server/prove.ts'], tip),
+      [],
+      'only the kernel counts so far off',
+    )
+  })
+
+  test('does not start a suite that GitHub runs, nor one that only takes a type', () => {
+    assert.deepEqual(suitesFor([ORACLE], asking(PLAIN)), [])
+    const typed = {
+      ...chain,
+      'src/server/prove.ts': "import type { V } from './kernel/index.ts'\n",
+    }
+    const tip = commit({ ...typed, [KVM]: `${FILES[KVM]}import './helpers/prover.ts'\n` })
+    assert.deepEqual(suitesFor([ORACLE], tip), [])
+  })
+
+  test('starts a suite on whose way a file loads one that the code does not tell', () => {
+    const tip = commit({
+      ...{ ...chain, 'src/server/prove.ts': "await import(process.env['ENTRY']!)\n" },
+      [KVM]: `${FILES[KVM]}import './helpers/prover.ts'\n`,
+    })
+    assert.deepEqual(suitesFor([ORACLE], tip), [KVM])
+  })
+})
+
+describe('the two suites that were red on main, over the real files', () => {
+  const real = (file: string): readonly string[] => {
+    const got = pick(ROOT, ['--base', 'HEAD', '--tip', 'HEAD'], [file])
+    assert.equal(got.status, 0, got.stderr)
+    return got.rows.map(row => row[1]!)
+  }
+
+  test('a changed oracle starts the VM wiring suites, and no suite that never asks the kernel', () => {
+    const picked = real('src/server/kernel/oracles/tenancy-handle-squat.ts')
+    for (const db of ['sqlite', 'mysql', 'prod'])
+      assert.ok(picked.includes(`tests/lab-vm-snapshot-${db}-wiring.test.ts`), `${picked}`)
+    assert.ok(!picked.includes('tests/ffr-warm-resets-pg-docker.test.ts'), `${picked}`)
+  })
+
+  test('a changed file of the lab copy starts the suite that loads it through a helper of its own', () => {
+    const suite = 'tests/lab-mounted-data-docker.test.ts'
+    assert.ok(real('packages/cli/src/lab-vm.mjs').includes(suite))
+  })
+})
+
 describe('a suite that GitHub does not run keeps its rule', () => {
   test('a lab fork file or any tagged suite starts those that need KVM or Podman, or that no step requires', () => {
     assert.deepEqual(suitesFor([FORK_FILE]), KEPT)
@@ -174,7 +261,7 @@ describe('a suite that GitHub does not run keeps its rule', () => {
     const tip = commit({
       '.github/workflows/verify.yml': WORKFLOW.replace('$(node scripts/lib/mac-docker', '$(x'),
     })
-    assert.deepEqual(suitesFor([FORK_FILE], tip), [...KEPT, PLAIN].sort())
+    assert.deepEqual(suitesFor([FORK_FILE], tip), [...KEPT, PLAIN, LOADER].sort())
   })
 
   test('a KVM tag that the diff drops still counts', () => {
@@ -185,7 +272,7 @@ describe('a suite that GitHub does not run keeps its rule', () => {
 
 test('a lab fork diff with no tagged suite is refused, and an unknown commit gets no answer', () => {
   const none = commit(
-    Object.fromEntries([PLAIN, KVM, PODMAN, TREE, UNNAMED_TREE].map(f => [f, null])),
+    Object.fromEntries([PLAIN, KVM, PODMAN, TREE, UNNAMED_TREE, LOADER].map(f => [f, null])),
   )
   const refused = pick(repo, ['--base', none, '--tip', none], [FORK_FILE])
   assert.deepEqual([refused.status, refused.rows], [3, []], refused.stderr)
