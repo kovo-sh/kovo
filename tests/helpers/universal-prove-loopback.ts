@@ -324,7 +324,7 @@ export interface LoopbackProveHostPorts {
   readonly sessions?: 'live' | 'frozen_at_first_hop'
   /** `distinct_ms`: no hop starts in the host millisecond another ended in (a race window orders hops by those stamps). */
   readonly hopSpacing?: 'distinct_ms'
-  /** `recorded`: each hop's fact keeps the path as sent and the host's own stamps, which a `kovo.chain()` composite settles by. */
+  /** `recorded`: each hop's fact keeps the path as sent and the host's own stamps, which a chain composite settles by. */
   readonly hostStamps?: 'recorded'
 }
 

@@ -304,7 +304,7 @@ interface CapsuleCalibration {
   readonly primitive: string
 }
 
-/** The run's confirmed primitives still below Critical: footholds a sibling may escalate with `kovo.chain`. */
+/** The run's confirmed primitives still below Critical: footholds a sibling may escalate. */
 export interface UnescalatedFootholdSummary {
   /** Distinct unescalated primitives. */
   readonly count: number

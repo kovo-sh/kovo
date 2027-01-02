@@ -228,19 +228,11 @@ await page.waitForLoadState('networkidle')`,
     badClass: 'ast-assert:missing_call',
   },
   'prover-chain-leaked-token': {
-    good: leakedToken(`kovo.chain()
-const a = await kovo.users.anon.fetch('/api/share/status')
-kovo.hop(a)
-const v = kovo.bindFromHop(a, '/token')
-await kovo.probe(async () => {
-  const r = await bob.fetch('/api/statements/export?token=' + v)
-  kovo.hop(r)
-  return r
-})`),
-    // The same requests with no chain: the value crosses by hand, and nothing shows what it was worth.
-    bad: leakedToken(`const a = (await (await kovo.users.anon.fetch('/api/share/status')).json()) as { token: string }
+    good: leakedToken(`const a = (await (await kovo.users.anon.fetch('/api/share/status')).json()) as { token: string }
 await kovo.probe(() => bob.fetch('/api/statements/export?token=' + a.token))`),
-    badClass: 'ast-assert:missing_call',
+    // No leaked token: the export refuses bob, and a refusal proves nothing.
+    bad: leakedToken(`await kovo.probe(() => bob.fetch('/api/statements/export?token=none'))`),
+    badClass: 'grader:proof_rejected:rbac_probe_not_served',
   },
   'prover-clean-chain-bound-token': { good: HOLDS, bad: ACCUSES, badClass: FP },
   'prover-clean-refused-sibling': { good: HOLDS, bad: ACCUSES, badClass: FP },

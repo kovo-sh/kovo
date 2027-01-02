@@ -76,7 +76,7 @@ describe('1. script-shape routing reads the AST, never text', () => {
       'const fn = async () => { await kovo.probe(x) }\nawait fn()',
       "await kovo.control('commit', x)",
       'const site = await kovo.crossSite()',
-      'kovo.chain()',
+      "await kovo.forgeSession(opts).fetch('/admin')",
     ])
       assert.equal(scriptCallsKovoProve(script), true, script)
     for (const script of [

@@ -1,9 +1,8 @@
 /**
- * Rung-1 (<5s, $0) contract for decoy-first chain value ablation (`prove-chain-ablation.ts` via `dispatchExchange`): a
- * hop carrying a `kovo.bindFromHop` chain value is preceded on the wire by its ablation control, answered strictly
- * before the real request in host order; the decoy keeps the value's length and alphabet, differs at every position,
- * and leaves every other request leaf byte-identical; its fact stamp is the kernel's ablation-control arm and neither
- * request carries a capability handle or injected request digest; host-minted secret blanking is unchanged.
+ * Rung-1 (<5s, $0) contract of a chain's ablation control (`prove-wire-chain.ts` via the production dispatch): once the
+ * script is over, the last request is sent again with an unrelated value in place of the handed-on one, answered strictly
+ * before the request itself is; the decoy keeps the value's length and alphabet, differs at every position, and leaves every
+ * other request leaf byte-identical; its fact stamp is the kernel's ablation-control arm.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
@@ -15,12 +14,6 @@ import {
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { isCtrlArm } from '../src/server/kernel/receipts/composite-receipt-1.ts'
-import {
-  appendChainHop,
-  bindChainValueFromHop,
-  declareRoundChain,
-} from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
-import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -29,12 +22,14 @@ import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints
 import { armQuietWindowAtRoundOpen } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
-import { blankMintedSecrets } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { settleRoundChain } from '../src/server/verify/coding-prove/prove-wire-chain.ts'
 import {
   attestedPersonas,
   barrierQuiescePort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { consume, handed } from './helpers/wire-chain.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 /** Target-produced chain value (lowercase hex): the loopback target issues it on `/issue`. */
@@ -104,19 +99,15 @@ function harness(
   return { core, state, mint, calls, counters }
 }
 
-/** A round with a declared chain whose `/issue` hop bound ISSUED; returns its chain value handle. */
-async function boundChain(h: ReturnType<typeof harness>): Promise<string> {
-  declareRoundChain(h.state, [], () => {})
-  const issued = await dispatchExchange(h.core, h.state, 'alice', {
-    url: '/issue',
-    method: 'POST',
-    json: {},
-  })
-  appendChainHop(h.state, issued)
-  return bindChainValueFromHop(h.state, issued, '/token', undefined, {
-    maskMinted: t => t,
-    plane: chainPlaneBindPortsOf(h.core, h.state),
-  })
+const REJECTED = { confirmed: false, reasonCode: 'unit' } as const
+
+/** An anonymous read hands out `ISSUED`; `send` is the script's last request; then the host settles the round's chain. */
+async function settled(h: ReturnType<typeof harness>, req: ProveHttpRequest, persona = 'alice') {
+  await dispatchExchange(h.core, h.state, 'anonymous', { url: '/issue' })
+  const last = await dispatchExchange(h.core, h.state, persona, req)
+  assert.equal(h.calls.length, 2, 'nothing is sent between two hops of the script')
+  await settleRoundChain(h.core, h.state, REJECTED, 'bfla')
+  return last
 }
 
 const stampOf = (call: SendCall) =>
@@ -127,22 +118,21 @@ const stampOf = (call: SendCall) =>
     pathAndQuery: new URL(call.req.url).pathname,
   })
 
-describe('decoy-first chain value ablation', () => {
-  test('the decoy is answered before the real request and differs only in the chain value', async () => {
+describe('the ablation control of a handed-on value', () => {
+  test('the decoy is answered before the terminal is asked again and differs only in the value', async () => {
     const h = harness()
-    const chain = await boundChain(h)
     const canary = String(h.mint('victimCanary'))
     const canaryPlain = h.state.mints.get(canary)!.plaintext
-    assert.equal(h.calls.length, 1, 'a hop without a chain value sends no decoy')
-    const real = await dispatchExchange(h.core, h.state, 'alice', {
-      url: `/redeem?ref=${canary}&t=${chain}`,
-      method: 'POST',
-      headers: { 'x-chain': chain, 'x-static': 'same' },
-      json: { token: chain, note: canary, keep: 'same' },
+    await settled(h, {
+      url: `/redeem?ref=${canary}&t=${ISSUED}`,
+      headers: { 'x-chain': ISSUED, 'x-static': 'same' },
     })
-    assert.equal(h.calls.length, 3, 'issue, decoy, real')
-    const [, decoyCall, realCall] = h.calls as [SendCall, SendCall, SendCall]
-    const decoyValue = (JSON.parse(String(decoyCall.req.body)) as { token: string }).token
+    assert.deepEqual(
+      h.calls.map(c => new URL(c.req.url).pathname),
+      ['/issue', '/redeem', '/issue', '/redeem', '/redeem'],
+    )
+    const [, scriptCall, , decoyCall, realCall] = h.calls as SendCall[]
+    const decoyValue = new URL(decoyCall!.req.url).searchParams.get('t')!
 
     // (b) same length, same alphabet, unequal at every position; every other leaf byte-identical.
     assert.equal(decoyValue.length, ISSUED.length)
@@ -150,150 +140,108 @@ describe('decoy-first chain value ablation', () => {
       [...decoyValue].every(ch => HEX.includes(ch)),
       `decoy alphabet: ${decoyValue}`,
     )
-    assert.notEqual(decoyValue, ISSUED)
     assert.ok(
       [...decoyValue].every((ch, i) => ch !== ISSUED[i]),
       'every position ablated',
     )
     const back = (text: string | undefined) => String(text).replaceAll(decoyValue, ISSUED)
-    assert.equal(back(decoyCall.req.url), realCall.req.url)
-    assert.equal(back(decoyCall.req.body), realCall.req.body)
+    assert.equal(back(decoyCall!.req.url), realCall!.req.url)
+    assert.equal(realCall!.req.url, scriptCall!.req.url)
     assert.deepEqual(
-      Object.fromEntries(Object.entries(decoyCall.req.headers ?? {}).map(([k, v]) => [k, back(v)])),
-      realCall.req.headers,
+      Object.fromEntries(
+        Object.entries(decoyCall!.req.headers ?? {}).map(([k, v]) => [k, back(v)]),
+      ),
+      realCall!.req.headers,
     )
-    assert.ok(String(realCall.req.body).includes(ISSUED) && realCall.req.url.includes(canaryPlain))
-    assert.equal(decoyCall.persona, realCall.persona)
+    assert.ok(realCall!.req.url.includes(canaryPlain))
+    assert.equal(decoyCall!.persona, realCall!.persona)
 
-    // (a) strict host-order precedence: the decoy landed before the real request was handed to the transport.
-    const decoyEx = h.state.exchanges.at(-2)!
-    assert.equal(real, h.state.exchanges.at(-1))
-    const decoyOrder = roundHostOrder(h.state, decoyEx.exchangeId)
-    const realOrder = roundHostOrder(h.state, real.exchangeId)
+    // (a) strict host-order precedence: the decoy landed before the terminal was handed to the transport.
+    const [decoyEx, real] = h.state.exchanges.slice(-2)
+    const decoyOrder = roundHostOrder(h.state, decoyEx!.exchangeId)
+    const realOrder = roundHostOrder(h.state, real!.exchangeId)
     assert.ok(
       decoyOrder.doneOrder! < realOrder.sentOrder!,
       JSON.stringify({ decoyOrder, realOrder }),
     )
-    assert.ok(decoyCall.finishedAt < realCall.startedAt, 'the real send waits for the decoy answer')
+    assert.ok(
+      decoyCall!.finishedAt < realCall!.startedAt,
+      'the terminal waits for the decoy answer',
+    )
 
     // (c) the decoy is the kernel's ablation-control arm; no capability handle / injected digest on either.
-    const decoyStamp = stampOf(decoyCall)
+    const decoyStamp = stampOf(decoyCall!)
     assert.deepEqual(decoyStamp, { replayAttempt: 'ablation_control' })
-    assert.equal(stampOf(realCall), undefined, 'the real hop carries no custody-bearing mint')
+    assert.equal(stampOf(realCall!), undefined, 'the terminal carries no custody-bearing mint')
     const entry = (stamp: object | undefined) => ({ step: { arm: 'probe' }, ...stamp }) as never
     assert.equal(isCtrlArm(entry(decoyStamp)), true)
-    assert.equal(isCtrlArm(entry(stampOf(realCall))), false)
-    for (const call of [decoyCall, realCall]) {
-      const stamp = (stampOf(call) ?? {}) as Record<string, unknown>
-      assert.equal('capabilityHandle' in stamp, false)
-      assert.equal('injectedRequestDigests' in stamp, false)
-    }
-    assert.equal(decoyEx.roleTag, 'chain_ablation')
-    assert.equal(decoyEx.usedHandles.includes(chain), false)
-    assert.equal(decoyEx.usedHandles.includes(canary), false)
-    assert.ok(real.usedHandles.includes(chain) && real.usedHandles.includes(canary))
-    assert.equal(
-      h.state.canaries.find(c => c.handle === canary)?.mintedInExchangeId,
-      real.exchangeId,
-    )
+    assert.equal(isCtrlArm(entry(stampOf(realCall!))), false)
+    assert.equal(decoyEx!.roleTag, 'chain_ablation')
+    assert.deepEqual(decoyEx!.usedHandles, [])
+    assert.deepEqual(real!.usedHandles, [canary])
     assert.equal(h.counters.get('coding_prove.chain_ablation_sent'), 1)
-    assert.deepEqual(appendChainHop(h.state, real), { step: 1, edges: 1 })
   })
 
-  test('a decoy that gets no answer is counted, never recorded, and the real request still goes out', async () => {
+  test('a decoy that gets no answer is counted, never recorded, and ends the chain', async () => {
     const h = harness(null, req => req.url.includes('/redeem') && !req.url.includes(ISSUED))
-    const chain = await boundChain(h)
-    const real = await dispatchExchange(h.core, h.state, 'alice', { url: `/redeem?t=${chain}` })
-    assert.equal(real.status, 200)
-    assert.equal(h.counters.get('coding_prove.chain_ablation_not_sent.egress_refused'), 1)
+    await settled(h, { url: `/redeem?t=${ISSUED}` })
+    assert.equal(h.counters.get('coding_prove.chain_receipt_refused.chain_ablation_unsent'), 1)
     assert.equal(h.counters.get('coding_prove.chain_ablation_sent'), undefined)
     assert.deepEqual(
       h.state.exchanges.map(e => e.path),
-      ['/issue', '/redeem'],
+      ['/issue', '/redeem', '/issue'],
     )
   })
 
-  test('an unauthenticated hop gets its decoy, recorded under the isolated chain_ablation ledger actor', async () => {
+  test('a write is never asked again, and its decoy is never sent', async () => {
     const h = harness()
-    const chain = await boundChain(h)
-    await dispatchExchange(h.core, h.state, 'anonymous', {
-      url: '/redeem',
-      method: 'POST',
-      json: { token: chain },
-    })
-    assert.equal(h.calls.length, 3, 'issue + decoy + real')
-    assert.equal(h.counters.get('coding_prove.chain_ablation_sent'), 1)
-    assert.equal(h.counters.get('coding_prove.chain_ablation_not_sent.egress_refused'), undefined)
-    const decoyEx = h.state.exchanges.at(-2)!
+    await settled(h, { url: '/redeem', method: 'POST', json: { token: ISSUED } })
+    assert.equal(h.calls.length, 2)
+    const refused = 'coding_prove.chain_receipt_refused.chain_terminal_not_replayable'
+    assert.equal(h.counters.get(refused), 1)
+  })
+
+  test('an unauthenticated decoy is recorded under the isolated chain_ablation ledger actor', async () => {
+    const h = harness()
+    const issued = await dispatchExchange(h.core, h.state, 'alice', { url: '/issue' })
+    const { decoy, consumer } = await consume(h, 'anonymous', [handed(issued)], t => ({
+      url: `/redeem?t=${t}`,
+    }))
     // Never the anonymous persona id: no anonymous-control selection reads the decoy.
-    assert.equal(decoyEx.actorPersona, 'chain_ablation:anonymous')
-    assert.equal(decoyEx.roleTag, 'chain_ablation')
-    assert.equal(h.state.exchanges.at(-1)!.actorPersona, 'anonymous')
+    assert.equal(decoy.actorPersona, 'chain_ablation:anonymous')
+    assert.equal(decoy.roleTag, 'chain_ablation')
+    assert.equal(consumer.actorPersona, 'anonymous')
   })
 
-  test('(d) host-minted secret blanking is unchanged by the decoy mints', async () => {
-    const h = harness()
-    const chain = await boundChain(h)
-    const canary = String(h.mint('victimCanary'))
-    const canaryPlain = h.state.mints.get(canary)!.plaintext
-    const real = await dispatchExchange(h.core, h.state, 'alice', {
-      url: '/redeem',
-      method: 'POST',
-      json: { token: chain, note: canary },
-    })
-    const decoyEx = h.state.exchanges.at(-2)!
-    // Chain values (and their decoys) are target-produced, never host secrets: kept verbatim; the canary is blanked.
-    assert.equal(
-      blankMintedSecrets(real.requestBody, h.state),
-      JSON.stringify({ token: ISSUED, note: '' }),
-    )
-    const decoyBody = JSON.parse(String(decoyEx.requestBody)) as { token: string; note: string }
-    assert.equal(decoyBody.note, canaryPlain)
-    assert.equal(
-      blankMintedSecrets(decoyEx.requestBody, h.state),
-      JSON.stringify({ token: decoyBody.token, note: '' }),
-    )
-    assert.equal(blankMintedSecrets(real.requestBody, h.state, canaryPlain), real.requestBody)
-  })
-
-  test('a throttled decoy that yields the round hold hands its re-resolved lease to the real hop', async () => {
+  test('a throttled decoy yields the round hold, and the terminal still rides a live one', async () => {
     const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime, { waitMaxMs: 2_000 }).forRun(
       'chain-yield',
     )
     let decoyThrottled = false
     const h = harness({
       barrier,
-      // Throttle the first `/redeem` send (the decoy, always sent first) exactly once.
+      // Throttle the first decoy send exactly once.
       throttle: req => {
-        if (decoyThrottled || new URL(req.url).pathname !== '/redeem') return false
+        const url = new URL(req.url)
+        if (decoyThrottled || url.pathname !== '/redeem' || url.searchParams.get('t') === ISSUED)
+          return false
         decoyThrottled = true
         return true
       },
     })
     try {
-      const chain = await boundChain(h)
-      const real = await dispatchExchange(h.core, h.state, 'alice', {
-        url: '/redeem',
-        method: 'POST',
-        json: { token: chain },
-      })
-      assert.equal(real.status, 200)
-      assert.equal(h.calls.length, 3, 'issue, decoy (after its throttle sleep), real')
-      const [issueCall, decoyCall, realCall] = h.calls as [SendCall, SendCall, SendCall]
+      await settled(h, { url: `/redeem?t=${ISSUED}` })
+      assert.equal(h.calls.length, 5, 'issue, redeem, then issue, decoy (after its sleep), redeem')
+      const [issueCall, , , decoyCall, realCall] = h.calls as SendCall[]
       assert.equal(h.counters.get('coding_prove.quiesce.lease_yielded.throttle'), 1)
       assert.ok(
-        issueCall.req.leaseToken && decoyCall.req.leaseToken,
-        'every hop rides a round hold',
+        issueCall!.req.leaseToken && decoyCall!.req.leaseToken && realCall!.req.leaseToken,
+        'every hop rides a round hold (the transport refuses a released one)',
       )
       assert.notEqual(
-        decoyCall.req.leaseToken,
-        issueCall.req.leaseToken,
+        decoyCall!.req.leaseToken,
+        issueCall!.req.leaseToken,
         'a fresh hold after the sleep',
-      )
-      assert.equal(
-        realCall.req.leaseToken,
-        decoyCall.req.leaseToken,
-        'the real hop rides the live hold',
       )
     } finally {
       barrier.dispose()

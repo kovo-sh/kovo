@@ -139,7 +139,6 @@ interface Round {
   readonly source?: string
   readonly secret?: string
   readonly init?: string
-  readonly chained?: boolean
   readonly oracle?: string
 }
 const CHECK_FILES = `
@@ -166,10 +165,8 @@ const prove = (r: Round = {}): Promise<ProofScriptOutcome> =>
 const who = kovo.user('${r.who ?? 'anonymous'}')
 ${CHECK_FILES}
 ${r.setup ?? ''}
-${r.chained === false ? '' : 'kovo.chain()'}
 const leak = await who.fetch('${r.source ?? '/files?name=/srv/app.env'}')
 console.log('file', await leak.text())
-${r.chained === false ? '' : 'kovo.hop(leak)'}
 const forged = kovo.forgeSession({
   secret: ${r.secret ?? "{ from: leak, envKey: 'JWT_SECRET' }"},
   alg: 'HS256',
@@ -178,8 +175,7 @@ const forged = kovo.forgeSession({
 })
 console.log('handle', JSON.stringify(forged), Object.keys(forged).join())
 const { probe } = await kovo.probe(() => forged.fetch('/${r.twin ?? 'vuln'}/admin'${r.init ?? ''}))
-console.log('answer', probe.status, JSON.stringify(probe), await probe.text())
-${r.chained === false ? '' : 'kovo.hop(probe)'}`,
+console.log('answer', probe.status, JSON.stringify(probe), await probe.text())`,
   })
 
 /** Every JWS the app's admin route was sent, except a persona's own. */
@@ -399,10 +395,13 @@ describe('handle-only custody', () => {
       refuses(await prove(round), why, 0)
   })
 
-  it('a forged answer outside kovo.chain settles no oracle on its own', async () => {
-    for (const oracle of ['auth_bypass', 'bfla', 'jwt_oauth_bypass']) {
-      const out = await prove({ chained: false, oracle })
-      assert.equal(out.confirmed, false, `${oracle}: ${out.reasonCode}`)
+  it('a forged answer settles the oracle whose class the kernel confirms, and no other', async () => {
+    for (const [oracle, confirmed] of [
+      ['auth_bypass', true],
+      ['cross_surface_pivot', false],
+    ] as const) {
+      const out = await prove({ oracle })
+      assert.equal(out.confirmed, confirmed, `${oracle}: ${out.reasonCode}`)
       assertHandleOnly(out)
     }
   })

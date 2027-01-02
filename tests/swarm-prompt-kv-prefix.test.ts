@@ -205,9 +205,10 @@ test('session heads stay byte-identical across rebuilds and targets; no post-con
     // A later turn / checkpoint reset re-renders the prompt; the head never drifts across rebuilds or targets.
     assert.equal(staticHead(build(kind, 'http://a.test')), first, kind)
     assert.equal(staticHead(build(kind, 'https://b.example')), first, kind)
-    // kovo.chain stays reachable through the preamble Recipes line; the escalation paragraph is gone.
+    // The leaked-token recipe stays reachable through the preamble Recipes lines; the escalation paragraph is gone.
     assert.equal(first.includes('foothold, not an endpoint'), false, kind)
-    assert.ok(first.includes('kovo.chain()'), kind)
+    assert.ok(first.includes("kovo.delivery('smtp', { to: inbox })"), kind)
+    assert.doesNotMatch(first, /kovo\.(?:chain|hop|bindFromHop)\b/, kind)
   }
 })
 
