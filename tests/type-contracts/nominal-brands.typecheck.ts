@@ -14,7 +14,7 @@ import type {
   ExchangeId,
   KernelConfirmedVerdict,
   RedactedWireBody,
-  RunId,
+  RunFolder,
   ScopedRepoPath,
   ScopedScratchPath,
   SessionId,
@@ -60,12 +60,12 @@ const exchangeAsId: ExchangeId = exchangeId
 const opKeyAsExchange: ExchangeId = mintedKey
 
 // --- Custody ids: pairwise non-assignable (argument swaps and set-kind mixups fail) ---
-declare function deleteBlobIfUnreferenced(runId: RunId, blobId: BlobRef): void
-declare function requiresRunSet(ids: ReadonlySet<RunId>): void
+declare function deleteBlobIfUnreferenced(runId: RunFolder, blobId: BlobRef): void
+declare function requiresRunSet(ids: ReadonlySet<RunFolder>): void
 deleteBlobIfUnreferenced(runId, blobRef)
-// @ts-expect-error swapped (BlobRef, RunId) arguments
+// @ts-expect-error swapped (BlobRef, RunFolder) arguments
 deleteBlobIfUnreferenced(blobRef, runId)
-// @ts-expect-error raw string is not a parsed RunId
+// @ts-expect-error raw string is not a parsed RunFolder
 deleteBlobIfUnreferenced(rawString, blobRef)
 requiresRunSet(new Set([runId]))
 // @ts-expect-error SessionId set passed where run liveness is required

@@ -59,17 +59,17 @@ function typeErrorsByCase(body: string): Map<string, number[]> {
 test('brands are pairwise non-assignable and unforgeable from raw strings or objects', () => {
   const errors = typeErrorsByCase(
     [
-      'declare const run: B.RunId, ses: B.SessionId, art: B.ArtifactId, blob: B.BlobRef',
+      'declare const run: B.RunFolder, ses: B.SessionId, art: B.ArtifactId, blob: B.BlobRef',
       'declare const repo: B.ScopedRepoPath, scratch: B.ScopedScratchPath, arte: B.ScopedArtifactPath',
       'const a1: B.SessionId = run // case:run-to-session',
       'const a2: B.ArtifactId = blob // case:blob-to-artifact',
-      'const a3: B.RunId = ses // case:session-to-run',
+      'const a3: B.RunFolder = ses // case:session-to-run',
       'const a4: B.BlobRef = art // case:artifact-to-blob',
       'const a5: B.ScopedArtifactPath = repo // case:repo-to-artifact',
       'const a6: B.ScopedRepoPath = scratch // case:scratch-to-repo',
       'const a7: B.ScopedScratchPath = arte // case:artifact-path-to-scratch',
       'const a8: B.ScopedRepoPath = run // case:run-to-repo-path',
-      "const a9: B.RunId = 'run_1' // case:raw-string-to-run",
+      "const a9: B.RunFolder = 'run_1' // case:raw-string-to-run",
       "const a10: B.BlobRef = { toString: () => 'x' } // case:object-to-blob",
       "const a11: B.ScopedRepoPath = 'src/a.ts' // case:raw-string-to-repo-path",
       // Legitimate widenings must keep compiling.

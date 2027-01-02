@@ -10,7 +10,7 @@
  *   - a worker thread opens a `worker` scope, and its parent feeds each message to {@link recordRelayedViolation}.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { RunId } from '../../../shared/brands.ts'
+import type { RunFolder } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   ContractViolationError,
@@ -32,7 +32,7 @@ export type ContractMode =
   /** A real run: `assertClean` tolerates diagnostics. */
   | {
       readonly kind: 'live'
-      readonly runId: RunId
+      readonly runId: RunFolder
       readonly auth: TripAuth
       /** Persists one trip (every severity). */
       readonly persist: (violation: ContractViolation) => void
