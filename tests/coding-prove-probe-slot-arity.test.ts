@@ -24,10 +24,7 @@ import {
   settleAnonymousCreate as settlePreparedCreate,
 } from '../src/server/verify/coding-prove/prove-missing-auth-settlement.ts'
 import { AMBIGUOUS_PROBE_SLOT_COUNTER } from '../src/server/verify/coding-prove/prove-probe-tag.ts'
-import {
-  roundRejection,
-  type RecordedProveExchange,
-} from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { postProbeMutationOf } from '../src/server/verify/coding-prove/prove-round-lifecycle.ts'
 import {
   adjudicateRoundProbe,
@@ -285,9 +282,6 @@ describe('the round probe anchor over the probe slot', () => {
     adjudicateRoundProbe(round, first, [before])
     assert.deepEqual(roundProbeAnchorOf(round), { kind: 'ambiguous', tag })
     assert.equal(roundProbeOf(round), undefined)
-    const rejected = { confirmed: false, reasonCode: 'ambiguous_probe_tag' } as const
-    const input = { oracle: 'intra_tenant_rbac', script: '' }
-    assert.equal(roundRejection(input, 1, rejected, round).probe, null)
     assert.equal(roundProbeOf(unadjudicated([before, first]))?.exchangeId, 'ex-2')
   })
 

@@ -158,16 +158,12 @@ async function prove(
   const recordedIds = new Set<string>()
   const counters = new Set<string>()
   const sent: { id: string; actor: string; path: string; status: number }[] = []
-  let decisive: string | null = null
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     runId: 'run-lkd-w1c',
     targetOrigin: origin,
     onCounter: name => void counters.add(name),
-    onOutcome: (_outcome, probeExchangeId) => {
-      decisive = probeExchangeId
-    },
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -212,8 +208,8 @@ async function prove(
       })),
     ),
   })
-  const out = await host.runProofScript(call)
-  return { out, counters, sent, decisive: decisive as string | null }
+  const { outcome: out, probeExchangeId: decisive } = await host.runProofScriptDecisive(call)
+  return { out, counters, sent, decisive }
 }
 type Proved = Awaited<ReturnType<typeof prove>>
 

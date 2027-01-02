@@ -27,7 +27,6 @@ import {
 } from '../src/server/protocol/operation-ir.ts'
 import { planProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
@@ -325,7 +324,6 @@ test('kovo.ws untilFirstNext: a script connection_init rides as the init payload
 })
 
 test('kovo.ws record: host-minted exchange id (target header ignored) and per-frame JSON', async () => {
-  const rejections: CodingProveRejection[] = []
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'vs5b',
@@ -338,7 +336,6 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }),
-    onRejected: r => void rejections.push(r),
     sendWebsocket: {
       kind: 'bound',
       send: async (persona, req) => ({
@@ -376,13 +373,13 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
       }),
     },
   })
-  const out = await host.runProofScript({
+  const { outcome: out, probeExchangeId } = await host.runProofScriptDecisive({
     oracle: 'tenancy_canary',
     script: `await kovo.probe(() => kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } }))`,
   })
   assert.equal(out.confirmed, false)
-  assert.equal(rejections[0]?.exchangeIds?.length, 1)
-  assert.match(rejections[0]!.exchangeIds![0]!, /^vs5b:r1:1@[0-9a-f]{12}:ws1$/)
+  assert.equal(out.trace?.length, 1)
+  assert.match(probeExchangeId ?? '', /^vs5b:r1:1@[0-9a-f]{12}:ws1$/)
   // Each received frame parses on its own (no newline-joined document): a multi-frame conversation projects to
   // `{ frames: [...] }`, so both frames' leaves are visible under `frames.N`.
   const trace = out.trace?.[0] ?? ''

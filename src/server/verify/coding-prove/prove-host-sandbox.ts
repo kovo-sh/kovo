@@ -651,7 +651,6 @@ export function openRoundSandbox(
       claim: declaredProofClaimOf(input),
       diff: diffDeps,
       exchanges: () => state.exchanges,
-      canaries: () => state.canaries.map(c => c.plaintext),
       record: call => state.proveCalls.push(call),
       twins: {
         ...choreography,

@@ -50,10 +50,6 @@ export interface ProveBrowserCustody {
   readonly resolveMatcher: (text: string) => HostMatcherText
   /** A captured page request, already in plaintext, is about to be sent again as `recipient`. */
   readonly releaseReplay: (planes: readonly string[], recipient: NonceRecipient) => void
-  /** Recorded round exchanges so far: only these completed before a navigation that starts now. */
-  readonly exchangeCount: () => number
-  /** Milliseconds left on the round's one deadline (`ProveRoundClock`); `null` before the round clock arms. */
-  readonly remainingRoundMs: () => number | null
   readonly recordNavigation: (nav: ProveBrowserNavigation) => void
   /** The round's live principal-write seal for one page about to open (`openLivePageWriteSeal`). */
   readonly openWriteSeal: () => LivePageWriteSeal

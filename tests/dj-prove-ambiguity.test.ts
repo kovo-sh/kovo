@@ -676,7 +676,6 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
           claim: 'by_facts',
           diff: {} as never,
           exchanges: () => [],
-          canaries: () => [],
           record: call => recorded.push(call),
           twins: {
             state: {

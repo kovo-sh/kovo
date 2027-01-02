@@ -7,7 +7,6 @@ import type { PersonaPlantedRow } from '../../../domain.ts'
 import type { AccountStanding } from '../../runtime/lab/account-standing.ts'
 import type { PersonaCustodyPolicy, PersonaPrivilege } from '../../../domain/persona.ts'
 import type {
-  ProofScriptOutcome,
   ProveHopRequest,
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -48,7 +47,6 @@ import { RunLedger } from './choreography/run-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
 import type {
-  CodingProveRejection,
   RecordedProveExchange as RecordedRoundExchange,
 } from './prove-rejection-diagnostics.ts'
 import type {
@@ -182,16 +180,11 @@ export interface CodingProveHostOptions {
   readonly kernel: BoundKernel
   /** The round / settlement clocks' runtime: the one the `originQuiesce` barrier stamps its hold deadlines on. */
   readonly runtime: HostRuntime
-  readonly defaultRoundTimeoutMs?: number
   /** The run's wall-clock horizon: a Round-2 timeout retry never outlives it. */
   readonly runHorizon: import('./prove-round2-timeout-retry.ts').ProveRunHorizon
   readonly onCounter?: (name: string, delta?: number) => void
-  /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
-  readonly onRejected?: (rejection: CodingProveRejection) => void
   /** Whether a made-up read left a claim on a page unjudged (`prepared-arm-settlement.ts`), for the run log. */
   readonly onMadeUpTwin?: (report: MadeUpTwinReport) => void
-  /** Every settled proof-script verdict + its probe-tagged (else last) decisive host exchange id (coverage tap). */
-  readonly onOutcome?: (outcome: ProofScriptOutcome, probeExchangeId: string | null) => void
   /** Brokered WebSocket port (runtime `sendWebsocket`); `unavailable` => `kovo.ws` fails closed. */
   readonly sendWebsocket: ProveWebsocketPort
   /** Round-end session-jar disposal. */

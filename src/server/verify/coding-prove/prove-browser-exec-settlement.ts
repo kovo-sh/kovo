@@ -208,9 +208,6 @@ export function roundBrowserCustody(
     resolveMatcher: (text: string) => ({ hostMatcher: replaceHandlesRaw(text, state.mints) }),
     releaseReplay: (planes: readonly string[], recipient: NonceRecipient) =>
       void recordNonceRelease(state, planes, recipient, 'page_replay', traces.emitCounter),
-    exchangeCount: () => state.exchanges.length,
-    remainingRoundMs: () =>
-      phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? null,
     recordNavigation: ({ subresources, ...nav }: ProveBrowserNavigation) => {
       const rec = recordNavigationSubresources(recordBrowserAttestation(state, nav), subresources)
       const projected = projectBrowserTrace(traces.evidence, rec)

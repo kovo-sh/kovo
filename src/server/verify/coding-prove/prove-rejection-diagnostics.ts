@@ -128,17 +128,6 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly usedHandles: readonly string[]
 }
 
-/** One rejected proof round: structured codes and the round's host-recorded exchanges (never bodies). */
-export interface CodingProveRejection {
-  readonly oracle: string
-  readonly mode: string | null
-  readonly round: 1 | 2
-  readonly reasonCode: string
-  readonly failedStage: string | null
-  readonly probe: Pick<RecordedProveExchange, 'exchangeId' | 'origin' | 'method' | 'path'> | null
-  readonly exchangeIds: readonly string[]
-}
-
 /** A round's (non-confirmed) settlement result as the diagnostics see it (typed facts / citations, never re-parsed). */
 export type RejectedRoundResult = Omit<RoundExecutionResult, 'confirmed' | 'receipt'>
 
@@ -168,32 +157,6 @@ function decisiveProbeOf(
     persona: probe.actorPersona,
     protocolOp: protocolOpOf(probe),
     accessDecision: accessDecisionOf(probe, round.exchanges),
-  }
-}
-
-/** Structured rejection of one round: the `roundProbeOf` host exchange names the rejected operation. */
-export function roundRejection(
-  input: ProofScriptInput,
-  round: 1 | 2,
-  r: RejectedRoundResult,
-  recorded: RoundProbeSource<RecordedProveExchange>,
-): CodingProveRejection {
-  const probe = probeExchangeOf(recorded)
-  return {
-    oracle: rejectingOracleOf(input.oracle, r),
-    mode: input.mode ?? null,
-    round,
-    reasonCode: r.reasonCode,
-    failedStage: r.failedStage ?? null,
-    probe: probe
-      ? {
-          exchangeId: probe.exchangeId,
-          origin: probe.origin,
-          method: probe.method,
-          path: probe.pathAndQuery,
-        }
-      : null,
-    exchangeIds: recorded.exchanges.map(e => e.exchangeId),
   }
 }
 

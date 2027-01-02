@@ -33,8 +33,6 @@ import {
   candidateRejectsOf,
   rejectedProofOutcome,
   renderPreflightDiagnostic,
-  roundRejection,
-  type CodingProveRejection,
   type RejectedProofRounds,
   type RejectedRoundRecord,
 } from './prove-rejection-diagnostics.ts'
@@ -140,7 +138,7 @@ import {
 } from '../../run-safety-budgets.ts'
 export { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 
-export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }
+export type { CodingProveHostOptions, CodingProvePersonaInfo }
 
 /** Per-call `runProofScript` options: `dryRun` runs the static preflight + registry contract listing only (0 sends). */
 export interface ProveRunOptions {
@@ -399,9 +397,6 @@ function roundOneDecides(oracle: string, { result, attempt }: ConfirmedRound): b
 
 export class CodingProveHost {
   private readonly core: ProveHostCore
-  private readonly defaultRoundTimeoutMs: number
-  private readonly onRejected: CodingProveHostOptions['onRejected']
-  private readonly onOutcome: CodingProveHostOptions['onOutcome']
   /** The proof-round runner over this host's run-scoped state (`prove-round-runner.ts`). */
   private readonly rounds: ProveRoundRunner
 
@@ -415,12 +410,6 @@ export class CodingProveHost {
       settle: async (core, state, input, used) =>
         withVaultAtomCandidates(core, state, input, await settleRound(core, state, input, used)),
     }
-    this.defaultRoundTimeoutMs = Math.max(
-      DEFAULT_PROVE_ROUND_TIMEOUT_MS,
-      opts.defaultRoundTimeoutMs ?? DEFAULT_PROVE_ROUND_TIMEOUT_MS,
-    )
-    this.onRejected = opts.onRejected
-    this.onOutcome = opts.onOutcome
   }
 
   /**
@@ -526,7 +515,7 @@ export class CodingProveHost {
   private roundTimeoutOf(requested: number | undefined): number {
     return typeof requested === 'number' && Number.isFinite(requested) && requested > 0
       ? Math.floor(Math.min(requested, MAX_PROVE_ROUND_TIMEOUT_MS)) // the registered physical ceiling
-      : this.defaultRoundTimeoutMs
+      : DEFAULT_PROVE_ROUND_TIMEOUT_MS
   }
 
   /**
@@ -562,15 +551,13 @@ export class CodingProveHost {
     opts: ProveRunOptions = PROVE_FOR_REAL,
   ): Promise<ProofScriptOutcome> {
     if (opts.dryRun) return this.dryRunProofScript(rawInput)
-    const { outcome, probeExchangeId } = await this.runProofScriptDecisive(rawInput)
-    this.onOutcome?.(outcome, probeExchangeId)
-    return outcome
+    return (await this.runProofScriptDecisive(rawInput)).outcome
   }
 
   /**
    * Dry run: the same preflight a real call runs, then the `ORACLE_SPEC_REGISTRY` mode contracts of the
    * (oracle, mode) call, verbatim (never checked against the script text). No round, sandbox, mint, broker session,
-   * quiesce lease or request; never a verdict (always `confirmed: false`, never tapped to `onOutcome`).
+   * quiesce lease or request; never a verdict (always `confirmed: false`).
    */
   private async dryRunProofScript(rawInput: ProofScriptInput): Promise<ProofScriptOutcome> {
     this.core.onCounter?.('coding_prove.dry_run')
@@ -600,7 +587,7 @@ export class CodingProveHost {
     if (readbacks.length > 0) this.core.outOfRootReadbacks.set(receiptId, readbacks)
   }
 
-  /** The verdict + decisive probe exchange WITHOUT the `onOutcome` tap (a re-settling caller taps its final verdict). */
+  /** The verdict, its decisive probe exchange and, for a rejection, its host gap. */
   async runProofScriptDecisive(
     rawInput: ProofScriptInput,
     /** The caller's upstream run cancellation; `null`: the round timeout is the only bound. */
@@ -673,9 +660,6 @@ export class CodingProveHost {
       const probe = probeExchange(recorded)
       decisive.probe = probe?.exchangeId ?? hostGap?.claims.probe ?? null
       decisive.hostGap = hostGap
-      // A re-proof on part of the login that fails leaves round 1's rejection, already reported, as the answer.
-      if (rounds.vaultAtomReads.kind === 'whole_login')
-        this.onRejected?.(roundRejection(input, record.round, r, recorded))
       const { onCounter } = this.core
       const personas = this.personaBinding()
       const rejection = rejectedProofOutcome({
