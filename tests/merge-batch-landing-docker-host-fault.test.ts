@@ -582,11 +582,11 @@ test("a speculative candidate's checks end with its use", async () => {
         if (reply === null) throw new Error('the gate broke')
         return reply
       },
-      (baseSha, tipSha, refs, _time, stop) => {
+      (baseSha, tipSha, members, _time, stop) => {
         seen.started += 1
         return new Promise((res, rej) => {
           if (reply?.host === 'checks-pass')
-            res({ baseSha, tip: tipSha, refs: refs.join(','), kr, lc })
+            res({ baseSha, tip: tipSha, refs: members.map(m => m.name).join(','), kr, lc })
           stop?.addEventListener('abort', () => rej(stop.reason))
           stop?.addEventListener('abort', () => (seen.stopped += 1))
         })
@@ -594,7 +594,15 @@ test("a speculative candidate's checks end with its use", async () => {
       logPath => logPath === 'open-flaky.log',
       () => {},
     )
-    const at = { baseSha: 'b', tipSha: 't', label: 'x', hint: 'any', branches: ['agents/x'] }
+    const members = [{ name: 'agents/x', sha: 's' }]
+    const at = {
+      baseSha: 'b',
+      tipSha: 't',
+      label: 'x',
+      hint: 'any',
+      branches: ['agents/x'],
+      members,
+    }
     const got = gate({
       ...at,
       priorityLane: 'speculative',
@@ -653,14 +661,28 @@ test("a candidate's gate ends with a lane that failed on its tip, and only then"
         for (let i = 0; i < 50 && !dropped?.aborted; i++) await delay(2)
         return dropped?.aborted ? { ok: false, unavailable: true } : { ok: true }
       },
-      async (baseSha, tip, refs) => {
+      async (baseSha, tip, members) => {
         if (lc === null) dropped.abort()
-        return { baseSha, tip, refs: refs.join(','), kr, lc: lc ?? { ok: true, reason: '' } }
+        return {
+          baseSha,
+          tip,
+          refs: members.map(m => m.name).join(','),
+          kr,
+          lc: lc ?? { ok: true, reason: '' },
+        }
       },
       () => false,
       () => {},
     )
-    const at = { baseSha: 'b', tipSha: 't', label: 'x', hint: 'any', branches: ['agents/x'] }
+    const members = [{ name: 'agents/x', sha: 's' }]
+    const at = {
+      baseSha: 'b',
+      tipSha: 't',
+      label: 'x',
+      hint: 'any',
+      branches: ['agents/x'],
+      members,
+    }
     const lane = { priorityLane: 'speculative', shardRequest: DEFAULT_SHARD_REQUEST } as const
     return gate({ ...at, ...lane, dropped: dropped.signal })
   }
