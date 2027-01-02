@@ -44,17 +44,6 @@ import {
   type WalkUnprovenReason,
 } from './lab-db-seed-adoption-fk-walk.ts'
 
-export type LabSeedAdoptionRefusal =
-  | 'marker_not_host_grammar'
-  | 'persona_unknown'
-  | 'row_absent'
-  | 'row_ambiguous'
-  | 'row_unkeyed'
-  | 'owner_identity_unresolved'
-  | 'owner_fk_unproven'
-  | 'owner_fk_foreign'
-  | 'database_unverified'
-
 /**
  * Which rule-5/6 condition left a row `owner_fk_unproven` (telemetry only: every code refuses alike). Hop 1 (`ownership`):
  *   - `U1`: an outsider is unresolved and the marker row itself is a non-owner row of a principal table;
@@ -82,17 +71,13 @@ export interface OwnerFkBlockedBy {
 }
 
 /**
- * A typed refusal: `owner_identity_unresolved` carries the owner's underlying identity refusal (`identityReason`:
- * `no_declared_fk_graph`, `identity_ambiguous`, `identity_shared` + its typed cause `identityShared`,
- * `identity_unresolved`) and `owner_fk_unproven` its sub-reason (`unprovenReason`, `OwnerFkUnprovenReason`).
+ * Why a row is not proven the owner's (`ownership`, `ownerAnchorsOf`): `owner_identity_unresolved` carries the owner's
+ * underlying identity refusal (`identityReason`: `no_declared_fk_graph`, `identity_ambiguous`, `identity_shared` + its
+ * typed cause `identityShared`, `identity_unresolved`) and `owner_fk_unproven` its sub-reason (`unprovenReason`,
+ * `OwnerFkUnprovenReason`).
  */
-export type Refusal =
-  | {
-      readonly reason: Exclude<
-        LabSeedAdoptionRefusal,
-        'owner_identity_unresolved' | 'owner_fk_unproven'
-      >
-    }
+export type OwnershipRefusal =
+  | { readonly reason: 'owner_fk_foreign' }
   | {
       readonly reason: 'owner_identity_unresolved'
       readonly identityReason: Exclude<LabPlantIdentityRefusalReason, 'identity_shared'>
@@ -109,9 +94,24 @@ export type Refusal =
       readonly blockedBy: OwnerFkBlockedBy
     }
 
+/** Why a marked row is not adopted: no ownership proof, or a reason about the request or the row itself. */
+export type Refusal =
+  | OwnershipRefusal
+  | {
+      readonly reason:
+        | 'marker_not_host_grammar'
+        | 'persona_unknown'
+        | 'row_absent'
+        | 'row_ambiguous'
+        | 'row_unkeyed'
+        | 'database_unverified'
+    }
+
+export type LabSeedAdoptionRefusal = Refusal['reason']
+
 /** One owner persona's live anchors (hop-1 inputs), or its own identity refusal. */
 export type OwnerAnchors =
-  | { readonly kind: 'refused'; readonly refusal: Refusal }
+  | { readonly kind: 'refused'; readonly refusal: OwnershipRefusal }
   | {
       readonly kind: 'anchors'
       /** The owner's identity row, its 1:1 facets and its proven tenant roots. */
@@ -127,7 +127,7 @@ export type OwnerAnchors =
 /** Hop-1 ownership of a located row (rules 3-6 of the seed adoption module doc). */
 export type Ownership =
   | { readonly kind: 'owned'; readonly edges: readonly PlantedFkEdge[] }
-  | ({ readonly kind: 'refused' } & Refusal)
+  | ({ readonly kind: 'refused' } & OwnershipRefusal)
   /**
    * Walks over these anchors decide: the marker row's own multi-hop walk when hop 1 found no owner FK (`edges` empty,
    * rule 5), and one FK-ancestor walk per non-owner principal parent (`sharedParents`, rule 3), every one owned.
@@ -688,8 +688,10 @@ export async function anchoredCustodyOf(
             kind: 'unowned',
             owner: { kind: 'owner_fk_unproven', reason: owned.unprovenReason },
           }
-        default:
+        case 'owner_fk_foreign':
           return { kind: 'unowned', owner: { kind: 'owner_fk_foreign' } }
+        default:
+          return assertNever(owned, 'OwnershipRefusal')
       }
     case 'walk': {
       const starts = walkStartsOf(owned, cells)
