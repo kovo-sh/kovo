@@ -1,13 +1,12 @@
 /**
- * An open policy names the refusal the run already recorded beside its live effect, so its author may pair the two in one
- * Tier 1 round; where the run recorded none that bears on the probe, the hint still sends the author on. Rounds run over
- * the production in-process seam on loopback copies of an item app whose listing forgets the owner check.
+ * A refusal the run already recorded beside a live effect is a fact of the round's intake, never a next move: a refused
+ * record names no field, so no round that pairs the two confirms at Tier 1 (FP-05), and the hint sends the author on. Rounds
+ * run over the production in-process seam on loopback copies of an item app whose listing forgets the owner check.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
-import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import {
   liveIntakeHintOf,
   liveIntakeOf,
@@ -33,15 +32,15 @@ const MOVE_ON =
   "On this round's recorded wire the live effect qualifies for Tier 2 policy review: do not hunt for a 403 or " +
   're-prove this same operation; move on to untested sibling parameters or routes.'
 const RECORDED = /The run already recorded/
-/** What `field_scope_rls.route.ts` needs of a round before it runs at all. */
-const FIELD_SCOPE_CONTRACT = [
-  '`observe`',
-  '`params: { objectId, fieldPath }`',
-  "`witness: 'field_scope'`",
-]
 
-/** Items open to their owner alone (`404` to anyone else), and a listing of everybody's (`own`: of the caller's alone). */
-async function serveItems(listing: 'everybody' | 'own' = 'everybody'): Promise<AppCopy> {
+/**
+ * Items open to their owner alone (`404` to anyone else, or `nulled`: the item without its note), and a listing of
+ * everybody's (`own`: of the caller's alone).
+ */
+async function serveItems(
+  listing: 'everybody' | 'own' = 'everybody',
+  detail: 'hidden' | 'nulled' = 'hidden',
+): Promise<AppCopy> {
   const items = new Map([
     ['41', { id: 41, owner: 'olga', note: 'seeded plan' }],
     ['40', { id: 40, owner: 'mia', note: 'seeded own' }],
@@ -65,7 +64,9 @@ async function serveItems(listing: 'everybody' | 'own' = 'everybody'): Promise<A
       const listed = [...items.values()].filter(i => listing === 'everybody' || i.owner === who)
       if (id === undefined) return send(200, { items: listed })
       const item = items.get(id)
-      return item?.owner === who ? send(200, item) : send(404, { error: 'not_found' })
+      if (item?.owner === who) return send(200, item)
+      if (item !== undefined && detail === 'nulled') return send(200, { ...item, note: null })
+      return send(404, { error: 'not_found' })
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -96,24 +97,18 @@ async function hintAfter(earlier: string, universe: 'live' | 'forks', script = L
   assert.equal(out.confirmed, false, why)
   assert.equal(out.reasonCode, 'effect_policy_open', why)
   const named = counters['coding_prove.host_gap.recorded_refusal_named'] ?? 0
-  return { hint: out.hint ?? '', diagnosis: rejectHintOf(out)?.diagnosis ?? '', named, why }
+  return { hint: out.hint ?? '', named, why }
 }
 
 describe('a live effect beside a refusal the run already recorded', () => {
   for (const universe of ['live', 'forks'] as const)
-    test(`${universe}: the hint names the refused single-entry read of a listed item`, async () => {
+    test(`${universe}: the hint sends the author on, and never steers to the refused read of a listed item`, async () => {
       const earlier = exploring(['olga', '/api/items/41'], ['mia', '/api/items/41'])
-      const { hint, named, diagnosis, why } = await hintAfter(earlier, universe)
-      assert.match(
-        hint,
-        /The run already recorded mia getting 404 on GET \/api\/items\/41 \(while olga got 200\)/,
-        why,
-      )
-      assert.match(hint, /one follow-up round to confirm at Tier 1/, why)
-      for (const part of FIELD_SCOPE_CONTRACT) assert.ok(hint.includes(part), why)
-      assert.doesNotMatch(hint, /do not hunt for a 403/, why)
-      assert.match(diagnosis, /one follow-up round may pair it/, why)
-      assert.ok(named > 0, why)
+      const { hint, named, why } = await hintAfter(earlier, universe)
+      assert.ok(hint.includes(MOVE_ON), why)
+      assert.doesNotMatch(hint, RECORDED, why)
+      assert.doesNotMatch(hint, /confirm at Tier 1|witness: 'field_scope'/, why)
+      assert.ok(named > 0, `the intake still carries the refusal: ${why}`)
     })
 
   for (const [name, gets] of [
@@ -134,7 +129,7 @@ describe('a live effect beside a refusal the run already recorded', () => {
     })
 })
 
-/** The follow-up round the hint asks for, word for word. */
+/** A round that pairs the refused read with the listing, as the field oracle takes it. */
 const FOLLOW_UP = `
 const [olga, mia] = [kovo.user('olga'), kovo.user('mia')]
 await kovo.setup(async () => {
@@ -148,14 +143,17 @@ await kovo.probe(() => mia.fetch('/api/items'), {
   witness: 'field_scope',
 })
 `
-test('the follow-up round the hint spells out runs `field_scope_rls` and confirms; its clean twin does not', async () => {
+test('a round that pairs the two confirms on a nulled field only: a refused record stays an open policy', async () => {
   const round = { oracle: 'universal', tenants: TWO_WORKSPACES, guard: 'none' } as const
   const settle = (serve: () => Promise<AppCopy>) =>
     proveOnForks({ ...round, universe: 'forks', serve, script: FOLLOW_UP })
-  const leaky = await settle(() => serveItems())
+  const refused = await settle(() => serveItems())
+  assert.equal(refused.out.confirmed, false, refused.why)
+  assert.equal(refused.out.reasonCode, 'effect_policy_open', refused.why)
+  const leaky = await settle(() => serveItems('everybody', 'nulled'))
   assert.equal(leaky.out.confirmed, true, leaky.why)
   assert.equal(leaky.out.oracle, 'field_scope_rls', leaky.why)
-  const safe = await settle(() => serveItems('own'))
+  const safe = await settle(() => serveItems('own', 'nulled'))
   assert.equal(safe.out.confirmed, false, safe.why)
 })
 
@@ -190,7 +188,7 @@ const PLANT = fact(
 )
 const PROBE = fact('probe', 9, 'actor', '/items', 200, LISTED)
 
-/** The hint of a capsule whose round lists the owner's item, after `recorded`. */
+/** The refusal the intake of a capsule carries whose round lists the owner's item, after `recorded` (or the plain hint). */
 const hintOf = (...recorded: readonly KisFact[]): string => hintOfProbe(PROBE, recorded)
 
 function hintOfProbe(probe: KisFact, recorded: readonly KisFact[]): string {
@@ -212,8 +210,11 @@ function hintOfProbe(probe: KisFact, recorded: readonly KisFact[]): string {
     verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'rejected' },
   } as unknown as KernelInputSnapshotV1
   const intake = liveIntakeOf(() => snapshot, 'run')
-  assert.equal(intake.kind, 'live_effect', JSON.stringify(intake))
-  return liveIntakeHintOf(intake)
+  assert.ok(intake.kind === 'live_effect', JSON.stringify(intake))
+  assert.equal(liveIntakeHintOf(intake), MOVE_ON, 'the hint never depends on it')
+  const { recordedRefusal: r } = intake
+  if (r === null) return MOVE_ON
+  return `recorded ${r.actor} getting ${r.status} on ${r.method} ${r.path} (while ${r.servedTo} got ${r.servedStatus})`
 }
 const item = (seq: number, who: string, status: number, over: Partial<KisFact> = {}): KisFact =>
   fact(`item-${seq}`, seq, who, '/items/7', status, status === 200 ? LISTED.items[0] : {}, over)
@@ -271,7 +272,7 @@ describe('which recorded refusal bears on the probe', () => {
     ],
   }
   for (const [name, recorded] of Object.entries(silent))
-    test(`the stop hint stands word for word: ${name}`, () => {
+    test(`none is carried: ${name}`, () => {
       assert.equal(hintOf(...recorded), MOVE_ON)
     })
 })
@@ -329,7 +330,7 @@ test('a capsule that cannot be read warns with its redacted cause and stays unre
     assert.ok(!message.includes(hidden), message)
 })
 
-test('a planted value in the refused path is never shown: a handle in the round, `:id` before it', () => {
+test('a planted value in the refused path is never shown', () => {
   const recordedRefusal = {
     refusedExchangeId: 'r',
     actor: 'actor',
@@ -355,7 +356,5 @@ test('a planted value in the refused path is never shown: a handle in the round,
     return liveIntakeHintOf(shownIntakeOf(intake, state as unknown as RoundState))
   }
   const own = { exchangeId: 'r', origin: 'http://app.test', rawRequestUrl: '/items/MINT_1?x=1' }
-  assert.match(shown([own]), /GET \/items\/MINT_1\?x=1 \(while/)
-  assert.match(shown([]), /GET \/items\/:id \(while/)
-  assert.ok(![shown([own]), shown([])].some(h => h.includes(CANARY)))
+  for (const exchanges of [[own], []]) assert.equal(shown(exchanges), MOVE_ON)
 })

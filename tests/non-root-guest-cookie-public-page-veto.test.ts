@@ -39,7 +39,8 @@ interface Door {
 
 /** A board that answers members, and guests who hold every cookie it needs; and who was ever seen with what. */
 function guestDoor({ pages, needs, domain, pagesOn, laterStatus, givesAtBoard = false }: Door) {
-  const app = boardApp({ renews: false, clears: false, board: 'public', ends: 'never' })
+  const shown = { board: 'public', denies: 'nulled' } as const
+  const app = boardApp({ renews: false, clears: false, ...shown, ends: 'never' })
   const issued = new Map<string, string>()
   const visits: { readonly path: string; readonly cookie: string | undefined }[] = []
   const guestReads: number[] = []

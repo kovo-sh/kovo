@@ -3,6 +3,7 @@
  * False-positive guard (rung 1, $0): an app that refuses with `401` while the session still lives, and the public board read
  * once it had ended; and their leaking twins. Real host path against a 127.0.0.1 `app-a`. Defensive QA only.
  */
+import { recordDenialCode } from './helpers/field-scope-record-denial.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { plant, rig, why } from './helpers/public-board-lab.ts'
@@ -39,7 +40,7 @@ describe('a 401 of a session that lived', () => {
           )
           const rt = await rig(t, app, themes)
           const script = `await kovo.user('bob').fetch('/me')\nawait kovo.user('bob').fetch('/vault')\n${kind.run.script}`
-          await assertLeak(rt, { ...kind, run: { ...kind.run, script } } as typeof kind)
+          await assertLeak(rt, { ...kind, run: { ...kind.run, script } } as typeof kind, 404)
           assert.ok(
             app.wire.some(w => w.line === 'GET /vault' && w.status === 401 && w.user === 'bob'),
           )
@@ -83,7 +84,8 @@ await kovo.probe(() => kovo.user(b.id).fetch('/board'))`,
       const out = await (
         await rig(t, app, 'none', options)
       ).kernel.runProofScript({ ...run, script })
-      assert.equal(out.reasonCode, leak, why(out))
+      const code = leak === 'record_denial' ? recordDenialCode(refusals.denies) : leak
+      assert.equal(out.reasonCode, code, why(out))
       const signIns = app.wire.filter(w => w.sid?.startsWith('login-') && w.user === 'bob')
       assert.equal(signIns[0]?.status, 401, 'the login was refused first')
     })

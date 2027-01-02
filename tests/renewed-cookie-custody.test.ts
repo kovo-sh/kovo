@@ -50,6 +50,7 @@ import { eq } from 'drizzle-orm'
 import type { Store } from '../src/server/store.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { scanExchangesOf } from '../src/server/storage/repos/run-coverage-reads.ts'
+import { recordDenialCode } from './helpers/field-scope-record-denial.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -473,10 +474,10 @@ await kovo.user(b.id).fetch(doc)
 await kovo.probe(() => kovo.user('anonymous').fetch(doc))`
 
 describe('rolling session middleware: spare chunk clears, long cookies and renewal on a 404', () => {
-  it('TP twin: field_scope_rls confirms the list leak across the refused reads', async t => {
+  it('TP twin: field_scope_rls carries the list leak across the refused reads to the open-policy verdict', async t => {
     const { rt, wire } = await rollingRig(t, 'vulnerable')
     const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
-    assert.equal(out.confirmed, true, why(out))
+    assert.equal(out.reasonCode, recordDenialCode(404), why(out))
     const bob = wire.filter(w => w.user === 'bob').map(w => `${w.path} ${w.status}`)
     const miss = bob.findIndex(p => p.endsWith(' 404'))
     assert.deepEqual(bob.slice(miss + 1, miss + 3), ['GET /api/me 200', 'GET /api/docs 200'])
@@ -526,10 +527,10 @@ describe('rolling session middleware: spare chunk clears, long cookies and renew
     ],
   ]
   for (const [name, me] of shapes)
-    it(`the host proves the cookie by ${name}: the leak confirms and cites the read, the fixed app stays clean`, async t => {
+    it(`the host proves the cookie by ${name}: the leak stays an open policy and cites the read, the fixed app stays clean`, async t => {
       const { rt, wire } = await rollingRig(t, 'vulnerable', { me })
       const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
-      assert.equal(out.confirmed, true, why(out))
+      assert.equal(out.reasonCode, recordDenialCode(404), why(out))
       const read = hostReadsOf(rt)
       const kinds = new Set(read.rows.map(r => r.kind))
       assert.deepEqual([...kinds].sort(), ['host_identity_read', 'host_renewal_proof', null])
@@ -767,9 +768,9 @@ const mintedBy = (hop: DeviceWire | undefined, name: string): string | undefined
     .split(';')[0]
 
 describe('a renewal proof hop changes nothing of the jar but the cookies it asks about', () => {
-  it('TP twin: the leak confirms on one device cookie, and the session the proof hop spent goes on', async t => {
+  it('TP twin: the leak stays an open policy on one device cookie, and the session the proof hop spent goes on', async t => {
     const { out, before, asked, after, madeUp } = await deviceRun(t, true)
-    assert.equal(out.confirmed, true, why(out))
+    assert.equal(out.reasonCode, recordDenialCode(404), why(out))
     const held = before.findLast(w => w.device !== null)?.device
     assert.ok(held)
     assert.ok(mintedBy(asked, 'device'), 'the answer handed out another device cookie')
@@ -780,8 +781,8 @@ describe('a renewal proof hop changes nothing of the jar but the cookies it asks
     const refused = ['GET /api/docs', 401, null, null, []]
     assert.deepEqual(
       madeUp.map(w => [w.line, w.status, w.user, w.device, w.setCookie]),
-      [refused, refused],
-      'the round and its confirmation each asked once as an account nobody has, with no cookie of the jar',
+      [refused],
+      'the one round asked once as an account nobody has, with no cookie of the jar',
     )
   })
   it('clean twin: the fixed app never confirms', async t => {
@@ -1805,7 +1806,7 @@ describe('the kernel reads a renewed session through one helper', () => {
         }
       }[]
     }
-    assert.deepEqual(fieldScopePins.map(p => p.side).sort(), ['fp', 'tp'])
+    assert.deepEqual([...new Set(fieldScopePins.map(p => p.side))].sort(), ['fp', 'tp'])
     for (const { side, expectedRejectedBy, input } of fieldScopePins) {
       const v = evaluateFieldScopeRls({ graph: buildEvidenceFactGraph(input), claim: input.claim })
       assert.equal(v.confirmed, side === 'tp', v.reason)

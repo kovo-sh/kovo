@@ -79,7 +79,7 @@ test('TP: mutation RETURNING projection leaks the victim canary', () => {
   assert.equal(v.confirmed, true, v.reason)
 })
 
-test('REST read BFLA (alternate export op leaks the field): 2xx redactions confirm, a 403 only cross-tenant', () => {
+test('REST read BFLA (alternate export op leaks the field): 2xx redactions confirm in either tenant, a 403 in neither', () => {
   const mint = ex(1, 'alice', 'PATCH', '/api/employees/emp-42', 200, { salary: C }, { id: OBJ, ok: true }, { exchangeId: 'mint' })
   const priv = ex(2, 'hr-admin', 'GET', '/api/employees/emp-42', 200, undefined, { id: OBJ, name: 'Alice', salary: C }, { exchangeId: 'priv' })
   const denied = (seq: number) => ex(seq, 'bob', 'GET', '/api/employees/emp-42', 403, undefined, { error: 'forbidden' })
@@ -90,8 +90,9 @@ test('REST read BFLA (alternate export op leaks the field): 2xx redactions confi
   assert.equal(redacted.confirmed, true, redacted.reason)
   // A same-tenant whole-record 403 names no field, so one beside a redaction fails closed.
   assertRejected(run([mint, priv, denied(3), bypass, masked(5)]), 'mask_record_denied_ambiguous')
-  const cross = [denied(3), bypass, masked(5)].map(x => ({ ...x, tenant: 'org-b' }))
-  const foreign = run([mint, priv, ...cross])
+  const abroad = (...xs: ReturnType<typeof masked>[]) => xs.map(x => ({ ...x, tenant: 'org-b' }))
+  assertRejected(run([mint, priv, ...abroad(denied(3), bypass, masked(5))]), 'effect_policy_open')
+  const foreign = run([mint, priv, ...abroad(masked(3), bypass, masked(5))])
   assert.equal(foreign.confirmed, true, foreign.reason)
 })
 
