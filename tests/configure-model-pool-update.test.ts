@@ -1,14 +1,24 @@
 /**
- * `scripts/configure-model-pool.ts --list` / `--profile-id` / `--name` as a real process over a real store: in-place
- * profile updates, credential re-pinning on a protocol change, fail-closed refusals, and no key bytes in any output.
+ * `scripts/configure-model-pool.ts` as a real process over a real store: preset upserts, in-place profile updates,
+ * credential re-pinning on a protocol change, fail-closed refusals, and no key bytes in any output.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { POOL_TIER_PRESETS, VERCEL_GATEWAY_PRESETS } from '../scripts/configure-model-pool.ts'
 import { isCoordCallableScript } from '../scripts/lib/coord-callable.mts'
 import {
   assertRegionOffered,
@@ -29,6 +39,7 @@ import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'configure-model-pool.ts')
 const KEY = 'sk-synthetic-pool-update-key-0123456789'
+const RELACE_KEY = 'sk-synthetic-relace-preset-key-0123456789'
 const ENDPOINT = 'https://api.provider-a.example/v1'
 
 function tempDir(t: test.TestContext): string {
@@ -88,17 +99,22 @@ async function run(
     env: { ...process.env, HOME: dir, ...env },
     signal: t.signal,
   })
-  assert.ok(!`${result.stdout}${result.stderr}`.includes(KEY), 'the key is never printed')
+  const output = `${result.stdout}${result.stderr}`
+  for (const key of [KEY, RELACE_KEY]) assert.ok(!output.includes(key), 'the key is never printed')
   return result
 }
 
 /** Everything a refused command must leave alone: the rows and the credential files. */
-async function snapshot(dir: string) {
-  return withStore(dir, storage => ({
+function poolState(storage: Store) {
+  return {
     profiles: listModelProfiles(storage),
     providers: storage.modelProviderRows.list(),
-    credentials: readdirSync(join(dir, 'credentials')).sort(),
-  }))
+    credentials: readdirSync(join(storage.directory, 'credentials')).sort(),
+  }
+}
+
+async function snapshot(dir: string) {
+  return withStore(dir, poolState)
 }
 
 async function assertRefused(
@@ -125,6 +141,130 @@ test('the script declares itself coord-callable', () => {
   const verdict = isCoordCallableScript('scripts/configure-model-pool.ts', REPO_ROOT)
   assert.ok(verdict.ok)
   assert.match(verdict.reason, /model profiles and protocols/)
+})
+
+for (const flag of ['--relace', '--relace-key-file']) {
+  test(`${flag} creates and updates only the Relace Filter-only profile`, async t => {
+    const dir = tempDir(t)
+    const fixtureDir = join(dir, '.config', 'guardian-fixtures')
+    mkdirSync(fixtureDir, { recursive: true })
+    const morphKeyFile = join(fixtureDir, 'morph.key')
+    const opencodeKeyFile = join(fixtureDir, 'opencode-go.key')
+    const relaceKeyFile = join(dir, 'relace.key')
+    writeFileSync(morphKeyFile, KEY, { mode: 0o600 })
+    writeFileSync(opencodeKeyFile, KEY, { mode: 0o600 })
+    writeFileSync(relaceKeyFile, `${RELACE_KEY}\n`, { mode: 0o600 })
+    const before = await withStore(dir, async storage => {
+      const existing = [
+        ...POOL_TIER_PRESETS,
+        ...VERCEL_GATEWAY_PRESETS,
+        {
+          name: 'Azure Flash',
+          endpoint: 'https://pool-test.openai.azure.com/openai/v1',
+          model: 'vendor/model-x',
+          protocol: 'responses',
+        },
+        {
+          name: 'OpenRouter Flash',
+          endpoint: 'https://openrouter.ai/api/v1',
+          model: 'vendor/model-x',
+          protocol: 'chat-completions',
+        },
+      ] as const
+      for (const { name, endpoint, model, protocol } of existing) {
+        await saveModelProfile(
+          { name, endpoint, model, protocol, key: KEY, priority: 120, contextWindow: 65_536 },
+          storage,
+          { skipConnectionCheck: true },
+        )
+      }
+      return poolState(storage)
+    })
+    assert.equal(before.profiles.length, 6)
+
+    const args = flag === '--relace' ? [flag] : [flag, relaceKeyFile]
+    const env = {
+      RELACE_API_KEY: flag === '--relace' ? RELACE_KEY : '',
+      VERCEL_AI_GATEWAY_API_KEY: KEY,
+    }
+    const upsert = async () => {
+      const result = await run(t, dir, args, env)
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /Upserted: 1 \|/)
+      return withStore(dir, storage => {
+        const after = poolState(storage)
+        const relace = after.profiles.find(p => p.name === 'Relace DeepSeek V4.1 Flash 1214')
+        assert.ok(relace)
+        assert.partialDeepStrictEqual(relace, {
+          endpoint: 'https://models.relace.ai/v1',
+          model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+          protocol: 'responses',
+          priority: 50,
+          enabled: true,
+          contextWindow: 1_048_576,
+          thinkingLevel: 'high',
+          inputCostPerMtok: 0.1,
+          cachedInputCostPerMtok: 0.002,
+          outputCostPerMtok: 0.4,
+        })
+        const { id, providerId } = relace
+        assert.deepEqual(
+          after.profiles.filter(p => p.id !== id),
+          before.profiles,
+        )
+        assert.deepEqual(
+          after.providers.filter(p => p.id !== providerId),
+          before.providers,
+        )
+        const provider = after.providers.find(p => p.id === providerId)
+        assert.ok(provider)
+        const relaceFiles = [provider.credentialId, `${provider.credentialId}.pin`]
+        assert.deepEqual(after.credentials, [...before.credentials, ...relaceFiles].sort())
+        assert.ok(
+          openProviderKeyReader(storage).read(provider) === RELACE_KEY,
+          'stores the Relace key',
+        )
+        return { id, providerId }
+      })
+    }
+
+    const created = await upsert()
+    await withStore(dir, storage =>
+      storage.modelProfileRows.update(created.id, {
+        priority: 25,
+        contextWindow: 65_536,
+        thinkingLevel: 'low',
+        inputCostPerMtok: 1,
+        cachedInputCostPerMtok: 0.5,
+        outputCostPerMtok: 2,
+      }),
+    )
+    const updated = await upsert()
+    assert.deepEqual(updated, created)
+  })
+}
+
+test('--relace-key-file requires a mode 0600 regular file', async t => {
+  const dir = tempDir(t)
+  await seed(dir, ['Existing Model'])
+  const keyFile = join(dir, 'relace.key')
+  writeFileSync(keyFile, RELACE_KEY, { mode: 0o600 })
+  for (const mode of [0o644, 0o400]) {
+    chmodSync(keyFile, mode)
+    await assertRefused(t, dir, ['--relace-key-file', keyFile], /Relace key file.*mode 0600/)
+  }
+  chmodSync(keyFile, 0o600)
+  const link = join(dir, 'relace-link.key')
+  symlinkSync(keyFile, link)
+  await assertRefused(
+    t,
+    dir,
+    ['--relace-key-file', link],
+    /Relace key file must not be a symbolic link/,
+  )
+  await assertRefused(t, dir, ['--relace-key-file', dir], /Relace key path must be a regular file/)
+  await assertRefused(t, dir, ['--relace', '--relace-key-file', keyFile], /mutually exclusive/)
+  await assertRefused(t, dir, ['--relace'], /requires RELACE_API_KEY/, { RELACE_API_KEY: '' })
 })
 
 test('an update changes only the named fields and re-pins the key on the new protocol', async t => {
