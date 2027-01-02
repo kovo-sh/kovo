@@ -79,11 +79,17 @@ export function everyOk<I, T>(
 
 export type JsonPointerRead = { found: true; value: unknown } | { found: false }
 
+/** The unescaped reference tokens of a non-empty JSON pointer. */
+export const jsonPointerTokens = (pointer: string): string[] =>
+  pointer
+    .slice(1)
+    .split('/')
+    .map(token => token.replaceAll('~1', '/').replaceAll('~0', '~'))
+
 export function readJsonPointer(doc: unknown, pointer: string): JsonPointerRead {
   if (pointer === '') return { found: true, value: doc }
   let node: unknown = doc
-  for (const token of pointer.slice(1).split('/')) {
-    const key = token.replaceAll('~1', '/').replaceAll('~0', '~')
+  for (const key of jsonPointerTokens(pointer)) {
     if (node === null || typeof node !== 'object' || !Object.hasOwn(node, key))
       return { found: false }
     node = (node as Record<string, unknown>)[key]

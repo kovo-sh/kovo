@@ -9,12 +9,17 @@
  * (`consent_ticket` vs `legacy_hint` / `auto_consent`) of every code, token, and userinfo response issued so far,
  * read through the host-signed {@link idpIssuanceLedgerPlane} (a snapshot whose host `seq` stamps do not verify is
  * `SEED_RECIPE_DRIFT`, never a silently partial view).
+ *
+ * A capture of `/unverifiedEmail/<as>/<emailOf>/consentTicket` signs `as` up at the IdP a second time, with `emailOf`'s
+ * address unproven ({@link withUnverifiedEmails}).
  */
 import { DEFAULT_LAB_CLAIM_NAMES, roleGroupClaims } from '../../../domain/lab-idp-claims.ts'
 import type { LabClaimNames } from '../../../domain/lab-idp-claims.ts'
 import type { SeedRecipePersona } from '../../../domain/seed-recipe.ts'
 import { idpIssuanceLedgerPlane, type IdpIssuanceLedger } from './ext-oidc-issuance-ledger.ts'
+import { issueUnverifiedEmailConsent } from './ext-oidc-unverified-email.ts'
 import type { LabExternalServicesHost } from './lab-external-host.ts'
+import { jsonPointerTokens } from './seed-apply-drift.ts'
 
 export interface OidcSeedSubjectView {
   sub: string
@@ -25,6 +30,8 @@ export interface OidcSeedSubjectView {
 export interface OidcSeedView {
   issuer: string
   subjects: Record<string, OidcSeedSubjectView>
+  /** `as` -> `emailOf` -> the sign-up of `as` with that unproven address; only what the step captures. */
+  unverifiedEmail: Record<string, Record<string, OidcSeedSubjectView>>
   issuances: IdpIssuanceLedger
 }
 
@@ -47,6 +54,8 @@ export function oidcSeedView(
       email_verified: true,
       preferred_username: handle,
     })
+    // An earlier `unverifiedEmail` step may have left the persona bound to its second subject.
+    host.oidc.releaseConsent(handle, handle)
     subjects.set(handle, {
       sub: handle,
       email,
@@ -62,6 +71,36 @@ export function oidcSeedView(
   return {
     issuer: host.oidc.issuer,
     subjects: Object.fromEntries(subjects),
+    unverifiedEmail: {},
     issuances: read.ledger,
+  }
+}
+
+/**
+ * Adds what the step's captures ask for under `/unverifiedEmail/<as>/<emailOf>`: persona `as` with a fresh subject that claims
+ * `emailOf`'s address with `email_verified: false`. A persona has one live ticket, so `as` leaves `subjects` for this step (the
+ * next plain `oidc` step brings it back), and a second address for the same persona is not issued: its capture drifts as
+ * `CAPTURE_UNRESOLVED`, as one of an unknown persona or of its own address does.
+ */
+export function withUnverifiedEmails(
+  host: LabExternalServicesHost,
+  view: OidcSeedView,
+  captures: readonly string[],
+): OidcSeedView {
+  const own = new Map(Object.entries(view.subjects))
+  const asked = new Map<string, string>()
+  for (const pointer of captures) {
+    const [root, as, emailOf] = jsonPointerTokens(pointer)
+    if (root !== 'unverifiedEmail' || as === undefined || emailOf === undefined) continue
+    if (as !== emailOf && own.has(as) && own.has(emailOf) && !asked.has(as)) asked.set(as, emailOf)
+  }
+  const issued = [...asked].map(([as, emailOf]) => {
+    const { email } = own.get(emailOf)!
+    return [as, { [emailOf]: issueUnverifiedEmailConsent(host.oidc, as, email) }] as const
+  })
+  return {
+    ...view,
+    subjects: Object.fromEntries([...own].filter(([handle]) => !asked.has(handle))),
+    unverifiedEmail: Object.fromEntries(issued),
   }
 }
