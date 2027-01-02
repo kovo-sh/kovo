@@ -1,5 +1,5 @@
 /**
- * Kovo v4 Zero-Trust Boundary Suite (SPEC-v4 §2 invariants, §7 threat model, §8 release gates).
+ * Kovo v4 Zero-Trust Boundary Suite.
  *
  * Covers all 8 mandatory v4 zero-trust boundary controls:
  *   V4-B1: session-jar isolation, BVA, control/probe separation, scope revocation purge, zero leak

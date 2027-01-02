@@ -889,10 +889,10 @@ test('Store.deleteRun and Store.deleteProject work cleanly on fresh cascaded DBs
   )
 }))
 
-/** Bootstrap a genuine pre-cascade SQLite DB from the legacy v2 Drizzle migration SQL (0 ON DELETE CASCADE!). */
+/** Bootstrap a genuine pre-cascade SQLite DB from the frozen first v2 schema (0 ON DELETE CASCADE!). */
 function bootstrapLegacyDb(dir: string): void {
   const legacySql = readFileSync(
-    join(REPO_ROOT, 'drizzle', '20261120220711_guardian_v2_initial', 'migration.sql'),
+    join(REPO_ROOT, 'tests', 'fixtures', 'legacy-v2-initial-schema.sql'),
     'utf8',
   )
   const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
