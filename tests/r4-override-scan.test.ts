@@ -187,7 +187,7 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
   assert.equal(admitMeasured.result.classification?.isStructuralMutation, true)
   assert.equal(approvalCalls, TIMING_SAMPLES, 'one approval check per best-of-N admit sample')
 
-  // And evaluateScopeRequest under prod_readonly refuses within the backstop.
+  // And evaluateScopeRequest answers within the backstop.
   const scopeMeasured = measureMs(() =>
     evaluateScopeRequest(makeScope({ mode: 'ephemeral_lab' }), {
       origin: APP_ORIGIN,
@@ -203,8 +203,7 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
     ms: scopeMeasured.elapsedMs,
     budgetMs: HARD_LATENCY_BUDGET_MS,
   })
-  assert.equal(scopeMeasured.result.allowed, false)
-  assert.equal(scopeMeasured.result.code, 'readonly_environment')
+  assert.equal(scopeMeasured.result.role, 'target', 'whether the write may be sent is admission’s answer, above')
 })
 
 // ============================================================================

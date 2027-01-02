@@ -39,7 +39,7 @@ import {
   TransportConfigError,
   WebSocketSession,
 } from '../src/server/boundary/transport/transport.ts'
-import { evaluateScopeRequest, routePatternForPath } from '../src/server/core/scope/policy.ts'
+import { routePatternForPath } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
 import {
@@ -121,7 +121,7 @@ describe('admission, broker, and transport audit fixes', () => {
   // C1: one canonical path interpretation for admission, scope, leases, approvals
   // ---------------------------------------------------------------------------
 
-  test('C1: ambiguous path spellings fail closed at admission, scope, denylist, and approval boundaries', () => {
+  test('C1: ambiguous path spellings fail closed at admission and approval boundaries', () => {
     const engine = new RequestAdmissionEngine({ env: {} })
     const ambiguousPaths = [
       '/safe/../blocked',
@@ -137,9 +137,6 @@ describe('admission, broker, and transport audit fixes', () => {
       assert.equal(decision.allowed, false, pathAndQuery)
       assert.equal(decision.reasonCode, 'malformed_path', pathAndQuery)
       assert.equal(routePatternForPath(pathAndQuery), '', pathAndQuery)
-      assert.equal(evaluateScopeRequest(scopePolicy(), {
-        origin: APP_ORIGIN, method: 'POST', pathAndQuery, body: '{}',
-      }).allowed, false, `${pathAndQuery}: ${decision.reason}`)
     }
     assert.equal(engine.admit({
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/safe/./item',
@@ -451,12 +448,12 @@ describe('admission, broker, and transport audit fixes', () => {
     })
   })
 
-  test('H10: redirect scope and destructive denylist failures are audited before any target bytes are sent', async () => {
+  test('H10: redirect scope and ambiguous-path refusals are audited before any target bytes are sent', async () => {
     const calls: string[] = []
     const denied: Array<{ outcome: string; origin: string; reason?: string }> = []
     const transport: Transport = async url => {
       calls.push(url.href)
-      if (url.pathname === '/redirect') return { status: 302, headers: { location: '/blocked' }, body: '' }
+      if (url.pathname === '/redirect') return { status: 302, headers: { location: '/app/..%2fblocked' }, body: '' }
       return { status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }
     }
     const broker = new RequestBroker({ resolve: async () => [PUBLIC_ADDRESS], transport })
@@ -474,10 +471,10 @@ describe('admission, broker, and transport audit fixes', () => {
       }, grant, AbortSignal.timeout(5_000))
       assert.equal(res.status, 302)
       assert.deepEqual(res.redirectOutcome, {
-        kind: 'redirect_refused', reasonCode: 'staging_denylist', refusedTarget: `${APP_ORIGIN}/blocked`,
+        kind: 'redirect_refused', reasonCode: 'malformed_path', refusedTarget: `${APP_ORIGIN}/app/..%2fblocked`,
       })
       assert.deepEqual(calls, [`${APP_ORIGIN}/redirect`])
-      assert.ok(denied.some(entry => entry.outcome === 'denied' && entry.reason?.includes('denylist')))
+      assert.ok(denied.some(entry => entry.outcome === 'denied' && entry.origin === APP_ORIGIN))
     } finally {
       broker.closeTransport()
     }

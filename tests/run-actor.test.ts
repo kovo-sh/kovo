@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { classifyKnownSettlementRace } from '../src/server/run-disposers.ts'
-import * as facade from '../src/server/run-actor.ts'
 
 test('settlement race classifier keys deleted-run races on typed codes, not constraint text', () => {
   const fk = Object.assign(new Error('constraint failed'), {

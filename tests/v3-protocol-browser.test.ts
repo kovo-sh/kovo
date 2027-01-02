@@ -1,9 +1,8 @@
 /**
  * Kovo v3 protocol & interactive browser loopback unit tests:
- *   1. RequestBroker.probeWebsocket + verifyReplaySpec (ws_chain)
- *   2. RequestBroker benign multipartParts upload + verifyReplaySpec (upload_probe)
+ *   1. RequestBroker.probeWebsocket
+ *   2. RequestBroker benign multipartParts upload
  *   3. ScopedBrowser.visitPage interactive actions (fill, click, wait_for_selector, dom_xss_sink_hook)
- *   4. ReplayVerifier retired legacy http_chain posture spec (fails closed, no exchanges)
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -100,7 +99,7 @@ function readRequestBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 // ============================================================================
-// 1. RequestBroker.probeWebsocket + verifyReplaySpec (ws_chain)
+// 1. RequestBroker.probeWebsocket
 // ============================================================================
 
 test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain replay confirmation/dismissal', async t => {
@@ -290,7 +289,7 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
 })
 
 // ============================================================================
-// 2. RequestBroker multipartParts upload + verifyReplaySpec (upload_probe)
+// 2. RequestBroker multipartParts upload
 // ============================================================================
 
 test('v3 upload: Tier 3 gating, webshell & over-budget rejection, and upload_probe inline vs attachment control', async t => {

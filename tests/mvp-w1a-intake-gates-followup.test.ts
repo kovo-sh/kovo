@@ -16,6 +16,8 @@ import {
   registerLabSignInProviderSchema,
   registerLabVendorRoutesSchema,
 } from '../src/domain.ts'
+import { tierMetaOf } from '../src/components/run-state.ts'
+import { capabilityTierLabel } from '../src/report-summary.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
@@ -26,6 +28,7 @@ import { registerLabSignInProvider } from '../src/server/boundary/custody/lab-si
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { evaluateScopeRequest } from '../src/server/core/scope/policy.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { Execution } from '../src/server/execution.ts'
@@ -271,6 +274,60 @@ test('the verification phase goes on only in a lab; its checks ask for source th
     const isLab = origin === LAB
     assert.deepEqual(started, isLab ? ['verification'] : [], origin)
     assert.equal(store.run(runId).status, isLab ? 'running' : 'failed')
+  }
+})
+
+test('a stored run of a retired mode sends nothing: its checks do not go on and its queued retest fails', async t => {
+  const columns = [
+    ['capability_tier', 0, 'offline'],
+    ['approval_policy', 'strict', 'strict'],
+  ] as const
+  for (const [column, value, mode] of columns)
+    for (const phase of ['verification', 'retest'] as const) {
+      const { store, runId, asset } = oldRun(t, LAB)
+      const isRetest = phase === 'retest'
+      placeRun(store, runId, {
+        ...(isRetest
+          ? { status: 'complete', phase: 'complete' }
+          : { status: 'running', phase: 'verification' }),
+      })
+      if (isRetest)
+        store.makeWorker(store.run(runId), 'retest', asset, 'Retest', 'Retest', {
+          sourceOrigins: [LAB],
+        })
+      // As an older Kovo stored it: today's commands accept neither value.
+      store.client.prepare(`UPDATE runs SET ${column} = ? WHERE id = ?`).run(value, runId)
+      const { execution, started } = counted(t, store)
+      execution.wake()
+      assert.deepEqual(started, [], `${mode} ${phase}`)
+      assert.equal(store.run(runId).status, isRetest ? 'complete' : 'failed')
+      const events = store.eventsAfter(runId, 0)
+      assert.ok(events.some(e => e.message.includes(`created in the ${mode} mode`)))
+      if (!isRetest) continue
+      assert.equal(events.find(e => e.kind === 'retest.failed')?.detail?.code, 'mode_retired')
+      assert.deepEqual(store.runsWithPendingRetests(), [], 'no later wake tries it again')
+    }
+})
+
+test('a stored tier 0 run is shown as a retired mode, never as a tier that is left', () => {
+  assert.equal(tierMetaOf(0).name, 'Retired mode')
+  assert.equal(capabilityTierLabel(0), 'Retired mode')
+  assert.equal(tierMetaOf(1).name, 'Read-Only Scan')
+})
+
+test('the scope of a project outside the labs holds no target', t => {
+  for (const origin of [LAB, 'https://app-a.example']) {
+    const { store } = openStore(t)
+    const projectId = projectOn(store, origin)
+    const { id } = store.createRun(
+      newRun.parse({ requestId: randomUUID(), projectId, goal: 'g' }),
+    )
+    const asset = { id: randomUUID(), origin, source: 'Project seed', thirdParty: false }
+    store.updateRun(id, { candidates: [asset], approved: [asset.id] })
+    const { allowed, code } = evaluateScopeRequest(store.scopePolicy(id), {
+      ...{ origin, method: 'GET', pathAndQuery: '/' },
+    })
+    assert.deepEqual([allowed, code === 'out_of_scope'], origin === LAB ? [true, false] : [false, true])
   }
 })
 

@@ -157,7 +157,7 @@ const REFUSED = [
   {
     name: 'a write below tier 3',
     reasonCode: 'tier_insufficient',
-    request: { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items' },
+    request: { origin: APP_ORIGIN, method: 'DELETE', pathAndQuery: '/api/items/7' },
   },
   {
     name: 'an origin outside the scope',

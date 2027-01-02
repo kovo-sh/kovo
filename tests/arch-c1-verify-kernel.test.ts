@@ -6,8 +6,6 @@
  *     duplicated in `agent-session.ts` (no brittle hard-coded LOC pin here).
  *  2. Full re-export identity parity between `agent-prompts.ts` and `agent-session.ts` (zero
  *     broken external imports).
- *  3. `replay-feedback.ts` short-circuits retired legacy DSL payloads cleanly with
- *     `retriesRemaining: 0` and redacted `assertionSummary`, with zero v8 contamination.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

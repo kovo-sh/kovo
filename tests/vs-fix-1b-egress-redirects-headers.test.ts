@@ -216,24 +216,23 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
     assert.equal(dialed, false)
   })
 
-  test('scope-policy browser classifier: unlisted granted loopback is a target; modes and others still apply', () => {
+  test('scope-policy browser classifier: an unlisted granted loopback is a target; other origins are not', () => {
     const scopePolicy: ScopePolicy = {
       mode: 'ephemeral_lab',
       targetOrigins: [`http://localhost:${port}`],
     }
-    const classify = (url: string, method: string) =>
+    const classify = (url: string) =>
       classifyBrowserHttpRequest({
-        method,
+        method: 'GET',
         url,
         tier: 3,
         canRead: o => o === origin,
         allowLocalLab: false,
         scopePolicy,
       })
-    assert.equal(classify(`${origin}/page`, 'GET').allowed, true)
-    assert.equal(classify(`${origin}/page`, 'POST').reason, 'readonly_environment')
-    assert.equal(classify(`http://127.0.0.1:${port + 1}/page`, 'GET').reason, 'out_of_scope')
-    assert.equal(classify('http://example.com/page', 'GET').reason, 'out_of_scope')
+    assert.equal(classify(`${origin}/page`).allowed, true)
+    assert.equal(classify(`http://127.0.0.1:${port + 1}/page`).reason, 'out_of_scope')
+    assert.equal(classify('http://example.com/page').reason, 'out_of_scope')
   })
 })
 

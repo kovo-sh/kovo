@@ -161,7 +161,6 @@ async function emitBackendSnapshot(
 
     const internals = execution as unknown as {
       verifier: { backendSupportsVerifyScript(): boolean }
-      tier3Approvals: unknown
       stateChangeApprovals: unknown
       buildGrant: (
         job: { assignment: Assignment; origins: Set<string>; controller: AbortController },

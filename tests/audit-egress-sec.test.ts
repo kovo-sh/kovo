@@ -521,10 +521,7 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
 
     const authHeaders = { 'proxy-authorization': proxy.authorizationHeader }
 
-    // 2) ScopePolicy staging_denylist (on state-changing POST) & out-of-scope origin enforced inside createLoopbackProxy
-    const deniedRoute = await sendProxyHttpRequest(proxy.port, `http://app.local:${target.port}/admin/delete`, authHeaders, 'POST')
-    assert.equal(deniedRoute.status, 403)
-    assert.equal(deniedRoute.headers['x-kovo-egress-denied'], 'scope_denied')
+    // 2) An out-of-scope origin is refused inside createLoopbackProxy
     const deniedOrigin = await sendProxyHttpRequest(proxy.port, `http://other.local:${target.port}/ok`, authHeaders)
     assert.equal(deniedOrigin.status, 403)
     assert.equal(deniedOrigin.headers['x-kovo-egress-denied'], 'scope_denied')
@@ -697,7 +694,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     assert.deepEqual(loopbackFiltered.map(c => c.name), ['secure_on_loopback'])
   })
 
-  test('H9: isolated visitPage routes through classifyBrowserHttpRequest enforcing ScopePolicy (prod_readonly & staging_denylist)', async t => {
+  test('H9: isolated visitPage routes through classifyBrowserHttpRequest and sends only the admitted read', async t => {
     const abortedUrls: string[] = []
     const fulfilledUrls: string[] = []
     const fakeBrowser: PlaywrightBrowserLike = {
@@ -788,8 +785,8 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     )
 
     assert.ok(fulfilledUrls.includes('GET https://target.example/app'))
-    assert.ok(abortedUrls.includes('POST https://target.example/admin/nuke'), 'ScopePolicy must block POST /admin in visitPage')
-    assert.ok(abortedUrls.includes('POST https://target.example/api/orders'), 'prod_readonly must block POST mutation in visitPage')
+    assert.ok(abortedUrls.includes('POST https://target.example/admin/nuke'), 'an unapproved POST must be blocked in visitPage')
+    assert.ok(abortedUrls.includes('POST https://target.example/api/orders'), 'an unapproved POST must be blocked in visitPage')
     assert.ok(abortedUrls.includes('POST https://auth.example/api/probe'), 'ScopePolicy must block active POST on auth origin in visitPage')
     assert.deepEqual(fulfilledUrls, ['GET https://target.example/app'])
     assert.deepEqual(abortedUrls, [
@@ -846,9 +843,8 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
 
     assert.deepEqual(await runWs('wss://app.example/ws'), { connected: true, closedCode: undefined })
     assert.deepEqual(await runWs('wss://app.example:8443/ws'), { connected: false, closedCode: 1008 })
-    assert.deepEqual(await runWs('wss://app.example/admin/ws'), { connected: false, closedCode: 1008 })
     assert.deepEqual(await runWs('wss://cdn.example/ws'), { connected: false, closedCode: 1008 })
-    assert.deepEqual(denied, ['https://app.example:8443', 'https://app.example', 'https://cdn.example'])
+    assert.deepEqual(denied, ['https://app.example:8443', 'https://cdn.example'])
   })
 
   test('C5: browser login routes Chromium via authenticated loopback proxy, strips unsafe pinned IPs, checks WS host safety', async t => {

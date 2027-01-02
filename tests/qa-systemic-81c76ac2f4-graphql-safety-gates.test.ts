@@ -1,7 +1,7 @@
 /**
  * QA systemic-81c76ac2f4 / infra-d5cbb28b7f: every non-kernel egress safety gate takes its "read-only GraphQL" verdict
  * from the ONE protocol codec over the whole request. A read-only body beside a conflicting URL `?query=` /
- * `?extensions=` / `?operationName=` carrier is a write at all five gates; the carrier-free twin stays a read.
+ * `?extensions=` / `?operationName=` carrier is a write at every gate; the carrier-free twin stays a read.
  * systemic-91b244a383: a read verb is no exemption, so a `GET` / `HEAD` whose URL may run a mutation or that carries a
  * method override is refused at the same gates. The last suite proves the static invariant rejects each body-only reader
  * shape on its own.
@@ -17,11 +17,7 @@ import { invariant } from '../scripts/static-invariants/no-body-only-protocol-re
 import { evaluateLeaseCarrierEligibility } from '../src/server/approval-lease-carriers.ts'
 import { classifyBrowserHttpRequest } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission-mutation.ts'
-import {
-  evaluateReadOnlyPrivilegedGuard,
-  evaluateScopeRequest,
-  type ScopePolicy,
-} from '../src/server/core/scope/policy.ts'
+import { evaluateReadOnlyPrivilegedGuard } from '../src/server/core/scope/policy.ts'
 
 const ORIGIN = requireCanonicalOrigin('https://app-a.example')
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -30,11 +26,6 @@ const READ_BODY = JSON.stringify({ query: '{viewer{id}}' })
 // Named: the method-override scan refuses an unparseable `{`-leading body before any GraphQL reading.
 const RAW_BODY = 'query V {viewer{id}}'
 const confirmedGraphqlEndpoints = ['/graphql', '/api/gql']
-const POLICY: ScopePolicy = {
-  mode: 'ephemeral_lab',
-  targetOrigins: [ORIGIN],
-  confirmedGraphqlEndpoints,
-}
 
 interface Sent {
   readonly path: string
@@ -44,18 +35,6 @@ interface Sent {
 
 /** Each gate's own answer to "does this POST pass as a read-only GraphQL query?". */
 const GATES: Readonly<Record<string, (r: Sent) => boolean>> = {
-  'prod_readonly scope policy': r => {
-    const d = evaluateScopeRequest(POLICY, {
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: r.path,
-      headers: r.headers,
-      body: r.body,
-    })
-    assert.equal(d.reason === 'Verified read-only GraphQL query.', d.allowed)
-    if (!d.allowed) assert.equal(d.code, 'readonly_environment')
-    return d.allowed
-  },
   'request admission': r => {
     const { kind } = classifyRequestMutation({
       origin: ORIGIN,
@@ -80,7 +59,7 @@ const GATES: Readonly<Record<string, (r: Sent) => boolean>> = {
     if (!e.eligible) assert.equal(e.code, 'graphql_mutation')
     return e.eligible
   },
-  'v6 browser scope policy': r => {
+  'browser classifier': r => {
     const v = classifyBrowserHttpRequest({
       method: 'POST',
       url: `${ORIGIN}${r.path}`,
@@ -89,7 +68,7 @@ const GATES: Readonly<Record<string, (r: Sent) => boolean>> = {
       tier: 1,
       canRead: o => o === ORIGIN,
       allowLocalLab: false,
-      scopePolicy: POLICY,
+      scopePolicy: undefined,
     })
     return v.allowed
   },
@@ -150,14 +129,13 @@ describe('one full-request GraphQL read verdict at every egress gate', () => {
       test(`${gate}: clean twin ${name} stays a read`, () => assert.equal(isRead(sent), true))
   }
 
-  test('v6 browser scope policy reads the request headers, not only its body', () => {
-    const isRead = GATES['v6 browser scope policy']!
+  test('a gate reads the request headers, not only its body', () => {
     const sent = READS['JSON envelope']!
-    for (const headers of [
-      { ...JSON_TYPE, 'x-http-method-override': 'DELETE' },
-      { 'content-type': 'text/plain' },
-    ])
-      assert.equal(isRead({ ...sent, headers }), false, JSON.stringify(headers))
+    const override = { ...sent, headers: { ...JSON_TYPE, 'x-http-method-override': 'DELETE' } }
+    assert.equal(GATES['browser classifier']!(override), false)
+    assert.equal(GATES['request admission']!(override), false)
+    const plain = { ...sent, headers: { 'content-type': 'text/plain' } }
+    assert.equal(GATES['request admission']!(plain), false)
   })
 })
 
@@ -167,7 +145,7 @@ interface SentRead {
 }
 type ReadVerb = 'GET' | 'HEAD'
 
-const browserRead = (method: ReadVerb, r: SentRead, tier: number, scopePolicy?: ScopePolicy) =>
+const browserRead = (method: ReadVerb, r: SentRead, tier: number) =>
   classifyBrowserHttpRequest({
     method,
     url: `${ORIGIN}${r.path}`,
@@ -176,23 +154,13 @@ const browserRead = (method: ReadVerb, r: SentRead, tier: number, scopePolicy?: 
     tier,
     canRead: o => o === ORIGIN,
     allowLocalLab: false,
-    scopePolicy,
+    scopePolicy: undefined,
   })
 
 /** Each gate's own answer to "does this bodiless read verb pass without an approval?". */
 const READ_VERB_GATES: Readonly<
   Record<string, (method: ReadVerb, r: SentRead) => boolean | Promise<boolean>>
 > = {
-  'prod_readonly scope policy': (method, r) => {
-    const d = evaluateScopeRequest(POLICY, {
-      origin: ORIGIN,
-      method,
-      pathAndQuery: r.path,
-      headers: r.headers ?? {},
-    })
-    if (!d.allowed) assert.equal(d.code, 'readonly_environment')
-    return d.allowed
-  },
   'request admission': (method, r) => {
     const c = classifyRequestMutation({
       origin: ORIGIN,
@@ -214,8 +182,7 @@ const READ_VERB_GATES: Readonly<
       body: null,
       confirmedGraphqlEndpoints,
     }).eligible,
-  'v6 browser scope policy': (method, r) => browserRead(method, r, 1, POLICY).allowed,
-  'browser classifier without a scope policy': (method, r) => browserRead(method, r, 1).allowed,
+  'browser classifier': (method, r) => browserRead(method, r, 1).allowed,
   'read-only privileged guard': (method, r) =>
     evaluateReadOnlyPrivilegedGuard({
       method,
@@ -259,7 +226,7 @@ describe('a read verb is judged on its whole request at every egress gate', () =
           assert.equal(await isRead(method, sent), true))
     }
 
-  test('without a scope policy a GET takes the tier of the write it may run', () => {
+  test('a GET takes the tier of the write it may run', () => {
     const allowed = (name: string, tier: number) =>
       browserRead('GET', READ_VERB_WRITES[name]!, tier).allowed
     assert.equal(allowed('URL ?query= mutation', 2), true)

@@ -3,10 +3,9 @@
  *
  * Replays recorded TP/FP host-exchange transcripts from `tests/parity/corpus/*.json` through the live
  * confirmation entry points:
- *   1. `verifyReplaySpec` (retired declarative jq VM; fails closed under every label permutation)
- *   2. `verifyCompositeReceipt` (multi-hop composite chains + decoy twins)
- *   3. `buildAgentScriptReceipt` -> `evaluateSingleHopReceipt` (agent-script single-hop receipts)
- *   4. `verifyReceipt` (single-hop proof receipts with host-minted oracles)
+ *   1. `verifyCompositeReceipt` (multi-hop composite chains + decoy twins)
+ *   2. `buildAgentScriptReceipt` -> `evaluateSingleHopReceipt` (agent-script single-hop receipts)
+ *   3. `verifyReceipt` (single-hop proof receipts with host-minted oracles)
  *
  * and pins all closed per-path fail-open seams.
  */

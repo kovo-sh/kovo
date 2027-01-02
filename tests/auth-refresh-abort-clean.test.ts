@@ -42,9 +42,9 @@ import { Store } from '../src/server/store.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import { PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
 
-const APP_ORIGIN = 'https://app.refresh-abort.example'
-const PUBLIC_ADDR = '93.184.216.34'
-const resolveHost = async () => [PUBLIC_ADDR]
+const APP_ORIGIN = 'https://app.refresh-abort.localhost'
+const LAB_ADDR = '127.0.0.1'
+const resolveHost = async () => [LAB_ADDR]
 
 const CLOSED_TARGET_MESSAGE = 'page.goto: Target page, context or browser has been closed'
 
@@ -53,7 +53,7 @@ function seedStorageState(value = 'sess_cookie_value_abcdef123456'): PlaywrightS
     cookies: [{
       name: 'app_session',
       value,
-      domain: 'app.refresh-abort.example',
+      domain: 'app.refresh-abort.localhost',
       path: '/',
       expires: -1,
       httpOnly: true,
@@ -183,6 +183,7 @@ function baseRefreshOptions(launchBrowser: () => Promise<AuthBrowserDriver>, sig
   return {
     storageState: seedStorageState(),
     targetOrigin: APP_ORIGIN,
+    allowLocalLab: true,
     verifyPath: '/dashboard',
     settleMs: 200,
     timeoutMs: 2_000,
