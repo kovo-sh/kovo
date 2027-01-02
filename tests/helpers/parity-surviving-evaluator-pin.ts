@@ -16,10 +16,6 @@
 import assert from 'node:assert/strict'
 import { loadBmcFamilies } from '../../scripts/lib/clean-twin-bmc-registry.mts'
 import type { BoundedTrace } from '../../scripts/lib/clean-twin-bmc.mts'
-import {
-  attestPrincipalValue,
-  freezeObservedAuthCustodyFacts,
-} from '../../src/server/core/http/auth-custody-facts.ts'
 import { evaluateWireRbac } from '../../src/server/kernel/authz/wire-rbac-core.ts'
 import {
   buildEvidenceFactGraph,
@@ -27,10 +23,6 @@ import {
   evaluateCrossAccountEnrollmentOracle,
   type CrossAccountEnrollmentInput,
 } from '../../src/server/kernel/index.ts'
-import {
-  evaluateAntiAbuseParity,
-  type AntiAbuseParityInput,
-} from '../../src/server/kernel/oracles/anti-abuse-parity.ts'
 import { evaluateAppStatedLimits } from '../../src/server/kernel/oracles/app-stated-limits.ts'
 import { evaluateAuthStateMachineOracle } from '../../src/server/kernel/oracles/auth-state-machine.ts'
 import { evaluateBrowserClickjacking } from '../../src/server/kernel/oracles/browser-clickjacking.ts'
@@ -54,8 +46,6 @@ import {
   type ProofReceipt,
   type ReceiptTranscriptEntry,
 } from '../../src/server/proof-receipt.ts'
-import { aflCustody } from './anti-abuse-form-login-fixture.ts'
-import { withLivenessReplay } from './anti-abuse-negative-control.ts'
 import { judgeLegacyBrowserPin } from './browser-exec-legacy-pin.ts'
 import { fileBoundaryPinSettlement } from './parity-file-boundary-pin.ts'
 import {
@@ -115,39 +105,6 @@ function settleCausal(pin: RawPin): Settled {
   if (r.ok) return { confirmed: r.confirmed, code: null }
   const why = 'cause' in r.unsat ? r.unsat.code : r.unsat.reason
   return { confirmed: false, code: `${r.rejectCode}:${why}` }
-}
-
-const LOGIN_CUSTODY = {
-  verifiedLoginTargets: [
-    { origin: 'https://auth.example.test', method: 'POST', path: '/api/v1/auth/login' },
-  ],
-  attestedPrincipalValues: [attestPrincipalValue('alice@example.test')],
-  idpOrigins: [],
-  publicRoutes: [],
-}
-const antiAbuse =
-  (
-    namespaces: readonly string[],
-    read: (i: AntiAbuseParityInput) => AntiAbuseParityInput = i => i,
-  ) =>
-  (pin: RawPin): Settled => {
-    const own = pin.authLifecycleNamespaces as readonly string[] | undefined
-    const authCustody = freezeObservedAuthCustodyFacts({
-      ...LOGIN_CUSTODY,
-      authLifecycleNamespaces: [...(own ?? namespaces)],
-    })
-    return byRejecter(
-      evaluateAntiAbuseParity(read({ ...(pin.input as AntiAbuseParityInput), authCustody })),
-    )
-  }
-/** A body-token readback in the host's bracket; one recorded as a bare exchange predates it and is judged as is. */
-const bracketed = (i: AntiAbuseParityInput): AntiAbuseParityInput =>
-  i.tokenReadback && 'readback' in i.tokenReadback ? { ...i, ...withLivenessReplay(i) } : i
-/** The `c10Pins` archive isolates the latency and sequence vetoes, so its control lands on the burst's own cadence. */
-function onCadence(i: AntiAbuseParityInput): AntiAbuseParityInput {
-  const last = i.invalidBurst.at(-1)
-  if (last?.timestampMs == null || !i.validControl || i.validControl.seq <= last.seq) return i
-  return { ...i, validControl: { ...i.validControl, timestampMs: last.timestampMs + 1000 } }
 }
 
 const graphOf = (p: RawPin) =>
@@ -231,32 +188,10 @@ const translated = (
   settle: Settler['settle'],
 ): Settler => ({ field, oracle, evaluator, codes: 'retired_oracle', settle })
 
-const COOKIE = ['cookie:sid']
-const COOKIE_OR_BEARER = ['cookie:sid', 'header:authorization']
 const SETTLERS: readonly Settler[] = [
   live('causalSealerPins', null, 'causal', settleCausal),
   live('bmcPins', null, 'causal_trace', boundedTrace),
   live('wireRbacPins', null, 'wire_rbac', wireRbac),
-  live('c10Pins', 'anti_abuse_parity', 'anti_abuse_parity', antiAbuse(COOKIE, onCadence)),
-  live('c60Pins', 'anti_abuse_parity', 'anti_abuse_parity', antiAbuse(COOKIE)),
-  live('aflPins', 'anti_abuse_parity', 'anti_abuse_parity', p =>
-    byRejecter(
-      evaluateAntiAbuseParity({ ...(p.input as AntiAbuseParityInput), authCustody: aflCustody }),
-    ),
-  ),
-  live(
-    'c107Pins',
-    'anti_abuse_parity',
-    'anti_abuse_parity',
-    antiAbuse(COOKIE_OR_BEARER, bracketed),
-  ),
-  live(
-    'provenancePins',
-    'anti_abuse_parity',
-    'anti_abuse_parity',
-    antiAbuse(COOKIE_OR_BEARER, bracketed),
-  ),
-  live('provenancePins', null, 'anti_abuse_parity', antiAbuse(COOKIE_OR_BEARER, bracketed)),
   live('appStatedLimitsPins', null, 'app_stated_limits', p =>
     byRejecter(evaluateAppStatedLimits(inputOf(p))),
   ),

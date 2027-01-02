@@ -39,7 +39,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/invariants/impact-step-custody.ts': 1,
   'src/server/kernel/invariants/readback-record-binding.ts': 1,
   'src/server/kernel/invariants/state-witness.ts': 6,
-  'src/server/kernel/oracles/anti-abuse-parity.ts': 1,
   'src/server/kernel/oracles/protocol-state-helpers.ts': 2,
   'src/server/kernel/oracles/protocol-state-reauth.ts': 1,
   'src/server/kernel/oracles/protocol-state.ts': 1,

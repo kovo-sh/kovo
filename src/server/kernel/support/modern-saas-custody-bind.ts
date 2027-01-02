@@ -1,8 +1,8 @@
 /**
  * Helpers the signed-URL upload, XFF rate-limit, anti-abuse and CVE oracles share: verdict rejection, exchange content digests,
- * content-type reading, and clean path checks.
+ * content-type reading, and safe repo path checks.
  */
-import { cleanStr, CONTROL_OR_SPACE_RE } from './host-exchange-witness.ts'
+import { cleanStr } from './host-exchange-witness.ts'
 import { createHash } from 'node:crypto'
 
 export type ModernSaasOracleId =
@@ -100,27 +100,6 @@ export function isSafeRepoRelativePath(raw: unknown): raw is string {
     return false
   if (WINDOWS_DRIVE_RE.test(p) || PERCENT_TRAVERSAL_RE.test(p)) return false
   return p.split('/').every(s => s.length > 0 && s !== '.' && s !== '..')
-}
-
-export function normalizeCleanPath(raw: unknown, allowQuery: boolean): string | null {
-  const t = cleanStr(raw)
-  if (
-    !t ||
-    !t.startsWith('/') ||
-    t.startsWith('//') ||
-    CONTROL_OR_SPACE_RE.test(t) ||
-    t.includes('\\') ||
-    PERCENT_TRAVERSAL_RE.test(t)
-  )
-    return null
-  const qIdx = t.indexOf('?'),
-    hIdx = t.indexOf('#')
-  if (!allowQuery && (qIdx >= 0 || hIdx >= 0)) return null
-  const pathOnly = t.slice(0, Math.min(qIdx >= 0 ? qIdx : t.length, hIdx >= 0 ? hIdx : t.length))
-  const segs = pathOnly.split('/').slice(1)
-  if (pathOnly.length > 1 && segs[segs.length - 1] === '') segs.pop()
-  if (segs.some(s => s === '' || s === '.' || s === '..' || s.includes(';'))) return null
-  return segs.length === 0 ? '/' : `/${segs.join('/')}`
 }
 
 export function extractContentTypeMime(
