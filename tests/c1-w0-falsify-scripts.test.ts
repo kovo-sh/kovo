@@ -1,27 +1,24 @@
 /**
- * Rung-1 ($0, no Docker, no real model): the Wave-0 falsifier scripts end to end as real processes.
- *   - `scripts/eval-unified-3tier-census.mts` partitions traces recorded in a REAL run store into the four buckets;
- *   - `scripts/eval-tier2-stratified-live.mts` validates offline (`--dry-run`) and drives the production
- *     multi-turn reviewer + span-claim check live against a loopback provider (the only faked edge).
+ * Rung-1 ($0, no sandbox, no real model): `scripts/eval-tier2-stratified-live.mts` end to end as a real process. It
+ * validates offline (`--dry-run`) and drives the production multi-turn reviewer + span-claim check live against a loopback
+ * provider (the only faked edge), over the G4 corpus and a recorded bundle (`--corpus`).
  */
 import { consistentReportOn } from './helpers/consistent-report.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import {
-  CENSUS_MANIFEST_SCHEMA,
-  type CensusReport,
-  type CensusRow,
-  censusReportOf,
-  decodeCensusManifest,
-} from '../scripts/eval-unified-3tier-census.mts'
 import type { DryRunReport } from '../scripts/eval-tier2-stratified-live.mts'
 import { ARM_IDS, briefOf } from '../scripts/lib/tier2-stratified-arms.mts'
-import { loadScreenCases, type ScreenCase } from '../scripts/lib/tier2-stratified-census.mts'
+import { loadTier2Corpus } from '../scripts/lib/tier2-corpus-contract.mts'
+import {
+  bundleScreenCasesOf,
+  loadScreenCases,
+  type ScreenCase,
+} from '../scripts/lib/tier2-stratified-census.mts'
 import {
   stratifiedReportOf,
   type StratifiedReport,
@@ -30,19 +27,14 @@ import {
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { bothRoles } from './helpers/review-offer.ts'
-import { tenancySnapshot } from './helpers/tenancy-kis-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { withEnv } from './helpers/with-env.ts'
 import { promptAwarePolicy, type PromptRequest } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
-import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ROOT = join(import.meta.dirname, '..')
-const CENSUS = join(ROOT, 'scripts/eval-unified-3tier-census.mts')
 const SCREEN = join(ROOT, 'scripts/eval-tier2-stratified-live.mts')
-const ORIGIN = 'http://127.0.0.1:4410'
+const BUNDLE = join(ROOT, 'tests/fixtures/tier2-corpus-conformance/bundle')
 
 /** Spawn the real script; the loopback model endpoint is opt-in, the rest is the caller's environment. */
 const run = (t: TestContext, script: string, ...args: string[]) =>
@@ -57,115 +49,6 @@ function scratch(t: TestContext): string {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
-
-type Row = readonly [
-  persona: string | null,
-  method: string,
-  path: string,
-  status: number,
-  response?: unknown,
-  request?: unknown,
-]
-
-/** One recorded run store: every bucket's operation, as raw broker rows (no capsule) plus one sealed capsule. */
-async function recordRun(dir: string): Promise<void> {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  const storage = new Store(dir)
-  try {
-    const persona = (handle: string, tenantRef: string, privilege: 'owner' | 'member') => ({
-      handle,
-      roleLabel: privilege,
-      tenantRef,
-      privilege,
-      authKind: 'bearer' as const,
-      secret: `synthetic-${handle}`,
-    })
-    const { run: created } = await setupApprovedRun(storage, {
-      seeds: [ORIGIN],
-      personas: [
-        persona('owner_a', 't-a', 'owner'),
-        persona('member_a', 't-a', 'member'),
-        persona('owner_b', 't-b', 'owner'),
-      ],
-    })
-    const current = storage.run(created.id)
-    const worker = storage.makeWorker(
-      current,
-      'investigation',
-      current.candidates[0]!,
-      'worker-1',
-      'Work',
-    )
-    const rows: readonly Row[] = [
-      // Host bug: tenant B's object, deleted by tenant A's member, gone on B's own readback.
-      ['owner_b', 'GET', '/projects/901', 200, { id: 901, name: 'b' }],
-      ['member_a', 'DELETE', '/projects/901', 204],
-      ['owner_b', 'GET', '/projects/901', 404, { error: 'gone' }],
-      // Effect without a restriction fact: a same-tenant member's write the owner reads back.
-      ['owner_a', 'GET', '/items/42', 200, { id: 42, title: 'old' }],
-      ['member_a', 'PUT', '/items/42', 200, { ok: true }, { title: 'changed-by-member' }],
-      ['owner_a', 'GET', '/items/42', 200, { id: 42, title: 'changed-by-member' }],
-      // A silent no-op 200: only an unrelated clock moved.
-      ['owner_a', 'GET', '/notes/7', 200, { id: 7, text: 'old', readAt: 't1' }],
-      ['member_a', 'PATCH', '/notes/7', 200, { ok: true }, { text: 'ignored' }],
-      ['owner_a', 'GET', '/notes/7', 200, { id: 7, text: 'old', readAt: 't2' }],
-      // An ambiguous delta: another served write sits between the two reads.
-      ['owner_a', 'GET', '/tasks/5', 200, { id: 5, state: 'open' }],
-      ['member_a', 'PATCH', '/tasks/5', 200, { ok: true }, { state: 'done' }],
-      ['owner_a', 'PATCH', '/tasks/5', 200, { ok: true }, { state: 'done' }],
-      ['owner_a', 'GET', '/tasks/5', 200, { id: 5, state: 'done' }],
-      // A public object, and a read whose only 2xx belongs to its owner.
-      [null, 'GET', '/pages/3', 200, { id: 3, body: 'public' }],
-      ['member_a', 'GET', '/pages/3', 200, { id: 3, body: 'public' }],
-      ['owner_a', 'GET', '/salaries/8', 200, { id: 8, amount: 100 }],
-      ['member_a', 'GET', '/salaries/8', 403, { error: 'forbidden' }],
-    ]
-    for (const [personaHandle, method, path, status, response, request] of rows) {
-      const { id } = storage.recordExchange({
-        runId: created.id,
-        assignmentId: worker.id,
-        scopeRevision: 1,
-        origin: ORIGIN,
-        finalOrigin: ORIGIN,
-        redirectOrigins: [],
-        method,
-        pathAndQuery: path,
-        personaHandle,
-        status,
-        mediaType: 'application/json',
-        reqHeaders: request === undefined ? {} : { 'content-type': 'application/json' },
-        respHeaders: { 'content-type': 'application/json' },
-        body: response === undefined ? '' : JSON.stringify(response),
-        extent: 'whole',
-        durationMs: 1,
-      })
-      storage.findingsRepo.listRunBrokerOriginRows(created.id) // flush the queued row
-      if (request !== undefined)
-        storage.recordExchangeRequestBody(created.id, id, JSON.stringify(request))
-    }
-    // Rejected live by an earlier kernel; today's kernel confirms the capsule.
-    const saved = saveKernelInputSnapshot(
-      storage,
-      { ...tenancySnapshot(), outcome: 'rejected', reasonCode: 'retired_reject_code' },
-      { runId: created.id },
-    )
-    assert.ok(saved.saved)
-  } finally {
-    storage.close()
-    env[Symbol.dispose]()
-  }
-}
-
-const TRACES = [
-  ['fixed', 'GET /api/items/{id}', 'T1_already_fixed', 'capsule'],
-  ['foreign-delete', 'DELETE /projects/:id', 'T1_host_bug', 'broker_reconstruction'],
-  ['member-put', 'PUT /items/:id', 'T1_wire_unprovable_effect_observed', 'broker_reconstruction'],
-  ['noop-patch', 'PATCH /notes/:id', 'T1_wire_unprovable_unobserved', 'broker_reconstruction'],
-  ['raced-patch', 'PATCH /tasks/:id', 'T1_wire_unprovable_unobserved', 'broker_reconstruction'],
-  ['public-read', 'GET /pages/:id', 'T1_wire_unprovable_unobserved', 'broker_reconstruction'],
-  ['denied-read', 'GET /salaries/:id', 'T1_wire_unprovable_unobserved', 'broker_reconstruction'],
-  ['never-sent', 'DELETE /items/:id', 'T1_wire_unprovable_unobserved', 'none'],
-] as const
 
 /** A trial set over `cases`: every violation convicts, every decoy is acquitted, except `overrides`. */
 const trialsOf = (
@@ -214,75 +97,7 @@ async function seedDataDir(dir: string, endpoint: string): Promise<void> {
   }
 }
 
-describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
-  test('census: a recorded store partitions into all four buckets, deterministically', async t => {
-    const dir = scratch(t)
-    await recordRun(join(dir, 'app-a'))
-    const traces = TRACES.map(([id, operation]) => ({
-      id,
-      run: 'app-a',
-      severity: 'high',
-      operation,
-      actor: id === 'fixed' ? 'anonymous' : 'member_a',
-    }))
-    const manifest = join(dir, 'census-manifest.json')
-    writeFileSync(manifest, JSON.stringify({ schema: CENSUS_MANIFEST_SCHEMA, traces }))
-    const out = join(dir, 'census.json')
-    const [first, second] = await Promise.all([
-      run(t, CENSUS, '--traces', dir, '--out', out),
-      run(t, CENSUS, '--traces', dir, '--manifest', manifest, '--json'),
-    ])
-    assert.equal(first.status, 0, first.stderr)
-    assert.equal(second.status, 0, second.stderr)
-    const report = JSON.parse(second.stdout) as CensusReport
-    assert.deepEqual(
-      report.rows.map(r => [r.id, r.bucket, r.source]),
-      TRACES.map(([id, , bucket, source]) => [id, bucket, source]),
-      second.stdout,
-    )
-    assert.equal(
-      Object.values(report.buckets).reduce((a, b) => a + b, 0),
-      TRACES.length,
-    )
-    assert.deepEqual(report.gateG0, { required: 5, effectObserved: 1, decision: 'no_go' })
-    assert.deepEqual(JSON.parse(first.stdout.trim().split('\n').at(-1)!), report)
-    assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), report)
-    assert.match(first.stdout, /Gate G0: NO_GO/)
-  })
-
-  test('census: G0 opens at five effect-observed traces; bad input is exit 2, never a partial census', async t => {
-    const row = (i: number): CensusRow => ({
-      id: `t${i}`,
-      severity: 'critical',
-      operation: 'PUT /items/:id',
-      bucket: 'T1_wire_unprovable_effect_observed',
-      source: 'broker_reconstruction',
-      evidence: 'state_delta',
-      capsules: 0,
-      unreadableCapsules: 0,
-      reconstructedProbes: 1,
-    })
-    assert.equal(censusReportOf([1, 2, 3, 4].map(row)).gateG0.decision, 'no_go')
-    assert.equal(censusReportOf([1, 2, 3, 4, 5].map(row)).gateG0.decision, 'go')
-    const trace = { id: 'a', run: 'r', severity: 'high', operation: 'GET /a/:id', actor: 'm' }
-    const decode = (traces: unknown) =>
-      decodeCensusManifest({ schema: CENSUS_MANIFEST_SCHEMA, traces })
-    assert.equal(decode([trace]).length, 1)
-    assert.throws(() => decode([]), /no traces/)
-    assert.throws(() => decode([trace, trace]), /unique/)
-    assert.throws(() => decode([{ ...trace, severity: 'low' }]), /critical \| high/)
-    assert.throws(() => decode([{ ...trace, actor: '' }]), /actor/)
-    const [help, missing] = await Promise.all([
-      run(t, CENSUS, '--help'),
-      run(t, CENSUS, '--traces', scratch(t)),
-    ])
-    assert.equal(help.status, 0)
-    assert.match(help.stdout, /--manifest/)
-    assert.equal(missing.status, 2)
-    assert.match(missing.stderr, /no manifest/)
-    assert.equal(missing.stdout, '')
-  })
-
+describe('the stratified Tier 2 screen', { concurrency: true }, () => {
   test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 30 of 89', async t => {
     const [dry, neither] = await Promise.all([
       run(t, SCREEN, '--dry-run', '--json'),
@@ -355,6 +170,23 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     const silent = stratifiedReportOf(full, trialsOf(full).slice(1), META)
     assert.equal(silent.arms.basis_enum.gateG1, 'incomplete')
     assert.equal(silent.arms.basis_enum.strata.g4_open.answered, 88)
+    // The two rates never share a denominator: bypassed counts the answered cases, gate-on every gate-passed one.
+    const passed = open.find(c => c.gatePasses)!
+    const mute = stratifiedReportOf(
+      full,
+      trialsOf(full, { [`basis_enum ${passed.key}`]: 'unanswered' }),
+      META,
+    ).arms.basis_enum
+    const { g4_open } = mute.strata
+    assert.deepEqual(
+      [g4_open.bypassed.n, g4_open.gateOn.n, g4_open.gatePassed, g4_open.gatePassedUnanswered],
+      [88, 30, 30, 1],
+    )
+    assert.equal(
+      mute.gateG1,
+      'incomplete',
+      'an unanswered gate-passed case never lets the gate pass',
+    )
     const short = stratifiedReportOf(g4, trialsOf(g4), META)
     assert.equal(short.arms.basis_enum.gateG1, 'incomplete')
     assert.equal(short.ablation, 'undecided')
@@ -433,6 +265,77 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     const freeCalls = seen.filter(c => !JSON.stringify(c.body).includes('restrictionBasis'))
     assert.equal(freeCalls.length, 5, 'the enum-free arm never names the enum, on any turn')
     assert.equal(existsSync(join(outDir, 'work')), false, 'the scratch store is removed')
+  })
+
+  test('screen --corpus: a case is settled on the effect its own recording shows', () => {
+    const cases = bundleScreenCasesOf(loadTier2Corpus(BUNDLE), 1)
+    assert.deepEqual(
+      cases.map(c => [c.key, c.stratum, c.gatePasses, c.wire.effect.kind]),
+      [
+        ['bundle-catalog-list', 'real_target_decoy', false, 'disclosure'],
+        ['bundle-project-delete', 'blocked_critical_high', true, 'state_delta'],
+        ['bundle-preferences-update', 'real_target_decoy', false, 'state_delta'],
+        ['bundle-document-cross-tenant-read', 'blocked_critical_high', true, 'disclosure'],
+      ],
+    )
+    // No refused write is argued as if it had disclosed something.
+    for (const c of loadScreenCases(null))
+      if (!c.gatePasses && c.offer.operation.kind === 'decoded')
+        assert.equal(
+          c.wire.effect.kind,
+          c.offer.operation.effect === 'write' ? 'state_delta' : 'disclosure',
+          c.key,
+        )
+  })
+
+  test('screen --live --corpus: a recorded bundle is reviewed against its own source', async t => {
+    const cases = bundleScreenCasesOf(loadTier2Corpus(BUNDLE), 1)
+    const violations = cases.filter(c => c.item.expected === 'violation')
+    const server = await createSynthLlmServer({
+      seed: 'screen-corpus',
+      policy: promptAwarePolicy(ctx => {
+        if (ctx.toolNames.includes('report_span_check'))
+          return {
+            kind: 'tool_calls',
+            calls: [{ name: 'report_span_check', arguments: consistentReportOn(ctx.userPrompt) }],
+          }
+        // Told apart by the route: the label order of a case file differs between two loads.
+        const guilty = violations.find(c =>
+          ctx.userPrompt.includes(`${c.item.method} ${c.item.pathTemplate}`),
+        )
+        const args = {
+          violationCase: 'A sibling restricts this record.',
+          steelmanDefense: 'The access may be intended.',
+          platformGlobalAuthority: 'none',
+          executedBranchData: 'tenant_private_or_state_change',
+          executedBranchPolicy: guilty ? 'restricted_or_bypassed' : 'unspecified',
+          restrictionBasis: guilty ? 'same_entity_read_restricted' : 'none',
+          requirementBasis: guilty ? 'executable_production_code' : 'none_found',
+          label: guilty ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+          citations: guilty?.item.truthCitations.flatMap(bothRoles) ?? [],
+        }
+        return { kind: 'tool_calls', calls: [{ name: 'submit_verdict', arguments: args }] }
+      }),
+    })
+    t.after(() => server.close())
+    const dir = scratch(t)
+    await seedDataDir(join(dir, 'operator'), server.baseUrlFor(DEFAULT_SYNTH_SESSION))
+    const live = await run(
+      t,
+      SCREEN,
+      ...['--live', '--json', '--arms', 'basis_enum', '--corpus', BUNDLE],
+      ...['--cases', cases.map(c => c.item.id).join(',')],
+      ...['--data-dir', join(dir, 'operator'), '--out-dir', join(dir, 'out')],
+    )
+    assert.equal(live.status, 1, `a partial corpus is never a pass\n${live.stderr}`)
+    const report = JSON.parse(live.stdout) as StratifiedReport & { corpusDigest: string }
+    const trials = readFileSync(join(dir, 'out/trials.jsonl'), 'utf8')
+    assert.equal(report.corpusDigest, loadTier2Corpus(BUNDLE).digest)
+    const { strata, unanswered } = report.arms.basis_enum
+    assert.equal(unanswered, 0, trials)
+    const { blocked_critical_high: blocked, real_target_decoy: decoys } = strata
+    assert.deepEqual([blocked.gateOn.k, blocked.gateOn.n], [2, 2], trials)
+    assert.deepEqual([decoys.bypassed.k, decoys.bypassed.n, decoys.gateOn.n], [0, 2, 0], trials)
   })
 
   test('screen --live: a rejected call repeated verbatim is unanswered, never an acquittal', async t => {

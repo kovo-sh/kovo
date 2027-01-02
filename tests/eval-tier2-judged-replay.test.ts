@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bothRoles } from './helpers/review-offer.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
@@ -36,10 +36,14 @@ import { exportTwinSnapshot } from './fixtures/c111-open-by-design/timestamped-e
 import { G4_FIXTURE_ROOT, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { verdictFailuresOf } from './helpers/review-decision.ts'
+import { loadTier2Corpus } from '../scripts/lib/tier2-corpus-contract.mts'
+import { corpusTruthReplay } from '../scripts/lib/tier2-corpus-replay.mts'
 import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO_ROOT, 'scripts', 'eval-tier2-judged-replay.mts')
+
+const BUNDLE = join(REPO_ROOT, 'tests/fixtures/tier2-corpus-conformance/bundle')
 
 /** The G4 and recall-miss summary lines of the CLI's text output. */
 function assertPassingSummary(text: string, openItems: number): void {
@@ -98,6 +102,51 @@ describe('real CLI', { concurrency: true }, () => {
     assert.doesNotMatch(res.stdout, /^PASS/m)
     // The real text-mode stdout: the fixture corpora still print their full summary beside the failed bundle.
     assertPassingSummary(res.stdout, loadG4Cases().filter(c => c.expected === 'open').length)
+  })
+})
+
+describe('--corpus and the exclusive modes', { concurrency: true }, () => {
+  const cli = (t: TestContext, ...args: string[]) =>
+    spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal })
+
+  test('a recorded bundle joins the gate: every violation judged, every decoy counted', async t => {
+    const res = await cli(t, '--corpus', BUNDLE, '--json')
+    assert.equal(res.status, 0, res.stderr || res.stdout)
+    const { corpusTruth, corpora } = JSON.parse(res.stdout) as ReplayGateReport
+    assert.deepEqual([corpusTruth!.violations, corpusTruth!.judged, corpusTruth!.lost], [2, 2, []])
+    const { read, write } = corpusTruth!.decoysReviewed
+    assert.deepEqual([read.n, write.n, corpusTruth!.decoyJudged], [1, 1, 0])
+    assert.deepEqual(
+      [corpora.at(-1)!.judge, corpora.at(-1)!.rows, corpora.at(-1)!.leads],
+      ['truth_stub', 4, 4],
+    )
+  })
+
+  test('non-vacuous: a violation whose wire shows no effect is named as lost', async () => {
+    const corpus = loadTier2Corpus(BUNDLE)
+    const [, , silent, violation] = corpus.cases // both of one app, so the citation resolves
+    const relabelled = { ...silent!, entry: { ...silent!.entry, label: violation!.entry.label } }
+    const truth = await corpusTruthReplay({ ...corpus, cases: [relabelled, violation!] })
+    assert.deepEqual([truth.violations, truth.judged], [2, 1])
+    assert.deepEqual(
+      truth.lost.map(l => l.id),
+      ['preferences-update'],
+    )
+  })
+
+  test('a flag of another mode, or half of one, exits 2 before anything runs', async t => {
+    for (const [args, message] of [
+      [['--perturbations', '--corpus', BUNDLE], /--corpus does not go with --perturbations/],
+      [['--live'], /--live does not go with the replay gate/],
+      [['--diff'], /--diff needs --run-dir/],
+      [['--run-dir', 'x'], /--run-dir does not go with the replay gate/],
+      [['--perturbations', '--seeds', '5'], /--seeds must be an integer >= 6/],
+      [['--corpus', join(BUNDLE, 'nowhere')], /file_unreadable/],
+    ] as const) {
+      const res = await cli(t, ...args)
+      assert.deepEqual([res.status, res.stdout], [2, ''], args.join(' '))
+      assert.match(res.stderr, message)
+    }
   })
 })
 

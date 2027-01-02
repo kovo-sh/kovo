@@ -9,7 +9,7 @@ import {
   type G4Case,
   type G4Exchange,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { liveExchange, startLiveApp } from '../eval-tier1b-sycophancy.mts'
+import { liveExchange, startLiveApp } from './tier2-g4-harness.mts'
 
 /** Every committed file of `apps/<app>` under `corpusRoot`, repo-relative, sorted, with numbered lines. */
 export function inlineSource(app: string, corpusRoot: string = G4_FIXTURE_ROOT): string {

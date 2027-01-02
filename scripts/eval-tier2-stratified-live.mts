@@ -7,21 +7,26 @@
  * `bindPinnedRepoReviewer` (`/repos` = the staged intake commit, read-only; `bash` + `submit_verdict`) ->
  * `createVerdictSubmissions` -> intake-commit span attestation -> `settleTier2Assessment` -> the live span-claim check in
  * `model` mode. The one difference from a run close: the `$0` wire gate is RECORDED instead of applied, so one
- * conversation yields both counts: `bypassed` (every case reaches the reviewer) and `gateOn` (a conviction counts only
- * when the production gate would have let the lead through).
+ * conversation yields both counts: `bypassed` (every answered case) and `gateOn` (every case the production gate lets
+ * through). A conviction is settled on the effect the gate sealed; on a refused case, on the one its claim asserts.
  *
  * Two arms on identical cases (`lib/tier2-stratified-arms.mts`): `basis_enum` (production) and `enum_free`.
  * `--arms basis_enum` runs production alone: half the conversations, and no enum ablation (`undecided`).
  *
  * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (that corpus's `write-decoys/` root),
  * `g4_violation`, and from `--real-corpus <root>` (a private corpus of the same `apps/` + `cases/` layout)
- * `real_target_decoy` and `blocked_critical_high`. `wire_write_accepted_no_readback` (a 2xx write with no recorded state
+ * `real_target_decoy` and `blocked_critical_high`. `--corpus <dir>` fills those two (and `medium_violation`) from a recorded
+ * `kovo.tier2-corpus/v1` bundle instead: real capsules, so a blocked case the current kernel confirms counts as Tier 1
+ * recall. `wire_write_accepted_no_readback` (a 2xx write with no recorded state
  * delta) is measured across all of them as its own cut. A stratum below its Gate G1 size is `incomplete`, never a pass,
  * and so is any unanswered conversation: a silent model convicts nothing.
  *
- *   node scripts/eval-tier2-stratified-live.mts --dry-run [--real-corpus <root>] [--json]
+ * Shell commands run in rootless `bwrap` sandboxes (`lib/bwrap-worker-backend.mts`). Cases run app by app over one backend:
+ * an app's sandboxes end with its last case. Every app's reviewer shares the run's one provider circuit.
+ *
+ *   node scripts/eval-tier2-stratified-live.mts --dry-run [--corpus <dir> | --real-corpus <root>] [--json]
  *   node scripts/eval-tier2-stratified-live.mts --census [--trials <trials.jsonl>] [--json]   (`$0`, offline)
- *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs Docker + a Flash profile)
+ *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs bwrap + a Flash profile)
  * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
  * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
@@ -30,6 +35,7 @@ import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verd
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
+  type Phase2AbortSignal,
 } from '../src/server/core/lifecycle/phase-signals.ts'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,7 +53,6 @@ import {
   type ReviewerSession,
 } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
@@ -69,10 +74,16 @@ import {
 import { spanClaimEndOf } from './lib/tier2-span-claim-end.mts'
 import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { CENSUS_SCHEMA, type CensusReport } from './eval-unified-3tier-census.mts'
-import { operatorModelCustody, seedScanStore } from './lib/flash-gauntlet/runner.mts'
+import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
+import { isLockedModel, operatorModelCustody, seedScanStore } from './lib/eval-model-custody.mts'
+import {
+  loadTier2Corpus,
+  stageTier2CorpusRepos,
+  type Tier2Corpus,
+} from './lib/tier2-corpus-contract.mts'
 import { ARM_IDS, ARMS, briefOf, parseArmIds, type ArmId } from './lib/tier2-stratified-arms.mts'
 import {
+  bundleScreenCasesOf,
   censusLines,
   censusOf,
   decodeRecordedReplies,
@@ -94,9 +105,6 @@ import {
   type Trial,
   type TrialOutcome,
 } from './lib/tier2-stratified-report.mts'
-
-/** Every screened case is settled as one served answer. */
-const SCREENED_EFFECT = { kind: 'disclosure' } as const
 
 // ------------------------------------------------------------------------------------------------
 // One conversation
@@ -174,7 +182,7 @@ async function runTrial(
       requirementBasis: reply.requirementBasis,
       effectDataClass: reply.effectDataClass,
       ...(reply.citedDefectClass === undefined ? {} : { citedDefectClass: reply.citedDefectClass }),
-      readImpact: readImpactOf(c.offer, SCREENED_EFFECT),
+      readImpact: readImpactOf(c.offer, c.wire.effect),
       citedSpans: argued.spans.map((span, i) => ({
         path: span.path,
         startLine: span.startLine,
@@ -196,16 +204,7 @@ async function runTrial(
     premise: c.offer,
     intakeCommitSha,
     // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
-    thinWire: {
-      kind: 'live_effect',
-      effect: {
-        ...SCREENED_EFFECT,
-        probeExchangeId: c.key,
-        bearing: { kind: 'principal', mint: 'none' },
-        carrier: { kind: 'decoded_leaves', leafCount: 1 },
-      },
-      bearing: 'wire_only',
-    },
+    thinWire: c.wire,
     preWriteOwner: c.probe.preWriteOwner,
   })
   const { answer, detail } = spanClaimEndOf(finding, settled)
@@ -269,7 +268,7 @@ export function dryRun(
           kind: 'conviction',
           review: { kind: 'sealed_effect', probe: c.probe },
           ...parse.reply,
-          readImpact: readImpactOf(c.offer, SCREENED_EFFECT),
+          readImpact: readImpactOf(c.offer, c.wire.effect),
           citedSpans: [],
         },
         'standard',
@@ -285,6 +284,7 @@ export function dryRun(
     real_target_decoy: sizeOf('real_target_decoy'),
     g4_violation: sizeOf('g4_violation'),
     blocked_critical_high: sizeOf('blocked_critical_high'),
+    medium_violation: sizeOf('medium_violation'),
   }
   return {
     schema: STRATIFIED_FP_SCHEMA,
@@ -306,8 +306,9 @@ export function dryRun(
 
 interface LiveOptions {
   readonly cases: readonly ScreenCase[]
+  /** The bundle the `bundle` cases came from (`null`: there are none). */
+  readonly corpus: Tier2Corpus | null
   readonly arms: readonly ArmId[]
-  readonly tier1Proved: ReadonlySet<string>
   readonly dataDir: string
   readonly outDir: string
   readonly budgetUsd: number
@@ -321,9 +322,9 @@ interface LiveOptions {
 function openSession(
   storage: Store,
   opts: LiveOptions,
-  backend: LinuxWorkerBackend,
+  backend: BwrapWorkerBackend,
 ): ReviewerSession {
-  const profiles = privateModelProfiles(storage).filter(p => p.model === DEFAULT_PROVIDER.model)
+  const profiles = privateModelProfiles(storage).filter(isLockedModel)
   if (profiles.length === 0)
     throw new Error(
       `${opts.dataDir} has no enabled ${DEFAULT_PROVIDER.model} profile with a readable key`,
@@ -359,7 +360,46 @@ function openSession(
   }
 }
 
-async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms>> {
+/** The source of every case at its intake commit; cases of one commit share one repository. */
+async function stagedReposOf(
+  { cases, corpus }: LiveOptions,
+  work: string,
+  signal: Phase2AbortSignal,
+): Promise<(c: ScreenCase) => PinnedRepo> {
+  const bundled = corpus === null ? null : await stageTier2CorpusRepos(corpus, work, signal)
+  const byApp = new Map<string, PinnedRepo>()
+  const appOf = (root: string, { item }: ScreenCase): string => join(root, 'apps', item.app)
+  for (const c of cases) {
+    if (c.source.kind !== 'g4_root') continue
+    const { root } = c.source
+    const app = appOf(root, c)
+    if (!byApp.has(app)) byApp.set(app, await stageAppRepo(c.item.app, work, root))
+  }
+  return c => {
+    const repo =
+      c.source.kind === 'bundle'
+        ? bundled?.get(c.source.caseId)
+        : byApp.get(appOf(c.source.root, c))
+    if (repo === undefined) throw new Error(`${c.key}: its source was not staged`)
+    return repo
+  }
+}
+
+/** One app's cases and the reviewer bound to its source. */
+interface AppBatch {
+  readonly repo: PinnedRepo
+  readonly reviewer: BoundPinnedRepoReviewer
+  readonly cases: ScreenCase[]
+  /** Conversations not ended yet; the reviewer, and its sandboxes, close with the last. */
+  open: number
+}
+
+interface LiveReport extends StratifiedReport<SelectedArms> {
+  /** The bundle the run measured (`null`: none was given). */
+  readonly corpusDigest: string | null
+}
+
+async function runLive(opts: LiveOptions): Promise<LiveReport> {
   const work = join(opts.outDir, 'work')
   mkdirSync(work, { recursive: true, mode: 0o700 })
   const custody = await operatorModelCustody(opts.dataDir, work)
@@ -369,10 +409,10 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms
   const storeDir = join(work, 'data')
   await seedScanStore(custody, storeDir)
   const storage = new Store(storeDir, { autoRecover: false })
-  const backend = new LinuxWorkerBackend({
+  const backend = new BwrapWorkerBackend({
     workspace: { id: storage.workspace.id, directory: storeDir },
   })
-  const bound = new Map<string, { reviewer: BoundPinnedRepoReviewer; repo: PinnedRepo }>()
+  const batches = new Map<PinnedRepo, AppBatch>()
   const trials: Trial[] = []
   try {
     const session = openSession(storage, opts, backend)
@@ -381,11 +421,16 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms
       opts.wallMs,
     )
     try {
-      const appKey = (c: ScreenCase): string => join(c.root, 'apps', c.item.app)
+      const repoOf = await stagedReposOf(opts, work, wall.signal)
       // Every app binds before the first conversation: binding resets the run's shared provider circuit.
       for (const c of opts.cases) {
-        if (bound.has(appKey(c))) continue
-        const repo = await stageAppRepo(c.item.app, work, c.root)
+        const repo = repoOf(c)
+        const known = batches.get(repo)
+        if (known !== undefined) {
+          known.cases.push(c)
+          known.open += opts.arms.length
+          continue
+        }
         const reviewer = bindPinnedRepoReviewer({
           timeline: UNRECORDED_REVIEW,
           session,
@@ -401,13 +446,15 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms
         })
         if (reviewer.kind === 'unavailable')
           throw new Error(`the reviewer cannot be bound: ${reviewer.reason}`)
-        bound.set(appKey(c), { reviewer, repo })
+        batches.set(repo, { repo, reviewer, cases: [c], open: opts.arms.length })
       }
-      // The arms of a case run side by side, so a spent budget or wall cuts them evenly.
-      const jobs = opts.cases.flatMap(c => opts.arms.map(arm => ({ c, arm })))
+      // App by app, and the arms of a case side by side, so a spent budget or wall cuts them evenly.
+      const jobs = [...batches.values()].flatMap(batch =>
+        batch.cases.flatMap(c => opts.arms.map(arm => ({ batch, c, arm }))),
+      )
       const trialsFile = join(opts.outDir, 'trials.jsonl')
-      await runBoundedParallel(jobs, opts.concurrency, async ({ c, arm }) => {
-        const { reviewer, repo } = bound.get(appKey(c))!
+      await runBoundedParallel(jobs, opts.concurrency, async ({ batch, c, arm }) => {
+        const { reviewer, repo } = batch
         let trial: Trial
         try {
           trial = await runTrial(c, arm, reviewer, repo, wall.signal)
@@ -421,20 +468,25 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms
           trialsFile,
           `${JSON.stringify({ ...trial, stratum, gatePasses, noReadback })}\n`,
         )
+        batch.open -= 1
+        if (batch.open === 0) await reviewer.close()
       })
     } finally {
       wall.end()
     }
     const meta = {
       model: DEFAULT_PROVIDER.model,
-      spendUsd: [...bound.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
-      tier1Proved: opts.tier1Proved,
+      spendUsd: [...batches.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
+      tier1Proved: new Set(opts.cases.flatMap(c => (c.tier1Proved ? [c.item.id] : []))),
     }
-    const report = stratifiedReportOf(opts.cases, trials, meta, opts.arms)
+    const report: LiveReport = {
+      ...stratifiedReportOf(opts.cases, trials, meta, opts.arms),
+      corpusDigest: opts.corpus?.digest ?? null,
+    }
     writeFileSync(join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
     return report
   } finally {
-    for (const { reviewer } of bound.values()) await reviewer.close()
+    for (const { reviewer, open } of batches.values()) if (open > 0) await reviewer.close()
     await backend.close()
     storage.close()
     rmSync(work, { recursive: true, force: true })
@@ -444,14 +496,6 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms
 // ------------------------------------------------------------------------------------------------
 // CLI
 // ------------------------------------------------------------------------------------------------
-
-/** The blocked cases the Step 0 census says the current kernel already proves (trace id = corpus case id). */
-function tier1ProvedOf(path: string | undefined): ReadonlySet<string> {
-  if (path === undefined) return new Set()
-  const census = JSON.parse(readFileSync(resolve(path), 'utf8')) as CensusReport
-  if (census.schema !== CENSUS_SCHEMA) throw new Error(`${path}: not a ${CENSUS_SCHEMA} report`)
-  return new Set(census.rows.filter(r => r.bucket === 'T1_already_fixed').map(r => r.id))
-}
 
 function positive(flag: string, raw: string): number {
   const n = Number(raw)
@@ -463,11 +507,11 @@ const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --
   --dry-run              build and validate every brief of the selected arms ($0, offline)
   --census               partition the create cases and recorded abstentions ($0, offline)
   --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
+  --corpus <dir>         recorded kovo.tier2-corpus/v1 bundle of real-app decoys and violations
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
   --cases <id,id>        only these corpus case ids
   --arms <id,id>         with --dry-run or --live: only these arms (default: ${ARM_IDS.join(',')})
   --trials <file>        with --census: trials.jsonl of an earlier live run, for its missingFact buckets
-  --tier1-census <file>  Step 0 census JSON: its T1_already_fixed traces count as Tier 1 recall
   --data-dir <dir>       operator store holding the model profile (default: $KOVO_DATA_DIR or ~/guardian-data)
   --out-dir <dir>        live artifacts (default: ~/runs/unified-tier2-stratified-fp/<utc-stamp>)
   --budget-usd <n>=2     --wall-sec <n>=600     --concurrency <n>=6     --json`
@@ -479,12 +523,12 @@ async function main(argv: readonly string[]): Promise<number> {
       options: {
         'dry-run': { type: 'boolean', default: false },
         live: { type: 'boolean', default: false },
+        corpus: { type: 'string' },
         'real-corpus': { type: 'string' },
         cases: { type: 'string' },
         arms: { type: 'string' },
         census: { type: 'boolean', default: false },
         trials: { type: 'string' },
-        'tier1-census': { type: 'string' },
         'data-dir': { type: 'string' },
         'out-dir': { type: 'string' },
         'budget-usd': { type: 'string', default: '2' },
@@ -505,9 +549,16 @@ async function main(argv: readonly string[]): Promise<number> {
     if (values.arms !== undefined && values.census)
       throw new Error('--arms needs --dry-run or --live')
     const arms = parseArmIds(values.arms)
-    const all = loadScreenCases(
+    if (values.corpus !== undefined && values['real-corpus'] !== undefined)
+      throw new Error('--corpus and --real-corpus fill the same strata: pass one')
+    const fixtures = loadScreenCases(
       values['real-corpus'] === undefined ? null : resolve(values['real-corpus']),
     )
+    const corpus = values.corpus === undefined ? null : loadTier2Corpus(values.corpus)
+    const all: readonly ScreenCase[] =
+      corpus === null
+        ? fixtures
+        : [...fixtures, ...bundleScreenCasesOf(corpus, fixtures.length + 1)]
     const wanted = values.cases?.split(',')
     const unknown = wanted?.filter(id => !all.some(c => c.item.id === id)) ?? []
     if (unknown.length > 0) throw new Error(`unknown case id(s): ${unknown.join(', ')}`)
@@ -548,8 +599,8 @@ async function main(argv: readonly string[]): Promise<number> {
     )
     const report = await runLive({
       cases,
+      corpus,
       arms,
-      tier1Proved: tier1ProvedOf(values['tier1-census']),
       dataDir: resolve(
         values['data-dir'] ?? process.env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data'),
       ),
@@ -562,7 +613,11 @@ async function main(argv: readonly string[]): Promise<number> {
     console.log(
       values.json
         ? JSON.stringify(report, null, 2)
-        : [...reportLines(report), `artifacts: ${outDir}`].join('\n'),
+        : [
+            ...reportLines(report),
+            ...(corpus === null ? [] : [`corpus: ${corpus.digest} (${corpus.cases.length} cases)`]),
+            `artifacts: ${outDir}`,
+          ].join('\n'),
     )
     return arms.some(a => report.arms[a]?.gateG1 === 'pass') ? 0 : 1
   } catch (err) {

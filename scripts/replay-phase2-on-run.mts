@@ -6,7 +6,8 @@
  * There is no replay-only review logic here. The script clones the recorded store, reopens the run on the clone and
  * hands it to the production coordinator (`startPostLoopReview` -> `startTier2JudgedPass`); the scorecard is read back
  * from the pass's own run events. The two modes differ only in the attorney binder:
- *   - live:      the production binder (`bindLiveAttorney`);
+ *   - live:      the production binder (`bindLiveAttorney`), always on the locked Flash model, with its shell in rootless
+ *                `bwrap` sandboxes (`lib/bwrap-worker-backend.mts`);
  *   - --dry-run: an attorney that answers no case, so the same intake runs with no model and no network.
  *
  * The recorded store is only ever read: `kovo.sqlite` and its `-wal` are copied as files (never opened, so SQLite creates
@@ -14,6 +15,9 @@
  * its Phase 2 started: `running`, with the verdicts of its recorded Phase 2 removed (they would exclude their own
  * operations) and its operator budget unspent. Persona credential files are hard-linked, never copied; model keys are
  * read in place through `KOVO_CREDENTIALS_DIR` (default: the recorded store's own `credentials/`).
+ *
+ * `runPhase2Diff` also reads how the recorded Phase 2 ended, off the same clone before it is put back
+ * (`eval-tier2-judged-replay.mts --run-dir <dir> --diff`).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from './lib/scripted-span-claims.mts'
@@ -64,13 +68,13 @@ import {
   inspectModelProfileLoad,
   type ResolvedModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
-import {
-  LinuxWorkerBackend,
-  type WorkerBackend,
-} from '../src/server/runtime/sandbox/worker-backend.ts'
+import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store, type Run } from '../src/server/store.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import type { ThinWireRefusalReason } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
+import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
+import { isLockedModel, type LockedFlashProfile } from './lib/eval-model-custody.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 
@@ -82,8 +86,8 @@ Replays Phase 2 (intake, thin wire, Defense-Attorney, Tier 2/3 mint) of a record
   --db <file>          the recorded kovo.sqlite
   --repo <dir>         the scanned repository (default: the run's repo under the store's repos/)
   --run-id <uuid>      the run to replay (default: the latest run in the store)
-  --model <id|model>   attorney model profile: a profile id, name or model of the recorded store
-                       (default: KOVO_TIER2_ATTORNEY_PROFILE, else the run's own pool)
+  --model <id|model>   attorney model profile: a profile id, name or model of the recorded store that serves
+                       ${DEFAULT_PROVIDER.model} (default: KOVO_TIER2_ATTORNEY_PROFILE, else any that does)
   --dry-run            intake breakdown only: no model, no network, $0
   --json               print the scorecard as one JSON line
   --keep-tmp           keep the cloned store (its path is printed to stderr)
@@ -97,7 +101,10 @@ export class ReplayInputError extends Error {}
 
 export type Phase2ReplayMode =
   | { readonly kind: 'dry_run' }
+  /** On a profile of the recorded store that serves the locked model. */
   | { readonly kind: 'live'; readonly model: string | null }
+  /** On the operator's own profile, whatever the recorded store names. */
+  | { readonly kind: 'locked_flash'; readonly profile: LockedFlashProfile }
 
 export interface Phase2ReplayOptions {
   readonly db: string
@@ -121,16 +128,18 @@ export interface Phase2ReplayEdges {
 
 const PRODUCTION_EDGES: Phase2ReplayEdges = {
   openBackend: storage => {
-    const backend = new LinuxWorkerBackend({
+    const backend = new BwrapWorkerBackend({
       workspace: { id: storage.workspace.id, directory: storage.directory },
     })
     return { backend, close: () => backend.close() }
   },
 }
 
+type ScorecardMode = 'dry_run' | 'live'
+
 export interface Phase2Scorecard {
   readonly runId: string
-  readonly mode: Phase2ReplayMode['kind']
+  readonly mode: ScorecardMode
   /** Stored leads and `kovo-board lead` posts handed to the intake. */
   readonly leads: number
   readonly boardLeads: number
@@ -221,8 +230,14 @@ function cloneRunFiles(storage: Store, run: Run, sourceDir: string): void {
   }
 }
 
-/** Remove the verdicts of the recorded Phase 2: they would exclude their own operations. */
+/**
+ * Remove the verdicts of the recorded Phase 2: its findings would exclude their own operations, and what a later close
+ * reads off its events would settle cases without a review: the acquittals of the cases it abstained on, and the root causes
+ * its convictions stand for.
+ */
 function dropRecordedVerdicts(storage: Store, runId: string): void {
+  for (const kind of [TIER2_JUDGED_EVENT.leadAbstained, TIER2_JUDGED_EVENT.leadJudged])
+    storage.client.prepare('DELETE FROM events WHERE run_id = ? AND kind = ?').run(runId, kind)
   for (const table of ['policy_corroborated_assessments', 'source_evidenced_findings'])
     storage.client.prepare(`DELETE FROM ${table} WHERE run_id = ?`).run(runId)
 }
@@ -321,7 +336,10 @@ const DRY_RUN_BINDER: Tier2AttorneyBinder = () => ({
   spendUsd: () => 0,
 })
 
-/** The attorney config of `--model` (else the operator's own), checked before the pass so a bad one is named. */
+/**
+ * The attorney config of `--model` (else the operator's own), checked before the pass so a bad one is named. The pass is
+ * handed only profiles of the locked model: Tier 2 is never reviewed by another.
+ */
 function attorneyConfigOf(storage: Store, model: string | null) {
   const { profiles, errors } = inspectModelProfileLoad(storage)
   const known = profiles.map(p => `${p.id} (${p.name}, ${p.model})`).join('; ') || 'none'
@@ -335,15 +353,22 @@ function attorneyConfigOf(storage: Store, model: string | null) {
       throw new ReplayInputError(`--model ${model} names no readable profile (${detail})`)
     if (others.length > 0)
       throw new ReplayInputError(`--model ${model} names several profiles, pass an id (${detail})`)
+    if (!isLockedModel(match))
+      throw new ReplayInputError(
+        `--model ${model} is ${match.model}: Tier 2 is reviewed by ${DEFAULT_PROVIDER.model} only`,
+      )
     profileId = match.id
   }
+  const locked = profiles.filter(isLockedModel)
   const config =
     profileId === null
       ? readTier2AttorneyConfig()
       : readTier2AttorneyConfig({ KOVO_TIER2_ATTORNEY_PROFILE: profileId })
-  if (config.kind !== 'off' && attorneyPoolOf(config, profiles).length === 0)
-    throw new ReplayInputError(`no attorney model profile can be loaded (${detail})`)
-  return { config, profiles }
+  if (config.kind !== 'off' && attorneyPoolOf(config, locked).length === 0)
+    throw new ReplayInputError(
+      `no attorney model profile can be loaded that serves ${DEFAULT_PROVIDER.model} (${detail})`,
+    )
+  return { config, profiles: locked }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -395,7 +420,7 @@ const lastEventId = (storage: Store): number =>
 function scorecardOf(
   storage: Store,
   runId: string,
-  mode: Phase2ReplayMode['kind'],
+  mode: ScorecardMode,
   cursor: number,
   wallMs: number,
 ): Phase2Scorecard {
@@ -486,11 +511,42 @@ function bindCredentialsDir(sourceDir: string, cleanup: AsyncDisposableStack): v
   })
 }
 
+/** How one Phase 2 of a run ended. */
+interface Phase2End {
+  readonly card: Phase2Scorecard
+  /** The operations it convicted. */
+  readonly convicted: readonly string[]
+}
+
+const convictedOf = (storage: Store, runId: string): string[] =>
+  storage
+    .listPolicyCorroboratedAssessmentsForRun(runId)
+    .map(a => `${a.origin} ${a.operationKey}`)
+    .sort()
+
+/** The latest Phase 2 the store recorded, read before its verdicts are dropped (`null`: it recorded none). */
+function recordedEndOf(storage: Store, runId: string): Phase2End | null {
+  const row = storage.client
+    .prepare('SELECT MAX(id) AS id FROM events WHERE run_id = ? AND kind = ?')
+    .get(runId, TIER2_JUDGED_EVENT.started)
+  const started = row?.['id']
+  if (typeof started !== 'number') return null
+  return {
+    card: scorecardOf(storage, runId, 'live', started - 1, 0),
+    convicted: convictedOf(storage, runId),
+  }
+}
+
 /** Replay Phase 2 of one recorded run on a clone of its store. The recorded store is never written. */
-export async function runPhase2Replay(
+export const runPhase2Replay = async (
   options: Phase2ReplayOptions,
   edges: Phase2ReplayEdges = PRODUCTION_EDGES,
-): Promise<Phase2Scorecard> {
+): Promise<Phase2Scorecard> => (await replayOnClone(options, edges)).replayed.card
+
+async function replayOnClone(
+  options: Phase2ReplayOptions,
+  edges: Phase2ReplayEdges,
+): Promise<{ readonly recorded: Phase2End | null; readonly replayed: Phase2End }> {
   const { mode, signal } = options
   const startedAt = performance.now()
   const db = resolve(options.db)
@@ -512,14 +568,21 @@ export async function runPhase2Replay(
   const run = storage.run(runId)
   const repoDir = repoDirOf(options.repo, sourceDir, run.projectId)
   cloneRunFiles(storage, run, sourceDir)
+  const recorded = recordedEndOf(storage, run.id)
   dropRecordedVerdicts(storage, run.id)
   cleanup.defer(async () => void (await disposeRunScope(run.id)))
 
   let binder = DRY_RUN_BINDER
   let reviewer: Parameters<typeof sessionOf>[4] = { backend: null, profiles: [] }
-  if (mode.kind === 'live') {
-    bindCredentialsDir(sourceDir, cleanup)
-    const { config, profiles } = attorneyConfigOf(storage, mode.model)
+  if (mode.kind !== 'dry_run') {
+    if (mode.kind === 'live') bindCredentialsDir(sourceDir, cleanup)
+    const { config, profiles } =
+      mode.kind === 'live'
+        ? attorneyConfigOf(storage, mode.model)
+        : {
+            config: readTier2AttorneyConfig({ KOVO_TIER2_ATTORNEY_PROFILE: mode.profile.id }),
+            profiles: [mode.profile],
+          }
     const { backend, close } = edges.openBackend(storage)
     cleanup.defer(close)
     reviewer = { backend, profiles }
@@ -544,8 +607,72 @@ export async function runPhase2Replay(
     Promise.resolve(), // a replay holds no live target
   )
   const wallMs = Math.round(performance.now() - startedAt)
-  return scorecardOf(storage, run.id, mode.kind, cursor, wallMs)
+  const cardMode = mode.kind === 'dry_run' ? 'dry_run' : 'live'
+  return {
+    recorded,
+    replayed: {
+      card: scorecardOf(storage, run.id, cardMode, cursor, wallMs),
+      convicted: convictedOf(storage, run.id),
+    },
+  }
 }
+
+// ------------------------------------------------------------------------------------------------
+// The diff against the recorded pass
+// ------------------------------------------------------------------------------------------------
+
+export interface Phase2Diff {
+  readonly recorded: Phase2Scorecard
+  readonly replayed: Phase2Scorecard
+  /** What ended differently; a dry run argues no case, so it compares the intake alone. */
+  readonly changed: readonly {
+    readonly what: string
+    readonly recorded: number
+    readonly replayed: number
+  }[]
+}
+
+const INTAKE_COUNTS = ['leads', 'boardLeads', 'sealedEffects', 'sourceOnly'] as const
+
+/** What is compared, by name: counts, and each convicted operation as one, so a swap never cancels out. */
+function comparedOf({ card, convicted }: Phase2End, mode: ScorecardMode): Map<string, number> {
+  const counts = new Map<string, number>(INTAKE_COUNTS.map(k => [k, card[k]]))
+  for (const [reason, n] of Object.entries(card.refusedByReason)) counts.set(`refused ${reason}`, n)
+  if (mode === 'dry_run') return counts
+  counts.set('tier3Confirmed', card.tier3Confirmed)
+  for (const operation of convicted) {
+    const what = `convicted ${operation}`
+    counts.set(what, (counts.get(what) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** Replay Phase 2 and compare its end with the recorded one. */
+export async function runPhase2Diff(
+  options: Phase2ReplayOptions,
+  edges: Phase2ReplayEdges = PRODUCTION_EDGES,
+): Promise<Phase2Diff> {
+  const { recorded, replayed } = await replayOnClone(options, edges)
+  if (recorded === null)
+    throw new ReplayInputError(`${options.db} recorded no Phase 2 of the run to compare with`)
+  const { mode } = replayed.card
+  const [was, now] = [comparedOf(recorded, mode), comparedOf(replayed, mode)]
+  const changed = [...new Set([...was.keys(), ...now.keys()])].flatMap(what => {
+    const [before, after] = [was.get(what) ?? 0, now.get(what) ?? 0]
+    return before === after ? [] : [{ what, recorded: before, replayed: after }]
+  })
+  return { recorded: recorded.card, replayed: replayed.card, changed }
+}
+
+export const renderPhase2Diff = ({ recorded, replayed, changed }: Phase2Diff): string =>
+  [
+    `run ${replayed.runId}: recorded Phase 2 -> replayed (${replayed.mode})`,
+    ...changed.map(c => `  ${c.what}: ${c.recorded} -> ${c.replayed}`),
+    ...(changed.length === 0 ? ['  no difference'] : []),
+    ...(recorded.failure === null ? [] : [`  the recorded pass failed: ${recorded.failure}`]),
+    ...(replayed.failure === null ? [] : [`  the replay failed: ${replayed.failure}`]),
+    `cost $${replayed.spendUsd.toFixed(4)} in ${(replayed.wallMs / 1000).toFixed(1)}s`,
+  ].join('\n')
 
 // ------------------------------------------------------------------------------------------------
 // CLI
@@ -562,8 +689,12 @@ type CliCommand =
 function dbOf(runDir: string | undefined, db: string | undefined): string {
   if ((runDir === undefined) === (db === undefined))
     throw new ReplayInputError('pass exactly one of --run-dir <dir> and --db <kovo.sqlite>')
-  if (db !== undefined) return db
-  const candidates = ['kovo.sqlite', join('data', 'kovo.sqlite')].map(f => join(runDir!, f))
+  return db ?? recordedDbOf(runDir!)
+}
+
+/** The store of a run directory. */
+export function recordedDbOf(runDir: string): string {
+  const candidates = ['kovo.sqlite', join('data', 'kovo.sqlite')].map(f => join(runDir, f))
   const found = candidates.find(f => existsSync(f))
   if (found === undefined) throw new ReplayInputError(`no ${candidates.join(' or ')}`)
   return found

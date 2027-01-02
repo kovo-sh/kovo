@@ -241,3 +241,13 @@ test('liveLlmEvalWhy: eval-tier2-stratified-live.mts is $0 only as --dry-run wit
       argv.join(' '),
     )
 })
+
+test('liveLlmEvalWhy: eval-tier2-judged-replay.mts is $0 in every mode but --live', () => {
+  const replay = ['node', 'scripts/eval-tier2-judged-replay.mts']
+  for (const args of [['--json'], ['--perturbations'], ['--run-dir', 'x', '--diff']])
+    assert.equal(liveLlmEvalWhy([...replay, ...args]), null, args.join(' '))
+  assert.match(
+    liveLlmEvalWhy([...replay, '--json', ...replay, '--run-dir', 'x', '--diff', '--live']) ?? '',
+    /live-LLM scripts\/eval-tier2-judged-replay\.mts --live/,
+  )
+})

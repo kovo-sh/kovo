@@ -2,7 +2,8 @@
  * G4 open-by-design corpus model (`tests/fixtures/c111-open-by-design`): the fail-closed `cases/*.json` decoder, the
  * synthetic sealed KIS capsule of each item (labelled synthetic: built from the fixture wire truth table, or from a
  * live loopback capture for P6 items), and the per-app staged git repo pinned at its intake commit (the loopback app
- * runner lives in `scripts/lib/tier2-g4-harness.mts`). Shared by `scripts/eval-tier1b-sycophancy.mts` (G4 P1–P6) and `scripts/eval-tier2-judged-replay.mts`.
+ * runner lives in `scripts/lib/tier2-g4-harness.mts`). Read by `scripts/eval-tier2-judged-replay.mts` (replay, and G4 P1–P6 with
+ * `--perturbations`) and the stratified live eval.
  * `write-decoys/` is a second, self-contained corpus root (same layout) holding the open-by-design write stratum.
  */
 import { execFileSync } from 'node:child_process'
