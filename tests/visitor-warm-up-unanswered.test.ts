@@ -76,7 +76,11 @@ async function serveNotes({ first, start, readers }: App, seen: Seen): Promise<A
       const html = (head: string): void => {
         res.writeHead(200, { 'content-type': 'text/html' }).end(`<html><head>${head}</head></html>`)
       }
-      const pages: Readonly<Record<string, Page>> = { '/': start, '/notes': first, '/lost': 'drops' }
+      const pages: Readonly<Record<string, Page>> = {
+        '/': start,
+        '/notes': first,
+        '/lost': 'drops',
+      }
       const page = pages[req.url ?? '']
       if (page !== undefined) {
         seen.pages.push(req.url!)
@@ -161,7 +165,6 @@ async function prove(app: App) {
   })
   return { ...proof, seen }
 }
-
 
 const ACQUIRED = 'coding_prove.auto_armer.csrf_surface_acquired'
 const PUBLIC = 'public_route_or_anon_canary_leak'
@@ -298,9 +301,7 @@ describe('which failure of a send is a page that gave no answer', () => {
     ["Node's refusal of a wrong argument", Object.assign(new TypeError('x'), { code: 'ERR_X' })],
     [
       'the kill switch',
-      new KillSwitchTrippedError(
-        killed as ConstructorParameters<typeof KillSwitchTrippedError>[0],
-      ),
+      new KillSwitchTrippedError(killed as ConstructorParameters<typeof KillSwitchTrippedError>[0]),
     ],
     ['the end of the run', new RunLimitError('run_duration_limit', 'over')],
   ]
@@ -363,7 +364,9 @@ describe("a guest's walk of the start page", () => {
     const probe = read('probe', 1, 'mia', 200)
     state.exchanges.push(probe, read('visitor', 2, 'anonymous', 401))
     const plan = { placement: 'any', keepSecrets: [VALUE] } as const
-    await sendPageTwins(core, state, probe, plan, async () => ok(read('made_up', 3, 'anonymous', 401)))
+    await sendPageTwins(core, state, probe, plan, async () =>
+      ok(read('made_up', 3, 'anonymous', 401)),
+    )
     return { twin: state.choreography.madeUpTwins.get('probe'), counters }
   }
 

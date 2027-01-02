@@ -125,8 +125,7 @@ function markLostOnWire(err: unknown): void {
 }
 
 /** Whether the exchange failed inside its dial: a lost connection, TLS, or an answer cut short or that no parser reads. */
-export const wasLostOnWire = (err: unknown): boolean =>
-  err instanceof Error && LOST_ON_WIRE in err
+export const wasLostOnWire = (err: unknown): boolean => err instanceof Error && LOST_ON_WIRE in err
 
 // ---------------------------------------------------------------------------
 // Pre-dial floor

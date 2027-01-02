@@ -207,10 +207,7 @@ export const roundHopDialOf = (state: Pick<RoundState, 'fork'>, origin: string):
   forScript(ledgerDialOf(state, origin))
 
 /** What the ledger alone refuses a dial for: every other refusal comes of starting a copy. */
-type LedgerDialRefusal = Extract<
-  CopyDialRefusal,
-  { readonly kind: 'copy_left' | 'other_address' }
->
+type LedgerDialRefusal = Extract<CopyDialRefusal, { readonly kind: 'copy_left' | 'other_address' }>
 
 /** {@link roundHopDialOf} for a send of the host's own, which decides itself what a refusal means. */
 export function ledgerDialOf(
