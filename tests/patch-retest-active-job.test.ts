@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test'
 import type { Execution } from '../src/server/execution.ts'
 import { patchRunWithLab, startHeldPatch } from './helpers/held-patch-run.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { insertOldWorker } from './helpers/place-worker.ts'
 
 async function cleanupPass(execution: Execution): Promise<void> {
   execution.wake()
@@ -90,7 +91,14 @@ test('a scheduled retest that throws is off the list afterwards', async t => {
     phase: 'complete',
   })
   // It names no finding, so its work throws.
-  const { id } = store.makeWorker(store.run(runId), 'retest', asset, 'Verify Fix', 'No finding')
+  const { id } = insertOldWorker(store, store.run(runId), {
+    phase: 'retest',
+    assetId: asset.id,
+    stepId: null,
+    title: 'Verify Fix',
+    objective: 'No finding',
+    sourceOrigins: [asset.origin],
+  })
   execution.wake()
   assert.equal(execution.active.has(id), true)
   // Looked at when the job asks for the next pass: a later pass would drop a leftover job itself and hide the leak.

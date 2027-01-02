@@ -44,7 +44,7 @@ function reopenAfterCrash(t: TestContext, crashPoint: 'retest_queued' | 'retest_
   placeRun(before, runId, { phase: 'complete', status: 'complete' })
   const run = before.run(runId)
   const findingId = randomUUID()
-  // The same row `retest_finding` queues: phase `retest`, with the finding id as its step id.
+  // The same row `retest_finding` queues: phase `retest`, for a finding.
   const retest = before.makeWorker(
     run,
     'retest',
@@ -52,7 +52,7 @@ function reopenAfterCrash(t: TestContext, crashPoint: 'retest_queued' | 'retest_
     'Verify Fix',
     'Re-run the replay spec.',
     {
-      stepId: findingId,
+      subject: { kind: 'finding', findingId },
       sourceOrigins: [ORIGIN],
     },
   )
