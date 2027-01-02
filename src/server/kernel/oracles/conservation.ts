@@ -27,9 +27,8 @@
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
  *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
- *     Over-admission reads `serialSuccesses` as the state limit, so no serial refusal of any status may precede an
- *     identical settled write (a lock conflict or throttle that passed is no limit: `async_mutation_unsettled`), and a
- *     refusal carrying `Retry-After` (RFC 9110 §10.2.3) states a passing throttle in its own words: never a limit.
+ *     Over-admission reads `serialSuccesses` as the state limit, so no serial write may be answered `429` (a rate
+ *     limiter need not send `Retry-After`) or refused before an identical settled write (`async_mutation_unsettled`).
  * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
  * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
  * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
@@ -179,10 +178,9 @@ const isOversizedJson = (text: string): boolean => {
 const isSettledOutcome = (o: TypedOutcome | null): boolean =>
   o !== null && outcomeIsOk(o) && o.status !== null && SETTLED_SUCCESS.has(o.status)
 /**
- * C-01: one mutation's leaf effect. `refused` / `control`: a wire 403/409/well-formed 422/429. `well_formed_400_sibling`:
- * a `400` whose byte-identical sibling settled in the same twin and none settled after it, so the request is valid and the
- * state it reached refused it (an identical write that settles after the `400` shows a passing fault, not a state limit).
- * `unsettled`: an unknown effect, never zero, or a refusal whose `Retry-After` asks for a retry (whatever its status).
+ * C-01: one mutation's leaf effect. `refused` has none: a wire 403/409/429/well-formed 422 (a 429 still proves no limit),
+ * or a `400` whose byte-identical sibling settled in the same twin and none after it (a later success shows a passing
+ * fault). `unsettled`: an unknown effect, never zero, or a refusal of any status whose `Retry-After` asks for a retry.
  */
 type MutationSettlement =
   | { readonly kind: 'settled' }
@@ -720,8 +718,7 @@ export function evaluateEconomicConservation(
       'serial twin and burst start from different leaf values',
     )
   // Every mutation (serial or burst) must be settled or definitively refused; 5xx, 3xx, async 202 / 206, 200 error
-  // envelopes, auth-expired 422s and a `400` no identical settled sibling vouches for (none at all, or one that settled
-  // after it) have an unknown leaf effect, never zero (C84-W2: 202 is no separate status check).
+  // envelopes, auth-expired 422s and a `400` no settled sibling vouches for have an unknown leaf effect, never zero.
   if ([s, b].some(t => t.mutations.some(m => c.settlement(m, t.mutations).kind === 'unsettled')))
     return reject(
       'async_mutation_unsettled',
@@ -774,18 +771,19 @@ export function evaluateEconomicConservation(
       evidence,
     )
   const subRule = kr > sOk ? 'over_admission' : 'lost_update'
-  // Only a serial twin whose refusals held bounds what the state admits; a later identical success disproves the limit.
+  // Only held state refusals bound what the state admits: a throttle or a later identical success proves no limit.
   if (
     subRule === 'over_admission' &&
     s.mutations.some(m => {
       if (c.settled(m)) return false
+      if (foldStatus(m.status).kind === 'throttled') return true
       const id = c.identity(m)
       return s.mutations.some(x => c.settled(x) && c.identity(x) === id && precedesIn(c, m, x))
     })
   )
     return reject(
       'async_mutation_unsettled',
-      'a serial refusal passed before an identical write settled, so it proves no state limit',
+      'a serial refusal was a throttle or passed before an identical write settled, so it proves no state limit',
       evidence,
     )
   return verdict(
