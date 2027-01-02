@@ -420,10 +420,8 @@ export function createV9CoverageLedger(
 export function persistV9ThreatModel(
   storage: Store, run: Run, approvedOrigins: readonly string[],
 ): number {
-  const confirmed = storage.queryFindings(run.id, {
-    status: 'confirmed', verificationClass: 'runtime_confirmed', limit: Number.MAX_SAFE_INTEGER,
-  })
-  const confirmedOrigins = new Set(confirmed.map(f => f.origin.toLowerCase()))
+  const proved = storage.queryFindings(run.id, { verificationClass: 'runtime_confirmed', limit: Number.MAX_SAFE_INTEGER })
+  const confirmedOrigins = new Set(proved.filter(f => f.status === 'confirmed').map(f => f.origin.toLowerCase()))
   const canonical = new Map(approvedOrigins.map(o => [o.toLowerCase(), o] as const))
   const entries = [...canonical].map(([key, origin]) => ({
     origin, riskTier: confirmedOrigins.has(key) ? 'critical' as const : 'low' as const, surfaceTags: [],
