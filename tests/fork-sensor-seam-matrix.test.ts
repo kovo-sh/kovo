@@ -172,7 +172,7 @@ async function serveApp(t: TestContext, container: AppContainer, hops: string[] 
 type Swap = (fork: LaunchedForkUniverse) => Partial<LaunchedForkUniverse>
 
 /** A booted lab over the scripted engine and a prove host bound to its forks, each with `swap`'s ports in place of its own. */
-async function labOf(t: TestContext, swap: Swap) {
+async function labOf(t: TestContext, swap: Swap, sensorFaults?: 'injected') {
   const scratch = (): string => {
     const dir = mkdtempSync(join(tmpdir(), 'kfsm-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -307,6 +307,7 @@ async function labOf(t: TestContext, swap: Swap) {
       ...{ kind: 'lab', origins: new Set([live.origin]), relay: 'bound' },
       targetContainers: () => new Set([PRIMARY.id]),
     }),
+    ...(sensorFaults && { sensorFaults }),
   })
   const count = (name: string): number => counters.get(name) ?? 0
   return { host, count, forks, liveHops }
@@ -494,8 +495,13 @@ const FORK_SENSOR_SEAM_MATRIX: Record<ForkSensorKey, ForkSensorSeamCase> = {
 } satisfies { readonly [K in ForkSensorKey]: SeamCaseOf<K> }
 
 /** Run `seam`'s round on forks with `swap`'s ports; every hop of it must have stayed off the live target. */
-async function answerOf(t: TestContext, { round }: ForkSensorSeamCase, swap: Swap) {
-  const lab = await labOf(t, swap)
+async function answerOf(
+  t: TestContext,
+  { round }: ForkSensorSeamCase,
+  swap: Swap,
+  sensorFaults?: 'injected',
+) {
+  const lab = await labOf(t, swap, sensorFaults)
   const answers = await round(lab)
   assert.ok(lab.forks.length >= 1, 'the round ran on a fork')
   assert.deepEqual(lab.liveHops, [], 'no hop reached the live target')
@@ -509,7 +515,8 @@ describe('every sensor port of a launched fork, through a real forked round', ()
         test(`${key}: the prove host reads the fork's own port`, async t => {
           const own = await answerOf(t, seam, () => ({}))
           assert.equal(own.answers, seam.answers)
-          const swapped = await answerOf(t, seam, () => seam.swapped.port)
+          // The port carried instead may be one that cannot answer.
+          const swapped = await answerOf(t, seam, () => seam.swapped.port, 'injected')
           assert.equal(swapped.answers, seam.swapped.answers)
         })
         break
