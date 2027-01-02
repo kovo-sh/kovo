@@ -24,7 +24,9 @@ export interface RunCopies extends LabForkPort {
   readonly sweep: () => Promise<void>
 }
 
-export const CopiesFailure = failures('runtime.lab.lab-copies.CopiesFailure', { NotGivenBack: { error: cause } })
+export const CopiesFailure = failures('runtime.lab.lab-copies.CopiesFailure', {
+  NotGivenBack: { error: cause },
+})
 type NotGivenBack = AnyOf<typeof CopiesFailure>
 
 const copies = live<RunCopies>('giveBack')

@@ -128,9 +128,7 @@ test('a start made in one copy is taken by the worker machine of the other, both
 test('every machine of the server answers the events of another copy as its own', async () => {
   const files = readdirSync(SERVER, { recursive: true, encoding: 'utf8' })
     .filter(rel => rel.endsWith('.ts') && !rel.startsWith('interlock/'))
-    .filter(rel =>
-      /= (machine|liveMachine)(<|\()/.test(readFileSync(new URL(rel, SERVER), 'utf8')),
-    )
+    .filter(rel => /= (machine|liveMachine)(<|\()/.test(readFileSync(new URL(rel, SERVER), 'utf8')))
     .sort()
   assert.ok(files.length >= 16, files.join('\n'))
   for (const rel of files) {
@@ -243,6 +241,7 @@ test('one copy refuses a second family of the same name, and a family without on
       message: `Two families have the same name: ${role}:dup.test`,
     })
     b[role]('dup.test', { Start: {} })
-    for (const blank of ['', ' \t']) assert.throws(() => a[role](blank, { Start: {} }), /need a name/)
+    for (const blank of ['', ' \t'])
+      assert.throws(() => a[role](blank, { Start: {} }), /need a name/)
   }
 })

@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+// @ts-expect-error untyped zero-dependency CLI module
 import { encodePayload, serverFnId } from '../packages/cli/src/wire.mjs'
 import { Store } from '../src/server/store.ts'
 import { fromTest } from './helpers/disposable.ts'
