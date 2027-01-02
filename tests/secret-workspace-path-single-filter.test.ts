@@ -38,6 +38,7 @@ const FORMERLY_LEAKED = [
   'terraform.tfstate.1700000000.backup',
   'prod.tfvars',
   'prod.auto.tfvars.json',
+  'prod.env',
   'production.env',
   'AuthKey_ABC123.p8',
 ]
@@ -54,6 +55,7 @@ const READABLE = [
   'config/settings.yaml',
   'pyproject.toml',
   '.env.example',
+  'config/app.env',
   ...TERRAFORM_SOURCE,
 ]
 const BODY = 'canary = 1\n'

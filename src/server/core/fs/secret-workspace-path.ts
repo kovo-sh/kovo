@@ -1,7 +1,7 @@
 /**
  * Single authoritative secret-path classifier for repository / workspace files: a path is withheld when any segment
  * names a credential-store dot-directory (`.git` — so `.git/config` remote credentials — `.ssh`, cloud / orchestration
- * CLI config dirs), when the leaf is a secret-bearing file (`.env*`, `*.env`, private keys and key stores, Terraform
+ * CLI config dirs), when the leaf is a secret-bearing file (`.env*`, `prod.env`, private keys and key stores, Terraform
  * state and variable values, `.netrc`, client credential files), or when a directory named like a credential
  * (`credentials/`, `aws-credentials/`) holds it and it is not program source: a first-party
  * `src/credentials/service.ts` module is read like any other. Lives in `core/fs` so every layer that reads repo files
@@ -25,8 +25,6 @@ const SECRET_EXTENSIONS: Readonly<Record<string, true>> = {
   '.ppk': true,
   '.token': true,
   '.p8': true,
-  // `prod.env`, `config/production.env`: the same live values as `.env.production`.
-  '.env': true,
   // Terraform state and variable values hold provider keys and database passwords in plain text.
   '.tfstate': true,
   '.tfvars': true,
@@ -49,6 +47,10 @@ const SECRET_EXACT_BASENAMES: Readonly<Record<string, true>> = {
   'secrets.yaml': true,
   'secrets.toml': true,
   'secrets.env': true,
+  // The same live values as `.env.production`. Any other `<name>.env` stays readable: an application ships its defaults
+  // in one (`config/app.env`), and a finding on a shipped default credential must be able to cite it.
+  'prod.env': true,
+  'production.env': true,
   'secrets.txt': true,
   'github-app.json': true,
   'service-account.json': true,
