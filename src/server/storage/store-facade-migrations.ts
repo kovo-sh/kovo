@@ -18,6 +18,7 @@ import {
 } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
 import { EVENTS_KIND_INDEX_MIGRATION } from './store-facade-migrations-events-kind-index.ts'
+import { RUN_LLM_COSTS_MIGRATION } from './store-facade-migrations-llm-costs.ts'
 import { MVP_CLEANUP_MIGRATION } from './store-facade-migrations-mvp-cleanup.ts'
 import { PATCH_TRIAL_JOB_MIGRATION } from './store-facade-migrations-patch-trial.ts'
 import { STEPS_AND_PATCHES_MIGRATION } from './store-facade-migrations-steps-and-patches.ts'
@@ -412,5 +413,6 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     STEPS_AND_PATCHES_MIGRATION,
     UNFINISHED_CHECKS_MIGRATION,
     MVP_CLEANUP_MIGRATION,
+    RUN_LLM_COSTS_MIGRATION,
   ]
 }

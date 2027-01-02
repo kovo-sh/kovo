@@ -16,6 +16,30 @@ export function readFiniteNonNegativeNumber(value: unknown): number | undefined 
   return undefined
 }
 
+/**
+ * What a call cost, given the cost its usage or generation record reports. With the user's own provider key (`is_byok`)
+ * the reported cost is only the router's fee: the upstream's own charge comes on top, and a record without it is no price
+ * (`undefined`), so the caller falls back to token rates. Chat usage names the two parts prompt / completions, Responses
+ * usage input / output; a generation record carries the upstream charge at its top level.
+ */
+export function billedCostUsd(
+  record: Readonly<Record<string, unknown>> | undefined,
+  reportedUsd: number | undefined,
+): number | undefined {
+  if (reportedUsd === undefined || record?.is_byok !== true) return reportedUsd
+  const details = fields(record.cost_details) ?? record
+  const sumOf = (input: string, output: string): number | undefined => {
+    const inputUsd = readFiniteNonNegativeNumber(details[input])
+    const outputUsd = readFiniteNonNegativeNumber(details[output])
+    return inputUsd === undefined || outputUsd === undefined ? undefined : inputUsd + outputUsd
+  }
+  const upstreamUsd =
+    readFiniteNonNegativeNumber(details.upstream_inference_cost) ??
+    sumOf('upstream_inference_prompt_cost', 'upstream_inference_completions_cost') ??
+    sumOf('upstream_inference_input_cost', 'upstream_inference_output_cost')
+  return upstreamUsd === undefined ? undefined : reportedUsd + upstreamUsd
+}
+
 export interface SseUsageSnapshot {
   /** Total prompt tokens (uncached + cache reads + cache writes). */
   inputTokens: number
@@ -57,12 +81,14 @@ export class SseUsageAccumulator {
     const msgUsage = fields(fields(data.message)?.usage)
     const usage = responseUsage ?? topUsage ?? choiceUsage ?? msgUsage
 
-    const reportedCost =
+    const reportedCost = billedCostUsd(
+      usage,
       readFiniteNonNegativeNumber(usage?.cost) ??
-      readFiniteNonNegativeNumber(usage?.total_cost) ??
-      readFiniteNonNegativeNumber(usage?.cost_usd) ??
-      readFiniteNonNegativeNumber(responseObj?.cost) ??
-      readFiniteNonNegativeNumber(data.cost)
+        readFiniteNonNegativeNumber(usage?.total_cost) ??
+        readFiniteNonNegativeNumber(usage?.cost_usd) ??
+        readFiniteNonNegativeNumber(responseObj?.cost) ??
+        readFiniteNonNegativeNumber(data.cost),
+    )
     if (reportedCost !== undefined) {
       if (
         this.providerReportedCostUsd === undefined ||

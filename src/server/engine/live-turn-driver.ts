@@ -23,6 +23,7 @@ import { createCassetteRecorder } from './cassette.ts'
 import { outsizesOverflow } from '../runtime/llm/model-pool.ts'
 import { shouldRetryProviderTransport } from '../runtime/llm/retry-backoff.ts'
 import { v9SessionKey } from './v9-session-key.ts'
+import { costSourceOfSum } from '../core/usage/turn-usage.ts'
 import type { ContextTurnUsage } from './swarm-worker.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
 import { attachTurnUsage } from './swarm-worker.ts'
@@ -223,9 +224,12 @@ async function runCandidateAttempt(
       // The turn's own cost (summed over its calls) meters per-worker USD shares without the whole-run meter.
       const costUsd = (usage?.costUsd ?? 0) + u.costUsd
       const cachedInputTokens = u.cachedInputTokens ?? 0
+      const costSource = costSourceOfSum(usage?.costSource, u.costSource)
       usage = {
         actualInputTokens: u.inputTokens, actualOutputTokens: u.outputTokens, cachedInputTokens, costUsd,
         ...(u.reasoningTokens ? { reasoningTokens: u.reasoningTokens } : {}),
+        ...(costSource ? { costSource } : {}),
+        ...(u.upstreamProvider ? { upstreamProvider: u.upstreamProvider } : {}),
       }
     },
     onProfileSuccess: id => storeProfileHealth(deps, id, () => recordProfileSuccess(id, deps.storage)),
