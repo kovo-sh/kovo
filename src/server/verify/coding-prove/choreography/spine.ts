@@ -1,8 +1,7 @@
 /**
- * The prove choreography spine (`layer: verify`; host steering only, never a verdict input): the one dispatch of a
- * declared call's resolved plan (`arm-plan.ts`) over the arm table, and the `HostGoal` tactic loop that re-settles a
- * round while a host broker can still send what its kernel verdict lacks. What goes on the wire lives beside it:
- * `dischargers.ts` (the lazy brokers), `refuters.ts` (the eager veto reads), `neg-controls.ts` and `anon-control.ts`
+ * The prove choreography spine (`layer: verify`; host steering only, never a verdict input): the `HostGoal` tactic loop that
+ * re-settles a round while a host broker can still send what its kernel verdict lacks. What goes on the wire lives
+ * beside it: `dischargers.ts` (the lazy brokers), `refuters.ts` (the eager veto reads), `neg-controls.ts` and `anon-control.ts`
  * (the controls), `stored-sink.ts` (the stored re-arm), `universal-set.ts` (the undeclared round) and one
  * `families/<name>.choreography.ts` per family that orders its own sends.
  */
@@ -10,55 +9,22 @@ import { assertNever } from '../../../run-status.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../../../core/budgets/run-safety-budgets-workload.ts'
 import { type RoundState, subRoundOf, type RoundExecutionResult } from '../prove-round-state.ts'
-import type { ArmSettlementTable } from '../oracle-module-contract.ts'
 import type { MissingControlArm } from '../../../kernel/primitives/missing-control-unsat.ts'
 import { confirmedPairingOf } from '../oracle-spec-compile.ts'
 import type { PersonaPairing } from '../oracle-spec-persona-preamble.ts'
 import type { GuardWitnessRefusal } from '../prove-missing-auth-witness.ts'
 import type { AnonControlRefusal } from '../support/anon-control-custody.ts'
 import type { OwnerReadAnchor } from '../support/prove-armer-helpers.ts'
-import type {
-  ArmerCounterSink,
-  AutoArmerPlan,
-  ResolvedAutoArmerPlan,
-  SettlementArm,
-  UnroutedAutoArmerPlan,
-} from './arm-plan.ts'
+import type { ArmerCounterSink, AutoArmerPlan } from './arm-plan.ts'
 import type { ForeignPeerControlOutcome } from './neg-controls.ts'
 
 /*
- * Auto-armer engine (`layer: verify`): the one settlement dispatch of a resolved {@link AutoArmerPlan} over an
- * exhaustive arm table (a missing arm is a compile error; no inner canonical-name branch), the host-control
- * origin-down resend under its registered budget, and the post-verdict sub-round host automation runs on (Harness
- * Design Law #2 phase order: the settled transcript is never appended to after its verdict). A dispatched plan's
+ * Auto-armer engine (`layer: verify`): the host-control origin-down resend under its registered budget, and the
+ * post-verdict sub-round host automation runs on (Harness Design Law #2 phase order: the settled transcript is never
+ * appended to after its verdict). A dispatched plan's
  * `anonControl` gate is honored at the one send site: every settlement's host anonymous replay asks the
  * negative-control planner (`armPlannedAnonReplay`), which plans the arm only off the same armed gate.
  */
-
-/** One handler per settlement arm plus the unrouted fallback (exhaustive by construction). */
-export type ArmedSettlementTable<R> = {
-  readonly [K in SettlementArm]: (plan: ResolvedAutoArmerPlan) => R
-} & { readonly unrouted: (plan: UnroutedAutoArmerPlan) => R }
-
-/** Dispatch a resolved plan to its arm's handler; counted once per dispatch, tagged by arm. */
-export function dispatchArmedSettlement<R>(
-  plan: AutoArmerPlan,
-  table: ArmedSettlementTable<R>,
-  onCounter: ArmerCounterSink,
-): R {
-  switch (plan.kind) {
-    case 'resolved':
-      onCounter('coding_prove.auto_armer.settlement_dispatched')
-      onCounter(`coding_prove.auto_armer.settlement_dispatched.${plan.route.settlement}`)
-      return table[plan.route.settlement](plan)
-    case 'unrouted':
-      onCounter('coding_prove.auto_armer.settlement_dispatched')
-      onCounter('coding_prove.auto_armer.settlement_dispatched.unrouted')
-      return table.unrouted(plan)
-    default:
-      return assertNever(plan, 'AutoArmerPlan')
-  }
-}
 
 /**
  * One host-synthesized control send under the registered origin-down resend budget: a gateway flap is no control
@@ -87,27 +53,6 @@ export function postVerdictSubRound(state: RoundState, onCounter: ArmerCounterSi
   const { bindings, browserAttestations } = state
   const own = { exchanges: [...state.exchanges], canaries: [...state.canaries] }
   return subRoundOf(state, { ...own, bindings, browserAttestations }, onCounter)
-}
-
-/**
- * The exhaustive auto-armer table over the arm settlements: every arm settles through its generated module (counted
- * per arm); an unrouted plan through `unrouted`.
- */
-export function armRouteSettlements<R>(
-  index: ArmSettlementTable,
-  unrouted: (plan: UnroutedAutoArmerPlan) => R,
-  settleRoute: (plan: ResolvedAutoArmerPlan) => R,
-  onCounter: (name: string) => void,
-): ArmedSettlementTable<R> {
-  const routed = (Object.keys(index) as SettlementArm[]).map(arm => {
-    const handler = (plan: ResolvedAutoArmerPlan): R => {
-      onCounter(`coding_prove.route_settlement.dispatched.${arm}`)
-      return settleRoute(plan)
-    }
-    return [arm, handler] as const
-  })
-  // Sound: `ArmSettlementTable` holds a settlement for every `SettlementArm` (a missing module is a tsc error).
-  return Object.freeze({ ...Object.fromEntries(routed), unrouted }) as ArmedSettlementTable<R>
 }
 
 /*

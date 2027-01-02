@@ -63,11 +63,7 @@ import { priorRunPersonasOf } from './prove-prior-run-personas.ts'
 import type { GuestEntryPage } from '../../core/http/guest-entry-page.ts'
 import { err, ok, type Result } from '../../core/fx/result.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import {
-  resolveKernelVulnClass,
-  settlesOnWebhookRule,
-  type ProveOracleRoute,
-} from './prove-oracle-routing.ts'
+import { settlesOnWebhookRule, type ProveOracleRoute } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { runExploreCustodyOf, type ExploreRoundCustody } from './prove-fork-universe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -411,14 +407,6 @@ export function isRoutableOracle(
 ): boolean {
   if (route || isUniversalProveOracle(oracle) || settlesOnWebhookRule(oracle)) return true
   return core.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)
-}
-
-export function kernelVulnClassOf(
-  core: Pick<ProveHostCore, 'kernel'>,
-  oracle: string,
-): string | null {
-  const specs = core.kernel.terminalOracles
-  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
 }
 
 export { personaInfoOf }
