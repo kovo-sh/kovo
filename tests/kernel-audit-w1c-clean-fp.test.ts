@@ -13,6 +13,7 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   evaluateAuthorityTwinMassAssign,
+  evaluateProtocolStateOracle,
   type AuthorityTwinMassAssignInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 
@@ -155,4 +156,22 @@ describe('KERNEL-AUDIT W1-C1 kernel pins (@kernel)', () => {
   it('TP twin: a closed schema that omits the same `plan` field confirms (DEL-07b)', () => {
     assertConfirms(UNLOCK, 'closed request schema')
   })
+})
+
+describe('KERNEL-AUDIT W1-C1 independent review corpus pins (@kernel)', () => {
+  for (const id of [
+    'r305-ka-w1c1-retired-premise-smuggles-schema-fields-fp',
+    'r305-ka-w1c1-schema-premise-noisy-round-tp',
+  ])
+    it(`${id}: every round keeps its pinned verdict`, () => {
+      const { r305Pins } = JSON.parse(readFileSync(join(CORPUS, `${id}.json`), 'utf8')) as {
+        r305Pins: { id: string; side: string; expectedRejectedBy?: string }[]
+      }
+      assert.ok(r305Pins.length > 0)
+      for (const p of r305Pins) {
+        const v = evaluateProtocolStateOracle(p as never)
+        assert.equal(v.confirmed, p.side === 'tp', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+        if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
+      }
+    })
 })
