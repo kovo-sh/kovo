@@ -48,6 +48,7 @@ import { fileURLToPath } from 'node:url'
 import { COUNTERS_CHECKPOINT_EVENT } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import type { ModelProfileRow } from '../src/server/storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../src/server/storage/repos/model-providers.ts'
+import { cellName, SCAN_OUT_DIR } from './lib/arena-pair-eligibility.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -426,8 +427,8 @@ async function runLiveCell(
 ): Promise<InfraVerdict<CellScore>> {
   const label = `scan ${app.archetype}/${app.variant}`
   if (INTERRUPT.requested) return inconclusive('crash', `${label}: interrupted before spawn`)
-  const cellDir = join(runDir, 'cells', `${app.archetype}-${app.variant}`)
-  const outDir = join(cellDir, 'out')
+  const cellDir = join(runDir, 'cells', cellName(app.archetype, app.variant, 'solo'))
+  const outDir = join(cellDir, SCAN_OUT_DIR)
   mkdirSync(outDir, { recursive: true, mode: 0o700 })
   const personaFlags = writePersonaFiles(app, join(cellDir, 'personas'))
   const repo = writeSourceTree(app, join(cellDir, 'source', 'app'))

@@ -61,12 +61,14 @@ function writeStore(dir: string, confirms: boolean): string {
   mkdirSync(dir, { recursive: true })
   using db = new DatabaseSync(path)
   db.exec(`CREATE TABLE kernel_input_snapshots (id TEXT PRIMARY KEY, run_id TEXT NOT NULL,
-    attempt_index INTEGER NOT NULL, oracle TEXT NOT NULL, outcome TEXT NOT NULL, snapshot_json TEXT NOT NULL)`)
+    attempt_index INTEGER NOT NULL, oracle TEXT NOT NULL, op_id TEXT, outcome TEXT NOT NULL,
+    reason_code TEXT, snapshot_json TEXT NOT NULL)`)
   const s = sanitizeKernelInputSnapshot(
     roleCapsule(confirms ? OWNER_FP : MEMBER_FP, 'GET /api/reports/{id}'),
   )
-  db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?)').run(
-    ...(['k0', 'run', 0, s.oracle, s.outcome, JSON.stringify(s)] as const),
+  db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    ...(['k0', 'run', 0, s.oracle, s.opId, s.outcome] as const),
+    ...([s.reasonCode ?? null, JSON.stringify(s)] as const),
   )
   return path
 }

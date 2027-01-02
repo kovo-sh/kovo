@@ -44,7 +44,7 @@ import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-s
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
 import type { SessionTurn } from '../src/server/session-query/index.ts'
 import { readSessionDb } from '../src/server/session-query/session-db.ts'
-import { classifyPairMember } from './lib/arena-pair-eligibility.mts'
+import { classifyPairMember, SCAN_OUT_DIR } from './lib/arena-pair-eligibility.mts'
 import {
   type HostEventRef,
   outcomeFields,
@@ -111,7 +111,7 @@ const SESSION_DB_SUFFIX = '.sqlite'
 /** Directory-walk depth ceiling (physical); a hit is reported as `truncated`, never silent. */
 const WALK_DEPTH = 12
 /** Directory names that hold a run's data, never its label. */
-const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
+export const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
 /** Warm-farm run-stamp segment / suffix (`20261204T080347Z`, `<app>-20261204T080347Z`). */
 const RUN_STAMP_RE = /^\d{8}T\d{6}Z$/
 const RUN_STAMP_SUFFIX_RE = /-\d{8}T\d{6}Z$/
@@ -463,11 +463,21 @@ export function runDirOf(dbPath: string): string {
   return DATA_DIR_NAMES.has(basename(dataDir)) ? dirname(dataDir) : dataDir
 }
 
-/** Run label: the nearest path segment that is neither a data holder nor a run stamp (stamp suffix stripped). */
+/** Whether a path segment can name a run: no data holder, no output folder of our runners, no run stamp, no `..`. */
+const namesRun = (s: string): boolean =>
+  s !== '' &&
+  s !== '..' &&
+  s !== SCAN_OUT_DIR &&
+  !DATA_DIR_NAMES.has(s) &&
+  !RUN_STAMP_RE.test(s)
+
+/**
+ * Run label: the nearest path segment below `root` that names the run (stamp suffix stripped). When `root` is the run's
+ * own folder or inside it, the nearest one above.
+ */
 export function runLabelOf(runDir: string, root: string | null): string {
-  const rel = root ? relative(root, runDir) : runDir
-  const segments = rel.split(sep).filter(s => s && !DATA_DIR_NAMES.has(s) && !RUN_STAMP_RE.test(s))
-  const label = segments.at(-1) ?? basename(runDir)
+  const nearest = (path: string): string | undefined => path.split(sep).filter(namesRun).at(-1)
+  const label = (root && nearest(relative(root, runDir))) || nearest(runDir) || basename(runDir)
   return label.replace(RUN_STAMP_SUFFIX_RE, '') || label
 }
 
@@ -493,10 +503,12 @@ export async function extractRunTrajectoryDigest(
   const code = reader.sanitizeCode
   const runDir = runDirOf(dbPath)
   const root = opts.runsRoot ?? null
-  const app = reader.sanitizeLabel(opts.label ?? runLabelOf(runDir, root))
+  const label = opts.label ?? runLabelOf(runDir, root)
+  const app = reader.sanitizeLabel(label)
   const sc = scorecardMarkers(runDir)
   const pairRole = classifyPairMember({
-    target: app,
+    // The full label: the printed one is cut at 64 characters, which can take off the copy's ending.
+    target: label,
     cohort: str(sc.cohort),
     role: str(sc.role),
     kind: str(sc.kind),

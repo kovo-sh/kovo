@@ -10,7 +10,10 @@
  * ({@link isCleanTwin}). `cleanTwin: true` wins over the cohort, which is only a split: a declared twin can be pinned
  * `held_out_*` or `graduated_eval`. An un-suffixed label without twin metadata is the pair's target. When an explicit
  * marker and the suffix disagree, the cell is `unknown`.
+ *
+ * The folder name of a cell our runners scan is written ({@link cellName}) and read here, from the same tables.
  */
+import type { GauntletTopology, GauntletVariant } from './flash-gauntlet/types.mts'
 
 export const PAIR_ROLES = Object.freeze({
   target: 'target',
@@ -29,17 +32,53 @@ export interface PairCell {
   readonly cleanTwin?: boolean | null
 }
 
-/**
- * The ONE rule for the name of an app's repaired copy (its clean twin), over every spelling our own runners write:
- * `<app>` + `-` or `_` + `clean-twin` / `clean_twin` / `clean` / `twin`.
- */
+/** The folder in a cell that our runners pass to the scan as `--output-dir`; it never names the run. */
+export const SCAN_OUT_DIR = 'out'
+
+/** Whether a cell of this variant is the repaired copy. */
+const VARIANT_IS_COPY = {
+  vulnerable: false,
+  clean_twin: true,
+} as const satisfies Record<GauntletVariant, boolean>
+
+/** What each worker set-up adds to the end of a cell's folder name. */
+const TOPOLOGY_ENDING = {
+  solo: '',
+  multi_worker: '-multi_worker',
+  burn_sized: '-burn_sized',
+} as const satisfies Record<GauntletTopology, string>
+
+const cellEnding = (variant: string, topologyEnding: string): string =>
+  `-${variant}${topologyEnding}`
+
+/** The folder name of one scanned cell: `<case>-<variant>`, plus `-<topology>` unless solo. */
+export const cellName = (
+  caseId: string,
+  variant: GauntletVariant,
+  topology: GauntletTopology,
+): string => `${caseId}${cellEnding(variant, TOPOLOGY_ENDING[topology])}`
+
+/** Every ending {@link cellName} writes. */
+const CELL_ENDINGS = Object.entries(VARIANT_IS_COPY).flatMap(([variant, isCopy]) =>
+  Object.values(TOPOLOGY_ENDING).map(t => ({ ending: cellEnding(variant, t), isCopy })),
+)
+
+/** The other spellings of a repaired copy: `<app>` + `-` or `_` + `clean-twin` / `clean_twin` / `clean` / `twin`. */
 const TWIN_SUFFIX_RE = /[-_](?:clean[-_]twin|clean|twin)$/
 
-/** Whether `name` is the repaired copy of an app, by its suffix alone. */
-export const isCleanTwin = (name: string): boolean => TWIN_SUFFIX_RE.test(name)
+/** The ONE rule for the name of an app or its repaired copy (its clean twin), over every spelling our runners write. */
+function readName(name: string): { readonly app: string; readonly isCopy: boolean } {
+  const cell = CELL_ENDINGS.find(({ ending }) => name.endsWith(ending))
+  if (cell !== undefined) return { app: name.slice(0, -cell.ending.length), isCopy: cell.isCopy }
+  const app = name.replace(TWIN_SUFFIX_RE, '')
+  return { app, isCopy: app !== name }
+}
+
+/** Whether `name` is the repaired copy of an app, by its ending alone. */
+export const isCleanTwin = (name: string): boolean => readName(name).isCopy
 
 /** The app `name` belongs to, the same for the app and its repaired copy: `app-a_clean_twin` -> `app-a`. */
-export const baseApp = (name: unknown): string => String(name).replace(TWIN_SUFFIX_RE, '')
+export const baseApp = (name: unknown): string => readName(String(name)).app
 
 /** Explicit metadata polarity: `true` = clean twin, `false` = target, `null` = none, `undefined` = contradiction. */
 function explicitTwin(cell: PairCell): boolean | null | undefined {
