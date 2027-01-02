@@ -18,6 +18,7 @@ import {
   runRuntimeDeclaredSpecDiscovery,
   type RuntimeSpecDiscoveryParams,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -88,6 +89,30 @@ describe('RFC 8288 Link field values', () => {
         { href: '/openapi.json', rels: ['service-desc'] },
         { href: '/b', rels: [] },
       ],
+    })
+  })
+
+  it('reads a body-cap-sized run of never-closed elements in linear time', () => {
+    // Searching for `>` past the next `<` rescans the whole rest per element: minutes of blocked event loop here.
+    const count = 2_000_000
+    const open = '<,'.repeat(count)
+    const spec = '</openapi.json>; rel="service-desc"'
+    const started = performance.now()
+    assert.deepEqual(parseLinkHeader(open), { kind: 'not_link_syntax' }, 'no ">" at all')
+    assert.deepEqual(
+      parseLinkHeader(`${open}${spec}`),
+      {
+        kind: 'partial',
+        links: [{ href: '/openapi.json', rels: ['service-desc'] }],
+        malformedCount: count,
+      },
+      'the only ">" closes the last element',
+    )
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'unclosed-link-elements',
+      ms: performance.now() - started,
+      budgetMs: 2_000,
     })
   })
 
