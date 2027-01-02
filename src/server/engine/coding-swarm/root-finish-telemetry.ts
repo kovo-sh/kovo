@@ -86,6 +86,10 @@ export const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
 export const renderSplit = (s: OracleClassSplit): string =>
   `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
 
+/** `proves by class: authz=A, non_authz=B`, zeros included: the same tally as the open work states it every turn. */
+export const renderProvesByClass = (s: OracleClassSplit): string =>
+  `proves by class: authz=${s.authz}, non_authz=${s.nonAuthz}`
+
 /** Open board leads by the oracle each one names, `untagged` when it names none. */
 export interface OpenLeadSplit extends OracleClassSplit {
   readonly untagged: number

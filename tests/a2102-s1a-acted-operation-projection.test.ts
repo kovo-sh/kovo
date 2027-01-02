@@ -6,6 +6,7 @@
  *   - a plain read of one persona is listed like any other;
  *   - a bounce to a login challenge and a settled write are named nowhere.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -78,7 +79,7 @@ function surface() {
     /** The rows of the `[host facts]` line a fresh session reads (`''`: no line). */
     named: () =>
       /unproved_served_claims=\d+ \[(.*)\]/.exec(
-        renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], []), FRESH_OPEN_WORK),
+        renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES), FRESH_OPEN_WORK),
       )?.[1] ?? '',
     writes: () => openActedWritesOf(adapter.tally().open).map(openOpOf),
     /** Whether an anchored lead on `route` gets a `served_2xx` row. */

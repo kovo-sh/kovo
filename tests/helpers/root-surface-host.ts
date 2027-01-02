@@ -1,11 +1,18 @@
 /** The surface half of a `RootSurfaceHost` on a run that has recorded nothing, for tests of the Root's other facts. */
 import type { RootSurfaceHost } from '../../src/server/engine/coding-swarm/root-surface-facts.ts'
-import type { RouteCoverageFacts } from '../../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import type {
+  OracleClassSplit,
+  RouteCoverageFacts,
+} from '../../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type {
   RouteLedgerTally,
   SurfaceOperationRow,
 } from '../../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { toCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
+
+/** A run that proved nothing, and the line every Root turn states it on. */
+export const NO_PROVES: OracleClassSplit = { authz: 0, nonAuthz: 0 }
+export const NO_PROVES_LINE = '[host facts] proves by class: authz=0, non_authz=0'
 
 export const EMPTY_TALLY: RouteLedgerTally = {
   open: [],

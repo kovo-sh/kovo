@@ -6,6 +6,7 @@
  *     prove host, live egress and the untouched kernel. Its clean twins never confirm;
  *   - so does a synchronous `POST` export whose own response names the file, with no job poll.
  */
+import { NO_PROVES, NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -95,7 +96,7 @@ function surface(t: TestContext) {
       assert.ok(row !== undefined, op)
       return row.filter(c => /^(?:servedOwners|siblingReadOwners|siblingWrites)=/.test(c))
     },
-    root: () => rootOpenWorkOf(adapter.tally(), [], []),
+    root: () => rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES),
   }
 }
 
@@ -137,7 +138,7 @@ describe('one projection of the owners served on a path', () => {
       renderRootOpenWork(shown, plain),
       /unsent_mutating_ops=1 \+\[DELETE \/notes\/:id \(sibling_acted=bob\) siblingReadOwners=\(bob,ada\)\]/,
     )
-    assert.equal(renderRootOpenWork(s.root(), shown), '')
+    assert.equal(renderRootOpenWork(s.root(), shown), `\n${NO_PROVES_LINE}`)
     s.settleRead('GET /notes/7')
     assert.deepEqual(s.board('DELETE /notes/:id'), [PAIR])
   })
