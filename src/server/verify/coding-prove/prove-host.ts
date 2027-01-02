@@ -651,7 +651,7 @@ export class CodingProveHost {
       const { exchanges, probeAdjudication } = recorded
       this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
       const probe = probeExchange(recorded)
-      decisive.probe = probe?.exchangeId ?? null
+      decisive.probe = probe?.exchangeId ?? hostGap?.claims.probe ?? null
       decisive.hostGap = hostGap
       // A re-proof on part of the login that fails leaves round 1's rejection, already reported, as the answer.
       if (rounds.vaultAtomReads.kind === 'whole_login')
