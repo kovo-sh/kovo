@@ -78,6 +78,7 @@ import {
   routedBy,
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const exec = promisify(execFile)
 const HOST = { kind: 'cloning_host', vm: VM_HOST, agentKey: Buffer.alloc(32, 7) } as const
@@ -780,7 +781,7 @@ for (const oobState of ['idle', 'active'] as const)
     const router = hostAttachForks({
       ...{ docker: engine, exec: run, env, healthTimeoutMs: 60_000 },
       ...{ s0: new S0Ledger(), relayImage: { kind: 'lab_proxy_default' } },
-      ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+      ...{ fsSentinelFor: () => undefined, watchForkSensors: unwatchedForks },
       discover: (at, signal, attested) => discoverAttachLiveDbs(run, at, signal, attested),
       supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
       snapshots: {

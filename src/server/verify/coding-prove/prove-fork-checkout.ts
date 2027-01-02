@@ -287,11 +287,12 @@ export async function targetProvenForkable(
 /**
  * What a second checkout can answer after a refusal: `passing`, it may differ on its own; `unattested_topology`, it
  * differs only once the host reads something else, so a repeated reading is not asked again; `standing`, a topology
- * fact, a sibling Kovo may not freeze or a disposed run answers the same every time.
+ * fact, a sibling Kovo may not freeze or a disposed run answers the same every time; `unserved_need`, the lab forks, but
+ * never a fork of the kind this round needs.
  */
 function refusalPersistenceOf(
   reason: ProveForkRefusal,
-): 'passing' | 'unattested_topology' | 'standing' {
+): 'passing' | 'unattested_topology' | 'standing' | 'unserved_need' {
   switch (reason) {
     case 'fork_engine_locality_unattested':
     case 'fork_mounts_unattested':
@@ -320,19 +321,22 @@ function refusalPersistenceOf(
     case 'attach_network_ambiguous':
     case 'fork_peers_unreachable':
       return 'standing'
+    case 'cold_restart_unsupported':
+      return 'unserved_need'
     default:
       return assertNever(reason, 'ProveForkRefusal')
   }
 }
 
 /**
- * Whether a checkout failed because the host could not attest the target's topology. Such a target may well be forkable,
- * so a proof round it refused never runs live instead.
+ * Whether a checkout failed although the target may well be forkable: the host could not attest its topology, or its lab
+ * serves no fork of the kind the round needs. A proof round so refused never runs live instead.
  */
-export const topologyUnattested = (checkout: ForkCheckout): boolean =>
-  checkout.kind === 'failed' &&
-  checkout.failure.kind === 'refused' &&
-  refusalPersistenceOf(checkout.failure.refusal) === 'unattested_topology'
+export function refusalKeepsOffLive(checkout: ForkCheckout): boolean {
+  if (checkout.kind !== 'failed' || checkout.failure.kind !== 'refused') return false
+  const persistence = refusalPersistenceOf(checkout.failure.refusal)
+  return persistence === 'unattested_topology' || persistence === 'unserved_need'
+}
 
 /**
  * Whether a `failed` refusal is worth one more checkout now. The run's latest unattested topology is remembered, so the
@@ -349,6 +353,7 @@ function refusalRetries(core: ForkCheckoutCore, refusal: LabRefusal): boolean {
     case 'passing':
       return true
     case 'standing':
+    case 'unserved_need':
       return false
     case 'unattested_topology': {
       const repeated = before?.reason === reason && before.detail === detail

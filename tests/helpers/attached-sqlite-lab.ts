@@ -22,6 +22,7 @@ import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 import { hostVolumes } from './host-volumes.ts'
 import { pgForkEngine } from './pg-fork-server-engine.ts'
 import { readLabRunRecord } from './lab-run-record.ts'
+import { unwatchedForks } from './fork-sensor-watch.ts'
 
 const NETWORK = 'app-a_default'
 const VOLUME = 'app-a_data'
@@ -94,7 +95,7 @@ export async function attachedSqliteLab(
     return ingress.docker(argv, s, role)
   }
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

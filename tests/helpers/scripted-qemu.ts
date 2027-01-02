@@ -333,7 +333,6 @@ export function runOver(
           ...{ guest: template.guest, backend: 'sqlite_s0', images: [], cachedImages: [] },
           start: async () => ({
             containers: ['guest-app'],
-            witness: { kind: 'mounted', netnsPids: [42] },
             sql: {
               kind: 'sql',
               connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],

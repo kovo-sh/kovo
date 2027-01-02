@@ -8,7 +8,8 @@
  * statement log each fork's cloned database server writes for the app on its network.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -17,8 +18,10 @@ import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.
 import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../../src/server/lab-runner.ts'
+import { LOCAL_CONTAINER_HOST } from '../../src/server/runtime/lab/lab-container-processes.ts'
 import type { LabForkTemplate } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type {
+  LabForkCoordinatorDeps,
   LabForkOutcome,
   LabForkPort,
   LaunchedForkUniverse,
@@ -32,7 +35,10 @@ import {
 } from '../../src/server/runtime/lab/oss-onboarder.ts'
 import '../../src/server/storage/oob-relay.ts'
 import { bindBrokerOobCustody } from '../../src/server/verify/coding-prove/oob/carrier-mint.ts'
+import { LabPhysicalSensorJournal } from '../../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { processHostOrderClock } from '../../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { labFsSentinelPortOf } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { ProvePlaneCapturePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveStatementJournal } from '../../src/server/verify/coding-prove/prove-statement-probe.ts'
 import { fromTest, listenDisposable } from './disposable.ts'
 import { boundForkUniverse, hostBootedForks } from './fork-db-ports.ts'
@@ -41,6 +47,7 @@ import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 import { flagValues, idOf, pgForkEngine } from './pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './pg-fork-server-engine.ts'
 import { type AppSql, clonedServerLogs, interpolatedSearch } from './pg-journal-cli.ts'
+import { SCRIPTED_HOST, freezableEngine } from './whole-inspect.ts'
 import {
   FIXTURE_SESSION_COOKIE,
   LOOPBACK_RUN_ID as RUN,
@@ -139,6 +146,13 @@ async function serveApp(t: TestContext, container: AppContainer, hops: string[] 
                 writeFileSync(join(source, dest.slice(target.length)), json.content ?? '')
             return reply(201, { saved: true })
           }
+          case '/file': {
+            const path = searchParams.get('path') ?? ''
+            const source = container.binds.get(path)
+            return source === undefined
+              ? reply(200, { text: 'no such file' })
+              : reply(200, { text: readFileSync(source, 'utf8') })
+          }
           case '/notes':
             container.search(searchParams.get('q') ?? '')
             return reply(200, { ok: true })
@@ -160,7 +174,42 @@ async function serveApp(t: TestContext, container: AppContainer, hops: string[] 
 
 export type Swap = (fork: LaunchedForkUniverse) => Partial<LaunchedForkUniverse>
 
+/** The run's sensors: who watches its forks, and where their records and the drain fence are. */
+export interface LabSensors {
+  readonly watchForkSensors: LabForkCoordinatorDeps['watchForkSensors']
+  readonly journal: LabPhysicalSensorJournal
+  readonly execObserver: Extract<ProvePlaneCapturePort, { kind: 'bound' }>['port']['execObserver']
+}
+
+/** A sensor daemon that watches every fork, drains at once and sees nothing. */
+const QUIET_SENSORS = (): LabSensors => ({
+  watchForkSensors: async () => ({ kind: 'watched', release: async () => undefined }),
+  journal: new LabPhysicalSensorJournal(1 << 20, Date.now, processHostOrderClock()),
+  execObserver: {
+    status: () => assert.fail('no round asks the observer for its status'),
+    fence: async () => ({ kind: 'drained' }),
+  },
+})
+
+/** A round that reads mail, sink or IdP records here is no round of this lab. */
+const unread = (): never => assert.fail('the lab binds its sensors alone')
+const planesOf = ({ journal, execObserver }: LabSensors): ProvePlaneCapturePort => ({
+  kind: 'bound',
+  port: {
+    smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
+    http: { exchanges: () => [], exchange: unread, telemetry: unread },
+    oidc: { signedSnapshot: unread, read: unread },
+    ...{ sensors: journal, execObserver },
+  },
+})
+
 interface BootedForkLabOptions {
+  /** Default: the live app holds the run's read and write binds. `pre_planted`: a read-only file no live mount shows. */
+  readonly sentinel?: 'pair' | 'read_bind_only' | 'pre_planted'
+  /** Default: no live container beside the app is the stack's own. */
+  readonly worker?: PgForkEngineHost
+  /** Default: every fork is watched, and the sensors see nothing. */
+  readonly sensors?: LabSensors
   /** The ports each fork carries in place of its own (default: none). */
   readonly swap?: Swap
   /** How the app builds its SQL (default: it puts the input into the text). */
@@ -176,15 +225,18 @@ interface BootedForkLabOptions {
 /** A booted lab over the scripted engine, and a prove host bound to its forks. */
 export async function bootedForkLab(t: TestContext, options: BootedForkLabOptions = {}) {
   const { swap = () => ({}), app: appSql = 'interpolated', liveJournal = 'empty' } = options
-  const { logs: logState = 'readable', sensorFaults } = options
+  const { logs: logState = 'readable', sensorFaults, sentinel: armed = 'pair' } = options
+  const sensors = options.sensors ?? QUIET_SENSORS()
   const scratch = (): string => {
     const dir = mkdtempSync(join(tmpdir(), 'kfsm-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     return dir
   }
   const [stateDir, proxyDir] = [scratch(), scratch()]
-  const sentinel = mintLabFsSentinel({ baseDir: scratch() })
-  const mountArgs = buildLabFsSentinelMountArgs(sentinel)
+  const minted = mintLabFsSentinel({ baseDir: scratch() })
+  const sentinel = armed === 'pre_planted' ? { ...minted, writeDir: '', readOnly: true } : minted
+  const pair = buildLabFsSentinelMountArgs(minted)
+  const mountArgs = { pair, read_bind_only: pair.slice(0, 2), pre_planted: [] }[armed]
   const liveHops: string[] = []
   const live = await serveApp(
     t,
@@ -192,8 +244,9 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
     liveHops,
   )
 
+  const peers = options.worker === undefined ? [PROXY] : [PROXY, options.worker]
   const engine = pgForkEngine({
-    ...{ network: NETWORK, servers: [{ container: DATABASE, aliases: ['db'] }], peers: [PROXY] },
+    ...{ network: NETWORK, servers: [{ container: DATABASE, aliases: ['db'] }], peers },
     primary: { ...PRIMARY, mountArgs },
   })
   const networksOf = (name: string): Record<string, { IPAddress: string }> =>
@@ -234,6 +287,7 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
         app.boots += 1
         return ''
       }
+      if (argv[4] === '{{.State.Health.Status}}') return 'healthy'
       if (argv[4] === '{{json .State}}')
         return JSON.stringify({ Running: true, Status: 'running', ExitCode: 0, OOMKilled: false })
       if (argv[4]?.includes('.State.Pid'))
@@ -242,6 +296,9 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
           networksOf(app.name),
         ])
     }
+    // The worker's image has a health check, so its clone is ready once the engine calls it healthy.
+    if (options.worker !== undefined && verb === 'image' && argv.includes('{{json .Config}}'))
+      return JSON.stringify({ Healthcheck: { Test: ['CMD', 'true'] } })
     const launched = engine.forkApps.length
     const answered = engine.answer(argv) ?? ''
     if (engine.forkApps.length > launched) {
@@ -254,7 +311,9 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
     }
     return answered
   }
-  const { docker } = withForkIngress(fromTest(t), cli, CANNED_OK)
+  // Only a stack with a worker has a container to freeze.
+  const engineCli = options.worker === undefined ? cli : freezableEngine(cli)
+  const { docker } = withForkIngress(fromTest(t), engineCli, CANNED_OK)
   await serveForkSocket(fromTest(t), proxyDir, target => {
     const port = portAt.get(target.split(':')[0] ?? '')
     return port === undefined ? undefined : loopbackApp(port)
@@ -299,7 +358,8 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
     dbFronts: () => () => [],
     forkResolverFor: () => ({ kind: 'engine_internal' }),
     fsSentinelFor: () => sentinel,
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: sensors.watchForkSensors,
+    containerHost: options.worker === undefined ? LOCAL_CONTAINER_HOST : SCRIPTED_HOST,
   })
   t.after(() => router.disposeAll())
 
@@ -325,6 +385,7 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
   const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
     forkUniverse: boundForkUniverse(port),
     fsSentinels: labFsSentinelPortOf(sentinel, 'unused'),
+    planeCaptures: planesOf(sensors),
     statementJournal: { kind: 'bound', journals: () => liveJournals },
     oobCustody: bindBrokerOobCustody(canary, RUN, live.origin, {
       ...{ kind: 'lab', origins: new Set([live.origin]), relay: 'bound' },
@@ -333,6 +394,7 @@ export async function bootedForkLab(t: TestContext, options: BootedForkLabOption
     ...(sensorFaults && { sensorFaults }),
   })
   const count = (name: string): number => counters.get(name) ?? 0
-  return { host, count, forks, liveHops }
+  const { forkApps } = engine
+  return { host, count, forks, liveHops, sentinel, port: launched, router, forkApps }
 }
 export type BootedForkLab = Awaited<ReturnType<typeof bootedForkLab>>

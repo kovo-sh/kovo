@@ -34,6 +34,7 @@ import { rowLines } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
 const LIVE_NET = 'kovo-lab-runfork-0011aabb'
@@ -144,7 +145,7 @@ async function bootedRun(
     healthTimeoutMs: 3_000,
   }
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec,

@@ -103,7 +103,8 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   // Data, never a port: what `kovo.coldRestart()` did to the round's fork.
   assert.deepEqual(fork.coldRestart, { kind: 'none' })
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
-  assert.deepEqual(fork.sentinels, { universe: { kind: 'live' }, planted: [] })
+  const sentinels = { universe: { kind: 'live' }, planted: [], readsPrePlanted: false }
+  assert.deepEqual(fork.sentinels, sentinels)
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by
   // the post-seed `startRunForkPrewarm`, and its failure is surfaced as a run event, never swallowed.
   const prewarmed: AbortSignal[] = []

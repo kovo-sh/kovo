@@ -509,7 +509,7 @@ test('a sensor daemon that never answers watch_remove holds a release for the gr
     fsSentinelRoots: [],
     attachDbWireJournal: () => () => {},
   })
-  const release = await sensors.watchFork('kovo-lab-fork-1', t.signal)
+  const { release } = await sensors.watchFork(['kovo-lab-fork-1'], t.signal)
   await release()
   const { socket } = await daemon.client
   socket.uncork() // the late answer changes nothing: the release was already counted
