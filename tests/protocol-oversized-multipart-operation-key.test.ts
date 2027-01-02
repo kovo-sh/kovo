@@ -127,10 +127,7 @@ test('an `operations` part itself past the bound still names its operation; a RE
 })
 
 test('two oversized no-JS Server Action forms never share one key, and neither credits its args', () => {
-  assertCarried(
-    decode('/page', noJsAction(true)),
-    carriedKey('/page', `next-action:${ACTION_ID}`),
-  )
+  assertCarried(decode('/page', noJsAction(true)), carriedKey('/page', `next-action:${ACTION_ID}`))
   const second = noJsAction(true).replace(ACTION_ID, ACTION_ID.replace('a1', 'b2'))
   assert.notEqual(
     decode('/page', second).ir.operationKey,
