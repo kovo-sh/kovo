@@ -2,11 +2,8 @@
 import { custodyOf } from '../policy-corroboration/credential-free.ts'
 import { ridesIssuedSession } from '../policy-corroboration/issued-session.ts'
 import { isAnonymousKisFact } from '../policy-corroboration/wire-request.ts'
-import {
-  kisOracleIdentityOf,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { claimsMissingAuthentication } from './lead-claim.ts'
 import type { RowRefutation } from './lead-refutation.ts'
 import { isClassifiedRejectCode } from './reject-lattice.ts'
 
@@ -16,7 +13,7 @@ import { isClassifiedRejectCode } from './reject-lattice.ts'
  * says nothing of its siblings.
  */
 const isProbeSignedIn = (s: KernelInputSnapshotV1, probe: KisFact, code: string): boolean =>
-  kisOracleIdentityOf(s) === 'missing_authentication' &&
+  claimsMissingAuthentication(s) &&
   code === 'probe_not_anonymous' &&
   (custodyOf(probe)?.vaultSecretAbsent !== true ||
     !isAnonymousKisFact(s, probe) ||

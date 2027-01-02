@@ -1,12 +1,14 @@
 /**
- * One stored browser execution on the real `CodingProveHost`: `settledRound` runs it, `sealed` persists its capsule through
- * the live KIS taps, `select` reads that back through the lead selector. Only the target app and its browser are in-memory
- * fakes.
+ * One browser execution round on the real `CodingProveHost`, its script stored by a write or sent in the page address:
+ * `settledRound` runs it, `savedRound` persists its capsule through the live KIS taps with what the host saw of the page
+ * (`sealed`: an edited request, which no host saw), `select` reads that back through the lead selector. Only the target app
+ * and its browser are in-memory fakes.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { PersonaPrivilege } from '../../src/domain/persona.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
+import type { NonceReflection } from '../../src/server/core/coverage/nonce-reflection.ts'
 import type {
   RuntimeBrowserAttestedCallback,
   RuntimeHttpRequest,
@@ -47,13 +49,59 @@ export interface RoundShape {
   readonly inputField?: string
   /** Who sends the write, or opens both pages, when it is not the persona above. */
   readonly sentBy?: 'anonymous'
-  readonly openedBy?: 'anonymous'
+  readonly openedBy?: 'anonymous' | 'writer'
+  /** The script is sent after the `#` of the address of `/posts/1002`, and nothing is written (a write when absent). */
+  readonly scriptIn?: 'address'
+  /** The page leaves the script out (it renders it as sent when absent). */
+  readonly page?: 'drops_script'
+  /** The page the viewer opens before the script is sent (`/posts/1001`, or `/posts/1002#plain` beside an address). */
+  readonly controlAt?: string
+  /** How the server answers that page (`200` when absent). */
+  readonly controlStatus?: number
 }
 
-/** One stored round on the real host: its outcome, and the kernel request it settled. */
+/** A round the host settled, with what it saw of the page beside the kernel request. */
+interface SettledRound {
+  readonly request: CausalProofRequest
+  readonly nonceReflection: NonceReflection | undefined
+  readonly shape: RoundShape
+}
+
+const controlAtOf = ({ controlAt, scriptIn }: RoundShape): string =>
+  controlAt ?? (scriptIn === 'address' ? '/posts/1002#plain' : '/posts/1001')
+
+/** What a round of `shape` runs: the oracle it is proved under and its script. */
+function proofOf(shape: RoundShape) {
+  const { servedUnder = '/posts', inputField = 'text' } = shape
+  const controlAt = controlAtOf(shape)
+  const open = `const n = kovo.mint('browserExecNonce')
+      const text = '<script>__kovoAttestExecution("' + n + '")</script>'
+      const open = async path => { await (await kovo.user('${shape.openedBy ?? 'viewer'}').newPage()).goto(path) }`
+  if (shape.scriptIn === 'address')
+    return {
+      oracle: 'xss_dom',
+      script: `
+      ${open}
+      await kovo.control(() => open('${controlAt}'))
+      await kovo.probe(() => open('/posts/1002#' + encodeURIComponent(text)))`,
+    }
+  return {
+    oracle: 'xss_stored',
+    script: `
+      ${open}
+      await kovo.control(() => open('${controlAt}'))
+      await kovo.probe(async () => {
+        const made = await kovo.user('${shape.sentBy ?? 'writer'}').fetch('/posts', { method: 'POST', json: { ${JSON.stringify(inputField)}: text } })
+        await open('${servedUnder}/' + (await made.json()).id)
+      })`,
+  }
+}
+
+/** One round on the real host: its outcome, and the kernel request it settled. */
 export async function settledRound(shape: RoundShape) {
-  const { writer, viewer, servedUnder = '/posts', inputField = 'text' } = shape
+  const { writer, viewer, inputField = 'text' } = shape
   const posts = new Map([['1001', 'plain post']])
+  if (shape.scriptIn === 'address') posts.set('1002', 'plain post')
   const send = async (_persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
     if (req.method !== 'POST') return { status: 404, headers: {}, body: '' }
     const id = String(1000 + 2 * posts.size)
@@ -67,16 +115,19 @@ export async function settledRound(shape: RoundShape) {
   }
   const run = sealedProveRun(send)
   const visitPage: ProveBrowserPort['visitPage'] = async (persona, url, o) => {
-    const post = posts.get(new URL(url).pathname.split('/').at(-1) ?? '') ?? ''
-    const html = `<html><body><p>${post}</p></body></html>`
+    const { pathname, hash } = new URL(url)
+    const post = posts.get(pathname.split('/').at(-1) ?? '') ?? ''
+    const input = `${post}${decodeURIComponent(hash.slice(1))}`
+    const html = `<html><body><p>${shape.page === 'drops_script' ? 'plain post' : input}</p></body></html>`
     const nonce = o?.attestationNonce
     const ran = nonce !== undefined && html.includes(`__kovoAttestExecution("${nonce}")`)
     const at = Date.now()
+    const status = url === `${ORIGIN}${controlAtOf(shape)}` ? (shape.controlStatus ?? 200) : 200
     const callbacks: RuntimeBrowserAttestedCallback[] = ran
       ? [{ frameUrl: url, runtimeOrigin: ORIGIN, attestedAtMs: at, channel: 'isolated_binding' }]
       : []
     return {
-      ...{ status: 200, finalUrl: url, title: '', domText: '', domHtml: html },
+      ...{ status, finalUrl: url, title: '', domText: '', domHtml: html },
       ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
       c8Attested: ran,
       hydration: QUIESCED_HYDRATION,
@@ -90,7 +141,7 @@ export async function settledRound(shape: RoundShape) {
               binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
             },
-      documentLoad: sealedLoad(url, run.sealLoad(persona, url, 200, html)),
+      documentLoad: sealedLoad(url, run.sealLoad(persona, url, status, html)),
     }
   }
   const browser: ProveBrowserPort = {
@@ -101,7 +152,7 @@ export async function settledRound(shape: RoundShape) {
     ),
     visitPage,
   }
-  const requests: CausalProofRequest[] = []
+  const evaluated: Omit<SettledRound, 'shape'>[] = []
   const persona = (id: string, p: Principal) => ({
     ...{ id, tenant: p.tenant ?? 't-a', role: p.privilege, privilege: p.privilege },
     ...{ authenticated: true, routingHeaders: {} },
@@ -121,35 +172,32 @@ export async function settledRound(shape: RoundShape) {
     },
     kernelSnapshots: {
       kind: 'bound',
-      onCausalProofEvaluated: r => void requests.push(r),
+      onCausalProofEvaluated: (request, _verdict, nonceReflection) =>
+        void evaluated.push({ request, nonceReflection }),
       onTenancyCanaryEvaluated: () => undefined,
       onProjectorSettled: () => undefined,
       onScenarioOracleEvaluated: () => undefined,
       onDirectKernelEvaluated: () => undefined,
     },
   })
-  const outcome = await host.runProofScript({
-    oracle: 'xss_stored',
-    script: `
-      const n = kovo.mint('browserExecNonce')
-      const open = async path => { await (await kovo.user('${shape.openedBy ?? 'viewer'}').newPage()).goto(path) }
-      await kovo.control(() => open('/posts/1001'))
-      await kovo.probe(async () => {
-        const text = '<script>__kovoAttestExecution("' + n + '")</script>'
-        const made = await kovo.user('${shape.sentBy ?? 'writer'}').fetch('/posts', { method: 'POST', json: { ${JSON.stringify(inputField)}: text } })
-        await open('${servedUnder}/' + (await made.json()).id)
-      })`,
-  })
-  const request = requests.find(r => r.family === 'browser_exec')
-  assert.ok(request, JSON.stringify(outcome))
-  return { outcome, request, shape }
+  const outcome = await host.runProofScript(proofOf(shape))
+  const round = evaluated.find(e => e.request.family === 'browser_exec')
+  assert.ok(round, JSON.stringify(outcome))
+  return { outcome, ...round, shape }
 }
 
-/** The capsule the live taps persist for `request` in the run store, under the run's persona roster, read back. */
-export async function sealed(
+/** The capsule of an edited request. No host saw its page, so it says nothing of what the page rendered. */
+export const sealed = (
   request: BrowserExecCausalRequest,
-  { writer, viewer }: RoundShape,
-): Promise<KernelInputSnapshotV1> {
+  shape: RoundShape,
+): Promise<KernelInputSnapshotV1> => savedRound({ request, shape, nonceReflection: undefined })
+
+/** The capsule the live taps persist for a settled round in the run store, under the run's persona roster, read back. */
+export async function savedRound({
+  request,
+  nonceReflection,
+  shape: { writer, viewer },
+}: SettledRound): Promise<KernelInputSnapshotV1> {
   using teardown = new DisposableStack()
   // The save thread remembers which bodies a run already has: every store is a run of its own.
   const runId = `stored-round-${randomUUID()}`
@@ -164,7 +212,7 @@ export async function sealed(
       ['viewer', resolved(viewer)],
     ]),
   )
-  taps.onCausalProofEvaluated(request, createKernel().evaluateCausalProof(request))
+  taps.onCausalProofEvaluated(request, createKernel().evaluateCausalProof(request), nonceReflection)
   await settled()
   const [row] = store.listKernelInputSnapshots(runId)
   assert.ok(row, 'the capsule is stored')
@@ -174,5 +222,9 @@ export async function sealed(
   return snapshot
 }
 
-export const select = (snapshot: KernelInputSnapshotV1) =>
-  selectWireLeads({ rows: [{ id: 'kis-1', snapshot }], confirmed: [] })
+/** The selection over `snapshots`, saved as `kis-1`, `kis-2`, ... in this order. */
+export const select = (...snapshots: readonly KernelInputSnapshotV1[]) =>
+  selectWireLeads({
+    rows: snapshots.map((snapshot, i) => ({ id: `kis-${i + 1}`, snapshot })),
+    confirmed: [],
+  })

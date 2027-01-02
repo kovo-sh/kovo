@@ -24,9 +24,8 @@
  *      shows the target safe in the SAME oracle (`target_safe`), nor a provenance taint of an access-control claim or a
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
  *      oracle: a family premise refutation speaks for its family, a wire / custody fact for every family. A defect of the
- *      attempt itself (`attempt_defect`, `script_defect`) drops that attempt alone (`refutationOf`),
- *      and not even that one beside a sealed effect (`selectionClassOf`). A host
- *      setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle
+ *      attempt itself (`attempt_defect`, `script_defect`) drops that attempt alone (`refutationOf`), and not even that
+ *      one beside a sealed effect (`selectionClassOf`). A host setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle
  *      carries no lead itself (`leadHoldOf`), but holds back no other attempt and is no refutation (`wireVetoes`). A refutation with no admissible attempt beside
  *      it is a veto too, when it shows the target safe (`RowRefutation.alone`);
  *   4. on an access-control / tenancy capsule (`publicServeRefutes`), no sealed anonymous 2xx served substantive data
@@ -40,7 +39,8 @@
  *      state universe, or sealed an effect the attempts kept in its own universe lack (`addsWitness`).
  * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity
  * is its causal family (`kisOracleIdentityOf`): one family's refutation never speaks for another family the same
- * `causal_authz` capsule tag carries. The same holds for the sub-oracles of `protocol_state` (`ClaimIdentity`).
+ * `causal_authz` capsule tag carries. The same holds for the sub-oracles of `protocol_state` and for the ways a script
+ * came into a page (`ClaimOnOperation`), though all of the latter share one stored lead (`StoredLeadOnOperation`).
  * Never emits a finding, verdict, or receipt.
  */
 import {
@@ -65,11 +65,6 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import {
-  nonCodecClaimOf,
-  sealedOracleOf,
-  type NonCodecClaim,
-} from '../replay/kis-host-gap-capsule.ts'
 import { decodeKisCrossSiteRedirect } from '../replay/kis-cross-site-redirect-codec.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import {
@@ -105,6 +100,14 @@ import {
 } from '../policy-corroboration/anon-crossing-proof.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
+import {
+  claimOnOperationOf,
+  isAccessControlCapsule,
+  leadClaimOf,
+  storedLeadOnOperationOf,
+  type ClaimOnOperation,
+  type StoredLeadOnOperation,
+} from './lead-claim.ts'
 import { isPromotableRejection } from './lead-promotable.ts'
 import { addsWitness, objectAttemptOf, type ObjectAttempt } from './lead-object-attempts.ts'
 import { isLivePrgProbe } from './lead-prg-probe.ts'
@@ -115,7 +118,6 @@ import { leadDecisionOf, type WireLeadDecision } from './lead-decisions.ts'
 import { confirmationCovers, leadOrigin, provedOperationOf } from './confirmed-operation.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
-  isAccessControlCapsule,
   isOwnerCanaryStillServed,
   leadHoldOf,
   refutationOf,
@@ -279,16 +281,13 @@ interface AnonServe {
   readonly withheld: string | null
 }
 
-declare const claimIdentity: unique symbol
-/** One claim on one operation: the only key rows are deduplicated, refuted and vetoed under. */
-type ClaimIdentity = string & { readonly [claimIdentity]: true }
-const claimIdentityOf = (op: string, claim: NonCodecClaim): ClaimIdentity =>
-  JSON.stringify([op, sealedOracleOf(claim)]) as ClaimIdentity
-
 /** The probe-bound part of a row's projection: its operation identity and the probe scalars the selector reads. */
 interface BoundRowSummary {
   readonly op: string
-  readonly claim: ClaimIdentity
+  /** What a rejection must share to speak about this attempt. */
+  readonly claim: ClaimOnOperation
+  /** The stored lead it belongs to: rows are deduplicated and vetoed under it. */
+  readonly storedLead: StoredLeadOnOperation
   readonly origin: string
   /** The plain operation. What refutes, vetoes or confirms it speaks for every object selector on it. */
   readonly operationKey: LeadOperationKey
@@ -344,7 +343,7 @@ interface WireLeadRowSummary {
   readonly bound: BoundRowSummary | null
 }
 
-/** Persisted tags of the tenancy exchange family, whose kernel codes need `tenancySetupGapOf`. */
+/** Asks which record format this is, not which claim, so it reads the raw stored tag (`tenancySetupGapOf`). */
 const isTenancyCapsule = (s: KernelInputSnapshotV1): boolean =>
   s.causal === undefined && (s.oracle === 'tenancy_canary' || s.oracle === 'matrix_sweep')
 
@@ -425,6 +424,7 @@ function boundSummaryOf(
   const probed = probedOperationOf(s)
   if (probed === null) return null
   const { op, probe, sameOp } = probed
+  const claim = leadClaimOf(s)
   const anon = anonFactsOf(s, probe, sameOp)
   const anonymousWriteEffect = anonymousWriteEffectOf(s, probe) !== null
   const exposure = objectExposureOf(s, probe)
@@ -468,7 +468,8 @@ function boundSummaryOf(
   const withheld = target.object.kind === 'args' ? target.object.key : null
   return {
     op,
-    claim: claimIdentityOf(op, nonCodecClaimOf(kisOracleIdentityOf(s))),
+    claim: claimOnOperationOf(op, claim),
+    storedLead: storedLeadOnOperationOf(op, claim),
     origin: op.slice(0, space),
     operationKey: op.slice(space + 1) as LeadOperationKey,
     selection: objectSelectionOf(s, probe),
@@ -525,7 +526,7 @@ type RefutedObject = ProbedObject | { readonly kind: 'every' } | { readonly kind
  * that object, never for every other persona / object of the same route template or multiplexed endpoint.
  */
 const refutationKey = (
-  claim: ClaimIdentity | null,
+  claim: ClaimOnOperation | null,
   b: BoundRowSummary,
   object: RefutedObject,
 ): string =>
@@ -562,9 +563,9 @@ const witnessExchangesOf = (b: BoundRowSummary): readonly string[] => [
   ]),
 ]
 
-/** The probed object a row witnesses for its claim: operation, probing persona, concrete path, named object and REST arguments. */
-const witnessObjectKey = (b: BoundRowSummary): string =>
-  JSON.stringify([b.claim, b.probeActorPersona, b.target.path, b.target.object, b.witnessArgsKey])
+/** The probed object a row witnesses for its lead: operation, probing persona, concrete path, named object and REST arguments. */
+const witnessObjectKey = ({ storedLead, target, ...b }: BoundRowSummary): string =>
+  JSON.stringify([storedLead, b.probeActorPersona, target.path, target.object, b.witnessArgsKey])
 
 /** One probe exchange read for one contract, whatever actors the oracle reads it for. */
 const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>
@@ -704,10 +705,7 @@ function selectFromSummaries(
   }[] = []
   const byLead = new Map<string, (typeof picks)[number]>()
   const objects = new Map<string, readonly ObjectAttempt[]>()
-  const vetoed = new Map<
-    string,
-    { readonly claim: ClaimIdentity; readonly veto: WireVetoedOperation }
-  >()
+  const vetoed = new Map<string, readonly [StoredLeadOnOperation, WireVetoedOperation]>()
   for (const r of servedFirst(rows)) {
     if (r.outcome !== 'rejected') continue
     const b = r.bound
@@ -715,17 +713,17 @@ function selectFromSummaries(
       drop(r, 'probe_operation_unbound')
       continue
     }
-    const { cls, claim } = b
+    const { cls, storedLead } = b
     const operationKey = leadKeyOf(b)
-    const lead = JSON.stringify([claim, operationKey])
+    const lead = JSON.stringify([storedLead, operationKey])
     const pick = byLead.get(lead)
     const object = JSON.stringify([operationKey, witnessObjectKey(b)])
     const kept = objects.get(object) ?? []
     const recordVeto = (target: ExactTarget): void =>
-      void vetoed.set(JSON.stringify([claim, target]), {
-        claim,
-        veto: { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle, target },
-      })
+      void vetoed.set(JSON.stringify([storedLead, target]), [
+        storedLead,
+        { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle, target },
+      ])
     const veto = (reason: 'operation_kernel_refuted' | 'operation_anon_2xx'): void => {
       drop(r, reason)
       // An attempt answered without a 2xx never vetoes: another request on the object may still reach the sink.
@@ -778,9 +776,9 @@ function selectFromSummaries(
       missingFact: r.missingFact,
     }),
   )
-  // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
-  const open = new Set(picks.map(p => p.b.claim))
-  const wireVetoes = [...vetoed.values()].flatMap(v => (open.has(v.claim) ? [] : [v.veto]))
+  // An admitted attempt on another object or persona keeps the lead open: only a name with no lead left is vetoed.
+  const open = new Set(picks.map(p => p.b.storedLead))
+  const wireVetoes = [...vetoed.values()].flatMap(([lead, v]) => (open.has(lead) ? [] : [v]))
   return vetoDisjointSelection({
     ...{ leads, drops, unregisteredRejectCodes, wireVetoes, decisions },
     refutingCapsules: holding.length,
