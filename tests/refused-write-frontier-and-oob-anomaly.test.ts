@@ -71,7 +71,8 @@ async function serveApp(t: TestContext) {
     req.resume()
     req.on('end', () => {
       if (req.method !== 'GET') writes.push(`${req.method} ${req.url}`)
-      const id = req.url === '/api/me' ? ID[String(req.headers['x-as'])] : req.url?.split('/').at(-1)
+      const id =
+        req.url === '/api/me' ? ID[String(req.headers['x-as'])] : req.url?.split('/').at(-1)
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id }))
     })
   })
@@ -152,7 +153,16 @@ async function labOf(t: TestContext, lab: 'forkable' | 'unforkable') {
     upgradeUrl: new URL(`${live.origin.replace('http:', 'ws:')}/socket/7`),
     ...{ negotiatedSubprotocol: null, opcode: 'text', payload: Buffer.from(text) },
   })
-  return { live, frontier, counters, caller, send, page, message, host: createCodingProveHost(opts) }
+  return {
+    live,
+    frontier,
+    counters,
+    caller,
+    send,
+    page,
+    message,
+    host: createCodingProveHost(opts),
+  }
 }
 
 /** A write whose subject is the socket's own session. */
@@ -184,7 +194,10 @@ describe('a write the live seal refuses is open work, not an unsent one', () => 
       ...{ oracle: 'intra_tenant_rbac', timeoutMs: 4_000, caller: l.caller },
       script: `await kovo.user('admin').fetch('${BOB}', { method: 'PATCH', json: { role: 'x' } })`,
     })
-    assert.ok(out.timeline?.some(h => h.method === 'PATCH'), JSON.stringify(out))
+    assert.ok(
+      out.timeline?.some(h => h.method === 'PATCH'),
+      JSON.stringify(out),
+    )
     l.frontier.settleProveHops(out.timeline ?? [])
     assert.deepEqual(l.frontier.rows(), [])
     assert.deepEqual(l.live.writes, [])
