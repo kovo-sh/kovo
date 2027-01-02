@@ -65,6 +65,30 @@ for (const restarting of [true, false])
     await (restarting ? goesOn : isRefused)(commands)
   })
 
+test('a silent server that says it changes its database has no scans, and kovo upgrade goes on with it', async t => {
+  const home = tempHome(t)
+  materializeStack(home)
+  const CHANGE = '{"code":"DATABASE_CHANGE","stage":"change","step":1,"of":2}\n'
+  const sandbox = dockerIn({ containers: new Map(), did: [] })
+  let ups = 0
+  const docker = args => {
+    if (args[0] === 'logs') return { code: 0, stdout: '', stderr: CHANGE }
+    if (args.includes('up')) ups++
+    if (args[0] === 'ps' || args.slice(-3).join(' ') === 'ps -q kovo')
+      return { code: 0, stdout: 'f00d\n', stderr: '' }
+    const isAboutServer = args.some(arg => /\{\{json \.(State|RestartCount)|"Labels"/.test(arg))
+    return (isAboutServer ? dockerWith(home, RUNS) : sandbox)(args)
+  }
+  await goesOn(checks(home, 'kovo', docker))
+  const { ctx } = computer(home, 'kovo', docker)
+  ctx.env.KOVO_DISABLE_UPDATE_CHECK = '1'
+  ctx.readTextFile = () => {
+    throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
+  }
+  assert.equal(await cmdUpgrade(ctx, { dir: home, wait: false }), 0)
+  assert.equal(ups, 1)
+})
+
 /** What `kovo-cli.json` says after a start: which server it was, and which one was healthy last. */
 function started(home, { server, worked }) {
   const { pin } = computer(home, 'kovo', () => ({ code: 0, stdout: '', stderr: '' })).config

@@ -245,7 +245,7 @@ export async function refuseWhileScanning(ctx, config, flags, { verb, doing, doe
     say(`[kovo] --force: ${doing} with ${scans.active.length} active scan(s); they will be interrupted.`)
   } else if (!scans.checked) {
     const { kind } = await databaseWork(ctx, config)
-    if (kind === 'at_work' || kind === 'tries_again') return { checked: true, active: [] }
+    if (kind === 'at_work' || kind === 'tries_again') return { checked: true, active: [], kept: [] }
     if (!flags.force) {
       const fix = scans.wantsSignIn
         ? 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check'
