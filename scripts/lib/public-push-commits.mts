@@ -1,20 +1,23 @@
 /**
- * The one reader of what a range of commits makes public: of EVERY commit its message, its added lines and the paths it
+ * The one reader of what a range of commits makes public: of EVERY commit its message, its new lines and the paths it
  * adds (public-push-guard.mts, check-provider-secrets.mts, check-no-oss-vuln-leaks.mts). A line added in one commit and
  * deleted in the next is pushed with the first one, so the final diff of a branch never answers this.
  *
- * A merge commit counts with its own lines only (`-c`: lines no parent has). Every file is read as text, whatever
- * `.gitattributes` or the user's git configuration say, and replace refs are ignored: git pushes the real objects.
+ * It reads the objects themselves, never git's text of a diff: no attribute, binary rule, encoding or setting decides
+ * what is seen. A line is new when no parent's version of the file has it, in an ordinary commit and in a merge alike.
+ * Replace refs are ignored: git pushes the real objects.
  */
 import { spawnSync } from 'node:child_process'
 
 export interface AddedFile {
   readonly path: string
-  /** The commit creates this path (a renamed file is a new path with all its lines). */
+  /** No parent has this path (a renamed file is a new path with all its lines). */
   readonly created: boolean
-  /** The added lines, joined by a line feed. */
+  /** The commit's whole version of the file; empty for a submodule. */
+  readonly content: Buffer
+  /** The new lines, joined by a line feed. */
   readonly added: Buffer
-  /** Line number in the commit's version of the file, per added line. */
+  /** Line number in `content`, per new line. */
   readonly lines: readonly number[]
 }
 export interface PublicCommit {
@@ -23,11 +26,11 @@ export interface PublicCommit {
   readonly files: readonly AddedFile[]
 }
 
-const [LF, NUL, AT, PLUS, MINUS, QUOTE] = [10, 0, 64, 43, 45, 34]
+const LF = 10
 const MAX_CHILD_OUTPUT = Number.POSITIVE_INFINITY
 
 /** stdout of one git command; throws on any failure, naming the command but never its output. */
-export function gitBytes(repo: string, args: readonly string[], input?: string): Buffer {
+function gitBytes(repo: string, args: readonly string[], input?: string): Buffer {
   const r = spawnSync('git', ['-C', repo, '--no-replace-objects', ...args], {
     maxBuffer: MAX_CHILD_OUTPUT,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -35,7 +38,7 @@ export function gitBytes(repo: string, args: readonly string[], input?: string):
   })
   if (r.error || r.status !== 0) {
     const why = (r.error as NodeJS.ErrnoException | undefined)?.code ?? `exit ${r.status}`
-    throw new Error(`git ${args.find(a => !a.startsWith('-') && !a.includes('='))} failed (${why})`)
+    throw new Error(`git ${args[0]} failed (${why})`)
   }
   return r.stdout
 }
@@ -46,122 +49,142 @@ export function gitOutput(repo: string, args: readonly string[]): string | null 
   return r.status === 0 ? r.stdout.trim() : null
 }
 
-const ESCAPES: Readonly<Record<string, number>> = {
-  ...{ a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 },
-  ...{ '"': 34, '\\': 92 },
+/** The commits `head` reaches and `base` does not (null: all of them), oldest first. */
+export function commitsBeyond(repo: string, base: string | null, head: string): string[] {
+  const range = base === null ? [head] : [`^${base}`, head]
+  const args = ['rev-list', '--reverse', '--end-of-options', ...range, '--']
+  return gitBytes(repo, args).toString('latin1').split('\n').filter(Boolean)
 }
 
-/** A path as git prints it in a patch header: plain, or C-quoted when it holds a control character, quote or backslash. */
-function unquotePath(raw: Buffer): string {
-  if (raw[0] !== QUOTE) return raw.toString()
-  const out: number[] = []
-  for (let i = 1; i < raw.length - 1; i++) {
-    if (raw[i] !== 92) {
-      out.push(raw[i]!)
+/** A file holding a NUL byte is no text: its bytes spell words by accident, so only keys are looked for in it. */
+export const isBinary = (content: Uint8Array): boolean => content.includes(0)
+
+/** Each of these objects with its content, in order. */
+function* readObjects(
+  repo: string,
+  type: 'blob' | 'commit',
+  oids: readonly string[],
+): Generator<readonly [string, Buffer]> {
+  const out = gitBytes(repo, ['cat-file', '--batch', '--buffer'], `${oids.join('\n')}\n`)
+  let from = 0
+  for (const oid of oids) {
+    const lf = out.indexOf(LF, from)
+    const [name, kind, size] = out.toString('latin1', from, lf).split(' ')
+    if (name !== oid || kind !== type) throw new Error('unreadable git object')
+    const end = lf + 1 + Number(size)
+    yield [oid, out.subarray(lf + 1, end)]
+    from = end + 1
+  }
+}
+
+interface ChangedFile {
+  readonly path: string
+  /** Its blob in the commit; null: a submodule. */
+  readonly blob: string | null
+  /** Its blob in each parent that has the path; null: a submodule there. */
+  readonly before: readonly (string | null)[]
+}
+
+/** Commit -> the files whose version differs from that of every parent; a deleted one is none. */
+function changedFiles(repo: string, commits: readonly string[]): Map<string, ChangedFile[]> {
+  const args = ['diff-tree', '--stdin', '-r', '-c', '--root', '--raw', '-z', '--no-renames']
+  const fields = gitBytes(repo, args, `${commits.join('\n')}\n`)
+    .toString()
+    .split('\0')
+  const byCommit = new Map<string, ChangedFile[]>()
+  let files: ChangedFile[] = []
+  for (let i = 0; i < fields.length - 1; i++) {
+    const field = fields[i]!
+    const parents = /^:*/.exec(field)![0].length
+    if (parents === 0) {
+      files = []
+      byCommit.set(field, files)
       continue
     }
-    const octal = raw.toString('latin1', i + 1, i + 4)
-    if (/^[0-7]{3}$/.test(octal)) {
-      out.push(Number.parseInt(octal, 8))
-      i += 3
-    } else out.push(ESCAPES[String.fromCharCode(raw[++i]!)] ?? raw[i]!)
+    // `:<mode per parent> <mode> <oid per parent> <oid> <status>`, then the path.
+    const row = field.slice(parents).split(' ')
+    const versions = row.slice(0, parents + 1).map((mode, n) => {
+      const oid = row[parents + 1 + n]!
+      return { absent: /^0+$/.test(mode), blob: mode === '160000' ? null : oid }
+    })
+    const path = fields[++i]!
+    const now = versions.pop()!
+    if (now.absent) continue
+    files.push({ path, blob: now.blob, before: versions.filter(v => !v.absent).map(v => v.blob) })
   }
-  return Buffer.from(out).toString()
+  return byCommit
 }
 
-/** Path of a `diff --git a/P b/P` (without renames both halves name P) or `diff --combined P` header line. */
-function headerPath(row: Buffer): string {
-  const text = row.toString('latin1')
-  const combined = ['diff --combined ', 'diff --cc '].find(h => text.startsWith(h))
-  if (combined) return unquotePath(row.subarray(combined.length))
-  const both = row.subarray('diff --git '.length)
-  const path = unquotePath(both.subarray((both.length + 1) / 2))
-  if (!text.startsWith('diff --git ') || !path.startsWith('b/'))
-    throw new Error('unreadable patch header')
-  return path.slice(2)
+/** Every line of `content` (the end of the last one starts no other) with its first and last byte offset. */
+function* linesIn(content: Buffer): Generator<readonly [number, number]> {
+  for (let from = 0; from < content.length;) {
+    const lf = content.indexOf(LF, from)
+    const end = lf < 0 ? content.length : lf
+    yield [from, end]
+    from = end + 1
+  }
 }
 
-interface OpenFile {
-  path: string
-  created: boolean
-  rows: Buffer[]
-  lines: number[]
-}
-
-/** Parses `git log -p` output whose records start with a NUL byte, which no patch line does. */
-function parseCommits(log: Buffer): PublicCommit[] {
-  const commits: { sha: string; message: string; files: AddedFile[] }[] = []
-  let file: OpenFile | null = null
-  /** Parents of the open hunk (columns before a line's text); 0: outside a hunk. */
-  let columns = 0
+/** The lines of `content` that none of `parents` has. */
+function newLines(content: Buffer, parents: readonly Buffer[]): Pick<AddedFile, 'added' | 'lines'> {
+  const known = new Set<string>()
+  for (const p of parents)
+    for (const [from, end] of linesIn(p)) known.add(p.toString('latin1', from, end))
+  const rows: Buffer[] = []
+  const lines: number[] = []
   let line = 0
-  const close = () => {
-    if (!file) return
-    const { path, created, rows, lines } = file
-    const added = Buffer.concat(rows.flatMap((r, i) => (i ? [Buffer.from('\n'), r] : [r])))
-    commits.at(-1)!.files.push({ path, created, added, lines })
-    file = null
+  for (const [from, end] of linesIn(content)) {
+    line++
+    if (known.size > 0 && known.has(content.toString('latin1', from, end))) continue
+    // With its own line feed, where it has one.
+    rows.push(content.subarray(from, end + 1))
+    lines.push(line)
   }
-  for (let from = 0; from < log.length;) {
-    if (log[from] === NUL) {
-      close()
-      const shaEnd = log.indexOf(NUL, from + 1)
-      const end = log.indexOf(NUL, shaEnd + 1)
-      if (shaEnd < 0 || end < 0) throw new Error('unreadable git log record')
-      const sha = log.toString('latin1', from + 1, shaEnd)
-      if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error('unreadable git log record')
-      commits.push({ sha, message: log.toString('utf8', shaEnd + 1, end), files: [] })
-      columns = 0
-      from = end + 1
-      continue
-    }
-    const lf = log.indexOf(LF, from)
-    const row = log.subarray(from, lf < 0 ? log.length : lf)
-    from += row.length + 1
-    if (row[0] === 100 && row.toString('latin1', 0, 5) === 'diff ') {
-      close()
-      file = { path: headerPath(row), created: false, rows: [], lines: [] }
-      columns = 0
-    } else if (row[0] === AT && file) {
-      const at = row.indexOf(' ')
-      const plus = row.indexOf(' +')
-      columns = at - 1
-      line = Number.parseInt(row.toString('latin1', plus + 2), 10)
-      if (!(columns > 0) || plus < 0 || !Number.isInteger(line))
-        throw new Error('unreadable patch hunk')
-    } else if (columns === 0) {
-      if (file && row.toString('latin1', 0, 14) === 'new file mode ') file.created = true
-    } else if (file) {
-      const marks = row.subarray(0, columns)
-      // The blank row before the next record, `\ No newline at end of file`, a removed line.
-      if (row.length < columns || row[0] === 92 || marks.includes(MINUS)) continue
-      if (marks.every(c => c === PLUS)) {
-        file.rows.push(row.subarray(columns))
-        file.lines.push(line)
-      }
-      line++
-    }
-  }
-  close()
-  return commits
+  return { added: lines.length === line ? content : Buffer.concat(rows), lines }
 }
 
-const LOG = [
-  ...['-c', 'core.quotePath=false', '-c', 'log.showRoot=true', '-c', 'log.showSignature=false'],
-  ...['log', '--reverse', '--format=%x00%H%x00%B%x00', '--encoding=UTF-8', '--no-notes'],
-  ...['-p', '-c', '-U0', '--inter-hunk-context=0', '--text', '--no-textconv', '--no-ext-diff'],
-  ...['--no-renames', '--no-color', '--no-indent-heuristic', '--submodule=short'],
-  ...['--src-prefix=a/', '--dst-prefix=b/', '--ignore-submodules=none', '-O/dev/null'],
-]
+/** The message of a commit object: what follows its first empty line. */
+function messageOf(commit: Buffer): string {
+  const at = commit.indexOf('\n\n')
+  if (at < 0) return ''
+  return commit.toString('utf8', at + 2)
+}
+
+/** Objects are read for this many commits at once, so a long history is never held in memory whole. */
+const COMMITS_PER_READ = 50
+/** Blobs of a tree asked from git at once. */
+const BLOBS_PER_READ = 2000
 
 /** Every commit of `base..head`, oldest first; `base` null: every commit `head` reaches. Throws when git cannot read it. */
-export function publicCommits(repo: string, base: string | null, head: string): PublicCommit[] {
-  const range = base === null ? [head] : [`^${base}`, head]
-  return parseCommits(gitBytes(repo, [...LOG, '--end-of-options', ...range, '--']))
+export function* publicCommits(
+  repo: string,
+  base: string | null,
+  head: string,
+): Generator<PublicCommit> {
+  const all = commitsBeyond(repo, base, head)
+  for (let i = 0; i < all.length; i += COMMITS_PER_READ) {
+    const shas = all.slice(i, i + COMMITS_PER_READ)
+    const messages = new Map<string, string>()
+    for (const [sha, commit] of readObjects(repo, 'commit', shas))
+      messages.set(sha, messageOf(commit))
+    const changed = changedFiles(repo, shas)
+    const wanted = [...changed.values()].flat().flatMap(f => [f.blob, ...f.before])
+    const blobs = new Map(
+      readObjects(repo, 'blob', [...new Set(wanted.filter(oid => oid !== null))]),
+    )
+    const textOf = (oid: string | null) => (oid === null ? Buffer.alloc(0) : blobs.get(oid)!)
+    for (const sha of shas) {
+      const files = (changed.get(sha) ?? []).map(({ path, blob, before }) => {
+        const content = textOf(blob)
+        return {
+          ...{ path, created: before.length === 0, content },
+          ...newLines(content, before.map(textOf)),
+        }
+      })
+      yield { sha, message: messages.get(sha)!, files }
+    }
+  }
 }
-
-/** Blobs asked from git at once, so a large tree is never held in memory whole. */
-const BLOBS_PER_READ = 2000
 
 /**
  * Hands the paths of the tree of `commit` to `onPaths`, then each of its distinct file contents to `onBlob`, until that
@@ -181,17 +204,7 @@ export function readTree(
   })
   onPaths(files.map(f => f.path))
   const oids = [...new Set(files.filter(f => f.type === 'blob').map(f => f.oid))]
-  for (let i = 0; i < oids.length; i += BLOBS_PER_READ) {
-    const asked = oids.slice(i, i + BLOBS_PER_READ)
-    const out = gitBytes(repo, ['cat-file', '--batch', '--buffer'], `${asked.join('\n')}\n`)
-    let from = 0
-    for (const oid of asked) {
-      const lf = out.indexOf(LF, from)
-      const [name, type, size] = out.toString('latin1', from, lf).split(' ')
-      if (name !== oid || type !== 'blob') throw new Error('unreadable git object')
-      const end = lf + 1 + Number(size)
-      if (!onBlob(out.subarray(lf + 1, end))) return
-      from = end + 1
-    }
-  }
+  for (let i = 0; i < oids.length; i += BLOBS_PER_READ)
+    for (const [, content] of readObjects(repo, 'blob', oids.slice(i, i + BLOBS_PER_READ)))
+      if (!onBlob(content)) return
 }

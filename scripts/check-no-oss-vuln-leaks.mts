@@ -25,13 +25,12 @@ import {
   NAME_EXEMPT_PATH,
   type NameMatcher,
   type NameTargets,
-  lineAt,
+  lineFinder,
   nameMatcher,
   readNameList,
-  tokenHash,
-  tokenPoly,
+  targetsOfTokens,
 } from './lib/private-names.mts'
-import { publicCommits } from './lib/public-push-commits.mts'
+import { isBinary, publicCommits } from './lib/public-push-commits.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const NAME = 'check-no-oss-vuln-leaks'
@@ -120,6 +119,9 @@ const TARGET_TOKENS: ReadonlyArray<readonly [number, string]> = [
   [0x9870921b, 'fbb23cf9d6572959'],
 ]
 
+/** Parts of the longest name of `TARGET_TOKENS`, which the hashes do not tell. */
+const TARGET_PARTS = 3
+
 type LeakKind = 'plans' | 'upper-bound-spec' | 'disclosure-id' | 'target-token'
 type Hit = {
   readonly kind: LeakKind
@@ -133,7 +135,6 @@ const DISCLOSURE_ID = new RegExp(
   ['[a-z0-9]-vuln-0[0-9]+', '\\bdecoy-0[0-9]+', '\\b0-?day\\b', '\\bzero-day\\b'].join('|'),
   'gi',
 )
-const BINARY_PROBE_BYTES = 8000
 
 /** What a tracked path alone says: planning ledgers and real-app spec files are never public. */
 function pathHits(path: string): Hit[] {
@@ -148,10 +149,11 @@ function pathHits(path: string): Hit[] {
 function scanBytes(bytes: Uint8Array, where: string, matcher: NameMatcher): Hit[] {
   const hits: Hit[] = []
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1')
+  const lineAt = lineFinder(bytes)
   for (const m of text.matchAll(DISCLOSURE_ID))
-    hits.push({ kind: 'disclosure-id', where, line: lineAt(bytes, m.index), text: m[0] })
+    hits.push({ kind: 'disclosure-id', where, line: lineAt(m.index), text: m[0] })
   for (const { token, index } of matcher(bytes))
-    hits.push({ kind: 'target-token', where, line: lineAt(bytes, index), text: token })
+    hits.push({ kind: 'target-token', where, line: lineAt(index), text: token })
   return hits
 }
 
@@ -171,12 +173,14 @@ function git(cwd: string, args: readonly string[]): string {
 export type TargetScanner = (text: string) => readonly string[]
 
 function targetsOf(privateTargets: string | undefined): NameTargets {
-  const poly = new Set(TARGET_TOKENS.map(t => t[0]))
-  const sha = new Set(TARGET_TOKENS.map(t => t[1]))
-  if (privateTargets !== undefined)
-    for (const { tokens } of readNameList(readFileSync(privateTargets, 'utf8')))
-      for (const t of tokens) (poly.add(tokenPoly(t)), sha.add(tokenHash(t)))
-  return { poly, sha }
+  const listed =
+    privateTargets === undefined ? [] : readNameList(readFileSync(privateTargets, 'utf8'))
+  const own = targetsOfTokens(listed.flatMap(n => n.tokens))
+  return {
+    poly: new Set([...TARGET_TOKENS.map(t => t[0]), ...own.poly]),
+    sha: new Set([...TARGET_TOKENS.map(t => t[1]), ...own.sha]),
+    parts: Math.max(TARGET_PARTS, own.parts),
+  }
 }
 
 /** The target-name scanner of this guard for one text (`privateTargets`: the `--private-targets` file). */
@@ -212,7 +216,7 @@ function scanRepo(root: string, base: string, matcher: NameMatcher): Scan {
       throw err
     }
     files++
-    if (buf.subarray(0, BINARY_PROBE_BYTES).includes(0)) continue
+    if (isBinary(buf)) continue
     fileHits.push(...scanBytes(buf, path, matcher))
   }
   // Planning ledgers are never public: an untracked (unignored) `plans/` file fails as hard as a tracked one.
@@ -227,7 +231,7 @@ function scanRepo(root: string, base: string, matcher: NameMatcher): Scan {
     if (path) fileHits.push({ kind: 'plans', where: path, line: 0, text: path })
   const fork = git(root, ['merge-base', base, 'HEAD']).trim()
   const atTip = new Set(fileHits.map(h => `${h.kind}\t${h.where}\t${h.text}`))
-  const range = publicCommits(root, fork, 'HEAD')
+  const range = [...publicCommits(root, fork, 'HEAD')]
   const commitHits: string[] = []
   // HEAD itself when the range is empty.
   for (const c of range.length ? range : publicCommits(root, null, 'HEAD^!')) {
@@ -242,8 +246,9 @@ function scanRepo(root: string, base: string, matcher: NameMatcher): Scan {
           hits.push(
             ...scanBytes(Buffer.from(f.path), f.path, matcher).map(h => ({ ...h, line: 0 })),
           )
-        for (const h of scanBytes(f.added, f.path, matcher))
-          hits.push({ ...h, line: f.lines[h.line - 1]! })
+        if (!isBinary(f.content))
+          for (const h of scanBytes(f.added, f.path, matcher))
+            hits.push({ ...h, line: f.lines[h.line - 1]! })
       }
       for (const h of hits)
         if (!atTip.has(`${h.kind}\t${h.where}\t${h.text}`))

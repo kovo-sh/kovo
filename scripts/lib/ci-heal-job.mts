@@ -33,7 +33,8 @@ import {
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
 import { recordPushRefusal } from './merge-batch-push-incident.mts'
 import { alreadyOnMainLine } from './no-commits-outcome.mts'
-import { type PushRefusal, pushPublic } from './public-push.mts'
+import { MERGE_STATUS } from './merge-status.mts'
+import { type RefusedPush, checkPublic, pushPublic } from './public-push.mts'
 import { gitOutput } from './public-push-commits.mts'
 
 const DISPATCH_USAGE_EXIT_CODE = 2
@@ -46,7 +47,7 @@ const DISPATCH_INFRA_EXIT_CODES = new Set([
 /** kovo-dispatch.mjs's job verdict exits: 0 ok, 1 failed, 2 usage refusal, 42 handoff; any other exit names none. */
 const DISPATCH_EXITS = verdictExits({ 0: 0, 1: 1, 2: 2, 42: 42 })
 /** merge-stream.sh's verdict exits: 0 landed, 1 rejected (conflict / red main / gate FAIL), 2 FAIL / usage, 3 precheck
- *  conflict (merge-train-land.mts); 75 GATE_UNAVAILABLE and every crash / kill exit name none. */
+ *  conflict (merge-train-land.mts); 75 GATE_UNAVAILABLE / PRIVATE_UNCHECKED and every crash / kill exit name none. */
 const MERGE_STREAM_EXITS = verdictExits({ 0: 0, 1: 1, 2: 2, 3: 3 })
 const MAX_DISPATCH_STDERR_TAIL_CHARS = 16 * 1024 // kovo-cap: render:lane=stderr-diagnostic
 const DISPATCH_EXEC_OPTIONS = { reportStderr: true, maxBuffer: 64 * 1024 * 1024 }
@@ -110,8 +111,9 @@ export interface HealJob {
   readonly promptFile: string
   readonly priority: string
   readonly finish: (outcome: string, extra?: JobNote) => null
+  /** An infra deferral gives the attempt back once; a `private_check` one (no verdict on the heal) always. */
   readonly defer: (
-    stage: string,
+    stage: 'dispatch' | 'kernel_review' | 'merge' | 'private_check',
     r: HealExecResult,
     verdict: Inconclusive,
     reason?: string,
@@ -222,7 +224,10 @@ function mergeStreamJson(stdout: string): {
   }
 }
 
-/** merge-stream.sh argv for a heal branch; `waiveLock` is the lock token observed before its dispatch ('none': no lock). */
+/**
+ * merge-stream.sh argv for a heal branch; `waiveLock` is the lock token observed before its dispatch ('none': no lock).
+ * `--check-push`: `pushHealed` pushes the base afterwards.
+ */
 export const mergeArgvFor = (tick: HealTick, branch: string, waiveLock: string): string[] => [
   'scripts/merge-stream.sh',
   branch,
@@ -232,23 +237,53 @@ export const mergeArgvFor = (tick: HealTick, branch: string, waiveLock: string):
   waiveLock,
   '--remote-gate',
   'auto',
+  '--check-push',
   '--json',
 ]
 
 type HealPush =
   | { readonly kind: 'pushed' }
   | { readonly kind: 'failed'; readonly timedOut: boolean; readonly reason: string }
-  | { readonly kind: 'refused'; readonly block: PushRefusal; readonly reason: string }
+  | RefusedPush
+
+const localTip = ({ root, opts }: HealTick): string | null =>
+  gitOutput(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${opts.branch}^{commit}`])
+
+/** Ledgers a refused push of the local branch beside main-red.lock (the gate state dir). */
+const recordRefusal = ({ opts, paths }: HealTick, sha: string, { block, reason }: RefusedPush) =>
+  recordPushRefusal(dirname(paths.lockFile), { reason: block, base: opts.branch, sha }, reason)
+
+/**
+ * The heal this tick is about to dispatch would be pushed from here, but the local branch as it stands could not be (the
+ * private sources are unusable, or it holds private content itself): the tick ends before it spends a dispatch or an
+ * attempt. null: go on.
+ */
+export function stopUnpushable(
+  tick: HealTick,
+  attempt: HealJob['attempt'],
+  waiveLock: string,
+): HealOutcome | null {
+  const { root, opts, env, base, event } = tick
+  if (tick.dry || healLandingFor(waiveLock).kind === 'enqueue') return null // the train checks what it takes
+  const sha = localTip(tick)
+  const refused = sha === null ? null : checkPublic({ repo: root, branch: opts.branch, sha, env })
+  if (sha === null || refused === null) return null
+  recordRefusal(tick, sha, refused)
+  const result = { status: 'HEAL_DEFERRED', ...base, attempt, fault: 'remote' }
+  event({ type: 'heal_unpushable', ...result, block: refused.block, reason: refused.reason })
+  return { code: EXIT.OK, result: { ...result, reason: refused.reason } }
+}
 
 /** Pushes the healed local branch to origin through the one guarded push (public-push.mts). */
-function pushHealed({ root, opts, remote, env, paths }: HealTick): HealPush {
-  const ref = `refs/heads/${opts.branch}^{commit}`
-  const sha = gitOutput(root, ['rev-parse', '--verify', '--quiet', ref])
+function pushHealed(tick: HealTick): HealPush {
+  const { root, opts, remote, env, paths } = tick
+  const sha = localTip(tick)
   if (sha === null)
     return { kind: 'failed', timedOut: false, reason: `no local branch ${opts.branch}` }
   let timedOut = false
   const push = pushPublic({
     ...{ repo: root, branch: opts.branch, sha, env, timeoutMs: LANDING_GIT_TIMEOUT_MS },
+    stateDir: dirname(paths.lockFile),
     run: (cmd, args, { cwd }) => {
       const r = remote(cmd, [...args], { cwd })
       timedOut = Boolean(r.timedOut)
@@ -256,9 +291,8 @@ function pushHealed({ root, opts, remote, env, paths }: HealTick): HealPush {
     },
   })
   if (push.kind === 'refused') {
-    const { block, reason } = push
-    recordPushRefusal(dirname(paths.lockFile), { reason: block, base: opts.branch, sha }, reason)
-    return { kind: 'refused', block, reason }
+    recordRefusal(tick, sha, push)
+    return push
   }
   const { status, stderr } = push.result
   if (status === 0) return { kind: 'pushed' }
@@ -395,7 +429,10 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
     if (sync.kind === 'merged') m = land()
   }
   const merged = execVerdict(m, 'heal merge', MERGE_STREAM_EXITS)
-  if (merged.kind === 'inconclusive') return job.defer('merge', m, merged)
+  if (merged.kind === 'inconclusive') {
+    const unchecked = mergeStreamJson(m.stdout).status === MERGE_STATUS.PRIVATE_UNCHECKED
+    return job.defer(unchecked ? 'private_check' : 'merge', m, merged)
+  }
   if (merged.value !== 0) {
     const mj = mergeStreamJson(m.stdout)
     const reason = clip(redact(String(mj.reason ?? mj.status ?? `exit ${m.code}`)), 200)
@@ -411,6 +448,11 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
         lockToken,
         { reason },
       )
+    }
+    if (mj.status === MERGE_STATUS.PRIVATE_CONTENT) {
+      // The heal's own commits hold it: another attempt on that branch would be refused for them again.
+      job.finish('private_content', { reason })
+      return escalate('private_content')
     }
     job.finish('merge_rejected', { mergeStatus: mj.status ?? null, reason })
     return VERDICT_FLIP_RE.test(reason) || logMentionsVerdictFlip(mj.log)

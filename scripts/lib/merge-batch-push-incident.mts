@@ -5,7 +5,7 @@
  * merge train: the landing stays unlanded (local <base> untouched, it never moves ahead of origin), no further
  * landing is attempted in the run, `LANDING_PUSH_BLOCKED reason=<class>` is printed once, and the incident is
  * ledgered in `<stateDir>/landing-push-blocked.json` so `merge-queue-daemon.mjs --status` shows it. The next
- * landing that does reach origin resolves it (`LANDING_PUSH_UNBLOCKED`) and clears the ledger.
+ * push that reaches origin clears the ledger, whoever made it (public-push.mts; a landing says `LANDING_PUSH_UNBLOCKED`).
  *
  * Classes of a push that ran come from git's fixed per-ref status tokens, never from the remote's free text:
  *   - `push_protection`  ` ! [remote rejected] … (…)` — the remote refused the update (secret scanning push
@@ -13,7 +13,8 @@
  *   - `non_fast_forward` ` ! [rejected] … (…)` — git refused locally and origin's tip does not explain it.
  *   - `private_content`  our own guard refused before git ran: a commit of the landing holds private content
  *                        (public-push.mts); like push protection a verdict on the landing's members.
- *   - `push_guard_fault` that guard could not run (private sources missing or empty): nothing is pushed unchecked.
+ *   - `push_guard_fault` that guard gave no verdict on the landing (private sources missing or broken, or the local base
+ *                        itself holds private content): nothing is pushed unchecked, and no landing is to blame.
  *   - `transport`        no ref status at all — auth, offline, or the bounded push timed out.
  */
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'

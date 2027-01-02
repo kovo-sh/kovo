@@ -16,7 +16,7 @@
  */
 
 import { parseArgs } from 'node:util'
-import { gitOutput, publicCommits } from './lib/public-push-commits.mts'
+import { type PublicCommit, gitOutput, publicCommits } from './lib/public-push-commits.mts'
 
 /** worker-gate.sh static phase label (`static: <label>`); the pre-enqueue check renders the same phase. */
 export const PROVIDER_SECRET_LABEL = 'provider secret shapes (GitHub push protection)'
@@ -149,13 +149,6 @@ export interface ProviderSecretFinding {
   line: number
   provider: string
 }
-interface AddedLine {
-  commit: string
-  file: string
-  line: number
-  text: string
-}
-
 function bodyRun(text: string, from: number, body: BodyClass): number {
   let end = from
   while (end < text.length && BODY_CHAR[body].test(text[end]!)) end++
@@ -181,38 +174,42 @@ const isPemHeader = (text: string): boolean => {
   return at >= 0 && text.indexOf(PEM_TAIL, at + PEM_HEAD.length) >= 0
 }
 
-/** Provider findings over the added lines (a PEM header counts only with a key body on the next added line). */
-function scanAddedLines(lines: readonly AddedLine[]): ProviderSecretFinding[] {
-  return lines.flatMap((added, i) => {
-    const providers = lineProviders(added.text)
-    const next = lines[i + 1]
-    const pemBody =
-      next?.file === added.file &&
-      next.line === added.line + 1 &&
-      bodyRun(next.text.trim(), 0, 'base64') >= PEM_BODY_MIN
-    if (isPemHeader(added.text) && pemBody) providers.push('pem-private-key')
-    const { commit, file, line } = added
-    return providers.map(provider => ({ commit, file, line, provider }))
-  })
+/** Lines (from 1) of `text` that open a private key: a PEM header with a key body on the next line. */
+function pemLines(text: string): number[] {
+  if (!text.includes(PEM_HEAD)) return []
+  const rows = text.split('\n')
+  const opens = (row: string, i: number) =>
+    isPemHeader(row) && bodyRun((rows[i + 1] ?? '').trim(), 0, 'base64') >= PEM_BODY_MIN
+  return rows.flatMap((row, i) => (opens(row, i) ? [i + 1] : []))
 }
 
 /** Places that are no file; both start with `(`. */
 const MESSAGE = '(commit message)'
 const WITHHELD = '(file name withheld)'
 
-/** Everything the commits of `base..head` make public, as lines: messages, new paths (line 0) and added lines. */
-function addedLines(cwd: string, base: string, head: string): AddedLine[] {
-  return publicCommits(cwd, base, head).flatMap(({ sha: commit, message, files }) => [
-    ...message.split('\n').map((text, i) => ({ commit, file: MESSAGE, line: i + 1, text })),
-    ...files.flatMap(({ path, created, added, lines }) => {
-      const file = lineProviders(path).length > 0 ? WITHHELD : path
+/** Findings in everything one commit makes public: its message, its new paths (line 0) and its new lines. */
+function commitFindings({ sha: commit, message, files }: PublicCommit): ProviderSecretFinding[] {
+  const at = (file: string, line: number, providers: readonly string[]) =>
+    providers.map(provider => ({ commit, file, line, provider }))
+  const pem = (file: string, lines: readonly number[]) =>
+    lines.flatMap(line => at(file, line, ['pem-private-key']))
+  return [
+    ...message.split('\n').flatMap((text, i) => at(MESSAGE, i + 1, lineProviders(text))),
+    ...pem(MESSAGE, pemLines(message)),
+    ...files.flatMap(({ path, created, content, added, lines }) => {
+      const inPath = lineProviders(path)
+      const file = inPath.length > 0 ? WITHHELD : path
       const texts = added.toString().split('\n')
+      const fresh = new Set(lines)
+      // A new body under a header line the file had before is a new key as well.
+      const opened = pemLines(content.toString()).filter(l => fresh.has(l) || fresh.has(l + 1))
       return [
-        ...(created ? [{ commit, file, line: 0, text: path }] : []),
-        ...lines.map((line, i) => ({ commit, file, line, text: texts[i]! })),
+        ...(created ? at(file, 0, inPath) : []),
+        ...lines.flatMap((line, i) => at(file, line, lineProviders(texts[i]!))),
+        ...pem(file, opened),
       ]
     }),
-  ])
+  ]
 }
 
 /** Findings in every commit of `base..head`; throws when the range is unreadable. */
@@ -227,7 +224,9 @@ export function providerSecretFindings({
 }): ProviderSecretFinding[] {
   if (gitOutput(cwd, ['merge-base', base, head]) === null)
     throw new Error(`no merge-base of ${base} and ${head}`)
-  return scanAddedLines(addedLines(cwd, base, head))
+  const findings: ProviderSecretFinding[] = []
+  for (const commit of publicCommits(cwd, base, head)) findings.push(...commitFindings(commit))
+  return findings
 }
 
 /** `file:line provider=<id> commit=<sha>`: the value itself is never rendered. */

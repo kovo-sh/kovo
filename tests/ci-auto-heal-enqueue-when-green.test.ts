@@ -17,6 +17,7 @@ import { it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
 import { MAIN_RED_LOCK_SOURCE } from '../scripts/lib/merge-batch-main-red.mts'
+import { PRIVATE_SOURCES } from './helpers/private-sources.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
@@ -120,6 +121,7 @@ function sandbox(t: TestContext, enqueueBody: string) {
     KOVO_GH_BIN: gh,
     KOVO_CI_HEAL_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
+    KOVO_PRIVATE_SOURCES: PRIVATE_SOURCES, // a heal that pushes checks for private content first
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
   }
   const heal = (maxAttempts = 1) => {

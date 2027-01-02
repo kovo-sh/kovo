@@ -1,12 +1,13 @@
 /**
- * The guard at the entry of the merge train (`merge-train-queue.mjs enqueue`, before any check is placed): private
- * content is refused while the branch is still only on our machines.
+ * The guard at the entry of the merge train: private content is refused while the branch is still only on our machines.
+ * `enqueueBranch` (merge-train-queue-store.mts) asks it for every ticket, whoever queues it; `merge-train-queue.mjs
+ * enqueue` asks it once more before it places any check.
  *
- * `KOVO_PUSH_HOST=1` in the environment of the queue command and of the daemon says that this host pushes to the public
- * remote. It is set by the operator and never inferred from a remote, a file or a host name. Where it is set, a branch
- * enters only after the check ran. Where it is not (a worker, GitHub, a developer's checkout), no private sources exist
- * and the entry says that only the public checks ran. The push itself is guarded with or without it (public-push.mts).
+ * A private sources file at its place (private-sources.mts) says that this host checks. Without one (a worker, GitHub, a
+ * developer's checkout) the entry says that only the public checks ran. Nothing is lost by that: the push itself always
+ * needs a usable file (public-push.mts). A file that is there and broken lets nothing in.
  */
+import { hasPrivateSources } from './private-sources.mts'
 import {
   PRIVATE_CONTENT_REMEDY,
   formatPrivateFinding,
@@ -15,30 +16,17 @@ import {
 
 type Env = Readonly<Record<string, string | undefined>>
 
-const PUSH_HOST_ENV = 'KOVO_PUSH_HOST'
+/** The branch every ticket lands on: a head is compared with what origin has of it. */
+const TARGET = 'main'
 
-/** What the train already landed: a branch is checked beyond it. */
-const LANDED = 'refs/heads/main'
-
-/** What the setting says; any value but `1` is a mistake, never a "no". */
-function pushHost(env: Env): 'yes' | 'no' | 'invalid' {
-  const value = env[PUSH_HOST_ENV] ?? ''
-  return value === '1' ? 'yes' : value === '' ? 'no' : 'invalid'
+export interface PushGuardEntry {
+  /** `unchecked`: the check could not run on this host; the branch itself was not judged, so the same enqueue is tried again. */
+  readonly kind: 'enqueue' | 'refused' | 'unchecked'
+  readonly line: string
 }
 
-/** What a consumer that pushes has to say at its start when its host is not set up as the one that pushes; null: nothing. */
-export function pushHostWarning(env: Env): string | null {
-  if (pushHost(env) === 'yes') return null
-  return (
-    `PUBLIC_PUSH_GUARD this consumer pushes, but ${PUSH_HOST_ENV} is not 1: branches enqueued from here are checked ` +
-    'for private content only at the push'
-  )
-}
-
-export type PushGuardEntry =
-  | { readonly kind: 'enqueue'; readonly line: string }
-  /** `retryable`: the check could not run on this host; the branch itself was not judged. */
-  | { readonly kind: 'refused'; readonly retryable: boolean; readonly line: string }
+/** `code` of the error `enqueueBranch` throws for an `unchecked` head (transient, like a busy queue lock). */
+export const PRIVATE_CONTENT_UNCHECKED = 'EPRIVATECONTENTUNCHECKED'
 
 export function runPublicPushEntry(
   req: { readonly repo: string; readonly branch: string; readonly sha: string },
@@ -46,31 +34,22 @@ export function runPublicPushEntry(
 ): PushGuardEntry {
   const { repo, branch, sha } = req
   const at = `sha=${sha.slice(0, 12)}`
-  const host = pushHost(env)
-  if (host === 'invalid') {
-    const why = `${PUSH_HOST_ENV} must be 1 on the host that pushes and unset elsewhere`
-    return {
-      kind: 'refused',
-      retryable: true,
-      line: `ENQUEUE_REFUSED_PRIVATE_UNCHECKED ${at} ${why}`,
-    }
-  }
-  if (host === 'no') {
-    const line = `PUBLIC_PUSH_GUARD ${at} only the public checks ran (${PUSH_HOST_ENV} is not set: this host does not push)`
+  if (!hasPrivateSources(env)) {
+    const line = `PUBLIC_PUSH_GUARD ${at} only the public checks ran (no private sources file on this host)`
     return { kind: 'enqueue', line }
   }
-  const verdict = guardPublicRange({ repo, base: LANDED, head: sha }, env, branch)
+  const verdict = guardPublicRange({ repo, target: TARGET, head: sha }, env, branch)
   switch (verdict.kind) {
     case 'clean':
       return { kind: 'enqueue', line: `PUBLIC_PUSH_GUARD ${at} clean (${verdict.summary})` }
     case 'unchecked': {
       const line = `ENQUEUE_REFUSED_PRIVATE_UNCHECKED ${at} private content not checked: ${verdict.reason}`
-      return { kind: 'refused', retryable: true, line }
+      return { kind: 'unchecked', line }
     }
     case 'private_content': {
       const places = verdict.findings.map(f => `\n  ${formatPrivateFinding(f)}`).join('')
       const line = `ENQUEUE_REFUSED_PRIVATE_CONTENT ${at} private content in the branch:${places}\n${PRIVATE_CONTENT_REMEDY}`
-      return { kind: 'refused', retryable: false, line }
+      return { kind: 'refused', line }
     }
   }
 }

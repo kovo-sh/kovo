@@ -3,15 +3,22 @@
  * text of private reports (private-sources.mts says where those are). It reads EVERY commit of a range, because a push
  * publishes each of them: a key that a later commit deletes is still pushed.
  *
- * It runs at two doors, both on the host that pushes: when a branch enters the merge train (public-push-entry.mts) and
- * right before the push itself (public-push.mts). A finding names the commit, the place and the kind, never the value,
- * the name or the text; a path that holds private content is cut at the first private part.
+ * It runs at two doors: when a branch enters the merge train, on a host that has the sources (public-push-entry.mts), and
+ * before the push itself (public-push.mts), for a landing always before the local branch moves. A finding names the
+ * commit, the place and the kind, never the value, the name or the text; a path that holds private content is cut at the
+ * first private part.
  */
 import { type RunWords, resolveAgainstBase } from './public-push-base.mts'
-import { NAME_EXEMPT_PATH, lineAt } from './private-names.mts'
+import { NAME_EXEMPT_PATH, lineFinder } from './private-names.mts'
 import { wordsOf } from './private-report-text.mts'
 import { type PrivateSources, loadPrivateSources } from './private-sources.mts'
-import { publicCommits } from './public-push-commits.mts'
+import {
+  type PublicCommit,
+  commitsBeyond,
+  gitOutput,
+  isBinary,
+  publicCommits,
+} from './public-push-commits.mts'
 
 export type PrivateKind = 'key' | 'name' | 'report'
 export interface PrivateFinding {
@@ -41,16 +48,17 @@ interface Unit {
   readonly text: Buffer
   /** Line to report for the n-th line of `text` (from 1). */
   readonly lineOf: (n: number) => number
-  readonly namesCount: boolean
+  /** Names and report text count: not in bytes that are no text, nor in lists of other people's packages. */
+  readonly prose: boolean
 }
 
 function* unitsOf(
-  commits: ReturnType<typeof publicCommits>,
+  commits: Iterable<PublicCommit>,
   head: string,
   branch: string | undefined,
 ): Generator<Unit> {
   const whole = (commit: string, place: string, text: string, lineOf: Unit['lineOf']): Unit => ({
-    ...{ commit, place, text: Buffer.from(text), lineOf, namesCount: true },
+    ...{ commit, place, text: Buffer.from(text), lineOf, prose: true },
   })
   // The merge commit that lands a branch names it.
   if (branch !== undefined) yield whole(head, BRANCH_NAME, branch, () => 0)
@@ -58,9 +66,9 @@ function* unitsOf(
     yield whole(c.sha, COMMIT_MESSAGE, c.message, n => n)
     for (const f of c.files) {
       if (f.created) yield whole(c.sha, f.path, f.path, () => 0)
-      const namesCount = !NAME_EXEMPT_PATH.some(re => re.test(f.path))
+      const prose = !isBinary(f.content) && !NAME_EXEMPT_PATH.some(re => re.test(f.path))
       const lineOf = (n: number) => f.lines[n - 1] ?? 0
-      yield { commit: c.sha, place: f.path, text: f.added, lineOf, namesCount }
+      yield { commit: c.sha, place: f.path, text: f.added, lineOf, prose }
     }
   }
 }
@@ -91,17 +99,22 @@ export function findPrivateContent({
   let order = 0
   for (const u of unitsOf(publicCommits(repo, base, head), head, branch)) {
     const at = ++order
+    const lineAt = lineFinder(u.text)
     const finding = (kind: PrivateKind, label: string, index: number): Placed => {
-      const line = u.lineOf(lineAt(u.text, index))
+      const line = u.lineOf(lineAt(index))
       return { commit: u.commit, path: u.place, line, kind, label, order: at }
     }
     for (const k of keys.find(u.text)) found.push(finding('key', k.label, k.index))
-    if (u.namesCount)
-      for (const { token, index } of names.match(u.text)) {
-        const f = finding('name', NAME_LABEL, index)
-        if (names.common.has(token)) commonSeen.push({ token, finding: f })
-        else found.push(f)
-      }
+    if (!u.prose) continue
+    /** A name is one finding per file: where it stands first. */
+    const named = new Set<string>()
+    for (const { token, index } of names.match(u.text)) {
+      if (named.has(token)) continue
+      named.add(token)
+      const f = finding('name', NAME_LABEL, index)
+      if (names.common.has(token)) commonSeen.push({ token, finding: f })
+      else found.push(f)
+    }
     const words = wordsOf(u.text)
     reports.runs.matches(words, (run, first) => {
       const [from, last] = [words.at[first]!, first + reports.runs.length]
@@ -175,25 +188,56 @@ export const PRIVATE_CONTENT_REMEDY =
 export type PushGuardVerdict =
   | { readonly kind: 'clean'; readonly summary: string }
   | { readonly kind: 'private_content'; readonly findings: readonly PrivateFinding[] }
-  /** The check could not run (sources missing or empty, range unreadable): never a pass. */
+  /**
+   * No verdict on `head`, and no pass: the sources are missing or unusable, git cannot read the range, or local `target`
+   * itself holds private content, so that nothing built on it can be pushed. Never the fault of what is checked.
+   */
   | { readonly kind: 'unchecked'; readonly reason: string }
 
-/** Loads the sources of this host and checks the range; every failure to check is a verdict of its own. */
+/** The commit origin's `branch` stands at, as far as this clone knows; null: nothing is known to be public. */
+const publicTip = (repo: string, branch: string): string | null =>
+  gitOutput(repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`])
+
+/** The commits of `head` that local `target` does not have; null: `head` is that branch, or there is none. */
+function ownCommits(repo: string, target: string, head: string): ReadonlySet<string> | null {
+  const local = gitOutput(repo, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${target}^{commit}`,
+  ])
+  const own = local === null ? [] : commitsBeyond(repo, local, head)
+  return own.length > 0 ? new Set(own) : null
+}
+
+/**
+ * Loads the sources of this host and checks every commit `head` would add to origin's `target`; every failure to check is
+ * a verdict of its own. `branch`: the name `head` is landed under.
+ */
 export function guardPublicRange(
-  range: { readonly repo: string; readonly base: string | null; readonly head: string },
+  range: { readonly repo: string; readonly target: string; readonly head: string },
   env: Readonly<Record<string, string | undefined>>,
   branch?: string,
 ): PushGuardVerdict {
+  const { repo, target, head } = range
   const started = performance.now()
   const loaded = loadPrivateSources(env)
   if (loaded.kind === 'unusable') return { kind: 'unchecked', reason: loaded.reason }
+  const { sources } = loaded
   let findings: PrivateFinding[]
   try {
-    findings = findPrivateContent({ ...range, sources: loaded.sources, branch })
+    findings = findPrivateContent({ repo, base: publicTip(repo, target), head, sources, branch })
+    const own = findings.length > 0 ? ownCommits(repo, target, head) : null
+    if (own) {
+      const places = findings.map(formatPrivateFinding).join('; ')
+      findings = findings.filter(f => own.has(f.commit))
+      const reason = `local ${target} itself holds private content that origin does not have: ${places}`
+      if (findings.length === 0) return { kind: 'unchecked', reason }
+    }
   } catch (err) {
     return { kind: 'unchecked', reason: err instanceof Error ? err.message : String(err) }
   }
   if (findings.length > 0) return { kind: 'private_content', findings }
   const ms = Math.round(performance.now() - started)
-  return { kind: 'clean', summary: `${loaded.sources.summary}, ${ms} ms` }
+  return { kind: 'clean', summary: `${sources.summary}, ${ms} ms` }
 }

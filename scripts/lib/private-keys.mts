@@ -2,43 +2,86 @@
  * Our own keys, read from the credential files at run time and found in text byte for byte (public-push-guard.mts). The
  * values stay in this process: a match names the file it came from, never the value.
  *
- * A credential file gives: every token of 20 or more characters of `[A-Za-z0-9_\-+/=]` with a letter and a digit (of
- * `NAME=value` also the value alone), the body lines of a PEM private key, and the whole trimmed content.
+ * What counts is the secret part of a credential file, by its form, and never a word that other files hold as well:
+ *   - of JSON the string values, never a field name;
+ *   - of `NAME=value` and `NAME: value` lines the values, without quotes;
+ *   - of a PEM block the body lines of a private key; a certificate or public key is no secret;
+ *   - of a JWT the signature: its header is the same for every JWT of that kind;
+ *   - of a URL what stands in its user and query part: an address alone is no secret (a webhook address whose path is the
+ *     secret is not recognized: list it as a file with the secret alone).
+ * Of that text, every run of 20 or more characters of `[A-Za-z0-9_\-+/]` (and `=` at its end) with a letter and a digit is a
+ * key. A plain text without such a run is one key as a whole (a pass phrase).
  */
 
-const TOKEN = /[A-Za-z0-9_\-+/=]{20,}/g
+const TOKEN = /[A-Za-z0-9_\-+/]+={0,2}/g
 const TOKEN_MIN = 20
 const PEM_LINE = /^[A-Za-z0-9+/=]{20,}$/
 const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g
+const URL_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/(?:([^\s"'/?#]*)@)?[^\s"'?#]*(?:\?([^\s"'#]*))?[^\s"']*/gi
+const JWT = /\beyJ[\w-]*(?:\.[\w-]*){2,4}/g
+/** `NAME=` right before a value, or `NAME = ` / `NAME: ` at the start of a line. Base64 padding is followed by no value. */
+const NAME_OF_VALUE =
+  /(?<![\w+/=.-])[A-Za-z_][\w.-]*=(?=[^=\s])|^[ \t]*[A-Za-z_][\w.-]*(?:[ \t]+=|:[ \t])(?=[ \t]*\S)/gm
+/** A name whose value is still to be written. */
+const NAME_ALONE = /^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*[=:][ \t]*$/gm
+const COMMENT = /^[ \t]*#(?:[ \t].*)?$/gm
 /** A whole file shorter than this (`{}`, `true`) is no secret: it would match ordinary text everywhere. */
 const WHOLE_FILE_MIN = 8
 
 const isKeyToken = (t: string): boolean =>
   t.length >= TOKEN_MIN && /[A-Za-z]/.test(t) && /[0-9]/.test(t)
 
-/** The values of one credential file (the class of text that counts as its key). */
-export function keyValues(content: string): string[] {
-  const out = new Set<string>()
-  // A JSON credential file holds the line breaks of its PEM key as `\n`.
-  const text = content.replaceAll(/\\[nrt]/g, '\n')
-  const rest = text.replaceAll(PEM_BLOCK, (_block, label: string, body: string) => {
-    if (!label.endsWith('PRIVATE KEY')) return '\n' // a certificate or public key is no secret
-    const lines = body
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => PEM_LINE.test(l))
-    // The first of several lines says which kind of key it is, and is the same for every key of that kind.
-    for (const l of lines.length > 1 ? lines.slice(1) : lines) out.add(l)
-    return '\n'
-  })
-  for (const [token] of rest.matchAll(TOKEN)) {
-    if (isKeyToken(token)) out.add(token)
-    for (let at = token.indexOf('='); at >= 0; at = token.indexOf('=', at + 1))
-      if (isKeyToken(token.slice(at + 1))) out.add(token.slice(at + 1))
+/** Every string value in parsed JSON. */
+function stringsIn(json: unknown): string[] {
+  if (typeof json === 'string') return [json]
+  return json !== null && typeof json === 'object' ? Object.values(json).flatMap(stringsIn) : []
+}
+
+/** The string values of a JSON object or list; null: the file is none. */
+function jsonStrings(content: string): string[] | null {
+  try {
+    const json: unknown = JSON.parse(content)
+    return json !== null && typeof json === 'object' ? stringsIn(json) : null
+  } catch {
+    return null // not JSON: read as text
   }
+}
+
+/** The keys in a text, and the text without what is public in it. */
+function keysIn(raw: string): { readonly keys: string[]; readonly secret: string } {
+  const keys: string[] = []
+  // An env file holds the line breaks of a quoted PEM key as `\n`.
+  const secret = raw
+    .replaceAll(/\r\n|\\[nrt]/g, '\n')
+    .replaceAll(COMMENT, '')
+    .replaceAll(PEM_BLOCK, (_block, label: string, body: string) => {
+      if (!label.endsWith('PRIVATE KEY')) return ''
+      const lines = body
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => PEM_LINE.test(l))
+      // The first of several lines says which kind of key it is, and is the same for every key of that kind.
+      keys.push(...(lines.length > 1 ? lines.slice(1) : lines))
+      return ''
+    })
+    .replaceAll(URL_TEXT, (_url, user = '', query = '') =>
+      [user, ...query.split('&').map((p: string) => p.slice(p.indexOf('=') + 1))].join(' '),
+    )
+    .replaceAll(JWT, jwt => jwt.slice(jwt.lastIndexOf('.') + 1))
+  const values = secret.replaceAll(NAME_OF_VALUE, '')
+  for (const [token] of values.matchAll(TOKEN)) if (isKeyToken(token)) keys.push(token)
+  // A named value that is no key (`REGION=eu`) is none as a whole file either.
+  return { keys, secret: values === secret ? secret.replaceAll(NAME_ALONE, '').trim() : '' }
+}
+
+/** The values of one credential file (the class of text that counts as its key); none: it gives no key. */
+export function keyValues(content: string): string[] {
+  const json = jsonStrings(content)
+  if (json !== null) return [...new Set(json.flatMap(s => keysIn(s).keys))]
+  const { keys, secret } = keysIn(content)
+  if (keys.length > 0) return [...new Set(keys)]
   const whole = content.replaceAll('\r\n', '\n').trim()
-  if (whole.length >= WHOLE_FILE_MIN) out.add(whole)
-  return [...out]
+  return secret !== '' && whole.length >= WHOLE_FILE_MIN ? [whole] : []
 }
 
 interface Key {

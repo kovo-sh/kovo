@@ -1,20 +1,14 @@
 /**
- * The push guard (scripts/lib/public-push-guard.mts) and its two doors: the entry of the merge train
- * (`merge-train-queue.mjs enqueue`) and every caller that pushes to origin (landing, catch-up, CI healer,
- * `merge-stream.sh --push`); and the provider shapes of check-provider-secrets.mts, which reads commits by the same
- * reader. Real git repositories, processes and bare origins, with made-up keys, names and reports. No output and no
- * ledger may hold a matched value.
+ * What the push guard finds (scripts/lib/public-push-guard.mts), and the provider shapes of check-provider-secrets.mts,
+ * which reads commits by the same reader. Its doors are in public-push-doors.test.ts. Real git repositories, with made-up
+ * keys, names and reports. No output may hold a matched value.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { symlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { type TestContext, test } from 'node:test'
+import { test } from 'node:test'
 import { providerSecretFindings } from '../scripts/check-provider-secrets.mts'
-import type { HealJob, HealTick } from '../scripts/lib/ci-heal-job.mts'
-import { runHealJob } from '../scripts/lib/ci-heal-job.mts'
-import { createLandingPublisher, defaultRunHook } from '../scripts/lib/merge-batch-publish.mts'
-import { readLandingPushIncident } from '../scripts/lib/merge-batch-push-incident.mts'
 import { loadPrivateSources } from '../scripts/lib/private-sources.mts'
 import {
   BRANCH_NAME,
@@ -22,10 +16,10 @@ import {
   findPrivateContent,
   formatPrivateFinding,
 } from '../scripts/lib/public-push-guard.mts'
-import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+import { doorRig, publisher } from './helpers/private-push-doors.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 import {
   COMMON,
-  type Files,
   KEY,
   NAME,
   PARAGRAPH,
@@ -67,6 +61,44 @@ test('a merge commit counts with its own lines, and a merged main with none', t 
   ])
 })
 
+for (const [what, attributes, wrap] of [
+  ['a file with a NUL byte', '', (s: string) => `\0${s}\n`],
+  ['a text file marked -diff', '*.dat -diff\n', (s: string) => `${s}\n`],
+] as const)
+  test(`a key in the resolution a merge commit makes itself is found and not landed: ${what}`, t => {
+    const r = doorRig(t, { '.gitattributes': attributes, 'x.dat': wrap('one') })
+    r.git('checkout', '-q', '-b', 'work')
+    r.commit({ 'x.dat': wrap('work') })
+    r.git('checkout', '-q', 'main')
+    r.commit({ 'x.dat': wrap('main') })
+    r.git('push', '-q', 'origin', 'main')
+    r.git('checkout', '-q', 'work')
+    assert.throws(() => r.git('merge', '-q', 'main'), /git merge/, 'a real conflict')
+    const commit = r.commit({ 'x.dat': wrap(`resolved ${KEY}`) })
+    assert.deepEqual(r.find(), [{ commit, path: 'x.dat', line: 1, ...KEY_A }])
+    assert.equal(publisher(r).land(commit, ['work']).kind, 'content_refused')
+  })
+
+test('a line is new when no parent has it: moved and kept lines are not, a rename and a mode change add what they add', t => {
+  const r = pushRig(t, { 'a.txt': `one\n${KEY}\ntwo\n`, 'run.sh': `${SECOND_KEY}\n` })
+  r.commit({ 'a.txt': `two\none\n${KEY}` })
+  r.git('update-index', '--chmod=+x', 'run.sh')
+  r.git('commit', '-q', '-m', 'mode')
+  assert.deepEqual(r.find(), [])
+  r.git('mv', 'a.txt', 'b.txt')
+  const commit = r.commit({})
+  assert.deepEqual(r.find(), [{ commit, path: 'b.txt', line: 3, ...KEY_A }])
+})
+
+test('bytes that are no text hold keys, but no names and no report text', t => {
+  const r = pushRig(t)
+  const bytes = `\0${NAME} ${PARAGRAPH.join(' ')}\n`
+  r.commit({ 'image.png': bytes })
+  assert.deepEqual(r.find(), [])
+  const commit = r.commit({ 'image.png': `${bytes}${KEY}\n` })
+  assert.deepEqual(r.find(), [{ commit, path: 'image.png', line: 2, ...KEY_A }])
+})
+
 test('a commit message and a file name are public too; a private file name is not repeated', t => {
   const r = pushRig(t)
   const first = r.commit({ 'a.txt': 'a\n' }, `subject\n\nuses ${KEY}`)
@@ -99,10 +131,9 @@ test('a key counts inside other text, as a value without its name, and by the li
     [`-----BEGIN ${kind}-----`, ...lines, `-----END ${kind}-----`].join('\n')
   const kind = 'PRIVATE KEY'
   r.secret({
-    'keys/c.key': pem(kind, [line('H'), line('B'), line('C')]),
+    'keys/c.key': `${pem(kind, [line('H'), line('B'), line('C')])}\n${pem('CERTIFICATE', [line('E'), line('F')])}\n`,
     'keys/d.key': JSON.stringify({ pem: pem(kind, [line('H'), line('D')]), id: 'x' }),
-    'keys/e.key': pem('CERTIFICATE', [line('E'), line('F')]),
-    'keys/f.key': 'pass word!\n',
+    'keys/e.key': 'pass word!\n',
   })
   r.commit({ 'url.txt': `https://h/?k=${SECOND_KEY}&x=1` })
   r.commit({ 'pem.txt': `"${line('B')}"`, 'json.txt': line('D') })
@@ -113,7 +144,7 @@ test('a key counts inside other text, as a value without its name, and by the li
       'url.txt model key file 2',
       'json.txt model key file 4',
       'pem.txt model key file 3',
-      'short.txt model key file 6',
+      'short.txt model key file 5',
     ],
   )
   const clean = r.git('rev-parse', 'HEAD')
@@ -121,6 +152,79 @@ test('a key counts inside other text, as a value without its name, and by the li
   r.commit({ 'header.txt': `${line('H')}\n${line('E')}\n` })
   r.commit({ 'half.txt': KEY.slice(0, -1) })
   assert.deepEqual(r.find(clean), [])
+})
+
+/* ---- What counts as a key, by the form of the file ---- */
+
+const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url')
+const jwt = (payload: object, signature: string) =>
+  [b64({ alg: 'HS256', typ: 'JWT' }), b64(payload), signature].join('.')
+
+test('of a JWT only the signature counts: a branch with another JWT lands', t => {
+  const r = doorRig(t)
+  const ours = jwt({ role: 'service' }, `${KEY}Aa1`)
+  r.secret({ 'keys/a.key': `${ours}\n` })
+  const other = `const token = '${jwt({ sub: 'u-100' }, 'made-up-signature')}'\n`
+  const clean = r.commit({ 'jwt.test.ts': other })
+  assert.deepEqual(r.find(), [])
+  assert.equal(publisher(r).land(clean, ['work']).kind, 'landed')
+  const commit = r.commit({ 'real.ts': `${ours}\n` })
+  assert.deepEqual(r.find(), [{ commit, path: 'real.ts', line: 1, ...KEY_A }])
+})
+
+test('of a JSON credential file the values count, not the field names nor an address', t => {
+  const r = pushRig(t)
+  const line = (c: string) => `${c}9`.repeat(32)
+  const armor = (at: string) => `-----${at} ${['PRIVATE', 'KEY'].join(' ')}-----`
+  const cert = 'https://www.example.test/robot/v1/metadata/x509/account-number-12345'
+  const account = {
+    ...{ type: 'service_account', project_id: 'ours', client_x509_cert_url: cert },
+    private_key: `${[armor('BEGIN'), line('H'), line('B'), armor('END')].join('\n')}\n`,
+    nested: [{ oauth2_client_secret_value: SECOND_KEY }],
+  }
+  r.secret({ 'keys/a.key': JSON.stringify(account, null, 2) })
+  r.commit({
+    'account.ts': `export interface Account {\n  client_x509_cert_url: '${cert}'\n  oauth2_client_secret_value: string\n}\n`,
+  })
+  assert.deepEqual(r.find(), [])
+  r.commit({ 'pem.txt': line('B'), 'secret.txt': SECOND_KEY })
+  assert.deepEqual(
+    r.find().map(f => `${f.path} ${f.label}`),
+    ['pem.txt model key file 1', 'secret.txt model key file 1'],
+  )
+})
+
+test('of NAME=value lines the value counts, in every way to write them', t => {
+  const name = 'R2_SECRET_ACCESS_KEY'
+  for (const line of [
+    `${name}="${KEY}"`,
+    `export A=1 ${name}=${KEY}`,
+    `[default]\n${name} = ${KEY}`,
+    `# ours\n${name}: '${KEY}'`,
+  ]) {
+    const r = pushRig(t)
+    r.secret({ 'keys/a.key': `${line}\n` })
+    r.commit({ '.env.example': `${name}="your-secret"\n` })
+    assert.deepEqual(r.find(), [], line)
+    const commit = r.commit({ 'a.ts': `// ${KEY}\n` })
+    assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 1, ...KEY_A }], line)
+  }
+})
+
+test('of a URL the user and query parts count; an address alone is no key', t => {
+  const r = pushRig(t)
+  const path = 'h.test/a/path-with-20-characters'
+  r.secret({
+    'keys/a.key': `postgres://app:${KEY}@${path}\n`,
+    'keys/b.key': `https://${path}?sig=${SECOND_KEY}&page=2\n`,
+  })
+  r.commit({ 'a.txt': `https://${path}?sig=x\n` })
+  assert.deepEqual(r.find(), [])
+  r.commit({ 'b.txt': `${KEY}\n${SECOND_KEY}\n` })
+  assert.deepEqual(
+    r.find().map(f => `${f.line} ${f.label}`),
+    ['1 model key file 1', '2 model key file 2'],
+  )
 })
 
 test('a name counts in every spelling; a common word only when main does not use it yet', t => {
@@ -139,10 +243,55 @@ test('a name counts in every spelling; a common word only when main does not use
     strict.find().map(f => f.label),
     [A_NAME.label],
   )
-  // A lock file lists other people's packages.
+  // A lock file lists other people's packages: no name and no report text counts in it, a key does.
   const lock = pushRig(t)
-  lock.commit({ 'package-lock.json': `"${NAME}"\n` })
+  const path = 'tests/fixtures/x/package-lock.json'
+  lock.commit({ [path]: `"${NAME}"\n${PARAGRAPH.join('\n')}\n` })
   assert.deepEqual(lock.find(), [])
+  lock.commit({ [path]: `"${KEY}"\n` })
+  assert.deepEqual(
+    lock.find().map(f => f.kind),
+    ['key'],
+  )
+})
+
+test('a name listed in parts is found with any joint and as one word, as many parts as it has', t => {
+  const [first, second] = ['zork', 'quux']
+  const found = (listed: string, written: string) => {
+    const r = pushRig(t)
+    r.secret({ 'names.txt': `${listed}\n` })
+    r.commit({ 'a.txt': 'a\n' }, `Fix the login of ${written} today`)
+    return r.find().length
+  }
+  const capital = (s: string) => `${s[0]!.toUpperCase()}${s.slice(1)}`
+  const title = `${capital(NAME)} Ledger`
+  assert.equal(found(title, title), 1, 'a space joins the words of a name in two parts')
+  assert.equal(found(title, `${NAME}_ledger`), 1)
+  assert.equal(found(title, `${capital(NAME)}, Ledger`), 0)
+  const four = `${first}-${second}-ledger-server`
+  assert.equal(found(four, four), 1, 'four parts')
+  assert.equal(found(four, four.replaceAll('-', ' ')), 1)
+  const camel = `${capital(first)}${capital(second)}`
+  assert.equal(found(`${first}-${second}`, camel), 1)
+  // On purpose (private-sources.mts): a name listed as one word is no two words, in camel case or with a space.
+  assert.equal(found(NAME, camel), 0)
+  assert.equal(found(NAME, `${first} ${second}`), 0)
+  assert.equal(found(NAME, capital(NAME)), 1)
+})
+
+test('a large file full of a listed name is read in one pass, and is one finding', t => {
+  const row = (i: number) => `{"id":${i},\n"style":"${COMMON}",\n"n":${i}},\n`
+  const text = Array.from({ length: 30_000 }, (_, i) => row(i)).join('')
+  const used = pushRig(t, { 'src/style.ts': `// ${COMMON}\n` })
+  used.commit({ 'f.json': text })
+  const at = performance.now()
+  assert.deepEqual(used.find(), [])
+  // It was 39 s when every match counted the lines before it; the bound only tells the two apart.
+  const ms = performance.now() - at
+  checkPerfBudget({ file: import.meta.filename, name: '1.3-mb-file', ms, budgetMs: 5_000 })
+  const fresh = pushRig(t)
+  const commit = fresh.commit({ 'f.json': text })
+  assert.deepEqual(fresh.find(), [{ commit, path: 'f.json', line: 2, ...A_NAME }])
 })
 
 test('the name of the branch is checked: the merge commit that lands it repeats it', t => {
@@ -156,8 +305,8 @@ test('the name of the branch is checked: the merge commit that lands it repeats 
 
 test('a range git cannot read throws, it never reads as clean', t => {
   const r = pushRig(t)
-  assert.throws(() => r.find('origin/main', 'f'.repeat(40)), /git log failed/)
-  assert.throws(() => r.find('no-such-ref'), /git log failed/)
+  assert.throws(() => r.find('origin/main', 'f'.repeat(40)), /git rev-list failed/)
+  assert.throws(() => r.find('no-such-ref'), /git rev-list failed/)
 })
 
 test('sources that are missing, broken, or give no key, name or report are unusable, with a reason', t => {
@@ -181,13 +330,32 @@ test('sources that are missing, broken, or give no key, name or report are unusa
     [/runWords must be a whole number/, doc({ reports: { dirs: ['reports'], runWords: 0 } })],
     [/keys\[0\]\.files\[0\] matches no file/, doc({ keys: [{ label: 'k', files: ['no/*'] }] })],
     [/label is printed, but holds/, doc({ keys: [{ label: `of ${NAME}`, files: ['keys/*'] }] })],
-    [/hold no key$/, r => r.secret({ 'keys/a.key': '{}', 'keys/b.key': '\n' })],
+    [/model key file 1 holds no key$/, r => r.secret({ 'keys/a.key': '{}' })],
+    [/model key file 2 holds no key$/, r => r.secret({ 'keys/b.key': '' })],
+    [/model key file 2 holds no key$/, r => r.secret({ 'keys/b.key': 'SERVICE_TOKEN=\n' })],
+    [
+      /label is printed, but holds/,
+      r => (
+        r.secret({ 'keys/a.key': '' }),
+        doc({ keys: [{ label: `of ${NAME}`, files: ['keys/*'] }] })(r)
+      ),
+    ],
     [/"names" cannot be read \(ENOENT\)/, r => r.secret({ 'names.txt': null })],
     [/"names" holds no name/, r => r.secret({ 'names.txt': '# none\n' })],
     [/reports\.dirs\[0\] cannot be read \(ENOENT\)/, doc({ reports: { dirs: ['gone'] } })],
     [/reports\.dirs\[0\] holds no report text/, r => r.secret({ 'reports/case/one.md': '' })],
   ]
   for (const [expected, change] of cases) assert.match(reason(change), expected)
+})
+
+test('a report folder is read while people edit it: a link to nothing is skipped, a folder without text is not', t => {
+  const r = pushRig(t)
+  symlinkSync('someone@host.1234:1700000000', join(r.root, 'secret', 'reports', '.#one.md'))
+  const commit = r.commit({ 'a.md': `${PARAGRAPH.join('\n')}\n` })
+  assert.deepEqual(r.find(), [{ commit, path: 'a.md', line: 1, ...REPORT }])
+  r.secret({ 'reports/case/one.md': null })
+  const loaded = loadPrivateSources(r.env)
+  assert.match(loaded.kind === 'unusable' ? loaded.reason : '', /holds no report text/)
 })
 
 /* ---- Text of a report: why a run is 12 words with 3 rarely used ones by default ---- */
@@ -279,274 +447,9 @@ test('a run that main already holds does not count, nor one of common words or o
   assert.deepEqual(r.find(), [])
 })
 
-/* ---- The doors ---- */
+/* ---- Provider shapes ---- */
 
 const SCRIPTS = resolve(import.meta.dirname, '..', 'scripts')
-const BRANCH = 'agents/work'
-const MANIFEST = { 'scripts/kernel-manifest.json': '{"version":1,"files":[]}\n' }
-
-/** A way to make the sources unusable, and the reason the doors give. */
-const FAULTS: readonly (readonly [RegExp, Files])[] = [
-  [/it cannot be read \(ENOENT\)/, { 'sources.json': null }],
-  [/it is not valid JSON/, { 'sources.json': `{"${KEY}` }],
-  [/hold no key/, { 'keys/a.key': '', 'keys/b.key': '' }],
-  [/"names" holds no name/, { 'names.txt': '' }],
-  [/holds no report text/, { 'reports/case/one.md': '' }],
-]
-
-/** Everything written below `dir`, as one text. */
-const written = (dir: string): string =>
-  readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter(e => e.isFile())
-    .map(e => readFileSync(join(e.parentPath, e.name), 'utf8'))
-    .join('\n')
-
-/** The rig with a state directory, this host as its train host, and an environment no real state leaks into. */
-function doorRig(t: TestContext) {
-  const r = pushRig(t, MANIFEST)
-  const state = join(r.root, 'state')
-  mkdirSync(state)
-  seedThisHostTrainRecord(state)
-  const env = {
-    ...Object.fromEntries(Object.entries(r.gitEnv).filter(([k]) => !/^_?KOVO_|^NODE_TEST/.test(k))),
-    ...r.env,
-    ...{ HOME: r.root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state },
-    ...{ KOVO_TMPDIR: join(r.root, 'tmp'), KOVO_POOL_OFF: '1', KOVO_NO_REMOTE_SYNC: '1' },
-    KOVO_MERGE_LOCK_DIR: join(state, 'merge.lock'),
-  }
-  // The in-process callers read `process.env`.
-  const saved = { ...process.env }
-  Object.assign(process.env, r.env, { KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state })
-  t.after(() => void (process.env = saved))
-  /** A branch whose first commit holds `files` and whose second deletes them again. */
-  const addedAndDeleted = (files: Files) => {
-    r.git('checkout', '-q', '-B', BRANCH, 'main')
-    const first = r.commit({ ...files, 'kept.txt': 'kept\n' })
-    const head = r.commit(Object.fromEntries(Object.keys(files).map(f => [f, null])))
-    r.git('checkout', '-q', 'main')
-    return { first, head }
-  }
-  const run = (cmd: string, args: string[], over: Record<string, string> = {}) => {
-    const p = spawnSync(cmd, args, { cwd: r.repo, encoding: 'utf8', env: { ...env, ...over } })
-    return { status: p.status, out: p.stdout + p.stderr }
-  }
-  return { ...r, state, run, addedAndDeleted }
-}
-
-test('enqueue refuses a branch before any check, and no flag turns that off', t => {
-  const r = doorRig(t)
-  const enqueue = (over: Record<string, string>, ...flags: string[]) =>
-    r.run(
-      process.execPath,
-      [join(SCRIPTS, 'lib/merge-train-queue.mjs'), 'enqueue', '--branch', BRANCH, ...flags],
-      over,
-    )
-  const pushes = { KOVO_PUSH_HOST: '1' }
-  const { first } = r.addedAndDeleted({
-    'src/a.ts': `// ${PARAGRAPH.join('\n// ')}\nconst k = '${KEY}'\n`,
-    [`${NAME}.md`]: 'x\n',
-  })
-  for (const flags of [[], ['--skip-check'], ['--preflight-verified', '--skip-preflight-review']]) {
-    const p = enqueue(pushes, ...flags)
-    assert.equal(p.status, 1, p.out)
-    assert.match(p.out, /ENQUEUE_REFUSED_PRIVATE_CONTENT/)
-    const at = `commit ${first.slice(0, 12)}`
-    assert.ok(p.out.includes(`${at} (name withheld): name (private app name)`), p.out)
-    assert.ok(p.out.includes(`${at} src/a.ts:1: report (report text)`), p.out)
-    assert.ok(p.out.includes(`${at} src/a.ts:3: key (model key file 1)`), p.out)
-    assert.match(p.out, /Rewrite the history .* a later commit that deletes it is not enough/)
-    assert.match(p.out, /Replace a real key by a new one first; it counts as leaked only once/)
-    assert.doesNotMatch(p.out, /PRE_ENQUEUE/, 'no check was placed')
-    assertNothingPrivate(p.out)
-  }
-  const queued = () => {
-    const file = join(r.state, 'merge-train-queue.json')
-    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).entries.length : 0
-  }
-  assert.equal(queued(), 0)
-  assertNothingPrivate(written(r.state))
-
-  const wrong = enqueue({ KOVO_PUSH_HOST: 'yes' }, '--skip-check')
-  assert.deepEqual([wrong.status, queued()], [75, 0], wrong.out)
-  // Not the host that pushes: the sources are not even looked for, and the entry says so in one line.
-  const elsewhere = enqueue({ KOVO_PRIVATE_SOURCES: '/nowhere' }, '--skip-check')
-  assert.deepEqual([elsewhere.status, queued()], [0, 1], elsewhere.out)
-  assert.equal(elsewhere.out.match(/only the public checks ran/g)?.length, 1)
-})
-
-test('enqueue on the host that pushes refuses without usable sources, and takes a clean branch', t => {
-  for (const [reason, change] of FAULTS) {
-    const r = doorRig(t)
-    r.addedAndDeleted({ 'src/a.ts': 'a\n' })
-    const argv = [join(SCRIPTS, 'lib/merge-train-queue.mjs'), 'enqueue', '--branch', BRANCH]
-    const enqueue = () =>
-      r.run(process.execPath, [...argv, '--skip-check'], { KOVO_PUSH_HOST: '1' })
-    if (reason === FAULTS[0]![0]) {
-      const clean = enqueue()
-      assert.equal(clean.status, 0, clean.out)
-      assert.match(clean.out, /PUBLIC_PUSH_GUARD .* clean \(\d+ key values of 2 files, 2 names, /)
-      r.git(
-        'branch',
-        '-f',
-        BRANCH,
-        r.git('commit-tree', `${BRANCH}^{tree}`, '-p', BRANCH, '-m', 'n'),
-      )
-    }
-    r.secret(change)
-    const p = enqueue()
-    assert.equal(p.status, 75, p.out)
-    assert.match(p.out, reason)
-    assertNothingPrivate(p.out)
-  }
-})
-
-/** The train's publisher on the rig's repository; `land` fast-forwards the local main as merge-batch does. */
-function publisher(r: ReturnType<typeof doorRig>) {
-  const said: string[] = []
-  const say = (l: string) => void said.push(l)
-  const at = { repo: r.repo, base: 'main', stateDir: r.state, push: true, timeoutMs: 60_000 }
-  const pub = createLandingPublisher({
-    ...{ ...at, now: Date.now, say, warn: say, startSync: () => {}, onLanded: () => {} },
-    run: defaultRunHook,
-    revParse: ref => r.git('rev-parse', ref),
-    isAncestor: (a, b) =>
-      spawnSync('git', ['merge-base', '--is-ancestor', a, b], { cwd: r.repo }).status === 0,
-  })
-  const land = (sha: string, branches: string[]) =>
-    pub.land({ group: 1, sha, branches, passedAt: Date.now() }, stage => {
-      if (stage !== 'prepare') r.git('merge', '-q', '--ff-only', sha)
-      return { ok: true } as never
-    })
-  const finish = () =>
-    pub.finish(r.git('rev-parse', 'main'), { repo: r.repo, base: 'main' }, { warn: say })
-  return { land, finish, said }
-}
-
-test('a landing with private content is refused like push protection, under its own reason', t => {
-  const r = doorRig(t)
-  const before = r.originHead()
-  const { head, first } = r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
-  const p = publisher(r)
-  const refused = p.land(head, [BRANCH, 'agents/other'])
-  assert.equal(refused.kind, 'content_refused')
-  const incident = readLandingPushIncident(r.state)
-  assert.equal(incident?.reason, 'private_content')
-  assert.ok(
-    incident.detail.includes(`commit ${first.slice(0, 12)} src/a.ts:1: key`),
-    incident.detail,
-  )
-  assert.equal(r.originHead(), before)
-  assertNothingPrivate([JSON.stringify(refused), ...p.said, written(r.state)].join('\n'))
-
-  // The split of the refused group still lands the member that is clean.
-  r.git('checkout', '-q', '-b', 'agents/other', 'main')
-  const clean = r.commit({ 'b.txt': 'b\n' })
-  r.git('checkout', '-q', 'main')
-  assert.equal(p.land(clean, ['agents/other']).kind, 'landed', p.said.join('\n'))
-  assert.equal(r.originHead(), clean)
-  assert.equal(readLandingPushIncident(r.state), null)
-})
-
-test('a landing is not pushed unchecked: every source fault is an incident, never transport', t => {
-  for (const [reason, change] of FAULTS) {
-    const r = doorRig(t)
-    const before = r.originHead()
-    const { head } = r.addedAndDeleted({ 'src/a.ts': 'a\n' })
-    r.secret(change)
-    const p = publisher(r)
-    const out = p.land(head, [BRANCH])
-    assert.ok(out.kind === 'not_published' && out.outcome.kind === 'infra_fault', out.kind)
-    assert.equal(readLandingPushIncident(r.state)?.reason, 'push_guard_fault')
-    assert.match(out.outcome.detail, reason)
-    assert.equal(r.originHead(), before)
-    assertNothingPrivate(out.outcome.detail + p.said.join('\n'))
-  }
-})
-
-test('the catch-up push at the end of a run goes through the same check', t => {
-  const r = doorRig(t)
-  const before = r.originHead()
-  r.commit({ 'src/a.ts': `${KEY}\n` })
-  const p = publisher(r)
-  assert.equal(p.finish().push, 'failed')
-  assert.equal(readLandingPushIncident(r.state)?.reason, 'private_content')
-  assert.equal(r.originHead(), before)
-  assertNothingPrivate(p.said.join('\n') + written(r.state))
-
-  r.git('reset', '-q', '--hard', 'origin/main')
-  const clean = r.commit({ 'src/b.ts': 'b\n' })
-  assert.equal(publisher(r).finish().push, 'ok')
-  assert.equal(r.originHead(), clean)
-})
-
-test('the CI healer pushes through the same check', t => {
-  const heal = (r: ReturnType<typeof doorRig>) => {
-    const real = (cmd: string, args: string[], o: { cwd?: string } = {}) => {
-      if (cmd !== 'git') return { code: 0, stdout: '{"status":"MERGED"}', stderr: '' }
-      const p = spawnSync(cmd, args, { cwd: o.cwd, encoding: 'utf8', env: r.gitEnv })
-      return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr }
-    }
-    const notes: string[] = []
-    const note = (...a: unknown[]) => void notes.push(JSON.stringify(a))
-    const tick = {
-      ...{ opts: { branch: 'main', maxAttempts: 1 }, exec: real, remote: real, env: process.env },
-      ...{ paths: { lockFile: join(r.state, 'main-red.lock') }, root: r.repo, dry: false },
-      ...{ event: note, stderr: note, base: {}, runId: '1', dossier: { headSha: r.originHead() } },
-      escalate: (reason: string) => (note(reason), { code: 2, result: { status: reason } }),
-    } as unknown as HealTick
-    const job = {
-      ...{ stream: 'work', promptFile: join(r.state, 'x.prompt.md'), priority: 'high', attempt: 1 },
-      ...{ finish: (...a: unknown[]) => (note(...a), null), defer: note, stopRedMain: note },
-    } as unknown as HealJob
-    writeFileSync(job.promptFile, 'heal\n')
-    const status = runHealJob(tick, job, 'lock-1')?.result.status
-    return { status, notes: notes.join('\n') }
-  }
-  const r = doorRig(t)
-  const before = r.originHead()
-  r.git('branch', BRANCH)
-  r.commit({ 'src/a.ts': `${KEY}\n` })
-  const refused = heal(r)
-  assert.equal(refused.status, 'private_content_after_local_merge', refused.notes)
-  assert.equal(r.originHead(), before)
-  assert.equal(readLandingPushIncident(r.state)?.reason, 'private_content')
-  assertNothingPrivate(refused.notes + written(r.state))
-
-  r.git('reset', '-q', '--hard', 'origin/main')
-  const clean = r.commit({ 'src/b.ts': 'b\n' })
-  r.secret({ 'sources.json': null })
-  assert.equal(heal(r).status, 'push_guard_fault_after_local_merge')
-  r.secret({ 'sources.json': JSON.stringify(r.sources) })
-  const healed = heal(r)
-  assert.equal(healed.status, 'HEALED', healed.notes)
-  assert.equal(r.originHead(), clean)
-})
-
-test('merge-stream.sh --push pushes through the same check', t => {
-  const r = doorRig(t)
-  const before = r.originHead()
-  const gate = ['--base', 'main', '--push', '--skip-kernel-review', '--gate-cmd', 'true']
-  const land = () => r.run('bash', [join(SCRIPTS, 'merge-stream.sh'), BRANCH, ...gate])
-  r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
-  const main = r.git('rev-parse', 'main')
-  const refused = land()
-  assert.match(refused.out, /push=failed/)
-  assert.match(refused.out, /refused before the push, private content .* never push it by hand/)
-  assert.equal(r.originHead(), before)
-  assert.equal(readLandingPushIncident(r.state)?.reason, 'private_content')
-  const log = /log=(\S+?)\)/.exec(refused.out)![1]!
-  assert.match(readFileSync(log, 'utf8'), /LANDING_PUSH_BLOCKED reason=private_content/)
-  assertNothingPrivate(refused.out + written(r.state))
-
-  r.git('reset', '-q', '--hard', main)
-  r.addedAndDeleted({ 'src/b.ts': 'b\n' })
-  const pushed = land()
-  assert.match(pushed.out, /push=ok/)
-  assert.equal(r.originHead(), r.git('rev-parse', 'main'))
-  assert.notEqual(r.originHead(), before)
-})
-
-/* ---- Provider shapes ---- */
 
 const body = (n: number) => 'aB3dE5gH'.repeat(Math.ceil(n / 8)).slice(0, n)
 /** Provider -> a key of its shape. */
@@ -621,6 +524,16 @@ test('a private key block counts by its header and body, a range without common 
   assert.deepEqual(
     found.map(f => [f.file, f.provider]),
     [['id.pem', 'pem-private-key']],
+  )
+  // A new body under a header that stood there already is a new key too.
+  const known = pushRig(t, {
+    'k.pem': `${block(['RSA', 'PRIVATE', 'KEY'].join(' ')).split('\n')[0]}\n`,
+  })
+  known.commit({ 'k.pem': block(['RSA', 'PRIVATE', 'KEY'].join(' ')) })
+  const again = providerSecretFindings({ cwd: known.repo, base: 'origin/main', head: 'HEAD' })
+  assert.deepEqual(
+    again.map(f => [f.file, f.line, f.provider]),
+    [['k.pem', 1, 'pem-private-key']],
   )
   const orphan = r.git('commit-tree', 'HEAD^{tree}', '-m', 'other root')
   const read = () => providerSecretFindings({ cwd: r.repo, base: orphan, head: 'HEAD' })

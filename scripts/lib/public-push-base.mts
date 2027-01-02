@@ -5,7 +5,7 @@
  */
 import { tokenMatcher } from './private-names.mts'
 import { RunIndex, wordsOf } from './private-report-text.mts'
-import { readTree } from './public-push-commits.mts'
+import { isBinary, readTree } from './public-push-commits.mts'
 
 /** The words of one distinct run found in a range. */
 export interface RunWords {
@@ -81,6 +81,7 @@ export function resolveAgainstBase(o: {
     }
     readTree(o.repo, o.base, onPaths, content => {
       file++
+      if (isBinary(content)) return true
       dropNames(content)
       if (open > 0) {
         const words = wordsOf(content)

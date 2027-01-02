@@ -10,3 +10,9 @@ export const PRIVATE_SOURCES = join(
   'sources.json',
 )
 process.env.KOVO_PRIVATE_SOURCES = PRIVATE_SOURCES
+
+/** The environment of a host without private sources, for a ticket whose head is made up: git has no commit to read. */
+export const withoutPrivateSources = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  KOVO_PRIVATE_SOURCES: join(PRIVATE_SOURCES, '..', 'none.json'),
+})

@@ -86,7 +86,8 @@ git checkout -q main; git clone -q --bare . "$2"; git remote add origin "$2"; gi
   }
   return {
     ...{ repo: repo!, env, sha, base, queue, run, spawn },
-    enqueue: () => enqueueBranch({ branch: BRANCH, sha, nonKernel: true }, { file: queue, env }),
+    enqueue: () =>
+      enqueueBranch({ branch: BRANCH, sha, nonKernel: true }, { file: queue, env, repo }),
     main: () => git('rev-parse', 'main'),
     originMain: () => git('ls-remote', origin!, 'refs/heads/main').split('\t')[0],
   }

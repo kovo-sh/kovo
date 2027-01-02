@@ -19,7 +19,7 @@
  *     landing of the run is refused the same way without a push. Local landings never stack up behind a refusing origin.
  *     Every push goes through public-push.mts, which reads the new commits for private content first: a finding is the
  *     incident `private_content` (content, like push protection), a check that could not run `push_guard_fault` (an
- *     outage of this host, dated like a transport outage).
+ *     outage of this host, dated like a transport outage, that never spends an attempt however long it lasts).
  *     Push protection is a verdict on one landing's content (`content_refused`), not on origin: merge-batch splits a
  *     refused group (bisect), and a landing made only of refused members still pushes behind the incident.
  *     A transport incident keeps the outage's start (`at` of its first transport refusal, never re-stamped by later
@@ -119,6 +119,8 @@ export type PushOutcome =
 
 export interface PushIo {
   readonly run: RunHook
+  /** Gate state dir: holds the landing push incident ledger (`LANDING_PUSH_INCIDENT_FILE`). */
+  readonly stateDir: string
   /** Per-child bound for the push and its follow-up fetch (`LANDING_GIT_TIMEOUT_MS` in merge-batch). */
   readonly timeoutMs: number
   readonly revParse: (ref: string) => string
@@ -132,7 +134,8 @@ export interface PushIo {
  */
 export function pushLanding(repo: string, base: string, sha: string, io: PushIo): PushOutcome {
   const o = { cwd: repo, timeoutMs: io.timeoutMs }
-  const push = pushPublic({ ...o, repo, branch: base, sha, run: io.run, env: process.env })
+  const { run, stateDir } = io
+  const push = pushPublic({ ...o, repo, branch: base, sha, stateDir, run, env: process.env })
   if (push.kind === 'refused') return { kind: 'failed', reason: push.reason, block: push.block }
   const p = push.result
   if (p.status === 0) return { kind: 'pushed' }
@@ -146,7 +149,10 @@ export function pushLanding(repo: string, base: string, sha: string, io: PushIo)
     return { kind: 'failed', reason: `${why}; fetch ${fetchWhy}`, block }
   }
   const originTip = io.revParse(tracking)
-  if (originTip === sha) return { kind: 'pushed' }
+  if (originTip === sha) {
+    clearLandingPushIncident(stateDir) // the push went through after all
+    return { kind: 'pushed' }
+  }
   if (!originTip || io.isAncestor(originTip, sha)) return { kind: 'failed', reason: why, block }
   return { kind: 'rejected', originTip }
 }
@@ -185,6 +191,8 @@ export function spawnRemoteSync(
 export interface HookOpts {
   readonly repo: string
   readonly base: string
+  /** Gate state dir of the push incident ledger. */
+  readonly stateDir: string
   readonly push?: boolean
   readonly syncWarmFarm?: boolean
 }
@@ -204,7 +212,7 @@ export interface HookOutcome {
 
 /** Pushes the local <base> to origin; null: origin has it. */
 function catchUpPush(
-  { repo, base }: HookOpts,
+  { repo, base, stateDir }: HookOpts,
   run: RunHook,
   timeoutMs: number,
 ): { readonly block: PushBlockReason; readonly detail: string } | null {
@@ -212,7 +220,7 @@ function catchUpPush(
   const sha = gitOutput(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${base}^{commit}`])
   if (sha === null)
     return { block: 'push_guard_fault', detail: `${failed}: no local branch ${base}` }
-  const push = pushPublic({ repo, branch: base, sha, run, timeoutMs, env: process.env })
+  const push = pushPublic({ repo, branch: base, sha, stateDir, run, timeoutMs, env: process.env })
   if (push.kind === 'refused') return { block: push.block, detail: `${failed}: ${push.reason}` }
   const p = push.result
   if (p.status === 0) return null
@@ -268,8 +276,6 @@ export interface Landing {
 
 export interface PublisherIo extends PushIo {
   readonly repo: string
-  /** Gate state dir: holds the landing push incident ledger (`LANDING_PUSH_INCIDENT_FILE`). */
-  readonly stateDir: string
   readonly base: string
   /** --push in effect (never on --dry-run). */
   readonly push: boolean
@@ -360,12 +366,13 @@ export function createLandingPublisher(io: PublisherIo) {
     }
   }
   /**
-   * An outage past `outageMaxMs` stops being a free re-queue: the landing is a violation (spends a re-queue attempt,
-   * so tickets end terminal instead of cycling through gates forever), said once and ledgered on the incident.
+   * An outage of origin past `outageMaxMs` stops being a free re-queue: the landing is a violation (spends a re-queue
+   * attempt, so tickets end terminal instead of cycling through gates forever), said once and ledgered on the incident.
+   * A check of ours that gave no verdict never ends like that: it says nothing about any branch.
    */
   const exhausted = (i: LandingPushIncident): LandingPushIncident | null => {
     const ageMs = io.now() - Date.parse(i.at)
-    if (!(ageMs >= outageMaxMs)) return null
+    if (i.reason === 'push_guard_fault' || !(ageMs >= outageMaxMs)) return null
     const line = `${LANDING_PUSH_OUTAGE_EXHAUSTED} reason=${i.reason} base=${i.base} since=${i.at} ceiling_ms=${outageMaxMs}`
     if (!i.detail.startsWith(LANDING_PUSH_OUTAGE_EXHAUSTED)) {
       io.say(line)
@@ -460,7 +467,6 @@ export function createLandingPublisher(io: PublisherIo) {
         )
         if (ledgered) {
           const open = carried ?? blocked
-          clearLandingPushIncident(io.stateDir)
           io.say(
             `LANDING_PUSH_UNBLOCKED reason=${open?.reason ?? '-'} sha=${l.sha} (landing reached origin)`,
           )
@@ -474,7 +480,7 @@ export function createLandingPublisher(io: PublisherIo) {
       if (!io.push || pushed?.kind === 'pushed') io.onLanded({ branches: l.branches, sha: l.sha })
     },
     /** End-of-run housekeeping over the final landed base. */
-    finish(finalSha: string, opts: HookOpts, deps: HookDeps): HookOutcome {
+    finish(finalSha: string, opts: Omit<HookOpts, 'stateDir'>, deps: HookDeps): HookOutcome {
       if (syncedSha !== finalSha) io.startSync()
       // Nothing to catch up when the final local base is contained in the last pushed landing (a lagging follow);
       // never push past an open incident of this run.
@@ -486,7 +492,7 @@ export function createLandingPublisher(io: PublisherIo) {
       const onPushFailed = (f: { block: PushBlockReason; detail: string }) =>
         void block({ sha: finalSha, branches: [] }, f.block, f.detail)
       const out = runPostLandingHooks(
-        { ...opts, push: catchUp },
+        { ...opts, stateDir: io.stateDir, push: catchUp },
         { ...deps, gitTimeoutMs: io.timeoutMs, onPushFailed },
       )
       if (blocked) return { ...out, push: 'failed' }

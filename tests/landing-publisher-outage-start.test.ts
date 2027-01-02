@@ -106,6 +106,20 @@ test('a transport outage carried across runs still ages from its own first refus
   assert.equal(readLandingPushIncident(dir)?.at, first)
 })
 
+test('a check of ours that could not run spends no attempt, however long it has been so', t => {
+  const dir = stateDirWith(incident('push_guard_fault', NOW - 2 * HOUR_MS))
+  const sources = process.env.KOVO_PRIVATE_SOURCES
+  process.env.KOVO_PRIVATE_SOURCES = join(dir, 'none.json')
+  t.after(() => void (process.env.KOVO_PRIVATE_SOURCES = sources))
+  const { pub, said } = publisher(dir, 'ok')
+  for (const branches of [['agents/x'], ['agents/y']]) {
+    const out = pub.land({ ...landing, branches }, ff)
+    assert.ok(out.kind === 'not_published' && out.outcome.kind === 'infra_fault', out.kind)
+  }
+  assert.ok(!said.some(l => l.startsWith(LANDING_PUSH_OUTAGE_EXHAUSTED)), said.join('\n'))
+  assert.equal(readLandingPushIncident(dir)?.reason, 'push_guard_fault')
+})
+
 test('a successful push clears a carried incident', () => {
   const dir = stateDirWith(incident('push_protection', NOW - 2 * HOUR_MS))
   const { pub, said } = publisher(dir, 'ok')

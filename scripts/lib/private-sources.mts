@@ -11,20 +11,26 @@
  *
  *   - a path is absolute, starts with `~/`, or is relative to this file; `files` are globs (`*` skips dot files);
  *   - `label` is printed with a finding ("model key file 3"), so it must not say anything private;
- *   - `names`: one name per line, `common: <name>` for a plain English word (private-names.mts `readNameList`);
+ *   - `names`: one name per line, `common: <name>` for a plain English word (private-names.mts `readNameList`). Write a
+ *     name in its parts (`zork-quux` or `Zork Quux`): it is then found with any joint, in camel case and as one word. A
+ *     name in one part (`zorkquux`) is NOT found as `ZorkQuux`, on purpose: two words of camel-case code that together
+ *     spell a product's name are not that product;
  *   - `runWords` / `rareWords` (optional): how many consecutive words make a run, and how many of them must be rarely
  *     used ones (public-push-guard.mts; the defaults are argued in tests/public-push-guard.test.ts).
  *
  * Everything is read again for every check and compared in memory; nothing derived from it is written to disk. A source
- * that cannot be read, or gives nothing, makes the whole file unusable: no check ever runs with a part of it. A reason
- * names the field and the error code only, because a path itself may be private.
+ * that cannot be read, or gives nothing, makes the whole file unusable: no check ever runs with a part of it. So does one
+ * credential file without a key (private-keys.mts says what counts); only a file that is gone from a report folder when
+ * it is read, or a link to nothing there, is skipped, because people edit those folders all day. A reason names the
+ * field, or the label and number of the credential file, and the error code only, because a path itself may be private.
  */
-import { globSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { globSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { KeyIndex, keyValues } from './private-keys.mts'
 import { type NameMatcher, readNameList, tokenMatcher } from './private-names.mts'
 import { RunIndex, type Words, keepWords, wordsOf } from './private-report-text.mts'
+import { isBinary } from './public-push-commits.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -131,25 +137,39 @@ function readable<T>(at: string, read: () => T): T {
   }
 }
 
-/** Every file below `dir`, symbolic links followed once. */
-function filesBelow(dir: string, seen: Set<string>): string[] {
+/** `read()` of something in a folder people edit; nothing when it is gone by now, or a link to nothing. */
+function unlessGone<T>(read: () => T[]): T[] {
+  try {
+    return read()
+  } catch (err) {
+    if (['ENOENT', 'ELOOP'].includes((err as NodeJS.ErrnoException).code ?? '')) return []
+    throw err
+  }
+}
+
+/** The content of every file below `dir`, symbolic links followed once. */
+function contentsBelow(dir: string, seen: Set<string>): Buffer[] {
   const real = realpathSync(dir)
   if (seen.has(real)) return []
   seen.add(real)
   return readdirSync(real)
     .filter(name => name !== '.git')
     .sort()
-    .flatMap(name => {
-      const path = join(real, name)
-      const at = statSync(path)
-      return at.isDirectory() ? filesBelow(path, seen) : at.isFile() ? [path] : []
-    })
+    .flatMap(name =>
+      unlessGone(() => {
+        const path = join(real, name)
+        const at = statSync(path)
+        if (at.isDirectory()) return contentsBelow(path, seen)
+        return at.isFile() ? [readFileSync(path)] : []
+      }),
+    )
 }
 
 function loadKeys(file: SourcesFile, pathOf: (p: string) => string) {
   const values = new Map<string, string>()
   let files = 0
-  let without = 0
+  /** The first credential file that gave no key; told once no label can hold private content. */
+  let unusable: Unusable | null = null
   file.keys.forEach(({ label, files: globs }, i) => {
     const paths = globs.flatMap((glob, j) => {
       const at = `keys[${i}].files[${j}]`
@@ -159,17 +179,21 @@ function loadKeys(file: SourcesFile, pathOf: (p: string) => string) {
     })
     for (const [n, path] of [...new Set(paths)].entries()) {
       const name = `${label} ${n + 1}`
-      const found = keyValues(readable(name, () => readFileSync(path, 'utf8')))
       files++
-      if (found.length === 0) without++
-      for (const v of found) if (!values.has(v)) values.set(v, name)
+      try {
+        const found = keyValues(readable(name, () => readFileSync(path, 'utf8')))
+        if (found.length === 0) throw new Unusable(`${name} holds no key`)
+        for (const v of found) if (!values.has(v)) values.set(v, name)
+      } catch (err) {
+        if (!(err instanceof Unusable)) throw err
+        unusable ??= err
+      }
     }
   })
-  if (values.size === 0) throw new Unusable('the credential files hold no key')
-  const empty = without ? ` (${without} without a key)` : ''
   return {
     index: new KeyIndex(values),
-    told: `${values.size} key values of ${files} files${empty}`,
+    told: `${values.size} key values of ${files} files`,
+    unusable: unusable as Unusable | null,
   }
 }
 
@@ -177,11 +201,9 @@ function loadReports(file: SourcesFile, pathOf: (p: string) => string) {
   let binary = 0
   const texts = file.reports.dirs.flatMap((dir, i): Words[] => {
     const at = `reports.dirs[${i}]`
-    const contents = readable(at, () =>
-      filesBelow(pathOf(dir), new Set()).map(p => readFileSync(p)),
-    )
+    const contents = readable(at, () => contentsBelow(pathOf(dir), new Set()))
     const words = contents
-      .filter(c => !c.includes(0) || (binary++, false))
+      .filter(c => !isBinary(c) || (binary++, false))
       .map(c => keepWords(wordsOf(c)))
     if (!words.some(w => w.count >= file.reports.runWords))
       throw new Unusable(`${at} holds no report text`)
@@ -190,6 +212,18 @@ function loadReports(file: SourcesFile, pathOf: (p: string) => string) {
   const skipped = binary ? ` (${binary} binary files not read)` : ''
   const runs = new RunIndex(file.reports.runWords, texts)
   return { runs, told: `${runs.size} report runs of ${texts.length} files${skipped}` }
+}
+
+/** Is there a sources file on this host, usable or not? */
+export function hasPrivateSources(env: Env): boolean {
+  try {
+    return (
+      lstatSync(resolveKovoStatePath('privateSources', env), { throwIfNoEntry: false }) !==
+      undefined
+    )
+  } catch {
+    return true // something is there that cannot be looked at: loading it says what
+  }
 }
 
 /** The private content of this host, read now. */
@@ -211,6 +245,7 @@ export function loadPrivateSources(env: Env): LoadedSources {
     for (const [i, { label }] of file.keys.entries())
       if (match(Buffer.from(label)).length || keys.index.find(Buffer.from(label)).length)
         throw new Unusable(`keys[${i}].label is printed, but holds private content`)
+    if (keys.unusable) throw keys.unusable
     const { runs, told } = loadReports(file, pathOf)
     const sources = {
       keys: keys.index,
@@ -221,6 +256,6 @@ export function loadPrivateSources(env: Env): LoadedSources {
     return { kind: 'loaded', sources }
   } catch (err) {
     if (!(err instanceof Unusable)) throw err
-    return { kind: 'unusable', reason: `private sources file ${at}: ${err.message}` }
+    return { kind: 'unusable', reason: `the private sources file of this host: ${err.message}` }
   }
 }

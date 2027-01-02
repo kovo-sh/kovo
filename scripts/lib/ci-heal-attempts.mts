@@ -20,6 +20,7 @@ import {
   mergeArgvFor,
   runHealJob,
   stopOnRedLock,
+  stopUnpushable,
 } from './ci-heal-job.mts'
 import { buildHealPrompt } from './ci-heal-prompt.mts'
 import { healLockGate } from './ci-heal-red-lock-gate.mts'
@@ -30,6 +31,9 @@ import { writeGeneratedBrief } from './log-redact.mts'
 const HANDED_OFF: ReadonlySet<string> = new Set(['merged', 'enqueued'])
 /** What a shell runs for the push `runHealJob` does itself (public-push.mts). */
 const PUSH_CLI = 'scripts/lib/public-push-cli.mts'
+
+/** Outcome of a job whose landing could not be checked for private content (`HealJob.defer`). */
+const UNCHECKED = 'private_check_deferred'
 
 type SettledFix = Exclude<OwnedFix, { status: 'running' }>
 
@@ -71,7 +75,7 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
   const priority = 'normal' // GitHub red never locks main: the bounded heal attempts land at normal merge priority
   while (state.consecutive < opts.maxAttempts) {
     const attempt = state.consecutive + 1
-    const blocked = lockGateStop(attempt)
+    const blocked = lockGateStop(attempt) ?? stopUnpushable(tick, attempt, waiveLock)
     if (blocked) return blocked
     const promptFile = join(paths.promptDir, `ci-heal-${runId}-attempt${attempt}.prompt.md`)
     mkdirSync(paths.promptDir, { recursive: true })
@@ -133,11 +137,17 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
       return null
     }
     // An infra deferral refunds the attempt ONCE per (run, attempt) ledger record; a repeat consumes it (-> escalate).
+    // One for want of the private content check judged nothing: it always refunds, and is no such record.
     const refunded = rs.attempts.some(
-      a => a !== rec && a.n === attempt && String(a.outcome).endsWith('_deferred'),
+      a =>
+        a !== rec &&
+        a.n === attempt &&
+        String(a.outcome).endsWith('_deferred') &&
+        a.outcome !== UNCHECKED,
     )
     const defer: HealJob['defer'] = (stage, r, verdict, reason = verdict.detail) => {
-      if (!refunded) state.consecutive = Math.max(0, state.consecutive - 1)
+      if (!refunded || stage === 'private_check')
+        state.consecutive = Math.max(0, state.consecutive - 1)
       finish(`${stage}_deferred`, {
         ...dispatchFailure(r),
         fault: verdict.fault,
@@ -161,7 +171,7 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
   // (c) attempts exhausted: ONE owned fix job per run (critical, same dispatch path), its owner recorded in
   // ci-heal-state. Escalate only once that job failed or its owner died; never while the owner is alive.
   function ownedFixOrEscalate(): HealOutcome {
-    const blocked = lockGateStop('owned')
+    const blocked = lockGateStop('owned') ?? stopUnpushable(tick, 'owned', waiveLock)
     if (blocked) return blocked
     const exhausted = `max_attempts_exhausted(${opts.maxAttempts})`
     const prior = rs.ownedFix
@@ -235,7 +245,9 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
     // A dispatch-infra deferral restarts the owned job next tick ONCE; a repeat settles it failed (-> escalate).
     const defer: HealJob['defer'] = (stage, r, verdict, reason = verdict.detail) => {
       const extra = { ...dispatchFailure(r), fault: verdict.fault, reason }
-      if (prior?.status === 'deferred') return settle('failed', `${stage}_deferred_twice`, extra)
+      const again = prior?.status === 'deferred' && !prior.detail.startsWith(UNCHECKED)
+      if (again && stage !== 'private_check')
+        return settle('failed', `${stage}_deferred_twice`, extra)
       settle('deferred', `${stage}_deferred`, extra)
       return {
         code: EXIT.OK,

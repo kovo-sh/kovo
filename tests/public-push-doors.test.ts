@@ -1,0 +1,299 @@
+/**
+ * The doors of the push guard (scripts/lib/public-push-guard.mts; what it finds: public-push-guard.test.ts): every way
+ * into the merge train's queue, and every caller that pushes to origin (landing, catch-up, CI healer, `merge-stream.sh
+ * --push`). Real git repositories, processes and bare origins, with made-up keys, names and reports. No output and no
+ * ledger may hold a matched value.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import type { HealJob, HealTick } from '../scripts/lib/ci-heal-job.mts'
+import { runHealJob } from '../scripts/lib/ci-heal-job.mts'
+import { readLandingPushIncident } from '../scripts/lib/merge-batch-push-incident.mts'
+import { DEFAULT_LANDING } from '../scripts/lib/merge-batch-ticket-landing.mts'
+import { createDagMergeTrain } from '../scripts/lib/merge-train-dag-train.mts'
+import { BRANCH, doorRig, publisher, queuedIn, written } from './helpers/private-push-doors.ts'
+import {
+  type Files,
+  KEY,
+  NAME,
+  PARAGRAPH,
+  assertNothingPrivate,
+} from './helpers/private-push-rig.ts'
+
+const SCRIPTS = resolve(import.meta.dirname, '..', 'scripts')
+
+/** A way to make the sources unusable, and the reason the doors give. */
+const FAULTS: readonly (readonly [RegExp, Files])[] = [
+  [/it cannot be read \(ENOENT\)/, { 'sources.json': null }],
+  [/it is not valid JSON/, { 'sources.json': `{"${KEY}` }],
+  [/model key file 2 holds no key/, { 'keys/b.key': '' }],
+  [/"names" holds no name/, { 'names.txt': '' }],
+  [/holds no report text/, { 'reports/case/one.md': '' }],
+]
+
+test('enqueue refuses a branch before any check, and no flag turns that off', t => {
+  const r = doorRig(t)
+  const enqueue = (over: Record<string, string>, ...flags: string[]) =>
+    r.run(
+      process.execPath,
+      [join(SCRIPTS, 'lib/merge-train-queue.mjs'), 'enqueue', '--branch', BRANCH, ...flags],
+      over,
+    )
+  const { first } = r.addedAndDeleted({
+    'src/a.ts': `// ${PARAGRAPH.join('\n// ')}\nconst k = '${KEY}'\n`,
+    [`${NAME}.md`]: 'x\n',
+  })
+  for (const flags of [[], ['--skip-check'], ['--preflight-verified', '--skip-preflight-review']]) {
+    const p = enqueue({}, ...flags)
+    assert.equal(p.status, 1, p.out)
+    assert.match(p.out, /ENQUEUE_REFUSED_PRIVATE_CONTENT/)
+    const at = `commit ${first.slice(0, 12)}`
+    assert.ok(p.out.includes(`${at} (name withheld): name (private app name)`), p.out)
+    assert.ok(p.out.includes(`${at} src/a.ts:1: report (report text)`), p.out)
+    assert.ok(p.out.includes(`${at} src/a.ts:3: key (model key file 1)`), p.out)
+    assert.match(p.out, /Rewrite the history .* a later commit that deletes it is not enough/)
+    assert.match(p.out, /Replace a real key by a new one first; it counts as leaked only once/)
+    assert.doesNotMatch(p.out, /PRE_ENQUEUE/, 'no check was placed')
+    assertNothingPrivate(p.out)
+  }
+  const queued = () => queuedIn(r.state)
+  assert.equal(queued(), 0)
+  assertNothingPrivate(written(r.state))
+
+  // No sources file at its place: this host does not check, and the entry says so in one line.
+  const elsewhere = enqueue({ KOVO_PRIVATE_SOURCES: '/nowhere' }, '--skip-check')
+  assert.deepEqual([elsewhere.status, queued()], [0, 1], elsewhere.out)
+  assert.equal(elsewhere.out.match(/only the public checks ran/g)?.length, 1)
+})
+
+test('enqueue refuses on a host whose sources file is there and broken, and takes a clean branch', t => {
+  for (const [reason, change] of FAULTS.slice(1)) {
+    const r = doorRig(t)
+    r.addedAndDeleted({ 'src/a.ts': 'a\n' })
+    const argv = [join(SCRIPTS, 'lib/merge-train-queue.mjs'), 'enqueue', '--branch', BRANCH]
+    const enqueue = () => r.run(process.execPath, [...argv, '--skip-check'])
+    if (reason === FAULTS[1]![0]) {
+      const clean = enqueue()
+      assert.equal(clean.status, 0, clean.out)
+      assert.match(clean.out, /PUBLIC_PUSH_GUARD .* clean \(\d+ key values of 2 files, 2 names, /)
+      r.git(
+        'branch',
+        '-f',
+        BRANCH,
+        r.git('commit-tree', `${BRANCH}^{tree}`, '-p', BRANCH, '-m', 'n'),
+      )
+    }
+    r.secret(change)
+    const p = enqueue()
+    assert.equal(p.status, 75, p.out)
+    assert.match(p.out, reason)
+    assertNothingPrivate(p.out)
+  }
+})
+
+test('what enqueue compares with is what origin has, not local main', t => {
+  const r = doorRig(t)
+  const argv = [join(SCRIPTS, 'lib/merge-train-queue.mjs'), 'enqueue', '--branch', BRANCH]
+  r.commit({ 'old.ts': `${KEY}\n` })
+  r.addedAndDeleted({ 'a.txt': 'a\n' })
+  const p = r.run(process.execPath, [...argv, '--skip-check'])
+  assert.equal(p.status, 75, p.out)
+  assert.match(p.out, /UNCHECKED .* local main itself holds private content that origin does not/)
+  assert.equal(queuedIn(r.state), 0)
+  assertNothingPrivate(p.out)
+})
+
+test('a branch the dispatcher queues in its own process is checked too; a check that cannot run is no verdict', async t => {
+  const r = doorRig(t)
+  const said: string[] = []
+  const train = createDagMergeTrain({
+    ...{ repo: r.repo, env: process.env, lockTimeoutMs: 30, lockPollMs: 10 },
+    say: l => void said.push(l),
+  })
+  const enqueue = () => {
+    const landing = DEFAULT_LANDING
+    return train.enqueue(BRANCH, { stream: 'work', preflightVerified: true, drum: null, landing })
+  }
+  r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
+  const refused = await enqueue()
+  assert.equal(refused.status, 'DROPPED', refused.line)
+  assert.match(refused.line, /ENQUEUE_REFUSED_PRIVATE_CONTENT .*src\/a\.ts:1: key/s)
+  assert.equal(queuedIn(r.state), 0)
+
+  r.addedAndDeleted({ 'src/b.ts': 'b\n' })
+  r.secret({ 'keys/b.key': '' })
+  const ledger = written(r.state)
+  const unchecked = await enqueue()
+  assert.equal(unchecked.status, 'LOCK_TIMEOUT', unchecked.line)
+  assert.match(said.join('\n'), /MERGE_ENQUEUE_UNCHECKED .*model key file 2 holds no key/)
+  assert.deepEqual([queuedIn(r.state), written(r.state)], [0, ledger], 'nothing is held against it')
+  assertNothingPrivate(said.join('\n') + written(r.state))
+})
+
+test('a landing with private content is refused like push protection, under its own reason', t => {
+  const r = doorRig(t)
+  const before = r.originHead()
+  const { head, first } = r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
+  const p = publisher(r)
+  const refused = p.land(head, [BRANCH, 'agents/other'])
+  assert.equal(refused.kind, 'content_refused')
+  const incident = readLandingPushIncident(r.state)
+  assert.equal(incident?.reason, 'private_content')
+  assert.ok(
+    incident.detail.includes(`commit ${first.slice(0, 12)} src/a.ts:1: key`),
+    incident.detail,
+  )
+  assert.equal(r.originHead(), before)
+  assertNothingPrivate([JSON.stringify(refused), ...p.said, written(r.state)].join('\n'))
+
+  // The split of the refused group still lands the member that is clean.
+  r.git('checkout', '-q', '-b', 'agents/other', 'main')
+  const clean = r.commit({ 'b.txt': 'b\n' })
+  r.git('checkout', '-q', 'main')
+  assert.equal(p.land(clean, ['agents/other']).kind, 'landed', p.said.join('\n'))
+  assert.equal(r.originHead(), clean)
+  assert.equal(readLandingPushIncident(r.state), null)
+})
+
+test('a clean branch is not blamed for content that local main holds and origin does not', t => {
+  const r = doorRig(t)
+  const before = r.originHead()
+  r.commit({ 'old.ts': `${KEY}\n` })
+  const { head } = r.addedAndDeleted({ 'clean.ts': 'export {}\n' })
+  const out = publisher(r).land(head, ['agents/clean'])
+  assert.ok(out.kind === 'not_published' && out.outcome.kind === 'infra_fault', out.kind)
+  assert.match(out.outcome.detail, /local main itself holds private content/)
+  assert.equal(r.originHead(), before)
+  // A landing with a key of its own is told of that one only.
+  const own = r.addedAndDeleted({ 'own.ts': `${KEY}\n` })
+  const refused = publisher(r).land(own.head, [BRANCH])
+  assert.ok(refused.kind === 'content_refused', refused.kind)
+  assert.match(refused.note, /own\.ts:1/)
+  assert.doesNotMatch(refused.note, /old\.ts/)
+})
+
+test('a landing is not pushed unchecked: every source fault is an incident, never transport', t => {
+  for (const [reason, change] of FAULTS) {
+    const r = doorRig(t)
+    const before = r.originHead()
+    const { head } = r.addedAndDeleted({ 'src/a.ts': 'a\n' })
+    r.secret(change)
+    const p = publisher(r)
+    const out = p.land(head, [BRANCH])
+    assert.ok(out.kind === 'not_published' && out.outcome.kind === 'infra_fault', out.kind)
+    assert.equal(readLandingPushIncident(r.state)?.reason, 'push_guard_fault')
+    assert.match(out.outcome.detail, reason)
+    assert.equal(r.originHead(), before)
+    assertNothingPrivate(out.outcome.detail + p.said.join('\n'))
+  }
+})
+
+test('the catch-up push at the end of a run goes through the same check', t => {
+  const r = doorRig(t)
+  const before = r.originHead()
+  r.commit({ 'src/a.ts': `${KEY}\n` })
+  const p = publisher(r)
+  assert.equal(p.finish().push, 'failed')
+  assert.equal(readLandingPushIncident(r.state)?.reason, 'private_content')
+  assert.equal(r.originHead(), before)
+  assertNothingPrivate(p.said.join('\n') + written(r.state))
+
+  r.git('reset', '-q', '--hard', 'origin/main')
+  const clean = r.commit({ 'src/b.ts': 'b\n' })
+  assert.equal(publisher(r).finish().push, 'ok')
+  assert.equal(r.originHead(), clean)
+})
+
+test('the CI healer lands through the same check before main moves, and pushes through it', t => {
+  const r = doorRig(t)
+  const gate = ['--skip-kernel-review', '--gate-cmd', 'true']
+  const heal = () => {
+    const real = (cmd: string, args: string[], o: { cwd?: string } = {}) => {
+      if (cmd === 'node') return { code: 0, stdout: '', stderr: '' } // the heal worker: its branch is there
+      const [script, ...rest] = args
+      const argv = cmd === 'bash' ? [join(SCRIPTS, '..', script!), ...rest, ...gate] : args
+      const p = spawnSync(cmd, argv, { cwd: o.cwd, encoding: 'utf8', env: r.env })
+      return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr }
+    }
+    const notes: string[] = []
+    const note = (...a: unknown[]) => void notes.push(JSON.stringify(a))
+    const end = (status: string) => (note(status), { code: 2, result: { status } })
+    const tick = {
+      ...{ opts: { branch: 'main', maxAttempts: 1 }, exec: real, remote: real, env: r.env },
+      ...{ paths: { lockFile: join(r.state, 'main-red.lock') }, root: r.repo, dry: false },
+      ...{ event: note, stderr: note, base: {}, runId: '1', dossier: { headSha: r.originHead() } },
+      escalate: end,
+    } as unknown as HealTick
+    const job = {
+      ...{ stream: 'work', promptFile: join(r.state, 'x.prompt.md'), priority: 'high', attempt: 1 },
+      ...{ finish: (...a: unknown[]) => (note(...a), null), stopRedMain: note },
+      defer: (stage: string) => end(`deferred ${stage}`),
+    } as unknown as HealJob
+    writeFileSync(job.promptFile, 'heal\n')
+    const status = runHealJob(tick, job, `rl-${'0'.repeat(24)}`)?.result.status
+    return { status, notes: notes.join('\n') }
+  }
+  const before = r.originHead()
+  const heads = () => [r.git('rev-parse', 'main'), r.originHead()]
+  r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
+  const refused = heal()
+  assert.equal(refused.status, 'private_content', refused.notes)
+  assert.deepEqual(heads(), [before, before], 'neither main moved')
+  assert.equal(readLandingPushIncident(r.state)?.reason, 'private_content')
+
+  r.addedAndDeleted({ 'src/b.ts': 'b\n' })
+  r.secret({ 'sources.json': null })
+  const unchecked = heal()
+  assert.equal(unchecked.status, 'deferred private_check', unchecked.notes)
+  assert.deepEqual(heads(), [before, before])
+  assertNothingPrivate(refused.notes + unchecked.notes + written(r.state))
+
+  r.secret({ 'sources.json': JSON.stringify(r.sources) })
+  const healed = heal()
+  assert.equal(healed.status, 'HEALED', healed.notes)
+  const [main, origin] = heads()
+  assert.ok(main === origin && main !== before)
+  assert.equal(readLandingPushIncident(r.state), null)
+})
+
+test('merge-stream.sh --push refuses before local main moves; the next push that goes through ends the incident', t => {
+  const r = doorRig(t)
+  const before = r.originHead()
+  const gate = ['--base', 'main', '--push', '--skip-kernel-review', '--gate-cmd', 'true']
+  const land = (...how: string[]) =>
+    r.run('bash', [join(SCRIPTS, 'merge-stream.sh'), ...how, ...gate])
+  const heads = () => [r.git('rev-parse', 'main'), r.originHead()]
+  r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
+  for (const how of [[BRANCH], ['--train', BRANCH]]) {
+    const refused = land(...how)
+    assert.equal(refused.status, 1, refused.out)
+    assert.match(
+      refused.out,
+      /private content in the commits to push .* 'main' untouched, nothing pushed/,
+    )
+    assert.deepEqual(heads(), [before, before])
+    assert.equal(readLandingPushIncident(r.state)?.reason, 'private_content')
+    const log = /log=(\S+?)\)/.exec(refused.out)![1]!
+    assert.match(readFileSync(log, 'utf8'), /LANDING_PUSH_BLOCKED reason=private_content/)
+    assertNothingPrivate(refused.out + written(r.state))
+  }
+
+  // Nobody has to clean local main up: the next branch lands on it as it is.
+  r.addedAndDeleted({ 'src/b.ts': 'b\n' })
+  r.secret({ 'keys/b.key': '' })
+  for (const how of [[BRANCH], ['--train', BRANCH]]) {
+    const unchecked = land(...how)
+    assert.equal(unchecked.status, 75, unchecked.out)
+    assert.match(unchecked.out, /private content not checked, no verdict on the branch/)
+    assert.deepEqual(heads(), [before, before])
+  }
+  r.secret({ 'keys/b.key': `${KEY}\n` })
+  const pushed = land(BRANCH)
+  assert.match(pushed.out, /push=ok/)
+  const [main, origin] = heads()
+  assert.ok(main === origin && main !== before)
+  assert.equal(readLandingPushIncident(r.state), null)
+})

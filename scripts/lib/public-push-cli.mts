@@ -1,50 +1,59 @@
 /**
- * Command line of the one guarded push (public-push.mts) for shell callers (`merge-stream.sh --push`): pushes the local
- * branch to origin once its new commits are checked for private content.
+ * Command line of the one guarded push (public-push.mts) for shell callers (`merge-stream.sh --push`).
  *
- *   node scripts/lib/public-push-cli.mts --repo <dir> --branch <branch>
+ *   node scripts/lib/public-push-cli.mts --repo <dir> --branch <branch>                 pushes the local branch to origin
+ *   node scripts/lib/public-push-cli.mts --repo <dir> --branch <branch> --check <sha>   only asks whether <sha> may be
+ *                                        pushed as <branch>: before the local branch moves to it
  *
- * Exit 0 pushed, 1 git push failed, 2 usage, 3 refused by the check (ledgered like a refused landing,
- * merge-batch-push-incident.mts).
+ * Exit 0 pushed / may be pushed, 1 git push failed, 2 usage, 3 private content, 75 no verdict (the check could not run).
+ * A refusal is ledgered like a refused landing (merge-batch-push-incident.mts).
  */
 import { parseArgs } from 'node:util'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { LANDING_GIT_TIMEOUT_MS, defaultRunHook } from './merge-batch-publish.mts'
 import { formatLandingPushBlockedLine, recordPushRefusal } from './merge-batch-push-incident.mts'
-import { pushPublic } from './public-push.mts'
+import { type RefusedPush, checkPublic, pushPublic } from './public-push.mts'
 import { gitOutput } from './public-push-commits.mts'
 
 const say = (line: string) => void process.stderr.write(`public-push: ${line}\n`)
 
 function main(argv: string[]): number {
-  let values: { repo?: string; branch?: string }
+  let values: { repo?: string; branch?: string; check?: string }
   try {
-    const options = { repo: { type: 'string' }, branch: { type: 'string' } } as const
-    values = parseArgs({ args: argv, options }).values
+    const text = { type: 'string' } as const
+    values = parseArgs({ args: argv, options: { repo: text, branch: text, check: text } }).values
   } catch (err) {
     say(err instanceof Error ? err.message : String(err))
     return 2
   }
-  const { repo, branch } = values
-  if (!repo || !branch) {
-    say('usage: public-push-cli.mts --repo <dir> --branch <branch>')
+  const { repo, branch, check } = values
+  if (!repo || !branch || check === '') {
+    say('usage: public-push-cli.mts --repo <dir> --branch <branch> [--check <sha>]')
     return 2
   }
-  const sha = gitOutput(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`])
+  const ref = `${check ?? `refs/heads/${branch}`}^{commit}`
+  const sha = gitOutput(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', ref])
   if (sha === null) {
-    say(`no local branch ${branch}`)
+    say(check === undefined ? `no local branch ${branch}` : 'no such commit')
     return 1
   }
   const env = process.env
-  const timeoutMs = LANDING_GIT_TIMEOUT_MS
-  const push = pushPublic({ repo, branch, sha, run: defaultRunHook, timeoutMs, env })
-  if (push.kind === 'refused') {
-    const incident = { reason: push.block, base: branch, sha }
-    recordPushRefusal(resolveKovoStatePath('gate', env), incident, push.reason)
+  const stateDir = resolveKovoStatePath('gate', env)
+  const refuse = ({ block, reason }: RefusedPush): number => {
+    const incident = { reason: block, base: branch, sha }
+    recordPushRefusal(stateDir, incident, reason)
     say(formatLandingPushBlockedLine({ ...incident, branches: [], detail: '', at: '' }))
-    say(push.reason)
-    return 3
+    say(reason)
+    return block === 'private_content' ? 3 : 75
   }
+  const target = { repo, branch, sha, env }
+  if (check !== undefined) {
+    const refused = checkPublic(target)
+    return refused ? refuse(refused) : 0
+  }
+  const timeoutMs = LANDING_GIT_TIMEOUT_MS
+  const push = pushPublic({ ...target, stateDir, run: defaultRunHook, timeoutMs })
+  if (push.kind === 'refused') return refuse(push)
   const { status, stderr, error } = push.result
   process.stderr.write(stderr ?? '')
   if (error) say(error.message)

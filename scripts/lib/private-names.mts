@@ -7,8 +7,6 @@ import { createHash } from 'node:crypto'
 
 /** Public, fixed salt: the hashes only hide the target list from casual reading, not from a dictionary probe. */
 const SALT = 'kovo-oss-leak-guard-v1:'
-/** Rolling-hash slots in the scanner (g1/g2/g3): a target token spans at most this many `-`-joined parts. */
-const CHAIN_SLOTS = 3
 
 /** Salted SHA-256 (first 16 hex chars): the authoritative target-token test. */
 export function tokenHash(token: string): string {
@@ -42,7 +40,7 @@ function normalizeName(name: string): string {
     .toLowerCase()
 }
 
-/** Char class: 0 other, 1 lowercase/digit, 2 uppercase, 3 `-`/`_`/`.` joint. */
+/** Char class: 0 other, 1 lowercase/digit, 2 uppercase, 3 `-`/`_`/`.`/space joint. */
 const CHAR_CLASS = new Uint8Array(128)
 for (let c = 0; c < 128; c++)
   CHAR_CLASS[c] =
@@ -50,12 +48,17 @@ for (let c = 0; c < 128; c++)
       ? 1
       : c >= 65 && c <= 90
         ? 2
-        : c === 45 || c === 95 || c === 46
+        : c === 45 || c === 95 || c === 46 || c === 32
           ? 3
           : 0
 const PREFILTER_BITS = 16
 
-export type NameTargets = { readonly poly: ReadonlySet<number>; readonly sha: ReadonlySet<string> }
+export interface NameTargets {
+  readonly poly: ReadonlySet<number>
+  readonly sha: ReadonlySet<string>
+  /** Parts of the longest target: so many neighbouring words are joined. */
+  readonly parts: number
+}
 /** Every target token in a byte buffer, with its byte offset. */
 export type NameMatcher = (
   bytes: Uint8Array,
@@ -63,36 +66,37 @@ export type NameMatcher = (
 
 /**
  * Word parts are maximal ASCII alnum runs, split again at each lower/digit-to-upper camelCase step (`doneTick` is
- * `done` + `tick`; `GHub` stays whole). Consecutive parts chain across one `-`/`_`/`.` joint or a camelCase step; every
- * chain n-gram of up to CHAIN_SLOTS (3) parts, `-`-joined and lowercased, is a candidate token. One closure-free
- * pass over raw bytes (non-ASCII bytes are separators); a candidate allocates only after the prefilter bitmap and the
- * poly set both hit, and `tokenHash` confirms it.
+ * `done` + `tick`; `GHub` stays whole). Consecutive parts chain across one `-`/`_`/`.`/space joint or a camelCase step;
+ * every chain n-gram of up to `targets.parts` parts, `-`-joined and lowercased, is a candidate token, so words joined by
+ * a space only ever match a name that is listed in more than one part. One closure-free pass over raw bytes (non-ASCII
+ * bytes are separators); a candidate allocates only after the prefilter bitmap and the poly set both hit, and
+ * `tokenHash` confirms each spelling once per buffer.
  */
 export function nameMatcher(targets: NameTargets): NameMatcher {
   const bitmap = new Uint8Array(1 << (PREFILTER_BITS - 3))
   const mask = (1 << PREFILTER_BITS) - 1
   for (const h of targets.poly) bitmap[(h & mask) >>> 3]! |= 1 << (h & 7)
-  const confirm = (
-    bytes: Uint8Array,
-    start: number,
-    end: number,
-    out: Array<{ token: string; index: number }>,
-  ) => {
-    const token = normalizeName(
-      Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start).toString('latin1'),
-    )
-    if (targets.sha.has(tokenHash(token))) out.push({ token, index: start })
-  }
+  const slots = targets.parts
   return bytes => {
     const out: Array<{ token: string; index: number }> = []
-    // g1/g2/g3: poly of the last 1/2/3 chained parts, s1/s2/s3 their starts; ph/pp/ps: the open part's poly, B^len, start.
+    /** Spelling -> its token when it is a target, else null. */
+    const decided = new Map<string, string | null>()
+    const confirm = (start: number, end: number) => {
+      const spelling = Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start).toString(
+        'latin1',
+      )
+      let token = decided.get(spelling)
+      if (token === undefined) {
+        const name = normalizeName(spelling)
+        token = targets.sha.has(tokenHash(name)) ? name : null
+        decided.set(spelling, token)
+      }
+      if (token !== null) out.push({ token, index: start })
+    }
+    // grams[k] / starts[k]: poly and start of the last k chained parts; ph/pp/ps: the open part's poly, B^len, start.
+    const grams = new Uint32Array(slots + 1)
+    const starts = new Uint32Array(slots + 1)
     let chain = 0
-    let g1 = 0
-    let g2 = 0
-    let g3 = 0
-    let s1 = 0
-    let s2 = 0
-    let s3 = 0
     let ph = 0
     let pp = 1
     let ps = -1
@@ -103,30 +107,21 @@ export function nameMatcher(targets: NameTargets): NameMatcher {
       const alnum = cls === 1 || cls === 2
       const camel = alnum && ps !== -1 && cls === 2 && CHAR_CLASS[bytes[i - 1]!] === 1
       if (ps !== -1 && (!alnum || camel)) {
-        // Close the open part [ps, i) and test the 1/2/3-part n-grams ending here.
-        if (chain >= 2) g3 = (Math.imul((Math.imul(g2, POLY_BASE) + DASH) >>> 0, pp) + ph) >>> 0
-        if (chain >= 1) g2 = (Math.imul((Math.imul(g1, POLY_BASE) + DASH) >>> 0, pp) + ph) >>> 0
-        g1 = ph
-        s3 = s2
-        s2 = s1
-        s1 = ps
-        if (chain < CHAIN_SLOTS) chain++
-        if ((bitmap[(g1 & mask) >>> 3]! & (1 << (g1 & 7))) !== 0 && targets.poly.has(g1))
-          confirm(bytes, s1, i, out)
-        if (
-          chain >= 2 &&
-          (bitmap[(g2 & mask) >>> 3]! & (1 << (g2 & 7))) !== 0 &&
-          targets.poly.has(g2)
-        )
-          confirm(bytes, s2, i, out)
-        if (
-          chain >= 3 &&
-          (bitmap[(g3 & mask) >>> 3]! & (1 << (g3 & 7))) !== 0 &&
-          targets.poly.has(g3)
-        )
-          confirm(bytes, s3, i, out)
+        // Close the open part [ps, i) and test every n-gram ending here.
+        if (chain < slots) chain++
+        for (let k = chain; k > 1; k--) {
+          grams[k] = Math.imul(Math.imul(grams[k - 1]!, POLY_BASE) + DASH, pp) + ph
+          starts[k] = starts[k - 1]!
+        }
+        grams[1] = ph
+        starts[1] = ps
+        for (let k = 1; k <= chain; k++) {
+          const h = grams[k]!
+          if ((bitmap[(h & mask) >>> 3]! & (1 << (h & 7))) !== 0 && targets.poly.has(h))
+            confirm(starts[k]!, i)
+        }
         ps = -1
-        // Only a single `-`/`_`/`.` joint followed by alnum (or a camelCase step) keeps the chain.
+        // Only a single joint followed by alnum (or a camelCase step) keeps the chain.
         if (!camel) {
           const next = i + 1 < n ? bytes[i + 1]! : 0
           if (!(cls === 3 && next < 128 && CHAR_CLASS[next]! !== 0 && CHAR_CLASS[next]! !== 3))
@@ -147,11 +142,22 @@ export function nameMatcher(targets: NameTargets): NameMatcher {
   }
 }
 
-/** 1-based line of byte `index`. */
-export function lineAt(bytes: Uint8Array, index: number): number {
-  let line = 1
-  for (let i = bytes.indexOf(10); i !== -1 && i < index; i = bytes.indexOf(10, i + 1)) line++
-  return line
+/** 1-based line of a byte offset in `bytes`; the text is read for its line ends once, at the first question. */
+export function lineFinder(bytes: Uint8Array): (index: number) => number {
+  let ends: number[] | null = null
+  return index => {
+    if (ends === null) {
+      ends = []
+      for (let i = bytes.indexOf(10); i !== -1; i = bytes.indexOf(10, i + 1)) ends.push(i)
+    }
+    let [low, high] = [0, ends.length]
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (ends[mid]! < index) low = mid + 1
+      else high = mid
+    }
+    return low + 1
+  }
 }
 
 /** Generated lists of public package names and domains: a private app name there is somebody else's package. */
@@ -184,8 +190,13 @@ export function readNameList(text: string): PrivateName[] {
     .filter(n => n.tokens[0] !== '')
 }
 
-/** The matcher of these tokens alone. */
-export const tokenMatcher = (tokens: Iterable<string>): NameMatcher => {
+/** What the matcher looks for, of these tokens alone. */
+export function targetsOfTokens(tokens: Iterable<string>): NameTargets {
   const all = [...tokens]
-  return nameMatcher({ poly: new Set(all.map(tokenPoly)), sha: new Set(all.map(tokenHash)) })
+  const parts = all.reduce((most, t) => Math.max(most, t.split('-').length), 1)
+  return { poly: new Set(all.map(tokenPoly)), sha: new Set(all.map(tokenHash)), parts }
 }
+
+/** The matcher of these tokens alone. */
+export const tokenMatcher = (tokens: Iterable<string>): NameMatcher =>
+  nameMatcher(targetsOfTokens(tokens))
