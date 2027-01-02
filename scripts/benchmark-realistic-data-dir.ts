@@ -12,12 +12,20 @@ import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import { PreflightError } from './benchmark-realistic-diagnostics.ts'
+import {
+  assertPresetKeys,
+  ModelPresetError,
+  readModelPreset,
+  resolvePresetRows,
+} from './lib/model-presets.mts'
 
 export interface IsolatedDataDirResult {
   directory: string
   source: string
   credentialsDir: string
   profileNames: string[]
+  /** The preset the profiles came from; absent when they are the source's enabled ones. */
+  presetName?: string
 }
 
 let credentialsDirScopeCount = 0
@@ -139,12 +147,26 @@ function assertValidCredentialFile(
  * gated/already-isolated source dir has an empty `credentials/` directory and `KOVO_CREDENTIALS_DIR`
  * (or `input.sourceCredentialsDir`) points at the real host credentials directory, credential files
  * are validated there without ever copying or symlinking keys.
+ *
+ * With `modelPreset`, the rows are that preset's profiles instead, enabled or not in the source, all enabled in the cell
+ * at priorities 500, 490, ... (`lib/model-presets.mts`). The source store is only read.
  */
 export function prepareIsolatedDataDir(input: {
   sourceDataDir: string
   targetDir: string
   sourceCredentialsDir?: string
+  modelPreset?: string
 }): IsolatedDataDirResult {
+  try {
+    return isolateDataDir(input)
+  } catch (error) {
+    throw error instanceof ModelPresetError ? new PreflightError(error.message) : error
+  }
+}
+
+function isolateDataDir(
+  input: Parameters<typeof prepareIsolatedDataDir>[0],
+): IsolatedDataDirResult {
   const source = resolve(input.sourceDataDir)
   const target = resolve(input.targetDir)
   const sourceDb = join(source, 'kovo.sqlite')
@@ -171,6 +193,9 @@ export function prepareIsolatedDataDir(input: {
   } else {
     assertValidSourceCredentialsDir(localCredentials, '--isolate-data-dir source')
   }
+
+  const preset =
+    input.modelPreset === undefined ? null : readModelPreset(source, input.modelPreset)
 
   unlockAndRemove(target)
   mkdirSync(target, { recursive: true, mode: 0o700 })
@@ -200,18 +225,22 @@ export function prepareIsolatedDataDir(input: {
         profileColumns.has('retention') ? 'p.retention' : "'none' as retention",
         profileColumns.has('region') ? 'p.region' : "'any' as region",
       ].join(', ')} `
-    const rows = sourceClient
+    const which = preset === null ? 'where p.enabled = 1 ' : ''
+    const stored = sourceClient
       .prepare(
         profileColumns.has('provider_id')
-          ? 'select p.name, v.id as provider_id, v.name as provider_name, v.endpoint, p.model, v.protocol, ' +
+          ? 'select p.id, p.name, v.id as provider_id, v.name as provider_name, v.endpoint, p.model, v.protocol, ' +
               `v.credential_id, ${profileFields}` +
               'from model_profiles p join model_providers v on v.id = p.provider_id ' +
-              'where p.enabled = 1 order by p.priority desc, p.updated_at desc'
-          : "select p.name, 'legacy-' || p.id as provider_id, p.name as provider_name, p.endpoint, p.model, " +
+              `${which}order by p.priority desc, p.updated_at desc`
+          : "select p.id, p.name, 'legacy-' || p.id as provider_id, p.name as provider_name, p.endpoint, p.model, " +
               `p.protocol, p.credential_id, ${profileFields}` +
-              'from model_profiles p where p.enabled = 1 order by p.priority desc, p.updated_at desc',
+              `from model_profiles p ${which}order by p.priority desc, p.updated_at desc`,
       )
       .all() as Array<Record<string, string | number | null>>
+    const named = stored.map(row => ({ ...row, id: String(row.id), name: String(row.name) }))
+    const rows: Array<Record<string, string | number | null>> =
+      preset === null ? named : resolvePresetRows(preset, named)
     if (!rows.length)
       throw new PreflightError(`--isolate-data-dir source has no enabled model profile: ${source}`)
 
@@ -230,11 +259,19 @@ export function prepareIsolatedDataDir(input: {
       }
     }
 
-    for (const row of rows) {
-      assertValidCredentialFile(
-        join(sourceCredentials, String(row.credential_id)),
-        String(row.name),
-      )
+    if (preset === null) {
+      for (const row of rows) {
+        assertValidCredentialFile(
+          join(sourceCredentials, String(row.credential_id)),
+          String(row.name),
+        )
+      }
+    } else {
+      const members = rows.map(row => ({
+        name: String(row.name),
+        credentialId: String(row.credential_id),
+      }))
+      assertPresetKeys(preset, members, sourceCredentials)
     }
 
     storage = new Store(target)
@@ -309,7 +346,10 @@ export function prepareIsolatedDataDir(input: {
     chmodSync(targetCredentials, 0o700)
 
     const profileNames = rows.map(row => String(row.name))
-    return { directory: target, source, credentialsDir: sourceCredentials, profileNames }
+    return {
+      ...{ directory: target, source, credentialsDir: sourceCredentials, profileNames },
+      ...(preset === null ? {} : { presetName: preset.name }),
+    }
   } catch (error) {
     try {
       storage?.close()
