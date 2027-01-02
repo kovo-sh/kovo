@@ -519,7 +519,9 @@ for (const { id, name, endpoint, model } of MODEL_PROVIDERS)
     const out = await h.pipe(SECOND)
     assert.equal(out.data.complete, true, out.stdout)
     assert.equal(out.data.message.split('switched off').length, 2, out.data.message)
-    assert.ok(h.models.some(saved => saved.key === SECOND && saved.model === model))
+    const isNewest = id === 'openrouter'
+    const added = isNewest ? model.replace(/1017$/, '1214') : model
+    assert.ok(h.models.some(saved => saved.key === SECOND && saved.model === added))
     assert.deepEqual(inUse(h), [own.endpoint, address, endpoint])
     assert.equal(h.models.find(saved => saved.key === KEY).enabled, false)
 

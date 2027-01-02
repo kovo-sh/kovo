@@ -89,7 +89,8 @@ export function replacedModels(saved, place, state) {
   const on = saved.filter(({ enabled }) => enabled)
   if (!isSamePlace(place, state)) return on
   const known = knownProfile(state, place.provider)
-  return on.filter(model => placeOfModel(model)?.provider === place.provider && (model.id === known || isOwn(model)))
+  const added = profileForKey(saved, place, state).model
+  return on.filter(model => placeOfModel(model)?.provider === place.provider && (model.id === known || model.model === added))
 }
 
 /** Can the user choose `region` at this provider? OpenRouter's are on the dashboard. @param {ModelPlace} place @param {string} region */
