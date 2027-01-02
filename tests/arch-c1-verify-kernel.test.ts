@@ -17,7 +17,6 @@ import { fileURLToPath } from 'node:url'
 
 import * as agentPrompts from '../src/server/runtime/agent/agent-prompts.ts'
 import * as agentSession from '../src/server/runtime/agent/agent-session.ts'
-import { buildInlineVerifyFeedback } from '../src/server/replay-feedback.ts'
 import { scanSourceTreeForContamination } from '../scripts/check-v8-contamination.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 
@@ -53,35 +52,7 @@ test('C1.2: agent-session.ts maintains strict re-export identity parity with age
   }
 })
 
-test('C1.5: replay-feedback.ts short-circuits retired DSL payloads with retriesRemaining=0 and zero v8 contamination', () => {
-  const feedback = buildInlineVerifyFeedback(
-    { kind: 'browser_chain' },
-    {
-      verdict: 'dismissed',
-      outcome: {
-        confirmed: false,
-        controlPassed: false,
-        observed: 'retired_legacy_spec_kind: use kovo_verify',
-        expected: 'Proof submitted via kovo_verify.',
-        reason: 'retired_legacy_spec_kind: use kovo_verify',
-      },
-      exchangeIds: [],
-      exchanges: [],
-      evidencePayload: { kind: 'browser_chain', retired: true, reason: 'retired_legacy_spec_kind: use kovo_verify' },
-      evidenceSha256: 'retired-sha',
-    },
-    1,
-    2,
-  )
-  assert.equal(feedback.verdict, 'dismissed')
-  assert.equal(feedback.controlPassed, false)
-  assert.equal(feedback.retriesRemaining, 0, 'retired legacy spec kinds must not advertise retries')
-  assert.deepEqual(feedback.stepStatuses, [])
-  assert.equal(feedback.verificationKind, 'browser_chain')
-
-  const feedbackSrc = readFileSync(join(REPO_ROOT, 'src/server/replay-feedback.ts'), 'utf8')
-  assert.equal(feedbackSrc.includes('domSnippet'), false, 'dead retired browser_dom/browser_chain domSnippet branch must be pruned')
-
+test('C1.5: the source tree has zero v8 contamination', () => {
   const scan = scanSourceTreeForContamination(REPO_ROOT)
   assert.equal(scan.ok, true, `v8 contamination hits: ${JSON.stringify(scan.hits)}`)
 })

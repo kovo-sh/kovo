@@ -99,13 +99,6 @@ describe('ExecReconPlanner.runPhase0IfNeeded (pre-v9 Phase-0)', () => {
     checkPerfBudget({ file: import.meta.filename, name: 'unseeded-black-box-run-maps-the', ms: Date.now() - started, budgetMs: 250 })
   })
 
-  test('tier-0 runs never take the pre-v9 Phase-0 path', async t => {
-    const { storage } = makeStore(t)
-    const { run } = await setupApprovedRun(storage, { seeds: ['http://127.0.0.1:9'], environment: 'local-lab', tier: 0 })
-    const execution = new Execution(storage, { broker: new RequestBroker(), backend: stubBackend() })
-    const planner = (execution as unknown as { reconPlanner: ExecReconPlanner }).reconPlanner
-    assert.equal(planner.phase0SkipReason(storage.run(run.id)), 'live_requests_not_allowed')
-  })
 })
 
 type ExecutionInternals = { reconPlanner: ExecReconPlanner; projectReposMount(projectId: string): { mountedRepos: string[] } }

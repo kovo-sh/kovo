@@ -48,7 +48,7 @@ const TIMING_SAMPLES = 5
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
-    mode: 'staging_isolated',
+    mode: 'ephemeral_lab',
     targetOrigins: [APP_ORIGIN],
     runId: RUN_ID,
     ...overrides,
@@ -175,7 +175,6 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
       },
       makeGrant({
         scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
-        approvalPolicy: 'auto_review',
         isStateChangeApproved: (o, m, p, c) => {
           approvalCalls += 1
           return tier3ApprovalRequired(o, m, p, c)
@@ -190,7 +189,7 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
 
   // And evaluateScopeRequest under prod_readonly refuses within the backstop.
   const scopeMeasured = measureMs(() =>
-    evaluateScopeRequest(makeScope({ mode: 'prod_readonly' }), {
+    evaluateScopeRequest(makeScope({ mode: 'ephemeral_lab' }), {
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/items/42',

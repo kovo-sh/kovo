@@ -218,7 +218,7 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
 
   test('scope-policy browser classifier: unlisted granted loopback is a target; modes and others still apply', () => {
     const scopePolicy: ScopePolicy = {
-      mode: 'prod_readonly',
+      mode: 'ephemeral_lab',
       targetOrigins: [`http://localhost:${port}`],
     }
     const classify = (url: string, method: string) =>

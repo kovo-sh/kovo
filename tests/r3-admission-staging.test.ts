@@ -1,17 +1,14 @@
 // @kernel @fixes R3-H-1
 /**
- * R3-H-1(a) & R3-H-1(b) regression suite:
- *  - R3-H-1(a): a stored non-lab run (`staging_isolated`, `prod_readonly`) refuses every state-changing write,
- *    whatever tag, policy, lease or approval it carries.
+ * R3-H-1(b) regression suite:
  *  - R3-H-1(b): `detectMethodOverride` NEVER truncates at 64 KiB; form, JSON, and multipart
  *    bodies with `_method` after 70 KiB of filler (as well as plain over-cap >64 KiB and
  *    unscannable bodies) are classified structural / override-risk everywhere, escalate to
- *    approval, and NEVER satisfy a durable POST route lease (`checkLease`) under ANY policy.
+ *    approval, and NEVER satisfy a durable POST route lease (`checkLease`).
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ApprovalPolicy } from '../src/domain.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   classifyRequestMutation,
@@ -30,9 +27,8 @@ const RUN_ID = 'run-r3h1-verify'
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
-    mode: 'staging_isolated',
+    mode: 'ephemeral_lab',
     targetOrigins: [APP_ORIGIN],
-    routeDenylist: ['/billing/charge'],
     runId: RUN_ID,
     ...overrides,
   }
@@ -49,50 +45,11 @@ function makeGrant(overrides: Partial<AdmissionGrant> = {}): AdmissionGrant {
 }
 
 // ============================================================================
-// 1. R3-H-1(a): a stored non-lab run is read-only under every approval policy
-// ============================================================================
-
-test('R3-H-1(a): a non-lab run refuses every write under every policy and keeps its reads', () => {
-  const engine = new RequestAdmissionEngine({ env: {} })
-  const json = { 'content-type': 'application/json' }
-  const writes = [
-    { method: 'PATCH', headers: json, body: '{"role":"admin"}' },
-    { method: 'PUT', headers: json, body: '{"tenant":"kovo-qa-1","role":"admin"}' },
-    {
-      method: 'POST',
-      headers: { ...json, 'x-kovo-tenant-tag': 'kovo-qa-1', 'x-kovo-run-id': RUN_ID },
-      body: '{"name":"kovo-qa-1"}',
-    },
-    { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'role=admin' },
-    { method: 'DELETE', headers: {}, body: undefined },
-  ]
-  for (const mode of ['staging_isolated', 'prod_readonly'] as const) {
-    for (const approvalPolicy of ['auto_review', 'strict', 'yolo', undefined] as const) {
-      const grant = makeGrant({
-        scopePolicy: makeScope({ mode }),
-        approvalPolicy,
-        isStateChangeApproved: () => assert.fail('no approval can widen a read-only environment'),
-      })
-      const at = { origin: APP_ORIGIN, pathAndQuery: '/api/users/42?tenant=kovo-qa-1' }
-      for (const { method, headers, body } of writes) {
-        const decision = engine.admit({ ...at, method, headers, ...(body ? { body } : {}) }, grant)
-        const label = `${mode}/${String(approvalPolicy)}: ${method}`
-        assert.equal(decision.outcome, 'deny', label)
-        assert.equal(decision.reasonCode, 'readonly_environment', label)
-      }
-      const read = engine.admit({ ...at, method: 'GET' }, grant)
-      assert.equal(read.outcome, 'allow')
-      assert.equal(read.reasonCode, 'allowed_read_only')
-    }
-  }
-})
-
-// ============================================================================
 // 2. R3-H-1(b): Method override after 70 KiB filler (form, JSON, multipart)
 //    and plain over-cap / malformed bodies MUST be structural and fail checkLease
 // ============================================================================
 
-test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detected, classified structural, escalate to approval, and fail durable POST leases under ANY policy', () => {
+test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detected, classified structural, escalate to approval, and fail durable POST leases', () => {
   const filler = 'a'.repeat(70 * 1024)
   assert.ok(filler.length > MAX_OVERRIDE_BODY_SCAN_CHARS)
 
@@ -120,7 +77,6 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
   ]
 
   const engine = new RequestAdmissionEngine({ env: {} })
-  const policies: Array<ApprovalPolicy | undefined> = ['auto_review', 'strict', 'yolo', undefined]
 
   for (const tc of overridePayloads) {
     // 1. detectMethodOverride must NOT truncate at 64 KiB
@@ -151,49 +107,26 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
     assert.equal(cls.effectiveMethod, 'DELETE', tc.label)
     assert.equal(isRouteLeaseEligible(cls), false, tc.label)
 
-    // 3. The write under every non-lab mode AND ephemeral_lab MUST fail under ANY policy
-    //    (auto_review, strict, yolo, explicit).
-    for (const approvalPolicy of policies) {
-      for (const mode of ['prod_readonly', 'staging_isolated'] as const) {
-        const prodDecision = engine.admit(
-          {
-            origin: APP_ORIGIN,
-            method: 'POST',
-            pathAndQuery: '/api/items/42',
-            headers: tc.headers,
-            body: tc.body,
-          },
-          makeGrant({
-            scopePolicy: makeScope({ mode }),
-            approvalPolicy,
-            isStateChangeApproved: tier3ApprovalRequired,
-          }),
-        )
-        assert.equal(prodDecision.allowed, false, `${tc.label} ${mode} policy=${String(approvalPolicy)}`)
-        assert.equal(prodDecision.reasonCode, 'readonly_environment')
-      }
-
-      let labApprovalCalls = 0
-      const labDecision = engine.admit(
-        {
-          origin: APP_ORIGIN,
-          method: 'POST',
-          pathAndQuery: '/api/items/42',
-          headers: tc.headers,
-          body: tc.body,
+    // 3. Admission never lets the write through by itself: it asks for approval.
+    let labApprovalCalls = 0
+    const labDecision = engine.admit(
+      {
+        origin: APP_ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/api/items/42',
+        headers: tc.headers,
+        body: tc.body,
+      },
+      makeGrant({
+        scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
+        isStateChangeApproved: (o, m, p, c) => {
+          labApprovalCalls += 1
+          return tier3ApprovalRequired(o, m, p, c)
         },
-        makeGrant({
-          scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
-          approvalPolicy,
-          isStateChangeApproved: (o, m, p, c) => {
-            labApprovalCalls += 1
-            return tier3ApprovalRequired(o, m, p, c)
-          },
-        }),
-      )
-      assert.equal(labDecision.outcome, 'require_approval', `${tc.label} ephemeral_lab policy=${String(approvalPolicy)}`)
-      assert.equal(labApprovalCalls, 1)
-    }
+      }),
+    )
+    assert.equal(labDecision.outcome, 'require_approval', tc.label)
+    assert.equal(labApprovalCalls, 1)
 
     // 4. `authorizeStateChange` agrees with admission.
     const authVerdict = authorizeStateChange({
@@ -230,7 +163,7 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
   assert.equal(overCapCls.isStructuralMutation, true)
   assert.equal(isRouteLeaseEligible(overCapCls), false)
 
-  const overCapProd = engine.admit(
+  const overCapWrite = engine.admit(
     {
       origin: APP_ORIGIN,
       method: 'POST',
@@ -238,29 +171,9 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
       headers: { 'content-type': 'application/json' },
       body: plainOverCapJson,
     },
-    makeGrant({
-      scopePolicy: makeScope({ mode: 'prod_readonly' }),
-      approvalPolicy: 'auto_review',
-    }),
+    makeGrant({ scopePolicy: makeScope(), isStateChangeApproved: tier3ApprovalRequired }),
   )
-  assert.equal(overCapProd.allowed, false)
-  assert.equal(overCapProd.reasonCode, 'readonly_environment')
-
-  const overCapExplicitStaging = engine.admit(
-    {
-      origin: APP_ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/items/42',
-      headers: { 'content-type': 'application/json' },
-      body: plainOverCapJson,
-    },
-    makeGrant({
-      scopePolicy: makeScope({ mode: 'staging_isolated' }),
-      approvalPolicy: undefined,
-      isStateChangeApproved: tier3ApprovalRequired,
-    }),
-  )
-  assert.equal(overCapExplicitStaging.reasonCode, 'readonly_environment')
+  assert.equal(overCapWrite.outcome, 'require_approval')
 
   // 2. Malformed JSON (unscannable): structural + overrideScanIncomplete + fails durable POST lease
   const malformedCls = classifyRequestMutation({

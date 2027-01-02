@@ -46,9 +46,8 @@ const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
-    mode: 'prod_readonly',
+    mode: 'ephemeral_lab',
     targetOrigins: [APP_ORIGIN],
-    routeDenylist: ['/billing/charge'],
     runId: 'run-movec-1',
     ...overrides,
   }
@@ -168,33 +167,6 @@ test('R2-H-1: effective HTTP verb detects override headers and _method query/for
   assert.equal(getOverride.effectiveMethod, 'DELETE')
 })
 
-test('R2-H-1: a stored non-lab run never changes state, with or without an override carrier', () => {
-  const engine = new RequestAdmissionEngine({ env: {} })
-  const json = { 'content-type': 'application/json' }
-  const sends = [
-    { label: 'plain write', headers: json, body: '{"name":"live-user-record"}' },
-    { label: 'override header', headers: { 'X-HTTP-Method-Override': 'DELETE', ...json }, body: '{}' },
-    {
-      label: 'override form field',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: '_method=DELETE',
-    },
-  ]
-  for (const mode of ['staging_isolated', 'prod_readonly'] as const) {
-    const grant = makeAdmissionGrant({
-      scopePolicy: makeScope({ mode }),
-      approvalPolicy: 'auto_review',
-      isStateChangeApproved: () => assert.fail('no approval can widen a read-only environment'),
-    })
-    for (const { label, headers, body } of sends) {
-      const request = { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', headers, body }
-      const decision = engine.admit(request, grant)
-      assert.equal(decision.outcome, 'deny', `${mode}: ${label}`)
-      assert.equal(decision.reasonCode, 'readonly_environment', `${mode}: ${label}`)
-    }
-  }
-})
-
 // ============================================================================
 // 2. H-3: Confirmed GraphQL endpoints, override denial
 // ============================================================================
@@ -270,7 +242,7 @@ test('H-3: GraphQL read-only requires confirmed endpoints, denies method overrid
   )
 
   // 6. ScopePolicy & RequestAdmissionEngine enforce confirmedGraphqlEndpoints
-  const strictScope = makeScope({ mode: 'prod_readonly', confirmedGraphqlEndpoints: ['/v2/gql'] })
+  const strictScope = makeScope({ mode: 'ephemeral_lab', confirmedGraphqlEndpoints: ['/v2/gql'] })
   assert.equal(
     evaluateScopeRequest(strictScope, {
       origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/graphql', headers: { 'content-type': 'application/json' }, body: readQuery,

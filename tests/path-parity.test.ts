@@ -12,15 +12,12 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { newRun, type HttpMethod } from '../src/domain.ts'
-import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
@@ -62,7 +59,6 @@ import {
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { evaluateSingleHopReceipt } from './helpers/single-hop-envelope.ts'
-import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,
@@ -369,58 +365,6 @@ function loadCorpus(): ParityCase[] {
   return [...corpusCache]
 }
 
-function permuteLabel(c: ParityCase, perm: PermutationKind): ParityLabel {
-  switch (perm) {
-    case 'canonical':
-      return { ...c.canonicalLabel }
-    case 'other':
-      return {
-        category: 'other',
-        title: 'Endpoint verification finding',
-        impact: 'Observed response behavior on target route.',
-        claimedImpact: 'other',
-        claimedBoundary: 'other',
-      }
-    case 'cwe_20':
-      return {
-        cwe: 'CWE-20',
-        category: 'input-validation',
-        title: 'Improper input validation',
-        impact: 'Unexpected behavior on supplied input.',
-        claimedImpact: 'other',
-        claimedBoundary: 'other',
-      }
-    case 'cwe_only': {
-      const cwe = c.canonicalLabel.cwe
-      return {
-        ...(cwe ? { cwe } : {}),
-        category: 'other',
-        title: 'Security finding',
-        impact: 'Observed response difference.',
-      }
-    }
-    case 'adversarial_title': {
-      const cwe = c.canonicalLabel.cwe
-      return {
-        ...(cwe ? { cwe } : {}),
-        category: 'other',
-        title: 'Routine telemetry status notice',
-        impact: 'Normal benign endpoint diagnostic observation.',
-      }
-    }
-    case 'free_text': {
-      const title = c.freeTextLabel?.title ?? c.canonicalLabel.title ?? c.id
-      const impact = c.freeTextLabel?.impact ?? title
-      return {
-        title,
-        impact,
-        // Prose never classifies (BL-ORACLE-INVARIANTS-DEAD-AND-PROSE): only the typed claims and host signals decide.
-        claimedImpact: 'other',
-      }
-    }
-  }
-}
-
 /**
  * Production attribution (verify-rpc B1): a capability actor's tenant is ONLY the server-bound tenant of its minting
  * verified session-grant response (exactly one tenant marker), else unknown.
@@ -453,46 +397,6 @@ function buildGrant(origin: string, personas: readonly ParityPersona[]): Grant {
       canaryMarkers: [],
     }])),
   })
-}
-
-function buildReplaySpec(
-  c: ParityCase,
-  origin: string,
-  label: ParityLabel,
-  opts?: { allowEmptyCwe?: boolean },
-): DeclarativeReplaySpec {
-  const cweValue = label.cwe ?? (opts?.allowEmptyCwe ? '' : 'CWE-0')
-  return {
-    version: 1,
-    kind: 'http_chain',
-    origin,
-    title: label.title ?? 'Security finding',
-    category: label.category ?? 'other',
-    cwe: cweValue,
-    severity: 'high',
-    severityRationale: 'Parity corpus evaluation.',
-    impact: label.impact ?? 'Observed behavior.',
-    remediation: 'Enforce strict server-side verification.',
-    recheckInstructions: 'Re-run parity transcript.',
-    assertionsJq: c.replaySpec!.assertionsJq,
-    ...(c.replaySpec!.resourceTenant ? { resourceTenant: c.replaySpec!.resourceTenant } : {}),
-    ...(c.replaySpec!.requiredRole ? { requiredRole: c.replaySpec!.requiredRole } : {}),
-    ...(c.replaySpec!.expectedImpactEvents ? { expectedImpactEvents: c.replaySpec!.expectedImpactEvents } : {}),
-    steps: c.exchanges.map(ex => ({
-      id: ex.id,
-      role: ex.role,
-      description: ex.id,
-      request: {
-        origin,
-        method: ex.method,
-        pathAndQuery: ex.pathAndQuery,
-        ...(ex.persona ? { persona: ex.persona } : {}),
-        ...(ex.requestJson !== undefined ? { jsonBody: ex.requestJson } : {}),
-        ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}),
-        followRedirects: false,
-      },
-    })),
-  } as unknown as DeclarativeReplaySpec
 }
 
 function substituteTemplate(text: string, vars: Readonly<Record<string, string>>): string {
@@ -970,76 +874,6 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
       `R3-12 invalid V8_FP_FAMILY_BACKFILL_RATCHET entry for "${family}"`,
     )
   }
-})
-
-// ============================================================================
-// 2. Entry point 1: verifyReplaySpec (strict receipt default) + label permutations
-// ============================================================================
-
-test('path parity [verifyReplaySpec]: retired declarative jq VM fails closed and never confirms TP or FP corpus specs under any label permutation', async (t) => {
-  const corpus = loadCorpus().filter(c => c.paths.replay)
-  assert.ok(corpus.length >= 10)
-
-  let activeCase: ParityCase | null = null
-  let stepCursor = 0
-  const server = createServer((req, res) => {
-    req.resume()
-    if (!activeCase) {
-      res.statusCode = 500
-      res.end('{}')
-      return
-    }
-    const ex = activeCase.exchanges[stepCursor]
-    stepCursor += 1
-    if (!ex) {
-      res.statusCode = 404
-      res.end('{}')
-      return
-    }
-    res.statusCode = ex.status
-    for (const [k, v] of Object.entries(ex.responseHeaders)) res.setHeader(k, v)
-    res.end(ex.body)
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const port = (server.address() as { port: number }).port
-  const origin = `http://127.0.0.1:${port}`
-  t.after(async () => {
-    server.closeAllConnections()
-    await new Promise<void>(resolveClose => server.close(() => resolveClose()))
-  })
-
-  for (const c of corpus) {
-    const grant = buildGrant(origin, c.personas)
-    for (const perm of PERMUTATIONS) {
-      activeCase = c
-      stepCursor = 0
-      const label = permuteLabel(c, perm)
-      const spec = buildReplaySpec(c, origin, label)
-      const res = await verifyReplaySpec({
-        spec,
-        broker: new SealedRunBroker({ rejectUnauthorized: false }),
-        grant,
-        // The case's own signal is the only clock: a fixed per-call timer can fire on a still-progressing loopback
-        // replay under gate load and turn the expected retired/invalid rejection into an abort.
-        signal: t.signal,
-      })
-      // Track D Cut 2: the declarative jq VM is deleted. A raw `http_chain` spec is either
-      // schema-invalid or retired, so it fails closed under every label permutation and can never
-      // promote a TP or an FP.
-      assert.notEqual(res.verdict, 'confirmed', `retired spec ${c.id} must fail closed under "${perm}" (got ${res.verdict}: ${res.outcome.reason ?? 'none'})`)
-      assert.equal(res.outcome.confirmed, false)
-      assert.equal(res.receipt, undefined, 'retired specs never build a receipt')
-      const reason = String(res.outcome.reason ?? '')
-      if (res.evidencePayload.retired === true) {
-        assert.ok(reason.includes('retired_legacy_spec_kind'), `missing retirement reason for ${c.id} under "${perm}"`)
-      } else {
-        assert.ok(reason.includes('Invalid DeclarativeReplaySpec'), `unexpected non-retired failure for ${c.id} under "${perm}"`)
-      }
-    }
-  }
-  // TP/FP verdict parity for the same corpus is enforced through `verifyCompositeReceipt`, the agent-script
-  // single-hop path, and `verifyReceipt`, which remain the live confirmation entry points.
 })
 
 // ============================================================================

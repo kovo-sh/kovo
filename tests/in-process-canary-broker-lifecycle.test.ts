@@ -76,10 +76,7 @@ after(async () => {
 })
 
 type Harness = {
-  readonly cell: (
-    environment?: InProcessExecutionSeamOptions['environment'],
-    repo?: InProcessExecutionSeamOptions['repo'],
-  ) => Promise<InProcessExecutionSeam>
+  readonly cell: (repo?: InProcessExecutionSeamOptions['repo']) => Promise<InProcessExecutionSeam>
   readonly canary: ReturnType<typeof getAppRuntime>['canaryBroker']
   readonly loopbackDiagnostics: (cell: InProcessExecutionSeam) => readonly LoopbackDiagnostic[]
 }
@@ -102,7 +99,6 @@ async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
   })
   const services = { broker, personaAuth: new PersonaAuthManager(), canaryBroker: canary }
   const cell = (
-    environment: InProcessExecutionSeamOptions['environment'] = 'local-lab',
     repo: InProcessExecutionSeamOptions['repo'] = {
       kind: 'whitebox',
       repoDir: SOURCE_REPO_DIR,
@@ -112,9 +108,8 @@ async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
       storage,
       repo,
       services,
-      // A public project seeds an HTTPS origin; the cell sends nothing, only the listener lifecycle is observed.
-      target: environment === 'public' ? 'https://public-cell.example' : origin,
-      environment,
+      target: origin,
+      environment: 'local-lab',
       capabilityTier: 2,
       goal: 'canary listener lifecycle cell',
       personas: [
@@ -236,11 +231,11 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
     await withHarness(async ({ canary }) => {
       const counters: string[] = []
       const diag = { bump: (name: string) => void counters.push(name), event: () => {} }
-      const releaseFirst = await leaseLocalLabCanaryListener(canary, 'local-lab', diag)
+      const releaseFirst = await leaseLocalLabCanaryListener(canary, diag)
       const stalePort = canary.listenerInfo().port
       // The acquirer suspends at its stop-in-flight check; the last holder's release then starts the stop in the
       // same tick, so the listener still reports `running` when the acquirer resumes.
-      const acquiring = leaseLocalLabCanaryListener(canary, 'local-lab', diag)
+      const acquiring = leaseLocalLabCanaryListener(canary, diag)
       const releasing = releaseFirst()
       assert.equal(canary.listenerInfo().running, true, 'stop is in flight, server not yet cleared')
       const releaseSecond = await acquiring
@@ -304,7 +299,7 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
       try {
         await withHarness(async ({ cell, canary }) => {
           const handlesBefore = serverHandles()
-          const c = await cell('local-lab', { kind: 'whitebox', repoDir })
+          const c = await cell({ kind: 'whitebox', repoDir })
           assert.equal(canary.listenerInfo().running, true)
           const mount = c.seam.v9RepoDir
           assert.ok(mount, 'white-box cell mounts the repo clone')
@@ -325,17 +320,4 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
     },
   )
 
-  it('public cell never starts the listener', async () => {
-    await withHarness(async ({ cell, canary, loopbackDiagnostics }) => {
-      const c = await cell('public')
-      try {
-        assert.equal(canary.listenerInfo().running, false)
-        assert.equal(c.counters()['seam.in_process.canary_listener_owned'], undefined)
-        assert.equal(c.counters()[LOOPBACK_COUNTER], undefined)
-        assert.equal(loopbackDiagnostics(c).length, 0)
-      } finally {
-        await c.dispose()
-      }
-    })
-  })
 })

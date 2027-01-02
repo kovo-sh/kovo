@@ -4,7 +4,7 @@
  * Cross-checks all live vulnerability taxonomy tables read-only without introducing a single-source
  * refactor yet (`cq-10` remains decoupled):
  *   - `IMPACT_CLASS_CWES` (`src/server/oracle-invariants.ts`)
- *   - `cweFamilyForReceiptClass` (`src/server/verify/inline/exec-verify-finding-identity.ts`)
+ *   - `cweFamilyFromTaxonomy` (`src/vuln-taxonomy.ts`)
  *   - `injectionFamilyFromTyped` (`src/server/oracle-invariants.ts`)
  *   - `categoryToOwaspCoverageCategory` (`src/server/coverage-category.ts`)
  *   - grader `classKey` (`benchmarks/realistic-bench/grader/match.ts`)
@@ -30,12 +30,9 @@ import {
   pooledGroupLabel,
 } from '../scripts/lib/path-aliases.ts'
 import type { Finding } from '../src/domain.ts'
-import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { categoryToOwaspCoverageCategory } from '../src/server/coverage-category.ts'
 import {
   agentProofAttribution,
-  bindConfirmedFindingIdentity,
-  cweFamilyForReceiptClass,
 } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import {
   IMPACT_CLASS_CWES,
@@ -48,6 +45,7 @@ import {
   DEDUPE_FAMILY_EXCEPTIONS,
   UNCLASSIFIED_TAXONOMY_KEY,
   VULN_TAXONOMY,
+  cweFamilyFromTaxonomy,
   lookupVulnTaxonomy,
 } from '../src/vuln-taxonomy.ts'
 import { cweFamiliesIntersect } from './helpers/cwe-family-intersect.ts'
@@ -95,7 +93,7 @@ function collectCrossTableDisagreements(): string[] {
   for (const cls of [...new Set([...FLOOR_RECEIPT_CLASSES, ...Object.values(IMPACT_CLASS_TO_RECEIPT_CLASS)])].sort()) {
     const owasp = categoryToOwaspCoverageCategory(cls)
     assert.ok(owasp, `every taxonomy class must map to a canonical OWASP coverage category: ${cls}`)
-    const execCat = cweFamilyForReceiptClass(cls).category
+    const execCat = cweFamilyFromTaxonomy(cls).category
     if (execCat !== owasp) {
       disagreements.push(`owasp-vs-exec-verify:${cls}:${owasp}!=${execCat}`)
     }
@@ -368,82 +366,10 @@ test('R2-15 floor specs: typed injection family and OWASP coverage category', ()
   }
 })
 
-test('R2-15 severity derivation', () => {
-
-
-  const openRedirectFinding: Finding = {
-    id: 'f-open-redirect-1',
-    origin: 'https://app.example.test',
-    title: 'Open redirect on /login',
-    status: 'pending',
-    severity: 'low',
-    reason: 'Off-origin redirect confirmed.',
-    remediation: 'Allowlist redirect origins.',
-    evidenceIds: [],
-    scopeRevision: 1,
-    category: 'ssrf-redirects',
-    cwe: 'CWE-601',
-    confidence: 'high',
-    verification: 'pending',
-    findingKind: 'multi_step_chain',
-  }
-  const openRedirectSpec = {
-    version: 1 as const,
-    origin: 'https://app.example.test',
-    title: 'Unvalidated redirect target (off-origin navigation)',
-    cwe: 'CWE-601',
-    category: 'open-redirect',
-    severity: 'low',
-    kind: 'http_chain' as const,
-    steps: [
-      {
-        id: 'p1',
-        role: 'probe' as const,
-        description: 'probe redirect',
-        request: { origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/login?next=https://evil.example' },
-      },
-    ],
-  } as unknown as DeclarativeReplaySpec
-
-  const bound = bindConfirmedFindingIdentity(
-    openRedirectFinding,
-    openRedirectSpec,
-    {
-      verdict: 'confirmed',
-      outcome: { controlPassed: true, confirmed: true, observed: '302', expected: '200', reason: 'confirmed' },
-      exchanges: [],
-      exchangeIds: [],
-      evidencePayload: {},
-      evidenceSha256: '0'.repeat(64),
-      receipt: {
-        mode: 'strict',
-        receipt: {
-          vulnClass: 'open_redirect',
-          target: { origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/login?next=https://evil.example' },
-          exchangeIds: ['ex-1'],
-          oobEventIds: [],
-          browserTraceIds: [],
-          claimedDelta: 'off-origin redirect',
-        },
-        verification: {
-          confirmed: true,
-          vulnClass: 'open_redirect',
-          rule: 'open_redirect',
-          reason: 'off-origin redirect verified',
-          observed: '302',
-          expected: 'same-origin',
-        },
-      },
-    } as unknown as Parameters<typeof bindConfirmedFindingIdentity>[2],
-  )
-  assert.equal(bound.severity, 'medium', 'bindConfirmedFindingIdentity must derive medium severity for open_redirect')
-  assert.equal(bound.cwe, 'CWE-601')
-})
-
 test('R3-11: live mislabels eliminated (cross_tenant_read/write, injection CWE-89/943, xss/xxe/csrf/webhook_forgery OWASP parity)', () => {
   // 1. cross_tenant_read & cross_tenant_write map to broken-access-control / CWE-639 (NEVER CWE-200).
   for (const cls of ['cross_tenant_read', 'cross_tenant_write']) {
-    const fam = cweFamilyForReceiptClass(cls)
+    const fam = cweFamilyFromTaxonomy(cls)
     assert.equal(fam.cwe, 'CWE-639', `${cls} must map to CWE-639`)
     assert.ok(fam.family.includes('CWE-639') && fam.family.includes('CWE-284'), `${cls} family must include CWE-639 and CWE-284`)
     assert.equal(fam.category, 'broken-access-control', `${cls} must map to broken-access-control`)
@@ -454,22 +380,22 @@ test('R3-11: live mislabels eliminated (cross_tenant_read/write, injection CWE-8
   }
 
   // 2. url_redirect, price_tampering, workflow_bypass map cleanly (never CWE-200).
-  assert.equal(cweFamilyForReceiptClass('url_redirect').cwe, 'CWE-601')
-  assert.equal(cweFamilyForReceiptClass('url_redirect').category, 'ssrf-redirects')
-  assert.equal(cweFamilyForReceiptClass('price_tampering').cwe, 'CWE-472')
-  assert.equal(cweFamilyForReceiptClass('price_tampering').category, 'business-logic-race')
-  assert.equal(cweFamilyForReceiptClass('workflow_bypass').cwe, 'CWE-840')
-  assert.equal(cweFamilyForReceiptClass('workflow_bypass').category, 'business-logic-race')
+  assert.equal(cweFamilyFromTaxonomy('url_redirect').cwe, 'CWE-601')
+  assert.equal(cweFamilyFromTaxonomy('url_redirect').category, 'ssrf-redirects')
+  assert.equal(cweFamilyFromTaxonomy('price_tampering').cwe, 'CWE-472')
+  assert.equal(cweFamilyFromTaxonomy('price_tampering').category, 'business-logic-race')
+  assert.equal(cweFamilyFromTaxonomy('workflow_bypass').cwe, 'CWE-840')
+  assert.equal(cweFamilyFromTaxonomy('workflow_bypass').category, 'business-logic-race')
 
   // 3. Injection drift-gate invariant (F1): specific receipts accept their CWE + generic CWE-74
   //    one-directionally, while generic `injection` stays tight (['CWE-74']) so re-verifying a
   //    confirmed CWE-89/CWE-78/CWE-1336/CWE-943 finding under generic `injection` reports drift.
-  const sqliFam = cweFamilyForReceiptClass('sqli')
+  const sqliFam = cweFamilyFromTaxonomy('sqli')
   assert.ok(sqliFam.family.includes('CWE-89') && sqliFam.family.includes('CWE-564') && sqliFam.family.includes('CWE-74'))
-  const nosqliFam = cweFamilyForReceiptClass('nosqli')
+  const nosqliFam = cweFamilyFromTaxonomy('nosqli')
   assert.ok(nosqliFam.family.includes('CWE-943') && nosqliFam.family.includes('CWE-74'))
   assert.equal(nosqliFam.family.includes('CWE-89'), false, 'nosqli family must not accept SQLi CWE-89')
-  const inj = cweFamilyForReceiptClass('injection')
+  const inj = cweFamilyFromTaxonomy('injection')
   assert.deepEqual(inj.family, ['CWE-74'], 'generic injection family must stay tight (CWE-74 only)')
   assert.equal(inj.category, 'injection-input')
   assert.equal(inj.family.includes('CWE-89'), false, 'CWE-89 under generic injection receipt must report drift')
@@ -492,8 +418,8 @@ test('R3-11: live mislabels eliminated (cross_tenant_read/write, injection CWE-8
     ['csrf', 'cors-client-side', 'CWE-352'],
     ['webhook_forgery', 'auth-identity', 'CWE-345'],
   ] as const) {
-    assert.equal(cweFamilyForReceiptClass(cls).category, expectedOwasp, `exec-verify ${cls} OWASP mismatch`)
-    assert.equal(cweFamilyForReceiptClass(cls).cwe, expectedCwe, `exec-verify ${cls} CWE mismatch`)
+    assert.equal(cweFamilyFromTaxonomy(cls).category, expectedOwasp, `exec-verify ${cls} OWASP mismatch`)
+    assert.equal(cweFamilyFromTaxonomy(cls).cwe, expectedCwe, `exec-verify ${cls} CWE mismatch`)
     assert.equal(agentProofAttribution(cls).category, expectedOwasp, `attribution ${cls} OWASP mismatch`)
     assert.equal(categoryToOwaspCoverageCategory(cls), expectedOwasp, `coverage-category ${cls} OWASP mismatch`)
   }
@@ -541,12 +467,12 @@ test('R3-11: every known receipt class resolves without CWE-200 fallthrough and 
   ].sort()
 
   for (const cls of ALL_RECEIPT_CLASSES) {
-    const fam = cweFamilyForReceiptClass(cls)
+    const fam = cweFamilyFromTaxonomy(cls)
     const attr = agentProofAttribution(cls)
     assert.equal(fam.unclassified, false, `known receipt class "${cls}" must not be unclassified`)
     assert.equal(attr.unclassified, false, `known attribution class "${cls}" must not be unclassified`)
-    assert.equal(fam.cwe, attr.cwe, `cweFamilyForReceiptClass and agentProofAttribution must agree on CWE for "${cls}"`)
-    assert.equal(fam.category, attr.category, `cweFamilyForReceiptClass and agentProofAttribution must agree on category for "${cls}"`)
+    assert.equal(fam.cwe, attr.cwe, `cweFamilyFromTaxonomy and agentProofAttribution must agree on CWE for "${cls}"`)
+    assert.equal(fam.category, attr.category, `cweFamilyFromTaxonomy and agentProofAttribution must agree on category for "${cls}"`)
     assert.equal(
       categoryToOwaspCoverageCategory(cls),
       fam.category,
@@ -559,7 +485,7 @@ test('R3-11: every known receipt class resolves without CWE-200 fallthrough and 
   }
 
   // Unknown receipt class maps explicitly to 'unclassified' (NEVER CWE-200 / misconfig-exposure).
-  const unknownFam = cweFamilyForReceiptClass('novel_unmapped_receipt_class')
+  const unknownFam = cweFamilyFromTaxonomy('novel_unmapped_receipt_class')
   assert.equal(unknownFam.cwe, UNCLASSIFIED_TAXONOMY_KEY)
   assert.equal(unknownFam.category, UNCLASSIFIED_TAXONOMY_KEY)
   assert.deepEqual(unknownFam.family, [])
@@ -571,71 +497,6 @@ test('R3-11: every known receipt class resolves without CWE-200 fallthrough and 
   assert.equal(unknownAttr.unclassified, true)
   assert.equal(lookupVulnTaxonomy('novel_unmapped_receipt_class'), null)
 
-  // bindConfirmedFindingIdentity keeps unclassified findings visible (never drops or defaults to CWE-200).
-  const unknownFinding: Finding = {
-    id: 'f-unknown-class-1',
-    origin: 'https://app.example.test',
-    title: 'Novel boundary finding',
-    status: 'pending',
-    severity: 'high',
-    reason: 'Confirmed by receipt.',
-    remediation: 'Review transcript.',
-    evidenceIds: [],
-    scopeRevision: 1,
-    category: 'misconfig-exposure',
-    cwe: 'CWE-200',
-  }
-  const unknownSpec = {
-    version: 1 as const,
-    origin: 'https://app.example.test',
-    title: 'Novel boundary finding',
-    cwe: 'CWE-200',
-    category: 'misconfig-exposure',
-    severity: 'high',
-    kind: 'http_chain' as const,
-    steps: [
-      {
-        id: 'p1',
-        role: 'probe' as const,
-        description: 'probe',
-        request: { origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/api/novel' },
-      },
-    ],
-  } as unknown as DeclarativeReplaySpec
-  const boundUnknown = bindConfirmedFindingIdentity(
-    unknownFinding,
-    unknownSpec,
-    {
-      verdict: 'confirmed',
-      outcome: { controlPassed: true, confirmed: true, observed: 'diff', expected: 'blocked', reason: 'confirmed' },
-      exchanges: [],
-      exchangeIds: [],
-      evidencePayload: {},
-      evidenceSha256: '1'.repeat(64),
-      receipt: {
-        mode: 'strict',
-        receipt: {
-          vulnClass: 'novel_unmapped_receipt_class',
-          target: { origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/api/novel' },
-          exchangeIds: ['ex-1'],
-          oobEventIds: [],
-          browserTraceIds: [],
-          claimedDelta: 'unmapped receipt class',
-        },
-        verification: {
-          confirmed: true,
-          vulnClass: 'novel_unmapped_receipt_class',
-          rule: 'impact',
-          reason: 'verified',
-          observed: 'diff',
-          expected: 'blocked',
-        },
-      },
-    } as unknown as Parameters<typeof bindConfirmedFindingIdentity>[2],
-  )
-  assert.equal(boundUnknown.cwe, UNCLASSIFIED_TAXONOMY_KEY)
-  assert.equal(boundUnknown.category, UNCLASSIFIED_TAXONOMY_KEY)
-  assert.equal(boundUnknown.title, 'Novel boundary finding')
 })
 
 test('R3-11: src/vuln-taxonomy.ts is browser-safe, and shared by coverage-category', () => {
@@ -676,6 +537,6 @@ test('R3-11: src/vuln-taxonomy.ts is browser-safe, and shared by coverage-catego
   // R3-11 N2: overly broad non-kernel aliases must not bind to specific CWEs in VULN_TAXONOMY.
   for (const broad of ['cache', 'auth', 'authn', 'authentication', 'session', 'replay_attack', 'rate_limit_bypass', 'webhook']) {
     assert.equal(lookupVulnTaxonomy(broad), null, `overly broad alias "${broad}" must not map in VULN_TAXONOMY`)
-    assert.equal(cweFamilyForReceiptClass(broad).unclassified, true, `broad alias "${broad}" must remain unclassified`)
+    assert.equal(cweFamilyFromTaxonomy(broad).unclassified, true, `broad alias "${broad}" must remain unclassified`)
   }
 })

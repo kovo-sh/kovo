@@ -190,10 +190,9 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
 
 test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy.authOrigins, and enforces routeDenylist', () => {
   const scopePolicy: ScopePolicy = {
-    mode: 'staging_isolated',
+    mode: 'ephemeral_lab',
     targetOrigins: ['https://app.northstar.example'],
     authOrigins: ['https://sso.northstar-idp.example'],
-    routeDenylist: ['/admin/delete-all'],
   }
 
   const policy = refreshPolicy({

@@ -496,10 +496,9 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       allowedOrigins: ['https://app.northstar.example'],
       idpOrigins: ['https://idp.northstar-auth.example'],
       scopePolicy: {
-        mode: 'staging_isolated',
+        mode: 'ephemeral_lab',
         targetOrigins: ['https://app.northstar.example'],
         authOrigins: ['https://idp.northstar-auth.example'],
-        routeDenylist: ['/admin/delete-all'],
       },
     })
 

@@ -39,7 +39,7 @@ import {
   TransportConfigError,
   WebSocketSession,
 } from '../src/server/boundary/transport/transport.ts'
-import { evaluateScopeRequest, isRouteDenylisted, routePatternForPath } from '../src/server/core/scope/policy.ts'
+import { evaluateScopeRequest, routePatternForPath } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
 import {
@@ -100,10 +100,9 @@ describe('admission, broker, and transport audit fixes', () => {
 
   function scopePolicy(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
     return {
-      mode: 'prod_readonly',
+      mode: 'ephemeral_lab',
       targetOrigins: [APP_ORIGIN],
       authOrigins: [IDP_ORIGIN],
-      routeDenylist: ['/blocked'],
       ...overrides,
     }
   }
@@ -147,9 +146,9 @@ describe('admission, broker, and transport audit fixes', () => {
     }, admissionGrant()).allowed, true)
   })
 
-  test('C1: denylist, scope, budget, and exact approval all receive pathname + search', () => {
+  test('C1: scope, budget, and exact approval all receive pathname + search', () => {
     const contexts: Array<{ source: string; pathAndQuery: string }> = []
-    const policy = scopePolicy({ mode: 'ephemeral_lab', routeDenylist: ['/blocked'] })
+    const policy = scopePolicy({ mode: 'ephemeral_lab' })
     const grant = admissionGrant({
       scopePolicy: policy,
       isStateChangeApproved: (origin, method, pathAndQuery, c) => {
@@ -182,8 +181,6 @@ describe('admission, broker, and transport audit fixes', () => {
     assert.ok(contexts.every(ctx => ctx.pathAndQuery === canonical), JSON.stringify(contexts))
     assert.deepEqual(new Set(contexts.map(ctx => ctx.source)), new Set(['budget', 'rate', 'approval']))
 
-    assert.equal(isRouteDenylisted(policy, `${APP_ORIGIN}/blocked?x=1`), true)
-    assert.equal(isRouteDenylisted(policy, '/safe/%2e%2e/blocked'), true)
     assert.equal(routePatternForPath('/API/Items/123?x=1'), '/api/items/*')
     assert.equal(routePatternForPath(`${APP_ORIGIN}/API/Items/123?x=1`), '/api/items/*')
   })
@@ -324,9 +321,8 @@ describe('admission, broker, and transport audit fixes', () => {
 
   test('H10: redirect-hop admission enforces scope roles, route denylist, destructive URLs, and local-lab containment', async () => {
     const engine = new RequestAdmissionEngine({ env: {}, explicitDenylist: { pathPrefixes: ['/explicit'] } })
-    const grant = admissionGrant({ scopePolicy: scopePolicy({ mode: 'staging_isolated' }) })
+    const grant = admissionGrant({ scopePolicy: scopePolicy({ mode: 'ephemeral_lab' }) })
     const blocked = [
-      { url: new URL(`${APP_ORIGIN}/blocked`), code: 'staging_denylist' },
       { url: new URL(`${APP_ORIGIN}/explicit`), code: 'explicit_denylist' },
       { url: new URL(`${APP_ORIGIN}/safe%252f..%252fblocked`), code: 'malformed_path' },
       { url: new URL('https://outside.example.test/'), code: 'out_of_scope' },
@@ -468,7 +464,7 @@ describe('admission, broker, and transport audit fixes', () => {
       const grant: Grant = {
         tier: 3,
         canRead: () => true,
-        scopePolicy: scopePolicy({ mode: 'staging_isolated' }),
+        scopePolicy: scopePolicy({ mode: 'ephemeral_lab' }),
         audit: (outcome, origin, _status, meta) => denied.push({ outcome, origin, reason: meta?.reason }),
       }
       const res = await broker.executeHttp({

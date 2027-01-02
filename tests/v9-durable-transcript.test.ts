@@ -469,7 +469,7 @@ test('redaction: a rotated persona-vault Set-Cookie is scrubbed from the live wi
   }
   const grant: Grant = {
     origin, tier: 2, maxRpsPerOrigin: 50, canRead: () => true, audit: () => {},
-    scopePolicy: { runId: 'run-rot', mode: 'staging_isolated', targetOrigins: [origin] },
+    scopePolicy: { runId: 'run-rot', mode: 'ephemeral_lab', targetOrigins: [origin] },
     personas: new Map([['alice', alice]]),
   }
   let raw: { body: string; headers: Record<string, string> } | null = null

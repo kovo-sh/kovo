@@ -184,10 +184,9 @@ function createFakeCaptureStack(opts: { failNewPage?: boolean } = {}): FakeCaptu
 }
 
 const scopePolicy: ScopePolicy = {
-  mode: 'staging_isolated',
+  mode: 'ephemeral_lab',
   targetOrigins: [TARGET],
   authOrigins: [],
-  routeDenylist: ['/admin'],
 }
 
 function startCapture(

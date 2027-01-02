@@ -1,5 +1,5 @@
 /**
- * Route denylists hold for a request target whose dot segment carries a matrix parameter (`..;`, `..;v=1`), over a real
+ * The route denylist holds for a request target whose dot segment carries a matrix parameter (`..;`, `..;v=1`), over a real
  * loopback wire: the lab server strips `;` parameters from each segment before it resolves dot segments, so
  * `/public/..;/admin/users` is served as `/admin/users`. Matrix parameters on allowed routes stay admitted.
  */
@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { posix } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -48,7 +48,6 @@ beforeEach(() => {
 
 async function send(
   pathAndQuery: string,
-  grantExtra: Partial<Grant>,
   options: ConstructorParameters<typeof RequestBroker>[0],
 ) {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -73,7 +72,6 @@ async function send(
         maxRpsPerOrigin: 100,
         canRead: o => o === origin,
         audit: () => {},
-        ...grantExtra,
       },
       AbortSignal.timeout(5_000),
     )
@@ -82,32 +80,14 @@ async function send(
   }
 }
 
-/** `/admin` denied by each of the two route denylists. */
-const DENYLISTS = {
-  explicit_denylist: (path: string) =>
-    send(
-      path,
-      {},
-      {
-        admissionEngine: new RequestAdmissionEngine({
-          env: { KOVO_ALLOW_LOCAL_LAB: '1' },
-          explicitDenylist: { pathPrefixes: ['/admin'] },
-        }),
-      },
-    ),
-  staging_denylist: (path: string) =>
-    send(
-      path,
-      {
-        scopePolicy: {
-          mode: 'ephemeral_lab',
-          targetOrigins: [origin],
-          routeDenylist: ['/admin'],
-        },
-      },
-      {},
-    ),
-} as const
+/** `/admin` denied by the admission engine's route denylist. */
+const sendUnderDenylist = (path: string) =>
+  send(path, {
+    admissionEngine: new RequestAdmissionEngine({
+      env: { KOVO_ALLOW_LOCAL_LAB: '1' },
+      explicitDenylist: { pathPrefixes: ['/admin'] },
+    }),
+  })
 
 const REFUSED = [
   '/public/..;/admin/users',
@@ -139,18 +119,17 @@ describe('matrix parameters on dot segments', () => {
     }
   })
 
-  for (const [reasonCode, sendUnder] of Object.entries(DENYLISTS)) {
-    test(`${reasonCode}: no spelling of a denied route is sent`, async () => {
-      for (const path of REFUSED) await assert.rejects(sendUnder(path), { reasonCode }, path)
-      assert.deepEqual(received, [], 'nothing reached the wire')
-    })
+  test('no spelling of a denied route is sent', async () => {
+    for (const path of REFUSED)
+      await assert.rejects(sendUnderDenylist(path), { reasonCode: 'explicit_denylist' }, path)
+    assert.deepEqual(received, [], 'nothing reached the wire')
+  })
 
-    test(`${reasonCode}: allowed routes keep their matrix parameters on the wire`, async () => {
-      for (const [path, servedAs] of Object.entries(SERVED)) {
-        const res = await sendUnder(path)
-        assert.deepEqual([res.status, res.body], [200, servedAs], path)
-      }
-      assert.deepEqual(received, Object.keys(SERVED), 'each path was sent verbatim')
-    })
-  }
+  test('allowed routes keep their matrix parameters on the wire', async () => {
+    for (const [path, servedAs] of Object.entries(SERVED)) {
+      const res = await sendUnderDenylist(path)
+      assert.deepEqual([res.status, res.body], [200, servedAs], path)
+    }
+    assert.deepEqual(received, Object.keys(SERVED), 'each path was sent verbatim')
+  })
 })

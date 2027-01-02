@@ -206,7 +206,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
     const runId = `run-${randomUUID()}`
     const { broker, calls } = wireBroker()
     // A verified GraphQL read is a POST: the real broker admits it at Tier 1 only under a host-confirmed read-only contract.
-    const scopePolicy: ScopePolicy = { mode: 'prod_readonly', targetOrigins: [APP, API], confirmedGraphqlEndpoints: ['/graphql'] }
+    const scopePolicy: ScopePolicy = { mode: 'ephemeral_lab', targetOrigins: [APP, API], confirmedGraphqlEndpoints: ['/graphql'] }
     const { site } = makeSite({ runId, broker, scopePolicy })
     const query = 'query Feed { feed { id title } }'
     const hash = sha256(query)

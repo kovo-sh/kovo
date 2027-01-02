@@ -12,7 +12,6 @@ import {
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission.ts'
 import { canonicalJson } from '../src/server/core/json/canonical-json.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { environmentModes, evaluateScopeRequest } from '../src/server/core/scope/policy.ts'
 import { newRunPostDecision } from './helpers/state-change-decision.ts'
 
 const LAB = requireCanonicalOrigin('http://localhost:3000')
@@ -74,36 +73,18 @@ describe('the grant of a worker', () => {
     })
 
   test('approves a lab address of a lab project', t => {
-    for (const approvalPolicy of ['auto_review', 'yolo'] as const)
-      assert.equal(ask(t, { approvalPolicy }), 'approved')
+    assert.equal(ask(t, {}), 'approved')
   })
 
-  test('refuses everything else, and no policy answers for the operator', t => {
+  test('refuses everything else', t => {
     for (const over of [
-      { approvalPolicy: 'strict' },
       { otherSite: PUBLIC },
       { origin: PUBLIC },
-      { origin: PUBLIC, approvalPolicy: 'yolo' },
       { origin: requireCanonicalOrigin('http://169.254.169.254') },
       { origin: requireCanonicalOrigin('http://10.1.2.3:3000') },
     ] as const)
       assert.equal(ask(t, over), 'tier3_approval_required', JSON.stringify(over))
   })
-})
-
-test('only ephemeral_lab may change state; every other stored mode reads and nothing more', () => {
-  for (const mode of environmentModes) {
-    const sent = (method: string) =>
-      evaluateScopeRequest(
-        { mode, targetOrigins: [LAB], routeDenylist: [] },
-        { origin: LAB, method, pathAndQuery: '/api/items/1' },
-      )
-    assert.equal(sent('GET').allowed, true, mode)
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-      const code = mode === 'ephemeral_lab' ? 'allowed' : 'readonly_environment'
-      assert.equal(sent(method).code, code, `${mode}: ${method}`)
-    }
-  }
 })
 
 test('canonicalJson keeps the exact bytes receipts are signed over', () => {

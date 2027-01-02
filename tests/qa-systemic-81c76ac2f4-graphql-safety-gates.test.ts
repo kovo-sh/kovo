@@ -31,7 +31,7 @@ const READ_BODY = JSON.stringify({ query: '{viewer{id}}' })
 const RAW_BODY = 'query V {viewer{id}}'
 const confirmedGraphqlEndpoints = ['/graphql', '/api/gql']
 const POLICY: ScopePolicy = {
-  mode: 'prod_readonly',
+  mode: 'ephemeral_lab',
   targetOrigins: [ORIGIN],
   confirmedGraphqlEndpoints,
 }

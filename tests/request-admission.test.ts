@@ -21,11 +21,10 @@ const EVIL_ORIGIN = 'https://evil.example.net'
 
 function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
-    mode: 'prod_readonly',
+    mode: 'ephemeral_lab',
     targetOrigins: [APP_ORIGIN],
     authOrigins: [IDP_ORIGIN],
     assetOrigins: [CDN_ORIGIN],
-    routeDenylist: ['/billing/charge'],
     ...overrides,
   }
 }
@@ -57,7 +56,6 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denyl
   const grant = makeGrant({
     canRead: origin => origin === APP_ORIGIN || origin === 'https://blocked.example.com' || origin === 'https://app.example.com:8443',
     scopePolicy: makeScope({
-      mode: 'staging_isolated',
       targetOrigins: [APP_ORIGIN, 'https://blocked.example.com', 'https://app.example.com:8443'],
     }),
   })
@@ -105,17 +103,6 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denyl
   const cdnBrowser = engine.admit({ kind: 'browser', origin: CDN_ORIGIN, method: 'GET', pathAndQuery: '/bundle.js', surface: 'browser' }, grant)
   assert.equal(cdnBrowser.outcome, 'allow')
 
-  // A non-lab run refuses every mutation
-  const nonLabWrite = engine.admit({
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/billing/charge',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"tenant":"1"}',
-  }, grant)
-  assert.equal(nonLabWrite.outcome, 'deny')
-  assert.equal(nonLabWrite.reasonCode, 'readonly_environment')
-
   // Forbidden caller header rejected; self-minted unsigned alg:none JWT permitted
   const badAuth = engine.admit({
     origin: APP_ORIGIN,
@@ -144,23 +131,26 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, explicit denyl
 test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly without regex bypasses', () => {
   const engine = new RequestAdmissionEngine({ env: {} })
   const confirmedGraphqlEndpoints = ['/api/graphql', '/graphql']
-  const prodGrant = makeGrant({ scopePolicy: makeScope({ mode: 'prod_readonly', confirmedGraphqlEndpoints }) })
+  const labGrant = makeGrant({
+    scopePolicy: makeScope({ confirmedGraphqlEndpoints }),
+    isStateChangeApproved: tier3ApprovalRequired,
+  })
   const readBody = JSON.stringify({ query: 'query Viewer { viewer { id } }', operationName: 'Viewer', variables: {} })
 
-  // Genuine GraphQL read-only query allowed in prod_readonly on a host-confirmed endpoint
+  // Genuine GraphQL read-only query allowed without approval on a host-confirmed endpoint
   const gqlRead = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/graphql',
     headers: { 'Content-Type': 'application/json' },
     body: readBody,
-  }, prodGrant)
+  }, labGrant)
   assert.equal(gqlRead.outcome, 'allow')
   assert.equal(gqlRead.reasonCode, 'allowed_graphql_readonly')
   assert.equal(gqlRead.classification?.kind, 'graphql_readonly_query')
 
   // Cold start (no confirmed endpoint): the same read on a conventional mount path fails closed as a write.
-  const coldGrant = makeGrant({ scopePolicy: makeScope({ mode: 'prod_readonly' }) })
+  const coldGrant = makeGrant({ scopePolicy: makeScope(), isStateChangeApproved: tier3ApprovalRequired })
   const coldRead = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
@@ -168,7 +158,7 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
     headers: { 'Content-Type': 'application/json' },
     body: readBody,
   }, coldGrant)
-  assert.equal(coldRead.outcome, 'deny')
+  assert.equal(coldRead.outcome, 'require_approval')
   assert.equal(coldRead.classification?.kind, 'graphql_mutation_or_unverified')
 
   // Aliases are ordinary GraphQL: an aliased read on a confirmed endpoint is a read (no blanket alias ban).
@@ -178,7 +168,7 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
     pathAndQuery: '/graphql',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query: 'query { a: viewer { id } }' }),
-  }, prodGrant)
+  }, labGrant)
   assert.equal(aliasRead.outcome, 'allow')
 
   // H-3 bypass attempts fail closed
@@ -198,9 +188,8 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
       pathAndQuery: tc.path,
       headers: { 'Content-Type': 'application/json' },
       body: tc.body,
-    }, prodGrant)
-    assert.equal(dec.outcome, 'deny', `Expected deny for ${tc.path} ${tc.body}`)
-    assert.equal(dec.reasonCode, 'readonly_environment')
+    }, labGrant)
+    assert.equal(dec.outcome, 'require_approval', `Expected an approval question for ${tc.path} ${tc.body}`)
   }
 
   // Strict JSON-RPC inspection: single, batch, destructive, duplicate/escaped keys
@@ -238,36 +227,29 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
   assert.equal(rpcClassDestructive.isStateChanging, true)
   assert.equal(rpcClassDestructive.isStructuralMutation, true)
 
-  // Fail-closed: even read-named JSON-RPC POST must NOT bypass prod_readonly or Tier-3 approval
-  const rpcInProd = engine.admit({
+  // Fail-closed: even read-named JSON-RPC POST must NOT bypass Tier-3 approval
+  const rpcWrite = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/rpc',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'users.getProfile' }),
-  }, prodGrant)
-  assert.equal(rpcInProd.outcome, 'deny')
-  assert.equal(rpcInProd.reasonCode, 'readonly_environment')
+  }, labGrant)
+  assert.equal(rpcWrite.outcome, 'require_approval')
+  assert.equal(rpcWrite.reasonCode, 'approval_required')
 })
 
 // ============================================================================
-// 3. Tier (offline/passive/supervised/autonomous) + Policy + Allowlist + Leases + Hooks
+// 3. Tier (passive/supervised/autonomous) + Policy + Allowlist + Leases + Hooks
 // ============================================================================
 
-test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durable leases, and budget/rate hooks', () => {
-  assert.equal(capabilityTierToAdmissionTier(0), 'offline')
+test('RequestAdmissionEngine enforces Tier 1/2/3, sandboxWriteAllowlist, durable leases, and budget/rate hooks', () => {
   assert.equal(capabilityTierToAdmissionTier(1), 'passive')
   assert.equal(capabilityTierToAdmissionTier(2), 'supervised')
   assert.equal(capabilityTierToAdmissionTier(3), 'autonomous')
   assert.equal(admissionTierToCapabilityTier('supervised'), 2)
 
   const engine = new RequestAdmissionEngine({ env: {} })
-
-  // Tier 0 offline denies everything
-  const t0 = engine.admit({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }))
-  assert.equal(t0.outcome, 'deny')
-  assert.equal(t0.reasonCode, 'tier_offline')
-  assert.equal(t0.effectiveTier, 'offline')
 
   // Tier 1 passive allows anonymous GET, denies persona auth and POST
   const t1Grant = makeGrant({ tier: 1 })
@@ -300,35 +282,35 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
   assert.equal(t3Unapproved.effectiveTier, 'autonomous')
   assert.ok(t3Unapproved.approvalContext?.bodyHash)
 
-  // R4-H-1: prod_readonly (readonly_environment) refuses a plain write, a compressed body and a race burst.
-  const prodGrant = makeGrant({
+  // R4-H-1: no write goes out without an approval: a plain write, a compressed body and a race burst.
+  const labGrant = makeGrant({
     tier: 3,
-    scopePolicy: makeScope({ mode: 'prod_readonly' }),
+    scopePolicy: makeScope(),
     isStateChangeApproved: tier3ApprovalRequired,
   })
-  const prodDenied = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, prodGrant)
-  assert.equal(prodDenied.outcome, 'deny')
-  assert.equal(prodDenied.reasonCode, 'readonly_environment')
+  const plainWrite = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, labGrant)
+  assert.equal(plainWrite.outcome, 'require_approval')
+  assert.equal(plainWrite.reasonCode, 'approval_required')
 
-  const prodCompressed = engine.admit({
+  const compressedWrite = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/items/42',
     headers: { 'Content-Encoding': 'gzip' },
     body: 'compressed',
-  }, prodGrant)
-  assert.equal(prodCompressed.outcome, 'deny')
-  assert.equal(prodCompressed.reasonCode, 'readonly_environment')
+  }, labGrant)
+  assert.equal(compressedWrite.outcome, 'require_approval')
+  assert.equal(compressedWrite.reasonCode, 'approval_required')
 
-  const prodRace = engine.admit({
+  const raceWrite = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/items/42',
     body: '{"x":1}',
     isRaceBurst: true,
-  }, prodGrant)
-  assert.equal(prodRace.outcome, 'deny')
-  assert.equal(prodRace.reasonCode, 'readonly_environment')
+  }, labGrant)
+  assert.equal(raceWrite.outcome, 'require_approval')
+  assert.equal(raceWrite.reasonCode, 'approval_required')
 
   // Budget & rate-limit hooks run BEFORE consuming single-use approval grants
   let approvalCalls = 0

@@ -158,7 +158,6 @@ function makeScopedGrant(origin: string, runId: string, scopeRevision: number, m
       targetOrigins: [origin],
       authOrigins: [],
       assetOrigins: [],
-      routeDenylist: [],
     },
     canRead: o => o === origin,
     audit: () => undefined,

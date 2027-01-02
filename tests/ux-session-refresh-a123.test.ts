@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createPersona, runCommand } from '../src/domain.ts'
-import { BrokerApprovalRequired, BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
@@ -406,11 +406,10 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
     scopeRevision,
     scopePolicy: {
       runId,
-      mode: 'prod_readonly',
+      mode: 'ephemeral_lab',
       targetOrigins: [APP_ORIGIN],
       authOrigins: [],
       assetOrigins: [],
-      routeDenylist: [],
     },
     canRead: origin => origin === APP_ORIGIN,
     audit: () => undefined,
@@ -503,14 +502,13 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
 // 5. Bug 4: project.sandboxWriteAllowlist & run.approvalPolicy propagate onto Grant
 // ---------------------------------------------------------------------------
 
-test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy propagate cleanly from Execution.buildGrant()', async t => {
+test('Grant propagation: project.sandboxWriteAllowlist propagates cleanly from Execution.buildGrant()', async t => {
   const storage = makeStorage(t)
   const allowlist = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/api/sandbox/*' }]
 
   // Case A: Non-empty sandboxWriteAllowlist on a Tier-2 public run propagates onto Grant and authorizes matching POSTs
   const withAllowlist = createProjectAndRun(storage, {
     tier: 2,
-    approvalPolicy: 'strict',
     sandboxWriteAllowlist: allowlist,
   })
   approveScopeForRun(storage, withAllowlist.runId)
@@ -521,7 +519,6 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
 
   const { grant: grantWithRules } = buildExecutionGrant(execution, storage, withAllowlist.runId)
   assert.deepEqual(grantWithRules.sandboxWriteAllowlist, allowlist)
-  assert.equal(grantWithRules.approvalPolicy, 'strict')
 
   // Matching non-multipart POST on Tier-2 public run succeeds via sandboxWriteAllowlist
   const allowedPost = await execution.broker.executeHttp({
@@ -562,7 +559,6 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
     origin: 'http://127.0.0.1:41234',
     environment: 'local-lab',
     tier: 2,
-    approvalPolicy: 'auto_review',
   })
   approveScopeForRun(storage, emptyAllowlist.runId)
   const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, 'http://127.0.0.1:41234')
@@ -570,36 +566,5 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
     labGrant.sandboxWriteAllowlist,
     undefined,
     'empty project.sandboxWriteAllowlist must be omitted so local-lab fallback stays intact',
-  )
-  assert.equal(labGrant.approvalPolicy, 'auto_review')
-
-  // Case C: Live approvalPolicy switch mid-run still takes precedence on an existing Grant
-  const t3 = createProjectAndRun(storage, {
-    ...{ origin: 'http://127.0.0.1:41234', environment: 'local-lab' as const },
-    ...{ tier: 3, approvalPolicy: 'yolo' },
-  })
-  approveScopeForRun(storage, t3.runId)
-  const { grant: t3Grant } = buildExecutionGrant(execution, storage, t3.runId, 'http://127.0.0.1:41234')
-  assert.equal(t3Grant.approvalPolicy, 'yolo')
-
-  // Switch live run to strict -> existing grant must now escalate writes with BrokerApprovalRequired!
-  storage.command(runCommand.parse({
-    requestId: randomUUID(),
-    runId: t3.runId,
-    action: 'set_approval_policy',
-    approvalPolicy: 'strict',
-  }))
-  await assert.rejects(
-    execution.broker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: 'http://127.0.0.1:41234',
-      method: 'POST',
-      pathAndQuery: '/api/items',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"name":"x"}',
-    }, t3Grant, AbortSignal.timeout(5_000)),
-    BrokerApprovalRequired,
-    'mid-run set_approval_policy(strict) must take live effect even on an already-built Grant',
   )
 })

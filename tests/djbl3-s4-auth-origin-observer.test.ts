@@ -31,10 +31,9 @@ const IDP = 'https://idp-b.example'
 const BEARER = 'Bearer s4_target_token_0123456789'
 
 const SCOPE: ScopePolicy = {
-  mode: 'staging_isolated',
+  mode: 'ephemeral_lab',
   targetOrigins: [APP, API],
   authOrigins: [IDP],
-  routeDenylist: ['/admin/purge'],
 }
 
 function policyFor(profile: AuthEgressProfile): AuthOriginPolicy {

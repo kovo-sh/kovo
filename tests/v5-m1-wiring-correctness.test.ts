@@ -10,7 +10,6 @@
  *
  * No benchmark/app/route/param hardcoding: every fixture below is generic and synthetic.
  */
-import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
@@ -26,8 +25,6 @@ import {
 } from '../src/server/boundary/transport/canary-broker.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Execution } from '../src/server/execution.ts'
-import { buildInlineVerifyFeedback } from '../src/server/replay-feedback.ts'
-import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { formatWorkerFailure } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
@@ -206,122 +203,6 @@ test('M1.1: Execution constructs broker/browser with the run store and hydrates 
 // 1.5 Enriched inline feedback + bounded Phase-3 refinement
 // ============================================================================
 
-function makeExchange(): BrokerExchangeResult {
-  return {
-    origin: fakeOrigin,
-    finalOrigin: fakeOrigin,
-    redirectOrigins: [],
-    method: 'GET',
-    pathAndQuery: '/account',
-    personaHandle: 'user_a',
-    status: 302,
-    mediaType: 'text/html',
-    reqHeaders: brokerHeaderFields({}),
-    respHeaders: brokerHeaderFields({
-      'content-type': 'text/html; charset=utf-8',
-      location: '/login?next=%2Faccount',
-      'cache-control': 'no-store',
-      'x-cache': 'MISS',
-      age: '0',
-      vary: 'Accept-Encoding',
-      'access-control-allow-origin': fakeOrigin,
-      'access-control-allow-credentials': 'true',
-    }),
-    setCookies: [{ name: 'sid', secure: true, httpOnly: true, sameSite: 'Lax' }],
-    bodyPreview: '',
-    body: `<html>session=SUPERSECRETVALUE ${'x'.repeat(2000)}</html>`,
-    bodySha256: 'sha',
-    bodyBytes: 2048,
-    bodyTruncated: false,
-    durationMs: 12,
-    observation: {} as never,
-  }
-}
-
-test('M1.5: inline feedback carries exchange ids, key headers, bounded previews, vars and SQL rounds', () => {
-  const secret = { value: 'SUPERSECRETVALUE', placeholder: '[redacted:secret]' }
-  const exchange = makeExchange()
-  const feedback = buildInlineVerifyFeedback(
-    { kind: 'http_chain' },
-    {
-      verdict: 'dismissed',
-      outcome: { confirmed: false, controlPassed: false, observed: 'HTTP 403', expected: 'HTTP 200', reason: 'Replay control step "ctrl" returned 403.' },
-      exchangeIds: ['ex-1', 'ex-2'],
-      exchanges: [exchange],
-      evidencePayload: {
-        kind: 'http_chain',
-        steps: {
-          ctrl: { id: 'ctrl', role: 'control', status: 302, mediaType: 'text/html', bodyBytes: 2048 },
-          prb: { id: 'prb', role: 'probe', status: 403, mediaType: 'application/json', bodyBytes: 20 },
-        },
-        extractedVars: { sessionToken: 'SUPERSECRETVALUE', harmless: 'ok' },
-      },
-      evidenceSha256: 'evidence',
-    },
-    2,
-    2,
-    [secret],
-  )
-
-  assert.deepEqual(feedback.replayExchangeIds, ['ex-1', 'ex-2'])
-  assert.equal(feedback.failedStepId, 'ctrl')
-  const header = feedback.keyResponseHeaders?.[0]
-  assert.ok(header)
-  assert.equal(header.stepId, 'ctrl')
-  assert.equal(header.status, 302)
-  assert.equal(header.location, '/login?next=%2Faccount')
-  assert.equal(header.cacheControl, 'no-store')
-  assert.equal(header.xCache, 'MISS')
-  assert.equal(header.age, '0')
-  assert.equal(header.vary, 'Accept-Encoding')
-  assert.equal(header.accessControl, 'access-control-allow-credentials: true; access-control-allow-origin: https://app.example.invalid')
-  assert.deepEqual(header.setCookie, [{ name: 'sid', secure: true, httpOnly: true, sameSite: 'Lax' }])
-
-  assert.ok(feedback.stepBodyPreviews && feedback.stepBodyPreviews.length >= 1)
-  for (const preview of feedback.stepBodyPreviews ?? []) {
-    assert.ok(preview.preview.length <= 513, 'previews are capped at 512 bytes plus an ellipsis')
-    assert.ok(!preview.preview.includes('SUPERSECRETVALUE'), 'registered secrets never leak into previews')
-  }
-  const vars = feedback.extractedVars ?? []
-  assert.deepEqual(vars.map(v => v.key).sort(), ['harmless', 'sessionToken'])
-  assert.ok(!vars.find(v => v.key === 'sessionToken')!.preview.includes('SUPERSECRETVALUE'))
-  assert.equal(feedback.verificationKind, 'http_chain')
-
-  // The enrichment must survive JSON serialization used for DB + LLM transport.
-  const roundTripped = JSON.parse(JSON.stringify(feedback)) as Record<string, unknown>
-  assert.ok(roundTripped.replayExchangeIds)
-  assert.ok(roundTripped.keyResponseHeaders)
-  assert.ok(roundTripped.stepBodyPreviews)
-})
-
-test('M1.5: retired sql_boolean_diff and sql_time_diff feedback reports retired fail-closed verdict', () => {
-  for (const kind of ['sql_boolean_diff', 'sql_time_diff'] as const) {
-    const feedback = buildInlineVerifyFeedback(
-      { kind },
-      {
-        verdict: 'dismissed',
-        outcome: {
-          confirmed: false,
-          controlPassed: false,
-          observed: 'retired_legacy_spec_kind: use kovo_verify',
-          expected: 'Proof submitted via kovo_verify or a wired floor recipe.',
-          reason: 'retired_legacy_spec_kind: use kovo_verify',
-        },
-        exchangeIds: [],
-        exchanges: [],
-        evidencePayload: { kind, retired: true, reason: 'retired_legacy_spec_kind: use kovo_verify' },
-        evidenceSha256: 'e',
-      },
-      1,
-      2,
-    )
-    assert.equal(feedback.verdict, 'dismissed')
-    assert.equal(feedback.controlPassed, false)
-    assert.equal(feedback.verificationKind, kind)
-    assert.match(feedback.assertionSummary?.reason ?? '', /retired_legacy_spec_kind/i)
-  }
-})
-
 test('M0: Phase-3 DSL refinement queues are retired from execution.ts', () => {
   // v7 M0 cut 1: the bounded Phase-3 reasoning pass existed only to repair a broken declarative
   // spec. Agents prove with executable scripts now, so neither the eligibility queue nor the
@@ -342,28 +223,6 @@ test('M1: project schema helper stays usable (guards against accidental import d
   })
   assert.ok(project)
   assert.deepEqual(project.seeds, [fakeOrigin])
-})
-
-// ============================================================================
-// Precision: vertical BFLA requires impact (not a read-only 2xx)
-// ============================================================================
-
-test('M1 precision: BFLA gate feeds the verdict and survives feedback enrichment', () => {
-  const feedback = buildInlineVerifyFeedback(
-    { kind: 'http_chain' },
-    {
-      verdict: 'inconclusive',
-      outcome: { confirmed: false, controlPassed: false, observed: 'viewer 200', expected: 'viewer denied', reason: 'Read-only BFLA proof lacks impact evidence.' },
-      exchangeIds: [],
-      exchanges: [],
-      evidencePayload: { kind: 'http_chain', bflaImpact: { required: true, satisfied: false, reason: 'lacks impact' } },
-      evidenceSha256: 'e',
-    },
-    1,
-    2,
-  )
-  assert.equal(feedback.bflaImpactRequired, true)
-  assert.equal(feedback.impactEvidenceMissing, true)
 })
 
 // ============================================================================

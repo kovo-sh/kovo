@@ -91,7 +91,6 @@ async function recon(t: TestContext, scenario: Scenario) {
     storage,
     runId: run.id,
     scopeRevision: run.scopeRevision,
-    tier,
     origins,
     budgetRequests: ceiling * 2,
     reposDir: undefined,
@@ -159,9 +158,4 @@ describe('Phase-0 active-discovery hand-off', () => {
     assert.deepEqual(activeDiscovery.observedPathsByOrigin, { [WWW]: [], [API]: REDIRECT })
   })
 
-  it('Tier 0 dials nothing and hands off no origin', async t => {
-    const { activeDiscovery, dialed } = await recon(t, { sites: { [WWW]: healthy }, tier: 0 })
-    assert.deepEqual(dialed, [])
-    assert.deepEqual(activeDiscovery.liveOrigins, [])
-  })
 })

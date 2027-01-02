@@ -490,9 +490,8 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     const tcpPort = (tcpEcho.address() as AddressInfo).port
 
     const scopePolicy: ScopePolicy = {
-      mode: 'staging_isolated',
+      mode: 'ephemeral_lab',
       targetOrigins: [`http://app.local:${target.port}`, `https://app.local:${tcpPort}`],
-      routeDenylist: ['/admin'],
     }
 
     const proxy = await createLoopbackProxy({
@@ -759,10 +758,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     }
 
     const scopePolicy: ScopePolicy = {
-      mode: 'prod_readonly',
+      mode: 'ephemeral_lab',
       targetOrigins: ['https://target.example'],
       authOrigins: ['https://auth.example'],
-      routeDenylist: ['/admin'],
     }
     const grant: Grant = {
       canRead: o => o === 'https://target.example' || o === 'https://auth.example',
@@ -815,10 +813,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       routeWebSocket: async (_pat, handler) => { wsHandler = handler as unknown as typeof wsHandler },
     }
     const scopePolicy: ScopePolicy = {
-      mode: 'staging_isolated',
+      mode: 'ephemeral_lab',
       targetOrigins: ['https://app.example'],
       assetOrigins: ['https://cdn.example'],
-      routeDenylist: ['/admin'],
     }
     const denied: string[] = []
     const grant = {

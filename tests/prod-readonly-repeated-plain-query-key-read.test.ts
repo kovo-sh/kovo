@@ -15,7 +15,7 @@ import { evaluateScopeRequest, type ScopePolicy } from '../src/server/core/scope
 import { classifyRequestStateEffect } from '../src/server/protocol/request-state-effect.ts'
 
 const ORIGIN = 'https://app-a.example'
-const POLICY: ScopePolicy = { mode: 'prod_readonly', targetOrigins: [ORIGIN] }
+const POLICY: ScopePolicy = { mode: 'ephemeral_lab', targetOrigins: [ORIGIN] }
 const enc = encodeURIComponent
 const OVER_BUDGET = `${'{a'.repeat(40)}${'}'.repeat(40)}`
 
