@@ -15,12 +15,17 @@
  * `host_exec_observer` channel instead of a drop tree: the exec records of the journal's `host_exec_observer`
  * envelope inside the host watch (opened at mint, closed right after the ringbuf-drain fence), the watched digests, and
  * both arms' send / completion stamps on the shared host order clock (`clockSpanOf.sensor_ns`).
+ * Actor tier (FP-13): every round states the declared tier of the persona that sent it; a privileged one carries the
+ * lower tier's replay, judged over the same channel (`kernelBoundaryOf`).
  * Every producer miss is a named `unarmed` reason; only the kernel settles a verdict.
  */
 import type { HostOrderStamp, SensorFactEnvelope } from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeTiming } from '../../host-fact-log.ts'
 import { assertNever } from '../../run-status.ts'
 import type {
+  BlindExecActorBoundary,
+  BlindExecChallenge,
+  BlindExecChannel,
   BlindExecObservation,
   HostExecSensor,
   RecordedPlanes,
@@ -60,6 +65,21 @@ export interface BlindExecCausalPair {
   readonly exchangeId: string
 }
 
+/** What the host holds of a declared lower tier's replay: its own pair, or why there is none. */
+export type BlindExecHostLowerReplay =
+  | {
+      readonly kind: 'observed'
+      readonly privilege: 'low' | 'anon'
+      readonly pair: BlindExecCausalPair
+    }
+  | { readonly kind: 'replay_failed' }
+  | { readonly kind: 'not_replayed' }
+
+/** The declared tier of the persona that sent the round's arms (host form of the kernel's `BlindExecActorBoundary`). */
+export type BlindExecHostActor =
+  | Exclude<BlindExecActorBoundary, { readonly actor: 'privileged' }>
+  | { readonly actor: 'privileged'; readonly lowerReplay: BlindExecHostLowerReplay }
+
 /** Everything the host recorded for one blind-exec pair (every field host-recorded or host-minted). */
 export interface BlindExecCausalHostRound {
   /** Every recorded exchange of the round as a kernel ledger row on host-ms stamps (`hostMsLedger`), in round order. */
@@ -70,6 +90,7 @@ export interface BlindExecCausalHostRound {
   readonly pair: BlindExecCausalPair
   /** Every attested drop-tree listing of the round's sentinel, in host seq order (the last one closes the watch). */
   readonly listings: readonly FsDropListing[]
+  readonly actorBoundary: BlindExecHostActor
 }
 
 export type BlindExecCausalUnarmedReason =
@@ -196,6 +217,38 @@ export function blindExecWatchDue(
     : { kind: 'due_at', dueMs: 2 * hit.atMs - span.startedAtMs + 1 }
 }
 
+const challengeOf = (pair: BlindExecCausalPair): BlindExecChallenge => ({
+  kind: 'host_minted',
+  fragments: [...pair.operands],
+  evaluated: pair.evaluated,
+  entropyBits: pair.entropyBits,
+})
+
+/**
+ * The kernel's actor boundary: a lower tier's replay becomes its own arm over `channelOf` (the round's channel read for
+ * that exchange). A replay the host cannot place on the round's clocks is a failed one.
+ */
+function kernelBoundaryOf(
+  actor: BlindExecHostActor,
+  ledger: readonly HostMsLedgerRow[],
+  channelOf: (exchangeId: string) => BlindExecChannel | null,
+): BlindExecActorBoundary {
+  if (actor.actor !== 'privileged') return actor
+  const { lowerReplay } = actor
+  if (lowerReplay.kind !== 'observed') return { actor: 'privileged', lowerReplay }
+  const { privilege, pair } = lowerReplay
+  const row = ledger.find(r => r.exchangeId === pair.exchangeId)
+  const exchange = row === undefined ? null : clockSpanOf.host_ms(row)
+  const channel = channelOf(pair.exchangeId)
+  if (row === undefined || exchange === null || channel === null)
+    return { actor: 'privileged', lowerReplay: { kind: 'replay_failed' } }
+  const probe = { exchange, request: planesOf(row) }
+  return {
+    actor: 'privileged',
+    lowerReplay: { kind: 'observed', privilege, channel, challenge: challengeOf(pair), probe },
+  }
+}
+
 /** Builds one pair's `blind_exec` causal request from host custody alone (pure). */
 export function buildBlindExecCausalRequest(
   round: BlindExecCausalHostRound,
@@ -209,6 +262,7 @@ export function buildBlindExecCausalRequest(
   if (probeSpan === null || controlSpan === null) return unarmed('arm_untimed')
   if (round.listings.length === 0 || !round.listings.every(l => Number.isSafeInteger(l.atMs)))
     return unarmed('watch_unlisted')
+  const channel: BlindExecChannel = { kind: 'fs_sentinel_drop', mount: round.mount }
   const request: BlindExecCausalRequest = {
     family: 'blind_exec',
     ledger: round.ledger,
@@ -216,13 +270,8 @@ export function buildBlindExecCausalRequest(
     probe: probe.exchangeId,
     literalControl: control.exchangeId,
     exec: {
-      channel: { kind: 'fs_sentinel_drop', mount: round.mount },
-      challenge: {
-        kind: 'host_minted',
-        fragments: [...round.pair.operands],
-        evaluated: round.pair.evaluated,
-        entropyBits: round.pair.entropyBits,
-      },
+      channel,
+      challenge: challengeOf(round.pair),
       probe: { exchange: probeSpan, request: planesOf(probe) },
       control: {
         kind: 'observed',
@@ -237,6 +286,7 @@ export function buildBlindExecCausalRequest(
       observations: observationsOf(round.listings),
       // The watch closes at the latest listing (the host's own closing listing at settlement).
       observedUntilMs: Math.max(...round.listings.map(l => l.atMs)),
+      actorBoundary: kernelBoundaryOf(round.actorBoundary, round.ledger, () => channel),
     },
   }
   return { kind: 'armed', request }
@@ -265,6 +315,7 @@ export interface BlindExecObserverHostRound {
   /** The host-order-clock span of an exchange id (`null`: unstamped or straddling epochs). */
   readonly nsSpanOf: (exchangeId: string) => SensorClockSpan | null
   readonly watch: BlindExecObserverWatchClose
+  readonly actorBoundary: BlindExecHostActor
 }
 
 /** Canonical decimal ns reading as a bigint (`null`: not canonical, kept so the kernel fails it closed). */
@@ -335,12 +386,7 @@ export function buildBlindExecObserverRequest(
     literalControl: control.exchangeId,
     exec: {
       channel: { kind: 'host_exec_observer', sensor },
-      challenge: {
-        kind: 'host_minted',
-        fragments: [...round.pair.operands],
-        evaluated: round.pair.evaluated,
-        entropyBits: round.pair.entropyBits,
-      },
+      challenge: challengeOf(round.pair),
       probe: { exchange: probeSpan, request: planesOf(probe) },
       control: {
         kind: 'observed',
@@ -352,9 +398,15 @@ export function buildBlindExecObserverRequest(
         exchange: controlSpan,
         request: planesOf(control),
       },
-      // The exec channel carries no drop / listener observations; its watch is the sensor's.
+      // The exec channel carries no drop observations; its watch is the sensor's.
       observations: [],
       observedUntilMs: Math.max(probeSpan.endedAtMs, controlSpan.endedAtMs),
+      actorBoundary: kernelBoundaryOf(round.actorBoundary, round.ledger, id => {
+        const lower = round.nsSpanOf(id)
+        return sensor.kind === 'attested' && lower !== null
+          ? { kind: 'host_exec_observer', sensor: { ...sensor, probe: lower } }
+          : null
+      }),
     },
   }
   return { kind: 'armed', request }

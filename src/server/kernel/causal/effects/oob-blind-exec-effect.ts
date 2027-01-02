@@ -31,6 +31,10 @@
  * spans the literal control and the probe, with both host values watched; an exec record naming the literal (control-
  * arm absence) or any record carrying the evaluated digest before the probe vetoes, and an absent / unattested sensor, a
  * truncated envelope or an unread record fails closed.
+ * Actor tier (FP-13): an admin's job or hook runner executes what its admin writes by design, so a `privileged` actor's
+ * round confirms only when a declared lower tier's own replay, carrying a fresh host challenge nothing else carried,
+ * passes this same judgment on the same channel (`privileged_actor_exec_only`). A single-role run has no such replay and
+ * never confirms; a round that states no actor tier fails closed (`actor_boundary_missing`).
  * Whether the evaluated syntax is injection rather than a by-design formula field is the adapter's premise, not this
  * effect's: `blindExecSlotExpression` / `bareArithmetic` (exported below, run by `adaptBlindExec`) port the legacy
  * sentinel's slot custody and calculator-grammar vetoes.
@@ -154,11 +158,10 @@ export type HostExecSensor =
 
 /** The blind-execution observation channel as the host attests it. */
 export type BlindExecChannel =
-  | { readonly kind: 'oob_listener' }
   | { readonly kind: 'fs_sentinel_drop'; readonly mount: SentinelDropMount }
   | { readonly kind: 'host_exec_observer'; readonly sensor: HostExecSensor }
 
-/** One host channel observation (listener receipt or drop entry): whole bytes, or truncated (fails closed). */
+/** One host channel observation (a drop entry): whole bytes, or truncated (fails closed). */
 export type BlindExecObservation =
   | {
       readonly kind: 'whole'
@@ -193,13 +196,33 @@ export type LiteralUrlControl =
     }
   | { readonly kind: 'missing' }
 
-export interface BlindExecEffectInput {
+/** One sent challenge and the channel attested over it. */
+interface BlindExecArm {
   readonly channel: BlindExecChannel
   readonly challenge: BlindExecChallenge
   readonly probe: { readonly exchange: HostExchangeSpan; readonly request: RecordedPlanes }
+}
+/** The declared lower tier's replay of a privileged actor's probe. */
+export type BlindExecLowerReplay =
+  /** The probe re-sent with a fresh host challenge; its channel observations are the round's own. */
+  | (BlindExecArm & { readonly kind: 'observed'; readonly privilege: 'low' | 'anon' })
+  /** A lower persona is declared, but its replay never completed. */
+  | { readonly kind: 'replay_failed' }
+  /** No lower persona is declared, or the privileged probes showed nothing to replay. */
+  | { readonly kind: 'not_replayed' }
+/** The host-attested tier of the persona that sent the control and the probe. */
+export type BlindExecActorBoundary =
+  | { readonly actor: 'anon' | 'low' | 'undeclared' }
+  | { readonly actor: 'privileged'; readonly lowerReplay: BlindExecLowerReplay }
+
+/** One actor's round: its challenge, the literal control and everything the channel showed. */
+interface BlindExecRoundInput extends BlindExecArm {
   readonly control: LiteralUrlControl
   readonly observations: readonly BlindExecObservation[]
   readonly observedUntilMs: number
+}
+export interface BlindExecEffectInput extends BlindExecRoundInput {
+  readonly actorBoundary: BlindExecActorBoundary
 }
 
 /**
@@ -402,8 +425,6 @@ export function evaluateOobCallbackEffect(i: OobCallbackEffectInput): OobCallbac
 
 const channelAttested = (c: BlindExecChannel): boolean => {
   switch (c.kind) {
-    case 'oob_listener':
-      return true
     case 'fs_sentinel_drop':
       return c.mount.kind === 'writable'
     case 'host_exec_observer':
@@ -425,6 +446,41 @@ const disjoint = (evaluated: string, fragments: readonly string[]): boolean => {
 
 /** Judges the blind-execution causal effect (see the module doc for every check). */
 export function evaluateBlindExecEffect(i: BlindExecEffectInput): BlindExecEffectResult {
+  const r = evaluateBlindExecRound(i)
+  const fault = r.ok ? actorFault(i) : null
+  return fault === null ? r : miss('blind_exec', 'causal_boundary_uncontrolled', fault)
+}
+
+/** Every declared tier below `privileged`: its own round already crosses the boundary. */
+const UNPRIVILEGED: Readonly<Record<Exclude<BlindExecActorBoundary['actor'], 'privileged'>, true>> =
+  Object.freeze({ anon: true, low: true, undeclared: true })
+
+/** Why an observed round's actor tier crosses no boundary, or `null`. A recorded input is untyped: it may state none. */
+function actorFault(
+  i: BlindExecEffectInput,
+): 'actor_boundary_missing' | 'privileged_actor_exec_only' | null {
+  const b: BlindExecActorBoundary | undefined = i.actorBoundary
+  if (b?.actor === 'privileged')
+    return lowerTierExecutes(i, b.lowerReplay) ? null : 'privileged_actor_exec_only'
+  return b !== undefined && Object.hasOwn(UNPRIVILEGED, b.actor) ? null : 'actor_boundary_missing'
+}
+
+/** The lower tier's replay carried a challenge of its own, and the channel shows that one evaluated too. */
+function lowerTierExecutes(i: BlindExecRoundInput, lower: BlindExecLowerReplay): boolean {
+  if (lower?.kind !== 'observed' || lower.challenge.kind !== 'host_minted') return false
+  const { channel, challenge, probe } = lower
+  const requests = [i.probe.request, ...(i.control.kind === 'observed' ? [i.control.request] : [])]
+  const sent = requests.flatMap(r => (r.kind === 'whole' ? r.planes : []))
+  return (
+    channel.kind === i.channel.kind &&
+    probe.exchange.exchangeId !== i.probe.exchange.exchangeId &&
+    [...challenge.fragments, challenge.evaluated].every(v => custodyWitness(sent, v, 'absence')) &&
+    evaluateBlindExecRound({ ...i, channel, challenge, probe }).ok
+  )
+}
+
+/** One actor's round: the evaluated value reached the channel after its probe, and the literal control never did. */
+function evaluateBlindExecRound(i: BlindExecRoundInput): BlindExecEffectResult {
   const m = (code: EffectCode, reason: string) => miss('blind_exec', code, reason)
   if (!channelAttested(i.channel))
     return m('causal_spec_malformed', 'blind_exec_channel_unattested')
