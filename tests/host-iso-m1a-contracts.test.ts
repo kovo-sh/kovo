@@ -1,5 +1,6 @@
 /**
- * Host-isolation M1a contracts: the persona custody sidecar v2 (v1 stays readable as `shared_any`), the ONE shared
+ * Host-isolation M1a contracts: the persona custody sidecar v2 (v1 stays readable, a retired pool account as
+ * `round_disposable_pool`), the ONE shared
  * `rosterPersonasOf` roster (with its `PERSONA_CUSTODY_TENANT_COLLISION` preflight), and the typed
  * `PersonaTenancyScope` that only a typed `tenantRef` declares (label text is `unscoped`).
  */
@@ -56,7 +57,7 @@ describe('persona custody sidecar v2', () => {
     assert.deepEqual(readPersonaLifecycleFile(p), { lifecycle: 'shared', custody: 'shared_any' })
   })
 
-  it('migrates a v1 sidecar to shared_any custody', () => {
+  it('migrates a v1 sidecar of the retired pool lifecycle to shared / round_disposable_pool', () => {
     const p = credPath()
     writeFileSync(
       p + PERSONA_LIFECYCLE_SUFFIX,
@@ -67,16 +68,24 @@ describe('persona custody sidecar v2', () => {
     )
     chmodSync(p + PERSONA_LIFECYCLE_SUFFIX, 0o600)
     assert.deepEqual(readPersonaLifecycleFile(p), {
-      lifecycle: 'round_owned_disposable',
-      custody: 'shared_any',
+      lifecycle: 'shared',
+      custody: 'round_disposable_pool',
     })
-    // An unrotated edit that keeps the lifecycle re-persists the migrated record as v2.
+    // An unrotated edit re-persists the migrated record as v2.
     carryPersonaLifecycleFile(p, p, { lifecycle: undefined, custody: undefined })
     const raw = JSON.parse(readFileSync(p + PERSONA_LIFECYCLE_SUFFIX, 'utf8')) as Record<
       string,
       unknown
     >
-    assert.deepEqual(raw, { v: 2, lifecycle: 'round_owned_disposable', custody: 'shared_any' })
+    assert.deepEqual(raw, { v: 2, lifecycle: 'shared', custody: 'round_disposable_pool' })
+  })
+
+  it('migrates a v1 shared sidecar to shared_any custody', () => {
+    const p = credPath()
+    writeFileSync(p + PERSONA_LIFECYCLE_SUFFIX, JSON.stringify({ v: 1, lifecycle: 'shared' }), {
+      mode: 0o600,
+    })
+    assert.deepEqual(readPersonaLifecycleFile(p), { lifecycle: 'shared', custody: 'shared_any' })
   })
 
   it('round-trips every custody policy as v2 and fails closed on an unknown version or policy', () => {
@@ -89,10 +98,6 @@ describe('persona custody sidecar v2', () => {
       writePersonaLifecycleFile(p, { lifecycle: 'shared', custody })
       assert.deepEqual(readPersonaLifecycleFile(p), { lifecycle: 'shared', custody })
     }
-    assert.deepEqual(personaCustodyRecordOf('round_owned_disposable'), {
-      lifecycle: 'round_owned_disposable',
-      custody: 'round_disposable_pool',
-    })
     for (const body of [
       { v: 3, lifecycle: 'shared', custody: 'shared_any' },
       { v: 2, lifecycle: 'shared', custody: 'everyone' },

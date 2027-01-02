@@ -320,7 +320,6 @@ describe('kovo.user(id)', () => {
     loginAs: async () => view('alice#g1', true, 't1'),
     freshSession: async () => view('alice#g1', true, 't1'),
     disposable: () => assert.fail('unused'),
-    disposableUser: () => undefined,
   }
 
   it('looks a user up by its kovo.personas id and fails fast on an unknown id', () => {
