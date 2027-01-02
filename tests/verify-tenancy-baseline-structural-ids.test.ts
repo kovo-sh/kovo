@@ -1,16 +1,14 @@
 /**
  * Structural baseline-id harvest: a collection row's id column is found by sibling-row uniqueness, not by key name
- * (`key` / `urn` / `handle` all qualify), while singleton numeric lookups and ambiguous / repeated columns stay
+ * (`key` / `urn` / `handle` all qualify), while ambiguous / repeated columns stay
  * unharvested (0 FP), and single-object rows keep kernel record-id key (`isRecordIdKey`) / `pk` parity.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
-import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import {
   baselineIdKeyKind,
   extractBaselineObjectIds,
-  registerBaselineIdsFromExchange,
 } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 
 const A = 'k7Qx2mPz9vLw'
@@ -90,44 +88,4 @@ test('a walk clipped by its depth ceiling trips a diagnostic; a whole one, scala
     ids: [B],
     trips: ['verify.baseline_ids.walk_not_depth_clipped'],
   })
-})
-
-const rpcRead = (input: Record<string, unknown>, responseJson: unknown): HostCanaryMintRecord[] => {
-  const ledger: HostCanaryMintRecord[] = []
-  registerBaselineIdsFromExchange(ledger, {
-    exchangeId: 'ex1',
-    method: 'GET',
-    status: 200,
-    pathAndQuery: `/api/trpc/invoice.get?input=${encodeURIComponent(JSON.stringify({ json: input }))}`,
-    responseJson,
-    actorPersona: 'owner_a',
-    actorTenant: 'tenant-a',
-  })
-  return ledger
-}
-
-test('numeric-argument reads register only non-echoing collections', () => {
-  const single = rpcRead(
-    { invoiceNumber: 1042 },
-    { result: { data: { json: { id: A, invoiceNumber: 1042 } } } },
-  )
-  assert.deepEqual(single, [])
-  const echoArray = rpcRead(
-    { invoiceNumber: 1042 },
-    {
-      result: { data: { json: [{ id: A, invoiceNumber: 1042 }] } },
-    },
-  )
-  assert.deepEqual(echoArray, [])
-  const listed = rpcRead({ invoiceNumber: 1042 }, { result: { data: { json: [{ id: A }] } } })
-  assert.deepEqual(
-    listed.map(m => m.canary),
-    [A],
-    'the same read admits once it is a non-echoing collection',
-  )
-  const page = rpcRead({ first: 5 }, { result: { data: { json: [{ id: A }, { id: B }] } } })
-  assert.deepEqual(
-    page.map(m => m.canary),
-    [A, B],
-  )
 })

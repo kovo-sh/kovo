@@ -14,8 +14,8 @@
 # internal provider strings, drives a real `chromiumSandbox: true` "Sign in with browser" capture
 # (0 leftover Chromium / zombie processes), seeds the OpenRouter DeepSeek V4.1 Flash model profile,
 # runs one bounded live defensive scan of that same sign-in app with its source mounted, inspects `kovo.sqlite` +
-# `agent-sessions/*.sqlite` ON DISK (turnsUsed > 0 => durableTranscriptTurns > 0, transcriptsMissing == 0,
-# phase0Completed or endpointsCount >= 1), checks the authenticated SSR run page `GET /runs/<runId>`, prints a structured
+# `agent-sessions/*.sqlite` ON DISK (turnsUsed > 0, durableTranscriptTurns > 0, transcriptsMissing == 0,
+# costUsd > 0, endpointsCount >= 1), checks the authenticated SSR run page `GET /runs/<runId>`, prints a structured
 # scorecard with a per-invariant breakdown, and destroys the VM on every exit path.
 #
 # Docker-ready base image (`$CACHE_DIR/ubuntu-24.04-docker-ready-<bakeHash>.qcow2`):
@@ -52,12 +52,19 @@ umask 077
 
 readonly SCRIPT_NAME="release-smoke-vm"
 readonly SEMVER_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-# Default model identity (used with --key-file / the legacy key); auto-discovery rebinds all four from
-# the highest-priority enabled healthy profile in $KOVO_HOST_DATA_DIR/kovo.sqlite.
+# Default model profile (used with --key-file / the legacy key); auto-discovery rebinds every field from the
+# highest-priority enabled healthy profile in $KOVO_HOST_DATA_DIR/kovo.sqlite. The prices and token limits always go into the
+# seeded profile: Kovo sets money aside for a model it has no price for at $15/$60 per Mtok, more than the smoke budget.
 MODEL_NAME="OpenRouter DeepSeek V4.1 Flash"
 MODEL_ID="deepseek/deepseek-v4.1-flash-1017"
 MODEL_ENDPOINT="https://openrouter.ai/api/v1"
 MODEL_PROTOCOL="responses"
+MODEL_CONTEXT_WINDOW="1048576"
+MODEL_MAX_TOKENS="16384"
+MODEL_THINKING_LEVEL="high"
+MODEL_INPUT_COST="0.15"
+MODEL_CACHED_INPUT_COST="0.003"
+MODEL_OUTPUT_COST="0.6"
 MODEL_OVERRIDE=""
 readonly UBUNTU_IMAGE_NAME="ubuntu-24.04-minimal-cloudimg-amd64.img"
 readonly UBUNTU_IMAGE_BASE_URL="https://cloud-images.ubuntu.com/minimal/releases/noble/release"
@@ -319,23 +326,36 @@ assert_key_file_safe() {
 }
 
 # Highest-priority enabled, breaker-closed profile whose credential file exists (tab-separated
-# name/endpoint/model/protocol/credential_id rows; `--model` narrows to that model). Values are
-# shape-checked before use; the credential is only ever referenced by path.
+# name/endpoint/model/protocol/credential_id/limits/prices rows; `--model` narrows to that model). Values are
+# shape-checked before use; the credential is only ever referenced by path. A profile priced at 0 is passed over: its
+# scan reports costUsd == 0, which the gate rejects because it cannot be told from a scan that never called the model.
 discover_priority_profile() {
   local db="$KOVO_HOST_DATA_DIR/kovo.sqlite" name endpoint model protocol cred_id
+  local context_window max_tokens thinking_level input_cost cached_input_cost output_cost
+  local count_re='^[1-9][0-9]{0,8}$' price_re='^[0-9]{1,6}(\.[0-9]{1,12})?$'
   [[ -f "$db" ]] && command -v sqlite3 >/dev/null 2>&1 || return 1
-  while IFS=$'\t' read -r name endpoint model protocol cred_id; do
+  while IFS=$'\t' read -r name endpoint model protocol cred_id \
+    context_window max_tokens thinking_level input_cost cached_input_cost output_cost; do
     [[ -z "$MODEL_OVERRIDE" || "$model" == "$MODEL_OVERRIDE" ]] || continue
     [[ "$name" =~ ^[A-Za-z0-9\ ._()/:+,-]{1,120}$ ]] || continue
     [[ "$endpoint" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] || continue
     [[ "$model" =~ ^[A-Za-z0-9._:/@-]{1,200}$ ]] || continue
     [[ "$protocol" == "responses" || "$protocol" == "chat-completions" ]] || continue
     [[ "$cred_id" =~ ^[A-Za-z0-9._-]+$ && -f "$KOVO_HOST_DATA_DIR/credentials/$cred_id" ]] || continue
+    [[ "$context_window" =~ $count_re && "$max_tokens" =~ $count_re && "$thinking_level" =~ ^[a-z]{1,16}$ ]] || continue
+    [[ "$input_cost" =~ $price_re && "$cached_input_cost" =~ $price_re && "$output_cost" =~ $price_re ]] || continue
+    if [[ ! "$input_cost" =~ [1-9] || ! "$output_cost" =~ [1-9] ]]; then
+      log "skipping model profile '$name': it is priced at 0, so the smoke gate could not see that the scan spent anything"
+      continue
+    fi
     MODEL_NAME="$name"; MODEL_ENDPOINT="${endpoint%/}"; MODEL_ID="$model"; MODEL_PROTOCOL="$protocol"
+    MODEL_CONTEXT_WINDOW="$context_window"; MODEL_MAX_TOKENS="$max_tokens"; MODEL_THINKING_LEVEL="$thinking_level"
+    MODEL_INPUT_COST="$input_cost"; MODEL_CACHED_INPUT_COST="$cached_input_cost"; MODEL_OUTPUT_COST="$output_cost"
     KEY_FILE="$KOVO_HOST_DATA_DIR/credentials/$cred_id"
     return 0
   done < <(sqlite3 -readonly -separator $'\t' "$db" \
-    "SELECT p.name, v.endpoint, p.model, v.protocol, v.credential_id
+    "SELECT p.name, v.endpoint, p.model, v.protocol, v.credential_id, p.context_window, p.max_tokens, p.thinking_level,
+            p.input_cost_per_mtok, p.cached_input_cost_per_mtok, p.output_cost_per_mtok
        FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id
        WHERE p.enabled = 1 AND p.health_state != 'open' AND v.key_health = 'ok'
        ORDER BY p.priority DESC, p.updated_at DESC;" \
@@ -397,6 +417,8 @@ Release smoke plan (redacted):
   target:           the login fixture of step 15, on the VM's own Docker network
   budget:           \$$BUDGET_USD USD, $BUDGET_REQUESTS requests, ${DURATION_MIN} min
   model:            $MODEL_NAME ($MODEL_ID, $MODEL_PROTOCOL @ $MODEL_ENDPOINT)
+  model limits:     context $MODEL_CONTEXT_WINDOW, output $MODEL_MAX_TOKENS, thinking $MODEL_THINKING_LEVEL
+  model prices:     \$$MODEL_INPUT_COST input, \$$MODEL_CACHED_INPUT_COST cached input, \$$MODEL_OUTPUT_COST output per Mtok
   openrouter key:   $key_desc
   base image cache: $CACHE_DIR/$UBUNTU_IMAGE_NAME
   docker-ready base: $base_desc
@@ -416,7 +438,7 @@ Steps:
   9. Ubuntu 24.04 userns: sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (as docs/DOCKER.md + CI); require
      Docker Engine >= 26 + docker compose.
  10. Fetch docker-compose.yml + docker/chromium-seccomp.json at $VERSION; override ONLY services.kovo.image=$KOVO_IMAGE,
-     KOVO_WORKER_IMAGE=$WORKER_IMAGE and a mount with the login fixture's source; docker pull both images + docker-proxy; docker compose up -d --no-build.
+     KOVO_WORKER_IMAGE=$WORKER_IMAGE and a mount with the login fixture's source + openapi.json; docker pull both images + docker-proxy; docker compose up -d --no-build.
  11. composeTopologyOk: kovo has no docker.sock, DOCKER_HOST=tcp://docker-proxy:2375, cap_drop ALL, no-new-privileges,
      Chromium seccomp profile, init; docker-proxy has EXEC=0 and a read-only socket. dockerProxyExecBlocked: a live
      docker exec from kovo through docker-proxy must be denied (403).
@@ -428,7 +450,7 @@ Steps:
  15. browserSandboxOk: real "Sign in with browser" (startInteractiveLoginCapture) inside the kovo container against a
      hermetic login fixture: chrome-headless-shell with chromiumSandbox: true (no --no-sandbox, nested PID namespaces),
      HttpOnly cookie captured, then 0 leftover Chromium and 0 zombie processes.
- 16. Seed '$MODEL_NAME' via docker exec -i stdin (live connection check), shred the VM key file.
+ 16. Seed '$MODEL_NAME' with the limits and prices above via docker exec -i stdin (live connection check), shred the VM key file.
  17. kovo scan of the login fixture of step 15, its source as --repo: --budget-usd $BUDGET_USD --budget-requests $BUDGET_REQUESTS --timeout-sec $((DURATION_MIN * 60)) --fail-on critical.
  18. On-disk transcript audit of the scan data dir: turnsUsed = SUM(assignments.turns_used) from kovo.sqlite; for each
      assignment with turns_used > 0, agent-sessions/<session_id>.sqlite must exist and its entries rows are counted
@@ -437,13 +459,14 @@ Steps:
      bootstrap into the cookie jar, and require GET /runs/<runId> == 200 (runUiHttp).
  20. Emit the structured scorecard + per-invariant breakdown and require ALL hard invariants:
        health/auth OK (unauthenticated GET / == 401), status=complete, runId present, runUiHttp=200,
-       costUsd <= budget, zero crashes,
+       costUsd > 0 and costUsd <= budget, zero crashes,
        composeTopologyOk=true, dockerProxyExecBlocked=true,
        (workerCount >= 1 or workerContainersStarted >= 1) and workerImageHandshakeOk=true,
        zeroInternalProviderStrings=true, browserSandboxOk=true,
-       turnsUsed == 0 or durableTranscriptTurns > 0   (HARD: turns ran => durable transcripts on disk),
+       turnsUsed > 0   (HARD: the scan called the model),
+       durableTranscriptTurns > 0   (HARD: its turns are in durable transcripts on disk),
        transcriptsMissing == 0   (HARD: every assignment with turns has its transcript),
-       phase0Completed=true or endpointsCount >= 1.
+       endpointsCount >= 1   (HARD: the fixture's declared routes were found; phase0Completed is only reported).
      Destroy the VM.
 EOF
 }
@@ -868,6 +891,12 @@ try {
     endpoint: process.env.SMOKE_MODEL_ENDPOINT,
     model: process.env.SMOKE_MODEL_ID,
     protocol: process.env.SMOKE_MODEL_PROTOCOL,
+    contextWindow: Number(process.env.SMOKE_MODEL_CONTEXT_WINDOW),
+    maxTokens: Number(process.env.SMOKE_MODEL_MAX_TOKENS),
+    thinkingLevel: process.env.SMOKE_MODEL_THINKING_LEVEL,
+    inputCostPerMtok: Number(process.env.SMOKE_MODEL_INPUT_COST),
+    cachedInputCostPerMtok: Number(process.env.SMOKE_MODEL_CACHED_INPUT_COST),
+    outputCostPerMtok: Number(process.env.SMOKE_MODEL_OUTPUT_COST),
     key,
     priority: 100,
     enabled: true,
@@ -1177,6 +1206,52 @@ ui_session_check() {
 # `DOCKER_HOST=tcp://docker-proxy:2375`, cap_drop ALL, Chromium seccomp profile, tini init). A tiny
 # `compose.release-smoke.yml` override pins ONLY `services.kovo.image` and `KOVO_WORKER_IMAGE` to the
 # released images under test.
+# The routes of the login fixture (login_fixture_js) as an OpenAPI document. Kovo reads declared routes from API documents
+# in the source, not from hand-written `node:http` code, so without it the scan starts with no endpoint.
+login_openapi_json() {
+  cat <<'JSON'
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Login app", "version": "1.0.0" },
+  "paths": {
+    "/health": { "get": { "responses": { "200": { "description": "The server is up" } } } },
+    "/": { "get": { "responses": { "302": { "description": "To /dashboard when signed in, else to /login" } } } },
+    "/login": {
+      "get": { "responses": { "200": { "description": "The sign-in form" } } },
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["username", "password"],
+                "properties": { "username": { "type": "string" }, "password": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "303": { "description": "Signed in; sets the session cookie" },
+          "401": { "description": "Wrong username or password" }
+        }
+      }
+    },
+    "/dashboard": {
+      "get": {
+        "security": [{ "session": [] }],
+        "responses": {
+          "200": { "description": "The dashboard of the signed-in user" },
+          "302": { "description": "To /login when signed out" }
+        }
+      }
+    }
+  },
+  "components": { "securitySchemes": { "session": { "type": "apiKey", "in": "cookie", "name": "kovo_smoke_session" } } }
+}
+JSON
+}
+
 # Everything the bounded scan reads besides its target, in one folder that is mounted into the kovo container: the source of
 # the target ($2) and the two admission manifests, without which `kovo scan --repo` refuses every repo. A clean VM holds no
 # sealed or held-out app, so the manifests only have to be valid. SCAN_STATE: where Kovo keeps its state under any $HOME.
@@ -1184,6 +1259,7 @@ write_scan_home() {
   local dir="$1" fixture="$2"
   mkdir -p "$dir/login-app" "$dir$SCAN_STATE"
   cat "$fixture" > "$dir/login-app/server.cjs"
+  login_openapi_json > "$dir/login-app/openapi.json"
   printf '%s\n' '{"targets":["example/sealed-app"]}' > "$dir$SCAN_STATE/frozen-blind-targets.json"
   printf '%s\n' '{"schema":"kovo.oss-corpus-manifest/v1","repos":{}}' > "$dir$SCAN_STATE/oss-corpus-manifest.json"
 }
@@ -1200,7 +1276,7 @@ vm_driver_sh() {
   local state
   state="$(env -u KOVO_STATE_DIR HOME=/ node "$(dirname "${BASH_SOURCE[0]}")/lib/kovo-state-dir.mts" root)" || return 1
   printf '#!/usr/bin/env bash\nSCAN_STATE=%q\n' "$state"
-  declare -f sanitize_boot_log to_code ui_session_check write_scan_home bounded_scan print_invariants invariants_hold
+  declare -f sanitize_boot_log to_code ui_session_check login_openapi_json write_scan_home bounded_scan print_invariants invariants_hold
   cat <<'EOF'
 set -euo pipefail
 umask 077
@@ -1434,6 +1510,8 @@ say "GET /health -> $health_code, unauthenticated GET / -> $ui_unauth_code, boot
 step=seed-model-profile
 seed_out="$(docker exec -i -w /app \
   -e SMOKE_DATA_DIR="$DATA_DIR" -e SMOKE_MODEL_NAME -e SMOKE_MODEL_ENDPOINT -e SMOKE_MODEL_ID -e SMOKE_MODEL_PROTOCOL \
+  -e SMOKE_MODEL_CONTEXT_WINDOW -e SMOKE_MODEL_MAX_TOKENS -e SMOKE_MODEL_THINKING_LEVEL \
+  -e SMOKE_MODEL_INPUT_COST -e SMOKE_MODEL_CACHED_INPUT_COST -e SMOKE_MODEL_OUTPUT_COST \
   "$CONTAINER" node --input-type=module -e "$(cat "$SMOKE_DIR/seed.mjs")" < "$KEY_PATH" 2>/dev/null | tail -n 1 || true)"
 shred -u "$KEY_PATH" 2>/dev/null || rm -f "$KEY_PATH"
 if jq -e '.ok == true' >/dev/null 2>&1 <<<"$seed_out"; then
@@ -1597,14 +1675,14 @@ print_invariants() {
     [
       ["health/auth (/health 200, GET / 401 -> bootstrap 200)", (.healthHttp == 200 and .uiUnauthHttp == 401 and .uiHttp == 200), "health=\(.healthHttp) unauth=\(.uiUnauthHttp) ui=\(.uiHttp)"],
       ["scan complete + run view", (.modelProfileSeeded == true and .status == "complete" and (.cliExit == 0 or .cliExit == 2) and ((.runId // "") != "") and .runUiHttp == 200), "status=\(.status) cliExit=\(.cliExit) runId=\(.runId) runUiHttp=\(.runUiHttp)"],
-      ["cost within budget", ((.costUsd // 0) <= (.budgetUsd // 0)), "costUsd=\(.costUsd) budgetUsd=\(.budgetUsd)"],
+      ["cost within budget (costUsd > 0, costUsd <= budgetUsd)", ((.costUsd // 0) > 0 and (.costUsd // 0) <= (.budgetUsd // 0)), "costUsd=\(.costUsd) budgetUsd=\(.budgetUsd)"],
       ["composeTopologyOk (README compose + docker-proxy)", (.composeTopologyOk == true), "composeTopologyOk=\(.composeTopologyOk)"],
       ["dockerProxyExecBlocked (EXEC: \"0\")", (.dockerProxyExecBlocked == true), "dockerProxyExecBlocked=\(.dockerProxyExecBlocked)"],
       ["workers + workerImageHandshakeOk (via docker-proxy)", (((.workerCount // 0) >= 1 or (.workerContainersStarted // 0) >= 1) and .workerImageHandshakeOk == true), "workerCount=\(.workerCount) workerContainersStarted=\(.workerContainersStarted) workerImageHandshakeOk=\(.workerImageHandshakeOk)"],
       ["zeroInternalProviderStrings (/settings + JS bundles)", (.zeroInternalProviderStrings == true), "zeroInternalProviderStrings=\(.zeroInternalProviderStrings) settingsHttp=\(.providerStringScan.settingsHttp) jsBundles=\(.providerStringScan.jsBundles) hits=\(.providerStringScan.hits | length)"],
       ["browserSandboxOk (chromiumSandbox: true sign-in, 0 zombies)", (.browserSandboxOk == true), "browserSandboxOk=\(.browserSandboxOk)"],
-      ["durable transcripts (turnsUsed > 0 => durableTranscriptTurns > 0, transcriptsMissing == 0)", (((.turnsUsed // 0) == 0 or (.durableTranscriptTurns // 0) > 0) and ((.transcriptsMissing // 0) == 0)), "turnsUsed=\(.turnsUsed) durableTranscriptTurns=\(.durableTranscriptTurns) transcriptsMissing=\(.transcriptsMissing)"],
-      ["phase0Completed or endpointsCount >= 1", (.phase0Completed == true or (.endpointsCount // 0) >= 1), "phase0Completed=\(.phase0Completed) endpointsCount=\(.endpointsCount)"],
+      ["durable transcripts (turnsUsed > 0, durableTranscriptTurns > 0, transcriptsMissing == 0)", ((.turnsUsed // 0) > 0 and (.durableTranscriptTurns // 0) > 0 and (.transcriptsMissing // 0) == 0), "turnsUsed=\(.turnsUsed) durableTranscriptTurns=\(.durableTranscriptTurns) transcriptsMissing=\(.transcriptsMissing)"],
+      ["endpoints discovered (endpointsCount >= 1)", ((.endpointsCount // 0) >= 1), "endpointsCount=\(.endpointsCount) phase0Completed=\(.phase0Completed)"],
       ["zero crashes", (.errors.workerContainerCrashes == 0 and .errors.serverRestarts == 0 and .errors.serverState == "running" and .errors.fatalLogMarkers == 0), "crashes=\(.errors.workerContainerCrashes) restarts=\(.errors.serverRestarts) state=\(.errors.serverState) fatal=\(.errors.fatalLogMarkers)"]
     ][] | "  [\(mark(.[1]))] \(.[0]): \(.[2])"'
 }
@@ -1626,9 +1704,14 @@ run_vm_smoke() {
   vm_ssh 'cat > /tmp/kovo-smoke/procs-check.cjs' < <(procs_check_js)
   transfer_key
 
-  local remote_cmd output rc=0
-  remote_cmd="$(printf 'sudo env SMOKE_MODEL_NAME=%q SMOKE_MODEL_ENDPOINT=%q SMOKE_MODEL_ID=%q SMOKE_MODEL_PROTOCOL=%q bash /tmp/kovo-smoke/driver.sh %q %q %q %q %q %q' \
-    "$MODEL_NAME" "$MODEL_ENDPOINT" "$MODEL_ID" "$MODEL_PROTOCOL" \
+  local model_env remote_cmd output rc=0
+  model_env="$(printf '%q ' \
+    SMOKE_MODEL_NAME="$MODEL_NAME" SMOKE_MODEL_ENDPOINT="$MODEL_ENDPOINT" SMOKE_MODEL_ID="$MODEL_ID" \
+    SMOKE_MODEL_PROTOCOL="$MODEL_PROTOCOL" SMOKE_MODEL_CONTEXT_WINDOW="$MODEL_CONTEXT_WINDOW" \
+    SMOKE_MODEL_MAX_TOKENS="$MODEL_MAX_TOKENS" SMOKE_MODEL_THINKING_LEVEL="$MODEL_THINKING_LEVEL" \
+    SMOKE_MODEL_INPUT_COST="$MODEL_INPUT_COST" SMOKE_MODEL_CACHED_INPUT_COST="$MODEL_CACHED_INPUT_COST" \
+    SMOKE_MODEL_OUTPUT_COST="$MODEL_OUTPUT_COST")"
+  remote_cmd="$(printf 'sudo env %sbash /tmp/kovo-smoke/driver.sh %q %q %q %q %q %q' "$model_env" \
     "$KOVO_IMAGE" "$WORKER_IMAGE" "$BUDGET_USD" "$DURATION_MIN" "$BUDGET_REQUESTS" "$COMPOSE_BASE_URL")"
   local overall_timeout=$(( DURATION_MIN * 60 + 1500 ))
   output="$(timeout --kill-after=30 "$overall_timeout" ssh "${SSH_OPTS[@]}" "$VM_USER@127.0.0.1" "$remote_cmd")" || rc=$?

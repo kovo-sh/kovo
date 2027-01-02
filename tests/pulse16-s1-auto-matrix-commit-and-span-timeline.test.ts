@@ -36,6 +36,7 @@ const leadDoc: DefenseCaseDoc = {
   actorOrder: { above: [], below: [] },
   storedExecution: 'none',
   anonymousWrite: 'none',
+  acceptedWrite: 'none',
   delivery: 'none',
   vaultMatch: 'none',
   credentialSignIn: 'none',

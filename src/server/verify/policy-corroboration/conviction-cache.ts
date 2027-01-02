@@ -105,6 +105,5 @@ export const withoutConvicted = (
           kind: 'excluded',
           sourceLeadRef: entry.lead.id,
           reason: 'already_judged',
-          absorbed: [],
         },
   )

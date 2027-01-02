@@ -1652,7 +1652,6 @@ export type EconOpCtx = {
   econCtx?: EconomicAutoHydrateContext | undefined
 }
 
-export const SERIAL_STATUS: ReadonlySet<number> = new Set([200, 201, 204, 403, 409, 412, 429])
 export const LEDGER_ARRAY_KEYS = ['entries', 'transactions', 'ledger'] as const
 const LEDGER_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet('amount amount_cents delta')
 const LEDGER_GROUP_KEYS: ReadonlySet<string> = keyVarSet(

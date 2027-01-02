@@ -165,7 +165,7 @@ describe('TP: one approval, observed the first time it is sent', { concurrency: 
 })
 
 describe(
-  'CLEAN: an observed 200 that changed nothing stays excluded',
+  'CLEAN: an observed 200 that changed nothing is never a state delta',
   { concurrency: true },
   () => {
     for (const page of ['still', 'moving'] as const)
@@ -175,7 +175,7 @@ describe(
       ] as const)
         test(`${name}, a ${page} page`, async () => {
           const r = await approve({ approval: 'ignored', page }, observing('olga', OBJECT), claim)
-          assert.equal(r.intake, 'unwitnessed_source_only', r.why)
+          assert.equal(r.intake, 'review:accepted_write', r.why)
           assert.ok(r.readsBefore >= 2, 'the observer did look')
         })
   },
@@ -198,7 +198,7 @@ await kovo.probe(() => kovo.user('mia').fetch('/api/reports/rep_plan', { method:
 describe('NONE: without a counterparty read the refusal stands', { concurrency: true }, () => {
   test('no read named: the host derives none, and the hint names the observer, not a second send', async () => {
     const r = await approve(PERSISTS, '')
-    assert.equal(r.intake, 'unwitnessed_source_only', r.why)
+    assert.equal(r.intake, 'review:accepted_write', r.why)
     assert.deepEqual([r.readsBefore, r.steadyReads], [0, 0], r.why)
     assert.ok(r.hint.includes('{ observe: () => kovo.user("olga").fetch(readUrl) }'), r.hint)
     assert.ok(!r.hint.includes('Send it again'), r.hint)
@@ -206,10 +206,10 @@ describe('NONE: without a counterparty read the refusal stands', { concurrency: 
 
   test("the prober's own read, or one that was refused, is never repeated", async () => {
     const r = await approve(PERSISTS, observing('mia', OBJECT))
-    assert.equal(r.intake, 'unwitnessed_source_only', r.why)
+    assert.equal(r.intake, 'review:accepted_write', r.why)
     assert.equal(r.steadyReads, 0, r.why)
     const own = await approve(PERSISTS, observing('mia', `'/api/requests'`))
-    assert.equal(own.intake, 'unwitnessed_source_only', own.why)
+    assert.equal(own.intake, 'review:accepted_write', own.why)
     assert.equal(own.steadyReads, 0, own.why)
   })
 })

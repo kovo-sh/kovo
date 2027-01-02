@@ -33,6 +33,8 @@ import {
 import { redactWsHeaders } from '../../boundary/transport/broker-ws-redaction.ts'
 import type { WsCredentialAttestation } from '../../boundary/transport/broker-ws-plane1-custody.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { responseCredentialAttestationOf } from '../../boundary/transport/broker-response-custody.ts'
+import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/egress/gateway-types.ts'
 import { clipWireHeaders } from '../../boundary/egress/wire-header-value.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -42,6 +44,10 @@ import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
+import {
+  credentialCustodySnapshotOf,
+  recordFactCredentialCustody,
+} from '../fact-credential-custody.ts'
 import { recordFactResponseBinary } from '../fact-response-custody.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
@@ -85,11 +91,12 @@ export function wsUpgradeResponseHeaders(
 
 /**
  * The host-only custody hooks + `Origin` attestation a `kovo.ws` conversation carries to the broker: the barrier
- * admission mark, the planned `Origin` attestation the broker verifies, and the Plane-1 capture this module records.
+ * admission mark, the planned `Origin` attestation the broker verifies, the Plane-1 capture this module records, and the
+ * captured headers of a host sign-in the upgrade rides (`hostPersonaSessionWs`; never script-set).
  */
 export type WsHostHooks = Pick<
   BrokerWebsocketRequest,
-  'onQuiesceAdmitted' | 'originAttestation' | 'onRawWs'
+  'onQuiesceAdmitted' | 'originAttestation' | 'onRawWs' | 'personaHeaders'
 >
 
 /** Forward exactly the hooks a request carries (an egress port that re-plans the broker request never drops one). */
@@ -98,6 +105,7 @@ export function wsHostHooksOf(req: WsHostHooks): WsHostHooks {
     ...(req.onQuiesceAdmitted ? { onQuiesceAdmitted: req.onQuiesceAdmitted } : {}),
     ...(req.originAttestation ? { originAttestation: req.originAttestation } : {}),
     ...(req.onRawWs ? { onRawWs: req.onRawWs } : {}),
+    ...(req.personaHeaders != null ? { personaHeaders: req.personaHeaders } : {}),
   }
 }
 
@@ -128,6 +136,30 @@ export function wsUnattestedCustodyOf(
     default:
       return assertNever(attestation, 'WsCredentialAttestation')
   }
+}
+
+/**
+ * The broker's credential attestation of one upgrade in an HTTP hop's shape, or `null` when nobody can be named for the
+ * conversation: a frame changed its credential, or its port projected no custody.
+ */
+function wsHopCredentialOf(
+  res: Pick<BrokerWebsocketResult, 'credentialCustody' | 'personaHandle'>,
+) {
+  const custody = res.credentialCustody
+  if (custody === undefined || wsUnattestedCustodyOf(res) !== null) return null
+  return {
+    personaHandle: res.personaHandle,
+    wireCredentialProvenance: custody.wireCredentialProvenance,
+    credentialFingerprint: custody.wireCredentialFingerprint ?? undefined,
+  }
+}
+
+/** The persona fingerprint the broker attested on this upgrade (the one its HTTP hops carry), else `undefined`. */
+export function wsAttestedFingerprintOf(
+  res: Pick<BrokerWebsocketResult, 'credentialCustody' | 'personaHandle'>,
+): string | undefined {
+  const hop = wsHopCredentialOf(res)
+  return hop === null ? undefined : responseCredentialAttestationOf(hop).credentialFingerprint
 }
 
 /** Who sent one conversation, and how its recorded strings are scrubbed of persona secrets. */
@@ -178,6 +210,9 @@ export async function sendRecordedWsConversation(
     const res = await send({ ...wire, onQuiesceAdmitted: dispatch.admitted, onRawWs })
     const fact = factLog.recordExchange(wsFactInput(custody, res, plane1, sentAtMs))
     if (!isFinishedByApp(res)) ledger.leftUnfinished(fact)
+    const credential = wsHopCredentialOf(res)
+    if (credential !== null)
+      recordFactCredentialCustody(fact, credentialCustodySnapshotOf(credential))
     if (receivedBinary(res, plane1)) recordFactResponseBinary(fact)
     if (dispatch.recorded(fact) === 'recorded_unadmitted') custody.onRecordedUnadmitted(fact)
     return res
@@ -312,6 +347,10 @@ function wsFactInput(
     upgradeHeaders: planes.upgradeHeaders,
     captureTruncated: res.captureTruncated,
   })
+  const provenance = personaHopWireProvenance(
+    c.actor !== null,
+    wsHopCredentialOf(res)?.wireCredentialProvenance,
+  )
   return {
     exchangeId: c.exchangeId,
     op: 'ws',
@@ -331,6 +370,7 @@ function wsFactInput(
     actorTenant: c.actorTenant,
     actorPrivilege: c.actorPrivilege,
     sessionRole: 'websocket',
+    ...(provenance ? { wireCredentialProvenance: provenance } : {}),
     durationMs: res.durationMs,
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,

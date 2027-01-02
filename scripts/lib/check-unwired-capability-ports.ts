@@ -66,10 +66,6 @@ const CAPABILITY_HANDLES: readonly CapabilityHandle[] = [
 const WRITE_ONLY_PORT_EXCEPTIONS: readonly WriteOnlyPortException[] = [
   { port: 'LaunchedForkUniverse.backend', reason: 'only tests read which backend built the fork' },
   {
-    port: 'LaunchedForkUniverse.statementJournal',
-    reason: 'ProveForkUniverse leaves it out, so no proof round reads it yet',
-  },
-  {
     port: 'LaunchedForkUniverse.witness',
     reason: 'rounds reach a guest witness through fsSentinel, never through this port',
   },

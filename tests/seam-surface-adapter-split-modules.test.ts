@@ -192,7 +192,11 @@ describe('verdict intake', () => {
     } as const
     recordProveVerdict(deps, outcome, null)
     recordProveVerdict(deps, outcome, 'ex-unknown')
-    assert.deepEqual(bumps, Array(2).fill('surface.prove_outcomes_unkeyed'))
+    const [total, reason] = [
+      'surface.prove_outcomes_unkeyed',
+      'surface.prove_outcomes_unkeyed.no_recorded_exchange',
+    ]
+    assert.deepEqual(bumps, [total, reason, total, reason])
     assert.equal(JSON.stringify(ledger.snapshot()), before)
   })
 })

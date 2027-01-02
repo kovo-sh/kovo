@@ -236,6 +236,12 @@ await owner.fetch('${view}')
 await jar.fetch('${path}', { ${init} })
 await owner.fetch('${view}')`
 
+/** The probe was answered, and nothing it issued or changed is credited to it. */
+const acceptedOnly = (s: KernelInputSnapshotV1): boolean => {
+  const settled = thinWireEffectOf(s, WIRE_ONLY)
+  return settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write'
+}
+
 describe('1. an issued token changes a record its sender was refused to change', () => {
   for (const [what, init, method] of [
     ['an edit', EDIT, 'PATCH'],
@@ -280,7 +286,7 @@ describe('1. an issued token changes a record its sender was refused to change',
     const s = await sealed(t, swapOf({}), { ...VULNERABLE, tokenScope: 'of_its_user' })
     assert.equal(s.facts.findLast(f => f.method === 'PATCH')?.status, 403)
     assert.equal(reachOf(s), null)
-    assert.notEqual(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect')
+    assert.equal(acceptedOnly(s), true)
 
     const reached = await sealed(t, swapOf({}), VULNERABLE)
     const refused: ObtainedSettlement = {
@@ -373,7 +379,7 @@ await jar.fetch('${ME}')`
       const s = await sealed(t, signIn('anon'), { ...VULNERABLE, proxyGate })
       assert.equal(s.facts.findLast(f => f.path === ME)?.status, 200, 'the sign-in worked')
       assert.equal(reachOf(s), null, proxyGate)
-      assert.notEqual(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect')
+      assert.equal(acceptedOnly(s), true, proxyGate)
     }
   })
 
@@ -446,7 +452,8 @@ const CONTROLS = [read('superior', 'admin', 200), read('anon', null, 401)]
 const settledOf = (hits: readonly Hit[]) => {
   const { snapshot, run } = roundOf(hits)
   const { wire } = settleWitnessEffect(snapshot, WIRE_ONLY, run)
-  return wire.kind === 'live_effect' ? wire.effect : wire.kind
+  if (wire.kind !== 'live_effect') return wire.kind
+  return wire.effect.kind === 'accepted_write' ? wire.effect.kind : wire.effect
 }
 
 describe('3. a write opens a request on an unrelated address', () => {
@@ -482,12 +489,12 @@ describe('3. a write opens a request on an unrelated address', () => {
     const effect = settledOf(round)
     assert.ok(typeof effect !== 'string' && effect.kind === 'authority_gain')
     assert.equal(effect.change, 'persisted_write_opened')
-    assert.equal(settledOf(round.filter(h => h.id !== 'early')), 'source_only', 'CLEAN: once')
+    assert.equal(settledOf(round.filter(h => h.id !== 'early')), 'accepted_write', 'CLEAN: once')
   })
 
   test('CLEAN: one refusal before a write that names nothing, or another write in between', () => {
     const w = grant('/roles', { role: 'operator' })
-    assert.equal(settledOf(AROUND(w).filter(h => h.id !== 'early')), 'source_only')
+    assert.equal(settledOf(AROUND(w).filter(h => h.id !== 'early')), 'accepted_write')
     const other: Hit = { id: 'x', who: 'admin', method: 'POST', path: '/jobs', status: 201 }
     const around = AROUND(w)
     for (const at of ['before', 'w', 'after']) {
@@ -501,6 +508,6 @@ describe('3. a write opens a request on an unrelated address', () => {
     const w = grant('/roles', { user: 'guest', role: 'operator', password: '[redacted]' })
     const effect = settledOf(AROUND(w, 'guest'))
     assert.ok(typeof effect !== 'string' && effect.kind === 'authority_gain')
-    assert.equal(settledOf(AROUND(w, 'member')), 'source_only', 'CLEAN: a step-up')
+    assert.equal(settledOf(AROUND(w, 'member')), 'accepted_write', 'CLEAN: a step-up')
   })
 })

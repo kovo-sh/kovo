@@ -9,8 +9,8 @@
  *
  * Selection (host-only, never a verdict): among the round's armed leases whose host binding received a verified
  * callback, a lease whose persona is a DIFFERENT principal than the planting writer's (both sides host-attested, sharing
- * no credential fingerprint with the writer's host identity or its write's wire record) with zero script-surface taint
- * is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
+ * no credential fingerprint with the writer's host identity or its write's wire record; for a credential-free anonymous
+ * write, any signed-in persona) with zero script-surface taint is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
  * a `page.route`, a nonce-carrying URL path / query / fragment, or a nonce-carrying typed value could have delivered
  * the nonce); else a same-principal executing lease reaches the untouched kernel, which rejects it
  * (`frame_is_writer_self_render`). The clean twin of a stored execution is the host's pre-write render of the same
@@ -49,9 +49,9 @@ import { browserExecVulnClassOf } from './prove-causal-browser-exec-producer.ts'
 import { type DiffJarForkRole, diffArmJarForkRole } from './prove-diff.ts'
 import {
   browserPrincipalOf,
-  distinctPrincipals,
+  signedInViewerOf,
   type BrowserCredentialOf,
-  type BrowserPrincipal,
+  type WritePrincipal,
 } from './prove-browser-principal.ts'
 import {
   prewriteTwinForProbe,
@@ -303,8 +303,8 @@ interface LiveLease {
 }
 
 interface LiveCandidate extends LiveLease {
-  /** The planting write's principal (actor + its wire credential); `null` = no attributable write (the kernel judges). */
-  readonly writer: BrowserPrincipal | null
+  /** The planting write's sender (actor + its wire credential); `null` = no attributable write (the kernel judges). */
+  readonly writer: WritePrincipal | null
   /** The round holds no planting write of the nonce (an ambiguous one is not none). */
   readonly unplanted: boolean
 }
@@ -433,7 +433,14 @@ export async function liveWitnessNavigationsOf(
     const writer =
       write === undefined
         ? null
-        : browserPrincipalOf(write.actorPersona, host.credentialOf, write.credentialFingerprint)
+        : {
+            persona: write.actorPersona,
+            principal: browserPrincipalOf(
+              write.actorPersona,
+              host.credentialOf,
+              write.credentialFingerprint,
+            ),
+          }
     const unplanted = planting.kind === 'resolved' && write === undefined
     const lease = { ...sealed, writer, unplanted }
     if (probe.callbackCount > 0) executing.push(lease)
@@ -445,7 +452,7 @@ export async function liveWitnessNavigationsOf(
   const clean = (c: LiveCandidate) => c.taints.length === 0
   const distinct = (c: LiveCandidate) =>
     c.writer !== null &&
-    distinctPrincipals(c.writer, browserPrincipalOf(c.probe.persona, host.credentialOf, null))
+    signedInViewerOf(c.writer, browserPrincipalOf(c.probe.persona, host.credentialOf, null))
   const chosen = executing.find(c => clean(c) && distinct(c))
   const leases = [...executing, ...silent.filter(c => c.probe.documentLoad != null)]
   const reflected = leases.find(c => deliveredByUrl(c, host))

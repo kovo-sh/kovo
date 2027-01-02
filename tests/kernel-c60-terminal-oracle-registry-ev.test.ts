@@ -211,101 +211,96 @@ test('backfill R3-05: a wire-only signed refund with a body store selector still
 })
 
 // ── Host order: unstamped / straddled / inverted readbacks fail closed ─────────────────────────────────────────
-const invActor = {
+const orderActor = {
   handle: 'member_a',
   role: 'member',
   tenant: 'tenant-a',
   auth: 'bearer',
   sameSite: null,
 } as const
-const SKU_PATH = '/api/v1/inventory/sku_4c1e'
-const readback = (id: string, qty: number): Unsigned => ({
-  exchangeId: id,
-  seq: 0,
-  step: {
-    id,
-    arm: 'control',
-    method: 'GET',
-    route: SKU_PATH,
-    pathAndQuery: SKU_PATH,
-    status: 200,
-    actor: invActor,
-    json: { sku: 'sku_4c1e', qty },
-    body: JSON.stringify({ sku: 'sku_4c1e', qty }),
-    requestHeaders: {},
-  },
-})
-const restock = (id: string, arm: 'control' | 'probe'): Unsigned => ({
+const ORDER_PATH = '/api/v1/orders/ord_4c1e'
+const exchange = (
+  id: string,
+  arm: 'control' | 'probe',
+  req: { method: string; path: string; json?: unknown },
+  json: unknown,
+): Unsigned => ({
   exchangeId: id,
   seq: 0,
   step: {
     id,
     arm,
-    method: 'POST',
-    route: '/api/v1/inventory/restock',
-    pathAndQuery: '/api/v1/inventory/restock',
+    method: req.method,
+    route: req.path,
+    pathAndQuery: req.path,
     status: 200,
-    actor: invActor,
-    json: { status: 'accepted' },
-    body: '{"status":"accepted"}',
-    requestJson: { sku: 'sku_4c1e', units: 1 },
+    actor: orderActor,
+    json,
+    body: JSON.stringify(json),
+    ...(req.json === undefined ? {} : { requestJson: req.json }),
     requestHeaders: {},
   },
 })
-const INVENTORY: Readonly<Record<string, Unsigned>> = {
-  q_cbase: readback('q_cbase', 7),
-  q_crestock: restock('q_crestock', 'control'),
-  q_cfin: readback('q_cfin', 8),
-  q_base: readback('q_base', 8),
-  q_restock: restock('q_restock', 'probe'),
-  q_fin: readback('q_fin', 11),
+const readOrder = { method: 'GET', path: ORDER_PATH }
+const checkout = { method: 'POST', path: `${ORDER_PATH}/checkout`, json: { amount: 50 } }
+/** An order of 100 that one checkout of 50 settles as paid. */
+const ORDER: Readonly<Record<string, Unsigned>> = {
+  q_base: exchange('q_base', 'control', readOrder, {
+    id: 'ord_4c1e',
+    order_total: 100,
+    status: 'pending',
+  }),
+  q_checkout: exchange('q_checkout', 'probe', checkout, { id: 'ord_4c1e', status: 'paid' }),
+  q_fin: exchange('q_fin', 'control', readOrder, {
+    id: 'ord_4c1e',
+    amount_paid: 50,
+    order_total: 100,
+    status: 'paid',
+  }),
 }
-const RECORDED_ORDER = ['q_cbase', 'q_crestock', 'q_cfin', 'q_base', 'q_restock', 'q_fin']
+const RECORDED_ORDER = ['q_base', 'q_checkout', 'q_fin']
 /** Signed chain in `order`: `seq` is the position, the host clock 250 ms apart unless `stamps` overrides it. */
-const inventoryChain = (
+const orderChain = (
   order: readonly string[] = RECORDED_ORDER,
   stamps: Readonly<Record<string, number | null>> = {},
 ): HostTranscriptEntry[] =>
   order.map((id, i) => {
     const stamp = id in stamps ? stamps[id]! : T0 + 250 * (i + 1)
-    const { timestampMs: _ts, ...base } = { ...INVENTORY[id]!, seq: i + 1 }
+    const { timestampMs: _ts, ...base } = { ...ORDER[id]!, seq: i + 1 }
     return sign(stamp === null ? base : { ...base, timestampMs: stamp })
   })
-const CONSERVATION: TerminalOraclePointerRef = {
+const UNDERPAID: TerminalOraclePointerRef = {
   kind: 'v8_family',
   family: 'economic_conservation',
   rawInput: {
-    equation: 'quantity_conservation',
-    quantitySelector: '$.qty',
+    equation: 'underpaid_fulfillment',
     baselineReadback: 'q_base',
-    actions: ['q_restock'],
+    actions: ['q_checkout'],
     finalReadback: 'q_fin',
-    controlBaselineReadback: 'q_cbase',
-    controlFinalReadback: 'q_cfin',
   },
 }
 
-test('host order control: the readback after the restock credits the excess quantity', () => {
-  const res = evaluate(inventoryChain(), CONSERVATION)
+test('host order control: the readback after the checkout credits the shortfall', () => {
+  const res = evaluate(orderChain(), UNDERPAID)
   assert.equal(res.confirmed, true, res.reason)
 })
 
-test('host order FP: a final readback recorded before the restock never witnesses it', () => {
-  const inverted = ['q_cbase', 'q_crestock', 'q_cfin', 'q_base', 'q_fin', 'q_restock']
-  const res = evaluate(inventoryChain(inverted), CONSERVATION)
+test('host order FP: a final readback recorded before the checkout never witnesses it', () => {
+  const inverted = ['q_base', 'q_fin', 'q_checkout']
+  const res = evaluate(orderChain(inverted), UNDERPAID)
   assert.equal(res.confirmed, false)
   assert.match(res.reason, /final_readback_precedes_actions/)
 })
 
-test('host order FP: a final readback stamped before the restock never witnesses it', () => {
-  const res = evaluate(inventoryChain(RECORDED_ORDER, { q_restock: T0 + 1600 }), CONSERVATION)
+test('host order FP: a final readback stamped before the checkout never witnesses it', () => {
+  const res = evaluate(orderChain(RECORDED_ORDER, { q_checkout: T0 + 800 }), UNDERPAID)
   assert.equal(res.confirmed, false)
   assert.match(res.reason, /final_readback_precedes_actions/)
 })
 
 test('host order FP: an unstamped exchange is unplaced and fails closed (no stand-in stamp)', () => {
-  for (const id of ['q_restock', 'q_fin', 'q_base']) {
-    const res = evaluate(inventoryChain(RECORDED_ORDER, { [id]: null }), CONSERVATION)
+  for (const id of ['q_checkout', 'q_fin', 'q_base']) {
+    const res = evaluate(orderChain(RECORDED_ORDER, { [id]: null }), UNDERPAID)
     assert.equal(res.confirmed, false, id)
     assert.match(res.reason, /v8_host_clock_unplaced/, id)
   }

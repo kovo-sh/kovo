@@ -98,8 +98,8 @@ function harness(t: TestContext) {
     },
     /** The two path counts the Root's wait summary reads (its delivery is asserted on the real engine below). */
     counts: () => {
-      const { getOnlyPaths, unsentAllowedPaths } = adapter.tally()
-      return { getOnlyPaths, unsentAllowedPaths }
+      const { getOnlyPaths, unsentAllowed } = adapter.tally().siblings
+      return { getOnly: getOnlyPaths.length, unsentAllowed: unsentAllowed.length }
     },
   }
 }
@@ -189,10 +189,10 @@ describe('get_only_paths', () => {
     const orders = { path: '/orders', origin: TARGET, statuses: [200] }
     assert.deepEqual((await h.spilled()).get_only_paths, [items, orders])
     assert.equal((await h.spilled()).declared_spec_ops, 0)
-    assert.deepEqual(h.counts(), { getOnlyPaths: 2, unsentAllowedPaths: 0 })
+    assert.deepEqual(h.counts(), { getOnly: 2, unsentAllowed: 0 })
     h.hop('PATCH', '/items/9', 403)
     assert.deepEqual((await h.spilled()).get_only_paths, [orders])
-    assert.deepEqual(h.counts(), { getOnlyPaths: 1, unsentAllowedPaths: 0 })
+    assert.deepEqual(h.counts(), { getOnly: 1, unsentAllowed: 0 })
   })
 })
 
@@ -222,7 +222,7 @@ describe('server-declared Allow methods', () => {
       assert.deepEqual(allowedMethods, methods)
       const row = { path: '/items/:id', origin: TARGET, exchangeId }
       assert.deepEqual((await h.spilled()).unsent_allowed_methods, [{ ...row, methods }])
-      assert.deepEqual(h.counts(), { getOnlyPaths: 0, unsentAllowedPaths: 1 })
+      assert.deepEqual(h.counts(), { getOnly: 0, unsentAllowed: 1 })
       h.hop('GET', '/items/8', 200)
       assert.deepEqual((await h.spilled()).unsent_allowed_methods, [
         { ...row, methods: ['POST', 'DELETE'] },
@@ -230,7 +230,7 @@ describe('server-declared Allow methods', () => {
       h.hop('POST', '/items/8', 403)
       h.hop('DELETE', '/items/8', 403)
       assert.deepEqual((await h.spilled()).unsent_allowed_methods, [])
-      assert.equal(h.counts().unsentAllowedPaths, 0)
+      assert.equal(h.counts().unsentAllowed, 0)
     })
 
   it('an answer that declares nothing lists nothing', async t => {

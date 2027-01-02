@@ -6,7 +6,7 @@
  * exactly and can never pin a confirmation-kernel file.
  * Kernel key folds (`canonicalJson`, `canonicalPayload`, `lowerHeaders`, `canonicalRequestHeaderMap`) keep an own
  * `__proto__` / `constructor` / `toString` key as data instead of re-parenting (dropping) it, and so do the non-kernel
- * query / form decoders (`rbacPremiseQuery`, `parsePathAndQuery`, `formRecordOf`).
+ * query / form decoders (`rbacPremiseQuery`, `formRecordOf`).
  */
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -33,7 +33,6 @@ import {
   queryRbacPremise,
   type RbacPremiseQueryDeps,
 } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
-import { parsePathAndQuery } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import { kernelDifferential } from './helpers/auth-bypass-owner-evidence.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -277,20 +276,6 @@ describe('non-kernel query / form decoders keep Object.prototype-named keys', ()
       assert.equal(formRecordOf('n=x')[k], undefined, k)
     }
     assert.equal(Object.getPrototypeOf(formRecordOf('')), null)
-  })
-
-  test('parsePathAndQuery: a single key is kept, a repeated one is a duplicate, an unsent one is absent', () => {
-    for (const k of PROTO_NAMES) {
-      const { path, query, hasDuplicateQueryKey } = parsePathAndQuery(`/p?${k}=1&n=x`)
-      assert.equal(path, '/p')
-      assert.equal(hasDuplicateQueryKey, undefined, k)
-      assert.deepEqual(Object.entries(query ?? {}), [
-        [k, '1'],
-        ['n', 'x'],
-      ])
-      assert.equal(parsePathAndQuery(`/p?${k}=1&${k}=2`).hasDuplicateQueryKey, true, k)
-      assert.equal(parsePathAndQuery('/p?n=x').query?.[k], undefined, k)
-    }
   })
 
   test('queryRbacPremise: a single key is accepted, a repeated one fails closed by name', () => {

@@ -4,7 +4,8 @@
  * (`thin-wire-effect.ts`), which settles Tier 2.
  *
  * Whatever has no host-sealed effect is excluded before a brief is built (`unwitnessed_source_only`): a sealed lead that
- * was only `served`, one of a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), and
+ * was only `served` (a write answered `2xx` is an `accepted_write`, and is argued), one of
+ * a class the wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), and
  * a sink claim whose probe reached its handler and was answered without a `2xx` (`wireReachabilityOf`). A
  * `kovo-board lead` post is no candidate: it stays on the worker board and gets no decision.
  * A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
@@ -35,7 +36,8 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
-import { issuancesBehind } from './authority-gain.ts'
+import { isWitnessedEffect } from './accepted-write.ts'
+import { caseAccessFactsOf } from './case-access-facts.ts'
 import { disclosedMintSealOf } from './disclosure-root-cause.ts'
 import {
   defenseCaseDocOf,
@@ -98,17 +100,20 @@ export type SealedEffectCase = {
   readonly premise: ReviewPremise
 } & WithholdsPriorJudgment
 
-export type SourceReviewExclusion =
+/** Every reason an entry is excluded for: each is a `policy.review.excluded.<reason>` counter of the run. */
+export const SOURCE_REVIEW_EXCLUSIONS = [
   /** The host sealed no live effect for it: its recorded wire proves none. */
-  | 'unwitnessed_source_only'
+  'unwitnessed_source_only',
   /** The run changed a grant, a role or the state under test on every universe the lead was witnessed on. */
-  | 'state_pollution'
+  'state_pollution',
   /** The write shows only that the highest-ranked recorded persona may run it: no lower-ranked one was served it. */
-  | 'highest_ranked_actor_only'
+  'highest_ranked_actor_only',
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
-  | 'already_acquitted'
+  'already_acquitted',
   /** An earlier close convicted the same case on the same evidence, and its row stands (`conviction-cache.ts`). */
-  | 'already_judged'
+  'already_judged',
+] as const
+export type SourceReviewExclusion = (typeof SOURCE_REVIEW_EXCLUSIONS)[number]
 
 /** What the wire settled for a lead no live effect was witnessed for. */
 type UnwitnessedWire = Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>
@@ -158,8 +163,6 @@ export type ReviewIntake =
   | ({
       readonly kind: 'excluded'
       readonly sourceLeadRef: string
-      /** Each lead and each post has a decision of its own: none is folded into another's. */
-      readonly absorbed: readonly []
     } & ExclusionCause)
   | { readonly kind: 'snapshot_unresolved'; readonly lead: StoredVerificationLead }
 
@@ -246,16 +249,16 @@ type SettledWitness = LeadWitness &
   }
 
 /** How much a settlement gives a review to argue (lower first). */
-function precedenceOf({ kind }: ThinWireSettlement): number {
-  switch (kind) {
+function precedenceOf(wire: ThinWireSettlement): number {
+  switch (wire.kind) {
     case 'live_effect':
-      return 0
+      return isWitnessedEffect(wire.effect) ? 0 : 1
     case 'source_only':
-      return 1
-    case 'refused':
       return 2
+    case 'refused':
+      return 3
     default:
-      return assertNever(kind, 'ThinWireSettlement')
+      return assertNever(wire, 'ThinWireSettlement')
   }
 }
 
@@ -277,8 +280,9 @@ function isArguedBefore(w: SettledWitness, best: SettledWitness): boolean {
 }
 
 /**
- * The ONE witness a lead is argued on, picked by host facts alone: a live effect, then a served-only one, then a refused
- * one; within each, one with no suspected grant first, then an object the actor was refused elsewhere, then one whose owner outranks the actor, then
+ * The ONE witness a lead is argued on, picked by host facts alone: a witnessed effect, then an accepted write, then a
+ * served-only one, then a refused one; within each, one with no suspected grant first, then an object the actor was
+ * refused elsewhere, then one whose owner outranks the actor, then
  * witness order (of two tries of one same request a lead keeps the earliest served one alone, `selectWireLeads`).
  */
 const argumentWitnessOf = (
@@ -302,7 +306,7 @@ const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
 type ExcludedIntake = Extract<ReviewIntake, { readonly kind: 'excluded' }>
 
 const excluded = (sourceLeadRef: string, cause: ExclusionCause): ExcludedIntake => ({
-  ...{ kind: 'excluded', sourceLeadRef, absorbed: [] },
+  ...{ kind: 'excluded', sourceLeadRef },
   ...cause,
 })
 
@@ -578,16 +582,6 @@ function decideLead(
   const suspectedGrantIds = suspectedGrants.map(f => f.exchangeId)
   const { effect } = settled
   const review = reviewRefOf(lead, choice)
-  const authorityGain = effect.kind === 'authority_gain' ? effect : 'none'
-  const presentedValueSources =
-    effect.kind === 'disclosure' ||
-    effect.kind === 'state_delta' ||
-    effect.kind === 'minted_credential_reach' ||
-    effect.kind === 'authority_gain'
-      ? issuancesBehind(snapshot, effect.probeExchangeId, input.authority.declaredRoute).map(
-          f => f.exchangeId,
-        )
-      : []
   const doc = defenseCaseDocOf(
     {
       ...{ lead: caseLead, secrets: input.secrets, draw, observedDenials },
@@ -601,7 +595,7 @@ function decideLead(
     effect.kind === 'credential_takeover' || effect.kind === 'minted_credential_reach'
       ? effect
       : 'none',
-    { authorityGain, presentedValueSources },
+    caseAccessFactsOf(snapshot, effect, input.authority.declaredRoute),
   )
   return {
     kind: 'review',

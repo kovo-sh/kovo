@@ -4,7 +4,7 @@
  * tests/test-impact-precision-routing.test.ts), while `--preflight` keeps its own plan:
  *   - a scripts and docs diff, a shell step that another script runs, a config file among the documents;
  *   - a changed browser suite runs, though the list of fast tests does not hold it;
- *   - an edited or deleted kernel test runs the kernel tests, a new one runs itself;
+ *   - an edited or new kernel test runs itself and not the other kernel tests, a deleted one runs none of them;
  *   - a changed program runs the test that starts it, also through a script or several shell scripts;
  *   - a file whose path a test puts together from a constant or a template runs that test;
  *   - a file the kernel imports runs the kernel tests, though the manifest does not list it;
@@ -127,32 +127,32 @@ describe('gate lane plan routing', { concurrency: true }, () => {
     assert.doesNotMatch((await plan({ KOVO_GATE_FULL: '1' })).reason, /not run here/)
   })
 
-  test('an edited or deleted kernel test runs the kernel tests, a new one runs itself', async t => {
+  test('an edited or new kernel test runs itself and not the other kernel tests, a deleted one none of them', async t => {
     const { put, git, plan } = gateLaneFixture(t, {
       'tests/kernel-guards.test.ts': 'export {}\n',
       'tests/tagged.test.ts': '// @kernel\nexport {}\n',
     })
-    const kernelTests = ['tests/oracle.test.ts', 'tests/kernel-parity-pin.test.ts']
+    const others = ['tests/oracle.test.ts']
     put('tests/kernel-guards.test.ts', 'export const edited = 1\n')
     const named = await plan()
-    assert.match(
-      named.reason,
-      /^merge gate kernel tests for kernel test tests\/kernel-guards\.test/,
-    )
-    assertRuns(named, [...kernelTests, 'tests/kernel-guards.test.ts', 'tests/tagged.test.ts'])
-    git('checkout', '-q', '--', '.')
+    assert.doesNotMatch(named.reason, /kernel tests for/)
+    assertRuns(named, ['tests/kernel-guards.test.ts'], [...others, 'tests/tagged.test.ts'])
 
-    // The edit takes the tag away: the version in the base still has it.
-    put('tests/tagged.test.ts', 'export const edited = 1\n')
-    assertRuns(await plan(), [...kernelTests, 'tests/tagged.test.ts'])
-    git('checkout', '-q', '--', '.')
-
+    put('tests/tagged.test.ts', '// @kernel\nexport const edited = 1\n')
     put('tests/kernel-new.test.ts', 'export {}\n')
-    assertRuns(await plan(), ['tests/kernel-new.test.ts'], ['tests/oracle.test.ts'])
+    assertRuns(
+      await plan(),
+      ['tests/kernel-guards.test.ts', 'tests/tagged.test.ts', 'tests/kernel-new.test.ts'],
+      others,
+    )
+    // Beside a kernel file every kernel test runs, as before.
+    put('src/server/kernel/oracle.ts', 'export const k = 2\n')
+    assertRuns(await plan(), [...others, 'tests/tagged.test.ts'])
+    git('checkout', '-q', '--', '.')
     git('clean', '-qf', 'tests')
 
     git('rm', '-q', 'tests/kernel-guards.test.ts')
-    assertRuns(await plan(), kernelTests)
+    assertRuns(await plan(), [], others)
   })
 
   /** A test that starts the program `path` (relative to `tests/`) in a child process, and is its only test. */

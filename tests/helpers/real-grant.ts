@@ -63,6 +63,8 @@ export type RealPersona = {
   /** Where its credentials may go; every origin of the run when absent. */
   readonly origins?: readonly string[]
   readonly routingHeaders?: Readonly<Record<string, string>>
+  /** The markers the operator planted in this account's data; none when absent. */
+  readonly canaryMarkers?: readonly string[]
 } & (
   | { readonly authKind: 'cookie' | 'bearer'; readonly secret: string }
   | { readonly authKind: 'header'; readonly headerName: string; readonly secret: string }
@@ -81,6 +83,8 @@ export type RealPersona = {
 
 /** What an operator sets for a run. */
 export interface RealGrantSetup {
+  /** The run's id, for a lab that was booted under it; a fresh one when absent. */
+  readonly runId?: string
   /** The approved origins, the run's target first. */
   readonly origins: readonly [target: string, ...others: string[]]
   readonly personas?: readonly RealPersona[]
@@ -117,6 +121,7 @@ function register(
   const input = createPersona.parse({
     ...{ requestId: randomUUID(), projectId, handle, roleLabel, privilege },
     ...{ tenantRef, originAllowlist: persona.origins ?? origins, authKind: persona.authKind },
+    ...(persona.canaryMarkers ? { canaryMarkers: [...persona.canaryMarkers] } : {}),
     ...(persona.authKind === 'header' ? { headerName: persona.headerName } : {}),
     ...(persona.authKind === 'login'
       ? {
@@ -153,7 +158,7 @@ export function realGrant(t: Hook, setup: RealGrantSetup) {
   const candidates = origins.map(origin => ({
     ...{ id: randomUUID(), origin, source: 'operator', thirdParty: false },
   }))
-  const runId = randomUUID()
+  const { runId = randomUUID() } = setup
   const ended = new AbortController()
   const canaryBroker = new CanaryBroker({ storage: store })
   // Real TLS to an app of a test never has a certificate that this computer trusts.

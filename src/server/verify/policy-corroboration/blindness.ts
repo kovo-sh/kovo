@@ -21,6 +21,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import type {
+  AcceptedWriteWitness,
   CredentialTakeoverWitness,
   MintedCredentialReachWitness,
   MintedReachCarrier,
@@ -223,6 +224,8 @@ export type ReviewerFacts = {
   readonly presentedValueSources: readonly string[]
   /** The access change the host settled from same-fork comparisons. */
   readonly authorityGain: AuthorityGain | 'none'
+  /** The write under review, where the record shows only that it was accepted. */
+  readonly acceptedWrite: AcceptedWriteWitness | 'none'
   /** The stored script the host saw run (`null`: none): its three exchanges alone, never who outranks whom. */
   readonly storedExecution: StoredExecutionRefs | null
   /** What a request without credentials changed for a signed-in reader (`null`: nothing sealed): its exchanges alone. */
@@ -441,7 +444,9 @@ function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRe
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
  * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution, and the mint of
- * the token the probe rode, and both refusals beside a gated credential. `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
+ * the token the probe rode, and both refusals beside a gated credential.
+ * `preWriteId`: the exchange that states whose record the probe wrote, shown even when only the run-wide timeline holds it.
+ * `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
@@ -450,11 +455,14 @@ export function reviewerFactsOf(
   {
     authorityGain,
     presentedValueSources,
-  }: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+    acceptedWrite,
+  }: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources' | 'acceptedWrite'> = {
     authorityGain: 'none',
     presentedValueSources: [],
+    acceptedWrite: 'none',
   },
   gatedCredential: GatedCredentialRefs | null = null,
+  preWriteId: string | null = null,
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
@@ -473,6 +481,7 @@ export function reviewerFactsOf(
   const shown = new Set([
     ...suspectedGrants,
     ...presentedValueSources,
+    ...(preWriteId === null ? [] : [preWriteId]),
     ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
@@ -518,6 +527,7 @@ export function reviewerFactsOf(
     suspectedGrants,
     presentedValueSources,
     authorityGain,
+    acceptedWrite,
     storedExecution,
     anonymousWrite: anonymousWriteRefsOf(snapshot),
     credentialSignIn: signedIn,

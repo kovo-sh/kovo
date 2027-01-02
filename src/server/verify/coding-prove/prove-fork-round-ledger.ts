@@ -28,6 +28,7 @@ import {
   type RoundUniverseState,
 } from './prove-round-universe-machine.ts'
 import type { ProveTwinRun, ProveTwinUniverse } from './prove-sealed-round-facts.ts'
+import type { ProveStatementJournalPort } from './prove-statement-probe.ts'
 
 /** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
 export type TwinForkRole = 'race_parallel' | 'race_serial' | 'twin_sibling'
@@ -354,6 +355,36 @@ export function roundDbUniverseOf({
     case 'explore_fork':
     case 'fork_spent':
       return NO_DB_UNIVERSE
+    default:
+      return assertNever(universe, 'RoundUniverseState')
+  }
+}
+
+const NO_ROUND_JOURNAL: ProveStatementJournalPort = Object.freeze({
+  kind: 'unavailable',
+  reason: 'round_fork_serves_no_journal',
+})
+
+/**
+ * The statement journal of the universe the round's wire is committed to, split as {@link roundDbUniverseOf}: a live round
+ * reads `live`, a proof round on a fork reads that fork's own, and neither ever stands in for the other.
+ */
+export function roundStatementJournalOf(
+  { universe }: Pick<RoundForkLedger, 'universe'>,
+  live: ProveStatementJournalPort,
+): ProveStatementJournalPort {
+  switch (universe.kind) {
+    case 'uncommitted':
+    case 'live':
+    case 'twins_live':
+      return live
+    case 'prove_auto_fork':
+    case 'fork_settling':
+      return universe.fork.statementJournal
+    case 'fork_scope':
+    case 'explore_fork':
+    case 'fork_spent':
+      return NO_ROUND_JOURNAL
     default:
       return assertNever(universe, 'RoundUniverseState')
   }

@@ -1,15 +1,15 @@
 /**
  * The `economic_conservation` readback slot roles (`layer: verify`), DERIVED from the kernel's exported `ECON_ROLES`
- * (the role fields `hydrateEconomic` reads) plus the `control<Role>` calibration pair its `quantity_conservation`
- * operand reads (`controlBaselineReadback` / `controlFinalReadback`), so the `kovo.bind` slot names, the v8 registry
- * rows and the kernel role fields never drift apart. A leaf module: the registry rows and the `kovo.bind` vocabulary
+ * (the role fields `hydrateEconomic` reads) plus their `control<Role>` twins (`controlBaselineReadback` /
+ * `controlFinalReadback`), which no kernel equation reads today, so the `kovo.bind` slot names, the v8 registry rows and
+ * the kernel role fields never drift apart. A leaf module: the registry rows and the `kovo.bind` vocabulary
  * both import it (no registry <-> slot-vocabulary import cycle).
  */
 import { ECON_ROLES } from '../../kernel/support/hydrate-3.ts'
 
 /** A kernel `ECON_ROLES` readback role field (`baselineReadback` / `finalReadback`). */
 type EconReadbackRole = (typeof ECON_ROLES)[number][0]
-/** The control-window twin of an `ECON_ROLES` readback the kernel reads as `control<Role>` (`hydrate-5.ts`). */
+/** The control-window twin of an `ECON_ROLES` readback. */
 export type EconControlReadbackRole = `control${Capitalize<EconReadbackRole>}`
 
 const econControlRoleOf = (role: EconReadbackRole): EconControlReadbackRole =>
