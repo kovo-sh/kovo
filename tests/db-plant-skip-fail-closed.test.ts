@@ -43,6 +43,7 @@ const plantedOutcome = (rowsPlanted: number): LabDbPlantStartupOutcome => ({
   kind: 'planted',
   databases: [],
   plantedRowsByPersona: new Map(),
+  standing: { kind: 'incomplete', why: 'membership_not_read' },
   telemetry: {
     rowsPlanted,
     rowsRefused: 2,
