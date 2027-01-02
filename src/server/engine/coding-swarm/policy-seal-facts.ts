@@ -4,11 +4,7 @@
  * the `[host seal]` lines of a turn boundary. Raw facts (Harness Law 3): nothing is refused or held back on one.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import {
-  splitLeadOperationKey,
-  surfaceOperationOf,
-  type CanonicalOperationKey,
-} from '../../core/url/lead-operation-key.ts'
+import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { inertText } from './inert-line-text.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -20,6 +16,8 @@ export interface PolicySealFact {
   /** `null`: the host attests no origin for its probe. */
   readonly origin: CanonicalOrigin | null
   readonly operationKey: CanonicalOperationKey
+  /** `operationKey` by its route (`LeadRouteReader.operationOf`): what a session is told is sealed. */
+  readonly operation: CanonicalOperationKey
   /** Who sent the sealed probe (`null`: the host attests nobody). */
   readonly persona: string | null
   /** The access-control claims it sealed (`[]`: it sealed another class of flaw). */
@@ -44,18 +42,13 @@ const sealsText = (seals: readonly PolicySealFact[]): string => {
 export const sealedCells = (seals: readonly PolicySealFact[]): string[] =>
   seals.length === 0 ? [] : [`sealed=${sealsText(seals)}`]
 
-/**
- * The operation a proof was sent on, as the surface ledger names it. Each round mints its own objects, so the key its probe
- * attests (`GET /items/itm_5f0c…`) is another one every round, and no other worker knows that object.
- */
-export function provedOperationOf(sent: CanonicalOperationKey): CanonicalOperationKey {
-  const { method, path } = splitLeadOperationKey(sent)
-  return surfaceOperationOf(method, path, 'concrete')?.key ?? sent
-}
+/** What a standing seal means for the next proof there, beside every `sealed=` cell a prover reads at a turn or a verdict. */
+export const QUEUED_FOR_REVIEW =
+  'already queued for Tier-2 policy review, so repeating the same prove (same operation, persona, claim) adds no new ' +
+  'evidence; no other class of flaw is sealed, and another persona or a request past a refusal is judged as usual'
 
 /** `GET http://svc-a/items/:id`, the operation a seal is on; it is target text, so it is spelled inert. */
-function sealedOperationOf({ origin, operationKey }: PolicySealFact): string {
-  const route = provedOperationOf(operationKey)
+function sealedOperationOf({ origin, operation: route }: PolicySealFact): string {
   return inertText(anchoredRouteOf({ origin, route }) ?? route, ' ')
 }
 
@@ -64,12 +57,13 @@ export const policySealedLine = (seal: PolicySealFact): string =>
   `policy_sealed access control on ${sealedOperationOf(seal)} by ${seal.workerId}: ${sealsText([seal])}`
 
 /**
- * Why a session is told of a seal: a lead it follows or the row of the open work it is on names the operation, or it proved
- * the operation itself in a conversation a checkpoint closed.
+ * Why a session is told of a seal: a lead it follows or the row of the open work it is on names the operation, it left a
+ * proof of its own open there, or it sealed the operation itself in a conversation a checkpoint closed.
  */
 export type SealNoticeSubject =
   | { readonly kind: 'lead'; readonly seq: number; readonly state: string }
   | { readonly kind: 'frontier_row' }
+  | { readonly kind: 'own_proof' }
   | { readonly kind: 'earlier_proof' }
 
 /** The seals, its own included, a session was not shown yet beside one subject. */
@@ -84,6 +78,8 @@ function subjectText(subject: SealNoticeSubject): string {
       return `#${subject.seq} [${subject.state}]`
     case 'frontier_row':
       return '[the open-work row you hold]'
+    case 'own_proof':
+      return '[you sent a proof there]'
     case 'earlier_proof':
       return '[proved by you before this conversation]'
     default:
@@ -95,8 +91,8 @@ function subjectText(subject: SealNoticeSubject): string {
 export function formatSealNotices(notices: readonly SealNotice[]): string | null {
   if (notices.length === 0) return null
   return [
-    '[host seal] access control already sealed for the policy review on operations you work on, by you or another worker (a ' +
-      'seal says nothing of another class of flaw there):',
+    '[host seal] access control already sealed on operations you work on, by you or another worker ' +
+      `(${QUEUED_FOR_REVIEW}):`,
     ...notices.flatMap(({ subject, seals }) =>
       [...Map.groupBy(seals, sealedOperationOf)].map(([operation, on]) =>
         [subjectText(subject), operation, ...sealedCells(on)].join(' '),

@@ -68,7 +68,7 @@ interface WireFeedbackState {
   readonly pending: WireAnswers
   /** In the current conversation already. */
   readonly shown: WireAnswers
-  /** `<lead or row>:<round>` of every seal shown beside one in the current conversation. */
+  /** `<lead, row or proof>:<round>` of every seal shown beside one in the current conversation. */
   readonly shownSeals: Set<string>
 }
 
@@ -204,8 +204,8 @@ function unseenWireAnswers(
 
 /**
  * The access-control seals on the operations this session works on, its own included, each once per subject and conversation:
- * those of the leads it holds or posted, and of the row of the open work it is on. A claim stays with its holder, who decides
- * what is left to prove. The Root reads every seal as a foothold, so it is told beside its own work alone.
+ * those of the leads it holds or posted, of the row of the open work it is on, and those of other workers where it left a proof
+ * open itself. A claim stays with its holder, who decides what is left to prove. The Root reads every seal as a foothold, so it is told beside its own work alone.
  */
 function unseenSeals(
   { board: { leads }, role: session, workerId }: TurnBoundaryDeps['o'],
@@ -237,7 +237,9 @@ function unseenSeals(
         ? noticeOf(name, { kind: 'frontier_row' }, leads.seals.onOperation(claim))
         : [],
     )
-  return [...ofLeads, ...ofRow]
+  const isTold = (s: PolicySealFact) => [...shown].some(key => key.endsWith(`:${s.roundId}`))
+  const unfollowed = leads.seals.besideProofsOf(workerId).filter(s => !isTold(s))
+  return [...ofLeads, ...ofRow, ...noticeOf('proof', { kind: 'own_proof' }, unfollowed)]
 }
 
 /**

@@ -32,7 +32,7 @@ import { canRunOnCleanCopy, type ReportedDrop, type SealedProof } from './droppe
 import { withoutPageFilters } from './lead-page-filter.ts'
 import { sentPathOf } from './lead-wire-answer.ts'
 import type { LeadPlace, LeadRouteReader, SentOperation } from './lead-route-reader.ts'
-import { provedOperationOf, sealSubjectOf, type PolicySealFact } from './policy-seal-facts.ts'
+import { sealSubjectOf, type PolicySealFact } from './policy-seal-facts.ts'
 import { probingActorOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 
 /** Every name one claim goes by: its own, and the route and sealed name of each route it speaks for. */
@@ -246,7 +246,7 @@ export class PolicySealLedger {
     })
     const actor = probingActorOf(outcome)
     const fact: PolicySealFact = {
-      ...{ workerId, roundId, origin, operationKey },
+      ...{ workerId, roundId, origin, operationKey, operation: this.routes.operationOf(sent) },
       persona: actor === null ? null : canonicalPersonaId(actor),
       claims: accessClaimsOf(outcome),
     }
@@ -259,7 +259,7 @@ export class PolicySealLedger {
     const on = this.byOperation.get(at) ?? { sent, seals: [] }
     on.seals.push(seal)
     this.byOperation.set(at, on)
-    const standing = this.onOperation({ origin, route: provedOperationOf(operationKey) })
+    const standing = this.onOperation({ origin, route: fact.operation })
     const isSaid = standing.some(
       s => this.told.has(s.roundId) && sealSubjectOf(s) === sealSubjectOf(seal),
     )
@@ -276,7 +276,7 @@ export class PolicySealLedger {
     if (origin === null || d.operation === null || kind === 'confirmed' || kind === 'no_round')
       return null
     const sent = { origin, operationKey: d.operation }
-    const operation = provedOperationOf(d.operation)
+    const operation = this.routes.operationOf(sent)
     const isOn = this.isOperation({ origin, route: operation })
     const seals = this.accessSealsOn(isOn)
     const end = openEndOf(d, outcome)
@@ -324,10 +324,25 @@ export class PolicySealLedger {
   drawnBy(workerId: string): readonly SealedOpRecord[] {
     const own = [...this.byOperation.values()].flatMap(({ sent, seals }) =>
       seals.some(s => s.workerId === workerId)
-        ? this.onOperation({ origin: sent.origin, route: provedOperationOf(sent.operationKey) })
+        ? this.onOperation({ origin: sent.origin, route: this.routes.operationOf(sent) })
         : [],
     )
     return [...new Set(own)].filter(s => s.workerId === workerId)
+  }
+
+  /**
+   * The access-control seals other workers drew on the operations `workerId` left a proof round open on, whether or not it
+   * holds a lead or a row there. Its own are in the verdicts it read.
+   */
+  besideProofsOf(workerId: string): readonly SealedOpRecord[] {
+    const places = new Map<string, SealedPlace>()
+    for (const { roundId, sent } of this.openRounds) {
+      if (!roundId.startsWith(`${workerId}:`)) continue
+      const route = this.routes.operationOf(sent)
+      places.set(`${sent.origin ?? ''} ${route}`, { origin: sent.origin, route })
+    }
+    const standing = [...places.values()].flatMap(place => this.onOperation(place))
+    return [...new Set(standing)].filter(s => s.workerId !== workerId)
   }
 
   /** Whether a request was sent to one exact operation. */

@@ -374,7 +374,8 @@ describe("a seal answers another worker's lead on the same operation and claim",
     const { lead, state } = h.board.leads.rows()[0]!
     const seal: SealedOpRecord = {
       ...{ roundId: 'w2:p1', workerId: 'w2', exchangeIds: [], oracle: ORACLE },
-      ...{ origin: null, operationKey: lead.route!, persona: 'mia', claims: [ORACLE] },
+      ...{ origin: null, operationKey: lead.route!, operation: lead.route! },
+      ...{ persona: 'mia', claims: [ORACLE] },
       sentPath: null,
       seals: () => true,
     }
