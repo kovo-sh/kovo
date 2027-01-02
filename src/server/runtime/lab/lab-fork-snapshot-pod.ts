@@ -23,6 +23,7 @@
  *     whichever clone it wakes in ({@link startPeer}).
  *   - The guest ends whole, so nothing in it is claimed in the run's record or removed one by one.
  */
+import { labForkIds } from '../../core/ids/lab-ids.ts'
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { posix } from 'node:path'
@@ -320,7 +321,7 @@ async function startPod(
   const guest = guestForkIo(host, engine)
   const transfer = new PodTransfer(candidate, engine, images, signal)
   const nonce = randomBytes(6).toString('hex')
-  const [forkId, containerName] = [`kovo-vmpod-${nonce}`, `kovo-lab-fork-${nonce}`]
+  const [forkId, containerName] = [labForkIds.of(`kovo-vmpod-${nonce}`), `kovo-lab-fork-${nonce}`]
 
   await using hostScope = new RunScope()
   const ledger: ForkLedger = { runId, created: [] }

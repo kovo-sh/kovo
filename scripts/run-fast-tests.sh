@@ -19,6 +19,8 @@
 # needs Chromium skips itself here; KOVO_FAST_TEST_ALLOW_CHROMIUM=1 lets it find the host's browser. GitHub has a
 # browser in fast-tests and e2e-ui and says so with KOVO_REQUIRE_BROWSER_TESTS=1: backend suites find it, and a case that
 # skips for want of a browser fails its file (scripts/lib/fast-test-required-browser.mts).
+# A container suite (header line ` * @landing-docker-images <refs>`) gets no Docker engine here, so its engine cases skip: the
+# container phase of a landing runs them (runtime-profile.ts engineEnvOf).
 # tests/t2-ui-tier-split.test.ts guards that no top-level suite imports Playwright again.
 #
 # Scheduling: CPU/memory-aware default concurrency (4..24 from os.availableParallelism());
@@ -439,6 +441,7 @@ const {
 const {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
+  engineEnvOf,
   prepareHermeticTestDir,
   testSandboxRoot,
   parseTapOutput,
@@ -1553,7 +1556,7 @@ function runOneRaw(file, attempt) {
   const sandboxDir = prepareHermeticTestDir(testSandboxRoot(absFile, preferredTmpRoot), 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
-  const extraEnv = { ...testChildJobsEnv(file) }
+  const extraEnv = { ...testChildJobsEnv(file), ...engineEnvOf(absFile) }
   if (!uiFile && !allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // A runner nested inside a backend suite inherits the sentinel; UI suites must still find Chromium.
   if (uiFile && process.env.PLAYWRIGHT_BROWSERS_PATH === NO_CHROMIUM_SENTINEL) extraEnv.PLAYWRIGHT_BROWSERS_PATH = undefined
@@ -1627,7 +1630,7 @@ function judgeWarm(file, v) {
 const warmPasses = r => r !== null && r.ok && r.missingQuarantined.length === 0
 async function runWarmUnit(unit, slot) {
   const file = unit.files[0]
-  const extraEnv = { ...testChildJobsEnv(file) }
+  const extraEnv = { ...testChildJobsEnv(file), ...engineEnvOf(testFileAbs(file)) }
   if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // GATE-CACHE S2b-3: a warm file is one traced shadow unit of its runner process (lib/fast-test-warm-units.mts).
   const gate = gateUnits

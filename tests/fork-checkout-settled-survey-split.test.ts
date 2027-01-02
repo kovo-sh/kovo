@@ -9,6 +9,7 @@ import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { ForkBootMeter } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
 import type { ForkCheckoutSettled } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
@@ -220,7 +221,7 @@ function pooled(t: TestContext) {
       assert.equal((await readmitIsolatedFork(io, inputOf(signal), [])).kind, 'admitted')
       const launched = pooledLaunch(
         {
-          ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
+          ...{ forkId: labForkIds.of(forkId), backend: 'cloned_server', sql: { kind: 'none' } },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_armed' },
         },

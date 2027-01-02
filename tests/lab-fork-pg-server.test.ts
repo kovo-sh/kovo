@@ -41,6 +41,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
@@ -740,11 +741,20 @@ async function exposable(t: TestContext, h: ReturnType<typeof harness>, forkNetw
   const socket = await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const container = 'kovo-lab-fork-0011aabbccdd'
   await h.io.pod.docker(['run', '-d', '--name', container, '--network', forkNetwork], signal())
-  const lifetime = openForkLifetime('kovo_fork_a', async () => ({ kind: 'gone', faults: [] }))
+  const lifetime = openForkLifetime(labForkIds.of('kovo_fork_a'), async () => ({
+    kind: 'gone',
+    faults: [],
+  }))
   t.after(() => lifetime.close())
   const proxyContainer = 'kovo-lab-proxy-0011aabb'
   const input = {
-    ...{ runId: 'run-iso', forkId: 'kovo_fork_a', container, forkNetwork, port: 3000 },
+    ...{
+      runId: 'run-iso',
+      forkId: labForkIds.of('kovo_fork_a'),
+      container,
+      forkNetwork,
+      port: 3000,
+    },
     bridges: new Map([[LIVE_NET, forkNetwork]]),
     binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer },
     originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },

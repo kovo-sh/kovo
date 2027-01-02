@@ -120,7 +120,7 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
     events.set(forkId, seen)
     const relays = await openCloneRelays({
       runId: RUN_ID,
-      forkId,
+      vmId: forkId,
       socketBaseDir,
       overlayDir,
       sinkholeIp: sinkhole.ip,
@@ -180,20 +180,20 @@ function dnsQuery(label: string): Buffer {
 test('sibling clones with one frozen IP are each attributed to themselves on the sinkhole', async t => {
   const { a, b, events } = await openPair(t)
   await Promise.all(
-    [a, b].map(r => exchange(socketOf(r, 'sinkhole'), dnsQuery(r.clone.forkId), 'example')),
+    [a, b].map(r => exchange(socketOf(r, 'sinkhole'), dnsQuery(r.clone.vmId), 'example')),
   )
   for (const { clone } of [a, b]) {
-    const seen = events.get(clone.forkId) ?? []
+    const seen = events.get(clone.vmId) ?? []
     const witnesses = seen.filter(e => e.kind === 'lab.net_sinkhole.witness')
     assert.equal(witnesses.length, 1)
     assert.deepEqual(witnesses[0]?.detail.peer, {
       kind: 'attested',
-      containerId: `vm-fork:${clone.forkId}`,
-      containerName: `vm-fork:${clone.forkId}`,
+      containerId: `vm-fork:${clone.vmId}`,
+      containerName: `vm-fork:${clone.vmId}`,
     })
     assert.equal(
       (witnesses[0]?.detail.event as { qname: string }).qname,
-      `${clone.forkId}.example.test`,
+      `${clone.vmId}.example.test`,
     )
   }
 })
@@ -215,7 +215,7 @@ test('SMTP and HTTP captures never cross clones or reach the run, and the run ne
       assert.ok(bound.kind === 'bound')
       const exec = bound.port.execObserver.status()
       assert.ok(exec.kind === 'unavailable' && exec.reason === 'cgroup_unmapped', exec.kind)
-      return { who: clone.forkId, port: bound.port }
+      return { who: clone.vmId, port: bound.port }
     }),
     { who: 'run', port: { smtp: extHost.smtp, http: extHost.http, sensors: extHost.sensors } },
   ]
@@ -281,7 +281,7 @@ test('users of the lab’s Auth0 that a clone’s app changes are changed in tha
   const audience = `https://${domain}/api/v2/`
   const { access_token: token } = await ask(lab, 'POST /oauth/token', { ...grant, audience })
   const bob = '/api/v2/users/auth0%7Cbob'
-  const clones = [a, b].map(relays => ({ at: socketOf(relays, 'oidc'), name: relays.clone.forkId }))
+  const clones = [a, b].map(relays => ({ at: socketOf(relays, 'oidc'), name: relays.clone.vmId }))
   await Promise.all(clones.map(({ at, name }) => ask(at, `PATCH ${bob}`, { name }, token)))
   for (const { at, name } of [...clones, { at: lab, name: 'Bob' }])
     assert.equal((await ask(at, `GET ${bob}`, {}, token)).name, name)
@@ -291,7 +291,7 @@ test('users of the lab’s Auth0 that a clone’s app changes are changed in tha
     ...[a, b].map(relays => {
       const bound = extServices.planeCapturesForClone(RUN_ID, relays.clone.containerId)
       assert.ok(bound.kind === 'bound')
-      return { at: socketOf(relays, 'oidc'), name: relays.clone.forkId, port: bound.port }
+      return { at: socketOf(relays, 'oidc'), name: relays.clone.vmId, port: bound.port }
     }),
     { at: lab, name: 'run', port: { smtp: extHost.smtp, sensors: extHost.sensors } },
   ]
@@ -351,7 +351,7 @@ test('a clone gets the streams its run has and no other', async t => {
     ['only-ext', null, ext, ['oidc', 'smtp', 'http']],
   ] as const) {
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, forkId, socketBaseDir, overlayDir: join(dir, forkId), env: {} },
+      ...{ runId: RUN_ID, vmId: forkId, socketBaseDir, overlayDir: join(dir, forkId), env: {} },
       ...{
         sinkholeIp,
         ext: services,
@@ -382,7 +382,7 @@ test('a clone has no egress stream and reports none, with or without a canary re
   ] as const) {
     const seen: string[] = []
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, forkId, socketBaseDir, overlayDir: join(dir, forkId), env },
+      ...{ runId: RUN_ID, vmId: forkId, socketBaseDir, overlayDir: join(dir, forkId), env },
       ...{ sinkholeIp: sinkhole.ip, ext: { host: extHost, services: extServices } },
       ...{ peers: [], peerTransports: new Map(), emit: kind => void seen.push(kind) },
     })
@@ -404,7 +404,7 @@ test('sockets inside the overlay directory, under /tmp or in a deep base are ref
   const openAt = (socketBaseDir: string) =>
     openCloneRelays({
       runId: RUN_ID,
-      forkId: 'f9',
+      vmId: 'f9',
       socketBaseDir,
       overlayDir,
       sinkholeIp: sinkhole.ip,
@@ -435,7 +435,7 @@ async function podmanRelays(t: TestContext, ports: readonly number[]) {
       ...{ kind: 'podman_rootless_netns', ...bridge, gatewayIp: BRIDGE_IP, ...changed },
     }
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, forkId: 'f1', socketBaseDir, overlayDir },
+      ...{ runId: RUN_ID, vmId: 'f1', socketBaseDir, overlayDir },
       ...{ sinkholeIp: null, ext: null, emit: () => {} },
       ...{ peerTransports: new Map([[NETWORK, peerTransport]]) },
       env: { PATH: process.env.PATH, DOCKER_HOST: 'unix:///run/live.sock' },

@@ -15,6 +15,7 @@
  *   - `disposeRun` aborts the start and every launch, waits for all callers and launches, closes every fork, then drops
  *     the started universe. The run id can start again afterwards.
  */
+import type { LabForkId } from '../../../shared/brands.ts'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { currentContractScope } from '../../core/contracts/index.ts'
@@ -97,7 +98,7 @@ export class LabForkPool<
   readonly #engine: ForkPoolEngine<S, K, F>
   readonly #phases = new Map<string, RunPoolPhase<S, K, F>>()
   /** Leases whose teardown left something behind, by run and fork id: they outlive the run's phase. */
-  readonly #retained = new Map<string, Map<string, ForkLease<F>>>()
+  readonly #retained = new Map<string, Map<LabForkId, ForkLease<F>>>()
   /** What the retirements of a run could not tear down, until `disposeRun` reports it. */
   readonly #retireFaults = new Map<string, unknown[]>()
 
@@ -536,7 +537,7 @@ export class LabForkPool<
     }
     const outcome = await lease.lifetime.close()
     if (slot !== undefined) run?.supply.delete(slot[0])
-    const retained = this.#retained.get(runId) ?? new Map<string, ForkLease<F>>()
+    const retained = this.#retained.get(runId) ?? new Map<LabForkId, ForkLease<F>>()
     if (outcome.kind === 'retained') retained.set(forkId, lease)
     else retained.delete(forkId)
     if (retained.size > 0) this.#retained.set(runId, retained)

@@ -19,7 +19,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { envLayoutPath } from './lib/kovo-paths.mts'
 import { suiteStateEnv } from './lib/pool-registry.mts'
-import { parseWatchesFolderHeader } from './lib/test-file-header.mts'
+import { isContainerSuite, parseWatchesFolderHeader } from './lib/test-file-header.mts'
 import { createRunSandbox, type TestSandboxPrefix, watchedTmpRoot } from './lib/test-run-dir.mts'
 
 export const PRODUCTION_NODE_FLAGS: readonly string[] = Object.freeze([
@@ -168,6 +168,19 @@ export function testSandboxRoot(path: string, usualRoot: string = tmpdir()): str
   if (watched.length > SHORT_TMP_ROOT_BYTES)
     throw new Error(`KOVO_WATCHED_TMPDIR=${watched} is longer than ${SHORT_TMP_ROOT_BYTES} bytes: no room for socket paths`)
   return watched
+}
+
+/** `DOCKER_HOST` of an engine that is not there. */
+const NO_ENGINE_HOST = 'unix:///nonexistent/kovo-container-suites-run-in-the-container-phase.sock'
+
+/**
+ * What the ordinary test run adds to the environment of the test file at `path`. A container suite gets no Docker engine, so
+ * its engine cases skip: the container phase (`docker-suite-pick.mts`, `merge-docker-suite.mts`) runs them, and here they
+ * would compete with it for the same engine.
+ */
+export function engineEnvOf(path: string): { DOCKER_HOST?: string } {
+  // A missing file is no suite; its run reports that it is missing.
+  return existsSync(path) && isContainerSuite(readFileSync(path, 'utf8')) ? { DOCKER_HOST: NO_ENGINE_HOST } : {}
 }
 
 /**

@@ -6,6 +6,7 @@
  * The simulated engine enforces the contract itself: it throws on a second universe start (`lab universe already
  * started`), and records a violation for a container removed while host work still reads it.
  */
+import { labForkIds, textOf } from '../src/server/core/ids/lab-ids.ts'
 import { testForkSizing, FRESH_STATE, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
@@ -189,14 +190,14 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
       }
       if (!sim.universe) violations.push(`${name} launched without a universe`)
       containers.set(name, { state: 'running', readers: 0, readAt: 0, diedAt: 0 })
-      const lifetime = openForkLifetime(name, () => remove(name))
+      const lifetime = openForkLifetime(labForkIds.of(name), () => remove(name))
       rss.sampleWithin(runId, 'independent_boot', lifetime, s =>
         measureForkSetRss(docker, [name], s),
       )
       return {
         kind: 'launched',
         lease: {
-          universe: { forkId: name, entropy: OWN_BOOT },
+          universe: { forkId: labForkIds.of(name), entropy: OWN_BOOT },
           lifetime,
           vitality: s => readForkVitality(docker, [name], s),
           readmit: async s => {
@@ -224,13 +225,13 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     query(fork: Fork): Promise<string> {
       const exec = forkBoundExecutor(
         {
-          run: (_argv, signal) => abortable(signal, reading(fork.forkId)),
+          run: (_argv, signal) => abortable(signal, reading(textOf(fork.forkId))),
           listSqliteFiles: noSqliteSearch,
           readSession: HERMETIC_READS,
         },
         fork.lifetime,
       )
-      return exec.run(['exec', fork.forkId, 'psql'], never())
+      return exec.run(['exec', textOf(fork.forkId), 'psql'], never())
     },
   }
 }
@@ -322,7 +323,7 @@ test('disposeRun ends and awaits the DB calls and samples of a held fork before 
   const w = world(t)
   const fork = forkOf(await w.pool.fork(RUN, never(), FRESH_STATE))
   const query = assert.rejects(w.query(fork), /being torn down/)
-  assert.equal(w.containers.get(fork.forkId)?.readers, 2, 'the query and the RSS sample')
+  assert.equal(w.containers.get(textOf(fork.forkId))?.readers, 2, 'the query and the RSS sample')
   await w.pool.disposeRun(RUN)
   await query
   assert.deepEqual(w.violations, [])
@@ -333,7 +334,7 @@ test('disposeRun ends and awaits the DB calls and samples of a held fork before 
 test('a lifetime runs each hook once, late ones at once, and reports a failed one beside the reap', async () => {
   const log: string[] = []
   let refusals = 1
-  const scope = openForkLifetime('f', async () => {
+  const scope = openForkLifetime(labForkIds.of('f'), async () => {
     log.push('reap')
     if (refusals-- > 0) throw new Error('daemon busy')
     return { kind: 'gone', faults: [] }
@@ -358,7 +359,7 @@ test('a lifetime runs each hook once, late ones at once, and reports a failed on
 })
 
 test('a DB client that outlives its kill holds the removal for the grace only, and is reported', async () => {
-  const scope = openForkLifetime('f', async () => ({ kind: 'gone', faults: [] }))
+  const scope = openForkLifetime(labForkIds.of('f'), async () => ({ kind: 'gone', faults: [] }))
   const exec = forkBoundExecutor(
     {
       run: () => new Promise<string>(() => {}),
@@ -377,7 +378,7 @@ test('a DB client that outlives its kill holds the removal for the grace only, a
 })
 
 test('a search for SQLite files ends with the fork, as every other call to its engine does', async () => {
-  const scope = openForkLifetime('f', async () => ({ kind: 'gone', faults: [] }))
+  const scope = openForkLifetime(labForkIds.of('f'), async () => ({ kind: 'gone', faults: [] }))
   const search = { shows: 'folder', argv: ['cp', 'kovo-lab-fork-1:/data', '-'] } as const
   const ends: unknown[] = []
   const exec = forkBoundExecutor(
@@ -547,7 +548,7 @@ test('randomized interleavings: no dead hand-over, no early removal, no second s
       if (outcome.kind !== 'forked') return
       const { fork } = outcome
       delivered += 1
-      const container = w.containers.get(fork.forkId)
+      const container = w.containers.get(textOf(fork.forkId))
       // Gone already only when a disposal that raced the delivery reaped it.
       if (container === undefined) return assert.ok(fork.lifetime.signal.aborted, at)
       const died = container.state === 'exited' && container.diedAt < container.readAt

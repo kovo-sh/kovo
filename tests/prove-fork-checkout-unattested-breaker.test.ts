@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
@@ -76,7 +77,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
       const forkId = `kovo_fork_${String(engine.launches).padStart(16, '0')}`
       return pooledLaunch(
         {
-          forkId,
+          forkId: labForkIds.of(forkId),
           backend: 'sqlite_s0',
           origin: 'http://127.0.0.1:4999',
           containerName: `kovo-lab-fork-${engine.launches}`,

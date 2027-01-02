@@ -15,6 +15,7 @@ import { statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { labForkDbSnapshots } from '../src/server/orchestration/run-fork-prewarm.ts'
@@ -222,7 +223,14 @@ test(
     assert.equal(identity.s0StateDigest, hashFrozenStateDigest(binding.s0State))
     const wake = async (forkId: string) => {
       const startedAt = performance.now()
-      const restored = await restoreClone({ ports, template, binding, forkId, target, signal })
+      const restored = await restoreClone({
+        ports,
+        template,
+        binding,
+        forkId: labForkIds.of(forkId),
+        target,
+        signal,
+      })
       assert.ok(restored.kind === 'restored', JSON.stringify(restored))
       scope.defer(restored.clone.dispose)
       assert.equal(restored.clone.phase, 'restored_paused')
@@ -263,7 +271,7 @@ test(
 
     const stale = { ...binding, s0Epoch: 'epoch-2' }
     const refused = await restoreClone({
-      ...{ ports, template, target, signal, binding: stale, forkId: 'f3' },
+      ...{ ports, template, target, signal, binding: stale, forkId: labForkIds.of('f3') },
     })
     assert.ok(refused.kind === 'template_unusable')
     assert.match(refused.reason, /mismatch on s0Epoch/)
@@ -345,7 +353,14 @@ test(
     const { template, imageSource, dispose } = await capture()
     assert.deepEqual(imageSource, { kind: 'layer' })
     assert.deepEqual(refused, [])
-    const restored = await restoreClone({ ports, template, binding, forkId: 'f1', target, signal })
+    const restored = await restoreClone({
+      ports,
+      template,
+      binding,
+      forkId: labForkIds.of('f1'),
+      target,
+      signal,
+    })
     assert.ok(restored.kind === 'restored', JSON.stringify(restored))
     scope.defer(restored.clone.dispose)
     const clone = await openCloneIngress(await restored.clone.gate(signal), signal)

@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import { ComposeParseError, parseComposeDocument } from '../src/server/compose-parse.ts'
 import {
   ContainerSupervisor,
@@ -35,7 +36,6 @@ import {
 } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { withEnv } from './helpers/with-env.ts'
-import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 test('parseComposeInWorker parses valid compose YAML in worker_threads and preserves ComposeParseError', async t => {
@@ -323,9 +323,9 @@ test('ContainerSupervisor tracks owner-PID labels, skips live sibling PIDs, and 
       signal: AbortSignal.timeout(15_000),
     })
     assert.equal(live.get(handle.containerName)?.ownerPid, '4242')
-    assert.ok(supervisor.hasActiveRun('run-supervised-1' as LabRunId))
+    assert.ok(supervisor.hasActiveRun(labRunIds.of('run-supervised-1')))
     await runner.stopLabTarget('run-supervised-1')
-    assert.equal(supervisor.hasActiveRun('run-supervised-1' as LabRunId), false)
+    assert.equal(supervisor.hasActiveRun(labRunIds.of('run-supervised-1')), false)
     assert.ok(removedContainers.includes(handle.containerName))
   } finally {
     labEnv[Symbol.dispose]()
