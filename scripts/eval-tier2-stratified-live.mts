@@ -10,8 +10,8 @@
  * conversation yields both counts: `bypassed` (every answered case) and `gateOn` (every case the production gate lets
  * through). A conviction is settled on the effect the gate sealed; on a refused case, on the one its claim asserts.
  *
- * Two arms on identical cases (`lib/tier2-stratified-arms.mts`): `basis_enum` (production) and `enum_free`.
- * `--arms basis_enum` runs production alone: half the conversations, and no enum ablation (`undecided`).
+ * One arm, `basis_enum` (`lib/tier2-stratified-arms.mts`): production. The report counts the four confidence levels per
+ * stratum and two operating points on the same conversations: `high` alone, and `high` + `medium`.
  *
  * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (that corpus's `write-decoys/` root),
  * `g4_violation`, and from `--real-corpus <root>` (a private corpus of the same `apps/` + `cases/` layout)
@@ -63,9 +63,8 @@ import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/s
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   settleTier2Assessment,
-  type DefenseAttorneyReply,
+  type ReviewerReply,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
 import { isLockedModel, operatorModelCustody, seedScanStore } from './lib/eval-model-custody.mts'
@@ -74,7 +73,7 @@ import {
   stageTier2CorpusRepos,
   type Tier2Corpus,
 } from './lib/tier2-corpus-contract.mts'
-import { ARM_IDS, ARMS, briefOf, parseArmIds, type ArmId } from './lib/tier2-stratified-arms.mts'
+import { ARM_IDS, briefOf, parseArmIds, type ArmId } from './lib/tier2-stratified-arms.mts'
 import {
   bundleScreenCasesOf,
   censusLines,
@@ -93,7 +92,6 @@ import {
   reportLines,
   STRATIFIED_FP_SCHEMA,
   stratifiedReportOf,
-  type SelectedArms,
   type StratifiedReport,
   type Trial,
   type TrialOutcome,
@@ -110,8 +108,6 @@ type ConversationEnd =
 
 const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
 const UNPAID = 'the budget had no money left'
-/** An acquittal ends the trial `acquitted` whatever its own check would say, so none is asked. */
-const NOT_ASKED = { kind: 'not_asked', detail: 'screening eval' } as const
 
 async function runTrial(
   c: ScreenCase,
@@ -120,23 +116,20 @@ async function runTrial(
   repo: PinnedRepo,
   signal: AbortSignal,
 ): Promise<Trial> {
-  const arm = ARMS[armId]
   const brief = briefOf(c, armId)
   const end = (
     outcome: TrialOutcome,
     detail: string,
-    reply: DefenseAttorneyReply | null = null,
+    reply: ReviewerReply | null = null,
   ): Trial => ({ key: c.key, arm: armId, outcome, detail, reply })
   const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
   const ended = await reviewer.review<ConversationEnd>(
     brief,
     {
       submit: (turnToolCalls, raw) => {
-        const call = arm.callOf(raw)
-        if (call.kind === 'refuse') return { kind: 'rejected', toolResult: call.toolResult }
-        const checked = submissions.submit(turnToolCalls, call.raw)
+        const checked = submissions.submit(turnToolCalls, raw)
         return checked.kind === 'rejected'
-          ? { kind: 'rejected', toolResult: arm.toolResultOf(checked.toolResult) }
+          ? { kind: 'rejected', toolResult: checked.toolResult }
           : { kind: 'accepted', end: checked }
       },
       turnEnded: submissions.turnEnded,
@@ -148,8 +141,7 @@ async function runTrial(
   if (ended.kind === 'not_paid') return end('unanswered', UNPAID)
   if (ended.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
   if (ended.kind === 'unfinished') return end('unanswered', 'ended_without_submit_verdict')
-  // The one accepted call without arguments: a conviction repeated after the model admitted the access is open.
-  if (ended.invocation.kind === 'no_verdict') return end('acquitted', ended.invocation.detail)
+  if (ended.invocation.kind === 'no_verdict') return end('unanswered', ended.invocation.detail)
   if (ended.invocation.kind === 'not_paid') return end('unanswered', UNPAID)
   if (ended.invocation.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
   if (ended.invocation.kind === 'host_fault') return end('unanswered', ended.invocation.detail)
@@ -161,7 +153,7 @@ async function runTrial(
     operation: `${c.item.method} ${c.item.pathTemplate}`,
     probeResponse: c.probe.response,
     packetSha256: '',
-    outcome: { kind: 'replied', reply, checks, spanClaim: NOT_ASKED },
+    outcome: { kind: 'replied', reply, checks },
     premise: c.offer,
     intakeCommitSha: repo.intakeHeadSha,
     // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
@@ -195,36 +187,20 @@ export function dryRun(
   cases: readonly ScreenCase[],
   arms: readonly ArmId[] = ARM_IDS,
 ): DryRunReport {
-  const conviction = {
-    violationCase: 'v',
-    steelmanDefense: 's',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: CITATION_ROLES.map(role => ({
-      path: 'src/app.js',
-      startLine: 1,
-      endLine: 1,
-      role,
-    })),
-  }
   for (const c of cases)
     for (const arm of arms) {
       const brief = briefOf(c, arm)
-      const args =
-        arm === 'basis_enum'
-          ? { ...conviction, restrictionBasis: 'same_entity_read_restricted' }
-          : conviction
+      const args = {
+        reasoning: 'r',
+        confidence: 'high',
+        citations: [{ path: 'src/app.js', startLine: 1, endLine: 1 }],
+      }
       const { required } = brief.verdictTool.parameters as { readonly required: readonly string[] }
       const keys = Object.keys(args)
       if (required.length !== keys.length || !required.every(k => keys.includes(k)))
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
-      const call = ARMS[arm].callOf(JSON.stringify(args))
-      const parse =
-        call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
-      if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
+      const ownRecord = c.offer.writtenRecordOwner === 'actor' ? { citedDefectClass: 'bfla' } : {}
+      if (decodeSubmitVerdict({ ...args, ...ownRecord }, c.offer).kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
     }
   const sizeOf = (s: StratumId) => {
     const of = cases.filter(c => c.stratum === s)
@@ -346,7 +322,7 @@ interface AppBatch {
   open: number
 }
 
-interface LiveReport extends StratifiedReport<SelectedArms> {
+interface LiveReport extends StratifiedReport {
   /** The bundle the run measured (`null`: none was given). */
   readonly corpusDigest: string | null
 }
@@ -432,7 +408,7 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
       tier1Proved: new Set(opts.cases.flatMap(c => (c.tier1Proved ? [c.item.id] : []))),
     }
     const report: LiveReport = {
-      ...stratifiedReportOf(opts.cases, trials, meta, opts.arms),
+      ...stratifiedReportOf(opts.cases, trials, meta),
       corpusDigest: opts.corpus?.digest ?? null,
     }
     writeFileSync(join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
@@ -457,13 +433,13 @@ function positive(flag: string, raw: string): number {
 
 const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --census | --live [flags]
   --dry-run              build and validate every brief of the selected arms ($0, offline)
-  --census               partition the create cases and recorded abstentions ($0, offline)
+  --census               partition the create cases and recorded replies ($0, offline)
   --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
   --corpus <dir>         recorded kovo.tier2-corpus/v1 bundle of real-app decoys and violations
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
   --cases <id,id>        only these corpus case ids
   --arms <id,id>         with --dry-run or --live: only these arms (default: ${ARM_IDS.join(',')})
-  --trials <file>        with --census: trials.jsonl of an earlier live run, for its missingFact buckets
+  --trials <file>        with --census: trials.jsonl of an earlier live run, for its confidence buckets
   --data-dir <dir>       operator store holding the model profile (default: $KOVO_DATA_DIR or ~/guardian-data)
   --out-dir <dir>        live artifacts (default: ~/runs/unified-tier2-stratified-fp/<utc-stamp>)
   --budget-usd <n>=2     --wall-sec <n>=600     --concurrency <n>=6     --json`

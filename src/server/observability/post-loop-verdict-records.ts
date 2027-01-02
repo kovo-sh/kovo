@@ -35,35 +35,57 @@ export const servedFields = {
   costUsd: z.number().nonnegative(),
 }
 
-const spanFields = {
-  path: z.string(),
-  startLine: z.number(),
-  endLine: z.number(),
-  role: z.string(),
-}
-const citedLinesSchema = z.strictObject(spanFields)
+const spanFields = { path: z.string(), startLine: z.number(), endLine: z.number() }
+const roledFields = { ...spanFields, role: z.string() }
+const citedLinesSchema = z.strictObject(roledFields)
 export type CitedLines = z.infer<typeof citedLinesSchema>
 
+/** Whether the lines exist in the frozen source; null when Kovo has no check of them. */
+const check = z
+  .discriminatedUnion('kind', [
+    bare('verified'),
+    z.strictObject({ kind: z.literal('rejected'), reason: z.string() }),
+  ])
+  .nullable()
+
 const verdictSchema = z.strictObject({
+  /** How sure the reviewer is of a violation (`VERDICT_CONFIDENCES`). */
+  confidence: z.enum(['high', 'medium', 'low', 'open']),
+  reasoning: z.string(),
+  citations: z.array(z.strictObject({ ...spanFields, check })),
+})
+export type VerdictCard = z.infer<typeof verdictSchema>
+
+/** Never written any more: how the verdicts of runs recorded before confidence levels still read. */
+const labelledVerdictSchema = z.strictObject({
   label: z.string(),
-  /** The reviewer's argument, and the best defence it could find. */
   violationCase: z.string(),
   steelmanDefense: z.string(),
   facts: z.record(z.string(), z.string()),
-  citations: z.array(
-    z.strictObject({
-      ...spanFields,
-      /** Whether the lines exist in the frozen source; null when Kovo has no check of them. */
-      check: z
-        .discriminatedUnion('kind', [
-          bare('verified'),
-          z.strictObject({ kind: z.literal('rejected'), reason: z.string() }),
-        ])
-        .nullable(),
-    }),
-  ),
+  citations: z.array(z.strictObject({ ...roledFields, check })),
 })
-export type VerdictCard = z.infer<typeof verdictSchema>
+const recordedVerdictSchema = z.union([verdictSchema, labelledVerdictSchema])
+export type RecordedVerdict = z.infer<typeof recordedVerdictSchema>
+
+/** What a reviewer concluded. `other`: a label this reader does not know. */
+export type OwnVerdict = 'violation' | 'no_violation' | 'not_enough_evidence' | 'other'
+
+export function ownVerdictOf(verdict: RecordedVerdict): OwnVerdict {
+  switch ('confidence' in verdict ? verdict.confidence : verdict.label) {
+    case 'high':
+    case 'medium':
+    case 'EXPLICIT_RESTRICTION_VIOLATED':
+      return 'violation'
+    case 'open':
+    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
+      return 'no_violation'
+    case 'low':
+    case 'INSUFFICIENT_EVIDENCE':
+      return 'not_enough_evidence'
+    default:
+      return 'other'
+  }
+}
 
 const sentBackSchema = z.strictObject({
   at: z.number(),
@@ -153,7 +175,7 @@ export const VERDICT_RECORDS = [
     kind: z.literal('verdict_given'),
     ...packetFields,
     at: z.number(),
-    verdict: verdictSchema,
+    verdict: recordedVerdictSchema,
   }),
   z.strictObject({
     kind: z.literal('fact_check_opened'),

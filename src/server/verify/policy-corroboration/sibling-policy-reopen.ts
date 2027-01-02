@@ -8,9 +8,8 @@
  *     by those three fields.
  *   - A conviction or an acquittal that cited every pooled line settles as it is. One that did not earns ONE fresh review,
  *     which is shown the pool, whatever it or its siblings concluded. What that review answers settles the case; there is no
- *     third. An undecided answer settles at once: `attorney-conversation.ts` already asked it again.
- *   - An acquittal that cited lines of the handler its sibling's conviction calls unguarded contradicts it over that handler,
- *     whatever else either cited. The acquittal earns that same one second review, shown the same pool and not told that a
+ *     third. An undecided answer (confidence `low`) settles at once.
+ *   - An acquittal that cited lines its sibling's conviction also rests on contradicts it, whatever else either cited. The acquittal earns that same one second review, shown the same pool and not told that a
  *     sibling disagreed. The conviction stands: only lines it never read reopen one.
  *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
  *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
@@ -29,7 +28,7 @@ import type {
   WithholdsPriorJudgment,
 } from './blindness.ts'
 import { namesSameResource } from './denial-object-binding.ts'
-import type { DefenseAttorneyReply, ReplyGapReason } from './reviewer-reply.ts'
+import type { ConvictionGapReason, ReviewerReply } from './reviewer-reply.ts'
 import type { CaseLead, RoutedCaseLead } from './sibling-facts.ts'
 import type { SpanVerification } from './span-attestor.ts'
 import type { Tier2Assessment } from './verdict.ts'
@@ -39,7 +38,7 @@ export interface AssessedReview {
   readonly kind: 'assessed'
   readonly verdict: Tier2Assessment
   /** `null`: the reviewer gave no usable answer. */
-  readonly reply: DefenseAttorneyReply | null
+  readonly reply: ReviewerReply | null
   /** The omitted exchanges (`r<n>`) its conversation read before that answer; `null` without one. */
   readonly retrievedExchangeIds: readonly string[] | null
   readonly inspected: readonly CommittedSpanCoord[]
@@ -120,16 +119,14 @@ const overlaps = (a: CommittedSpanCoord, b: CommittedSpanCoord): boolean =>
   a.path === b.path && a.startLine <= b.endLine && b.startLine <= a.endLine
 
 /**
- * An acquittal beside a conviction that share a handler span: lines the conviction cited as the unguarded path, and the
- * acquittal under either role (one that found the handler guarded cites it as the restriction).
+ * An acquittal beside a conviction that rest on shared lines: two reviewers read the same code and disagree.
  */
 function isContradicted(first: WaveOneReviewOutcome, sibling: SiblingEnd): boolean {
   if (!isAcquittal(first) || sibling.kind === 'settled') return false
   const { verdict, reply } = sibling.first.review
   if (verdict.tier !== 'judged' || reply === null) return false
   // Every citation of a conviction is verified (`reviewer-reply.ts`), so these are committed lines.
-  const handlers = reply.citations.filter(c => c.role === 'unguarded_path')
-  return handlers.some(h => first.review.inspected.some(span => overlaps(h, span)))
+  return reply.citations.some(c => first.review.inspected.some(span => overlaps(c, span)))
 }
 
 /**
@@ -155,10 +152,10 @@ export function settleWaveOne(
 export type SecondAnswer =
   | { readonly kind: 'acquitted' }
   | { readonly kind: 'convicted' }
-  /** It convicted on claims that its own facts or the host's evidence do not bear out. */
+  /** It convicted on claims that the host's evidence does not bear out. */
   | { readonly kind: 'contradicted' }
   /** It decided nothing; `no_reply`: it gave no usable answer at all. */
-  | { readonly kind: 'undecided'; readonly reason: ReplyGapReason | 'no_reply' }
+  | { readonly kind: 'undecided'; readonly reason: ConvictionGapReason | 'no_reply' }
 
 /** Classify a second review (`null`: the host could not finish it). A new abstain reason does not compile until placed. */
 export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
@@ -172,28 +169,17 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
     case 'attorney_failed':
     case 'malformed_reply':
       return { kind: 'undecided', reason: 'no_reply' }
-    case 'acquittal_conflict_unaddressed':
     case 'acquittal_uncited':
-    case 'acquittal_grant_unstated':
-    case 'acquittal_grant_off_claim':
-    case 'acquittal_privilege_ceiling_unverified':
-    case 'acquittal_policy_disclaimer_unverified':
     case 'label_insufficient_evidence':
-    case 'empty_steelman':
+    case 'blank_argument':
     case 'no_citation':
     case 'span_unverified':
-      return { kind: 'undecided', reason }
-    case 'blank_argument':
-      return { kind: 'undecided', reason: 'empty_steelman' }
-    // No restriction line resolved or names the entity: the cited lines verify nothing either way.
-    case 'no_restriction_span':
-    case 'entity_unnamed':
     case 'shipped_credential_unverified':
+      return { kind: 'undecided', reason }
+    // The cited lines verify nothing either way.
     case 'own_record_defect_unverified':
     case 'read_impact_unquoted':
       return { kind: 'undecided', reason: 'span_unverified' }
-    case 'fact_rejected':
-    case 'actor_owns_record':
     case 'effect_served_only':
     case 'probe_unrecorded':
     case 'probe_not_served':

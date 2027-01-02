@@ -7,7 +7,7 @@
  * Pure; neutral by construction: it imports no tier file.
  */
 import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
-import type { DefenseAttorneyReply } from './reviewer-reply.ts'
+import type { ReviewerReply } from './reviewer-reply.ts'
 import type { SpanVerification } from './span-attestor.ts'
 import { citesTellingLine } from './span-claim-quotes.ts'
 
@@ -36,7 +36,7 @@ export function effectDataClassOf(raw: unknown): EffectDataClass | null {
 
 /** The class a conviction is scored with: `sensitive` only when claimed beside a cited executable line that says anything. */
 export const attestedDataClassOf = (
-  { effectDataClass }: Pick<DefenseAttorneyReply, 'effectDataClass'>,
+  { effectDataClass }: Pick<ReviewerReply, 'effectDataClass'>,
   checks: readonly SpanVerification[],
 ): EffectDataClass =>
   effectDataClass === 'sensitive' && citesTellingLine(checks) ? 'sensitive' : 'metadata'

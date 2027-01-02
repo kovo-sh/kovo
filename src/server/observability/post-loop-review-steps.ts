@@ -6,6 +6,7 @@
  * review ended, never how long the first one took.
  */
 import type { BodyOf, ReviewBody, ReviewResult } from './post-loop-review.ts'
+import { ownVerdictOf, type OwnVerdict } from './post-loop-verdict-records.ts'
 import { reviewPieces, type ReviewPiece, type ReviewTurnKindOf } from './post-loop-review-pieces.ts'
 
 type StepEnd =
@@ -13,9 +14,6 @@ type StepEnd =
   | { readonly kind: 'running' }
   /** Nothing recorded its end. */
   | { readonly kind: 'unknown'; readonly lastSeenAt: number }
-
-/** What a reviewer concluded. `other`: a label this reader does not know. */
-type OwnVerdict = 'violation' | 'no_violation' | 'not_enough_evidence' | 'other'
 
 interface WorkStep {
   readonly kind: 'first_review' | 'second_review' | 'fact_check'
@@ -45,19 +43,6 @@ interface ReviewPart {
   /** Null for the first review. */
   readonly reopening: Reopening | null
   readonly records: readonly ReviewBody[]
-}
-
-function ownVerdictOf(label: string): OwnVerdict {
-  switch (label) {
-    case 'EXPLICIT_RESTRICTION_VIOLATED':
-      return 'violation'
-    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
-      return 'no_violation'
-    case 'INSUFFICIENT_EVIDENCE':
-      return 'not_enough_evidence'
-    default:
-      return 'other'
-  }
 }
 
 const timeOf = (body: ReviewBody): number =>
@@ -151,7 +136,7 @@ export function reviewSteps(
     let verdict: OwnVerdict | null = null
     for (const body of records) {
       if (body.kind === 'review_turn') turns.push(body)
-      else if (body.kind === 'verdict_given') verdict = ownVerdictOf(body.verdict.label)
+      else if (body.kind === 'verdict_given') verdict = ownVerdictOf(body.verdict)
       else if (body.kind === 'fact_check_opened') {
         const startedAt = Math.round(body.startedAt)
         // An answer the abort cut off left no end of its own: the review's end is where it stopped.

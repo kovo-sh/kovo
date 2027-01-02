@@ -1,16 +1,13 @@
 /**
- * The live binder's fresh-context span-claim check (`span-claim-check.ts`): one short model conversation per
- * acquittal that rests on policy text or a ceiling, on the reviewer's own model pool (the run's configured scan
+ * The live fresh-context span-claim check (`span-claim-check.ts`): one short model conversation per claim that policy text
+ * excuses a confirmed finding (`tier1-policy-disclaimer-pass.ts`), on the reviewer's own model pool (the run's configured scan
  * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the
- * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label.
+ * `report_span_check` tool.
  *
  * Most checks report in their first reply. One whose claim turns on an omitted body or an adjacent line may read it first
  * (`fact-check-tools.ts`): the conversation only grows, and no count of reads is set. It ends on the report, on a limit of
  * the pass, or when the same read is asked twice: the check is then told to report, and a reply that does not is
  * `decode_failed`. A `consistent` filed beside a read did not see its result, so it is not taken.
- *
- * An acquittal that claims a policy disclaimer is asked about that text (`policy-disclaimer-check.ts`), and
- * one of an observed increase in access, about its cited lines alone (`privilege-ceiling-check.ts`).
  *
  * A reply no single report can be read from, or whose contradiction quotes neither the cited lines nor the probe
  * (`decode_failed`), settled nothing, so the same claims are asked again in a
@@ -50,12 +47,6 @@ import {
   POLICY_DISCLAIMER_TOOLS,
   policyDisclaimerPromptOf,
 } from '../verify/policy-corroboration/policy-disclaimer-check.ts'
-import {
-  decodePrivilegeCeilingReport,
-  PRIVILEGE_CEILING_SYSTEM_PROMPT,
-  PRIVILEGE_CEILING_TOOLS,
-  privilegeCeilingPromptOf,
-} from '../verify/policy-corroboration/privilege-ceiling-check.ts'
 import {
   SPAN_CLAIM_TOOL_NAME,
   type SpanClaimCheckEnd,
@@ -101,38 +92,19 @@ export type SpanClaimMessagesOf<Input> = (
   projection: ProbeProjection,
 ) => SpanClaimMessages
 
-/** The check's messages over the policy text or ceiling its acquittal rests on. */
+/** The check's messages over the policy text its claim rests on. */
 export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (
   input,
   projection,
 ) => {
-  switch (input.kind) {
-    case 'policy_disclaimer_acquittal': {
-      const { citedSpans, policySpans } = input
-      const { user, probeJson } = policyDisclaimerPromptOf(input, projection)
-      return {
-        system: POLICY_DISCLAIMER_SYSTEM_PROMPT,
-        user,
-        tools: POLICY_DISCLAIMER_TOOLS,
-        quotable: () => [
-          ...policySpans.map(s => s.text),
-          ...quotableTextsOf(citedSpans, probeJson),
-        ],
-        decode: (raw, quotable) => decodePolicyDisclaimerReport(raw, quotable, policySpans),
-      }
-    }
-    case 'privilege_ceiling_acquittal': {
-      const { citedSpans } = input
-      return {
-        system: PRIVILEGE_CEILING_SYSTEM_PROMPT,
-        user: privilegeCeilingPromptOf(input),
-        tools: PRIVILEGE_CEILING_TOOLS,
-        quotable: () => citedSpans.map(s => s.text),
-        decode: (raw, quotable) => decodePrivilegeCeilingReport(raw, quotable, citedSpans),
-      }
-    }
-    default:
-      return assertNever(input, 'SpanClaimCheckInput')
+  const { citedSpans, policySpans } = input
+  const { user, probeJson } = policyDisclaimerPromptOf(input, projection)
+  return {
+    system: POLICY_DISCLAIMER_SYSTEM_PROMPT,
+    user,
+    tools: POLICY_DISCLAIMER_TOOLS,
+    quotable: () => [...policySpans.map(s => s.text), ...quotableTextsOf(citedSpans, probeJson)],
+    decode: (raw, quotable) => decodePolicyDisclaimerReport(raw, quotable, policySpans),
   }
 }
 

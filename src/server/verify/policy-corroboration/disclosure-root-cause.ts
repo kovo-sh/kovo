@@ -17,7 +17,7 @@ import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
 import type { LiveEffectWitness } from './thin-wire-effect.ts'
 import type { JudgedAssessment } from './verdict.ts'
-import { reviewTermsOf, type ReviewQuestion, type RoledCitation } from './verdict-facts-shared.ts'
+import { reviewTermsOf, type ReviewQuestion } from './verdict-facts-shared.ts'
 import { isAnonymousKisFact, responseLeavesOf } from './wire-facts.ts'
 
 const sealOf = (parts: readonly unknown[]): string =>
@@ -63,29 +63,21 @@ export function disclosureRootCauseOf(
     readonly disclosedMintSeal: string
   },
   { citedSpans }: Pick<JudgedAssessment, 'citedSpans'>,
-  /** The reply's citations, which the verified spans of a conviction follow one by one. */
-  citations: readonly Pick<RoledCitation, 'role'>[],
 ): string {
   const { operationKey } = lead
   // An undecoded key does not even cover itself: two such requests may be two operations.
   if (disclosedMintSeal === 'none' || !leadOperationKeyCovers(operationKey, operationKey))
     return 'none'
   const { contract, actor } = reviewTermsOf(question)
-  const exposing = citedSpans.flatMap((s, i) =>
-    citations[i]?.role === 'unguarded_path'
-      ? [JSON.stringify([s.path, s.startLine, s.endLine, s.spanSha256])]
-      : [],
-  )
-  return exposing.length === 0
-    ? 'none'
-    : sealOf([
-        normalizeOrigin(lead.origin),
-        splitLeadOperationKey(operationKey).path,
-        contract,
-        actor,
-        disclosedMintSeal,
-        [...new Set(exposing)].toSorted(),
-      ])
+  const cited = citedSpans.map(s => JSON.stringify([s.path, s.startLine, s.endLine, s.spanSha256]))
+  return sealOf([
+    normalizeOrigin(lead.origin),
+    splitLeadOperationKey(operationKey).path,
+    contract,
+    actor,
+    disclosedMintSeal,
+    [...new Set(cited)].toSorted(),
+  ])
 }
 
 /** A recorded conviction that stands for a root cause. */

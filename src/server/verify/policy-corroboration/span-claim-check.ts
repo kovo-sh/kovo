@@ -1,19 +1,11 @@
 /**
- * The seam of the fresh-context checks two kinds of acquittal pass before they settle: one that claims a policy disclaimer
- * (`policy-disclaimer-check.ts`) and one of an observed increase in access (`privilege-ceiling-check.ts`). Each is a SEPARATE
- * model conversation that never sees the case file prose, the label, the system prompt or the attorney's conversation. This
- * file holds what they share: the probe's recorded exchange as JSON with the host-recorded wire facts the attorney's case file
- * showed, the cited committed lines (resolved at the pinned intake commit by `span-attestor.ts`, comments and docstrings
- * masked), and the decode of a `report_span_check` call.
+ * The seam of the fresh-context check on a policy disclaimer (`policy-disclaimer-check.ts`), which the policy lookup of the
+ * confirmed findings asks (`tier1-policy-disclaimer-pass.ts`): a SEPARATE model conversation. This file holds the probe's
+ * recorded exchange as JSON with the host-recorded wire facts of the case file, the cited committed lines, and the decode of a
+ * `report_span_check` call.
  *
- * No conviction is asked about here: the host settles one from its verified citations, its structured facts and the sealed
- * wire effect (`reviewer-reply.ts`, `verdict.ts`).
- *
- * Only a decoded `consistent` report lets such an acquittal stand, and a check that threw settles the case `faulted`
- * (`HostReviewFault`): fail closed, the check can only withhold a verdict, never mint one.
- *
- * `SpanClaimCheck` is the injected seam: the live attorney binder asks the run's configured scan model, and an offline
- * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`).
+ * No Tier 2 verdict is asked about here: the host settles one from its verified citations and the sealed wire effect
+ * (`reviewer-reply.ts`, `verdict.ts`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { FactCheckWatch } from '../../observability/post-loop-verdict-records.ts'
@@ -27,10 +19,8 @@ import {
 } from './case-file.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
 import { numberedLinesOf, STRING_LITERAL_LEGEND } from './fact-check-tools.ts'
-import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
-import type { OmittedExchangeCatalog, OmittedExchangeId } from './omitted-exchange-tools.ts'
+import type { ReviewLimitEnd } from './host-review-fault.ts'
 import type { PolicyDisclaimerClaims } from './policy-disclaimer-check.ts'
-import type { PrivilegeCeilingClaims, VerifiedCeiling } from './privilege-ceiling-check.ts'
 import {
   fitProbe,
   requestBytesOf,
@@ -40,16 +30,14 @@ import {
 import { QUOTE_SOURCE_RULE, unheldQuoteOf } from './span-claim-quotes.ts'
 import type { SpanClaimTools } from './span-claim-tools.ts'
 import { STRING_LITERAL_MARK } from './span-attestor.ts'
-import type { CitationRole } from './verdict-facts-shared.ts'
 
 export { SPAN_CLAIM_TOOL_NAME, spanClaimToolOf, type SpanClaimTools } from './span-claim-tools.ts'
 
-/** One cited span as the check sees it: its location, what it is cited for, and its committed lines, non-executable text masked. */
+/** One cited span as the check sees it: its location and its committed lines, non-executable text masked. */
 export interface SpanClaimSpan {
   readonly path: string
   readonly startLine: number
   readonly endLine: number
-  readonly role: CitationRole
   readonly text: string
 }
 
@@ -81,16 +69,6 @@ interface SpanClaimRecorded {
 export type SpanClaimTimelineStep =
   | (SpanClaimStepRow & SpanClaimRecorded)
   | (SpanClaimStepRow & { readonly same_as_top_level_probe: true })
-  | SpanClaimRetrievedStep
-
-/** An exchange the case file left out and its reviewer then read, under the name it was read by. */
-type SpanClaimRetrievedStep = Omit<SpanClaimStepRow, 'step' | 'slot'> &
-  SpanClaimRecorded & {
-    readonly step: null
-    /** The last step recorded before it (0: none; `null`: not recorded). */
-    readonly afterStep: number | null
-    readonly slot: Exclude<CaseSlot, ShownSlot>
-  }
 
 /**
  * Which database a step ran on, relative to the probe's own: `proved` the same one, `isolated` a separate copy whose rows
@@ -154,24 +132,17 @@ export interface SpanClaimReview {
   readonly probe: SpanClaimProbe
 }
 
-/**
- * What one check is asked: whether policy text excuses what an acquittal says, or whether the lines an acquittal cites limit
- * the access a caller may confer.
- */
-export type SpanClaimCheckInput =
-  | ({ readonly kind: 'policy_disclaimer_acquittal' } & PolicyDisclaimerClaims)
-  | ({ readonly kind: 'privilege_ceiling_acquittal' } & PrivilegeCeilingClaims)
+/** What one check is asked: whether policy text excuses the access a claim describes. */
+export type SpanClaimCheckInput = {
+  readonly kind: 'policy_disclaimer_acquittal'
+} & PolicyDisclaimerClaims
 
-/** The check's settled report: only `consistent` lets an acquittal that owes one stand. */
+/** The check's settled report. */
 export type SpanClaimFinding =
   | {
       readonly kind: 'consistent'
       /** The policy text that disclaims the boundary, held verbatim by a cited span. */
       readonly disclaimedBoundaryQuote?: string
-      /** The line it copied out as the ceiling, unchecked until `checkPrivilegeCeilingClaim`. */
-      readonly ceilingQuote?: string
-      /** The ceiling the host minted from that line. Without it no acquittal of an observed increase in access stands. */
-      readonly verifiedCeiling?: VerifiedCeiling
     }
   /**
    * The cited lines or the probe refute a claim: any report whose contradictions all quote them.
@@ -186,18 +157,7 @@ export type SpanClaimFinding =
 /** How one check call ended: the model's settled report, or a limit of the pass before it. */
 export type SpanClaimCheckEnd = SpanClaimFinding | ReviewLimitEnd
 
-/** How one check ended for its review: also the host error that kept it from reporting. */
-export type SpanClaimOutcome = SpanClaimCheckEnd | HostReviewFault
-
-/** What a settled reply carries of its check: the finding, or that its verdict owes none (`detail`: which one). */
-export type ReplySpanClaim =
-  | SpanClaimFinding
-  | { readonly kind: 'not_asked'; readonly detail: string }
-
-/**
- * The injected check of every acquittal that claims a policy disclaimer or a privilege ceiling. Each
- * model call it makes runs through `watch`, which only observes.
- */
+/** The injected check. Each model call it makes runs through `watch`, which only observes. */
 export interface SpanClaimCheck {
   readonly verify: (
     input: SpanClaimCheckInput,
@@ -262,26 +222,6 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   }
 }
 
-/** `probe` beside the omitted exchanges its reviewer read, so a claim that cites one is checked against its recorded bytes. */
-export function withRetrievedExchanges(
-  probe: SpanClaimProbe,
-  { omittedExchanges }: Pick<OmittedExchangeCatalog, 'omittedExchanges'>,
-  retrieved: readonly OmittedExchangeId[],
-): SpanClaimProbe {
-  if (retrieved.length === 0) return probe
-  const steps = retrieved.map((id): SpanClaimRetrievedStep => {
-    const r = omittedExchanges.find(({ exchangeId }) => exchangeId === id)
-    if (r === undefined) throw new Error('A reviewer read an exchange its case does not hold.')
-    const { exchangeId, afterStep, method, target: path, status, party, fork } = r
-    const { request, response, responseContentType } = r
-    return {
-      ...{ step: null, afterStep, exchangeId, slot: 'omitted', method, path, status, party, fork },
-      ...{ database: databaseOf(fork, probe.provedFork), request, response, responseContentType },
-    }
-  })
-  return { ...probe, timeline: [...probe.timeline, ...steps] }
-}
-
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
 export const PROBE_GUIDE = `\
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
@@ -317,9 +257,7 @@ export const PROBE_GUIDE = `\
   refused. The value is withheld, and the host attests that it belongs to no test persona. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
-  means the timeline step with that exchangeId. A step of slot omitted (r<n>) is a recorded exchange that case file left out and
-  the reviewer then read: a claim cites it like any other, and afterStep is the last numbered step recorded before it (0: none,
-  null: unknown). fork names the copy of the application an exchange ran on: live_target, a
+  means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
   lab fork (fork_<n>: its own copy, whose later state no other fork and not the live target shares) or unattested (not
   recorded). FORK ISOLATION: provedFork is the fork the probe ran on, and the claims about what the probe did are proved on
   that database alone. Every other fork is an isolated database universe: a create, update, delete or read there never
@@ -389,7 +327,7 @@ export const citedSpanLinesOf = (spans: readonly SpanClaimSpan[]): readonly stri
   ...(spans.length === 0 ? ['(none)'] : []),
   ...spans.map(s =>
     [
-      `=== role=${s.role} ${s.path}:${s.startLine}-${s.endLine}`,
+      `=== ${s.path}:${s.startLine}-${s.endLine}`,
       ...numberedLinesOf(s.text, s.startLine),
     ].join('\n'),
   ),

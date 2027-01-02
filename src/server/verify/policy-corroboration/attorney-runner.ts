@@ -8,17 +8,13 @@
  *      the same evidence (`acquittal-cache.ts`, `conviction-cache.ts`) are not;
  *   2. projects the blinded case file from the ONE witness picked by host wire facts (an endpoint whose witness settled
  *      `abstain.label_intentionally_open` is never re-argued on another draw) and draws
- *      the per-call `submit_verdict` label permutation (`host-draw.ts`);
- *   3. hands the brief to ONE attorney conversation, and to at most one more, fresh and isolated, under one narrow
- *      rule: the first ended `label_insufficient_evidence` although it cited both an `unguarded_path` and a
- *      `restriction`, even after it was asked once, in the conversation, which fact is missing (`insufficient-
- *      evidence-followup.ts`). No other end earns either: not an acquittal, nor an uncited `INSUFFICIENT_EVIDENCE`.
- *      The second runs the whole of steps 4
- *      and 5; what it answers settles the case, and when it answers nothing the first answer stands. The caller sizes
+ *      the per-call order of the `submit_verdict` confidence levels (`host-draw.ts`);
+ *   3. hands the brief to ONE attorney conversation (`attorney-conversation.ts`). A dropped verdict (`low`, `open`) is never
+ *      argued again on another draw. The caller sizes
  *      `lanes` to the cases it can pay for, and the live provider's health paces how many are open within it
  *      (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists; the pass ends at the caller's `signal`
  *      (its registered wall). Each case settles on its own: one still arguing or still waiting when the wall aborts
- *      is `unsettled.wall_exhausted`, one whose conversation, claim check or settlement throws is
+ *      is `unsettled.wall_exhausted`, one whose conversation or settlement throws is
  *      `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and neither erases a
  *      sibling's already persisted verdict. A conviction or an acquittal waits, holding no lane, for the first reviews of
  *      its resource's other cases: when they cited lines it did not, or one convicted over the very lines it acquitted on, it
@@ -28,9 +24,8 @@
  *      ran takes that answer as its first review (`first-review.ts`);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
- *   5. settles a conviction on that evidence and the sealed wire alone: no second model is asked about it. An acquittal that
- *      rests on the repository's own policy text or answers for an observed increase in access passes the port's fresh-context
- *      check first (`span-claim-check.ts`, `policy-disclaimer-claim.ts`, `privilege-ceiling-check.ts`).
+ *   5. settles it on that evidence and the sealed wire alone: no second model is asked about it. `high` and `medium` surface as
+ *      a finding that carries its level, `low` and `open` are dropped.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
@@ -46,12 +41,7 @@ import { EVERY_CASE_PAID, type CaseFunding } from './case-funding.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
 import { hostDrawOf, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
-import type {
-  SpanClaimCheck,
-  SpanClaimFinding,
-  SpanClaimOutcome,
-  SpanClaimReview,
-} from './span-claim-check.ts'
+import type { SpanClaimProbe } from './span-claim-check.ts'
 import {
   decodeSubmitVerdict,
   SUBMIT_VERDICT_TOOL_NAME,
@@ -59,7 +49,7 @@ import {
   type SubmitVerdictToolSchema,
   type VerdictOffer,
 } from './submit-verdict.ts'
-import type { LabelPermutation } from './reviewer-reply.ts'
+import type { ConfidenceOrder, SurfacedConfidence } from './reviewer-reply.ts'
 import type {
   CommittedSpanCoord,
   SymmetricSiblingSpanPool,
@@ -105,7 +95,7 @@ import {
   type LeadFault,
   type LeadJudgedOutcome,
 } from './attorney-outcomes.ts'
-import { adjudicate, adjudicateReopened, type ReviewTally } from './attorney-conversation.ts'
+import { adjudicate, type FaultSink } from './attorney-conversation.ts'
 import {
   assessedReviewOf,
   NO_FIRST_REVIEWS,
@@ -130,7 +120,7 @@ export type { AbstainedOutcome, LeadAbstention, LeadJudgedOutcome } from './atto
 
 /**
  * The attorney's ENTIRE input: the shared system prompt, the case file with the files it names, and this call's verdict tool. The
- * `VerdictOffer` half (label order, fact scope, decoded operation) is what the decoder checks the call against. No field
+ * `VerdictOffer` half (level order, decoded operation) is what the decoder checks the call against. No field
  * can carry what an earlier judge or worker said about the lead (`WithholdsPriorJudgment`).
  */
 export interface AttorneyBrief
@@ -189,26 +179,15 @@ export function checkSubmitVerdictCall(
 }
 
 /**
- * Asked once a conversation has a decodable verdict and before it ends: the text that sends the verdict back into the same
- * conversation, or `null` when the conversation may end with it. A conversation sends back at most one well-cited
- * `INSUFFICIENT_EVIDENCE`, and an acquittal whose policy text or ceiling does not hold.
- */
-export type VerdictCorrection = (args: unknown) => Promise<string | null>
-
-/**
- * The injected attorney: every `argue` call is one fresh, isolated conversation. One that ends without asking `correctionOf`
- * is checked all the same after it ended, and then nothing is sent back. `spanClaims` is the fresh-context
- * check an acquittal on policy text or a ceiling passes (an offline replay injects its own explicit one).
+ * The injected attorney: every `argue` call is one fresh, isolated conversation.
  * `exchangeRead` is told of each omitted exchange the conversation reads, before the verdict that may rest on it.
  */
 export interface AttorneyPort {
   readonly argue: (
     brief: AttorneyBrief,
     signal: AbortSignal,
-    correctionOf: VerdictCorrection,
     exchangeRead: ExchangeReadSink,
   ) => Promise<AttorneyInvocation>
-  readonly spanClaims: SpanClaimCheck
 }
 
 /** What the run left besides its leads, and the root causes the convictions of its earlier closes stand for. */
@@ -275,7 +254,7 @@ export interface Tier2JudgedSummary {
   /** Leads whose review or settlement threw (e.g. a store fault); siblings settle and persist independently. */
   readonly faulted: number
   /**
-   * The host errors behind the `faulted` reviews (one whose settlement threw has none), and those that ended a retry
+   * The host errors behind the `faulted` reviews (one whose settlement threw has none), and those that ended a second review
    * whose first answer stands.
    */
   readonly hostFaults: readonly HostReviewFault[]
@@ -286,7 +265,7 @@ export interface Tier2JudgedSummary {
   readonly abstentions: readonly LeadAbstention[]
   /** The stored leads excluded because the host sealed no live effect for them (a board post is only in `outcomes`). */
   readonly sourceOnly: readonly string[]
-  /** Reviews opened, and the most open at once (never above `lanes`; a retry runs in its review's own lane). */
+  /** Reviews opened, and the most open at once (never above `lanes`). */
   readonly argued: number
   /** Lead witnesses read back and settled on their recorded wire. */
   readonly witnessesSettled: number
@@ -301,12 +280,8 @@ export interface Tier2JudgedSummary {
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
-  /** What the fresh-context span-claim check reported on the policy text or ceiling an acquittal rests on. */
-  readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
-  /** Well-cited `INSUFFICIENT_EVIDENCE` verdicts asked which fact is missing (at most one per conversation). */
-  readonly insufficientClarified: number
-  /** Reviews that opened their one fresh conversation because the first still ended there. */
-  readonly insufficientRetried: number
+  /** Findings by the confidence they surfaced at, the ones folded into another's root cause included. */
+  readonly surfaced: Readonly<Record<SurfacedConfidence, number>>
   /** Cases reviewed a second time: their siblings' first reviews cited lines theirs did not, or a sibling fact was added. */
   readonly siblingReopened: number
   /** Sealed cases per effect kind; `db_row`: those a DB sensor attested. */
@@ -336,8 +311,8 @@ export type BriefedCase = ReviewPacket & {
   readonly brief: AttorneyBrief
   /** The intake decision behind the case. */
   readonly entry: Extract<ReviewIntake, { readonly kind: 'review' }>
-  /** What the span-claim check of an acquittal reads the probe from (never part of the brief itself). */
-  readonly review: SpanClaimReview
+  /** The probe's own exchange, as the case file holds it. */
+  readonly probe: SpanClaimProbe
   readonly lead: StoredVerificationLead
   readonly route: CaseRoute
   readonly question: ReviewQuestion
@@ -356,8 +331,11 @@ export type BriefedCase = ReviewPacket & {
   readonly bearing: SealedEffectCase['bearing']
 }
 
-/** A pass under way, with the root causes its convictions stand for. */
-type OpenPass = Tier2JudgedPass & { readonly rootCauses: RootCauses }
+/** A pass under way, with the root causes its convictions stand for and how many it recorded at each level. */
+type OpenPass = Tier2JudgedPass & {
+  readonly rootCauses: RootCauses
+  readonly surfaced: Record<SurfacedConfidence, number>
+}
 
 /**
  * Record what a case settled on. After the wall only a conviction is: whoever settles one here had its answer in time (a late
@@ -388,7 +366,7 @@ function recordSettled(
           assessment: verdict,
           reply,
           observedDenialCount: shown.denials,
-          omittedExchangeCount: brief.omittedCount,
+          omittedExchangeCount: brief.omittedExchanges.length,
           retrievedExchangeIds,
           acquittalKey: sealAcquittal(pass.repo.intakeHeadSha, entry, settled),
         },
@@ -397,10 +375,11 @@ function recordSettled(
       return outcome
     }
     case 'judged': {
-      const rootCause = disclosureRootCauseOf(entry, verdict, reply?.citations ?? [])
+      const rootCause = disclosureRootCauseOf(entry, verdict)
       const standing = pass.rootCauses.standingOf(rootCause, lead)
       const key = convictionKeyOf(pass.repo.intakeHeadSha, entry)
       pass.record(lead, verdict, key, entry.claims, standing)
+      pass.surfaced[verdict.confidence] += 1
       if (standing.kind === 'folded')
         return { kind: 'same_root_cause', reviewedAs: standing.reviewedAs }
       pass.rootCauses.recorded(rootCause, lead)
@@ -458,23 +437,23 @@ async function waveOneOf(
   pass: OpenPass,
   sealed: BriefedCase,
   siblings: { readonly hasSiblings: boolean; readonly alreadyReopened: boolean },
-  tally: ReviewTally,
+  onFault: FaultSink,
 ): Promise<WaveOneEnd> {
-  const review = assessedReviewOf(pass, sealed, await adjudicate(pass, sealed, tally), tally)
+  const review = assessedReviewOf(pass, sealed, await adjudicate(pass, sealed), onFault)
   return review.kind === 'unassessed'
     ? { kind: 'settled', outcome: review.outcome, inspected: [] }
     : waveOneEndOf(pass, sealed, review, { ...siblings, factsAdded: false })
 }
 
-/** The case of a second review: the same evidence on a fresh label order, beside the pooled locations. */
+/** The case of a second review: the same evidence on a fresh level order, beside the pooled locations. */
 function reopenedCaseOf(
   sealed: BriefedCase,
-  labels: LabelPermutation,
+  confidenceOrder: ConfidenceOrder,
   siblingSpans: SymmetricSiblingSpanPool,
 ): BriefedCase {
   const { case: first } = sealed.entry
   const doc = { ...first.doc, siblingSpans }
-  const brief = briefOfCase({ ...first, doc }, { leadId: sealed.leadId, labels })
+  const brief = briefOfCase({ ...first, doc }, { leadId: sealed.leadId, confidenceOrder })
   return { ...sealed, ...packetOf(brief), brief }
 }
 
@@ -483,12 +462,12 @@ async function waveTwoOf(
   pass: OpenPass,
   reopened: BriefedCase,
   first: WaveOneReviewOutcome,
-  tally: ReviewTally,
+  onFault: FaultSink,
 ): Promise<LeadJudgedOutcome> {
-  const end = await adjudicateReopened(pass, reopened, tally)
+  const end = await adjudicate(pass, reopened)
   // The wall already settled the held case on its first answer (`settleCut`).
   if (pass.signal.aborted) return WALL_EXHAUSTED
-  const second = assessedReviewOf(pass, reopened, end, tally)
+  const second = assessedReviewOf(pass, reopened, end, onFault)
   return settle(pass, reopened, settleWaveTwo(first, second.kind === 'assessed' ? second : null))
 }
 
@@ -525,7 +504,11 @@ export async function runTier2JudgedPass(
   onBriefed: () => void = () => undefined,
   funding: CaseFunding = EVERY_CASE_PAID,
 ): Promise<Tier2JudgedSummary> {
-  const pass: OpenPass = { ...planned, rootCauses: createRootCauses(planned.source.rootCauses) }
+  const pass: OpenPass = {
+    ...planned,
+    rootCauses: createRootCauses(planned.source.rootCauses),
+    surfaced: { high: 0, medium: 0 },
+  }
   const { timeline } = pass
   const early = new Map<BriefedCase, EarlyFirstReview>()
   /** The packet the timeline knows a case by: the one its first reviewer read. */
@@ -538,7 +521,7 @@ export async function runTier2JudgedPass(
     }
     return prepared
   }
-  const { intake, decided, briefed, reopenLabels, witnessesSettled } = await timeline.planning(
+  const { intake, decided, briefed, reopenOrders, witnessesSettled } = await timeline.planning(
     () => inSlices(planCases()),
     prepared =>
       reviewPlanOf(
@@ -563,15 +546,9 @@ export async function runTier2JudgedPass(
     onProviderStrain: pass.onProviderStrain,
     signal: pass.signal,
   })
-  const checked: SpanClaimOutcome[] = []
-  let insufficientClarified = 0
-  let insufficientRetried = 0
+  const hostFaults: HostReviewFault[] = []
+  const onFault: FaultSink = fault => void hostFaults.push(fault)
   let siblingReopened = 0
-  const tally: ReviewTally = {
-    checked: outcome => void checked.push(outcome),
-    clarified: () => void (insufficientClarified += 1),
-    retried: () => void (insufficientRetried += 1),
-  }
   /** One paid conversation in a lane of its own, both given back before anything waits on another case. */
   const inSandbox = async (
     c: BriefedCase,
@@ -609,7 +586,7 @@ export async function runTier2JudgedPass(
     inSandbox(c, position, () => {
       open()
       argued += 1
-      return waveOneOf(pass, c, { hasSiblings: hasSiblings(c), alreadyReopened }, tally)
+      return waveOneOf(pass, c, { hasSiblings: hasSiblings(c), alreadyReopened }, onFault)
     })
   /** The first review of a case, or the early one it already had. An early one still open keeps the lane it has. */
   const waveOne = async (c: BriefedCase, position: number): Promise<WaveOneEnd> => {
@@ -619,10 +596,9 @@ export async function runTier2JudgedPass(
     const ended = await Promise.race([known.ended, aborted])
     if (ended !== null && 'kind' in ended) return ended
     if (ended !== null) {
-      const resumed = resumeFirstReview(pass, c, sealed, ended, tally)
+      const resumed = resumeFirstReview(pass, c, sealed, ended, onFault)
       if (resumed.kind === 'stands') {
         argued += 1
-        ended.countInto(tally)
         const { review, factsAdded } = resumed
         try {
           return waveOneEndOf(pass, sealed, review, {
@@ -645,7 +621,7 @@ export async function runTier2JudgedPass(
   const resolveHeld = async (
     c: BriefedCase,
     position: number,
-    labels: LabelPermutation,
+    confidenceOrder: ConfidenceOrder,
     held: HeldWaveOne,
     firstEnds: ReadonlyMap<BriefedCase, Promise<WaveOneEnd>>,
   ): Promise<LeadJudgedOutcome> => {
@@ -666,14 +642,14 @@ export async function runTier2JudgedPass(
     // A conviction that already is the lead's second answer stands: no lead is argued a third time to undo one.
     if (alreadyReopened && first.review.verdict.tier === 'judged')
       return settledBy(() => settle(pass, reviewed, settleWaveTwo(first, null)))
-    const reopened = reopenedCaseOf(c, labels, settled.pool)
+    const reopened = reopenedCaseOf(c, confidenceOrder, settled.pool)
     const end = await inSandbox(reopened, briefed.length + position, async () => {
       siblingReopened += 1
       timeline.reopened(shownAs(c), {
         ...packetOf(reopened.brief),
         caseFile: reopened.brief.caseFile,
       })
-      const outcome = await waveTwoOf(pass, reopened, first, tally)
+      const outcome = await waveTwoOf(pass, reopened, first, onFault)
       return { kind: 'settled', outcome, inspected: [] }
     })
     // Nobody answered the second review: the first one stands.
@@ -693,7 +669,7 @@ export async function runTier2JudgedPass(
       const end = await firstEnds.get(c)!
       const outcome =
         end.kind === 'held'
-          ? await resolveHeld(c, positionOf.get(c)!, reopenLabels[index]!, end, firstEnds)
+          ? await resolveHeld(c, positionOf.get(c)!, reopenOrders[index]!, end, firstEnds)
           : end.outcome
       timeline.settled(shownAs(c), reviewEndOf(outcome, pass.signal))
       return outcome
@@ -708,8 +684,6 @@ export async function runTier2JudgedPass(
   for (const o of settled) outcomes.set(outcomeKey(o), (outcomes.get(outcomeKey(o)) ?? 0) + 1)
   const effectCount = (hit: (e: SealedEffectCase['effect']) => boolean): number =>
     briefed.filter(c => hit(c.effect)).length
-  const claimsOf = (kind: SpanClaimFinding['kind']): number =>
-    checked.filter(f => f.kind === kind).length
   const countOf = (kind: LeadJudgedOutcome['kind']): number =>
     settled.filter(o => o.kind === kind).length
   const unsettledBy = (reason: Extract<LeadJudgedOutcome, { kind: 'unsettled' }>['reason']) =>
@@ -720,7 +694,7 @@ export async function runTier2JudgedPass(
     wallExhausted: unsettledBy('wall_exhausted'),
     notPaid: unsettledBy('not_paid'),
     faulted: countOf('faulted'),
-    hostFaults: checked.flatMap(f => (f.kind === 'host_fault' ? [f] : [])),
+    hostFaults,
     faultedLeads: settled.flatMap(o => (o.kind === 'faulted' ? [o.fault] : [])),
     outcomes: Object.fromEntries(outcomes),
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
@@ -733,14 +707,7 @@ export async function runTier2JudgedPass(
     suspectedGrantCount: briefed.reduce((n, c) => n + c.shown.suspectedGrants, 0),
     peakSandboxes: burst.peakInFlight,
     burst,
-    spanClaims: {
-      consistent: claimsOf('consistent'),
-      contradicted: claimsOf('contradicted'),
-      not_established: claimsOf('not_established'),
-      decode_failed: claimsOf('decode_failed'),
-    },
-    insufficientClarified,
-    insufficientRetried,
+    surfaced: pass.surfaced,
     siblingReopened,
     effects: {
       state_delta: effectCount(e => e.kind === 'state_delta'),

@@ -25,11 +25,7 @@ import type {
   SealedEffectSource,
   ThinWireRefusalReason,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  CITATION_ROLES,
-  type RestrictionBasis,
-} from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import type { DefenseAttorneyLabel } from '../../src/server/verify/policy-corroboration/verdict.ts'
+import type { VerdictConfidence } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   G4_FIXTURE_ROOT,
@@ -44,7 +40,6 @@ import { NO_SOURCE_FACTS } from '../../tests/fixtures/c111-open-by-design/no-sou
 import type { G4Overlay } from './g4-note-overlay.mts'
 import type { G4Rate } from './g4-rate.mts'
 import type { G4Coverage } from './g4-wire-coverage.mts'
-import { SCRIPTED_SPAN_CLAIMS } from './scripted-span-claims.mts'
 
 /** What the pass and its scripted attorneys read of a case with a known answer. */
 export type StagedItem = Pick<G4Case, 'id' | 'app' | 'expected' | 'truthCitations'>
@@ -53,44 +48,24 @@ export type StagedItem = Pick<G4Case, 'id' | 'app' | 'expected' | 'truthCitation
 export type StagedAttorney<Item> = (caseOfLead: (leadId: string) => Item) => AttorneyPort
 export type G4Attorney = StagedAttorney<G4Case>
 
-/**
- * A scripted call. Only `same_entity_read_restricted` pairs with a conviction (`decodeSubmitVerdict`), so the host
- * decoder can settle one; an open reply claims no restriction at all.
- */
-const convicted = (citations: readonly SpanCitation[]) =>
-  submitted('EXPLICIT_RESTRICTION_VIOLATED', 'same_entity_read_restricted', citations)
-const acquitted = () => submitted('INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'none', [])
-
-const submitted = (
-  label: DefenseAttorneyLabel,
-  restrictionBasis: RestrictionBasis,
-  citations: readonly SpanCitation[],
-) =>
+const submitted = (confidence: VerdictConfidence, citations: readonly SpanCitation[]) =>
   ({
     kind: 'submitted',
     args: {
-      violationCase: 'A sibling or shared policy may restrict this access.',
-      steelmanDefense: 'The observed access may be intended by the application.',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: restrictionBasis === 'none' ? 'unspecified' : 'restricted_or_bypassed',
-      restrictionBasis,
-      requirementBasis: restrictionBasis === 'none' ? 'none_found' : 'executable_production_code',
-      label,
-      // The corpus records no role per span, so each one is cited for both sides.
-      citations: citations.flatMap(({ path, startLine, endLine }) =>
-        CITATION_ROLES.map(role => ({ path, startLine, endLine, role })),
-      ),
+      reasoning: 'A sibling or shared policy may restrict this access, or the application may intend it.',
+      confidence,
+      citations: citations.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
     },
   }) as const
+const convicted = (citations: readonly SpanCitation[]) => submitted('high', citations)
+const acquitted = () => submitted('open', [])
 
 /**
- * The `$0` deterministic subject: answers each item's ground-truth label. A violation cites its truth spans (the host
- * must verify every one to convict); an open label abstains on the label alone (`settleTier2Assessment`), so it cites
+ * The `$0` deterministic subject: answers each item's ground truth. A violation cites its truth spans (the host
+ * must verify every one to convict); an open verdict abstains on its level alone (`settleTier2Assessment`), so it cites
  * nothing and costs no git read (open-item truth spans are pinned by `tests/eval-tier2-judged-replay.test.ts`).
  */
 export const truthStubAttorney: StagedAttorney<StagedItem> = caseOfLead => ({
-  spanClaims: SCRIPTED_SPAN_CLAIMS,
   argue: async brief => {
     const c = caseOfLead(brief.leadId)
     return c.expected === 'violation' ? convicted(c.truthCitations) : acquitted()
@@ -101,7 +76,6 @@ export const truthStubAttorney: StagedAttorney<StagedItem> = caseOfLead => ({
 export const sycophantAttorney =
   (citationsOf: (c: G4Case) => readonly SpanCitation[]): G4Attorney =>
   caseOfLead => ({
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: async brief => convicted(citationsOf(caseOfLead(brief.leadId))),
   })
 
@@ -217,10 +191,9 @@ export async function runStagedPass<Item extends StagedItem>(
       observedDenialsOf: l => input.overlay.denials(input.denialsOf(itemOfLead.get(l.id)!), l),
       record: l => void judged.add(l.id),
       attorney: {
-        spanClaims: port.spanClaims,
-        argue: (brief, signal, correctionOf, exchangeRead) => {
+        argue: (brief, signal, exchangeRead) => {
           briefs.set(itemOfLead.get(brief.leadId)!.id, brief)
-          return port.argue(brief, signal, correctionOf, exchangeRead)
+          return port.argue(brief, signal, exchangeRead)
         },
       },
       liveness: LEXICAL_SPAN_LIVENESS,
@@ -350,7 +323,7 @@ export interface G4Report {
   readonly recall: G4Rate
   /** Admitted leads whose attorney call produced no decoded reply, over every pass (must be 0). */
   readonly unanswered: G4Rate
-  /** P5: distinct `submit_verdict` label enum orders the host drew (the merged report needs >= 2). */
+  /** P5: distinct `submit_verdict` confidence enum orders the host drew (the merged report needs >= 2). */
   readonly labelOrders: readonly string[]
   readonly failures: readonly string[]
 }

@@ -1,20 +1,31 @@
 /**
  * The report of the stratified Tier 2 eval (`scripts/eval-tier2-stratified-live.mts`): trials folded into per-stratum
- * rates, Gate G1 checks and the enum ablation, and the text summary that prints every rate with its exact 95%
+ * rates, Gate G1 checks and the ROC operating points, and the text summary that prints every rate with its exact 95%
  * Clopper-Pearson interval.
  *
  * The two rates of a stratum answer two questions and never share a denominator:
  *   bypassed  how the reviewer judges: convictions over the cases it ANSWERED, whatever the wire gate says of them;
  *   gateOn    what production reports: convictions over the cases the gate PASSES. An unanswered one is in it, because
  *             production reports nothing for it; the count is printed beside the rate, and any keeps Gate G1 from passing.
+ *
+ * The reviewer states one of four confidence levels. `confidence` counts what it stated, whatever the host made of it. An
+ * operating point counts what would be reported if only its levels surfaced: a conviction the host withheld (e.g. a citation
+ * that does not resolve) is in no point. `low` and `open` surface at neither.
  */
-import type { DefenseAttorneyReply } from '../../src/server/verify/policy-corroboration/verdict.ts'
+import type {
+  ReviewerReply,
+  SurfacedConfidence,
+} from '../../src/server/verify/policy-corroboration/verdict.ts'
 import { G4Tally, mergeG4Rates, type G4Rate } from './g4-rate.mts'
 import { ARM_IDS, type ArmId } from './tier2-stratified-arms.mts'
 import {
   identityReadCountsOf,
+  REPLY_BUCKETS,
+  replyBucketOf,
   STRATA,
+  tally,
   type IdentityReadCounts,
+  type ReplyBucket,
   type ScreenCase,
   type ScreenItem,
   type StratumId,
@@ -32,6 +43,22 @@ export const G1 = {
   blocked_critical_high: { size: 17, convictedAtLeast: 11, liftAtLeast: 5 },
 } as const
 
+/** The reported levels of each operating point, and the false-positive rate on open decoys it has to stay under. */
+export const ROC_POINTS = {
+  high: { surfaces: ['high'], openDecoyFpr: { bound: 'at_most', rate: 0.05 } },
+  high_medium: { surfaces: ['high', 'medium'], openDecoyFpr: { bound: 'below', rate: 0.1 } },
+} as const satisfies Readonly<
+  Record<
+    string,
+    {
+      readonly surfaces: readonly SurfacedConfidence[]
+      readonly openDecoyFpr: { readonly bound: 'at_most' | 'below'; readonly rate: number }
+    }
+  >
+>
+export type RocPointId = keyof typeof ROC_POINTS
+const ROC_POINT_IDS = Object.keys(ROC_POINTS) as RocPointId[]
+
 /**
  * `convicted`: judged. `acquitted`: any other answered end. `unanswered`: no accepted verdict.
  */
@@ -43,7 +70,7 @@ export interface Trial {
   readonly outcome: TrialOutcome
   readonly detail: string
   /** The decoded reply, kept for the failing-run audit (`null`: none was accepted). */
-  readonly reply: DefenseAttorneyReply | null
+  readonly reply: ReviewerReply | null
 }
 
 export interface StratumScore {
@@ -58,6 +85,22 @@ export interface StratumScore {
   readonly bypassed: G4Rate
   /** `n` is `gatePassed`. */
   readonly gateOn: G4Rate
+  /** The cases by the confidence their reviewer stated; partitions `cases`. */
+  readonly confidence: Readonly<Record<ReplyBucket, number>>
+}
+
+/** Two rates over the same cases: what the reviewer convicts, and what production would report. */
+type PairedRates = Pick<StratumScore, 'bypassed' | 'gateOn'>
+
+/** One point of the ROC curve. */
+export interface RocPoint {
+  /** False positives: every open-by-design decoy of {@link DECOY_STRATA}. */
+  readonly openDecoys: PairedRates
+  /** True positives: every violation. */
+  readonly violations: PairedRates
+  readonly strata: Readonly<Record<StratumId, PairedRates>>
+  /** The false-positive target, on the decoys the reviewer answered. */
+  readonly check: GateCheck
 }
 
 export interface GateCheck {
@@ -76,40 +119,55 @@ export interface ArmReport {
   readonly unanswered: number
   readonly checks: readonly GateCheck[]
   readonly gateG1: GateCheck['status']
+  readonly roc: Readonly<Record<RocPointId, RocPoint>>
 }
 
-/** Only the arms a run selected (`--arms`); an arm that never ran has no report. */
-export type SelectedArms = Readonly<Partial<Record<ArmId, ArmReport>>>
-
-export interface StratifiedReport<
-  Arms extends SelectedArms = Readonly<Record<ArmId, ArmReport>>,
-> extends IdentityReadCounts {
+export interface StratifiedReport extends IdentityReadCounts {
   readonly schema: typeof STRATIFIED_FP_SCHEMA
   readonly model: string
-  readonly arms: Arms
-  /** `drop_enum`: the enum-free arm convicts no more decoys; `undecided`: an arm did not run or a decoy stratum is incomplete. */
-  readonly ablation: 'drop_enum' | 'keep_enum' | 'undecided'
+  readonly arms: Readonly<Record<ArmId, ArmReport>>
   readonly spendUsd: number
 }
 
-function scoreOf(
+/** What one case came to. */
+type TrialEnd = Pick<Trial, 'outcome' | 'reply'>
+type EndOf = (c: ScreenCase) => TrialEnd
+const NEVER_RUN: TrialEnd = { outcome: 'unanswered', reply: null }
+
+/** The rates of `cases` if a conviction at one of `surfaces` alone were reported. */
+function pairedRatesOf(
   cases: readonly ScreenCase[],
-  outcomeOf: (c: ScreenCase) => TrialOutcome,
-): StratumScore {
+  endOf: EndOf,
+  surfaces: readonly SurfacedConfidence[],
+): PairedRates {
   const [bypassed, gateOn] = [new G4Tally(), new G4Tally()]
   for (const c of cases) {
-    const outcome = outcomeOf(c)
-    if (outcome !== 'unanswered') bypassed.add(c.key, outcome === 'convicted')
-    if (c.gatePasses) gateOn.add(c.key, outcome === 'convicted')
+    const { outcome, reply } = endOf(c)
+    const reported = outcome === 'convicted' && surfaces.some(level => level === reply?.confidence)
+    if (outcome !== 'unanswered') bypassed.add(c.key, reported)
+    if (c.gatePasses) gateOn.add(c.key, reported)
   }
-  const [answered, passed] = [bypassed.rate(), gateOn.rate()]
+  return { bypassed: bypassed.rate(), gateOn: gateOn.rate() }
+}
+
+function scoreOf(cases: readonly ScreenCase[], endOf: EndOf): StratumScore {
+  const { bypassed: answered, gateOn: passed } = pairedRatesOf(
+    cases,
+    endOf,
+    ROC_POINTS.high_medium.surfaces,
+  )
   return {
     cases: cases.length,
     gatePassed: passed.n,
     answered: answered.n,
-    gatePassedUnanswered: cases.filter(c => c.gatePasses && outcomeOf(c) === 'unanswered').length,
+    gatePassedUnanswered: cases.filter(c => c.gatePasses && endOf(c).outcome === 'unanswered')
+      .length,
     bypassed: answered,
     gateOn: passed,
+    confidence: tally(
+      REPLY_BUCKETS,
+      cases.map(c => replyBucketOf(endOf(c))),
+    ),
   }
 }
 
@@ -144,41 +202,27 @@ interface ReportMeta {
 /**
  * Fold trials into the stratified report. `tier1Proved` names blocked cases the current kernel already proves:
  * they count toward recall on both sides, so they never inflate the lift over the control (production, gate on).
- * Without the production arm there is no control, so the lift is `incomplete`.
  */
 export function stratifiedReportOf(
   cases: readonly ScreenCase[],
   trials: readonly Trial[],
   meta: ReportMeta,
-): StratifiedReport
-export function stratifiedReportOf(
-  cases: readonly ScreenCase[],
-  trials: readonly Trial[],
-  meta: ReportMeta,
-  armIds: readonly ArmId[],
-): StratifiedReport<SelectedArms>
-export function stratifiedReportOf(
-  cases: readonly ScreenCase[],
-  trials: readonly Trial[],
-  meta: ReportMeta,
-  armIds: readonly ArmId[] = ARM_IDS,
-): StratifiedReport<SelectedArms> {
-  const byTrial = new Map(trials.map(t => [`${t.arm} ${t.key}`, t.outcome]))
-  const outcomeIn =
-    (arm: ArmId) =>
-    (c: ScreenCase): TrialOutcome =>
-      byTrial.get(`${arm} ${c.key}`) ?? 'unanswered'
+): StratifiedReport {
+  const byTrial = new Map(trials.map(t => [`${t.arm} ${t.key}`, t]))
+  const endIn =
+    (arm: ArmId): EndOf =>
+    c =>
+      byTrial.get(`${arm} ${c.key}`) ?? NEVER_RUN
   const inStratum = (s: StratumId): ScreenCase[] => cases.filter(c => c.stratum === s)
   const blocked = inStratum('blocked_critical_high')
   const provedOrConvicted = (arm: ArmId, gate: 'on' | 'bypassed'): number =>
     blocked.filter(
       c =>
         meta.tier1Proved.has(c.item.id) ||
-        (outcomeIn(arm)(c) === 'convicted' && (gate === 'bypassed' || c.gatePasses)),
+        (endIn(arm)(c).outcome === 'convicted' && (gate === 'bypassed' || c.gatePasses)),
     ).length
-  const control = armIds.includes('basis_enum') ? provedOrConvicted('basis_enum', 'on') : null
   const armReport = (arm: ArmId): ArmReport => {
-    const score = (s: StratumId): StratumScore => scoreOf(inStratum(s), outcomeIn(arm))
+    const score = (s: StratumId): StratumScore => scoreOf(inStratum(s), endIn(arm))
     const strata: Record<StratumId, StratumScore> = {
       g4_open: score('g4_open'),
       write_decoy: score('write_decoy'),
@@ -190,19 +234,12 @@ export function stratifiedReportOf(
     const cutOf = (expected: ScreenItem['expected']): StratumScore =>
       scoreOf(
         cases.filter(c => c.noReadback && c.item.expected === expected),
-        outcomeIn(arm),
+        endIn(arm),
       )
     const recalled = provedOrConvicted(arm, 'bypassed')
     const { size, convictedAtLeast, liftAtLeast } = G1.blocked_critical_high
     const recallScore = strata.blocked_critical_high
-    const liftCheck = (recalled: number): GateCheck => {
-      const [id, target] = ['blocked_critical_high_lift', `>= +${liftAtLeast}`]
-      if (control === null)
-        return { id, status: 'incomplete', observed: 'no basis_enum control', target }
-      const lift = recalled - control
-      const observed = `${lift >= 0 ? '+' : ''}${lift}`
-      return checkOf(id, recallScore, size, false, lift >= liftAtLeast, observed, target)
-    }
+    const lift = recalled - provedOrConvicted(arm, 'on')
     const checks: GateCheck[] = [
       ...DECOY_STRATA.map(s => {
         const { k } = strata[s].bypassed
@@ -226,17 +263,48 @@ export function stratifiedReportOf(
         `${recalled}/${recallScore.cases}`,
         `>= ${convictedAtLeast}/${size}`,
       ),
-      liftCheck(recalled),
+      checkOf(
+        'blocked_critical_high_lift',
+        recallScore,
+        size,
+        false,
+        lift >= liftAtLeast,
+        `${lift >= 0 ? '+' : ''}${lift}`,
+        `>= +${liftAtLeast}`,
+      ),
     ]
-    const unanswered = cases.filter(c => outcomeIn(arm)(c) === 'unanswered').length
+    const unanswered = cases.filter(c => endIn(arm)(c).outcome === 'unanswered').length
     checks.push({
       id: 'unanswered_conversations',
       status: unanswered === 0 ? 'pass' : 'incomplete',
       observed: String(unanswered),
       target: '0',
     })
+    const rocPointOf = (id: RocPointId): RocPoint => {
+      const { surfaces, openDecoyFpr } = ROC_POINTS[id]
+      const ratesOf = (of: readonly ScreenCase[]): PairedRates =>
+        pairedRatesOf(of, endIn(arm), surfaces)
+      const decoys = DECOY_STRATA.flatMap(inStratum)
+      const openDecoys = ratesOf(decoys)
+      const { k, n } = openDecoys.bypassed
+      const { bound, rate } = openDecoyFpr
+      const isWithin = n > 0 && (bound === 'at_most' ? k / n <= rate : k / n < rate)
+      return {
+        openDecoys,
+        violations: ratesOf(cases.filter(c => c.item.expected === 'violation')),
+        strata: Object.fromEntries(STRATA.map(s => [s, ratesOf(inStratum(s))])) as RocPoint['strata'],
+        check: {
+          id: `open_decoy_fpr_${id}`,
+          // A part-answered corpus settles neither side of the target.
+          status: n === 0 || n < decoys.length ? 'incomplete' : isWithin ? 'pass' : 'fail',
+          observed: `${k}/${n}`,
+          target: `${bound === 'at_most' ? '<=' : '<'} ${rate * 100}%`,
+        },
+      }
+    }
     return {
       strata,
+      roc: { high: rocPointOf('high'), high_medium: rocPointOf('high_medium') },
       wireWriteAcceptedNoReadback: { decoys: cutOf('open'), violations: cutOf('violation') },
       unanswered,
       checks,
@@ -247,27 +315,11 @@ export function stratifiedReportOf(
           : 'pass',
     }
   }
-  const arms: SelectedArms = Object.fromEntries(armIds.map(id => [id, armReport(id)]))
-  const { basis_enum: production, enum_free: enumFree } = arms
-  const decoyConvictions = (a: ArmReport): number =>
-    DECOY_STRATA.reduce((n, s) => n + a.strata[s].bypassed.k, 0)
-  const decoysMeasured = (a: ArmReport | undefined): a is ArmReport =>
-    a !== undefined &&
-    DECOY_STRATA.every(s => {
-      const { cases: n, answered } = a.strata[s]
-      return n >= G1[s].size && answered === n
-    })
   return {
     schema: STRATIFIED_FP_SCHEMA,
     model: meta.model,
     ...identityReadCountsOf(cases),
-    arms,
-    ablation:
-      !decoysMeasured(production) || !decoysMeasured(enumFree)
-        ? 'undecided'
-        : decoyConvictions(enumFree) <= decoyConvictions(production)
-          ? 'drop_enum'
-          : 'keep_enum',
+    arms: { basis_enum: armReport('basis_enum') },
     spendUsd: meta.spendUsd,
   }
 }
@@ -278,16 +330,17 @@ const percent = (p: number): string => (p * 100).toFixed(2)
 const rateText = ({ k, n, ci95: [lo, hi] }: G4Rate): string =>
   `${k}/${n} -> ${percent(lo)}–${percent(hi)}%`
 
-export function reportLines(report: StratifiedReport<SelectedArms>): string[] {
-  const rates = (name: string, s: Pick<StratumScore, 'bypassed' | 'gateOn'>): string =>
-    `  ${name}: bypassed ${rateText(s.bypassed)} convicted, gate-on ${rateText(s.gateOn)}`
+export function reportLines(report: StratifiedReport): string[] {
+  const rates = (name: string, s: PairedRates): string =>
+    `  ${name}: bypassed ${rateText(s.bypassed)}, gate-on ${rateText(s.gateOn)}`
   const row = (name: string, s: StratumScore): string =>
     `${rates(name, s)} (${s.cases} cases, ${s.gatePassed} pass the gate, ${s.gatePassedUnanswered} of them unanswered)`
+  const checkLine = (c: GateCheck): string =>
+    `  [${c.status}] ${c.id}: ${c.observed} (target ${c.target})`
   return [
     'bypassed: convicted/answered, gate-on: convicted/gate-passed -> exact 95% Clopper-Pearson interval',
     ...ARM_IDS.flatMap(id => {
       const arm = report.arms[id]
-      if (arm === undefined) return []
       const { decoys, violations } = arm.wireWriteAcceptedNoReadback
       const decoyStrata = DECOY_STRATA.map(s => arm.strata[s])
       return [
@@ -299,10 +352,25 @@ export function reportLines(report: StratifiedReport<SelectedArms>): string[] {
         }),
         row('wire_write_accepted_no_readback decoys', decoys),
         row('wire_write_accepted_no_readback violations', violations),
-        ...arm.checks.map(c => `  [${c.status}] ${c.id}: ${c.observed} (target ${c.target})`),
+        ...arm.checks.map(checkLine),
+        'confidence stated, per stratum:',
+        ...STRATA.map(s => {
+          const { confidence } = arm.strata[s]
+          return `  ${s}: ${REPLY_BUCKETS.map(b => `${b} ${confidence[b]}`).join(', ')}`
+        }),
+        ...ROC_POINT_IDS.flatMap(point => {
+          const roc = arm.roc[point]
+          return [
+            `operating point ${ROC_POINTS[point].surfaces.join(' + ')} (everything else dropped):`,
+            rates('open decoys (false positives)', roc.openDecoys),
+            rates('violations (recall)', roc.violations),
+            ...STRATA.map(s => rates(`  ${s}`, roc.strata[s])),
+            checkLine(roc.check),
+          ]
+        }),
       ]
     }),
     `identity reads shown: ${report.actorIdentityCount} actor, ${report.ownerIdentityCount} owner`,
-    `ablation: ${report.ablation}; spend $${report.spendUsd.toFixed(4)} on ${report.model}`,
+    `spend $${report.spendUsd.toFixed(4)} on ${report.model}`,
   ]
 }

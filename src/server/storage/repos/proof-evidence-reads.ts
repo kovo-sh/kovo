@@ -68,16 +68,30 @@ export function accountsThatOpened(
     .map(({ account }) => account)
 }
 
+/** How sure the reviewer was of a judged row; `unstated`: its run recorded no level. */
+export const UNSTATED_CONFIDENCE = 'unstated' as const
+export type JudgedConfidence = JudgedCase['confidence']
+
 const judgedCaseSchema = z.object({
   leadId: z.string(),
   packetSha256: z.string(),
-  violationCase: z.string(),
+  confidence: z.enum(['high', 'medium']).optional(),
+  reasoning: z.string().optional(),
+  /** What a run recorded before confidence levels holds instead. */
+  violationCase: z.string().optional(),
   effect: z.object({
     kind: z.string(),
     /** The request that showed the effect: a lead may be judged on another attempt than its first. */
     probeExchangeId: z.string(),
     changed: z.array(z.string()).default([]),
   }),
+}).transform(({ confidence, reasoning, violationCase, ...known }, ctx) => {
+  const argued = reasoning ?? violationCase
+  if (argued === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'the event argues no case' })
+    return z.NEVER
+  }
+  return { ...known, confidence: confidence ?? UNSTATED_CONFIDENCE, reasoning: argued }
 })
 export type JudgedCase = z.infer<typeof judgedCaseSchema>
 

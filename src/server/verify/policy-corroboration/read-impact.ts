@@ -3,7 +3,7 @@
  * host finds that evidence in the executable text of a cited span it resolved at the intake commit, or in the recorded body of
  * the probe's own response. When neither holds a single line that says anything, the conviction does not stand.
  *
- * The host reads no meaning into names: that the data is restricted is the reviewer's claim (`executedBranchData`).
+ * The host reads no meaning into names: that the data is restricted is the reviewer's claim.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CaseBody } from './blindness.ts'

@@ -9,7 +9,6 @@
  */
 import { FACT_CHECK_READ_TOOLS } from './fact-check-tools.ts'
 import { UNTRUSTED_DATA_RULE } from './case-file.ts'
-import type { AddressedDenial } from './reviewer-reply.ts'
 import type { VerifiedPolicyDisclaimerSpan } from './span-attestor.ts'
 import {
   citedSpanLinesOf,
@@ -26,6 +25,12 @@ import {
 } from './span-claim-check.ts'
 import type { ProbeProjection } from './span-claim-probe-fit.ts'
 import { verifyPolicyBoundaryQuote } from './span-claim-quotes.ts'
+
+/** The answer to one recorded refusal of this actor on the probed entity. */
+export interface AddressedDenial {
+  readonly denial: string
+  readonly permittedBecause: string
+}
 
 /** What an acquittal argued, the code it cited and the committed document lines it rests on. */
 export interface PolicyDisclaimerClaims {

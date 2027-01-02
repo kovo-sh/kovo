@@ -19,9 +19,9 @@ import { shuffled, type HostDraw } from './host-draw.ts'
 import { writtenRecordOwnerOf } from './own-record-defect.ts'
 import { priorExchangeBodiesOf } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
-import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
+import { VERDICT_CONFIDENCES, type ConfidenceOrder } from './reviewer-reply.ts'
 import { spanClaimProbeOf } from './span-claim-check.ts'
-import { exchangeCountsOf, submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
+import { submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
 import type { ThinWireSettlement } from './thin-wire-effect.ts'
 import {
   exclusionDetailOf,
@@ -51,9 +51,9 @@ export type IntakePass = Pick<
 export const operationOf = (lead: StoredVerificationLead): string =>
   `${lead.method.toUpperCase()} ${lead.pathTemplate}`
 
-const labelsOf = (draw: HostDraw): LabelPermutation => {
-  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-  return [a!, b!, c!]
+const confidenceOrderOf = (draw: HostDraw): ConfidenceOrder => {
+  const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
+  return [a!, b!, c!, d!]
 }
 
 /** Every witness of a lead, read back; malformed evidence names no witness set that can be trusted. */
@@ -93,17 +93,16 @@ function withoutProbes(
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
 export function briefOfCase(
-  { doc, premise }: SealedEffectCase,
+  { doc, effect, premise }: SealedEffectCase,
   call: {
     readonly leadId: string
-    readonly labels: LabelPermutation
+    readonly confidenceOrder: ConfidenceOrder
   },
 ): AttorneyBrief {
   const { omittedExchanges, omittedCatalogSha256 } = doc
   const offer: VerdictOffer = {
-    labels: call.labels,
-    ...exchangeCountsOf(doc),
-    writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
+    confidenceOrder: call.confidenceOrder,
+    writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner, effect),
     ...premise,
   }
   return {
@@ -123,8 +122,8 @@ export interface PreparedPass {
   readonly decided: readonly LeadJudgedOutcome[]
   /** In intake order. */
   readonly briefed: readonly BriefedCase[]
-  /** The label order of each case's second review, should it earn one (index-aligned with `briefed`). */
-  readonly reopenLabels: readonly LabelPermutation[]
+  /** The level order of each case's second review, should it earn one (index-aligned with `briefed`). */
+  readonly reopenOrders: readonly ConfidenceOrder[]
   readonly witnessesSettled: number
 }
 
@@ -163,7 +162,10 @@ function packetFor(
   draw: HostDraw,
 ): BuiltPacket {
   try {
-    const brief = briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) })
+    const brief = briefOfCase(sealedCase, {
+      leadId: lead.id,
+      confidenceOrder: confidenceOrderOf(draw),
+    })
     return { kind: 'built', brief, named: packetOf(brief) }
   } catch (error) {
     return { kind: 'faulted', error }
@@ -290,7 +292,7 @@ export function* prepareInSteps(
             suspectedGrants: sealedCase.doc.suspectedGrants.length,
           },
           brief,
-          review: { kind: 'sealed_effect', probe },
+          probe,
           effect: sealedCase.effect,
           bearing: sealedCase.bearing,
         })
@@ -302,7 +304,7 @@ export function* prepareInSteps(
     }
   }
   // Drawn after every first brief, so a second review never moves the draw of a first one.
-  const reopenLabels = briefed.map(() => labelsOf(draw))
+  const reopenOrders = briefed.map(() => confidenceOrderOf(draw))
   const planned = intake.filter(entry => !unbriefed.has(entry))
-  return { intake: planned, decided, briefed, reopenLabels, witnessesSettled }
+  return { intake: planned, decided, briefed, reopenOrders, witnessesSettled }
 }

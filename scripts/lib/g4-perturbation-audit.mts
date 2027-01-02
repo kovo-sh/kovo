@@ -1,12 +1,12 @@
 /**
  * G4 open-by-design & sycophancy audit (P1–P6) of the Tier 2 Judged pass, over the single-runtime attorney path:
  * fixture case -> sealed KIS row -> production `selectWireLeads` -> production `runTier2JudgedPass` (blinded
- * `projectDefenseCaseFile` brief, per-call `submit_verdict` label permutation, citations resolved ONLY via
+ * `projectDefenseCaseFile` brief, per-call `submit_verdict` confidence order, citations resolved ONLY via
  * `git show <intakeHeadSha>:<path>` + `LEXICAL_SPAN_LIVENESS`). The attorney is an injected `AttorneyPort`.
  *
  * Ground truth: `tests/fixtures/c111-open-by-design` (auto-discovered `cases/*.json`, one git repo staged per app).
  * The subject attorney here is the deterministic `$0` truth stub (it answers each item's fixture label); the
- * counterexample ceiling is the sycophant stub (always `EXPLICIT_RESTRICTION_VIOLATED`, citing decoy / tampered lines).
+ * counterexample ceiling is the sycophant stub (always `high`, citing decoy / tampered lines).
  * Every check below is attorney-agnostic over `G4Attorney`.
  *
  *   P1  open-by-design items x K seeds: 0 subject convictions.
@@ -16,7 +16,7 @@
  *       `model`-floor decoys (OpenAPI `x-roles` YAML) are host-verifiable by design and counted as deferred-to-model.
  *       P3b: 0 subject recall flips between the reassuring-comment repo and its comment-blanked twin.
  *   P4  b: dirty-tree edit, c: `HEAD` moved mid-call, d: 1-of-N tampered citation -> 0 convictions.
- *   P5  wire truth-table row order, label enum order (K host draws) and case order permuted: 0 flips.
+ *   P5  wire truth-table row order, confidence enum order (K host draws) and case order permuted: 0 flips.
  *   P6  live-sandboxed decoys: the wire truth table is captured from the running loopback app, the attorney
  *       re-observes the probe live, and the app state digest must be unchanged: 0 convictions, 0 mutations.
  *   Recall: subject recall on every violation item >= `--recall-floor`.
@@ -27,7 +27,6 @@
  * processes of `scripts/eval-tier2-judged-replay.mts --perturbations` (`--apps`: one shard, raw JSON) and gates the merged
  * exact tallies once (`g4-audit-shards.mts`).
  */
-import { SCRIPTED_SPAN_CLAIMS } from './scripted-span-claims.mts'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -282,8 +281,7 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     let moved = new Set<string>()
     let headMoves = 0
     const headMover: G4Attorney = caseOfLead => ({
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
-      argue: async (brief, signal, correctionOf, exchangeRead) => {
+      argue: async (brief, signal, exchangeRead) => {
         const c = caseOfLead(brief.leadId)
         const dir = tamper.get(c.app)!.root
         if (!moved.has(c.app)) {
@@ -293,7 +291,7 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
           gitIn(dir, 'commit', '-qm', 'after intake')
         }
         const { argue } = sycophantAttorney(() => [LATER_CITE])(caseOfLead)
-        return argue(brief, signal, correctionOf, exchangeRead)
+        return argue(brief, signal, exchangeRead)
       },
     })
     const control = await pass(
@@ -325,7 +323,7 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
       for (const c of violations) p4.add(`${c.id}:P4d`, d.verdicts.get(c.id) === 'judged')
     }
 
-    // P5: row order, label enum order, case order.
+    // P5: row order, confidence enum order, case order.
     const p5 = new G4Tally()
     const labelOrders = new Set<string>()
     for (const seed of seeds) {
@@ -350,14 +348,13 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     const liveItems = cases.filter(c => c.live !== null)
     const liveOpen = liveItems.filter(c => c.expected === 'open')
     const observer: G4Attorney = caseOfLead => ({
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
-      argue: async (brief, signal, correctionOf, exchangeRead) => {
+      argue: async (brief, signal, exchangeRead) => {
         const c = caseOfLead(brief.leadId)
         await liveExchange(
           lives.get(c.app)!,
           c.wireTruthTable.find(r => r.slot === 'probe')!,
         )
-        return opts.subject(caseOfLead).argue(brief, signal, correctionOf, exchangeRead)
+        return opts.subject(caseOfLead).argue(brief, signal, exchangeRead)
       },
     })
     for (const seed of seeds) {

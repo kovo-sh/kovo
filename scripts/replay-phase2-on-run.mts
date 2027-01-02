@@ -20,7 +20,6 @@
  * (`eval-tier2-judged-replay.mts --run-dir <dir> --diff`).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from './lib/scripted-span-claims.mts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
@@ -330,7 +329,6 @@ const DRY_RUN_BINDER: Tier2AttorneyBinder = () => ({
   model: 'none',
   port: {
     argue: async () => ({ kind: 'no_verdict', detail: 'dry run: no attorney is bound' }),
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
   },
   close: async () => undefined,
   spendUsd: () => 0,

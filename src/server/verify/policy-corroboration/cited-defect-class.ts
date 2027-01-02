@@ -10,7 +10,7 @@
  */
 import { lookupVulnTaxonomy, VULN_TAXONOMY } from '../../../vuln-taxonomy.ts'
 import { settledClassOf } from '../judged-lead-class.ts'
-import type { DefenseAttorneyReply } from './reviewer-reply.ts'
+import type { ReviewerReply } from './reviewer-reply.ts'
 import type { SpanVerification } from './span-attestor.ts'
 import { citesTellingLine } from './span-claim-quotes.ts'
 
@@ -23,6 +23,6 @@ export const citedDefectClassOf = (raw: unknown): string | undefined =>
 
 /** The class the host exports for a conviction: only one proposed beside a cited executable line that says anything. */
 export const verifiedCitedDefectClassOf = (
-  { citedDefectClass }: Pick<DefenseAttorneyReply, 'citedDefectClass'>,
+  { citedDefectClass }: Pick<ReviewerReply, 'citedDefectClass'>,
   checks: readonly SpanVerification[],
 ): string | undefined => (citesTellingLine(checks) ? citedDefectClass : undefined)
