@@ -152,7 +152,11 @@ describe('a wire acquittal of a stored-effect lead', () => {
 
 describe('which read is a serving readback', () => {
   const CANONICAL: LeadWireUniverse = { kind: 'canonical' }
-  const row = (op: string, status: number, universe: LeadWireUniverse = CANONICAL): LeadWireRow => ({
+  const row = (
+    op: string,
+    status: number,
+    universe: LeadWireUniverse = CANONICAL,
+  ): LeadWireRow => ({
     ...{ workerId: 'w1', roundId: 'r1', origin: toCanonicalOrigin('http://app-a.test')! },
     ...{ op, path: null, persona: 'p1', universe, attestedOwners: [] },
     answer: leadWireAnswerOf(status),
