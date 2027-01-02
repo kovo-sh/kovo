@@ -74,7 +74,7 @@ function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
 }
 
 const TARGET = 'http://127.0.0.1:9'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'root_solo', 'child_prover']
 
 /** The runtime of a real run: what `buildWorkerSystemPrompt` renders every section from. */
 const RUNTIME = await promptRuntime(after, TARGET, {
@@ -94,14 +94,15 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
     ])
   for (const t of COORDINATOR_SWARM_TOOLS)
     out.push([`coordinator tool:${t.name}`, JSON.stringify(t)])
-  out.push([
-    'root brief',
-    renderRootBrief({
-      target: TARGET,
-      maxChildren: 4,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    }),
-  ])
+  for (const maxChildren of [4, 0])
+    out.push([
+      `root brief, max_children=${maxChildren}`,
+      renderRootBrief({
+        target: TARGET,
+        maxChildren,
+        wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+      }),
+    ])
   out.push(['worker brief', renderRootWorkerBrief('w1', { area: 'src', brief: 'b' })])
   out.push([
     'focus',

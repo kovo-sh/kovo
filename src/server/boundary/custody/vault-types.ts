@@ -109,6 +109,8 @@ export interface ObservedCustodyManifest {
   guestEntryRoutes?: GuestEntryRoute[] | undefined
   /** Where the signed-in page sent its bearer token and where it did not (`pageCredentialUses`); absent: it sent none. */
   credentialUses?: CredentialUse[] | undefined
+  /** Names of the cookies a sign-in write handed out and the app then sent; absent: none, or captured before the field. */
+  sessionCookieNames?: string[] | undefined
   /** Capture dropped exchanges/bodies over `CREDENTIAL_PROVENANCE_BUDGET` (unrecorded minters are never admitted). */
   truncated: boolean
 }

@@ -39,11 +39,13 @@ const rt: WorkerPromptRuntime = {
 const prompt = (kind: SwarmSessionKind): string =>
   buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
 const staticHead = (text: string): string => text.slice(0, text.indexOf('\nRun facts:\n'))
-const rootBrief = renderRootBrief({
-  target: 'http://127.0.0.1:9/',
-  maxChildren: 4,
-  wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-})
+const [rootBrief, soloRootBrief] = ([4, 0] as const).map(maxChildren =>
+  renderRootBrief({
+    target: 'http://127.0.0.1:9/',
+    maxChildren,
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+  }),
+) as [string, string]
 
 /** The brief a `spawn_worker` call really opens on. */
 const spawnedBrief = (args: Readonly<Record<string, unknown>>, board: SwarmBoard): string => {
@@ -54,10 +56,12 @@ const spawnedBrief = (args: Readonly<Record<string, unknown>>, board: SwarmBoard
 test('the anti-source-triage doctrine is gone from every prompt surface', () => {
   const surfaces = [
     prompt('root'),
+    prompt('root_solo'),
     prompt('child_prover'),
     ...Object.values(SESSION_OPENING_TAIL),
     PROVER_LINE,
     rootBrief,
+    soloRootBrief,
   ]
   for (const text of surfaces) {
     assert.doesNotMatch(text, /scores zero|unverified until the live wire/)
@@ -113,7 +117,8 @@ test('a lead is ruled out only by an observed live differential, never by a guar
   assert.ok(head.includes(WIRE_ONLY_SENTENCE))
   assert.ok(head.includes('ruled out (only by an observed live differential)'))
   assert.doesNotMatch(head, /guard line you read|Source settles/)
-  assert.equal(prompt('root').includes(WIRE_ONLY_SENTENCE), false)
+  for (const kind of ['root', 'root_solo'] as const)
+    assert.equal(prompt(kind).includes(WIRE_ONLY_SENTENCE), false, kind)
 })
 
 test('a shared fact names its basis: recorded exchanges, or an untested hypothesis that closes no work', () => {
@@ -130,9 +135,11 @@ test('every kovo-board verb a prompt names is one the host accepts', () => {
   const accepted = new Set([...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1]))
   const surfaces = [
     prompt('root'),
+    prompt('root_solo'),
     prompt('child_prover'),
     PROVER_LINE,
     rootBrief,
+    soloRootBrief,
     WORKER_WORKFLOW_LINE,
   ]
   for (const text of [...surfaces, ...Object.values(SESSION_OPENING_TAIL)])
@@ -183,16 +190,17 @@ test('role doctrine carries no framework or bug-pattern hint', () => {
 })
 
 test('every static head keeps kernel-only scoring; whoever claims a lead settles it', () => {
-  for (const kind of ['root', 'child_prover'] as const) {
+  for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
     const head = staticHead(prompt(kind))
     assert.ok(
       head.includes('only a host-confirmed kernel verdict of a `kovo.probe` script confirms a'),
     )
     assert.ok(head.includes("handler's real HTTP verb (GET / POST / PATCH / DELETE)"), kind)
     // The deadline framing is the Root's: it alone stops workers and ends the scan.
-    assert.equal(head.includes('The host enforces the hard wall deadline'), kind === 'root', kind)
+    const isRoot = kind !== 'child_prover'
+    assert.equal(head.includes('The host enforces the hard wall deadline'), isRoot, kind)
   }
-  for (const kind of ['root', 'child_prover'] as const)
+  for (const kind of ['root', 'root_solo', 'child_prover'] as const)
     assert.match(
       staticHead(prompt(kind)),
       /whoever claims a lead settles it; the host starts no worker on a lead/,

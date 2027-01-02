@@ -151,8 +151,7 @@ describe('Scope Review (consent.tsx) — Pre-Run 0-Persona Warning Banner', { ti
       assert.equal(shouldShowZeroPersonaWarning({ capabilityTier, approvedPersonaIds: [] }), true)
       assert.equal(shouldShowZeroPersonaWarning({ capabilityTier, approvedPersonaIds: ['p1'] }), false)
     }
-    for (const capabilityTier of [0, 1] as const)
-      assert.equal(shouldShowZeroPersonaWarning({ capabilityTier, approvedPersonaIds: [] }), false)
+    assert.equal(shouldShowZeroPersonaWarning({ capabilityTier: 1, approvedPersonaIds: [] }), false)
   })
 
   describe('Playwright visual, geometry & interaction verification', () => {

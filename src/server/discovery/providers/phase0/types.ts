@@ -2,7 +2,7 @@
  * Phase-0 contracts: one raw root fetch + origin reachability per origin (legacy dead-host / edge-wall quarantine facts
  * until W1-S3), declared spec ingestion, and the discovery SPI tail. No crawler state, no heuristic harvest results.
  */
-import type { CapabilityTier, CodeLocation, ParamLocation } from '../../../../domain.ts'
+import type { CodeLocation, ParamLocation } from '../../../../domain.ts'
 import type {
   BrokerExchangeResult,
   Grant,
@@ -19,8 +19,6 @@ export interface Phase0ReconParams {
   storage: Store
   runId: string
   scopeRevision: number
-  /** Capability tier; Tier 0 sends zero live requests. */
-  tier: CapabilityTier
   /** Target origins in priority order (persona-allowlisted first). */
   origins: readonly string[]
   /** Operator request budget (`runs.budget_requests`); `<= 0` means unlimited. */
@@ -69,7 +67,7 @@ export interface Phase0DeadHostRecord {
 export interface Phase0ActiveDiscoveryHandoff {
   /**
    * Tier >= 1: every target origin except the proven negatives (`transport_dead`, `broker_denied`). 401 / 403 / 52x
-   * roots and origins left unprobed or half-probed by a request-ceiling / circuit stop are included. Tier 0: empty.
+   * roots and origins left unprobed or half-probed by a request-ceiling / circuit stop are included.
    */
   readonly liveOrigins: readonly string[]
   /**

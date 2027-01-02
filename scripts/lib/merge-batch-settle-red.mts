@@ -63,6 +63,8 @@ export function createSettleRed(d: {
     readonly gate: object | undefined
     readonly poolBusy: PoolBusy | undefined
     readonly topUp: TopUp | undefined
+    /** This tip never lands: the train drops what is stacked on it. */
+    readonly tipRefused: ((tip: string) => void) | undefined
   }
   /** Read at use: `base` moves and rows settle while other groups' gates run. */
   readonly state: RunState
@@ -374,6 +376,7 @@ export function createSettleRed(d: {
       record: o => ledger.blame(o, res.baseSha),
       gated: r => r.group,
       regate: async rest => {
+        deps.tipRefused?.(res.tip) // without the ejected no later gate is on this tip: free its machines for `rest`
         const again = await test(rest, 'any')
         if (again.refused) {
           // Its failed landing check settles it now, once. It proves nothing about the ejected: they gate on their own.

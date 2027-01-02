@@ -130,6 +130,8 @@ export async function run(
   ports: { readonly smartTriageModel?: TriageModel; readonly rerunOnBase?: RerunOnBase } = {},
 ) {
   const gated: string[][] = []
+  /** The members of each tip the batch said will never land, and how many gates had run then. */
+  const refused: { members: readonly string[]; gates: number }[] = []
   const asked: Array<{ commits: (readonly string[])[]; phases: readonly string[] }> = []
   const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
     gated.push([...branches].sort()) // the tip also holds whatever landed before
@@ -171,6 +173,8 @@ export async function run(
         kernelReview: () => ({ ok: true }),
         landingChecks: async () => ({ ok: true, reason: '' }),
         skipSync: true,
+        tipRefused: (tip: string) =>
+          void refused.push({ members: env.members(tip), gates: gated.length }),
         rerunOnBase: async () => conclusive({}),
         rerunChecksOnBase: async () => conclusive({ failing: new Map() }),
         flakyDispatch: { env: { KOVO_FLAKY_AUTODISPATCH: '0' } },
@@ -185,7 +189,7 @@ export async function run(
     const row = (b: string) => s.results.find((r: { branch: string }) => r.branch === b)
     const lines = err.join('').split('\n')
     const attributed = lines.filter(l => l.startsWith('STATIC_ATTRIBUTED '))
-    return { merged: [...s.merged].sort(), row, gated, asked, ledger, attributed, lines }
+    return { merged: [...s.merged].sort(), row, gated, refused, asked, ledger, attributed, lines }
   } finally {
     process.stderr.write = realWrite
   }

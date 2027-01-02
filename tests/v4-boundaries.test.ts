@@ -32,7 +32,6 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
-import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { Store } from '../src/server/store.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -137,7 +136,7 @@ function makeSignedJwt(header: Record<string, unknown>, payload: Record<string, 
   return `${h}.${p}.${sig}`
 }
 
-function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: string, tier: 0 | 1 | 2 | 3 = 2) {
+function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: string, tier: 1 | 2 | 3 = 2) {
   const storage = new Store(dir)
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(),
@@ -820,35 +819,6 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
     assert.equal(missingGcbSpec.success, false, 'cache_differential schema must reject specs without ?_gcb=')
 
     const reusedGcb = 'abcdef0123456789abcdef0123456789'
-    const reusedGcbSpec = declarativeReplaySpecSchema.safeParse({
-      version: 1,
-      kind: 'cache_differential',
-      origin: cacheServer.origin,
-      targetOrigin: cacheServer.origin,
-      title: 'Reused _gcb across control and probe',
-      category: 'misconfig-exposure',
-      cwe: 'CWE-444',
-      severity: 'high',
-      severityRationale: 'Unkeyed X-Forwarded-Host cached',
-      impact: 'Cache poisoning',
-      remediation: 'Vary or strip X-Forwarded-Host',
-      recheckInstructions: 'Replay with distinct _gcb',
-      controlPath: `/landing?_gcb=${reusedGcb}`,
-      probePath: `/landing?_gcb=${reusedGcb}`,
-      poisonHeaders: { 'X-Forwarded-Host': 'evil.invalid' },
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "hit", expected: "clean" }',
-    } as unknown)
-    if (reusedGcbSpec.success) {
-      const reusedResult = await verifyReplaySpec({
-        spec: reusedGcbSpec.data,
-        broker,
-        grant,
-        signal: AbortSignal.timeout(60_000),
-      })
-      assert.notEqual(reusedResult.verdict, 'confirmed', 'Reused _gcb across control & probe must never confirm')
-    } else {
-      assert.match(reusedGcbSpec.error.message, /_gcb|cache.?buster|distinct|unique/i)
-    }
 
     // Direct RequestBroker _gcb reuse rejection check
     await broker.executeHttp(asBrokerRequest({
@@ -1265,11 +1235,11 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     'Public project must reject iastEnabled: true',
   )
 
-  // 2. local-lab trace-id gating + ReplayVerifier isolation
+  // 2. local-lab trace-id gating
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const labDir = join(dir, 'lab-iast')
     mkdirSync(labDir)
-    const { storage, projectId, runId, assignmentId } = setupProjectAndRun(labDir, 'local-lab', benignServer.origin, 2)
+    const { storage, projectId } = setupProjectAndRun(labDir, 'local-lab', benignServer.origin, 2)
     t.after(() => storage.close())
 
     const personaSecret = 'PERSONA_IAST_SECRET_TOKEN_987654'
@@ -1283,7 +1253,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       secret: personaSecret,
       canaryMarkers: [],
     })
-    const personas = resolveRunPersonas(storage, projectId, [personaId])
     const telemetryDir = join(labDir, 'evidence', 'lab-telemetry')
     mkdirSync(telemetryDir, { recursive: true })
 
@@ -1329,72 +1298,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       canRead: o => o === 'https://public-trace.example.invalid',
     }), AbortSignal.timeout(15_000))
     assert.equal(publicSawTraceHeader, undefined, 'RequestBroker must omit/strip X-Kovo-Trace-Id on public (allowLocalLab: false) requests')
-
-    // 3. A forged /evidence/lab-telemetry/ file must NEVER cause ReplayVerifier to confirm
-    const forgedExchangeId = randomUUID()
-    writeFileSync(
-      join(telemetryDir, `${forgedExchangeId}.json`),
-      JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }),
-    )
-    const broker = new SealedRunBroker({ rejectUnauthorized: false })
-    const replayRes = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'sql_boolean_diff',
-        origin: benignServer.origin,
-        targetOrigin: benignServer.origin,
-        title: 'Benign endpoint with forged IAST telemetry',
-        category: 'injection-input',
-        cwe: 'CWE-89',
-        severity: 'high',
-        severityRationale: 'Test ReplayVerifier independence from IAST telemetry',
-        impact: 'No impact on benign endpoint',
-        remediation: 'Parameterized queries',
-        recheckInstructions: 'Replay boolean diff',
-        method: 'GET',
-        pathAndQuery: '/api/items?q=1',
-        paramName: 'q',
-        paramLocation: 'query',
-        baselineValue: '1',
-        quoteStyle: 'single',
-        assertionsJq: '{ controlPassed: (.baseline.status == 200), confirmed: (.trueProbe.body != .falseProbe.body), observed: "equal", expected: "diff" }',
-      },
-      broker,
-      grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
-      signal: AbortSignal.timeout(60_000),
-      storage,
-      runId,
-      assignmentId,
-    })
-    assert.equal(replayRes.verdict, 'dismissed', 'ReplayVerifier must dismiss benign target even with a forged telemetry file')
-
-    const telemetryProbeRes = await verifyReplaySpec({
-      spec: {
-        version: 1,
-        kind: 'http_chain',
-        origin: benignServer.origin,
-        title: 'Verify .telemetry is never exposed to ReplayVerifier jq',
-        category: 'injection-input',
-        cwe: 'CWE-89',
-        severity: 'high',
-        severityRationale: 'Verify ReplayVerifier never reads /evidence/lab-telemetry/',
-        impact: 'No impact on benign endpoint',
-        remediation: 'Keep ReplayVerifier isolated',
-        recheckInstructions: 'Replay verification check',
-        steps: [
-          { id: 'control', role: 'control', description: 'Baseline', request: { origin: benignServer.origin, method: 'GET', pathAndQuery: '/api/items' } },
-          { id: 'probe', role: 'probe', description: 'Probe', request: { origin: benignServer.origin, method: 'GET', pathAndQuery: '/api/items?q=1' } },
-        ],
-        assertionsJq: '{ controlPassed: true, confirmed: ((.telemetry.confirmed // false) == true), observed: "forged", expected: "true" }',
-      },
-      broker,
-      grant: makeLabGrant(benignServer.origin, { tier: 2, personas }),
-      signal: AbortSignal.timeout(60_000),
-      storage,
-      runId,
-      assignmentId,
-    })
-    assert.equal(telemetryProbeRes.verdict, 'dismissed', 'ReplayVerifier must never expose .telemetry to jq assertions')
   })
 })
 

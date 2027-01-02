@@ -314,7 +314,6 @@ UI_TIER_PINNED=(
   "ui-pinned|tests/ux-wave-settings-auth.test.ts|real Chromium via persona-auth adapters; git mv blocked on its QUARANTINE.json entry"
   "ui-pinned|tests/v4-m2-broker-browser-probes.test.ts|real Chromium ScopedBrowser sessions; git mv blocked on QUARANTINE.json entries"
   "ui-pinned|tests/v3-protocol-browser.test.ts|real Chromium ScopedBrowser/browser_chain sessions (indirect launch via src/server, no Playwright import so tests/ui/ Playwright-suite guard blocks git mv)"
-  "ui-pinned|tests/v7-cut3e-retire.test.ts|real Chromium browser_sink confirm/retest (indirect launch via src/server floor-recipe browserSessionSeam, no Playwright import so tests/ui/ guard blocks git mv)"
 )
 
 gate_fail=0
@@ -442,6 +441,7 @@ const {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
   prepareHermeticTestDir,
+  testSandboxRoot,
   parseTapOutput,
   skippedCaseNames,
 } = profileMod
@@ -1548,7 +1548,7 @@ function unitCacheHitResult(file) {
 // a base re-run sees the paths the gate saw. The runner's own bookkeeping (flake ledger) keeps the real state dir.
 function runOneRaw(file, attempt) {
   const absFile = isDefaultTestsDir ? file : join(testsDirAbs, file.replace(/^tests\//, ''))
-  const sandboxDir = prepareHermeticTestDir(preferredTmpRoot, 'kf-')
+  const sandboxDir = prepareHermeticTestDir(testSandboxRoot(absFile, preferredTmpRoot), 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
   const extraEnv = { ...testChildJobsEnv(file) }

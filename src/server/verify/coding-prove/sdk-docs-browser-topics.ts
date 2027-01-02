@@ -223,7 +223,8 @@ export const harAndArtifacts = (): readonly string[] =>
     '',
     "An opaque 5xx / empty 422? Read the target's redacted logs from that send (explore rounds only):",
     "`const log = await kovo.targetLogs({ since: res, grep: 'error' })`; `source: 'sql'` shows its query log",
-    '(literals masked, e.g. a missing tenant predicate).',
+    '(literals masked, e.g. a missing tenant predicate). A round that ran on its own copy of the lab answers',
+    "`reason: 'lab_copy_round'`: the log holds only what reached the original lab.",
     '',
     'Run-wide files (personas, route ledger, observed surface) are listed in `/kovo-shared/README.md`.',
   )

@@ -64,20 +64,16 @@ test('a refresh for no run takes every active run’s scope; a refresh for one r
   const { store, startRun, inputs } = setup(t)
   const older = startRun(1_000)
   const newer = startRun(2_000)
-  // The older run may change nothing; only the newer one is Tier 3.
-  store.updateRun(newer, { capabilityTier: 3 })
   const authOrigins = (id: string, origins: string[]) =>
     store.db.update(runs).set({ authOrigins: origins }).where(eq(runs.id, id)).run()
   authOrigins(older, ['https://idp-a.example'])
   authOrigins(newer, ['https://idp-b.example'])
 
   const { scopePolicy: all } = inputs()
-  assert.equal(all.mode, 'prod_readonly')
   assert.deepEqual([...all.targetOrigins], [APP])
   assert.deepEqual([...all.authOrigins!].sort(), ['https://idp-a.example', 'https://idp-b.example'])
 
   const { scopePolicy: own } = inputs(newer)
   assert.equal(own.runId, newer)
-  assert.equal(own.mode, 'staging_isolated')
   assert.deepEqual([...own.authOrigins!], ['https://idp-b.example'])
 })

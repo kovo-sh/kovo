@@ -22,10 +22,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import type { Finding } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { bindConfirmedFindingIdentity } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import {
   defaultHostMintedOracle,
   verifyReceipt,
@@ -39,7 +36,7 @@ import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { isCrossSiteSendableCsrfRequest } from '../src/server/proof-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { retestReplaySpec, verifyReplaySpec, type ReplayVerificationResult } from '../src/server/verify/replay/replay-verifier.ts'
+import { retestReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { startThreadCpuClock } from './helpers/cpu-time.ts'
 import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
@@ -218,7 +215,7 @@ test('C-5: conserved_balance confirms genuine overlapping burst with host reques
 // H-5: Untrusted recipe/agentScript envelopes & static_ast_proof boundaries
 // ============================================================================
 
-test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScript, and enforces scope on static_ast_proof', async (t) => {
+test('H-5: a retest rejects an untrusted agentScript envelope', async (t) => {
   let requestsSent = 0
   const server = createServer((req, res) => {
     requestsSent += 1
@@ -242,23 +239,7 @@ test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScri
 
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const grant = makeLabGrant(origin, { tier: 3 })
-  const outOfScopeGrant = makeLabGrant(OTHER_ORIGIN, { tier: 3 })
   const signal = AbortSignal.timeout(10_000)
-
-  const boolRecipe = {
-    recipeId: 'boolean_or_timing' as const,
-    args: {
-      origin,
-      method: 'GET',
-      pathAndQuery: '/search?q=ok',
-      controlPathAndQuery: `/search?q=${encodeURIComponent("ok' AND 1=1-- -")}`,
-      probePathAndQuery: `/search?q=${encodeURIComponent("ok' AND 1=2-- -")}`,
-      param: 'q',
-      vulnClass: 'sqli',
-      mode: 'boolean',
-      rounds: 2,
-    },
-  }
 
   const baseSpecFields = {
     version: 1 as const,
@@ -274,52 +255,7 @@ test('H-5: replay-verifier retires recipe envelopes, rejects untrusted agentScri
     assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
   }
 
-  const sqlBoolSpec = {
-    ...baseSpecFields,
-    kind: 'sql_boolean_diff' as const,
-    targetOrigin: origin,
-    method: 'GET' as const,
-    pathAndQuery: '/search?q=ok',
-    paramName: 'q',
-    recipe: boolRecipe,
-  }
-
-  // 1. Negative: a retired floor recipe envelope is refused without sending live traffic
-  const untrustedRes = await verifyReplaySpec({
-    spec: sqlBoolSpec,
-    broker,
-    grant,
-    signal,
-    envelopeTrust: 'untrusted',
-  })
-  assert.equal(untrustedRes.verdict, 'inconclusive')
-  assert.match(untrustedRes.outcome.reason ?? '', /retired_legacy_spec_kind/i)
-  assert.equal(requestsSent, 0)
-
-  const staticBase = {
-    ...baseSpecFields,
-    kind: 'static_ast_proof' as const,
-    repo: 'demo-repo',
-    file: 'src/app.ts',
-    startLine: 1,
-    endLine: 5,
-    engine: 'opengrep' as const,
-    ruleOrPattern: 'db.query($X)',
-    sourceToSinkTrace: 'req.query.q -> db.query',
-    runtimeProofGap: 'Offline static check.',
-  }
-
-  // 2. Negative: static_ast_proof with out-of-scope origin is rejected by scope check
-  const staticScopeRes = await verifyReplaySpec({
-    spec: staticBase,
-    broker,
-    grant: outOfScopeGrant,
-    signal,
-  })
-  assert.equal(staticScopeRes.verdict, 'inconclusive')
-  assert.match(staticScopeRes.outcome.reason ?? '', /not in approved scope/i)
-
-  // 3. Negative: retestReplaySpec rejects untrusted agentScript envelope (inconclusive, never 'fixed'!)
+  // Negative: retestReplaySpec rejects untrusted agentScript envelope (inconclusive, never 'fixed'!)
   const untrustedScriptRetest = await retestReplaySpec({
     spec: {
       ...baseSpecFields,
@@ -764,62 +700,6 @@ test('H-15: timing differential confirms same-origin/method/route/persona with h
   assert.equal(verifyReceipt(timingReceipt, makeDirect({ stepPatch: { actor: { handle: 'admin', role: 'admin', tenant: 'acme', auth: 'bearer', sameSite: null } } }), { runId: timingRunId }).confirmed, false)
   assert.equal(verifyReceipt(timingReceipt, makeDirect({ stepPatch: { method: 'POST' } }), { runId: timingRunId }).confirmed, false)
   assert.equal(verifyReceipt(timingReceipt, makeDirect({ origin: OTHER_ORIGIN }), { runId: timingRunId }).confirmed, false)
-})
-
-// ============================================================================
-// H-18: Confirmed finding identity binding
-// ============================================================================
-
-test('H-18: bindConfirmedFindingIdentity binds CWE/origin/endpoint/title to the confirming spec', () => {
-  const staleProposed: Finding = {
-    id: 'finding-1',
-    origin: OTHER_ORIGIN,
-    title: 'Stale SQL Injection Proposal',
-    status: 'pending',
-    severity: 'critical',
-    reason: 'Model proposed SQLi.',
-    remediation: 'Fix it.',
-    evidenceIds: [],
-    scopeRevision: 1,
-    cwe: 'CWE-89',
-    category: 'injection-input',
-  }
-  const confirmingSpec: DeclarativeReplaySpec = {
-    version: 1,
-    kind: 'http_chain',
-    spaCatchallControl: false,
-    origin: ORIGIN,
-    title: 'Cross-tenant BOLA read on GET /api/v1/invoices/42',
-    category: 'broken-access-control',
-    cwe: 'CWE-639',
-    severity: 'high',
-    severityRationale: 'Foreign tenant invoice read.',
-    impact: 'Cross-tenant data exposure.',
-    remediation: 'Enforce tenant check.',
-    recheckInstructions: 'Replay GET /api/v1/invoices/42.',
-    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "403" }',
-    steps: [
-      { id: 'c1', role: 'control', description: 'denied', request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/invoices/42', followRedirects: false } },
-      { id: 'p1', role: 'probe', description: 'read', request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/invoices/42', followRedirects: false } },
-    ],
-  }
-  const replayStub: ReplayVerificationResult = {
-    verdict: 'confirmed',
-    verificationTier: 'runtime_confirmed',
-    outcome: { confirmed: true, controlPassed: true, observed: 'ok', expected: '403' },
-    exchangeIds: ['ex-1'],
-    exchanges: [],
-    evidencePayload: {},
-    evidenceSha256: 'b'.repeat(64),
-  }
-
-  // Positive: identity binds cleanly to the confirming spec (NOT the stale CWE-89 proposal)
-  const bound = bindConfirmedFindingIdentity(staleProposed, confirmingSpec, replayStub)
-  assert.equal(bound.cwe, 'CWE-639')
-  assert.equal(bound.origin, ORIGIN)
-  assert.equal(bound.category, 'broken-access-control')
-  assert.equal(bound.title, confirmingSpec.title)
-  assert.ok(bound.fingerprintHash && bound.fingerprintHash.length >= 16, 'fingerprintHash must be bound to confirming endpoint')
 })
 
 // ============================================================================

@@ -42,10 +42,6 @@ describe('moved modules re-export one authoritative binding', () => {
     assert.equal(execExchange.ExecServiceModule, verifyExchange.ExecServiceModule)
     assert.equal(execExchange.recordBrokerExchange, verifyExchange.recordBrokerExchange)
     assert.equal(execExchange.createExchangeRecorder, verifyExchange.createExchangeRecorder)
-    assert.equal(
-      execExchange.recordReportedFindingCoverage,
-      verifyExchange.recordReportedFindingCoverage,
-    )
     assert.equal(execExchange.findFindingRow, verifyExchange.findFindingRow)
     assert.equal(typeof execExchange.llmRunHooks, 'function')
   })

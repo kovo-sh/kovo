@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import {
   JAR_ACCOUNT_ATTESTED_COUNTER,
   JAR_ACCOUNT_ENDED_COUNTER,
@@ -141,11 +142,15 @@ await kovo.control('postRevokeReplay', () => jar.fetch('/me'))`,
     })
 })
 
-/** The shipped example, its placeholder routes replaced by the session app's own. */
-function exampleScript(): string {
-  const example = KOVO_SDK_DOCS['examples/a07-revoked-session-replay.ts']
-  assert.ok(example)
-  let script = example()
+const sdkExample = (): string | undefined =>
+  KOVO_SDK_DOCS['examples/a07-revoked-session-replay.ts']?.()
+const registryExample = (): string | undefined =>
+  ORACLE_SPEC_REGISTRY.flatMap(s => s.modes).find(m => m.mode === MODE.mode)?.exampleScript
+
+/** A shipped example, its placeholder routes replaced by the session app's own. */
+function exampleScript(shipped: () => string | undefined): string {
+  let script = shipped()
+  assert.ok(script)
   for (const [from, to] of [
     ["'/fixture-a/me'", "'/api/me'"],
     ["'/fixture-a/settings'", "'/api/settings'"],
@@ -157,43 +162,47 @@ function exampleScript(): string {
   return script
 }
 
-describe('the shipped example replays as a configured user', () => {
-  const prove = async (t: TestContext, target: Target) => {
-    const live = await revocableSessionRun(t, 'alice', target === 'vulnerable')
-    const host = createCodingProveHost({
-      ...proveHostTestPorts(live.recording.evidence),
-      ...{ runId: live.run.run.id, targetOrigin: live.origin, send: live.recording.send },
-      personas: [
-        {
-          id: 'alice',
-          tenant: 'tenant-a',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
+for (const [where, shipped] of [
+  ['/kovo-sdk/examples', sdkExample],
+  ['/kovo-sdk/oracles', registryExample],
+] as const)
+  describe(`the ${where} example replays as a configured user`, () => {
+    const prove = async (t: TestContext, target: Target) => {
+      const live = await revocableSessionRun(t, 'alice', target === 'vulnerable')
+      const host = createCodingProveHost({
+        ...proveHostTestPorts(live.recording.evidence),
+        ...{ runId: live.run.run.id, targetOrigin: live.origin, send: live.recording.send },
+        personas: [
+          {
+            id: 'alice',
+            tenant: 'tenant-a',
+            role: 'member',
+            authenticated: true,
+            routingHeaders: {},
+          },
+        ],
+      })
+      const call = { ...MODE, script: exampleScript(shipped) }
+      const dry = await host.runProofScript(call, { dryRun: true })
+      assert.equal(live.wire.length, 0, 'a dry run sends nothing')
+      assert.equal(dry.reasonCode, 'dry_run_ready', JSON.stringify(dry))
+      const out = await host.runProofScript(call)
+      return { ...live, out, brief: JSON.stringify(out).slice(0, 2000) }
+    }
+
+    it('TP twin: confirms when the target still serves the logged-out session', async t => {
+      const r = await prove(t, 'vulnerable')
+      assert.equal(r.out.confirmed, true, r.brief)
+      assert.equal(r.out.oracle, 'temporal_revocation')
+      assert.deepEqual(r.reauthAfterRevocation, [], 'no new sign-in hid the logout')
     })
-    const call = { ...MODE, script: exampleScript() }
-    const dry = await host.runProofScript(call, { dryRun: true })
-    assert.equal(live.wire.length, 0, 'a dry run sends nothing')
-    assert.equal(dry.reasonCode, 'dry_run_ready', JSON.stringify(dry))
-    const out = await host.runProofScript(call)
-    return { ...live, out, brief: JSON.stringify(out).slice(0, 2000) }
-  }
 
-  it('TP twin: confirms when the target still serves the logged-out session', async t => {
-    const r = await prove(t, 'vulnerable')
-    assert.equal(r.out.confirmed, true, r.brief)
-    assert.equal(r.out.oracle, 'temporal_revocation')
-    assert.deepEqual(r.reauthAfterRevocation, [], 'no new sign-in hid the logout')
+    it('clean twin: a target that ends the session on logout is not reported', async t => {
+      const r = await prove(t, 'hardened')
+      assert.equal(r.out.confirmed, false, r.brief)
+      assert.match(r.out.hint ?? '', /primitive:probe_not_served\)/, r.brief)
+      const after = postRevocationHops(r.wire)
+      assert.ok(after.length >= 2)
+      assert.ok(after.every(h => h.status === 401))
+    })
   })
-
-  it('clean twin: a target that ends the session on logout is not reported', async t => {
-    const r = await prove(t, 'hardened')
-    assert.equal(r.out.confirmed, false, r.brief)
-    assert.match(r.out.hint ?? '', /primitive:probe_not_served\)/, r.brief)
-    const after = postRevocationHops(r.wire)
-    assert.ok(after.length >= 2)
-    assert.ok(after.every(h => h.status === 401))
-  })
-})

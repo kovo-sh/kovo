@@ -68,6 +68,15 @@ export function compareVersions(a, b) {
 
 const INSTALL_REF_RE = /^[A-Za-z0-9._/-]{1,200}$/
 const COMMIT_RE = /^[0-9a-f]{40}$/
+
+/**
+ * The commit that a published package was built from, as `scripts/release-cli-verify.sh` stamps it.
+ * @type {{ kind: 'recorded', commit: string } | { kind: 'unrecorded' }} `unrecorded`: a checkout, or a release from before the stamp
+ */
+export const PACKAGE_COMMIT = COMMIT_RE.test(String(pkg.releaseCommit))
+  ? { kind: 'recorded', commit: pkg.releaseCommit }
+  : { kind: 'unrecorded' }
+
 const REINSTALL_HINT = 'Re-run the installer from https://kovo.sh/llms-install.md to rewrite it.'
 
 /** The image tag of a commit. */

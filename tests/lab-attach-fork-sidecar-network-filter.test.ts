@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
@@ -40,6 +41,7 @@ function engine(topology: Topology) {
     const [verb] = args
     const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
     if (verb === 'ps') return `${PRIMARY_ID}\n`
+    if (verb === 'image' && args.at(-1) === LAB_PROXY_IMAGE_DEFAULT) return 'sha256:e\n'
     if (verb === 'inspect' && args[4]?.startsWith('[{{json .ID}}'))
       return `${JSON.stringify([PRIMARY_ID, ports, { 'com.docker.compose.project': 'app-a' }])}\n`
     if (verb === 'inspect' && args[4] === '{{json .}}')

@@ -343,9 +343,15 @@ export class MockHttpSink {
     return this.#journal.get(seq)
   }
 
-  /** Counts a request the listener refused before admission because its body exceeded the capture budget. */
+  /** A request the listener refused before admission because its body exceeded the capture budget: counted, and a sensor gap. */
   recordOversize(): void {
     this.#journal.recordOversize()
+    this.#recordLostDelivery()
+  }
+
+  /** The target did send a request that no sensor record shows: absence of a webhook proves nothing any more. */
+  #recordLostDelivery(): void {
+    this.#sensors.recordSensorGap(1, ['webhook_delivery'])
   }
 
   telemetry(): CaptureRingTelemetry {
@@ -370,7 +376,10 @@ export class MockHttpSink {
       bodyBase64: req.body.toString('base64'),
       receivedAtMs,
     }))
-    if (seq === null) return jsonReply(413, { error: 'capture_budget_exceeded' })
+    if (seq === null) {
+      this.#recordLostDelivery()
+      return jsonReply(413, { error: 'capture_budget_exceeded' })
+    }
     this.#sensors.record(
       { kind: 'webhook_delivery', exchangeSeq: seq, method: req.method, path: req.path, peer },
       { kind: 'bytes', bytes: req.body },

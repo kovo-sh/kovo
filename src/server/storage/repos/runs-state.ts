@@ -4,7 +4,7 @@
  * inventory recording, and run tenant binding.
  */
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
-import type { Candidate } from '../../../domain.ts'
+import { isLabProject, type Candidate } from '../../../domain.ts'
 import { NO_LOSSES, type AttemptEnd } from '../../../shared/unfinished-checks.ts'
 import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { err, isErr, ok, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
@@ -33,7 +33,7 @@ import {
   type RunMissing,
 } from '../store-session.ts'
 import type { WorkerChanges } from './lifecycle-persistence.ts'
-import { RunsLifecycleRepository, runScopeMode } from './runs-lifecycle.ts'
+import { RunsLifecycleRepository } from './runs-lifecycle.ts'
 
 /** The run belongs to `owner`, and the session serves `tenantId` alone. */
 interface RunOfOtherTenant {
@@ -69,8 +69,11 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
   scopePolicy(runOrId: Run | string): ScopePolicy {
     const run = typeof runOrId === 'string' ? this.run(runOrId) : runOrId
     return {
-      mode: runScopeMode(this.projects.project(run.projectId), run),
-      targetOrigins: [...this.approvedOriginsFor(run)],
+      mode: 'ephemeral_lab',
+      // A project that is no lab is an older draft: it may be read, and nothing of it is ever in scope of a request.
+      targetOrigins: isLabProject(this.projects.project(run.projectId))
+        ? [...this.approvedOriginsFor(run)]
+        : [],
       authOrigins: [...(run.authOrigins ?? [])],
       assetOrigins: [...(run.assetOrigins ?? [])],
       runId: run.id,
@@ -465,15 +468,12 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
 
   /** Tells every worker of the run that is not over; one that ends by it gets `outcome`, unless it has its own. */
   protected sendWorkers(runId: string, event: OnWorker, outcome: string): WorkerChanges {
-    // A worker parked for an approval waits through a pause and a restart.
-    const parkedToo = event.kind !== 'RunPaused' && event.kind !== 'KovoRestarted'
     const live = this.session.client
       .prepare(
         `SELECT id, status FROM assignments
-         WHERE run_id = ? AND status IN ('queued', 'running', 'paused', 'waiting_approval')
-           AND (? OR status != 'waiting_approval' OR approval_parked_at IS NULL)`,
+         WHERE run_id = ? AND status IN ('queued', 'running', 'paused', 'waiting_approval')`,
       )
-      .all(runId, Number(parkedToo))
+      .all(runId)
     const end = this.session.client.prepare(
       `UPDATE assignments SET outcome = coalesce(nullif(outcome, ''), ?), approval_parked_at = NULL
        WHERE id = ?`,

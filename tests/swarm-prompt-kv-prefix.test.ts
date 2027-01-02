@@ -150,10 +150,19 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     'child_prover',
   )
 
-  test('the byte-identical static head includes the Script API and Root progress fields', () => {
+  test('the byte-identical static head has the Root progress fields, and the Script API only for a solo Root', () => {
     const head = staticHead(rootA)
     assert.equal(staticHead(rootB), head)
-    assert.ok(head.includes(CODING_SWARM_PROOF_API_PREAMBLE), 'the Root probes and proves directly')
+    const solo = staticHead(
+      buildWorkerSystemPrompt(
+        runtime('http://a.test', 'pa', ['bola'], true),
+        'http://a.test/',
+        'root_solo',
+      ),
+    )
+    assert.ok(solo.includes(CODING_SWARM_PROOF_API_PREAMBLE), 'a solo Root probes and proves')
+    assert.ok(solo.includes(renderRootProgressLegend()) && solo.includes(ROOT_RUNWAY_FRAMING))
+    assert.equal(head.includes(CODING_SWARM_PROOF_API_PREAMBLE), false, 'its workers prove')
     assert.ok(
       head.includes(renderRootProgressLegend()),
       'the typed Root footer legend sits in the Root head',
@@ -170,7 +179,7 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
   test('opening tails are one-line kickers: every doctrine line rides the KV-shared static head', () => {
     const strata = 'A 403/404 for one persona settles only its (tenant, role) stratum'
     const unproved = 'Settle every non-owner or lower-privilege live 2xx via kovo-run --prove'
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       const tail = SESSION_OPENING_TAIL[kind]
       assert.equal(tail.split('\n').length, 1, kind)
       for (const gone of [
@@ -198,16 +207,16 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
 })
 
 test('session heads stay byte-identical across rebuilds and targets; no post-confirm escalation prose rides any', () => {
-  const build = (kind: 'root' | 'child_prover', origin: string) =>
+  const build = (kind: 'root' | 'root_solo' | 'child_prover', origin: string) =>
     buildWorkerSystemPrompt(runtime(origin, 'p', oracleNames, true), `${origin}/`, kind)
-  for (const kind of ['root', 'child_prover'] as const) {
+  for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
     const first = staticHead(build(kind, 'http://a.test'))
     // A later turn / checkpoint reset re-renders the prompt; the head never drifts across rebuilds or targets.
     assert.equal(staticHead(build(kind, 'http://a.test')), first, kind)
     assert.equal(staticHead(build(kind, 'https://b.example')), first, kind)
-    // kovo.chain stays reachable through the preamble Recipes line; the escalation paragraph is gone.
+    // kovo.chain stays reachable through the preamble Recipes line of a session that proves; the escalation paragraph is gone.
     assert.equal(first.includes('foothold, not an endpoint'), false, kind)
-    assert.ok(first.includes('kovo.chain()'), kind)
+    assert.equal(first.includes('kovo.chain()'), kind !== 'root', kind)
   }
 })
 
@@ -251,7 +260,7 @@ describe('capability manifest run facts: Tier-1 head byte-identical across run t
   const missingLine = (prompt: string, key: string) =>
     factLine(prompt, `Unwitnessed capability (${key}): `)
 
-  for (const kind of ['root', 'child_prover'] as const) {
+  for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
     test(`${kind}: kvPrefixDriftCount === 0 across 0/1/2-tenant and FS/OOB on/off runs`, () => {
       const heads = Object.values(variants).map(rt =>
         staticHead(buildWorkerSystemPrompt(rt, 'http://a.test/', kind)),

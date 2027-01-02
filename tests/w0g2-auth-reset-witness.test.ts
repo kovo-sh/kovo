@@ -512,7 +512,8 @@ describe('whose account an HTML page shows', () => {
     bindProberIdentityPort(factLog, new Map([['olga', [idOf('olga')]]]))
     const ex = (exchangeId: string, actorPersona: string) => ({ exchangeId, actorPersona })
     const owner = ex('owner', 'olga')
-    const paths = principalLeafPathsOf(factLog, 'olga', owner)
+    const found = principalLeafPathsOf(factLog, 'olga', owner)
+    const paths = found.kind === 'read' ? found.paths : []
     const bound = paths.map(
       path =>
         resolveElevatedPrincipal(
@@ -520,7 +521,7 @@ describe('whose account an HTML page shows', () => {
           ...([ex('before', 'mia'), ex('after', 'anonymous')] as const),
         ).kind,
     )
-    return { paths: paths.length, bound }
+    return { paths: found.kind === 'read' ? paths.length : found.kind, bound }
   }
 
   it('binds a text node and an attribute value', () => {
@@ -547,6 +548,9 @@ describe('whose account an HTML page shows', () => {
     const text = `<p>Signed in as ${idOf('olga')}</p>`
     assert.equal(read({ owner: text, before: '', after: text }).paths, 0)
     const own = page('olga')
-    assert.equal(read({ owner: own, before: '', after: own }, 'text/plain').paths, 0)
+    assert.equal(
+      read({ owner: own, before: '', after: own }, 'text/plain').paths,
+      'answer_unreadable',
+    )
   })
 })

@@ -156,7 +156,7 @@ describe('(c) live doctrine cues', () => {
   })
 
   it('no opening tail or static head carries a strata / redirect-sink hunting hint (DJ-BL5 prompt diet)', () => {
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       for (const text of [
         SESSION_OPENING_TAIL[kind],
         buildWorkerSystemPrompt(runtime(), TARGET, kind),

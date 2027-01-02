@@ -40,7 +40,7 @@ const SCORING_OBJECTIVE_PIN =
 describe('kovo-board route in the worker tool docs; the scoring objective is untouched', () => {
   it('both session heads document kovo-board route and keep SCORING_OBJECTIVE byte-identical', () => {
     assert.match(WORKER_TOOL_DOCS, /^- kovo-board route: register each route you read in source/m)
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       const { head } = sessionPromptText(kind)
       assert.ok(head.includes(WORKER_TOOL_DOCS), kind)
       assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, `${kind}: objective once, verbatim`)

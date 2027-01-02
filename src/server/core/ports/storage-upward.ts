@@ -23,7 +23,6 @@ export type ApprovalDecidedBy =
   | 'auto-review:policy'
   | 'auto-review:local-lab'
   | 'auto-review:environment'
-  | 'auto-yolo'
   | 'operator'
 export type ApprovalRiskLevel = 'low' | 'medium' | 'high'
 export type ApprovalFailSafeReason =

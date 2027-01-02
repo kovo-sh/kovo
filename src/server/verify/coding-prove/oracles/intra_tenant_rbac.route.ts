@@ -13,6 +13,7 @@ import {
 
 /** `self_role_grant`: principal_a (`b`) writes its own authority field; twin `t` replays only that field. */
 const SELF_ROLE_GRANT_EX = `const t = kovo.personas.find(p => p.authenticated && p.tenant === b.tenant && p.id !== a.id && p.id !== b.id)
+if (!t) throw new Error('needs a third persona in the same tenant')
 const G = '/fixture-a/admin/billing', me = '/fixture-a/me'
 const setRole = (user, json) => () => user.fetch(me, { method: 'PATCH', json })
 await b.fetch('/fixture-a/openapi.json')

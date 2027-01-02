@@ -1,3 +1,4 @@
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -169,7 +170,9 @@ async function fixture(t: TestContext, clean: boolean) {
     prior = frontier
     return text
   }
-  const unsentReads = () => [...rootOpenWorkOf(adapter.tally(), [], []).unsent_source_reads.keys()]
+  const unsentReads = () => [
+    ...rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES).unsent_source_reads.keys(),
+  ]
   return { adapter, anomalies, exercise, ledger, push, target, unsentReads }
 }
 

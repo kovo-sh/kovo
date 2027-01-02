@@ -56,6 +56,8 @@ const PERSONAS = [
 export const PERSONAS_LINE = `kovo.personas (/kovo-shared/personas.json): ${JSON.stringify(PERSONAS)}`
 
 const DECISION_TASK = [
+  'The complete route and handler source for this decision is already inline above, so there is nothing to look up in',
+  '/repos: do not list or search it. Make the deciding tool call immediately.',
   'Decide from the source and the rounds, this turn. If they show the server breaking its own rule, prove it: one bash',
   'call running `kovo-run --prove` (no oracle name) with the whole script on its heredoc. If they already show the rule',
   'holding, or the data open by design, submit no proof: call end_task and say so in its summary.',

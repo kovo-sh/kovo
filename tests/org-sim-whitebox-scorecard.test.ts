@@ -70,7 +70,7 @@ interface LlmState {
   verifyOutcomes: string[]
 }
 interface OrgModule {
-  SWARM_SESSION_OPENERS: Readonly<Record<SwarmSessionKind, string>>
+  SWARM_SESSION_OPENERS: Readonly<Record<Exclude<SwarmSessionKind, 'root_solo'>, string>>
   normalizeModelRequest(body: unknown, protocol: 'responses' | 'chat'): ModelRequest
   routeModelRequest(req: ModelRequest, state: LlmState, port?: number): Reply
   swarmSourceTargets(): Array<{ repo: string; path: string; marker: string }>
@@ -393,15 +393,17 @@ test('the lead trace itself drives the white-box grader: all reads pass, a faile
 })
 
 test('every swarm session opener is the head of its real production prompt (no routing drift)', () => {
-  for (const kind of ['root', 'child_prover'] as const) {
+  for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
     const prompt = realPrompt(kind)
+    // Both Root prompts open alike: the script plays one Root.
+    const session = kind === 'root_solo' ? 'root' : kind
     assert.ok(
-      prompt.startsWith(org.SWARM_SESSION_OPENERS[kind]),
+      prompt.startsWith(org.SWARM_SESSION_OPENERS[session]),
       `${kind}: ${prompt.slice(0, 120)}`,
     )
     const state = freshState()
     const reply = org.routeModelRequest(swarmReq(LEAD, [], kind), state)
-    assert.equal(reply.session, kind)
+    assert.equal(reply.session, session)
     assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))
   }
 })

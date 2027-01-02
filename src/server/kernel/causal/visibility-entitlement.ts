@@ -26,10 +26,10 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
   foldSealedOutcome,
+  isCreditedForbidden,
   outcomeAdmits,
   responseMediaType,
 } from '../support/typed-outcome.ts'
-import { isCreditedForbidden } from './policy-toggle.ts'
 import type {
   RoleWithheldEntitlement,
   WithheldRoleOrder,

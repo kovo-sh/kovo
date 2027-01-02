@@ -160,6 +160,9 @@ export async function sweepGoneOwners(
       })
       // A fork of a test's app carries both sets: one owner that may live is enough to keep it.
       if (verdicts.length === 0 || verdicts.some(verdict => verdict !== 'dead')) continue
+      // `rm --force` alone gives a running container the stop grace (Podman: 10 s, 11 s measured) while every suite of the
+      // host waits for this sweep: 53 of them took nine minutes on 2027-01-02. A failed stop never blocks the `rm`.
+      if (kind === 'container') await ask([kind, 'stop', '--time', '0', id]).catch(() => '')
       switch (await removeDockerArtifact(docker, remove(id), new Set())) {
         case 'removed':
           removed.push(`${kind} ${id}`)

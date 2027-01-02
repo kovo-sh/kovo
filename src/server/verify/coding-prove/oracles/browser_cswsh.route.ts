@@ -25,7 +25,7 @@ export const spec: RouteRow = {
     'Open one `kovo.crossSite(routes?)` virtual origin whose page opens ONE `new WebSocket(...)` to the target and drive ' +
     'it in both blocks: `kovo.control(fn, { observe })` opens `xs.newPage(anon)` (cookie-less twin), ' +
     "`kovo.probe(fn, { observe })` opens `xs.newPage(owner)`, both sending identical frames. Seed a `kovo.mint('victimCanary')` into the " +
-    "victim's data first (the socket must deliver it) or let `observe()` read the victim state the socket changes.",
+    "victim's data first (the socket must deliver it) or have the socket write a `kovo.mint('mutationCanary')` value that `observe()` shows.",
   modes: [
     {
       spec: 'frame_disclosure read | +witness |',
@@ -58,11 +58,12 @@ await kovo.probe(async () => {
       spec: 'state_mutation write | +witness |',
       ex: `const { owner, anon } = kovo.users
 if (!owner) throw new Error('needs an authenticated user')
+const email = kovo.mint('mutationCanary', { format: 'email' })
 const wsUrl = kovo.origin.replace(/^http/, 'ws') + '/fixture-a/live'
 const xs = await kovo.crossSite({
   '/': \`<script>
     const ws = new WebSocket(\${JSON.stringify(wsUrl)})
-    ws.onopen = () => ws.send(JSON.stringify({ action: 'set_email', email: 'x@kovo-mint.invalid' }))
+    ws.onopen = () => ws.send(JSON.stringify({ action: 'set_email', email: '\${email}' }))
     ws.onmessage = () => ws.close()
     ws.onclose = () => { location.hash = 'done' }
   </script>\`,

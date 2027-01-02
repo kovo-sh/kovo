@@ -15,7 +15,7 @@ type Spends = 'never' | 'POST /lobby' | 'GET /board'
 
 /** `boardApp` whose `/me` adds the caller's credits to its `userId`. */
 function creditsApp(spends: Spends, options: Pick<AppOptions, 'board' | 'ends'>) {
-  const app = boardApp({ renews: false, clears: false, ...options })
+  const app = boardApp({ renews: false, clears: false, denies: 'nulled', ...options })
   const credits = { alice: 250, bob: 100 }
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     const end = res.end.bind(res) as (body: string) => ServerResponse

@@ -70,7 +70,7 @@ describe('postMessage canary report', () => {
       })
       const visit = await scoped.visitPage(
         {
-          ...{ requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
+          ...{ runId: null, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
           ...{ checkKind: 'postmessage', enableSinkHook: true },
         },
         makeLabGrant(origin, { tier: 3 }) as unknown as Grant,

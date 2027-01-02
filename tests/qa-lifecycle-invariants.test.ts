@@ -297,7 +297,6 @@ function makeBrokerGrant(
   return {
     origin: primary,
     tier: 2,
-    approvalPolicy: 'yolo',
     allowLocalLab: true,
     canRead: o => allowedSet.has(o),
     isStateChangeApproved: () => ({ kind: 'approved' as const }),

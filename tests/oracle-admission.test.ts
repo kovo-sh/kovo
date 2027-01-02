@@ -9,10 +9,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  IMPACT_CLASS_CWES,
-  evidenceClassLabel,
-} from '../src/server/oracle-invariants.ts'
-import {
   DEFAULT_ORACLE_SPEC_REGISTRY,
   REGISTERED_SINGLE_HOP_RULES,
   REGISTERED_V8_FAMILIES,
@@ -250,17 +246,6 @@ test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-h
           }
         }
       }
-    }
-
-    // Evidence alignment tables agree with OracleSpec.
-    if (spec.evidenceAlignment) {
-      const evLabel = evidenceClassLabel(spec.evidenceAlignment.key)
-      assert.deepEqual(evLabel, {
-        vulnClass: spec.evidenceAlignment.vulnClass,
-        cwe: spec.evidenceAlignment.cwe,
-        category: spec.evidenceAlignment.category,
-      })
-      assert.deepEqual(IMPACT_CLASS_CWES[spec.evidenceAlignment.key], [...spec.evidenceAlignment.cweNumbers])
     }
   }
 
