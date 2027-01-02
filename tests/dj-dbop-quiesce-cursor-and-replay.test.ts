@@ -9,6 +9,7 @@
  *
  * Defensive QA verification only: in-memory host fact log, no network.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -205,7 +206,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const leases = new Map([[ORIGIN, { settled: 'tok-1', forkId: null }]])
     const counters: string[] = []
     const core = {
-      originQuiesce: { kind: 'bound', snapshot: () => ({ uncertainEpoch: false }) },
+      originQuiesce: { kind: 'bound', snapshot: () => ok({ uncertainEpoch: false }) },
       roundLeases: new Map([[SESSION, leases]]),
       onCounter: (c: string) => counters.push(c),
       allowedOrigins: new Set<string>(),
