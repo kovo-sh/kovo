@@ -138,7 +138,7 @@ async function train(t: TestContext, sc: Scenario) {
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
-  writeFileSync(join(repo, 'scripts/kernel-manifest.json'), '{"files":[]}\n')
+  writeFileSync(join(repo, 'scripts/kernel-manifest.json'), '{"files":["src/server/k.ts"]}\n')
   git('init', '-q', '-b', 'main')
   git('add', '-A')
   git('commit', '-qm', 'base')

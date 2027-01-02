@@ -150,6 +150,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('event log: which first-parent commit of old..new brought each ticket in'),
   ],
   [
+    'scripts/lib/merge-batch-member-reviews.mts#isIn',
+    not('a group member another member already contains: it has no step of its own on the tip'),
+  ],
+  [
     'scripts/lib/merge-batch-regate.mts#pick',
     not('incremental regate only when base moved linearly from -> to'),
   ],

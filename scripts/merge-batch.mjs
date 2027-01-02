@@ -339,11 +339,13 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
       landingCommitOf(repo, sha, ref), baseRefs: [base, ...(revParse(repo, originBase) ? [originBase] : [])] }) }
   const reviews = createMemberReviews({ repo, kernelReview: deps.kernelReview || defaultKernelReview })
   const runPass = (po, pd) => runMergeBatch(po, { ...pd, claimedAt, memberReviews: reviews })
-  const checks = createTipChecks({ repo, integration: !!o.integration, stateDir, landingChecks: landingChecksOf(deps, settle.log), reviews })
+  const checks = createTipChecks({ repo, integration: !!o.integration, stateDir, reviews,
+    landingChecks: landingChecksOf(deps, settle.log) })
   const isKernelTest = (f) => isKernelOrCriticalTestFileWithTags(f, repo)
   // A candidate's tip checks start beside its gate and end with its use.
   const candidateGate = withSpecChecks(gate, checks, (log) => mayLandRedGate(log, { stateDir, isKernelTest }), settle.log)
-  const io = withCycleLanding({ runMergeBatch: runPass, gate: candidateGate, buildTip: withoutUnreviewed(buildTipInChild, reviews), revParse, treeOf, queue,
+  const io = withCycleLanding({ runMergeBatch: runPass, gate: candidateGate, revParse, treeOf, queue,
+    buildTip: withoutUnreviewed(buildTipInChild, reviews),
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, codeFreshness: processCodeFreshness, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
