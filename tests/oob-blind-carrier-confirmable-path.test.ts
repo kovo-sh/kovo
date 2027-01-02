@@ -2,7 +2,7 @@
  * Every blind out-of-band carrier the guidance advertises can confirm on a relay run (Rung 1, < 5s, `$0`).
  *
  * Topology: a real `CanaryBroker` with a public callback base and an internal listener co-bound beside it, so the host
- * cannot attest the two disjoint and the planner sends `internal` only as the redirect's refusal twin. The scripts are lifted verbatim from the
+ * cannot attest the two disjoint and the planner admits no `internal` rung. The scripts are lifted verbatim from the
  * agent-facing texts and run through the real prove host and kernel over 127.0.0.1:
  *   - each advertised carrier is a planner rung, confirms on a blind fetcher and never on a target that does not fetch;
  *   - a blind `internal` probe rejects, and its hint steers to those carriers instead of another `internal` probe.
@@ -13,7 +13,6 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { attestOobAddressClass } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
 import {
-  isRefusalTwinStep,
   OOB_MINT_USAGE,
   planOobEscalation,
 } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
@@ -111,9 +110,8 @@ describe('blind OOB carriers advertised on a relay run', () => {
     assert.equal(att, 'cohosted_private_internal')
     const plan = planOobEscalation('json', sentinel, att)
     assert.equal(plan.kind, 'ladder')
-    const steps = plan.kind === 'ladder' ? plan.steps : []
-    const rungs: readonly string[] = steps.filter(step => !isRefusalTwinStep(step, att))
-    assert.ok(!rungs.includes('internal'), 'a relay run settles no blind internal rung on its own')
+    const rungs: readonly string[] = plan.kind === 'ladder' ? plan.steps : []
+    assert.ok(!rungs.includes('internal'), 'a relay run admits no blind internal rung')
 
     const doc = topicSection()
     const docScript = /```ts\n([\s\S]*?)\n```/.exec(doc)?.[1] ?? ''
