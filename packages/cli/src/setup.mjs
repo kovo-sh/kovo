@@ -533,9 +533,9 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
   if (requestedApp !== undefined && (state.app !== null || state.hadAddress)) {
     const change = await changeApp(local, home, state, requestedApp, flags, deps)
     if (change.kind === 'needs_human') {
-      // Not what the next plain call should try again.
-      const { namedApp: _, ...unnamed } = state
-      if (state.namedApp !== undefined) saveSetupState(home, (state = unnamed))
+      // Not what the next plain call should try again. Read again: a clone can take long, as the menu of the app step.
+      const { namedApp: refused, ...unnamed } = loadSetupState(home, ctx.now())
+      if (refused !== undefined) saveSetupState(home, (state = unnamed))
       const still = `${change.reason} Nothing was changed.`
       return emit('needs_human', still, { ...dataOf(state), candidates: change.candidates }, change.fixes)
     }

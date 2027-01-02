@@ -605,8 +605,12 @@ export function withOtherApp(state, app, nowMs) {
   const paths = [...leftLabs, ...(state.app === null ? [] : [state.app.path])]
   const left = [...new Set(paths)].filter(path => path !== app.path)
   /** @type {SetupState['steps']} */
-  const steps = { ...state.steps, app: { status: 'pending' }, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
-  if (isPassed(state.steps.app)) steps.app = { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
+  const steps = { ...state.steps, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
+  const { tookMs } = steps.app
+  // A question about the app that is open until now has its answer.
+  steps.app = isPassed(steps.app)
+    ? { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
+    : { status: 'pending', ...(tookMs === undefined ? {} : { tookMs }) }
   return {
     ...rest,
     app,

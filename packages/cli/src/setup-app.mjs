@@ -6,7 +6,7 @@ import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
-import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
+import { isPassed, loadSetupState, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
 import { CliError } from './util.mjs'
 
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
@@ -55,7 +55,8 @@ export async function changeApp(ctx, home, state, choice, flags, deps) {
   if (picked.kind === 'needs_human') return picked
   const { app, crlfScripts } = picked
   if (old !== null && describeApp(app) === describeApp(old)) return { kind: 'same' }
-  const next = withOtherApp(state, app, ctx.now())
+  // Read again: a clone can take long, and `kovo lab boot` in another terminal notes its boot meanwhile.
+  const next = withOtherApp(loadSetupState(home, ctx.now()), app, ctx.now())
   saveSetupState(home, next)
   const instead = old === null ? '' : ` instead of ${describeApp(old)}`
   const note = `Kovo now tests ${describeApp(app)}${instead}; the sandbox and the model key stay as they are.`

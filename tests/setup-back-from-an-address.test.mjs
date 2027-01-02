@@ -216,3 +216,60 @@ test('a lab booted in another terminal while the menu waits stays trusted', asyn
   assert.ok(noted?.[h.repo], 'the boot was noted')
   assert.doesNotMatch(asked.join('\n'), /the lab has not started with them yet/)
 })
+
+const URL_APP = 'https://github.com/acme/app-a'
+const CLONE_FAILED = {
+  kind: 'invalid',
+  reason: 'git clone failed: fatal: early EOF',
+  hint: 'Check the URL is a public repository.',
+}
+
+test('a lab booted in another terminal while a clone runs stays trusted when that clone then fails', async t => {
+  const h = harness(t)
+  mkdirSync(join(h.repo, '.git'))
+  const done = await h.cli([...FULL, '--app-folder', h.repo])
+  assert.equal(done.data.complete, true, done.stdout)
+  Object.assign(h.setup, { gitTopLevel, listCandidates, resolveChoice })
+  const read = () => JSON.parse(readFileSync(h.stateFile, 'utf8'))
+  // What an older Kovo left: the address of a running app.
+  const old = { ...read(), app: { kind: 'url', url: 'http://localhost:3000' } }
+  writeFileSync(h.stateFile, JSON.stringify(old), { mode: 0o600 })
+  const file = join(h.repo, '.kovo', 'lab.compose.yml')
+  mkdirSync(join(h.repo, '.kovo'))
+  writeFileSync(file, 'services: {}\n')
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(file, later, later)
+  const now = () => Date.now() + 120_000
+  let noted
+  h.setup.resolveChoice = async (ctx, choice) => {
+    if (choice.kind !== 'github') return resolveChoice(ctx, choice)
+    const booted = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], { now })
+    assert.equal(booted.envelope.status, 'ok', booted.stdout)
+    noted = read().labBoots
+    return CLONE_FAILED
+  }
+  const refused = await h.cli([...FULL, '--app-github', URL_APP], { now })
+  assert.match(refused.data.message, /clone failed.*Nothing was changed/s)
+  assert.ok(noted?.[h.repo], 'the boot was noted while the clone ran')
+  const told = await h.cli([...FULL, '--app-folder', h.repo], { now })
+  assert.equal(told.data.complete, true, told.data.message)
+})
+
+test('the time of the app step counts the clone that failed before the one that worked', async t => {
+  const h = harness(t)
+  let at = Date.now()
+  const now = () => at
+  let tries = 0
+  h.setup.resolveChoice = async () => {
+    tries++
+    at += tries === 1 ? 300_000 : 60_000
+    return tries === 1 ? CLONE_FAILED : { kind: 'resolved', app: { kind: 'repo', path: h.repo } }
+  }
+  const first = await h.cli([...FULL, '--app-github', URL_APP], { now })
+  assert.match(first.data.message, /clone failed/)
+  const second = await h.cli([...FULL, '--app-github', URL_APP], { now })
+  assert.equal(second.data.complete, true, second.stdout)
+  const status = await h.cli(['status', '--json', '--full'], { now })
+  const step = status.data.steps.find(({ step }) => step === 'app')
+  assert.equal(step.tookMs, 360_000)
+})
