@@ -94,9 +94,7 @@ function harness(t: TestContext) {
       adapter.foldWireIndex(file)
     },
     confirmAccess: (opId: string) =>
-      adapter.settleProve(
-        proveDispositionOf({ oracle: 'intra_tenant_rbac' }, confirmedOn(opId)),
-      ),
+      adapter.settleProve(proveDispositionOf({ oracle: 'intra_tenant_rbac' }, confirmedOn(opId))),
     /** Every access, input and header claim of `op` closed for `persona` (`closingVerdictOf`), its inputs declared. */
     settle: (op: string, ...personas: string[]) => {
       const [method = '', path = ''] = op.split(' ')

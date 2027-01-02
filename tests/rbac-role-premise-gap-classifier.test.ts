@@ -66,7 +66,10 @@ describe('role-premise gap classifier: retryable host gaps stay open', () => {
     assert.equal(rolePremiseGapKeptOpen(ev), true)
     assert.equal(proveGapKindOf(ev), 'host_unarmed')
     assert.deepEqual(proofSettlementStateOf(ev), { kind: 'host_unarmed', outcome: 'open' })
-    const d = proveDispositionOf({ oracle: 'intra_tenant_rbac' }, { ...ev, ...decisiveOn('PATCH /api/me') })
+    const d = proveDispositionOf(
+      { oracle: 'intra_tenant_rbac' },
+      { ...ev, ...decisiveOn('PATCH /api/me') },
+    )
     assert.equal(d.kind, 'host_unarmed')
     assert.equal(settlesOperation(d), false)
   })

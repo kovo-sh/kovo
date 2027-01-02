@@ -37,8 +37,7 @@ const inapplicable = (oracle: string) =>
     { oracle },
     { confirmed: false, reasonCode: 'not_applicable', ...decisiveOn(OP) },
   )
-const confirmed = (oracle: string) =>
-  proveDispositionOf({ oracle }, confirmedOn(OP))
+const confirmed = (oracle: string) => proveDispositionOf({ oracle }, confirmedOn(OP))
 
 describe('(a) a single-oracle not_applicable leaves the other oracles open', () => {
   test('a not_applicable retires nothing; a confirmation retires the raw differential', () => {

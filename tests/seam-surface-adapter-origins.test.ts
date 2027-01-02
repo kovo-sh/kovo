@@ -100,10 +100,7 @@ describe('(a) an operation is its origin and its route', () => {
     )
 
     const confirmedAt = (probeOrigin: string) =>
-      proveDispositionOf(
-        { oracle: 'cross_tenant_read' },
-        { ...confirmedOn(OP), probeOrigin },
-      )
+      proveDispositionOf({ oracle: 'cross_tenant_read' }, { ...confirmedOn(OP), probeOrigin })
     const retired = () => counters.filter(c => c === 'wire_lead.retired.principal_split').length
     adapter.settleProve(confirmedAt(OTHER))
     assert.equal(retired(), 1, "the target's own split stands")

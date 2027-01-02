@@ -28,7 +28,10 @@ export function confirmedOn(op: string, receiptId = 'rc-1'): ConfirmedOn {
 }
 
 /** The decisive probe of a rejection, tagged by the host on `op` as `persona`. */
-export function decisiveOn(op: string, persona = 'bob'): { decisive: { probe: ProofDecisiveProbe } } {
+export function decisiveOn(
+  op: string,
+  persona = 'bob',
+): { decisive: { probe: ProofDecisiveProbe } } {
   const { method, path, dispatch, protocolOp } = partsOf(op)
   return {
     decisive: {

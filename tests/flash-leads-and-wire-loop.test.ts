@@ -363,29 +363,16 @@ describe('wire anomalies: bind, hand off once, retire', () => {
     const { ledger, fold, posted, counters } = ledgerHarness()
     fold([ex('principal_b', 'PUT', '/api/x/1', 200), ex('principal_a', 'PUT', '/api/x/2', 200)])
     assert.equal(posted.length, 1)
+    ledger.settleProve(proveDispositionOf({ oracle: 'bola' }, confirmedOn('GET /api/x/1', 'r')))
     ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'bola' },
-        confirmedOn('GET /api/x/1', 'r'),
-      ),
-    )
-    ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'bola' },
-        { confirmed: false, ...decisiveOn('PUT /api/x/1') },
-      ),
+      proveDispositionOf({ oracle: 'bola' }, { confirmed: false, ...decisiveOn('PUT /api/x/1') }),
     )
     assert.equal(
       counters['wire_lead.retired.multi_persona_write'],
       undefined,
       'GET / transient never retire PUT',
     )
-    ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'bola' },
-        confirmedOn('PUT /api/x/3', 'r9'),
-      ),
-    )
+    ledger.settleProve(proveDispositionOf({ oracle: 'bola' }, confirmedOn('PUT /api/x/3', 'r9')))
     assert.equal(counters['wire_lead.retired.multi_persona_write'], 1)
     fold([ex('principal_b', 'PUT', '/api/x/4', 500)], 'r2')
     assert.equal(posted.length, 1, 'a status split on the settled PUT operation is never posted')

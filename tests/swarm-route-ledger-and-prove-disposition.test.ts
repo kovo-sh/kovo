@@ -340,7 +340,10 @@ describe('(c) proveDispositionOf', () => {
     })
     assert.equal(
       dispositionKeyOf(
-        proveDispositionOf({ oracle: 'x' }, verdict({ ...confirmedOn('GET /a'), probeMethod: null })),
+        proveDispositionOf(
+          { oracle: 'x' },
+          verdict({ ...confirmedOn('GET /a'), probeMethod: null }),
+        ),
       ),
       null,
     )
@@ -770,7 +773,10 @@ describe('(e) every confirmed claim of one proof settles its own operation', () 
         ...claim(DECLARED, 'GET /api/first', 'rc-1'),
         additionalConfirmations: [claim(own, 'GET /api/docs/7', 'rc-2')],
       }))
-      const exchanges = [ex('owner', 'GET', '/api/docs/7', 200), ex('peer', 'GET', '/api/docs/7', 403)]
+      const exchanges = [
+        ex('owner', 'GET', '/api/docs/7', 200),
+        ex('peer', 'GET', '/api/docs/7', 403),
+      ]
       ledger.foldExplore({
         ...{ workerId: 'w1', roundId: 'r1', personaCount: 2, plane: plane() },
         exchanges: tapExchanges(ledger, origin, exchanges),
