@@ -210,7 +210,7 @@ export function dequeueReadyBatch({
       recordClaimStopsOnSignal(file, record, log)
     }
     // `drumLead`: a drum / non-P0 batch's lead (merge-batch-piggyback.mts ejects its piggybacked riders first).
-    const leads = size.batchLeads(ready, sel)
+    const leads = new Set(ready.filter(e => lane.isPiggybackLead(sel, e)))
     return ready.map(e => ({ ...e, drumLead: leads.has(e) }))
   })
 }

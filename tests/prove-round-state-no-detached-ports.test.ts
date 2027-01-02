@@ -31,7 +31,6 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'bracketPeer',
     'browserAttestations',
     'browserExecNonces',
-    'chain',
     'choreography',
     'dbRowSnapshots',
     'deltaMints',
@@ -43,6 +42,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'nonceEgress',
     'openWsSockets',
     'phases',
+    'planeDeliveries',
     'postReads',
     'preProbeObserve',
     'probeAdjudication',
@@ -181,8 +181,8 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   // P8B-1: `smtp` / `webhook` ride the live `ProveHostCore.planeCaptures` port (`LabRunner.extPlaneCapturesFor`).
   assert.match(
     dts,
-    /readonly bindFromHop: \(hop: KovoExchangeRef, pointer: string, options\?: \{ from\?: 'body' \| 'location' \| 'smtp' \| 'webhook' \}\)/,
+    /readonly delivery: \(kind: 'smtp' \| 'webhook', opts: \{ readonly to: KovoMintHandle \}\)/,
   )
-  for (const plane of ['dom', 'db']) assert.ok(!dts.includes(`from: '${plane}'`), plane)
+  for (const plane of ['dom', 'db']) assert.ok(!dts.includes(`kind: '${plane}'`), plane)
   assert.ok(renderProveSdkDocs().some(doc => doc.markdown.includes('kovo.fork')))
 })

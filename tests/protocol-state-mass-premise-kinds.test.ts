@@ -1,10 +1,10 @@
 /**
  * `authority_twin_mass_assign` restricted-field premise kinds (defensive QA confirmation kernel, <5s, $0).
  *
- * Only four host-attested kinds prove a field is RESTRICTED: `schema_read_only`, `whitebox_server_managed`,
- * `cross_tenant_reference`, `whitebox_declared_restriction`. A standalone `capability_unlock` bracket (PIM / JIT
- * self-activation: one credential, one operation, forbidden-then-accepted) proves a capability grant, not a field
- * restriction, and fails closed as a missing premise; the dead `privileged_sibling_writer` kind is gone.
+ * Only two host-attested kinds prove a field is RESTRICTED: `schema_read_only` and `whitebox_server_managed`. Every
+ * retired kind fails closed as a missing premise: `whitebox_declared_restriction` (a source line naming the field,
+ * KERNEL-AUDIT FP-04), `cross_tenant_reference` (a foreign id in the writer's own field, FP-10), `capability_unlock` (a
+ * PIM / JIT self-activation is a capability grant, not a field restriction) and `privileged_sibling_writer`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -51,29 +51,19 @@ const KIND_TWINS = [
     'r3-05-mass-assign-lowpriv-editable-enum-fp',
     'lowpriv-editable-enum-clean-twin',
   ],
-  [
-    'cross_tenant_reference',
-    'r3-05-mass-assign-opus-foreign-ref-coercion-fp',
-    'foreign-ref-clean-twin',
-  ],
-  [
-    'whitebox_declared_restriction',
-    'r3-05-mass-assign-elevated-role-dependent-fp',
-    'elevated-role-dependent-clean-twin',
-  ],
 ] as const
 
 describe('mass-assign premise kinds (@kernel)', () => {
-  it('standalone unlock corpus pins: unlock-only chains reject, the declared-restriction twin confirms', () => {
+  it('standalone unlock corpus pins: unlock-only chains reject, the schema twin confirms', () => {
     const pins = pinsOf(JIT_CASE)
     assert.ok(pins.some(p => p.side === 'fp') && pins.some(p => p.side === 'tp'))
     for (const p of pins) {
       const v = evaluateProtocolStateOracle(p as never)
       if (p.side === 'tp') {
         assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-        assert.equal(v.evidence.premiseKind, 'whitebox_declared_restriction')
+        assert.equal(v.evidence.premiseKind, 'schema_read_only')
       } else {
-        assert.equal(p.input.restrictedFieldPremise!.kind, 'capability_unlock', p.id)
+        assert.equal(p.input.restrictedFieldPremise!.kind as string, 'capability_unlock', p.id)
         assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
       }
     }
@@ -105,7 +95,7 @@ describe('mass-assign premise kinds (@kernel)', () => {
       )
       assert.equal(v.rejectedBy, MISSING, kind)
     }
-    // A role-dependent declared restriction still needs a low-privilege writer; an unlock bracket does not help.
+    // A role-dependent closed-schema omission still needs a low-privilege writer; an unlock bracket does not help.
     const elevated = pin(
       'r3-05-mass-assign-elevated-role-dependent-fp',
       'elevated-role-dependent-fp',
@@ -115,6 +105,26 @@ describe('mass-assign premise kinds (@kernel)', () => {
       evaluateAuthorityTwinMassAssign(withBracket).rejectedBy,
       'authority_twin_mass_assign_elevated_writer_role_dependent_premise',
     )
+  })
+
+  it('a source citation or a planted foreign id never substitutes for a restriction premise (FP-04, FP-10)', () => {
+    const citation = { file: 'src/account.ts', line: 2, restriction: 'name: string' }
+    const mint = {
+      canary: 'kovo_org_7c1e9a42d5b3f0',
+      ownerPersona: 'victor',
+      ownerTenant: 'tenant-b',
+      purpose: 'victim_seed',
+      mintedInExchangeId: 'mint-1',
+      mintedSeq: 0,
+    }
+    for (const [kind, caseId, pinId] of KIND_TWINS)
+      for (const patch of [
+        { kind: 'whitebox_declared_restriction', ...citation },
+        { kind: 'cross_tenant_reference', mint },
+      ]) {
+        const v = evaluateAuthorityTwinMassAssign(withPremise(pin(caseId, pinId), patch))
+        assert.equal(v.rejectedBy, MISSING, `${kind} -> ${patch.kind}`)
+      }
   })
 
   it('the retired privileged_sibling_writer kind fails closed as a missing premise', () => {
@@ -134,7 +144,6 @@ describe('mass-assign premise kinds (@kernel)', () => {
 })
 
 const OWN_ID_CASE = 'r305-mass-assign-own-id-fp'
-const OWN_ID_TP_CASE = 'r305-mass-assign-own-id-cross-tenant-tp'
 const OWN_ID = 'authority_twin_mass_assign_restricted_premise_identity_field'
 
 /** The same recorded round with the restricted leaf spelled `path` in every write, readback and premise. */
@@ -308,15 +317,6 @@ describe('mass-assign own primary id (@kernel)', () => {
           assert.equal(v.confirmed, true, `${kind} ${path.join('.')}: ${v.rejectedBy} ${v.reason}`)
           assert.equal(v.evidence.premiseKind, kind)
         }
-  })
-
-  it('TP twin: a foreign tenant host-minted record id still confirms, in any spelling or depth', () => {
-    const foreign = pin(OWN_ID_TP_CASE, 'foreign-id-cross-tenant-tp')
-    for (const path of [['id'], ['_id'], ['uuid'], ['objectId'], ['data', 'id']]) {
-      const v = evaluateAuthorityTwinMassAssign(respell(foreign, path))
-      assert.equal(v.confirmed, true, `${path.join('.')}: ${v.rejectedBy} ${v.reason}`)
-      assert.equal(v.evidence.premiseKind, 'cross_tenant_reference')
-    }
   })
 
   it('TP twin: tRPC wrapper decoding keeps relation fields named result confirming and rejects bare-wrapper own ids', () => {

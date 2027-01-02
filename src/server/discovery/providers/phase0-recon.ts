@@ -126,39 +126,37 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   const excludedOrigins = new Set<string>()
   const observedPathsByOrigin = new Map<string, readonly MountPrefixEvidence[]>()
   const rootServiceDescPathsByOrigin = new Map<string, readonly string[]>()
-  if (params.tier > 0) {
-    const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
-    let hostsDone = 0
-    await mapOriginsWithConcurrency(origins, async origin => {
-      const outcome = await traceOriginProbe(timeline, origin, () => probeOriginLiveness(params, origin, ledger, timeoutMs))
-      hostsDone += 1
-      observedPathsByOrigin.set(origin, outcome.rootRedirectPaths.map(path => ({ kind: 'root_redirect', path })))
-      rootServiceDescPathsByOrigin.set(origin, outcome.rootServiceDescPaths)
-      if (outcome.kind === 'stopped') {
-        const { reason } = outcome
-        stops.push({ origin, reason })
-        switch (reason) {
-          case 'broker_denied': excludedOrigins.add(origin); break
-          // A spent budget, an open circuit, a rate-limit deferral or an abort says nothing about the origin: it stays live.
-          case 'request_ceiling': case 'circuit_open': case 'throttled': case 'aborted': break
-          default: assertNever(reason, 'Phase0ProbeStopReason')
-        }
-      } else {
-        const { reachability, requestsUsed } = outcome
-        // Any answered origin (401/403/52x roots, followed foreign redirects) stays reachable for active discovery.
-        switch (reachability.kind) {
-          case 'reachable': break
-          case 'transport_dead':
-            excludedOrigins.add(origin)
-            skippedDeadHosts.push({ origin, reason: reachability.reason, requestsUsed })
-            break
-          default: assertNever(reachability, 'Phase0OriginReachability.kind')
-        }
+  const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
+  let hostsDone = 0
+  await mapOriginsWithConcurrency(origins, async origin => {
+    const outcome = await traceOriginProbe(timeline, origin, () => probeOriginLiveness(params, origin, ledger, timeoutMs))
+    hostsDone += 1
+    observedPathsByOrigin.set(origin, outcome.rootRedirectPaths.map(path => ({ kind: 'root_redirect', path })))
+    rootServiceDescPathsByOrigin.set(origin, outcome.rootServiceDescPaths)
+    if (outcome.kind === 'stopped') {
+      const { reason } = outcome
+      stops.push({ origin, reason })
+      switch (reason) {
+        case 'broker_denied': excludedOrigins.add(origin); break
+        // A spent budget, an open circuit, a rate-limit deferral or an abort says nothing about the origin: it stays live.
+        case 'request_ceiling': case 'circuit_open': case 'throttled': case 'aborted': break
+        default: assertNever(reason, 'Phase0ProbeStopReason')
       }
-      emitStage(params, 'host_fingerprint', `Probed origin liveness for ${origin}.`, counts(), { origin, hostsDone })
-    }, { shouldStop: () => signal.aborted })
-    for (const origin of origins) if (!observedPathsByOrigin.has(origin)) await recordUnstartedProbe(timeline, origin)
-  }
+    } else {
+      const { reachability, requestsUsed } = outcome
+      // Any answered origin (401/403/52x roots, followed foreign redirects) stays reachable for active discovery.
+      switch (reachability.kind) {
+        case 'reachable': break
+        case 'transport_dead':
+          excludedOrigins.add(origin)
+          skippedDeadHosts.push({ origin, reason: reachability.reason, requestsUsed })
+          break
+        default: assertNever(reachability, 'Phase0OriginReachability.kind')
+      }
+    }
+    emitStage(params, 'host_fingerprint', `Probed origin liveness for ${origin}.`, counts(), { origin, hostsDone })
+  }, { shouldStop: () => signal.aborted })
+  for (const origin of origins) if (!observedPathsByOrigin.has(origin)) await recordUnstartedProbe(timeline, origin)
   if (ledger.truncations.length > 0) {
     const label = `Phase-0 hit ${ledger.truncations.length} finite ceiling(s).`
     storage.event(runId, 'phase0.truncation', label, { truncations: ledger.truncations })
@@ -171,8 +169,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   })
   // static rows per TARGET origin (coverage telemetry): a reference attached to a foreign (IdP / API) origin counts for none
   const handoff = (repoSpecRowsByOrigin: Readonly<Record<string, number>>) => ({
-    // Tier 0 sends no live request, so it hands off no origin.
-    liveOrigins: params.tier > 0 ? origins.filter(o => !excludedOrigins.has(o)) : [],
+    liveOrigins: origins.filter(o => !excludedOrigins.has(o)),
     staticRowsByOrigin: Object.fromEntries(origins.map(o =>
       [o, (declared.endpointsByOrigin[o] ?? 0) + (repoSpecRowsByOrigin[o] ?? 0)])),
     prepassRequestsUsed: ledger.requestsUsed,

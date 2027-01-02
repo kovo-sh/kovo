@@ -1,10 +1,8 @@
 /**
- * Proof Kernel — budgeted publicness (`must_be_non_public`) stage (`R3-17`) for every `non_public_required` spec,
- * plus its run-safety-budgeted replay ledger (`prod_readonly`: bounded GET/HEAD only).
+ * Proof Kernel — publicness (`must_be_non_public`) stage (`R3-17`) for every `non_public_required` spec.
  */
 
 import type { OracleSpec } from '../oracle-spec.ts'
-import { isBodilessReadMethod } from '../core/http/method-semantics.ts'
 import { flattenJson } from '../kernel/support/origin-and-body-primitives.ts'
 import { normalizeRequestCarrier } from '../kernel/support/wire-carrier-primitives.ts'
 import type {
@@ -58,30 +56,10 @@ export {
   recarriesProbeDifferentialValue,
 } from '../kernel/support/non-public-wire-stage.ts'
 
-export type PublicnessReplayEnvironmentMode = 'prod_readonly' | 'staging_isolated' | 'ephemeral_lab'
-
 export interface PublicnessAssessment {
   public: boolean
   reason: string
   referenceId?: string
-}
-
-export interface PublicnessReplayTelemetry {
-  readonly allowed: boolean
-  readonly skippedReason:
-    | 'budget_exhausted_run'
-    | 'budget_exhausted_route'
-    | 'prod_readonly_non_read_method'
-    | 'non_read_method'
-    | 'missing_run_id'
-    | 'not_applicable'
-    | null
-  readonly truncated: boolean
-  readonly runCount: number
-  readonly runCap: number
-  readonly routeCount: number
-  readonly routeCap: number
-  readonly environmentMode: PublicnessReplayEnvironmentMode
 }
 
 export interface PublicnessStageInput {
@@ -96,14 +74,6 @@ export interface PublicnessStageInput {
   ) => unknown
   /** Keeps the BFLA role-differential exemption. */
   readonly roleDifferential?: boolean
-  /** Replay budget + environment mode for bounded GET/HEAD checks. */
-  readonly replayBudget?: PublicnessReplayBudgetLedger
-  readonly runId?: string
-  readonly environmentMode?: PublicnessReplayEnvironmentMode
-  /** Unauthenticated replay executor, invoked ONLY when `replayBudget.admit()` allows it (`R3-17` B2b). */
-  readonly replayProbe?: (target: { method: string; route: string }) => ImpactStep | null
-  /** Default `true` with `replayProbe`: a denied replay admit fails closed; `false` allows a transcript-only pass. */
-  readonly failClosedOnReplayDenied?: boolean
 }
 
 export interface PublicnessStageResult {
@@ -114,9 +84,6 @@ export interface PublicnessStageResult {
   readonly specId: string
   readonly reason: string
   readonly referenceId?: string
-  readonly replayExecuted?: boolean
-  readonly replaySkipped?: boolean
-  readonly replayTelemetry?: PublicnessReplayTelemetry
 }
 
 /** Ownership ids bind a principal; `author`/`subject` are display attribution unless email-, canary- or reference-bound. */
@@ -586,169 +553,8 @@ export function assessPublicness(args: {
   return { public: false, reason: '' }
 }
 
-const PUBLICNESS_RUN_CAP_DEFAULT = 64
-const PUBLICNESS_RUN_CAP_CEILING = 512
-const PUBLICNESS_ROUTE_CAP_DEFAULT = 2
-const PUBLICNESS_ROUTE_CAP_CEILING = 8
-const PUBLICNESS_RUN_CAP_ENV_KEY = 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_RUN'
-const PUBLICNESS_ROUTE_CAP_ENV_KEY = 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_ROUTE'
-
-function resolvePureBoundedCap(
-  override: number | undefined,
-  envKey: string,
-  defaultVal: number,
-  ceiling: number,
-  env?: Readonly<Record<string, string | undefined>>,
-): number {
-  const fromOverride =
-    typeof override === 'number' && Number.isFinite(override) ? Math.floor(override) : undefined
-  const rawEnv = env?.[envKey]
-  const fromEnv =
-    rawEnv !== undefined && /^\d+$/.test(rawEnv.trim()) ? Number(rawEnv.trim()) : undefined
-  const chosen = fromOverride ?? fromEnv ?? defaultVal
-  return Math.max(0, Math.min(ceiling, chosen))
-}
-
-/** Per-run, per-route finite publicness replay budget (`R3-17`; pure, Cut C2; `prod_readonly`: bounded GET/HEAD only). */
-export class PublicnessReplayBudgetLedger {
-  private readonly runCounts = new Map<string, number>()
-  private readonly routeCounts = new Map<string, number>()
-  private readonly env?: Readonly<Record<string, string | undefined>> | undefined
-  private readonly maxPerRunOverride?: number | undefined
-  private readonly maxPerRouteOverride?: number | undefined
-
-  constructor(
-    options: {
-      maxPerRun?: number
-      maxPerRoute?: number
-      env?: Readonly<Record<string, string | undefined>>
-    } = {},
-  ) {
-    this.maxPerRunOverride = options.maxPerRun
-    this.maxPerRouteOverride = options.maxPerRoute
-    this.env = options.env
-  }
-
-  private resolveCaps(): { runCap: number; routeCap: number } {
-    return {
-      runCap: resolvePureBoundedCap(
-        this.maxPerRunOverride,
-        PUBLICNESS_RUN_CAP_ENV_KEY,
-        PUBLICNESS_RUN_CAP_DEFAULT,
-        PUBLICNESS_RUN_CAP_CEILING,
-        this.env,
-      ),
-      routeCap: resolvePureBoundedCap(
-        this.maxPerRouteOverride,
-        PUBLICNESS_ROUTE_CAP_ENV_KEY,
-        PUBLICNESS_ROUTE_CAP_DEFAULT,
-        PUBLICNESS_ROUTE_CAP_CEILING,
-        this.env,
-      ),
-    }
-  }
-
-  /** Attempt to admit a single publicness replay request for `(runId, method, route, environmentMode)`. */
-  admit(input: {
-    runId: string
-    method: string
-    route: string
-    environmentMode?: PublicnessReplayEnvironmentMode
-  }): PublicnessReplayTelemetry {
-    const environmentMode: PublicnessReplayEnvironmentMode =
-      input.environmentMode ?? 'prod_readonly'
-    const { runCap, routeCap } = this.resolveCaps()
-    const runKey = input.runId.trim()
-    if (!runKey) {
-      return {
-        allowed: false,
-        skippedReason: 'missing_run_id',
-        truncated: false,
-        runCount: 0,
-        runCap,
-        routeCount: 0,
-        routeCap,
-        environmentMode,
-      }
-    }
-    const routeKey = `${runKey}::${input.route.split('?')[0]!.replace(/\/+$/, '').toLowerCase() || '/'}`
-    const runCount = this.runCounts.get(runKey) ?? 0
-    const routeCount = this.routeCounts.get(routeKey) ?? 0
-
-    if (!isBodilessReadMethod(input.method)) {
-      return {
-        allowed: false,
-        skippedReason:
-          environmentMode === 'prod_readonly' ? 'prod_readonly_non_read_method' : 'non_read_method',
-        truncated: false,
-        runCount,
-        runCap,
-        routeCount,
-        routeCap,
-        environmentMode,
-      }
-    }
-    if (runCount >= runCap) {
-      return {
-        allowed: false,
-        skippedReason: 'budget_exhausted_run',
-        truncated: true,
-        runCount,
-        runCap,
-        routeCount,
-        routeCap,
-        environmentMode,
-      }
-    }
-    if (routeCount >= routeCap) {
-      return {
-        allowed: false,
-        skippedReason: 'budget_exhausted_route',
-        truncated: true,
-        runCount,
-        runCap,
-        routeCount,
-        routeCap,
-        environmentMode,
-      }
-    }
-    this.runCounts.set(runKey, runCount + 1)
-    this.routeCounts.set(routeKey, routeCount + 1)
-    return {
-      allowed: true,
-      skippedReason: null,
-      truncated: false,
-      runCount: runCount + 1,
-      runCap,
-      routeCount: routeCount + 1,
-      routeCap,
-      environmentMode,
-    }
-  }
-
-  getRunUsage(runId: string): number {
-    const key = runId.trim()
-    return key ? (this.runCounts.get(key) ?? 0) : 0
-  }
-
-  delete(runId?: string): void {
-    if (runId === undefined) {
-      this.runCounts.clear()
-      this.routeCounts.clear()
-      return
-    }
-    const key = runId.trim()
-    if (!key) return
-    this.runCounts.delete(key)
-    for (const rk of [...this.routeCounts.keys()]) {
-      if (rk.startsWith(`${key}::`)) this.routeCounts.delete(rk)
-    }
-  }
-}
-
 function checkRecordedStepsPublicness(
   input: PublicnessStageInput,
-  steps: readonly ImpactStep[],
   probe: ImpactStep,
 ): WirePublicness {
   const probeMayBeUnauthenticatedBypass =
@@ -757,7 +563,7 @@ function checkRecordedStepsPublicness(
     input.spec.id === 'impact:signed_url_mint'
   if (!probeMayBeUnauthenticatedBypass) {
     const core = assessPublicness({
-      steps,
+      steps: input.steps,
       probe,
       canaryMarkers: input.canaryMarkers,
       matchCanary: input.matchCanary,
@@ -770,12 +576,12 @@ function checkRecordedStepsPublicness(
       }
     }
   }
-  return assessRecordedWirePublicness(input.spec, steps, probe)
+  return assessRecordedWirePublicness(input.spec, input.steps, probe)
 }
 
 /**
  * `must_be_non_public` stage (`R3-17`) for every `non_public_required` spec (authorization, bfla, disclosure,
- * signed_url_mint, auth_bypass, v8 tenancy/revocation/scope-replay/pivot). Fails closed without a 2xx probe or on denied replay.
+ * signed_url_mint, auth_bypass, v8 tenancy/revocation/scope-replay/pivot). Fails closed without a 2xx probe.
  */
 export function evaluateMustBeNonPublicStage(input: PublicnessStageInput): PublicnessStageResult {
   if (!specRequiresNonPublic(input.spec)) {
@@ -802,48 +608,8 @@ export function evaluateMustBeNonPublicStage(input: PublicnessStageInput): Publi
     }
   }
 
-  let replayTelemetry: PublicnessReplayTelemetry | undefined
-  let replayExecuted = false
-  let replaySkipped = false
-  let evaluatedSteps: readonly ImpactStep[] = input.steps
-
-  if (input.replayBudget && (input.replayProbe || input.runId)) {
-    replayTelemetry = input.replayBudget.admit({
-      runId: input.runId ?? '',
-      method: probe.method,
-      route: probe.route ?? probe.pathAndQuery ?? '/',
-      environmentMode: input.environmentMode ?? 'prod_readonly',
-    })
-    if (!replayTelemetry.allowed) {
-      replaySkipped = true
-      const failClosedOnDenied = input.failClosedOnReplayDenied ?? Boolean(input.replayProbe)
-      if (failClosedOnDenied) {
-        return {
-          required: true,
-          executed: true,
-          passed: false,
-          public: false,
-          specId: input.spec.id,
-          reason: `${input.spec.id} rejected (must_be_non_public): active publicness replay denied (${replayTelemetry.skippedReason ?? 'budget_denied'}).`,
-          replayExecuted: false,
-          replaySkipped: true,
-          replayTelemetry,
-        }
-      }
-    } else if (input.replayProbe) {
-      const replayedStep = input.replayProbe({
-        method: probe.method,
-        route: probe.route ?? probe.pathAndQuery ?? '/',
-      })
-      replayExecuted = true
-      if (replayedStep) {
-        evaluatedSteps = [...input.steps, replayedStep]
-      }
-    }
-  }
-
   if (!input.roleDifferential) {
-    const verdict = checkRecordedStepsPublicness(input, evaluatedSteps, probe)
+    const verdict = checkRecordedStepsPublicness(input, probe)
     if (verdict.public) {
       return {
         required: true,
@@ -853,7 +619,6 @@ export function evaluateMustBeNonPublicStage(input: PublicnessStageInput): Publi
         specId: input.spec.id,
         reason: verdict.reason,
         ...(verdict.referenceId ? { referenceId: verdict.referenceId } : {}),
-        ...(replayTelemetry ? { replayExecuted, replaySkipped, replayTelemetry } : {}),
       }
     }
   }
@@ -864,9 +629,6 @@ export function evaluateMustBeNonPublicStage(input: PublicnessStageInput): Publi
     passed: true,
     public: false,
     specId: input.spec.id,
-    reason: replaySkipped
-      ? `Non-publicness stage passed on recorded transcript (active replay skipped: ${replayTelemetry?.skippedReason ?? 'denied'}).`
-      : 'Non-publicness stage passed.',
-    ...(replayTelemetry ? { replayExecuted, replaySkipped, replayTelemetry } : {}),
+    reason: 'Non-publicness stage passed.',
   }
 }

@@ -161,6 +161,7 @@ export interface AntiForgeryReplayPlane {
  * CSRF custody ({@link foreignCarrierOf}). No token name is ever classified. An unarmed jar keeps the replay plane as is
  * (a session-less token may still validate, and an absent one is never a cleaner control: stripping it there turns a
  * public write's `200` into a token `403` that would pass as a boundary, `tests/link5-flagless-prove-universal-intent.test.ts`).
+ * Keeping a foreign token that way is counted (`csrf_surface_unarmed.foreign_token_kept`).
  * A settling round, flagless included, always warms that jar before an unsafe control. Shared by the post-probe
  * isolated control and every pre-probe anonymous arm the host dispatches on the `control` jar
  * (`prove-host-dispatch.ts`).
@@ -173,7 +174,11 @@ export async function withoutForeignAntiForgery(
   count: (name: string) => void,
 ): Promise<AntiForgeryReplayPlane> {
   const surface = await csrfSurfaceOutcomeOf(state, origin, dial)
-  if (surface?.kind !== 'acquired') return plane
+  if (surface?.kind !== 'acquired') {
+    if (presentsForeignAntiForgery(state, plane))
+      count('coding_prove.auto_armer.csrf_surface_unarmed.foreign_token_kept')
+    return plane
+  }
   const foreign = foreignCarrierOf(state)
   const kept = Object.entries(plane.headers).filter(
     ([name, value]) =>

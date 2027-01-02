@@ -72,6 +72,7 @@ async function diffRound(controlId: string, probeId: string) {
     view: ex => ex.exchangeId,
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
+    isBlindExecHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},

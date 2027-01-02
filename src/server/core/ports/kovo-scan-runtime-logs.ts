@@ -13,6 +13,7 @@ export type TargetLogCursor = string
 
 export type TargetLogUnavailableReason =
   | 'proof_round'
+  | 'lab_copy_round'
   | 'no_lab_target'
   | 'sanitizer_unavailable'
   | 'log_driver_none'

@@ -53,7 +53,6 @@ export interface BackendCapabilitySnapshot {
   approvalBinders: {
     grantBinders: string[]
     brokerReauthWired: boolean
-    tier3CoordinatorWired: boolean
     stateChangeLedgerWired: boolean
   }
 }
@@ -162,7 +161,6 @@ async function emitBackendSnapshot(
 
     const internals = execution as unknown as {
       verifier: { backendSupportsVerifyScript(): boolean }
-      tier3Approvals: unknown
       stateChangeApprovals: unknown
       buildGrant: (
         job: { assignment: Assignment; origins: Set<string>; controller: AbortController },
@@ -190,7 +188,6 @@ async function emitBackendSnapshot(
       projectId: project.id,
       goal: 'Snapshot composition-root capability manifest',
       capabilityTier: 3,
-      approvalPolicy: 'strict',
       maxRpsPerOrigin: 5,
     } as Parameters<Store['createRun']>[0])
     storage.command(runCommand.parse({ requestId: randomUUID(), runId, action: 'discover', consent: true }))
@@ -214,7 +211,6 @@ async function emitBackendSnapshot(
 
     const grantRecord = grant as unknown as Record<string, unknown>
     const binderKeys = [
-      'approvalPolicy',
       'audit',
       'canRead',
       'getMaxRpsPerOrigin',
@@ -238,7 +234,6 @@ async function emitBackendSnapshot(
       approvalBinders: {
         grantBinders: binderKeys,
         brokerReauthWired: typeof reauthHandler === 'function',
-        tier3CoordinatorWired: Boolean(internals.tier3Approvals),
         stateChangeLedgerWired: Boolean(internals.stateChangeApprovals),
       },
     }
@@ -295,7 +290,7 @@ export function diffCapabilityManifests(expected: CapabilityManifest, actual: Ca
     diffStringList(`${profile}.oracleFamilies.singleHopRules`, exp.oracleFamilies.singleHopRules, act.oracleFamilies.singleHopRules, diff)
     diffStringList(`${profile}.oracleFamilies.v8Families`, exp.oracleFamilies.v8Families, act.oracleFamilies.v8Families, diff)
     diffStringList(`${profile}.approvalBinders.grantBinders`, exp.approvalBinders.grantBinders, act.approvalBinders.grantBinders, diff)
-    for (const flag of ['brokerReauthWired', 'tier3CoordinatorWired', 'stateChangeLedgerWired'] as const) {
+    for (const flag of ['brokerReauthWired', 'stateChangeLedgerWired'] as const) {
       if (exp.approvalBinders[flag] !== act.approvalBinders[flag]) {
         if (exp.approvalBinders[flag] && !act.approvalBinders[flag]) {
           diff.removed.push(`${profile}.approvalBinders.${flag}`)
@@ -368,9 +363,8 @@ test('Terminal oracle families and approval binders are complete and aligned', a
     assert.deepEqual(snap.oracleFamilies.v8Families, [...REGISTERED_V8_ORACLE_FAMILIES].sort())
     assert.deepEqual(snap.oracleFamilies.singleHopRules, [...SINGLE_HOP_ORACLE_RULES].sort())
     assert.equal(snap.approvalBinders.brokerReauthWired, true)
-    assert.equal(snap.approvalBinders.tier3CoordinatorWired, true)
     assert.equal(snap.approvalBinders.stateChangeLedgerWired, true)
-    for (const requiredBinder of ['approvalPolicy', 'canRead', 'isStateChangeApproved', 'scopePolicy']) {
+    for (const requiredBinder of ['canRead', 'isStateChangeApproved', 'scopePolicy']) {
       assert.ok(snap.approvalBinders.grantBinders.includes(requiredBinder), `${profile}: grant missing ${requiredBinder}`)
     }
   }

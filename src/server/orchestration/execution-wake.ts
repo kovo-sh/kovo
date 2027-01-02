@@ -29,6 +29,7 @@ import {
   currentCoordinator,
   requireRunIntake,
   requireRunTargets,
+  retiredModeRefusal,
   RunIntakeRefusedError,
 } from './execution-grants.ts'
 import {
@@ -280,7 +281,14 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
     .workerList(run.id)
     .filter(w => w.phase === 'retest' && w.status === 'queued')
   // A retest asks only approved origins, and needs no source. Its run has ended: a refusal fails the retest alone.
-  const refusal = scanTargetRefusal(approvedOriginsSet(run))
+  const retiredMode = retiredModeRefusal(run)
+  const outside = scanTargetRefusal(approvedOriginsSet(run))
+  const refusal =
+    retiredMode !== null
+      ? ({ code: 'mode_retired', message: retiredMode } as const)
+      : outside !== null
+        ? ({ code: 'target_not_local_lab', message: outside } as const)
+        : null
   for (const worker of retests) {
     if (ctx.active.has(worker.id)) continue
     if (refusal === null) startRetestWorker(ctx, run, worker)
@@ -288,13 +296,18 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
   }
 }
 
-function refuseRetest(ctx: ExecutionContext, run: Run, worker: Assignment, refusal: string): void {
+function refuseRetest(
+  ctx: ExecutionContext,
+  run: Run,
+  worker: Assignment,
+  { code, message }: Readonly<Pick<RunIntakeRefusedError, 'code' | 'message'>>,
+): void {
   ctx.storage.transaction(() => {
-    const failed = ctx.storage.sendWorker(worker.id, OnWorker.Fail(), { outcome: refusal })
+    const failed = ctx.storage.sendWorker(worker.id, OnWorker.Fail(), { outcome: message })
     if (!failed.ok) return
-    ctx.storage.event(run.id, 'retest.failed', `Verify Fix retest failed: ${refusal}`, {
+    ctx.storage.event(run.id, 'retest.failed', `Verify Fix retest failed: ${message}`, {
       assignmentId: worker.id,
-      code: 'target_not_local_lab',
+      code,
     })
   })
 }

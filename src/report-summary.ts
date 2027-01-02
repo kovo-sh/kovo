@@ -206,12 +206,13 @@ export function buildProvenanceReport(findings: readonly (Finding & FindingProve
 }
 
 
-export function capabilityTierLabel(tier: CapabilityTier): string {
+/** A run an older Kovo stored in its offline mode names no tier that is left. */
+export function capabilityTierLabel(tier: number): string {
   switch (tier) {
-    case 0: return 'Offline Review'
     case 1: return 'Read-Only Scan'
     case 2: return 'Authenticated Testing'
     case 3: return 'Active Testing'
+    default: return 'Retired mode'
   }
 }
 

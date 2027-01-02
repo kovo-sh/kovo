@@ -71,7 +71,6 @@ import { routeEveryHop } from './wire-tap-native-hops.ts'
 import { assembleProbeVisitResult, captureProbeSnapshot } from './scoped-browser-probe-snapshot.ts'
 import type { VerifiedTraceSinkBuilder } from './scoped-browser-probe-snapshot.ts'
 import {
-  assertBrowserTierEnabled,
   boundedVisitActions,
   resolveVisitTimeoutMs,
   validateSameSiteFetch,
@@ -239,7 +238,7 @@ export function captureConsoleMessages(
 /** Validate a one-shot visit before any browser context opens; returns the normalized target. */
 function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitRequest, grant: Grant) {
   const { hasDestructiveInput } = host.helpers
-  const tier = assertBrowserTierEnabled(grant)
+  const tier = grant.tier ?? 1
   const { initialOrigin, targetUrl } = validateVisitTarget(req, grant, hasDestructiveInput)
   if (req.selector !== undefined) validateSafeSelector(req.selector, initialOrigin, grant)
   if (
@@ -326,7 +325,7 @@ export async function runIsolatedVisit(
   const wsTap = new BrowserWsVisitLedger(
     observation =>
       secondOrderStorage?.event(
-        req.runId ?? null,
+        req.runId,
         'browser.ws.frames_observed',
         'Browser WebSocket frames observed.',
         {
@@ -337,7 +336,8 @@ export async function runIsolatedVisit(
     browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
 
-  const { session, sessionGroupRole, runId, assignmentId } = req
+  const { session, sessionGroupRole, assignmentId } = req
+  const runId = req.runId ?? undefined
   const seed = pageSeedOf(host.broker, grant, {
     ...{ persona: req.persona, requestGuard: req.requestGuard },
     scope: { session, sessionGroupRole, runId, assignmentId, forkDial },
@@ -370,7 +370,7 @@ export async function runIsolatedVisit(
         gate: new PassiveSubresourceGate({
           ...{ grant, allowLocalLab, ledger: subresources },
           assetScope: () => host.assetScopeFor(req),
-          pins: host.subresourcePins.valueFor(grant, req.runId),
+          pins: host.subresourcePins.valueFor(grant, runId),
           refuse: url => {
             const { origin } = new URL(url)
             grant.audit('denied', origin)
@@ -491,7 +491,7 @@ export async function runIsolatedVisit(
           session: req.session,
           sessionGroupRole: req.sessionGroupRole,
           csrfBind: req.csrfBind,
-          runId: req.runId,
+          runId,
           assignmentId: req.assignmentId,
           traceId: req.traceId,
           forkDial,
@@ -585,7 +585,7 @@ export async function runIsolatedVisit(
     // Passive diagnostic only: a nonce-bearing dialog is logged, never attested; no script listener, so host-dismissed.
     attachPassiveDialogObserver(page, {
       nonces: () => [attestor.nonce],
-      onNonceSeen: seen => recordDialogNonceSeen(secondOrderStorage, req.runId ?? null, seen),
+      onNonceSeen: seen => recordDialogNonceSeen(secondOrderStorage, req.runId, seen),
       onListenerError: reportDialogSettleFailure,
     })
     captureConsoleMessages(
@@ -640,7 +640,7 @@ export async function runIsolatedVisit(
       runtimeSecrets: [...secrets, ...host.broker.getRegisteredSecrets()],
       origin: initialOrigin,
       initialHref: targetUrl.href,
-      identity: { runId: req.runId, assignmentId: req.assignmentId, persona: req.persona },
+      identity: { runId, assignmentId: req.assignmentId, persona: req.persona },
       secondOrderStorage,
       canaryToken,
       status: () => (navResponse ? navResponse.status() : (exchanges[0]?.status ?? null)),

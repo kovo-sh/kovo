@@ -95,7 +95,7 @@ function engineOf(file: string, lab: Lab) {
       if (argv[0] === 'ps') {
         if (++seen.listings === lab.failedListing)
           throw new Error('error during connect: container engine did not respond')
-        return lab.auxiliary === 'none' ? `${APP}\n` : `${APP}\n${AUX}\n`
+        return lab.auxiliary === 'none' ? `${APP} app \n` : `${APP} app \n${AUX} metrics-db \n`
       }
       if (argv[0] === 'inspect') {
         const isAux = argv.at(-1) === AUX
@@ -236,7 +236,7 @@ describe('an auxiliary database that never answers, beside the verified app data
     })
     const canary = (plaintext: string) => ({ owner: 'principal_a', plaintext })
     const locate = (...of: string[]) =>
-      port.locate(of.map(canary), { personas: [] }, AbortSignal.timeout(5_000), 'one')
+      port.locate(of.map(canary), { personas: [] }, AbortSignal.timeout(5_000))
     const held = { kind: 'row', table: 'notes', pk: '7141', plantIndex: 0 }
     assert.deepEqual(await locate(CANARY), [held])
     assert.deepEqual(await locate(CANARY), [held])
@@ -262,7 +262,6 @@ describe('an auxiliary database that never answers, beside the verified app data
           [{ owner: 'principal_a', plaintext: CANARY }],
           { personas: [] },
           AbortSignal.timeout(5_000),
-          'one',
         )
       )[0]
     assert.deepEqual(await locate(), { kind: 'refused', reason: 'row_absent' })

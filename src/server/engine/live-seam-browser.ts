@@ -49,7 +49,7 @@ export type PersonaCrossOriginReader = (
 
 /**
  * The run `ScopedBrowser`'s cross-site CORS read, on the same grant narrowed to the approved origins as
- * {@link bindLiveSeamBrowser}: each read rides `ScopedBrowser.runCrossOriginRead` (owner teardown + Tier 0 guard).
+ * {@link bindLiveSeamBrowser}: each read rides `ScopedBrowser.runCrossOriginRead` (owner teardown).
  */
 export function bindLiveSeamCrossOriginRead(
   browser: ScopedBrowser | null,

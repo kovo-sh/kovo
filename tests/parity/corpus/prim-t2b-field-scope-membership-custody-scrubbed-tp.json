@@ -2,7 +2,7 @@
   "id": "prim-t2b-field-scope-membership-custody-scrubbed-tp",
   "side": "tp",
   "archetype": "prim-t2b-field-scope-membership-custody-scrubbed-tp",
-  "description": "PRIM-T2B: the list-narrowing membership TP as the live prove host records it: every credentialed exchange carries sealed broker custody (distinct per-persona HMAC atoms) and a scrubbed credential header plane. Owner vs outsider distinctness reads the custody atoms, so the witness still confirms.",
+  "description": "PRIM-T2B: the list-narrowing membership TP as the live prove host records it: every credentialed exchange carries sealed broker custody (distinct per-persona HMAC atoms) and a scrubbed credential header plane. Owner vs outsider distinctness reads the custody atoms, so the witness still confirms. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts",
@@ -32,7 +32,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {

@@ -1,59 +1,14 @@
 /**
- * Finding persistence helpers for inline verification (split from `exec-verify.ts`): replay receipt
- * artifacts, the single non-confirmed demotion path with superseded-dependent restoration, and
+ * Finding persistence helpers for inline verification (split from `exec-verify.ts`): the single non-confirmed demotion path with superseded-dependent restoration, and
  * baseline-check finding records.
  */
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
-import type { Candidate, Finding, VerificationTier } from '../../../domain.ts'
-import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
+import type { Candidate, Finding } from '../../../domain.ts'
 import { planRestoredChainRededup } from '../../core/dedup/index.ts'
 import type { EvidenceReview } from '../../evidence-checks.ts'
-import type { NamedSecret } from '../../redact.ts'
 import { findings } from '../../storage/schema.ts'
-import type { Assignment, ReplaySpecRow, Run, Store } from '../../store.ts'
-import type { ReplayVerificationResult } from '../replay/replay-verifier.ts'
-
-export function addReplayReceiptArtifact(
-  storage: Store,
-  run: Run,
-  assignment: Assignment,
-  title: string,
-  specRow: ReplaySpecRow,
-  spec: DeclarativeReplaySpec,
-  finalStatus: string,
-  verificationTier: VerificationTier | undefined,
-  result: ReplayVerificationResult,
-  secrets: readonly NamedSecret[],
-) {
-  return storage.addArtifact(
-    run,
-    assignment,
-    'replay',
-    title,
-    JSON.stringify(
-      {
-        replaySpecId: specRow.id,
-        specSha256: specRow.specSha256,
-        kind: spec.kind,
-        origin: spec.origin,
-        verdict: finalStatus,
-        verificationTier: verificationTier ?? null,
-        outcome: result.outcome,
-        exchangeIds: result.exchangeIds,
-        sourceOrigins: specRow.sourceOrigins,
-        evidenceSha256: result.evidenceSha256,
-        evidencePayload: result.evidencePayload,
-        receipt: result.receipt?.verification ?? null,
-        receiptArtifact: result.receipt?.receipt ?? null,
-      },
-      null,
-      2,
-    ),
-    'replay:' + specRow.id,
-    secrets,
-  )
-}
+import type { Run, Store } from '../../store.ts'
 
 /**
  * R3-H-13: Restore any findings previously superseded by `findingId` whenever `findingId` transitions to a non-confirmed status;

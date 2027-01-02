@@ -215,22 +215,62 @@ const requestNamesOf = (f: KisFact): readonly NamedValue[] => [
 ]
 
 /**
- * Every value the answer of `f` shows. A bare id a write answers is of what it made there (`POST /comments`). A page names
- * no field, so nothing says what a text on it refers to.
+ * What an answer names. `unread`: part of it was never read, so it may name anything besides what it still shows
+ * (`shown`). `cut_off`: the host kept or walked only its start; `undecodable`: its bytes are no text the host reads.
  */
-const answerNamesOf = perFact((f): readonly NamedValue[] => {
+type AnswerNames =
+  | { readonly kind: 'read'; readonly names: readonly NamedValue[] }
+  | {
+      readonly kind: 'unread'
+      readonly why: 'cut_off' | 'undecodable'
+      readonly shown: readonly NamedValue[]
+    }
+
+/**
+ * Whether the body of `f`, kept whole, was all read as text: a binary one only through an export codec, whose leaves carry a
+ * `!` key. A body of no bytes is. A text with U+FFFD in it stands for bytes that were no text.
+ */
+function isDecodedWhole(f: KisFact, leaves: ReadonlyMap<string, string>): boolean {
+  if (f.responseBinary === undefined) return !(f.responseBody ?? '').includes('\uFFFD')
+  return f.responseBinary.bodyBase64 === '' || [...leaves.keys()].some(key => key.startsWith('!'))
+}
+
+/**
+ * Every value the answer of `f` shows. A bare id a write answers is of what it made there (`POST /comments`). A page names
+ * no field, so nothing says what a text on it refers to. An answer without a leaf that was read whole (no content, `[]`,
+ * `{"ok":true}`) names nothing.
+ */
+const answerNamesOf = perFact((f): AnswerNames => {
   const answer = responseLeavesOf(f)
+  const isCut = carriesBrokerCutMark(f.responseHeaders)
+  const namesOf = (names: readonly NamedValue[], isWhole: boolean): AnswerNames => {
+    if (isCut) return { kind: 'unread', why: 'cut_off', shown: names }
+    return isWhole ? { kind: 'read', names } : { kind: 'unread', why: 'undecodable', shown: names }
+  }
   switch (answer.kind) {
     case 'json': {
       const made: Referent = { ...pathNamesOf(f).bareId, reading: 'stated' }
-      return [...answer.leaves].map(([path, value]) => namedAt(f, path, value, made))
+      const names = [...answer.leaves].map(([path, value]) => namedAt(f, path, value, made))
+      return namesOf(names, true)
     }
-    case 'markup':
-      return [...answer.leaves.values()].map(value => ({ value, ...UNNAMED }))
+    case 'markup': {
+      const names = [...answer.leaves.values()].map(value => ({ value, ...UNNAMED }))
+      return namesOf(names, isDecodedWhole(f, answer.leaves))
+    }
+    case 'undecodable':
+      return namesOf([], isDecodedWhole(f, new Map()))
+    case 'truncated':
+      return { kind: 'unread', why: 'cut_off', shown: [] }
     default:
-      return []
+      return assertNever(answer, 'ResponseLeaves')
   }
 })
+
+/** The unread part of the answer of `f`, a served state change, may name anything (`AnswerNames`). */
+const mayNameUnread = (f: KisFact): boolean =>
+  answerNamesOf(f).kind === 'unread' &&
+  statusMayHaveLanded(f.status) &&
+  (!decodedRequestOf(f).isReadOperation || f.isShareOrGrantMutation === true)
 
 const singularOf = (name: string): string => (name.endsWith('s') ? name.slice(0, -1) : name)
 
@@ -328,50 +368,12 @@ export function sentIdTieOf(
 
 /** Whether a recorded exchange names, targets or returns the probe's actor, respectively an id the probe names. */
 export interface ProbeReach {
+  /** On doubt `true`, as `object`: a served write whose answer was not read whole may name the actor. */
   readonly actor: (f: KisFact) => boolean
-  /** On doubt `true`: for a veto or a row to show, never to credit an effect. */
+  /** On doubt (an answer not read whole included) `true`: for a veto or a row to show, never to credit an effect. */
   readonly object: (f: KisFact) => boolean
-  /** The wire itself says so (`ObjectTie`): for crediting an effect. */
+  /** The wire itself says so (`ObjectTie`): for crediting an effect, so never by an answer not read whole. */
   readonly statedObject: (f: KisFact) => boolean
-  /** All that `f` shares with the probe is the id of a scope both were sent under (`sharesOnlyScopeOf`). */
-  readonly onlyScope: (f: KisFact) => boolean
-}
-
-/**
- * Whether every value in `shared`, which the write `f` and the probe both name, is the id of a scope the two ran under (the
- * workspace of `POST /filters {"workspaceId":w}` and `GET /reports?workspaceId=w`), never of the record the probe read. The
- * wire shows a scope when each request sent the id as an argument under one id key, and:
- *   - no path word of either request is the kind that key names (`/docs?docId=7` reads the record itself);
- *   - the two paths have no collection in common: neither opens with the other, and no word on both holds records;
- *   - the probe's answer, read whole, never gives the value as the id of anything else.
- * A multiplexed endpoint has one path for every collection, so there the wire does not say. On any doubt `false`.
- */
-function sharesOnlyScopeOf(
-  f: KisFact,
-  probe: KisFact,
-  shared: readonly NamedValue[],
-  words: PathWords,
-): boolean {
-  if ([f, probe].some(x => decodedRequestOf(x).transport !== 'rest')) return false
-  if (carriesBrokerCutMark(probe.responseHeaders)) return false
-  if (responseLeavesOf(probe).kind === 'truncated') return false
-  const [written, probed] = [f, probe].map(x => pathNamesOf(x).collections.map(singularOf))
-  const opensWith = (path: readonly string[], head: readonly string[]): boolean =>
-    head.every((word, i) => word === path[i])
-  if (opensWith(written!, probed!) || opensWith(probed!, written!)) return false
-  if (written!.some(word => probed!.includes(word) && words.holding.has(word))) return false
-  const isScope = (value: string): boolean => {
-    const holding = (names: readonly NamedValue[]) => names.filter(n => n.value === value)
-    const sent = [f, probe].map(x => holding(requestNamesOf(x)))
-    const kind = sent[1]![0]?.referent ?? null
-    if (kind === null || sent.some(names => names.length === 0)) return false
-    return (
-      sent.flat().every(n => n.reading === 'id_key' && n.referent === kind) &&
-      [f, probe].flatMap(x => holding(answerNamesOf(x))).every(n => n.referent === kind) &&
-      !namesAgree([singularOf(kind)], [...written!, ...probed!])
-    )
-  }
-  return shared.length > 0 && shared.every(({ value }) => isScope(value))
 }
 
 /**
@@ -390,24 +392,28 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
     ),
   )
   const probed = Map.groupBy(requestNamesOf(probe), ({ value }) => value)
-  const namedBy = (f: KisFact): readonly NamedValue[] => [...requestNamesOf(f), ...answerNamesOf(f)]
-  const sharedBy = (f: KisFact) => namedBy(f).filter(({ value }) => probed.has(value))
-  const tieOf = (f: KisFact): ObjectTie => {
+  /** What the answer of `f` names; `shown`: what one not read whole still shows as well. */
+  const answeredBy = (f: KisFact, unread: 'shown' | 'left_out'): readonly NamedValue[] => {
+    const answer = answerNamesOf(f)
+    if (answer.kind === 'read') return answer.names
+    return unread === 'shown' ? answer.shown : []
+  }
+  const tieOf = (f: KisFact, unread: 'shown' | 'left_out'): ObjectTie => {
     if (targets(f, v => probed.has(v))) return 'stated'
-    const shared = sharedBy(f)
+    const named = [...requestNamesOf(f), ...answeredBy(f, unread)]
+    const shared = named.filter(({ value }) => probed.has(value))
     if (shared.length === 0) return 'none'
     const words = pathWordsOf([...snapshot.facts, f])
     const ties = shared.flatMap(a => (probed.get(a.value) ?? []).map(b => objectTieOf(a, b, words)))
     return strongestOf(ties)
   }
+  const namesActor = (f: KisFact): boolean =>
+    targets(f, v => actorIds.has(v)) ||
+    [...requestNamesOf(f), ...answeredBy(f, 'shown')].some(({ value }) => actorIds.has(value))
   return {
-    actor: f =>
-      targets(f, v => actorIds.has(v)) || namedBy(f).some(({ value }) => actorIds.has(value)),
-    object: f => tieOf(f) !== 'none',
-    statedObject: f => tieOf(f) === 'stated',
-    onlyScope: f =>
-      !targets(f, v => probed.has(v)) &&
-      sharesOnlyScopeOf(f, probe, sharedBy(f), pathWordsOf([...snapshot.facts, f])),
+    actor: f => namesActor(f) || mayNameUnread(f),
+    object: f => tieOf(f, 'shown') !== 'none' || mayNameUnread(f),
+    statedObject: f => tieOf(f, 'left_out') === 'stated',
   }
 }
 

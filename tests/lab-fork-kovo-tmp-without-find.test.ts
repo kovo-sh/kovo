@@ -61,7 +61,7 @@ async function forkDiscovery(t: TestContext, app: AppService) {
     run: async argv => {
       const gone = missing(argv)
       if (gone !== null) throw new Error(gone)
-      if (argv[0] === 'ps') return `${APP} \n${DB} \n`
+      if (argv[0] === 'ps') return `${APP} app \n${DB} db \n`
       const id = argv.at(-1) === APP ? APP : DB
       if (argv[0] === 'inspect')
         return JSON.stringify([`/${id}`, env[id], '/app', [], {}, tmpfs[id], 'private'])

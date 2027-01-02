@@ -2,7 +2,7 @@
   "id": "r305-renewed-cookie-membership-tp",
   "side": "tp",
   "archetype": "r305-renewed-cookie-membership-tp",
-  "description": "R3-05 confirming TP (field_scope_rls membership, renewed session cookies): the server renewed each persona session cookie once before the round, so no exchange carries a vault value. Each cookie descends from its own persona vault value, so owner and outsider stay two signed-in principals and the masked field still leaks through the list filter.",
+  "description": "R3-05 confirming TP (field_scope_rls membership, renewed session cookies): the server renewed each persona session cookie once before the round, so no exchange carries a vault value. Each cookie descends from its own persona vault value, so owner and outsider stay two signed-in principals and the masked field still leaks through the list filter. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/kernel/support/evidence-binding-types.ts",
@@ -32,7 +32,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {

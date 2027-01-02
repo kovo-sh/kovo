@@ -51,6 +51,7 @@ import { createLabNetworkOnSubnetSlot, labServiceNetworkAliases } from './runtim
 import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
 import type { LabTapStatementLog } from './runtime/lab/lab-tap-statement-log.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
+import { ensureLabHelperImage } from './runtime/lab/lab-image-presence.ts'
 import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
@@ -616,6 +617,7 @@ export class LabRunner extends LabRunnerBase {
       rawProxyImage !== undefined && rawProxyImage !== '' ? rawProxyImage : LAB_PROXY_IMAGE_DEFAULT,
       'lab proxy',
     )
+    await ensureLabHelperImage(this.docker, proxyImage, this.env, params.signal)
     // The sinkhole claims its pinned bridge address before any service container, which then names it with `--dns`.
     await this.wireSensors.arm(this.docker, {
       runId: lab, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,

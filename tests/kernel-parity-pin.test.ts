@@ -92,6 +92,8 @@ interface Exchange {
   wireCredentialProvenance?: WireCredentialProvenance
   /** QA-08B119959: host transcript seq for the proof-receipt replay (default: position; equal = concurrent rank). */
   hostSeq?: number
+  /** Run-wide host order of the exchange (`HydratableEntry.runSentOrder`), signed onto the composite entry. */
+  runSentOrder?: number; runDoneOrder?: number
   /** Broker custody the prove host seals on this exchange; its persona credential header is then scrubbed (C104a). */
   wireAuthCustody?: RawFactExchangeInput['wireAuthCustody']
   /** ABN R6/R7: the broker CSRF binder's sealed pre-redaction wire binding (names only), as the host fact log projects it. */
@@ -229,6 +231,8 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
       ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
       ...clock,
+      ...(ex.runSentOrder !== undefined ? { runSentOrder: ex.runSentOrder } : {}),
+      ...(ex.runDoneOrder !== undefined ? { runDoneOrder: ex.runDoneOrder } : {}),
     }
     entries.push({ ...base, hostSignature: signHostRecord(base, SIGNING_KEY) })
   })

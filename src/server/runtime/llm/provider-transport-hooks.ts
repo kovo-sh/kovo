@@ -104,12 +104,13 @@ function normalizeBeforeRequest(raw: unknown): ProviderBeforeRequestResult {
  */
 export function runProviderBeforeRequestHooks(ctx: ProviderBeforeRequestContext): { headers: Record<string, string>; sessionId?: string } {
   const merged = new Map<string, string>()
-  let sessionId = ctx.sessionId?.trim() || undefined
+  const { sessionId: callerSessionId, ...call } = ctx
+  let sessionId = callerSessionId?.trim() || undefined
   for (const hook of hooks.values()) {
     if (!hook.beforeRequest) continue
     let result: ProviderBeforeRequestResult
     try {
-      result = normalizeBeforeRequest(hook.beforeRequest({ ...ctx, sessionId }))
+      result = normalizeBeforeRequest(hook.beforeRequest({ ...call, ...(sessionId ? { sessionId } : {}) }))
     } catch (error) {
       warnHookFailure(hook.id, 'beforeRequest', error)
       continue

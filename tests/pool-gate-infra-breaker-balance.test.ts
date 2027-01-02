@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { createGateHealthRecorder } from '../scripts/lib/gate-worker-health-evidence.mts'
 import {
   GATE_HEALTH_LEDGER_READ_BYTES,
   appendHealthRows,
@@ -42,7 +43,7 @@ function ledger(t: { after(fn: () => void): void }) {
       readHealthRows(dir, () => {}),
       NOW,
     ).find(b => b.node === 'kovo-test-a')
-  return { record, breaker }
+  return { dir, record, breaker }
 }
 
 test('a pre-enqueue host whose passing shards are recorded never trips on scattered ssh blips', t => {
@@ -75,6 +76,20 @@ test('a failing verdict and a non-host no-verdict write no row', t => {
   assert.equal(record(FAILED, 2), false)
   assert.equal(record(SPAWN, 1), false)
   assert.equal(breaker(), undefined)
+})
+
+test('a gate that passed on a host is one event there: merge-batch evidence adds no second row for it', t => {
+  const { dir, record, breaker } = ledger(t)
+  const logPath = join(dir, 'gate.log')
+  writeFileSync(logPath, 'GATE_PLACEMENT node=kovo-test-a\nGATE_FILE_MS {"tests/x.test.ts":9}\n')
+  const recorder = createGateHealthRecorder({
+    ...{ stateDir: dir, dryRun: false, now: () => NOW, say: () => {} },
+    nodes: () => [],
+  })
+  assert.equal(record(PASS, 0), true)
+  recorder.gate({ host: 'kovo-test-a', sha: 'c'.repeat(40), logPath, unavailable: false })
+  recorder.flush()
+  assert.deepEqual([breaker()?.events, readHealthRows(dir, () => {}).length], [1, 1])
 })
 
 test('two concurrent appends past the read ceiling both survive the compaction (shared state-file lock)', async t => {

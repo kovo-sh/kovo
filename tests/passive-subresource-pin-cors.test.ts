@@ -19,10 +19,10 @@ interface CdnAnswer {
 
 /** Loads one CDN script through one gate; `answer` is the CDN's to a request naming `origin` (`''`: none). */
 function cdnScript(t: TestContext, answer: (origin: string) => CdnAnswer) {
-  const { grant } = realGrant(t, { origins: ['https://app-a.example'], environment: 'public' })
+  const { grant } = realGrant(t, { origins: ['https://app-a.localhost'] })
   const href = 'https://cdn.example/lib.js'
   const ledger = new PassiveSubresourceLedger()
-  ledger.observeDocument('https://app-a.example/', `<script src="${href}"></script>`)
+  ledger.observeDocument('https://app-a.localhost/', `<script src="${href}"></script>`)
   const gate = new PassiveSubresourceGate({
     grant,
     assetScope: () => undefined,
@@ -56,8 +56,8 @@ function cdnScript(t: TestContext, answer: (origin: string) => CdnAnswer) {
 test('a pinned subresource is judged by each request, not by the one that pinned it', async t => {
   const load = cdnScript(t, () => ({ headers: {}, body: 'x' }))
   assert.equal((await load('')).allowed, undefined, 'a no-cors load needs no permission')
-  const refused = (await load('https://app-a.example')).allowed
-  assert.ok(refused !== undefined && refused !== 'https://app-a.example')
+  const refused = (await load('https://app-a.localhost')).allowed
+  assert.ok(refused !== undefined && refused !== 'https://app-a.localhost')
   assert.equal((await load('null')).allowed, refused, 'a sandboxed frame is no reader')
 })
 
@@ -67,7 +67,7 @@ test('each kind of request is pinned to the answer the CDN gave to it', async t 
     headers: origin === '' ? {} : { 'access-control-allow-origin': origin },
     body: `answer ${(answers += 1)}`,
   }))
-  const [appA, appB] = ['https://app-a.example', 'https://app-b.example']
+  const [appA, appB] = ['https://app-a.localhost', 'https://app-b.localhost']
   assert.deepEqual(await load(''), { allowed: undefined, body: 'answer 1', asked: 1 })
   assert.deepEqual(await load(appA), { allowed: appA, body: 'answer 2', asked: 1 })
   assert.deepEqual(await load(appB), { allowed: appB, body: 'answer 3', asked: 1 })

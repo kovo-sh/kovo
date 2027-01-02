@@ -42,6 +42,7 @@ const result = { type: 'result', subtype: 'success', is_error: false, result: 'd
 console.log(JSON.stringify(result))
 `
 
+const PRELOAD = 'tests/helpers/no-forced-disk-writes-preload.mjs'
 const passes = (name: string) => `require('node:test').test('${name}', () => {})\n`
 const FILES: Readonly<Record<string, string>> = {
   'tests/ok.test.cjs': passes('fine'),
@@ -56,6 +57,13 @@ require('node:test').test('nested', () => {
   require('node:assert').doesNotMatch(r.stdout, /${OURS}/)
 })
 `,
+  // A real `fsyncSync` refuses this descriptor.
+  'tests/forced.test.mjs': `
+import { fsyncSync } from 'node:fs'
+import { test } from 'node:test'
+test('asks the disk for nothing', () => fsyncSync(-1))
+`,
+  [PRELOAD]: readFileSync(new URL(`../${PRELOAD}`, import.meta.url), 'utf8'),
   'script.cjs': `console.log(process.argv0, process.argv.slice(2), process.env.KOVO_SESSION_ENV)\n`,
   'scripts/wt-new.sh': '[ "$1" = --reuse ] && shift\nexec git worktree add -q -b "$1" "$2" "$3"\n',
 }
@@ -78,7 +86,7 @@ function session(t: TestContext, given?: string) {
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim()
   if (given === undefined) {
-    for (const dir of ['tests', 'scripts']) mkdirSync(join(repo, dir), { recursive: true })
+    for (const dir of ['tests/helpers', 'scripts']) mkdirSync(join(repo, dir), { recursive: true })
     for (const [rel, text] of Object.entries(FILES)) writeFileSync(join(repo, rel), text)
     git('init', '-q', '-b', 'main')
     git('add', '.')
@@ -160,6 +168,19 @@ test('held', async () => {
     assert.ok(flag.output.includes(OURS), flag.output)
     assert.equal(nested?.status, 0, nested?.output)
     assert.ok(nested.output.includes(OURS), nested.output)
+  })
+
+  test('a .test.mjs file forces nothing onto the disk, in a plain run and in any other one', async t => {
+    const pattern = 'node --test --test-name-pattern=asks tests/forced.test.mjs'
+    const [plain, other, real] = await session(t)
+      .start(['node --test tests/forced.test.mjs', pattern, `KOVO_SESSION_TESTS=off ${pattern}`])
+      .ran()
+    assert.equal(plain?.status, 0, plain?.output)
+    assert.ok(plain.output.includes(OURS), plain.output)
+    assert.equal(other?.status, 0, other?.output)
+    assert.match(other.output, /pass 1/)
+    assert.ok(!other.output.includes(OURS), other.output)
+    assert.equal(real?.status, 1, 'control: the real one is asked')
   })
 
   test('every other command runs unchanged', async t => {

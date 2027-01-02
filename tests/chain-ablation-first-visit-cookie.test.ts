@@ -1,6 +1,6 @@
 /**
- * The ablation decoy of a chain hop is answered first, and its answer may set a cookie. The real hop then rides that cookie, so the
- * two differ in more than the chain value. The app here never reads the `ref`: it answers 403 with a first-visit cookie to whoever
+ * The ablation decoy of a chain is answered before the last read is asked again, and its answer may set a cookie. Were the read to
+ * ride that cookie, the two would differ in more than the chain value. The app here never reads the `ref`: it answers 403 with a first-visit cookie to whoever
  * comes without one, and serves every signed-in caller who has it. Nothing about it is a flaw, so nothing may confirm.
  * Real prove host, `RequestBroker` and kernel over a loopback app. The positive twin: an app that does require the `ref`.
  */
@@ -82,14 +82,12 @@ async function startApp(t: TestContext, ref: 'ignored' | 'required', gated: bool
   return { origin, hits, logins }
 }
 
-/** `consumer` signs in (when it must) and is the expression whose `fetch` sends the chain's second hop. */
+/** `consumer` signs in (when it must) and is the expression whose `fetch` sends the second request. */
 const chainScript = (signIn: string, consumer: string): string => `
 ${signIn}
-kovo.chain()
 const source = await kovo.users.anon.fetch('/api/ref')
-kovo.hop(source)
-const ref = kovo.bindFromHop(source, '/ref')
-kovo.hop(await ${consumer}.fetch('/api/report?token=' + ref))`
+const ref = (await source.json()).ref
+await ${consumer}.fetch('/api/report?token=' + ref)`
 
 const JAR_CHAIN = chainScript(
   `const alice = kovo.users.all.find(u => u.id === 'alice')
@@ -97,7 +95,11 @@ const jar = kovo.jar({ bearer: '/access_token' })
 await jar.fetch('/api/login', { method: 'POST', json: { password: alice.secret('secret') } })`,
   'jar',
 )
-const PERSONA_CHAIN = chainScript('', "kovo.user('alice')")
+/** Alice has been there before, so the script's own read is served and the host has something to ask again. */
+const PERSONA_CHAIN = chainScript(
+  "await kovo.user('alice').fetch('/api/report')",
+  "kovo.user('alice')",
+)
 
 async function prove(t: TestContext, ref: 'ignored' | 'required', script: string, gated = true) {
   const app = await startApp(t, ref, gated)
@@ -123,26 +125,20 @@ describe('a chain ablation decoy whose answer sets a cookie', () => {
     assert.ok(hits.length >= 2)
   })
 
-  it('the real hop carries the cookies its decoy carried', async t => {
-    for (const script of [PERSONA_CHAIN, JAR_CHAIN]) {
-      const { hits } = await prove(t, 'ignored', script)
-      for (let i = 0; i + 1 < hits.length; i += 2)
-        assert.equal(hits[i + 1]!.cookie, hits[i]!.cookie)
-    }
+  it('the decoy and the read asked again carry the cookies of the script', async t => {
+    const ungated = chainScript('', "kovo.user('alice')")
+    const { hits } = await prove(t, 'ignored', ungated, false)
+    const [first, decoy, again, ...rest] = hits
+    assert.deepEqual(rest, [], 'the script, the decoy, then the read again')
+    assert.notEqual(decoy!.ref, first!.ref)
+    assert.equal(decoy!.cookie, first!.issued)
+    assert.equal(again!.cookie, decoy!.cookie)
   })
 
-  it("a later hop rides the cookie the real hop was set, never its decoy's", async t => {
-    const twoReports = `${PERSONA_CHAIN}
-kovo.hop(await kovo.user('alice').fetch('/api/report?token=' + ref))`
-    const run = await prove(t, 'required', twoReports, false)
-    // Between two hops the host asks the report as a made-up account, whose token is nobody's.
-    const hits = run.hits.filter(h => h.authorization === `Bearer ${ALICE}`)
-    assert.ok(hits.length >= 4)
-    const [decoy, hop, laterDecoy, later] = hits
-    assert.equal(decoy!.cookie, undefined)
-    assert.equal(hop!.cookie, undefined)
-    assert.equal(later!.cookie, hop!.issued)
-    assert.equal(laterDecoy!.cookie, later!.cookie)
+  it('a kovo.jar() read is never asked again: its sign-in lives in the script alone', async t => {
+    const { hits, out } = await prove(t, 'required', JAR_CHAIN, false)
+    assert.equal(hits.length, 1)
+    assert.equal(out.confirmed, false)
   })
 
   it('TP twin: an app that requires the ref, and sets a cookie nobody needs, confirms', async t => {

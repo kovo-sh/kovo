@@ -2,7 +2,7 @@
   "id": "r305-renewed-cookie-round3-proof-exchange-tp",
   "side": "tp",
   "archetype": "r305-renewed-cookie-round3-proof-exchange-tp",
-  "description": "R3-05 pins (field_scope_rls, renewed session cookies): a proof that the 404's cookie is the persona's cites the stored identity read, and the leak confirms. The rejecting pin names a blank exchange: that record is malformed, seals nothing and borrows no mask. The outer case is the renewed-session membership leak with no refused read, which carries no proof. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms.",
+  "description": "R3-05 pins (field_scope_rls, renewed session cookies): a proof that the 404's cookie is the persona's cites the stored identity read, and the leak confirms. The rejecting pin names a blank exchange: that record is malformed, seals nothing and borrows no mask. The outer case is the renewed-session membership leak with no refused read, which carries no proof. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/kernel/support/evidence-binding-types.ts",
@@ -32,7 +32,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {
