@@ -1,5 +1,5 @@
 /**
- * The clean twin of a deep link whose query a client-side router renders on load, with no later URL change
+ * The clean twin of a deep link whose query or path segment a client-side router renders on load, with no later URL change
  * (`prove-browser-exec-plain-replay.ts`). The page runs the inert copy of the payload too, so the host replays the
  * probe's URL with a plain value and the untouched kernel judges that render.
  *
@@ -38,8 +38,8 @@ const shell = (sink: 'innerHTML' | 'textContent', extra = '') => `<!doctype html
   ${extra}
 </script>`
 
-/** The `probe` arm alone: it opens `path` + the payload. */
-const scriptOf = (path: string) => `
+/** The `probe` arm opens `path` + the payload + `tail`, after a `control` visit of `control` when one is given. */
+const scriptOf = (path: string, tail = '', control: string | null = null) => `
   const viewer = kovo.user('viewer')
   const n = kovo.mint('browserExecNonce')
   const payload = '<img src=x onerror="__kovoAttestExecution(\\'' + n + '\\')">'
@@ -48,7 +48,8 @@ const scriptOf = (path: string) => `
     await page.goto(url)
     await page.waitForLoadState('networkidle')
   }
-  await kovo.probe(() => open('${path}' + encodeURIComponent(payload)))
+  ${control === null ? '' : `await kovo.control(() => open('${control}'))`}
+  await kovo.probe(() => open('${path}' + encodeURIComponent(payload) + '${tail}'))
 `
 
 const QUERY = '/app/search?tab=all&q='
@@ -76,7 +77,7 @@ describe('plain replay of a deep link rendered on load (real Chromium)', () => {
 
   async function prove(
     t: TestContext,
-    html: string | ((url: URL) => string),
+    html: string | ((url: URL) => string | null),
     script = scriptOf(QUERY),
   ) {
     if (scoped === null) {
@@ -88,8 +89,8 @@ describe('plain replay of a deep link rendered on load (real Chromium)', () => {
       const url = new URL(req.url ?? '/', 'http://app.test')
       const found = url.pathname.startsWith('/app/')
       if (found) loads.push(`${url.pathname}${url.search}`)
-      const body = !found ? '' : typeof html === 'string' ? html : html(url)
-      res.writeHead(found ? 200 : 404, { 'content-type': 'text/html' }).end(body)
+      const body = !found ? null : typeof html === 'string' ? html : html(url)
+      res.writeHead(body === null ? 404 : 200, { 'content-type': 'text/html' }).end(body ?? '')
     })
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
     closers.push(
@@ -168,10 +169,77 @@ describe('plain replay of a deep link rendered on load (real Chromium)', () => {
     assert.deepEqual(r.replays, ['unrun.server_rendered_input'])
   })
 
-  it('an input in the path itself opens no replay: a plain path is another page to the kernel', async t => {
-    const r = await prove(t, shell('innerHTML'), scriptOf('/app/view/'))
+  const VIEW = '/app/view/'
+
+  it('path input, vulnerable: the plain segment is silent in the same document, and the kernel confirms', async t => {
+    const r = await prove(t, shell('innerHTML'), scriptOf(VIEW))
+    if (r === null) return
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.ok(r.counters.includes(WITHHELD), 'the page ran the inert copy too')
+    assert.deepEqual([...new Set(r.replays)], ['sealed'])
+    assert.equal(r.loads.at(-1), `${VIEW}plain`)
+  })
+
+  it('path input, vulnerable: only the input segment is made plain', async t => {
+    const r = await prove(t, shell('innerHTML'), scriptOf(VIEW, '/edit?tab=all'))
+    if (r === null) return
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(r.loads.at(-1), `${VIEW}plain/edit?tab=all`)
+  })
+
+  it('path input, hardened: the router renders the segment as text, and nothing confirms (0 FP)', async t => {
+    const r = await prove(t, shell('textContent'), scriptOf(VIEW))
+    if (r === null) return
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(!r.replays.includes('sealed'))
+  })
+
+  it('path input, both fire: a page that calls the binding on the plain segment is rejected (0 FP)', async t => {
+    const r = await prove(t, shell('innerHTML', "__kovoAttestExecution('own')"), scriptOf(VIEW))
+    if (r === null) return
+    assert.deepEqual(r.verdict, [false, 'clean_twin_fired'], r.dump)
+    assert.deepEqual(r.replays, ['binding_called'])
+  })
+
+  it('path input: a server that sends another document for the plain segment proves no twin (0 FP)', async t => {
+    const other = '<!doctype html><main>a static page</main>'
+    const html = (url: URL) => (url.pathname === `${VIEW}plain` ? other : shell('innerHTML'))
+    const r = await prove(t, html, scriptOf(VIEW))
+    if (r === null) return
+    assert.deepEqual(r.verdict, [false, 'clean_twin_not_same_page'], r.dump)
+  })
+
+  it('path input the server wrote into the page opens no replay (0 FP)', async t => {
+    const html = (url: URL) =>
+      `<!doctype html><main>${decodeURIComponent(url.pathname.slice(VIEW.length))}</main>`
+    const r = await prove(t, html, scriptOf(VIEW))
+    if (r === null) return
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.deepEqual(r.replays, ['unrun.server_rendered_input'])
+  })
+
+  it('an input in the path and the query opens no replay', async t => {
+    const tail = "?q=' + encodeURIComponent(payload) + '"
+    const r = await prove(t, shell('innerHTML'), scriptOf(VIEW, tail))
     if (r === null) return
     assert.deepEqual(r.verdict, [false, 'browser_exec_clean_twin_missing'], r.dump)
     assert.deepEqual(r.replays, ['unrun.input_in_document_path'])
   })
+
+  for (const [label, path, tail, control] of [
+    ['another route prefix', '/app/admin/', '', '/app/public/plain'],
+    ['another segment count', VIEW, '/extra', `${VIEW}plain`],
+  ] as const) {
+    it(`path input: a silent control on ${label} is never the clean twin (0 FP)`, async t => {
+      // One shell renders the third segment of every path, but the probe's own plain path is not served: the script's
+      // control is the only silent render left.
+      const page = shell('innerHTML').replace("route === 'view'", 'route')
+      const html = (url: URL) => (url.pathname === `${path}plain${tail}` ? null : page)
+      const r = await prove(t, html, scriptOf(path, tail, control))
+      if (r === null) return
+      // The host drops a live control off the probe's page; `kernel-browser-path-input-twin` pins the kernel's own reject.
+      assert.deepEqual(r.verdict, [false, 'browser_exec_clean_twin_missing'], r.dump)
+      assert.deepEqual(r.replays, ['unrun.document_off_page'])
+    })
+  }
 })
