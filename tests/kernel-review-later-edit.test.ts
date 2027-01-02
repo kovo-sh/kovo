@@ -49,7 +49,10 @@ function fixture(t: TestContext) {
     const violations = check()
     assert.equal(violations.length, 1, violations.join('\n'))
     assert.match(violations[0]!, LATER)
-    assert.ok(violations[0]!.startsWith(`Kernel edit of ${file} in ${commit.slice(0, 12)}`), violations[0])
+    assert.ok(
+      violations[0]!.startsWith(`Kernel edit of ${file} in ${commit.slice(0, 12)}`),
+      violations[0],
+    )
   }
   branch('agents/a', base)
   edit(ORACLE, REVIEWED)
@@ -66,7 +69,11 @@ test('the merge batch refuses B, which holds A and an unreviewed edit, and lands
   t.after(() => {
     process.env = saved
   })
-  process.env = { ...f.env, KOVO_MANIFEST_REGEN_CMD: '["true"]', KOVO_MANIFEST_CHECK_CMD: '["true"]' }
+  process.env = {
+    ...f.env,
+    KOVO_MANIFEST_REGEN_CMD: '["true"]',
+    KOVO_MANIFEST_CHECK_CMD: '["true"]',
+  }
   const said = t.mock.method(process.stderr, 'write', () => true)
   const batch = async (branches: string[]) => {
     const s = await mb.runMergeBatch(
@@ -149,14 +156,20 @@ test('a kernel file edited or decided by hand in a merge commit is a later edit'
     by()
     return f.commit('merge')
   }
-  f.refusesOnly(OTHER, merge('agents/a', () => f.write(OTHER, 'export const other = 2\n')))
+  f.refusesOnly(
+    OTHER,
+    merge('agents/a', () => f.write(OTHER, 'export const other = 2\n')),
+  )
 
   // Deleted by one reviewed branch, edited by the other: whoever merges them decides.
   f.branch('agents/d', f.base)
   f.git('rm', '-q', OTHER)
   f.commit('fix(kernel): drop')
   f.review('fp-d')
-  f.refusesOnly(OTHER, merge(reviewed, () => {}))
+  f.refusesOnly(
+    OTHER,
+    merge(reviewed, () => {}),
+  )
 })
 
 test('a kernel edit hidden in a merge of three branches is refused', t => {
