@@ -15,11 +15,7 @@ import type {
 import type { LabGateway, LabSignInProvider, LabVendorRoutes } from '../../../domain.ts'
 import { labGatewayOf } from '../../../domain.ts'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
-import {
-  type CanaryRowId,
-  canaryRowIdText,
-  readCanaryRowId,
-} from '../../core/ids/canary-row-id.ts'
+import { type CanaryRowId, canaryRowIdText, readCanaryRowId } from '../../core/ids/canary-row-id.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   brokerExchanges,

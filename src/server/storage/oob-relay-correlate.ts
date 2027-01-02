@@ -40,9 +40,7 @@ export abstract class OobRelayCorrelator extends OobRelayIngest {
       callbacks.push(...this.callbacksForToken(query.token))
     } else if (canaryId) {
       callbacks.push(
-        ...this.repo
-          .callbacksForCanary(canaryId, this.maxCallbacksPerToken)
-          .map(callbackFromRow),
+        ...this.repo.callbacksForCanary(canaryId, this.maxCallbacksPerToken).map(callbackFromRow),
       )
     } else if (query.runId) {
       callbacks.push(
