@@ -1,8 +1,7 @@
 /**
  * TerminalOracleRegistry — Unified host-custody verification boundary over `HostFactLog`.
- * Dispatches single-hop ProofReceipts, 6 v8 multi-hop families, CompositeProofReceipt DAGs, and modern-SaaS oracles.
+ * Dispatches single-hop ProofReceipts, 6 v8 multi-hop families and CompositeProofReceipt DAGs.
  */
-import { createHash } from 'node:crypto'
 import {
   compositeProofReceiptSchema,
   registerDefaultCompositeOracleEvaluator,
@@ -78,15 +77,6 @@ import {
 } from './kernel/support/evidence-binding.ts'
 import { isHttp2xx } from './kernel/fact-graph/predicates.ts'
 import { receiptSchemaUnbuildable } from './kernel/receipts/receipt-unbuildable.ts'
-import { isHostVerifiedExchangeWitness } from './kernel/support/host-exchange-witness.ts'
-import {
-  computeHostExchangeContentDigest,
-  type ModernSaasOracleVerdict,
-} from './kernel/support/modern-saas-custody-bind.ts'
-import {
-  evaluateXffRateLimitBypass,
-  type XffRateLimitBypassInput,
-} from './kernel/oracles/xff-ratelimit-bypass.ts'
 
 export type SingleHopOracleRule = Exclude<ReceiptVerification['rule'], 'none'>
 export const SINGLE_HOP_ORACLE_RULES: readonly SingleHopOracleRule[] = REGISTERED_SINGLE_HOP_RULES
@@ -108,7 +98,6 @@ export type TerminalOraclePointerRef =
       verifySignature?: SignatureVerifier
     }
   | { kind: 'composite'; receipt: CompositeProofReceipt | unknown }
-  | { kind: 'modern_saas'; oracle: 'xff_ratelimit_bypass'; input: XffRateLimitBypassInput }
 
 export interface TerminalOraclePolicyContext {
   signingKey?: string
@@ -140,7 +129,6 @@ export interface TerminalOracleResult {
   readonly singleHop?: ReceiptVerification
   readonly v8Decision?: V8OracleDecision
   readonly composite?: CompositeReceiptVerification
-  readonly modernSaasVerdict?: ModernSaasOracleVerdict
   readonly evidence?: Record<string, unknown>
 }
 
@@ -1142,8 +1130,6 @@ export class TerminalOracleRegistry {
       }
     }
 
-    if (pointerRef.kind === 'modern_saas') return evaluateModernSaasPointerRef(factLog, pointerRef)
-
     if (pointerRef.kind === 'composite') {
       this.assertBoundCompositeEvaluator(policyContext)
       const hostTranscript = factLog.toHostSignedTranscript()
@@ -1185,6 +1171,14 @@ export class TerminalOracleRegistry {
       }
     }
 
+    if (pointerRef.kind !== 'single_hop') {
+      // An untyped pointer: a deleted `modern_saas` oracle, or a kind nobody registered.
+      const { kind, oracle } = pointerRef as { kind?: unknown; oracle?: unknown }
+      throw new UnregisteredTerminalOracleError(
+        `Unregistered terminal oracle pointer kind "${String(kind)}" (oracle "${String(oracle)}"; fail-closed).`,
+      )
+    }
+
     const parsed = proofReceiptSchema.safeParse(pointerRef.receipt)
     if (!parsed.success) return singleHopResult('none', receiptSchemaUnbuildable(parsed.error))
     const receipt = parsed.data,
@@ -1217,157 +1211,6 @@ export class TerminalOracleRegistry {
     }
 
     return singleHopResult(rule, handler(factLog, receipt, hostTranscript, policyContext))
-  }
-}
-
-type CustodyFact = NonNullable<ReturnType<HostFactLog['getExchange']>>
-type CustodyAgree = (claimed: unknown, custody: unknown) => boolean
-/** Oracle input field -> [projection from the recorded HostFactLog exchange, agreement with a pointer-supplied copy]. */
-type CustodyFields = Readonly<Record<string, readonly [(f: CustodyFact) => unknown, CustodyAgree?]>>
-
-const canonJson = (v: unknown): string | undefined =>
-  JSON.stringify(v, (_k, x: unknown) =>
-    isRecord(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x,
-  )
-const canonHeaders = (h: unknown): string =>
-  JSON.stringify(
-    isRecord(h)
-      ? Object.entries(h)
-          .map(([k, v]) => [k.toLowerCase(), String(v)])
-          .sort()
-      : [],
-  )
-const sameCase =
-  (upper = false): CustodyAgree =>
-  (p, c) =>
-    typeof p === 'string' && typeof c === 'string' && normCase(p, upper) === normCase(c, upper)
-const sha256Of = (s: string | null): string =>
-  createHash('sha256')
-    .update(s ?? '', 'utf8')
-    .digest('hex')
-const HEADERS: CustodyFields = {
-  requestHeaders: [f => f.requestHeaders, (p, c) => canonHeaders(p) === canonHeaders(c)],
-  responseHeaders: [f => f.responseHeaders, (p, c) => canonHeaders(p) === canonHeaders(c)],
-}
-const TARGET: CustodyFields = {
-  origin: [f => f.origin, sameCase()],
-  method: [f => f.method, sameCase(true)],
-  status: [f => f.status],
-}
-const ACTOR = [(f: CustodyFact) => f.actor ?? 'anon', sameCase()] as const
-const MODERN_SAAS_CUSTODY = {
-  xff_ratelimit_bypass: {
-    ...TARGET,
-    ...HEADERS,
-    path: [f => f.pathAndQuery],
-    ts: [f => f.timestampMs],
-    // pmr-ed5643612575: host spans drive the oracle's host order + window maths, so they come from custody only.
-    startedAt: [f => f.startedAt],
-    endedAt: [f => f.endedAt],
-    actor: ACTOR,
-    // Whether the socket was private decides the proxy-chain rule, so a pointer can never name its own egress address.
-    egressIp: [f => f.egressIp ?? '', sameCase()],
-    requestBodyHash: [f => sha256Of(f.rawRequestBody), sameCase()],
-  },
-} as const satisfies Record<string, CustodyFields>
-
-function evaluateModernSaasPointerRef(
-  factLog: HostFactLog,
-  pointerRef: Extract<TerminalOraclePointerRef, { kind: 'modern_saas' }>,
-): TerminalOracleResult {
-  const toResult = (verdict: ModernSaasOracleVerdict): TerminalOracleResult => ({
-    confirmed: verdict.confirmed,
-    kind: 'modern_saas',
-    familyOrRule: verdict.oracleId,
-    reason: verdict.reason,
-    modernSaasVerdict: verdict,
-    evidence: { ...verdict.evidence },
-  })
-  const custody: { failure: TerminalOracleResult | null } = { failure: null }
-  const rejectCustody = (
-    rejectedBy: string,
-    reason: string,
-    evidence: Record<string, unknown>,
-  ): null => {
-    custody.failure ??= toResult(
-      Object.freeze({
-        confirmed: false,
-        oracleId: pointerRef.oracle,
-        reason,
-        rejectedBy,
-        missingEvidence: Object.freeze(['host_fact_log_exchange_custody']),
-        evidence: Object.freeze({ ...evidence }),
-      }),
-    )
-    return null
-  }
-  // Every cited exchange is rebuilt from its digest-verified HostFactLog fact: a pointer copy that disagrees with
-  // custody (or names a field custody never recorded) fails closed, and omitted fields are filled from custody.
-  const bind = <T>(role: string, ex: T): T => {
-    if (!isRecord(ex) || !isHostVerifiedExchangeWitness(ex.hostWitness)) return ex
-    const id = ex.hostWitness.signedExchangeId,
-      fact = factLog.getExchange(id)
-    if (!fact)
-      return (
-        rejectCustody(
-          'host_fact_log_missing_exchange',
-          `HostFactLog custody check failed: cited exchange "${id}" (${role}) not present in HostFactLog.`,
-          { role, missingExchangeId: id },
-        ) ?? ex
-      )
-    if (
-      !ex.hostWitness.contentDigest ||
-      ex.hostWitness.contentDigest.toLowerCase() !== computeHostExchangeContentDigest(fact)
-    )
-      return (
-        rejectCustody(
-          'host_fact_log_digest_mismatch',
-          `HostFactLog contentDigest mismatch for exchange "${id}" (${role}); witness does not match recorded host exchange.`,
-          { role, exchangeId: id },
-        ) ?? ex
-      )
-    const bound: Record<string, unknown> = { ...ex }
-    for (const [field, [read, agree]] of Object.entries<
-      readonly [(f: CustodyFact) => unknown, CustodyAgree?]
-    >(MODERN_SAAS_CUSTODY[pointerRef.oracle])) {
-      const value = read(fact),
-        claimed = ex[field]
-      if (
-        claimed != null &&
-        !(agree ? agree(claimed, value) : canonJson(claimed) === canonJson(value))
-      )
-        return (
-          rejectCustody(
-            'host_fact_log_field_mismatch',
-            `HostFactLog field binding mismatch for exchange "${id}" (${role}.${field}).`,
-            { role, exchangeId: id, field },
-          ) ?? ex
-        )
-      bound[field] = value
-    }
-    return bound as T
-  }
-
-  switch (pointerRef.oracle) {
-    case 'xff_ratelimit_bypass': {
-      const xff = pointerRef.input
-      const input = {
-        ...xff,
-        baseline: Array.isArray(xff?.baseline)
-          ? xff.baseline.map((ex, i) => bind(`baseline[${i}]`, ex))
-          : xff?.baseline,
-        spoofed: bind('spoofed', xff?.spoofed),
-        spoofedFollowUp: bind('spoofedFollowUp', xff?.spoofedFollowUp),
-        postSpoofControl: bind('postSpoofControl', xff?.postSpoofControl),
-      }
-      return custody.failure ?? toResult(evaluateXffRateLimitBypass(input))
-    }
-    default: {
-      const badOracle = String((pointerRef as { oracle?: unknown }).oracle)
-      throw new UnregisteredTerminalOracleError(
-        `Unregistered modern_saas oracle "${badOracle}" (fail-closed).`,
-      )
-    }
   }
 }
 

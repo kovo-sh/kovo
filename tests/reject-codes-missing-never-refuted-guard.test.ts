@@ -47,7 +47,6 @@ const AUDITED_ABSENCE_REFUTATIONS: Readonly<Record<string, Audit>> = {
   // C111 k2 Stage E: reached only past a complete, sealed 2xx after-read ordered after the probe (an unsealed /
   // bodiless after-read drops `wire_effect_after_read_unsealed`, inconclusive) — the write genuinely did not persist.
   'tenancy.canary_absent_after_read': 'observed_absence',
-  'xff-ratelimit.missing_ratelimit_policy_quota': 'observed_absence',
   // Caller / script declaration or citation gap (never target evidence visibility).
   'identity-binding.binding_missing': 'declaration_gap',
   'identity-binding.self_read_missing': 'declaration_gap',
@@ -70,13 +69,6 @@ const AUDITED_ABSENCE_REFUTATIONS: Readonly<Record<string, Audit>> = {
   'signed-url.missing_response_json': 'pending_split',
   'signed-url.missing_upload_intent': 'pending_split',
   'tenancy.missing_or_invalid_after_readback': 'pending_split',
-  'xff-ratelimit.missing_or_invalid_control_remaining': 'pending_split',
-  'xff-ratelimit.missing_or_invalid_followup_remaining': 'pending_split',
-  'xff-ratelimit.missing_or_invalid_limit_policy': 'pending_split',
-  'xff-ratelimit.missing_or_invalid_remaining': 'pending_split',
-  'xff-ratelimit.missing_or_invalid_spoofed_remaining': 'pending_split',
-  'xff-ratelimit.missing_or_invalid_spoofed_xff': 'pending_split',
-  'xff-ratelimit.missing_request_body_hash': 'pending_split',
 }
 
 /** Codes this fix moved off `refuted` (n9 / n10 / csrf twin, n11): never a refutation, bare or oracle-prefixed. */

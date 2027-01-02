@@ -2,9 +2,9 @@
  * Rung 1 (<5s, `$0`): a bare `kovo-run --prove` (oracle `universal`) of the XFF rate-limit differential, against an app
  * that sets a new anonymous session cookie on every response. Same unmocked path as `prove-xff-bare-prove-cookie.test.ts`,
  * which covers the declared `--prove xff_ratelimit_bypass` form; here every arm asks for its own pacing with `raw429`.
- *   - vulnerable twin (limiter keyed on `X-Forwarded-For`): must confirm, as the declared form does;
+ *   - vulnerable twin (limiter keyed on `X-Forwarded-For`): goes to policy review, as the declared form does;
  *   - control: the same limiter with one stable cookie, so the rotation is the only difference;
- *   - clean twin (limiter keyed on the socket address): must reject.
+ *   - clean twin (limiter keyed on the socket address): the same outcome; neither ever confirms.
  *
  * A bare round settles only when it marks a `kovo.probe` (`mayJudgeRound`), so the script marks one more login from a
  * third address after the seven arms. The arms alone reject `universal_no_candidate`, whatever the cookie does.
@@ -133,7 +133,7 @@ describe('bare `kovo-run --prove` of the XFF rate-limit differential', () => {
     [UNIVERSAL_PROVE_ORACLE, 'stable'],
     [UNIVERSAL_PROVE_ORACLE, 'rotates'],
   ] as const)
-    it(`vulnerable twin: oracle ${oracle}, anonymous cookie ${cookie}: confirms`, async t => {
+    it(`vulnerable twin: oracle ${oracle}, anonymous cookie ${cookie}: goes to policy review`, async t => {
       const lab = await harness(t, 'keyed_on_xff', cookie)
       const out = await lab.prove(oracle, oracle === UNIVERSAL_PROVE_ORACLE ? MARKED_PROBE : '')
       // The app really is bypassed on the wire, whatever the verdict says.
@@ -141,16 +141,14 @@ describe('bare `kovo-run --prove` of the XFF rate-limit differential', () => {
         lab.posts.slice(0, 7).map(p => p.status),
         BYPASS_STATUSES,
       )
-      assert.equal(out.confirmed, true, JSON.stringify({ out, posts: lab.posts }))
-      const rounds = Object.values(out.receipt ?? {}) as { oracle: string }[]
-      assert.deepEqual(
-        rounds.map(r => r.oracle),
-        ['xff_ratelimit_bypass', 'xff_ratelimit_bypass'],
-      )
+      assert.equal(out.confirmed, false, JSON.stringify({ out, posts: lab.posts }))
+      if (oracle === UNIVERSAL_PROVE_ORACLE)
+        assert.match(out.hint ?? '', /xff_ratelimit_bypass: effect_policy_open/)
+      else assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
 
   for (const cookie of ['stable', 'rotates'] as const)
-    it(`clean twin: a limiter keyed on the socket address rejects, anonymous cookie ${cookie}`, async t => {
+    it(`clean twin: a limiter keyed on the socket address never confirms, anonymous cookie ${cookie}`, async t => {
       const lab = await harness(t, 'keyed_on_socket', cookie)
       const out = await lab.prove(UNIVERSAL_PROVE_ORACLE, MARKED_PROBE)
       assert.deepEqual(
@@ -158,8 +156,9 @@ describe('bare `kovo-run --prove` of the XFF rate-limit differential', () => {
         [302, 302, 429, 429, 429, 429, 429],
       )
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      // The XFF candidate was judged and rejected, not skipped.
-      assert.match(out.hint ?? '', /xff_ratelimit_bypass: xff_/)
+      // The bare round leads with its first candidate's own reject; the XFF candidate settled too, it was not skipped.
+      assert.equal(out.reasonCode, 'missing_arms', JSON.stringify(out))
+      assert.match(out.hint ?? '', /xff_ratelimit_bypass: effect_policy_open/)
     })
 
   it('the seven arms with no marked probe name no candidate, even with a stable cookie', async t => {

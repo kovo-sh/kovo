@@ -55,7 +55,6 @@ import { evaluateSameTenantRefusedThenDone } from './oracles/same-tenant-refused
 import { evaluateSelfRoleGrant } from './oracles/self-role-grant.ts'
 import { evaluateSignedUrlUploadPolicy as rawEvaluateSignedUrlUploadPolicy } from './oracles/signed-url-upload-policy.ts'
 import { evaluateUniversalImpact as rawEvaluateUniversalImpact } from './oracles/universal-impact.ts'
-import { evaluateXffRateLimitBypass as rawEvaluateXffRateLimitBypass } from './oracles/xff-ratelimit-bypass.ts'
 import {
   KERNEL_SPI_VERSION,
   assertSynchronousVerdict,
@@ -173,7 +172,6 @@ export {
   type WireLeafInput,
   type WitnessedWireExchange,
 } from './wire-leaves.ts'
-export * from './oracles/xff-ratelimit-bypass.ts'
 export type {
   CitedDeltaRound,
   CrossTenantAuthzFamily,
@@ -293,9 +291,6 @@ export const settleAuthBypassLedger = (round: Parameters<typeof rawSettleAuthByp
   witnessKernelVerdict(rawSettleAuthBypassLedger(round), 'kernel.settleAuthBypassLedger')
 export const evaluateFlowCanary = (input: Parameters<typeof rawEvaluateFlowCanary>[0]) =>
   witnessKernelVerdict(rawEvaluateFlowCanary(input), 'kernel.evaluateFlowCanary')
-export const evaluateXffRateLimitBypass = (
-  input: Parameters<typeof rawEvaluateXffRateLimitBypass>[0],
-) => witnessKernelVerdict(rawEvaluateXffRateLimitBypass(input), 'kernel.evaluateXffRateLimitBypass')
 // Relayed by `relayCustodyOutcome` (non-authz custody dispatch): compute-expr, query-differential, protocol-state,
 // timing-dose.
 
@@ -355,7 +350,6 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   ) => KernelWitnessedVerdict<TerminalOracleResult>
   readonly classifyTerminalEffect: typeof classifyTerminalEffect
   readonly evaluateSignedUrlUploadPolicy: typeof evaluateSignedUrlUploadPolicy
-  readonly evaluateXffRateLimitBypass: typeof evaluateXffRateLimitBypass
   // C111 W1-E: the 5 authz / RLS facades return a confirmation only as its minted Tier 1 witness.
   readonly evaluateAnonymousPrivateRead: AuthzFacade<typeof evaluateAnonymousPrivateRead>
   readonly evaluateSelfRoleGrant: AuthzFacade<typeof evaluateSelfRoleGrant>
@@ -523,7 +517,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     classifyTerminalEffect: (...args: Parameters<typeof classifyTerminalEffect>) =>
       assertSynchronousVerdict(classifyTerminalEffect(...args), 'kernel.classifyTerminalEffect'),
     evaluateSignedUrlUploadPolicy,
-    evaluateXffRateLimitBypass,
     evaluateAnonymousPrivateRead: (...args: Parameters<typeof evaluateAnonymousPrivateRead>) =>
       witnessAuthzVerdict(
         evaluateAnonymousPrivateRead(...args),

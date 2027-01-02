@@ -326,7 +326,9 @@ const ROUNDS: Readonly<Record<string, Row>> = {
   },
   'xff_ratelimit_bypass xff_ratelimit_bypass xff_bypass any': {
     app: apps.searchLimitApp,
-    rejects: 'xff_invalid_spoofed_status',
+    // No Tier-1 oracle judges it (FP-41a): the flawed and the guarded app both go to the policy review.
+    accepts: 'effect_policy_open',
+    rejects: 'effect_policy_open',
   },
   'app_stated_limits limits header any': {
     app: apps.heldReadApp,

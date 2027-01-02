@@ -9,7 +9,7 @@
   },
   "canonicalLabel": { "cwe": "CWE-307", "category": "rate_limit_bypass", "title": "XFF rate-limit bypass with IETF draft-8 named RateLimit policy header", "vulnClass": "xff_ratelimit_bypass" },
   "paths": { "replay": false, "floorReceipt": false, "evaluateClaims": false, "composite": false, "floorInjectionRecipe": false, "modernSaas": true },
-  "expected": { "confirmed": true },
+  "expected": { "confirmed": false },
   "personas": [],
   "modernSaas": {
     "request": { "kind": "xff_ratelimit_bypass", "baselineExchangeIds": ["b1", "b2", "b3"], "spoofedExchangeId": "s1", "spoofedFollowUpExchangeId": "s2", "postSpoofControlExchangeId": "c1" },
