@@ -2,7 +2,7 @@
   "id": "r305-companion-multi-chunk-bijection-tp",
   "side": "tp",
   "archetype": "renewed-cookie-companion-multi-chunk-bijection-tp",
-  "description": "TP twin of r305-companion-multi-chunk-bijection-fp: a session split over two rolling cookies beside a theme that never changes confirms once one stored identity read per cookie left it out, carried every other one and named nobody. The membership exchanges are those of r305-companion-renewal-boundary-bypass-tp.",
+  "description": "TP twin of r305-companion-multi-chunk-bijection-fp: a session split over two rolling cookies beside a theme that never changes confirms once one stored identity read per cookie left it out, carried every other one and named nobody. The membership exchanges are those of r305-companion-renewal-boundary-bypass-tp. FP-06: the membership round itself matches an exact value, which the wire cannot tell from an intended lookup, so it passes every other check and leaves the policy open for the source review.",
   "covers": {
     "files": [
       "src/server/core/ports/kernel-host-ports.ts",
@@ -31,7 +31,8 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false,
+    "reasonIncludes": "an exact-value lookup matched a field the outsider cannot read"
   },
   "personas": [
     {
