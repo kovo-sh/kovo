@@ -177,6 +177,52 @@ test('real process: queued tickets behind a full train pipeline wait for a train
   borrow('a two-ticket head and one candidate')
 })
 
+test('real process: a ticket an operator holds reserves no cores; once released or beside another ticket they stay reserved', t => {
+  const { pick, writeQueue } = fixture(t)
+  assert.equal(pick('merge-gate', '--lease-pid', String(process.pid)).decision.action, 'place')
+  const hold = (branch: string, untilLanded: string) => ({
+    branch,
+    untilLanded,
+    reason: 'review before landing',
+    at: '2026-12-25T05:00:00Z',
+  })
+  const check = (states: readonly string[], holds: readonly object[], extra: object[] = []) => {
+    writeQueue(JSON.stringify({ ...JSON.parse(queue(states, extra)), holds }))
+    return pick('pre-enqueue-check', '--dry-run')
+  }
+  const held = check(['in_flight', 'queued'], [hold('agents/s1', 'agents/manual-release')])
+  assert.deepEqual([held.decision.action, held.decision.node], ['place', NODE])
+  assert.match(held.stderr, /POOL_GATE_CORE_RESERVE_IDLE .* reason=no_gate_waiting$/m)
+
+  const reserved = (why: string, got: Pick) => {
+    assert.deepEqual(
+      [got.decision.action, got.decision.reason],
+      ['wait', 'gate_cores_reserved'],
+      why,
+    )
+    assert.match(got.stderr, keepLine('train_queued'), why)
+  }
+  reserved(
+    'a second ticket nobody holds can claim a gate',
+    check(['in_flight', 'queued', 'queued'], [hold('agents/s1', 'agents/manual-release')]),
+  )
+  reserved(
+    'the awaited branch landed after the hold was set, so the hold is over',
+    check(
+      ['in_flight', 'queued'],
+      [hold('agents/s1', 'agents/first')],
+      [
+        {
+          branch: 'agents/first',
+          sha: 'e'.repeat(40),
+          state: 'landed',
+          updatedAt: '2026-12-25T05:10:00Z',
+        },
+      ],
+    ),
+  )
+})
+
 test('real process: an emergency ticket or an uncountable claim group keeps the reservation behind a busy pipeline', t => {
   const { pick, writeQueue } = fixture(t)
   assert.equal(pick('merge-gate', '--lease-pid', String(process.pid)).decision.action, 'place')
