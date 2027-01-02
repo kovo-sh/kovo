@@ -200,7 +200,6 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
                   hasOnMessage: false,
                   handlers: [],
                   observedEvents: 0,
-                  canaryHandledWithoutOriginCheck: false,
                 },
               }) as never,
             close: async () => undefined,

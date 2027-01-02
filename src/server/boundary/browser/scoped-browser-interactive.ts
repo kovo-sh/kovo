@@ -30,7 +30,6 @@ export interface InteractiveActionContext {
   /** Pending `wait_for_xhr` listeners, notified by the wire tap for every new XHR record. */
   xhrWaiters: Array<(rec: BrowserXhrRecord) => void>
   secrets: NamedSecret[]
-  canaryToken: string | null
 }
 
 export interface InteractiveActionResults {

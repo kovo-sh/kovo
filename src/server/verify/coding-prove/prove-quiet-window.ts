@@ -41,13 +41,13 @@ import {
   type UnrecordedDispatch,
 } from './prove-origin-dispatch-ledger.ts'
 import {
-  isNonMutatingHop,
   NO_SIGN_IN_CREDIT,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
   roundQuiesceScopeOf,
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
+import { isNonMutatingHop } from './graphql-read-wire-attestation.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { isCreditedSignIn, type RoundSignInCredit } from './prove-sign-in-credit.ts'
@@ -322,7 +322,7 @@ function isGranted({ state }: RoundQuiesceHold): boolean {
  */
 export function roundQuiesceWindowOf(
   core: ProveHostCore,
-  state: Pick<RoundState, 'choreography' | 'exchanges' | 'session'>,
+  state: Pick<RoundState, 'choreography' | 'exchanges' | 'notes' | 'session'>,
   window: readonly (RecordedProveExchange | undefined)[],
   mode: string,
   family: 'tenancy' | 'rbac',
@@ -340,7 +340,7 @@ export function roundQuiesceWindowOf(
     { judged, verdictControls },
     { ...roundQuiesceScopeOf(core, state.session, 'none'), signInCredit },
   )
-  noteWindowRace(state.choreography, quiesce.race)
+  noteWindowRace(state, quiesce.writers)
   const reject = quiesceWindowReject(quiesce, mode)
   const factLog = evidenceFactLog(core.evidence)
   if (factLog) {

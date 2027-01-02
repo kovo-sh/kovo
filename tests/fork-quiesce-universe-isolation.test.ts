@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { runSessionAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
@@ -130,7 +131,10 @@ async function harness(t: TestContext) {
     count: name => trace.count(name),
     persist: (exchange, forkId) => {
       persistedForks.push(forkId)
-      const attribution = { workerId: assignmentId, ...(forkId !== undefined ? { forkId } : {}) }
+      const attribution = {
+        workerId: runSessionAssignment(assignmentId),
+        ...(forkId !== undefined ? { forkId } : {}),
+      }
       return exchangeRecorder.record({ assignmentId, exchange, secrets: run.secrets, attribution })
         .id
     },
@@ -208,7 +212,7 @@ function windowOf(log: HostFactLog, origin: string, ids: readonly string[]) {
   })
   const w = roundQuiesceWindowOf(
     core,
-    { choreography: newRoundChoreographyState(), exchanges, session: 'r1' },
+    { choreography: newRoundChoreographyState(), exchanges, notes: new Map(), session: 'r1' },
     exchanges,
     'write',
     'tenancy',

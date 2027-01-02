@@ -6,6 +6,7 @@
  * round close.
  */
 import { randomBytes } from 'node:crypto'
+import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   booleanPairBaseValueRejection,
@@ -19,7 +20,7 @@ import type { HostMintedBooleanPairChallenge } from '../../kernel/support/boolea
 import { ALLOWED_BOOLEAN_STYLES, ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
 import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
-import { mintRoundOobCanary, oobMintCarrierOf } from './oob/carrier-mint.ts'
+import { mintRoundOobCanary, noCallbackAddressError, oobMintCarrierOf } from './oob/carrier-mint.ts'
 import { oobReplyOptionOf } from './oob/carrier-mint.ts'
 import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
@@ -582,9 +583,14 @@ export function roundMintApi(
       const { reply, carrierOpts } = oobReplyOptionOf(mintOpts, state.mints)
       const carrier = oobMintCarrierOf(carrierOpts)
       const oob = mintRoundOobCanary(core.oobCustody, carrier, reply)
-      if (oob.kind === 'minted') state.oobMints.push(oob.mint)
-      const plaintext =
-        oob.kind === 'minted' ? oob.mint.value : mintUniqueSecret('kovo_oob', usedPlaintexts, state)
+      let plaintext: string
+      if (isErr(oob) && oob.error.kind === 'unbacked')
+        plaintext = mintUniqueSecret('kovo_oob', usedPlaintexts, state)
+      else {
+        const mint = unwrapOrThrow(oob, noCallbackAddressError)
+        state.oobMints.push(mint)
+        plaintext = mint.value
+      }
       // Length-matched to the callback URL / token, so a binary carrier (an archive, an image) substitutes in place.
       const handle = mintHandle(plaintext)
       state.mints.set(handle, { handle, kind, plaintext, reply })

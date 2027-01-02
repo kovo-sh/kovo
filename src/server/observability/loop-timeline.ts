@@ -790,7 +790,10 @@ function callNameOf(detail: CallDetail): string {
   }
 }
 
+/** What the page calls an agent nothing more is known of. */
+export const agentNameOf = (agentId: string): string =>
+  agentId === ROOT_AGENT_ID ? 'Root' : agentId
+
 function labelOf({ agentId, turn, step }: StartedRecord): string {
-  const agent = agentId === ROOT_AGENT_ID ? 'Root' : agentId
-  return `${agent}${turn === null ? '' : ` turn ${turn}`}, ${nameOf(step, null)}`
+  return `${agentNameOf(agentId)}${turn === null ? '' : ` turn ${turn}`}, ${nameOf(step, null)}`
 }

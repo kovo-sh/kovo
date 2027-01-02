@@ -124,7 +124,7 @@ describe('the trailing-write guard of an adjudicated round', () => {
         ...{ query: {}, requestHeaders: {}, requestBody: undefined, requestJson: undefined },
         actorPersona: 'owner',
       },
-      new HostHop(span),
+      new HostHop(span, 'can_be_sent'),
     ) as unknown as RecordedProveExchange
   const sentAt = (tick: number) =>
     ({ kind: 'stamped', sentOrder: tick, doneOrder: tick + 10 }) as const

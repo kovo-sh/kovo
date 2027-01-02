@@ -110,14 +110,14 @@ test('the scan plan reports the coverage of the personas it signs in as, and a t
   const detail = {
     personas: [persona('alice', 'org-a', 'member'), persona('bob', 'org-b', 'member')],
   }
-  const both = planScanPersonas({ projectId: 'p', detail, refs: ['alice', 'bob'], tier: undefined })
+  const both = planScanPersonas({ projectId: 'p', detail, refs: ['alice', 'bob'], tier: 3 })
   assert.equal(both.kind, 'planned')
   assert.equal(both.summary.coverage.kind, 'covered')
   assert.deepEqual(both.summary.coverage.pairs, ['cross_tenant'])
-  const one = planScanPersonas({ projectId: 'p', detail, refs: ['alice'], tier: undefined })
+  const one = planScanPersonas({ projectId: 'p', detail, refs: ['alice'], tier: 3 })
   assert.equal(one.kind, 'planned')
   assert.deepEqual(one.approvedIds, ['id-alice'])
   assert.equal(one.summary.coverage.kind, 'thin')
-  const signedOut = planScanPersonas({ projectId: 'p', detail, refs: [], tier: undefined })
+  const signedOut = planScanPersonas({ projectId: 'p', detail, refs: [], tier: 3 })
   assert.equal(signedOut.summary.coverage.kind, 'thin')
 })

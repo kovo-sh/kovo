@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { agentAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import { newProject, newRun } from '../src/domain.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../src/server/run-safety-budgets.ts'
 import {
@@ -101,8 +102,9 @@ test('fresh store persists wireSeq and attested worker attribution on broker_exc
   t.after(() => store.close())
   for (const column of ATTRIBUTION_COLUMNS) assert.ok(columns(store).has(column), column)
   const ctx = openRun(store)
+  const sentAs = agentAssignment(ctx.worker.id, 'worker-a')
   const attributed = record(store, ctx, '/a', {
-    workerId: 'worker-a',
+    workerId: sentAs,
     authGeneration: 3,
     leaseMode: 'exclusive',
     lockWaitMs: 42,
@@ -113,7 +115,7 @@ test('fresh store persists wireSeq and attested worker attribution on broker_exc
   const a = store.getExchange(ctx.run.id, attributed.id)
   assert.deepEqual(
     [a.workerId, a.authGeneration, a.leaseMode, a.lockWaitMs, a.originMutationEpoch, a.forkId],
-    ['worker-a', 3, 'exclusive', 42, 7, 'fork-1'],
+    [sentAs, 3, 'exclusive', 42, 7, 'fork-1'],
   )
   const b = store.getExchange(ctx.run.id, bare.id)
   assert.deepEqual(
@@ -148,7 +150,8 @@ test('wireSeq is monotonic and unique across concurrent callers sharing one stor
     Array.from({ length: 4 }, async (_, worker) => {
       for (let i = 0; i < 5; i += 1) {
         await new Promise(resolve => setImmediate(resolve))
-        ids.push(record(store, ctx, `/w${worker}/${i}`, { workerId: `worker-${worker}` }).id)
+        const workerId = agentAssignment(ctx.worker.id, `worker-${worker}`)
+        ids.push(record(store, ctx, `/w${worker}/${i}`, { workerId }).id)
       }
     }),
   )
@@ -186,7 +189,7 @@ test('pre-C47 database migrates idempotently and continues the persisted wireSeq
   )
   const run = migrated.run(runId)
   const first = record(migrated, { run, worker: { id: assignmentId } as never }, '/after', {
-    workerId: 'w-1',
+    workerId: agentAssignment(assignmentId, 'w-1'),
   })
   assert.equal(migrated.getExchange(runId, first.id).wireSeq, 1)
   migrated.close()

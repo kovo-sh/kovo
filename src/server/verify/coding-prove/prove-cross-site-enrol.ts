@@ -44,7 +44,8 @@ import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { assertNoWithheldPageHop } from './prove-live-page-write-seal.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
-import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { keptPageRequestOf } from './prove-mint-scrub.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 
 /** Counter: one target-origin Mode 2 CDP exchange committed into the round ledger. */
@@ -142,7 +143,6 @@ export async function enrolCrossSitePageExchanges(
   state: RoundState,
   pages: readonly CrossSitePageRecord[],
 ): Promise<void> {
-  const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
   for (const page of pages) {
     if (ENROLLED_PAGES.has(page)) continue
     ENROLLED_PAGES.add(page)
@@ -166,8 +166,10 @@ export async function enrolCrossSitePageExchanges(
           : foldedLinesOf(e.responseLines)
       const responseBody = e.responseText ?? ''
       const body = e.requestText === '' ? undefined : e.requestText
+      const kept = keptPageRequestOf({ url: e.url.href, headers: requestHeaders, body }, state)
       const recorded = commitRoundExchange(core, state, {
         channel: 'cdp_observed',
+        keptText: kept.keptText,
         build: stamp => ({
           ...stamp,
           origin: e.url.origin,
@@ -175,11 +177,9 @@ export async function enrolCrossSitePageExchanges(
           path: e.url.pathname,
           pathAndQuery: `${e.url.pathname}${e.url.search}`,
           query: e.query,
-          rawRequestUrl: mask(e.url.href),
-          rawRequestHeaders: Object.fromEntries(
-            Object.entries(requestHeaders).map(([k, v]) => [k, mask(v)]),
-          ),
-          rawRequestBody: body === undefined ? undefined : mask(body),
+          rawRequestUrl: kept.url,
+          rawRequestHeaders: kept.headers,
+          rawRequestBody: kept.body,
           requestHeaders,
           requestBody: body,
           requestJson: tryParseJson(body),

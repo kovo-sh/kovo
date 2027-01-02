@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, describe, it, type TestContext } from 'node:test'
+import { runSessionAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
@@ -170,7 +171,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
       snapshot: token => broker.snapshotQuiesceLease(RUN_ID, token),
       holdDeadline: token => broker.quiesceHoldDeadline(RUN_ID, token),
       renewHold: token => broker.renewQuiesceHold(RUN_ID, token),
-      assignmentOf: () => 'asg-prove',
+      assignmentOf: () => runSessionAssignment('asg-prove'),
     },
     send: async (actor, req, signal) => {
       const url = new URL(req.url)

@@ -21,14 +21,17 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { realpathSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, mock } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { blindExecChallengesOf } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -330,7 +333,80 @@ async function directRound(tweak: { readonly resendA?: true } = {}) {
   return { out, drop }
 }
 
+/** The one credential every direct send carries, as the broker's vault seals it. */
+const MEMBER_ATOM = createHash('sha256').update('atom:member').digest('hex') as WireBindingHmac
+
+/**
+ * A direct vulnerable round whose sends are sealed on the host fact log, 30 / 20 / 10 ms before settlement. After every
+ * drop listing the host is descheduled for `stallMs`: its clock has moved on by the time it reads what the listing held.
+ */
+async function stalledRound(stallMs: number) {
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
+  const core = {
+    ...hostCore({ kind: 'host_local_tmp', reason: 'stall_test' }),
+    evidence: { kind: 'recorded', factLog, recordedIds } as const,
+  }
+  const state = roundState()
+  const mint = roundMintApi(core, state, new Set(), 'blind_exec')
+  const s = mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' }) as { dir: string }
+  const c = mint('blindExecChallenge', {
+    template: `{{ write('${s.dir}/k', {a}*{b}) }}`,
+  }) as { control: string; exprA: string; exprB: string }
+  const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)!
+  const settledAt = Date.now()
+  for (const [handle, agoMs] of [
+    [c.control, 30],
+    [c.exprA, 20],
+    [c.exprB, 10],
+  ] as const) {
+    const ex = send(state, handle)
+    factLog.recordExchange({
+      ...{ exchangeId: ex.exchangeId, method: ex.method, origin: ex.origin },
+      ...{ pathAndQuery: ex.pathAndQuery, status: ex.status, actor: ex.actorPersona },
+      ...{ requestHeaders: ex.requestHeaders, rawRequestBody: ex.requestBody ?? null },
+      ...{ responseHeaders: ex.responseHeaders, rawResponseBody: ex.responseBody },
+      ...{ startedAt: settledAt - agoMs, endedAt: settledAt - agoMs + 1 },
+      wireAuthCustody: {
+        wireCredentialAtoms: [{ carrier: 'header', name: 'authorization', valueHmac: MEMBER_ATOM }],
+        setCookieTransitions: [],
+        livenessAblatedAtomHmac: null,
+        hostPersonaBinding: {
+          kind: 'persona',
+          personaHandle: ex.actorPersona,
+          atomHmacs: [MEMBER_ATOM],
+        },
+      },
+    })
+    recordedIds.add(ex.exchangeId)
+  }
+  const [A, B] = blindExecChallengesOf(state).at(-1)!.pairs
+  writeFileSync(join(rec.hostDropDir, 'k'), `${A.evaluated}\n${B.evaluated}\n`)
+  const realNow = Date.now.bind(Date)
+  let stalledMs = 0
+  const clock = mock.method(Date, 'now', () => realNow() + stalledMs)
+  const listings = rec.snapshots
+  Object.assign(listings, {
+    push: (...taken: typeof listings): number => {
+      stalledMs += stallMs
+      return Array.prototype.push.apply(listings, taken)
+    },
+  })
+  try {
+    return await settlePrepared(core, state, { oracle: 'blind_exec_sentinel', script: '' })
+  } finally {
+    clock.mock.restore()
+    for (const d of state.deferred.splice(0)) d()
+  }
+}
+
 describe('direct blind_exec_sentinel settlement over real host mints', () => {
+  for (const stallMs of [0, 1_000])
+    it(`a host descheduled ${stallMs}ms after a drop listing still lists past the control window`, async () => {
+      const out = await stalledRound(stallMs)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+    })
+
   it('a round without a host fact log fails closed before the kernel (no host-ms spans to seal)', async () => {
     counters.length = 0
     const { out } = await directRound()

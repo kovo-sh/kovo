@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
+import type { V9QuiesceHold } from '../src/server/engine/live-egress.ts'
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
@@ -122,7 +123,6 @@ function pageWithMutatingDataFetch(broker: RequestBroker, grant: Grant, origin: 
       ...{ domSnippet: '<main></main>', links: [], forms: [], xhrRequests: [], blockedOrigins: [] },
       ...{ consoleMessages: [], cookieNames: [], localStorageKeys: [], sessionStorageKeys: [] },
       postMessageListeners: { count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-      canaryCheck: { token: null, triggered: false, detail: null },
       domSinkTraces: [],
     } as unknown as BrowserVisitResult
   }
@@ -240,8 +240,8 @@ describe('browser proof subrequests ride the round quiesce lease', () => {
     const { state, visit: open } = h.roundBrowser(1, 1)
     await dispatchExchange(h.core, state, 'alice', { url: `${h.origin}/notes`, method: 'POST' })
     assert.deepEqual(h.httpHolds.length, 1)
-    const hold = h.httpHolds[0] as { workerId: string; leaseToken: string }
-    assert.equal(hold.workerId, ROUND_WORKER, 'the HTTP proof hop took the round lease')
+    const hold = h.httpHolds[0] as V9QuiesceHold
+    assert.equal(hold.assignmentId, ROUND_WORKER, 'the HTTP proof hop took the round lease')
 
     const visit = await settledWithin(open('alice', '/notes'), 1_500)
     assert.notEqual(visit, 'pending', 'the page subrequest never waits out its own round hold')

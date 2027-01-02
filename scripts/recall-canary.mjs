@@ -60,6 +60,7 @@ import {
   EXPORT_FAILED_WARNING,
   exportCanaryCassettes,
 } from './lib/recall-canary-export.mts'
+import { isCleanTwin } from './lib/arena-pair-eligibility.mts'
 import {
   bindScheduledRecords,
   canaryFairnessFromRace,
@@ -184,7 +185,7 @@ export function normalizeCanaryOpts(o) {
     ...engines.map(e => ['--engines', e]),
   ])
     if (!NAME_RE.test(String(v))) throw new CanaryUsageError(`${flag}: invalid name '${v}'`)
-  if (String(o.target).endsWith(TWIN_SUFFIX))
+  if (isCleanTwin(String(o.target)))
     throw new CanaryUsageError(`--target names the vuln app; its twin is <target>${TWIN_SUFFIX}`)
   return {
     ...o,

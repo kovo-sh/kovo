@@ -4,7 +4,7 @@
  */
 import { liveLeaseValue } from './prove-disposable-pool.ts'
 import { KOVO_HTTP_USAGE } from './prove-fetch-init.ts'
-import type { HopSecretPlane } from './prove-hop-vault-secrets.ts'
+import { rawCredentialMisuse, type HopSecretPlane } from './prove-hop-vault-secrets.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -26,13 +26,7 @@ export function refuseCredentialPlaceholders(
 ): void {
   if (plane.kind !== 'factors_only' || !carriesRoundSecretPlaceholder(state, carriers)) return
   core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
-  throw new ProveSandboxApiMisuseError(
-    'user.fetch: the request carries a user.secret() / kovo.users.disposable() placeholder, which user.fetch never ' +
-      'substitutes (the literal placeholder would reach the wire)',
-    'anon.loginAs({ label, steps: [{ request: { method, url, headers, body } }] }) // placeholders resolve in ' +
-      'loginAs steps, page.fill and kovo.jar().fetch headers / body only',
-    'secret_placeholder_unsubstituted',
-  )
+  throw rawCredentialMisuse()
 }
 
 /** The mailbox of a live `kovo.users.disposable()` account. */

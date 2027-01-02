@@ -10,15 +10,9 @@ import {
   hasSecretLeak,
   parseCassetteContent,
 } from '../../src/server/engine/cassette.ts'
-import {
-  EXIT,
-  isCleanTwin,
-  isDir,
-  redactPath,
-  REPO_ROOT,
-  TARGET_RE,
-} from './warm-farm-replay-args.mts'
+import { EXIT, isDir, redactPath, REPO_ROOT, TARGET_RE } from './warm-farm-replay-args.mts'
 import { UsageError } from './warm-farm-replay-args.mts'
+import { isCleanTwin } from './arena-pair-eligibility.mts'
 import type { PromoteOpts } from './warm-farm-replay-args.mts'
 import { deathMapMetrics } from './warm-farm-replay-score.mts'
 import type { DeathMapMetrics } from './warm-farm-replay-score.mts'

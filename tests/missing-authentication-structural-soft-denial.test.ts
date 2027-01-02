@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -70,23 +70,7 @@ const witness = (body = '{"url":"https://s.example.invalid/u"}'): Ex =>
   })
 
 function verdict(exchanges: Ex[]) {
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Unauthenticated document upload (CWE-306)',
-    exchanges: withRefusedVisitorReads(exchanges),
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return anonymousCreateVerdict(withRefusedVisitorReads(exchanges))
 }
 /** Guarded namespace + witness + control, with the given anonymous probe response. */
 const run = (ctlBody: string, prbStatus: number, prbBody: string, extra: Partial<Ex> = {}) =>

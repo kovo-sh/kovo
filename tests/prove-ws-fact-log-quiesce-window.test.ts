@@ -28,6 +28,7 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
+import { NO_FOREIGN_WRITERS } from '../src/server/verify/coding-prove/prove-window-race.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-wsfact-7c1e'
@@ -266,7 +267,7 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
       )
       assert.deepEqual(unrecorded, {
         kind: 'run_window',
-        race: 'none',
+        writers: NO_FOREIGN_WRITERS,
         proof: { kind: 'unquiesced', reason: 'intervening_mutations_not_excluded' },
       })
 

@@ -394,7 +394,6 @@ function chromiumAsking(
     ...{ localStorageKeys: [], sessionStorageKeys: [] },
     postMessageListeners: {
       ...{ count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-      canaryHandledWithoutOriginCheck: false,
     },
   }
   const page: PlaywrightPage = {

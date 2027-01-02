@@ -1304,7 +1304,9 @@ eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
 docker_lane_checkout() { run_docker_suites() { shift; printf '%s\\n' "$@"; exit 0; }; }
 run_docker_fidelity "$ROOT" "$BASE" "$TIP" landing`
     const [tip = ''] = await git('rev-parse', 'HEAD')
-    const env = { PATH: tools, MS, ROOT: root, BASE: emptyTree, TIP: tip }
+    // As on a pool node: this checkout has the packages, so the pick runs here whatever this host's registry says.
+    const here = { KOVO_POOL_REMOTE: '1' }
+    const env = { PATH: tools, MS, ROOT: root, BASE: emptyTree, TIP: tip, ...here }
     const r = await exec(join(tools, 'bash'), ['-c', script], env)
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.stdout.trim().split('\n').toSorted(), real)

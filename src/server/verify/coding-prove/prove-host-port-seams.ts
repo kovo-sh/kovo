@@ -11,6 +11,7 @@ import type {
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
 import type { Result } from '../../core/fx/result.ts'
+import type { BrokerAssignmentId } from '../../core/ids/broker-assignment.ts'
 import type {
   LeaseGone,
   NoOriginTurn,
@@ -203,6 +204,6 @@ export type ProveOriginQuiescePort =
        * The broker assignment a round's caller sends as: its leases' barrier worker and the assignment its session jar
        * is keyed under (`kovo.http`, `user.loginAs`), so a round's live page rides that same jar on any admission.
        */
-      readonly assignmentOf: (caller: RuntimeRoundCaller) => string
+      readonly assignmentOf: (caller: RuntimeRoundCaller) => BrokerAssignmentId
     }
   | { readonly kind: 'unavailable'; readonly reason: string }

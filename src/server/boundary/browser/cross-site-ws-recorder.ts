@@ -160,8 +160,6 @@ export interface CrossSiteWsRecorder {
   ): void
   /** The sandboxed frame `frameId` is gone: Chromium closed every socket its document held. */
   frameGone(frameId: string): void
-  /** `requestId` names a WebSocket (its HTTP-side events belong to no HTTP exchange record). */
-  isWebSocket(requestId: string): boolean
   /** Sockets still awaiting their handshake outcome (an open or half-closed socket is not pending). */
   pendingCount(): number
   /** Every socket recorded so far, in creation order. */
@@ -455,7 +453,6 @@ export function createCrossSiteWsRecorder(deps: {
   return {
     ingest,
     frameGone,
-    isWebSocket: requestId => sockets.has(requestId),
     pendingCount: () =>
       [...sockets.values()].filter(
         s => outcomeOf(s, wireHandshakeOf(s, deps.lookupWsHandshake)) === null,

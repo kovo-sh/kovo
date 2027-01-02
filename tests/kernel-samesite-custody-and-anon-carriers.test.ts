@@ -45,10 +45,10 @@ import {
 } from '../src/server/boundary/transport/broker-vault-cookie-samesite.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
 import { extractSameSiteFromHeaders, HostFactLog } from '../src/server/host-fact-log.ts'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
 import { createProveHostFactLog } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -608,23 +608,7 @@ describe('missing_authentication anon carriers', () => {
   const AFTER = `<ul><li>Grace owner-note</li><li>Ada ${CANARY}</li></ul>`
 
   function verdict(exchanges: Ex[]) {
-    const built = buildAgentScriptReceipt({
-      origin: ORIGIN,
-      title: 'Unauthenticated contact create (CWE-306)',
-      exchanges,
-      claims: [
-        {
-          kind: 'boundary',
-          boundaryClass: 'auth',
-          vulnClass: 'missing_authentication',
-          controlExchangeId: 'ex-ctl',
-          probeExchangeId: 'ex-prb',
-          expectControlDenied: false,
-        },
-      ],
-    })
-    assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-    return verifyReceipt(built.receipt, built.transcript)
+    return anonymousCreateVerdict(exchanges)
   }
   /** Host order is the flow order (fixtures are built before they are placed). */
   /** Post-probe witness: the rotated anonymous cookie is still denied (401) on the guarded sibling. */

@@ -1,8 +1,8 @@
 /**
  * Post-load page capture for {@link ScopedBrowser} (split from `scoped-browser.ts`): the in-page snapshot (DOM, links,
- * forms, cookie/storage key NAMES only, postMessage listeners, canary-first sink traces, selector / same-site fetch
- * probes) and the host-side, egress-sanitized assembly of the {@link BrowserVisitFacts}. Execution attestation is
- * verified strictly on the host via the facade-owned `buildVerifiedTraceSinks`.
+ * forms, cookie/storage key NAMES only, postMessage listeners, canary-first sink traces) and the host-side,
+ * egress-sanitized assembly of the {@link BrowserVisitFacts}. Execution attestation is verified strictly on the host via
+ * the facade-owned `buildVerifiedTraceSinks`.
  */
 import { SEEDED_MARK } from '../custody/session-snapshot-codec.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
@@ -11,18 +11,15 @@ import { nonceHtmlExcerpt } from '../../core/http/excerpt-redaction.ts'
 import type { RuntimeBrowserNonceDom } from '../../core/ports/kovo-scan-runtime-browser.ts'
 import { createEgressSanitizer } from '../egress/sanitizer.ts'
 import { DOM_SINK_TRACE_PREVIEW_CHARS } from './scoped-browser-launch-guards.ts'
-import { documentLoadOf, followedRedirectOf } from './browser-session-hydration.ts'
+import { documentLoadOf } from './browser-session-hydration.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { InteractiveActionResults } from './scoped-browser-interactive.ts'
 import type {
   BrowserDomSinkTrace,
   BrowserExecutionAttestation,
-  BrowserFetchResult,
   BrowserListTruncation,
   BrowserListWindow,
   BrowserPostMessageHandlerPreview,
-  BrowserRedirectSummary,
-  BrowserSelectorResult,
   BrowserVisitFacts,
   BrowserXhrRecord,
   PlaywrightPage,
@@ -73,78 +70,9 @@ export type VerifiedTraceSinkBuilder = (input: {
   domSinkTraces?: readonly BrowserDomSinkTrace[]
 }) => string[]
 
-/** Canary occurrences in the live DOM and in hooked DOM-sink trace previews, and the sink values no one could read. */
-export interface PostMessageCanaryCounts {
-  dom: number
-  sinks: number
-  unreadSinks: number
-}
-
-/** Raw in-page observation around one untrusted-origin canary `message` dispatch (counts before / after). */
-export interface PostMessageCanaryObservation {
-  origin: string
-  before: PostMessageCanaryCounts
-  after: PostMessageCanaryCounts
-}
-
-export interface PostMessageCanaryEffect {
-  triggered: boolean
-  detail: string | null
-}
-
-/**
- * postMessage canary verdict from OBSERVED effects only: the untrusted-origin message must newly put the canary
- * into the DOM or a hooked sink. Listener presence or handler source text never triggers it (the raw handler source
- * is advisory evidence on `postMessageListeners.handlers`). No dispatch → not triggered, no detail.
- */
-export function evaluatePostMessageCanaryEffect(
-  observation: PostMessageCanaryObservation | null | undefined,
-): PostMessageCanaryEffect {
-  if (!observation) return { triggered: false, detail: null }
-  const domDelta = observation.after.dom - observation.before.dom
-  const sinkDelta = observation.after.sinks - observation.before.sinks
-  if (domDelta <= 0 && sinkDelta <= 0) {
-    const unread = observation.after.unreadSinks - observation.before.unreadSinks
-    if (unread > 0) {
-      return {
-        triggered: false,
-        detail: `postMessage canary from ${observation.origin}: effect unknown, ${unread} new sink value(s) could not be read.`,
-      }
-    }
-    return {
-      triggered: false,
-      detail: `postMessage canary from ${observation.origin} produced no observed effect (DOM/sink canary counts unchanged).`,
-    }
-  }
-  return {
-    triggered: true,
-    detail:
-      `postMessage canary from ${observation.origin} produced an observed effect: ` +
-      `${Math.max(domDelta, 0)} new DOM occurrence(s), ${Math.max(sinkDelta, 0)} new sink trace(s).`,
-  }
-}
-
-export interface ProbeSnapshotOptions {
-  checkKind?: string | undefined
-  canaryToken: string | null
-  selector: string | null
-  postMessageOrigin: string | null
-  postMessagePayload: unknown
-  hasCustomPostMessage: boolean
-  sameSiteFetch: {
-    url: string
-    origin: string
-    method: string
-    credentials: RequestCredentials
-  } | null
-}
-
-/** In-page snapshot for isolated visits and session steps (postMessage canary, same-site fetch, selector probe). */
-export function captureProbeSnapshot(
-  page: Pick<PlaywrightPage, 'evaluate'>,
-  probeOptions: ProbeSnapshotOptions,
-) {
-  return page.evaluate(async (opts: ProbeSnapshotOptions) => {
+/** In-page snapshot of an isolated visit: it reads the page and changes nothing in it. */
+export function captureProbeSnapshot(page: Pick<PlaywrightPage, 'evaluate'>) {
+  return page.evaluate(() => {
     const probe = (
       window as unknown as {
         __kovoBrowserProbe?: {
@@ -153,86 +81,12 @@ export function captureProbeSnapshot(
           observedEvents: number
           domCanaryTriggered?: boolean
           sinkTraces?: BrowserDomSinkTrace[]
-          unreadSinks: number
         }
       }
     ).__kovoBrowserProbe
 
     // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
     const handlers = (probe?.handlers ?? []).slice(0, 30)
-
-    let postMessageCanary: PostMessageCanaryObservation | null = null
-
-    if ((opts.checkKind === 'postmessage' || opts.hasCustomPostMessage) && handlers.length > 0) {
-      const pmToken = opts.canaryToken || 'kovo-pm-canary'
-      const pmOrigin = opts.postMessageOrigin ?? 'https://untrusted-origin.invalid'
-      const pmData =
-        opts.hasCustomPostMessage && opts.postMessagePayload !== undefined
-          ? opts.postMessagePayload
-          : { kovoCanary: pmToken, type: 'kovo-probe' }
-      // Observed-effect baseline: canary occurrences in the DOM and in hooked sink traces before dispatch.
-      const countToken = (text: string) => text.split(pmToken).length - 1
-      const observeEffects = () => ({
-        dom: countToken(document.documentElement?.outerHTML ?? ''),
-        sinks: (probe?.sinkTraces ?? []).filter(t => t.preview.includes(pmToken)).length,
-        unreadSinks: probe?.unreadSinks ?? 0,
-      })
-      const before = observeEffects()
-      let dispatched = true
-      try {
-        window.dispatchEvent(
-          new MessageEvent('message', {
-            data: pmData,
-            origin: pmOrigin,
-          }),
-        )
-      } catch {
-        dispatched = false
-      }
-      await new Promise(resolve => setTimeout(resolve, 40))
-      // An undelivered message has no observed effect to report, in either direction.
-      if (dispatched) postMessageCanary = { origin: pmOrigin, before, after: observeEffects() }
-    }
-
-    let fetchResult: BrowserFetchResult | null = null
-    if (opts.sameSiteFetch) {
-      try {
-        const resp = await window.fetch(opts.sameSiteFetch.url, {
-          method: opts.sameSiteFetch.method,
-          credentials: opts.sameSiteFetch.credentials,
-        })
-        let unread: string | null = null
-        const text = await resp.text().catch((err: unknown) => {
-          unread = `response body unread: ${err instanceof Error ? err.message : String(err)}`
-          return ''
-        })
-        fetchResult = {
-          url: opts.sameSiteFetch.url,
-          origin: opts.sameSiteFetch.origin,
-          method: opts.sameSiteFetch.method,
-          credentials: opts.sameSiteFetch.credentials,
-          ok: resp.ok,
-          status: resp.status,
-          contentType: resp.headers.get('content-type'),
-          bodyPreview: text.slice(0, 4096),
-          bodyBytes: text.length,
-          error: unread,
-        }
-      } catch (err) {
-        fetchResult = {
-          url: opts.sameSiteFetch.url,
-          origin: opts.sameSiteFetch.origin,
-          method: opts.sameSiteFetch.method,
-          credentials: opts.sameSiteFetch.credentials,
-          ok: false,
-          status: null,
-          contentType: null,
-          bodyPreview: '',
-          bodyBytes: 0,
-          error: err instanceof Error ? err.message : String(err),
-        }
-      }
-    }
 
     // C-8: Do NOT trust main-world `window.__kovoDomCanary`, `[data-kovo-canary]` markers,
     // `document.title`, or mutable `probe.domCanaryTriggered` as execution proof; execution
@@ -241,33 +95,6 @@ export function captureProbeSnapshot(
     const sinkTraces = [...(probe?.sinkTraces ?? [])]
       .sort((a, b) => Number(b.containsCanary) - Number(a.containsCanary))
       .slice(0, 80) // canary-first
-
-    let selectorResult: BrowserSelectorResult | null = null
-    if (opts.selector) {
-      try {
-        // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
-        const matchedNodes = Array.from(document.querySelectorAll(opts.selector)).slice(0, 50)
-        const joined = matchedNodes
-          .map(node => (node.textContent || node.outerHTML || '').trim())
-          .filter(Boolean)
-          .join(' | ')
-        selectorResult = {
-          selector: opts.selector,
-          matched: matchedNodes.length > 0,
-          count: matchedNodes.length,
-          textPreview: joined.slice(0, 1000),
-          textPreviewTruncated: joined.length > 1000,
-        }
-      } catch {
-        selectorResult = {
-          selector: opts.selector,
-          matched: false,
-          count: 0,
-          textPreview: '',
-          textPreviewTruncated: false,
-        }
-      }
-    }
 
     const domHtml = document.documentElement?.outerHTML ?? ''
     // kovo-cap: render:browser-snapshot-window (bounded page capture returned in the visit report)
@@ -339,12 +166,9 @@ export function captureProbeSnapshot(
         handlers,
         observedEvents: probe?.observedEvents ?? 0,
       },
-      postMessageCanary,
       sinkTraces,
-      selectorResult,
-      fetchResult,
     }
-  }, probeOptions)
+  })
 }
 
 export type ProbeSnapshot = Awaited<ReturnType<typeof captureProbeSnapshot>>
@@ -371,11 +195,9 @@ export interface ProbeVisitResultInput {
   initialHref: string
   identity: {
     runId?: string | undefined
-    assignmentId?: string | undefined
     persona?: string | undefined
   }
   secondOrderStorage: SecondOrderStore | undefined
-  canaryToken: string | null
   /** Evaluated when the result is assembled (after the title read), like the inline original. */
   status: () => number | null
   /** Snapshot (and, for sessions, retire) the host execution attestor. */
@@ -392,7 +214,7 @@ export interface ProbeVisitResultInput {
 }
 
 /**
- * Egress-sanitized visit facts for isolated visits and session steps (C-8 host attestation decides the canary); the
+ * Egress-sanitized visit facts for isolated visits and session steps (C-8 host attestation decides what executed); the
  * visit wraps them with its hydration outcome into the closed `BrowserVisitResult`.
  */
 export async function assembleProbeVisitResult(
@@ -414,43 +236,7 @@ export async function assembleProbeVisitResult(
   // to exchange identity are unreachable from its output. The visit opens with `page.goto(initialHref)` (a GET).
   const documentLoad =
     documentLoadOf(exchanges, { method: 'GET', url: new URL(input.initialHref) }, s => s) ?? null
-  const primaryExchange = exchanges[0]
-  const finalOrigin = URL.parse(finalUrlRaw)?.origin ?? origin
-  const redirectOrigins = primaryExchange?.redirectOrigins ?? [origin]
-  const initialRedactedUrl = egress.redactText(input.initialHref, 'browser_result')
-  const redirectSummary: BrowserRedirectSummary = {
-    initialUrl: initialRedactedUrl,
-    finalUrl,
-    // A server redirect only: script moving the page (`pushState`, a later navigation) is `finalUrl`, never a redirect.
-    redirected: exchanges.some(e => followedRedirectOf(e) !== null) || redirectOrigins.length > 1,
-    finalOrigin,
-    redirectOrigins,
-    blockedRedirectAttempt: blockedOrigins.size > 0,
-  }
 
-  const safeSelectorResult: BrowserSelectorResult | null = snapshot.selectorResult
-    ? {
-        ...snapshot.selectorResult,
-        textPreview: egress.redactPreview(
-          snapshot.selectorResult.textPreview,
-          snapshot.selectorResult.textPreviewTruncated,
-        ),
-      }
-    : null
-  const safeFetchResult: BrowserFetchResult | null = snapshot.fetchResult
-    ? {
-        ...snapshot.fetchResult,
-        url: egress.redactText(snapshot.fetchResult.url, 'browser_result'),
-        // The page clips the body to its preview window before the host sees it: a secret cut there is masked whole.
-        bodyPreview: egress.redactPreview(
-          snapshot.fetchResult.bodyPreview,
-          snapshot.fetchResult.bodyBytes > snapshot.fetchResult.bodyPreview.length,
-        ),
-        error: snapshot.fetchResult.error
-          ? egress.redactText(snapshot.fetchResult.error, 'browser_result')
-          : null,
-      }
-    : null
   const safeSinkTraces: BrowserDomSinkTrace[] = (snapshot.sinkTraces ?? []).map(t => ({
     ...t,
     // kovo-cap: render:dom-sink-trace-preview (bounded sink excerpt in the visit report)
@@ -460,11 +246,6 @@ export async function assembleProbeVisitResult(
   }))
   const attestation = input.takeAttestation()
   const attestedSinks = input.verifyTraceSinks({ attestation, domSinkTraces: safeSinkTraces })
-  const postMessageEffect = evaluatePostMessageCanaryEffect(snapshot.postMessageCanary)
-  const canaryTriggered = attestation.verified || postMessageEffect.triggered
-  const canaryDetail = attestation.verified
-    ? 'Host-attested isolated binding callback verified.'
-    : postMessageEffect.detail
 
   const linkPool = [...new Set(snapshot.links.map(l => egress.redactText(l, 'browser_result')))]
   // kovo-cap: render:browser-visit-report-windows (links / requests / blocked origins returned to the caller)
@@ -498,25 +279,14 @@ export async function assembleProbeVisitResult(
     postMessageListeners: {
       ...snapshot.postMessageListeners,
       handlers: snapshot.postMessageListeners.handlers.map(h => redactHandlerPreview(egress, h)),
-      canaryHandledWithoutOriginCheck: postMessageEffect.triggered,
     },
     cookieNames: snapshot.cookieNames,
     localStorageKeys: snapshot.localStorageKeys,
     sessionStorageKeys: snapshot.sessionStorageKeys.filter(key => key !== SEEDED_MARK),
-    canaryCheck: {
-      token: input.canaryToken,
-      triggered: canaryTriggered,
-      detail: canaryDetail,
-      attested: attestation.verified,
-      nonce: attestation.nonce,
-    },
     attestation,
     attestedSinks,
     domSinkTraces: safeSinkTraces,
     ...(actionResults.length > 0 ? { actionResults } : {}),
-    selectorResult: safeSelectorResult,
-    fetchResult: safeFetchResult,
-    redirectSummary,
     exchangeIds,
     exchanges,
     // Hop URLs ride the same browser_result egress redaction as every other result string.

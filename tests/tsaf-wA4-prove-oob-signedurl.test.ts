@@ -43,6 +43,7 @@ import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
+import { failureOf, valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const RUN = 'tsaf-wa4'
@@ -102,8 +103,8 @@ describe('OOB carrier custody', () => {
     })
 
   it('a held carrier, an unsent mint, a foreign token and an unrecorded plane are four different reads', () => {
-    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
-    const unsent = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const live = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
+    const unsent = valueOf(port.mintOobCallback('live', SECRET_READBACK_REPLY))
     const fact = factOf('ex-live', live.value)
     const tokens = [live.token, unsent.token]
     const snapshot = port.snapshot(tokens, [fact])
@@ -138,12 +139,14 @@ describe('OOB carrier custody', () => {
   })
 
   it('a host with no broker says why its mint is unbacked', () => {
-    assert.equal(mintRoundOobCanary(port, 'live', SECRET_READBACK_REPLY).kind, 'minted')
+    assert.equal(valueOf(mintRoundOobCanary(port, 'live', SECRET_READBACK_REPLY)).carrier, 'live')
     assert.deepEqual(
-      mintRoundOobCanary(
-        { kind: 'unavailable', reason: 'no broker' },
-        'live',
-        SECRET_READBACK_REPLY,
+      failureOf(
+        mintRoundOobCanary(
+          { kind: 'unavailable', reason: 'no broker' },
+          'live',
+          SECRET_READBACK_REPLY,
+        ),
       ),
       { kind: 'unbacked', reason: 'no broker' },
     )

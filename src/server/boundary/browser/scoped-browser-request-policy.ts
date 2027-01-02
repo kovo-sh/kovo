@@ -182,17 +182,10 @@ export function isAssetOriginAllowed(
     return false
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
-  if (scope.allowlist) {
-    try {
-      if (scope.allowlist(parsed.origin)) return true
-    } catch {
-      return false
-    }
-  }
   const hostAndPort = parsed.host.toLowerCase()
   const hostOnly = parsed.hostname.toLowerCase()
   // B5: host-only / wildcard patterns name a public HTTPS host: they match port 443 only (never every port) and
-  // never grant a loopback/private address (an explicit `scheme://host:port` entry or the allowlist must name it).
+  // never grant a loopback/private address (an explicit `scheme://host:port` entry must name it).
   const localHost = (classifyHostLiteral(hostOnly) ?? 'public') !== 'public'
   const hostPatternEligible = !localHost && effectiveAssetPort(parsed) === 443
   for (const raw of scope.origins ?? []) {

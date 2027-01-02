@@ -24,6 +24,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { replayableReadOf } from './prove-replayable-read.ts'
 import { isHttp2xx, isReadOperationRequest } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { sendableOf } from './prove-sendable-request.ts'
 import { withHostSendFailure } from './support/prove-armer-helpers.ts'
 
 const COUNTER = 'coding_prove.decoy_handle_replay'
@@ -86,7 +87,9 @@ async function sendDecoy(
 ): Promise<void> {
   const decoy = absentIdLike(handle)
   if (decoy === null) return core.onCounter?.(`${COUNTER}.no_decoy`)
-  const request = swappedRequestOf(read, [[handle, decoy]])
+  const source = sendableOf(read)
+  if (isErr(source)) return core.onCounter?.(`${COUNTER}.failed.${source.error.reasonCode}`)
+  const request = swappedRequestOf(source.value, [[handle, decoy]])
   if (isErr(request)) return core.onCounter?.(`${COUNTER}.failed.${request.error.reasonCode}`)
   const sent = await withHostSendFailure(async () => {
     const prepared = await prepareExchange(core, state, read.actorPersona, request.value, false)

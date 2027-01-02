@@ -100,10 +100,7 @@ function isRunning(pid: number): boolean {
 /** One visit by the engine's own pooled browser. */
 export async function visit(engine: Execution, origin: string, signal: AbortSignal): Promise<void> {
   await engine.browser.visitPage(
-    {
-      ...{ runId: null, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
-      canaryToken: 'kovo-canary-teardown',
-    },
+    { runId: null, requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
     {
       ...{ origin, tier: 2, maxRpsPerOrigin: 30, allowLocalLab: true, audit: () => {} },
       canRead: candidate => candidate === origin,

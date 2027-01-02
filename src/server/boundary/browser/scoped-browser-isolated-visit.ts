@@ -12,7 +12,6 @@ import {
   seededContextOptions,
 } from './browser-session-hydration.ts'
 import { randomInt } from 'node:crypto'
-import { BrokerDenied } from '../transport/broker.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
@@ -63,7 +62,6 @@ import type { DialogNonceSeen } from './scoped-browser-attestor.ts'
 import {
   forkConfinedGrant,
   PassiveSubresourceLedger,
-  validateSafeSelector,
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
 import { runInteractiveActions } from './scoped-browser-interactive.ts'
@@ -73,7 +71,6 @@ import type { VerifiedTraceSinkBuilder } from './scoped-browser-probe-snapshot.t
 import {
   boundedVisitActions,
   resolveVisitTimeoutMs,
-  validateSameSiteFetch,
   validateVisitActions,
   validateVisitTarget,
 } from './scoped-browser-visit-validation.ts'
@@ -141,7 +138,7 @@ export interface ShortAliasHostExecutionAttestor extends HostExecutionAttestor {
 /** Helpers that stay physically in the `scoped-browser.ts` facade (path-pinned) and are handed to the sub-modules. */
 export interface ScopedBrowserVisitHelpers {
   hasDestructiveInput: DestructiveInputCheck
-  collectSecrets(req: BrowserVisitRequest, grant: Grant): NamedSecret[]
+  collectSecrets(grant: Grant): NamedSecret[]
   createHostExecutionAttestor(options: {
     nonce?: string | undefined
     expectedOrigin?: string | null
@@ -240,22 +237,9 @@ function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitReque
   const { hasDestructiveInput } = host.helpers
   const tier = grant.tier ?? 1
   const { initialOrigin, targetUrl } = validateVisitTarget(req, grant, hasDestructiveInput)
-  if (req.selector !== undefined) validateSafeSelector(req.selector, initialOrigin, grant)
-  if (
-    req.postMessagePayload !== undefined &&
-    hasDestructiveInput(JSON.stringify(req.postMessagePayload))
-  ) {
-    grant.audit('denied', initialOrigin)
-    throw new BrokerDenied('Browser postMessage payload blocked by destructive-payload denylist.')
-  }
-
   const actions = boundedVisitActions(req.actions)
   validateVisitActions(actions, initialOrigin, grant, hasDestructiveInput)
-
-  const validatedFetch = req.sameSiteFetch
-    ? validateSameSiteFetch(req.sameSiteFetch, grant, hasDestructiveInput)
-    : null
-  return { tier, initialOrigin, targetUrl, actions, validatedFetch }
+  return { tier, initialOrigin, targetUrl, actions }
 }
 
 /** A popup whose binding install was rejected attests nothing: reported, never silent. */
@@ -292,11 +276,7 @@ export async function runIsolatedVisit(
   const { forkDial } = req
   const universe: LoginUniverse = forkDial ? { kind: 'fork', dial: forkDial } : CANONICAL_LOGIN
   const grant = forkDial ? forkConfinedGrant(visitGrant, forkDial) : visitGrant
-  const { tier, initialOrigin, targetUrl, actions, validatedFetch } = validateIsolatedVisit(
-    host,
-    req,
-    grant,
-  )
+  const { tier, initialOrigin, targetUrl, actions } = validateIsolatedVisit(host, req, grant)
 
   const started = Date.now()
   const timeoutMs = resolveVisitTimeoutMs(req)
@@ -305,10 +285,7 @@ export async function runIsolatedVisit(
 
   // The visit's redaction collector: the wire tap folds every page-served exchange's broker redaction set into it
   // (jar secrets retired or only transient mid-visit included), so DOM egress below covers what Chromium received.
-  const secrets = [
-    ...host.helpers.collectSecrets(req, grant),
-    ...host.broker.getRegisteredSecrets(),
-  ]
+  const secrets = [...host.helpers.collectSecrets(grant), ...host.broker.getRegisteredSecrets()]
   const allowLocalLab = grantAllowsLocalLab(grant)
   const secondOrderStorage = host.options.storage ?? grant.storage ?? host.broker.getStorage()
   const exchanges: BrokerExchangeResult[] = []
@@ -336,18 +313,18 @@ export async function runIsolatedVisit(
     browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
 
-  const { session, sessionGroupRole, assignmentId } = req
   const runId = req.runId ?? undefined
   const seed = pageSeedOf(host.broker, grant, {
     ...{ persona: req.persona, requestGuard: req.requestGuard },
-    scope: { session, sessionGroupRole, runId, assignmentId, forkDial },
+    scope: { runId, forkDial },
   })
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
     session: new LabVendorSession(
       scanFirebaseBrowser({
         visit: {
-          ...{ broker: host.broker, grant, persona: req.persona, runId, assignmentId, secrets },
+          ...{ broker: host.broker, grant, persona: req.persona, secrets },
+          ...{ runId, assignmentId: undefined },
           ...{ requestGuard: req.requestGuard, quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY },
           onLeaving: () => undefined,
         },
@@ -447,13 +424,8 @@ export async function runIsolatedVisit(
 
     if (seed.initScript !== null) await context.addInitScript(seed.initScript)
 
-    const shouldInstallSinkHook = Boolean(
-      req.enableSinkHook ||
-      req.checkKind === 'dom_xss' ||
-      actions.some(a => a.type === 'dom_xss_sink_hook'),
-    )
-    if (shouldInstallSinkHook) {
-      await context.addInitScript(buildDomSinkHookScript(req.canaryToken ?? null))
+    if (req.enableSinkHook || actions.some(a => a.type === 'dom_xss_sink_hook')) {
+      await context.addInitScript(buildDomSinkHookScript(null))
     }
 
     // 100% network interception: every document, script, stylesheet, iframe, XHR, fetch, image, and redirect
@@ -486,16 +458,7 @@ export async function runIsolatedVisit(
         assetScope: host.assetScopeFor(req),
         pageOrigin: initialOrigin,
         persona: req.persona,
-        validatedFetch,
-        brokerScope: {
-          session: req.session,
-          sessionGroupRole: req.sessionGroupRole,
-          csrfBind: req.csrfBind,
-          runId,
-          assignmentId: req.assignmentId,
-          traceId: req.traceId,
-          forkDial,
-        },
+        brokerScope: { runId, forkDial },
         // A popup's first request reaches the target only once the popup carries the visit's binding.
         quiesceOf: async origin => {
           await popups?.instrumented()
@@ -508,8 +471,7 @@ export async function runIsolatedVisit(
         timeoutMs: Math.max(2_000, timeoutMs - (Date.now() - started)),
         signal: deadline,
         xhrBodyBudget,
-        readOnlyPrivileged:
-          tier <= 1 && req.readOnlyMode !== false ? { primaryHref: targetUrl.href } : null,
+        readOnlyPrivileged: tier <= 1 ? { primaryHref: targetUrl.href } : null,
         // Structural frame capture (e.g. per-visit scratch HAR): one shared per-visit body budget.
         ...(req.onCapturedFrame ? { onCapturedFrame: req.onCapturedFrame, frameBudget } : {}),
         // In-scope script chunks (lazy / dynamically imported ones included) for the run-shared bundle archive.
@@ -608,7 +570,6 @@ export async function runIsolatedVisit(
       xhrRequests,
       xhrWaiters,
       secrets,
-      canaryToken: req.canaryToken ?? null,
     })
 
     // Structural hydration quiescence (reveal + DOM idle + zero in-flight), bounded by this visit's own budget.
@@ -622,17 +583,7 @@ export async function runIsolatedVisit(
     // Unsettled only once the deadline aborted: the visit ends there, never on a snapshot with unjudged calls.
     if ((await attestor.settle(deadline)).kind === 'unsettled') deadline.throwIfAborted()
 
-    const canaryToken = req.canaryToken ?? null
-    const snapshot = await captureProbeSnapshot(page, {
-      checkKind: req.checkKind,
-      canaryToken,
-      selector: req.selector ?? null,
-      postMessageOrigin: req.postMessageOrigin ?? null,
-      postMessagePayload: req.postMessagePayload,
-      hasCustomPostMessage:
-        req.postMessageOrigin !== undefined || req.postMessagePayload !== undefined,
-      sameSiteFetch: validatedFetch,
-    })
+    const snapshot = await captureProbeSnapshot(page)
 
     const assembled = await assembleProbeVisitResult({
       page,
@@ -640,9 +591,8 @@ export async function runIsolatedVisit(
       runtimeSecrets: [...secrets, ...host.broker.getRegisteredSecrets()],
       origin: initialOrigin,
       initialHref: targetUrl.href,
-      identity: { runId, assignmentId: req.assignmentId, persona: req.persona },
+      identity: { runId, persona: req.persona },
       secondOrderStorage,
-      canaryToken,
       status: () => (navResponse ? navResponse.status() : (exchanges[0]?.status ?? null)),
       takeAttestation: () => attestor.snapshot(),
       verifyTraceSinks: host.helpers.buildVerifiedTraceSinks,
