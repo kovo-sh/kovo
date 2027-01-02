@@ -60,6 +60,12 @@ export interface AuthorityFlip {
   readonly event: string
 }
 
+/**
+ * The path of a recorded request line without its query. A sealed fact keeps the whole line as its `path` whenever a query
+ * name repeats (`kernelPathOf`), so a flip and a fact are compared by this alone.
+ */
+const queryFreePathOf = (line: string): string => line.split('?', 1)[0] ?? ''
+
 /** The folded path segments of a recorded path (concrete ids as `:id`). */
 const foldedSegmentsOf = (path: string): string[] =>
   leadPathTemplateOf(path)
@@ -245,7 +251,7 @@ class AuthorityTimeline {
     const moved =
       lineMoved ?? priors.find(prior => prior.answer === 'missing' && answer === 'served')
     if (moved === undefined) return
-    const path = pathAndQuery.split('?', 1)[0] ?? ''
+    const path = queryFreePathOf(pathAndQuery)
     const event =
       `${method.toUpperCase()} ${path} answered ${persona === null ? 'an anonymous caller' : 'one persona'} ${moved.shown}, then ${shown}, ` +
       'across a served write'
@@ -284,7 +290,10 @@ export const flipReaching = (
 ): AuthorityFlip | undefined => {
   const onTarget = (flip: AuthorityFlip, f: KisFact): boolean => {
     const target = targetOf(f)
-    return f.path === flip.path && (target === undefined || mayNameSameObject(flip.target, target))
+    return (
+      queryFreePathOf(f.path) === flip.path &&
+      (target === undefined || mayNameSameObject(flip.target, target))
+    )
   }
   return flips.find(flip =>
     facts.some(

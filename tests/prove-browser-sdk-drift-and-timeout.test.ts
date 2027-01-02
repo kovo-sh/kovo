@@ -191,6 +191,7 @@ describe('browser timeoutMs is bounded by the remaining round budget', () => {
       kind: 'bound',
       port: scopedRenderSweepPort(port, state.signal, () => undefined),
       budget: { remainingMs: () => remainingRoundMs },
+      log: undefined,
       openWriteSeal: openTestWriteSeal,
       emitCounter: name => void counters.push(name),
     })

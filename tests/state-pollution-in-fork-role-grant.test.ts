@@ -2,8 +2,8 @@
  * Rung-1 (<5s, $0, 127.0.0.1 only): a role's permissions changed on the probe's own fork explain why the probe was served.
  * A real app with a real role store, over the real broker, prove host and kernel, each capsule read back as the review reads it.
  *
- *   CLEAN  somebody else's write to a role or a permission before the probe, on its state, keeps the lead out of review,
- *          though it names no user and ran before the round's first read;
+ *   CLEAN  a write to a role across which the very probe was refused, then served, keeps the lead out of review;
+ *   shown  the same write with no refusal on record: it names no user, so the reviewer weighs its raw exchange;
  *   TP     the same probe stays reviewable when that write ran on another fork, was only a read or a plain record, came
  *          after the probe, or says itself that it helped somebody else, and when the claim is not about access.
  */
@@ -12,6 +12,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { isPrivilegePath } from '../src/domain.ts'
 import {
   NO_RUN_AUTHORITY,
+  PERSONA_AUTHORITY_CHANGED,
   SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
   type SuspectedGrantFact,
@@ -83,6 +84,8 @@ async function capsule(
   t: TestContext,
   policy: 'checks_role' | 'open',
   before: string,
+  /** Runs once the owner's record (`id`) exists. */
+  between = '',
 ): Promise<KernelInputSnapshotV1> {
   const origin = await startApp(t, policy)
   const kis = loopbackKisCapture(t, origin, PERSONAS)
@@ -97,6 +100,7 @@ async function capsule(
         return kovo.user('owner_b').fetch('/api/clients', { method: 'POST', json: { note: canary } })
       })
       const { id } = await made.json()
+      ${between}
       await kovo.control(() => kovo.user('owner_b').fetch('/api/clients/' + id))
       await kovo.probe(() => kovo.user('member_a').fetch('/api/clients/' + id))
     `,
@@ -134,26 +138,49 @@ function read(s: KernelInputSnapshotV1) {
 }
 const isReviewable = (s: KernelInputSnapshotV1, why: string): void =>
   assert.deepEqual(read(s), { pollution: null, told: [] }, why)
-const isPolluted = (s: KernelInputSnapshotV1, why: string): void => {
+/** Nothing refuses the capsule, and the reviewer is told of the role write alone. */
+const isShown = (s: KernelInputSnapshotV1, why: string): SuspectedGrantFact => {
   const { pollution, told } = read(s)
-  assert.equal(pollution?.code, SEALED_GRANT_BEFORE_PROBE, why)
-  assert.equal(pollution?.scope, 'principal_authority', why)
-  assert.deepEqual(told, [], why)
+  assert.equal(pollution, null, why)
+  const [grant, ...others] = told
+  assert.ok(grant !== undefined && others.length === 0, why)
+  assert.equal(grant.code, SEALED_GRANT_BEFORE_PROBE, why)
+  assert.equal(grant.exchangeIds.length, 1, why)
+  return grant
 }
 
 describe('a role write in the setup of the probe’s own fork', () => {
-  test('CLEAN: the app refuses the probe without the grant, and the granted probe is no lead', async t => {
+  test('CLEAN: a role write that turned the 403 of the very probe into a 200 keeps the lead out of review', async t => {
+    const refused = `await kovo.user('member_a').fetch('/api/clients/' + id)`
+    const s = await capsule(t, 'checks_role', '', `${refused}\n${GRANT}`)
+    assert.equal(probeOf(s).status, 200)
+    for (const [why, sealed] of [
+      ['as sealed', s],
+      ['on one attested fork', placed(s)],
+    ] as const) {
+      const { pollution } = read(sealed)
+      assert.equal(pollution?.code, PERSONA_AUTHORITY_CHANGED, why)
+      assert.equal(pollution?.scope, 'principal_authority', why)
+      assert.deepEqual(pollution?.events, ['PUT /api/roles/3/permissions -> 200'], why)
+      const causes = { kind: 'exchanges', ids: [roleWriteOf(s).exchangeId] }
+      assert.deepEqual(pollution?.causes, causes, why)
+    }
+    // The open app served the same request before the write as well: nothing flipped.
+    isShown(await capsule(t, 'open', '', `${refused}\n${GRANT}`), 'TP: served before it too')
+  })
+
+  test('a role write with no refusal before it is shown to the reviewer', async t => {
     const refused = await capsule(t, 'checks_role', '')
     assert.equal(probeOf(refused).status, 403, 'the store really decides')
     const s = await capsule(t, 'checks_role', GRANT)
     assert.equal(probeOf(s).status, 200)
     assert.equal(roleWriteOf(s).status, 200)
-    isPolluted(s, 'as sealed')
-    isPolluted(placed(s), 'on one attested fork')
-    assert.deepEqual(read(placed(s)).pollution?.events, ['PUT /api/roles/3/permissions -> 200'])
-    assert.deepEqual(read(placed(s)).pollution?.forkScope, ['same_fork'])
+    isShown(s, 'as sealed')
+    const grant = isShown(placed(s), 'on one attested fork')
+    assert.deepEqual(grant.events, ['PUT /api/roles/3/permissions -> 200'])
+    assert.deepEqual(grant.forkScope, ['same_fork'])
     // The name of a role is no user, though another principal goes by it.
-    isPolluted(
+    isShown(
       placed(identified(s), { path: '/api/roles/branch_b_login/permissions' }),
       'a role named like a user',
     )

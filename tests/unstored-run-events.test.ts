@@ -3,6 +3,7 @@
  * once per run is written again as soon as the store takes it. Each case drives the real entry point over a real store
  * whose database refuses the write.
  */
+import { ok, type Ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { buildCoverageGapReport } from '../src/server/app/export/coverage-gaps/coverage-gaps.ts'
@@ -178,10 +179,10 @@ async function baselineTwice(
       x,
       () => ({
         ...x,
-        ask: async (): Promise<BaselineAnswer> => {
+        ask: async (): Promise<Ok<BaselineAnswer>> => {
           asked += 1
           const exchange = { setCookies: [] } as unknown as BrokerExchangeResult
-          return { status: 200, body: '{"id":"a"}', exchange }
+          return ok({ status: 200, body: '{"id":"a"}', exchange })
         },
         releaseVisitorJar: () => {},
         note: () => {},

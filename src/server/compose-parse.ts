@@ -26,6 +26,7 @@ import { isPlainMapping, loadComposeYaml } from './core/compose/compose-parse-ya
 import { ensureStringScalar, normalizeService, TOP_LEVEL_KEYS } from './core/compose/compose-parse-normalize.ts'
 
 export { ComposeParseError } from './core/compose/compose-parse-types.ts'
+export type { ComposeServiceKey } from './core/compose/compose-parse-normalize.ts'
 export { validateOciImageReference } from './core/compose/compose-parse-oci.ts'
 export type { OciImageValidationResult } from './core/compose/compose-parse-oci.ts'
 export type {

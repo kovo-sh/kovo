@@ -15,6 +15,8 @@ function subGapLeaves(
   switch (g.gap) {
     case 'arm_target_mismatch':
       return { ...g, expected: leaf(g.expected), observed: leaf(g.observed) }
+    case 'restricted_premise_missing':
+      return { ...g, operation: leaf(g.operation), fieldPath: g.fieldPath.map(leaf) }
     case 'role_arm_missing':
     case 'mint_missing':
     case 'param_missing':

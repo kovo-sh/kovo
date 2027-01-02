@@ -33,6 +33,7 @@ import {
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
   composeHealthcheckToSpec,
+  lowerProcessSettings,
   validateEnvMap,
 } from './runtime/lab/lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './runtime/lab/lab-proxy-spec.ts'
@@ -226,6 +227,7 @@ export function validateRawServiceObject(raw: Record<string, unknown>, fallbackN
     ...(pidsLimit !== undefined ? { pidsLimit: pidsLimit } : {}),
     ...(dependsOn !== undefined ? { dependsOn: dependsOn } : {}),
     ...(networkAliases !== undefined ? { networkAliases: networkAliases } : {}),
+    ...lowerProcessSettings(name, { workingDir: raw.workingDir ?? raw.working_dir, hostname: raw.hostname, init: raw.init }),
   }
 }
 

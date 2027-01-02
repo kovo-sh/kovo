@@ -34,8 +34,6 @@ import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operat
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
-import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
-import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import {
   reviewerFactsOf,
   reviewerIdentityReadsOf,
@@ -53,6 +51,7 @@ import {
 import { gatedCredentialOf, type GatedCredentialRefs } from './gated-credential.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
+import { redactedBodyOf, redactedUrlOf, requestTargetOf } from './case-redaction.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
@@ -108,10 +107,10 @@ export type CaseIdentityRead = {
   readonly responseContentType: string | null
 } & WithholdsPriorJudgment
 
-/** The same for a persona whose own account record states an id the probed record held. */
+/** The same for the other side of the probed record: a persona its ids name, or the counterparty the capsule attests. */
 export type CaseOwnerIdentityRead = CaseIdentityRead & {
   readonly party: CaseParty
-  /** The ids of the probed record that state this persona's id. */
+  /** The ids of the probed record that state this persona's id; empty: the capsule's attestation alone names it. */
   readonly references: readonly OwnerReference[]
 }
 
@@ -333,27 +332,6 @@ function contractOf({ oracle, mode }: ReviewerFacts): string {
   return `${spec?.canonicalName ?? oracle}/${mode ?? 'unspecified'}`
 }
 
-/**
- * A recorded body with the run's secrets redacted. Host-minted canaries stay verbatim (even under a credential-shaped
- * key), so a canary-bearing probe body is never projected as a bare `[redacted]` beside an empty control.
- */
-function redactedBodyOf(
-  body: CaseBody,
-  secrets: readonly NamedSecret[],
-  canaries: readonly string[],
-): CaseBody {
-  switch (body.kind) {
-    case 'none':
-    case 'binary':
-      return body
-    case 'full':
-    case 'cut':
-      return { kind: body.kind, text: redactKeepingCanaries(body.text, canaries, secrets) }
-    default:
-      return assertNever(body, 'CaseBody')
-  }
-}
-
 /** What a reader is shown in place of a value the probe wrote and a session then signed in with. */
 const SIGN_IN_VALUE_MARK = '[sign-in value withheld]'
 
@@ -385,18 +363,6 @@ export interface DefenseCaseInput {
    * `shownSiblingsOf` selects reach the case file.
    */
   readonly observedDenials: readonly ObservedDenialFact[]
-}
-
-/**
- * The fact's request target: its path plus the recorded query (none when the query is empty). Pairs are
- * `encodeURIComponent`-encoded, the exact form `redact` registers as a secret variant, so a secret in a query value
- * redacts on the encoded target.
- */
-const requestTargetOf = (f: Pick<ReviewerFact, 'path' | 'query' | 'queryPairs'>): string => {
-  const pairs = kisQueryPairsOf(f).map(
-    ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`,
-  )
-  return pairs.length === 0 ? f.path : `${f.path}?${pairs.join('&')}`
 }
 
 /**
@@ -571,7 +537,7 @@ function caseDocOf(
   const typeOf = (contentType: string | null): string | null =>
     contentType === null ? null : redact(contentType, secrets)
   const headersOf = (headers: readonly RecordedHeader[]): readonly RecordedHeader[] =>
-    headers.map(([name, value]) => [name, redact(value, secrets)])
+    headers.map(([name, value]) => [name, redactedUrlOf(value, secrets)])
   const recordedOf = (f: ReviewerFact) => ({
     party: partyOf(f),
     fork: forkOf(f.universe),
@@ -746,7 +712,7 @@ function caseDocOf(
     observedDenials: shuffled(
       denials.map(({ d, outcome, refusedParty, scope }): CaseObservedDenial => ({
         ...(d.kind === 'redirect_denial'
-          ? { outcome: 'redirected', location: redact(d.location, secrets) }
+          ? { outcome: 'redirected', location: redactedUrlOf(d.location, secrets) }
           : { outcome: outcome === 'not_found' ? 'not_found' : 'refused' }),
         refusedParty,
         scope,

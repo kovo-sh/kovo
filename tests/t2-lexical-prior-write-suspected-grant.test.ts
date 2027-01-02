@@ -27,6 +27,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { withProvenFlip } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -143,17 +144,13 @@ describe('TP: a cited write that only its words make a grant is shown, not dropp
       const onSuspected = (g: SuspectedGrantFact): void => void told.push(g)
       const shownTo = { kind: 'shown_to_reviewer', onSuspected } as const
       assert.equal(statePollutionOf(s, { ...NO_RUN_AUTHORITY, windowGrants: shownTo }), null)
-      const pollution = {
-        ...{ code: CITED, scope: 'principal_authority', events: [`PATCH ${path} -> 200`] },
-        ...{ forkScope: [], causes: { kind: 'exchanges', ids: ['w'] } },
-      }
-      assert.deepEqual(told, [{ ...pollution, exchangeIds: ['w'], undecidedIds: [] }])
-      // Every other reader still counts it as pollution.
-      assert.deepEqual(statePollutionOf(s, NO_RUN_AUTHORITY), pollution)
+      assert.deepEqual(told, [
+        { code: CITED, events: [`PATCH ${path} -> 200`], forkScope: [], exchangeIds: ['w'] },
+      ])
     })
 })
 
-describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
+describe('what names the actor or the record is shown as well', () => {
   const CONFIG = write('/api/settings', { discoveryType: 'local' })
   const token = 'zq81-Kd93x'
   const invite = write('/api/invites', { audience: 'link' }, { method: 'POST' })
@@ -193,7 +190,6 @@ describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
     ['flagged by the host', round({ ...CONFIG, isShareOrGrantMutation: true })],
     ['handed the probe a token', round(handed, { probed: { requestHeaders: { 'x-key': token } } })],
     ['handed the actor a token it redeemed', round(handed, { beside: [redeemed] })],
-    ['the actor was refused the record before it', round(CONFIG, { beside: [refused] })],
     [
       'a tied share the kernel did not cite',
       round(CONFIG, { beside: [{ ...write(ITEM, { publish_to: 'everyone' }), exchangeId: 'w2' }] }),
@@ -204,9 +200,24 @@ describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
     ],
   ]
   for (const [name, s] of cases)
-    test(name, () => assert.equal(outcomeOf(decide(s)), 'state_pollution'))
+    test(name, () => {
+      const entry = decide(s)
+      assert.ok(entry.kind === 'review', outcomeOf(entry))
+      const shown = s.facts.filter(f => f.exchangeId.startsWith('w')).map(f => f.exchangeId)
+      assert.deepEqual(
+        entry.suspectedGrantIds.filter(id => id !== 'r').toSorted(),
+        shown.toSorted(),
+      )
+    })
 
-  test('TP twins: the same writes with the tie taken away', () => {
+  test('CLEAN: the actor was refused the record, then served it across the write', () => {
+    const s = withProvenFlip(round(CONFIG), 'w')
+    assert.equal(outcomeOf(decide(s)), 'state_pollution')
+    const unplaced = round(CONFIG, { beside: [refused] })
+    assert.equal(outcomeOf(decide(unplaced)), 'review', 'at no provable time it is shown')
+  })
+
+  test('the same writes about something else', () => {
     for (const s of [
       round(write('/api/items/n4096', { publish_to: 'everyone' })),
       round(member, { capsule: identities('viewer_z') }),
@@ -218,17 +229,20 @@ describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
       assert.equal(outcomeOf(decide(s)), 'review')
   })
 
-  test('an attested epoch, a grant-window exchange and any other authority code', () => {
+  test('an attested epoch, a grant-window exchange and any other authority code that cites it', () => {
     for (const code of [
       ...['prior_run_grant_veto', 'intervening_role_mutation', 'causal_intervening_grant'],
       ...['grant_window_write', 'grant_window_token_relay', 'grant_window_single_use_redemption'],
-    ])
-      assert.equal(outcomeOf(decide(round(CONFIG, { code }))), 'state_pollution', code)
+    ]) {
+      const entry = decide(round(CONFIG, { code }))
+      assert.ok(entry.kind === 'review', `${code}: ${outcomeOf(entry)}`)
+      assert.deepEqual(entry.suspectedGrantIds, ['w'], code)
+    }
+    const both = { ...round(CONFIG), failedStage: 'grant_window_token_relay' }
+    assert.equal(outcomeOf(decide(both)), 'review')
   })
 
-  test('the code beside a grant-window one, or citing no exchange', () => {
-    const both = { ...round(CONFIG), failedStage: 'grant_window_token_relay' }
-    assert.equal(outcomeOf(decide(both)), 'state_pollution')
+  test('CLEAN: a code that cites no exchange leaves nothing to show', () => {
     const s = round(CONFIG)
     const uncited = { ...s, verdict: { ...s.verdict, reason: `${CITED}: a grant` } }
     assert.equal(outcomeOf(decide(uncited)), 'state_pollution')

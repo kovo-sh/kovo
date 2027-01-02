@@ -120,12 +120,13 @@ export function servingOf(f: KisFact): ReplyServing {
 export const isDataFreeRefusal = (f: KisFact): boolean => servingOf(f).kind === 'data_free'
 
 /**
- * A whole binary-custody body that states a data-free refusal: one stray octet makes a JSON envelope binary, yet it still
- * reads. A multiplexed codec also answers `error` for bytes it cannot read at all (an archive), so an `error` counts only
- * when the body has a JSON or JSON-RPC event-stream reading. A cut body refuses nothing.
+ * A whole body that states a data-free refusal. A multiplexed codec also answers `error` for a body it cannot read at all
+ * (an archive, a page, a CSV export), so an `error` counts only when the body has a JSON or JSON-RPC event-stream reading.
+ * A cut body refuses nothing.
  */
-export function isBinaryDataFreeRefusal(f: KisFact): boolean {
-  if (f.responseBinary?.truncated !== false || carriesBrokerCutMark(f.responseHeaders)) return false
+export function statesDataFreeRefusal(f: KisFact): boolean {
+  if (carriesBrokerCutMark(f.responseHeaders)) return false
+  if (f.responseBinary !== undefined && f.responseBinary.truncated !== false) return false
   const serving = servingOf(f)
   if (serving.kind !== 'data_free') return false
   return (

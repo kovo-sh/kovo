@@ -229,7 +229,7 @@ describe('ledger: one lazy read-back path before the unscoped own-principal veto
       'own record collection',
     )
     assert.equal(
-      ledger.selfReadBackPath('r', 'member', 'PATCH', '/api/timesheets/3'),
+      ledger.selfReadBackPath('r', 'member', 'PATCH', '/api/timesheets/3')?.path,
       '/api/users/3',
     )
     assert.equal(
@@ -257,7 +257,7 @@ describe('ledger: one lazy read-back path before the unscoped own-principal veto
   it('clean twin: a lookalike read-back keeps the veto; a namespace parent is never read back', () => {
     const ledger = attest('/api/users/me')
     assert.equal(
-      ledger.selfReadBackPath('r', 'member', 'PATCH', '/api/timesheets/3'),
+      ledger.selfReadBackPath('r', 'member', 'PATCH', '/api/timesheets/3')?.path,
       '/api/users/3',
     )
     ledger.observe(get('member', '/api/users/3'), json({ id: 3, name: 'row three' }), noTruncation)

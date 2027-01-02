@@ -18,6 +18,7 @@ import { after, before, describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
@@ -28,7 +29,6 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import {
   NO_RUN_AUTHORITY,
   PERSONA_AUTHORITY_CHANGED,
-  statePollutionOf,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { settleWitnessEffect } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -656,9 +656,11 @@ describe('4. an invite redeemed by its holder', () => {
     assert.deepEqual(intake.case.doc.suspectedGrants, [])
     assert.deepEqual(intake.case.doc.presentedValueSources, ['x1'])
   })
-  test('CLEAN: one the host reads as a grant on the same team is never argued', async () => {
+  test('one the host reads as a grant on the same team is shown as one', async () => {
     const intake = await over('/api/teams/7/invites')
-    assert.ok(intake.kind === 'excluded' && intake.reason === 'state_pollution')
+    assert.ok(intake.kind === 'review', JSON.stringify(intake))
+    assert.deepEqual(intake.suspectedGrantIds, ['issue'])
+    assert.deepEqual(intake.case.doc.suspectedGrants, ['x1'])
   })
 })
 
@@ -724,7 +726,7 @@ describe('6. a kernel code that cites the probe alone', () => {
       reasonCode,
       verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason: cites },
     })
-    return statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
+    return grantFactOf(s, NO_RUN_AUTHORITY)?.code ?? null
   }
   test('TP: the change it names is the claimed act itself', async () => {
     assert.equal(await pollutionOf('intervening_share_or_grant', 'share/grant w'), null)

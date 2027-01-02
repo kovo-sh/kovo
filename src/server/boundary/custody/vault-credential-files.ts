@@ -122,7 +122,13 @@ export function readSessionFile(sessionPath: string): SessionFileRead | null {
   accessSync(path, constants.R_OK)
   const raw = readFileSync(path, 'utf8').trim()
   if (!raw) return null
-  const parsed = JSON.parse(raw) as SessionPayload & { readonly v?: unknown }
+  let parsed: SessionPayload & { readonly v?: unknown }
+  try {
+    parsed = JSON.parse(raw) as typeof parsed
+  } catch {
+    // The parser's own error quotes the file, which is a credential.
+    throw new Error('Persona session file is corrupted.')
+  }
   const stamp = { mtimeMs: stat.mtimeMs, ino: stat.ino }
   return parsed.v === 3
     ? { kind: 'v3', file: parseStoredSessionFile(parsed), stamp }

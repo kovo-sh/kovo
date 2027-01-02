@@ -223,7 +223,8 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     op: 'http',
     method: res.method || req.method,
     origin: res.origin || req.origin,
-    pathAndQuery: res.pathAndQuery || req.pathAndQuery,
+    // As `live-egress.ts`: the sent target. The broker result's own is `redact()`ed, so a secret-named query value is lost.
+    pathAndQuery: req.pathAndQuery,
     status: res.status,
     ...hostCustodyFactStamps(
       hop.scriptRequest.hostCookieCustody,

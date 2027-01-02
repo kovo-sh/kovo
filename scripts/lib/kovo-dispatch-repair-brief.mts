@@ -36,6 +36,7 @@ import {
   withoutInventoryLines,
 } from './merge-gate-phases.mts'
 import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
+import { parseConflictMessage } from './merge-conflict-message.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import {
   DEFAULT_REPAIR_LINES,
@@ -688,9 +689,12 @@ export function repairFailureFingerprint(row: BouncedRow): FailureFingerprint {
     ...[...text.matchAll(CHECK_RE)].map(m => m[0]),
   ])
   const tests = sortedUnique([...text.matchAll(TEST_FILE_RE)].map(m => m[0]))
-  const conflicts = sortedUnique(
-    [...text.matchAll(CONFLICT_RE)].flatMap(m => m[1].split(',').map(f => f.trim())),
-  )
+  // The train's own wording is read only from the bounce's reason: a log tail may quote another branch's conflict.
+  const train = parseConflictMessage(row.merge?.line ?? '')
+  const conflicts = sortedUnique([
+    ...[...text.matchAll(CONFLICT_RE)].flatMap(m => m[1].split(',').map(f => f.trim())),
+    ...(train.kind === 'named' ? train.files : []),
+  ])
   // A bounce with no structured signal still fingerprints on its digit/sha-normalized text.
   const unstructured = checks.length + tests.length + conflicts.length === 0
   const residue = unstructured ? text.replace(NOISE_RE, '#').trim() : ''

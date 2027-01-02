@@ -5,21 +5,22 @@
  * `Transport`) -> `PROJECTORS` for one `ExchangeCtx`, filtering every table strictly by
  * `stage.appliesTo.includes(ctx.protocol)` and recording executed/skipped stage names in `ctx.meta`.
  *
- * Error contract: every error (`BrokerDenied`, `BrokerApprovalRequired`, `BrokerCircuitOpen`, `BrokerThrottled`,
+ * Error contract: every error (`BrokerDenied`, `BrokerApprovalRequired`, the `BrokerCircuitOpen` of an opening circuit,
  * `RedactionCapacityError`, aborts, kill-switch trips) propagates unchanged. `onError` hooks of the
  * entered exchange interceptors run in reverse order and may only REPLACE the error by throwing
  * (the kill-switch scope translates errors raised while bound into the trip reason); `finalize`
- * hooks then run on every exit path. Nothing is swallowed. A `BrokerCircuitOpen` or `BrokerThrottled` leaving an
- * exchange that already dispatched a hop is stamped `wire: 'sent'` (a redirect / re-auth hop
- * refused at admission still follows bytes the target received): only a first-dispatch refusal
- * stays `unsent`, the sole state a caller may re-admit verbatim. A `BrokerDenied` leaving an exchange
- * that already holds a hop's response is stamped `answered`.
+ * hooks then run on every exit path. Nothing is swallowed. A hop that gets no slot is no error: it ends the
+ * exchange as `HeldBack`, `wire: 'sent'` when the exchange already dispatched a hop (a redirect / re-auth hop
+ * refused at admission still follows bytes the target received). Only a first-dispatch refusal is `unsent`, the
+ * sole state a caller may re-admit verbatim. A `BrokerDenied` leaving an exchange that already holds a hop's
+ * response is stamped `answered`.
  *
  * Binding contract (fail closed): an applicable bound stage without a hook, or a hook supplied for
  * a stage that does not apply to the protocol, throws before any stage runs.
  */
 import { isBrokerDenied } from './broker-denial.ts'
-import { BrokerCircuitOpen, BrokerThrottled } from './broker-types.ts'
+import type { HeldBack, SlotRefusal } from './broker-errors.ts'
+import { err, ok, type Result } from '../../core/fx/result.ts'
 import {
   EXCHANGE_PIPELINE,
   HOP_PIPELINE,
@@ -167,27 +168,29 @@ function recordNotApplicable(ctx: ExchangeCtx): void {
   recordSkipped(ctx, all.filter(stage => !stage.appliesTo.includes(ctx.protocol)), `not-applicable:${ctx.protocol}`)
 }
 
-/** Run one hop through the applicable hop stages. Stops early when a stage short-circuits. */
-export async function runHopPipeline(ctx: ExchangeCtx, stages: readonly HopInterceptor[]): Promise<void> {
+/** Run one hop through the applicable hop stages. Stops early when a stage short-circuits or the hop gets no slot. */
+async function runHopPipeline(ctx: ExchangeCtx, stages: readonly HopInterceptor[]): Promise<SlotRefusal | null> {
   ctx.hop.next = 'done'
   ctx.hop.wire = null
   for (let i = 0; i < stages.length; i += 1) {
     const stage = stages[i]!
-    await stage.run(ctx)
+    const refusal = await stage.run(ctx)
+    if (refusal) return refusal
     ctx.meta.executedHopInterceptors.push(stage.name)
     const short = ctx.meta.shortCircuit
     if (short) {
       recordSkipped(ctx, stages.slice(i + 1), `short-circuit:${short.by}`)
-      return
+      return null
     }
   }
+  return null
 }
 
 /** Run every hop until no stage requests another one (bounded by `ctx.hop.limit`). */
-async function runHops(ctx: ExchangeCtx, stages: readonly HopInterceptor[]): Promise<void> {
+async function runHops(ctx: ExchangeCtx, stages: readonly HopInterceptor[]): Promise<SlotRefusal | null> {
   for (;;) {
-    await runHopPipeline(ctx, stages)
-    if (ctx.meta.shortCircuit || ctx.hop.next !== 'redirect') return
+    const refusal = await runHopPipeline(ctx, stages)
+    if (refusal || ctx.meta.shortCircuit || ctx.hop.next !== 'redirect') return refusal
     if (ctx.hop.index >= ctx.hop.limit) {
       if (ctx.hooks.onHopLimit) ctx.hooks.onHopLimit(ctx)
       throw new Error(`transport pipeline: hop limit ${ctx.hop.limit} exceeded`)
@@ -231,7 +234,7 @@ async function finalizeEntered(ctx: ExchangeCtx, entered: readonly ExchangeInter
  * Execute one exchange: EXCHANGE_PIPELINE.before -> hops -> EXCHANGE_PIPELINE.after (reverse) ->
  * PROJECTORS, with onError/finalize unwinding over the entered exchange interceptors.
  */
-export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx> {
+export async function runExchangePipeline(ctx: ExchangeCtx): Promise<Result<ExchangeCtx, HeldBack>> {
   assertStageBindings(ctx)
   recordNotApplicable(ctx)
   const exchange = filterByProtocol(EXCHANGE_PIPELINE, ctx.protocol)
@@ -244,14 +247,18 @@ export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx
       entered.push(interceptor)
       ctx.meta.executedExchangeInterceptors.push(interceptor.name)
     }
-    await runHops(ctx, hops)
+    const refusal = await runHops(ctx, hops)
+    if (refusal !== null) {
+      // A tripped kill switch is the reason of every exchange that ends under it.
+      const out = await unwindOnError(ctx, entered, refusal)
+      if (out !== refusal) throw out
+      return err({ refusal, wire: ctx.hop.origins.length > 0 ? 'sent' : 'unsent' })
+    }
     for (let i = entered.length - 1; i >= 0; i -= 1) await entered[i]!.after?.(ctx)
     await runProjectors(ctx, projectors)
-    return ctx
+    return ok(ctx)
   } catch (error) {
     const out = await unwindOnError(ctx, entered, error)
-    const stopped = out instanceof BrokerCircuitOpen || out instanceof BrokerThrottled
-    if (stopped && ctx.hop.origins.length > 0) out.markWireSent()
     if (isBrokerDenied(out) && ctx.response !== null) out.markAnswered()
     throw out
   } finally {

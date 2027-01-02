@@ -88,6 +88,7 @@ async function spentRound(t: TestContext) {
       core,
       state.clock,
       effectiveRoundSignal(state.signal),
+      'GET',
       async () => {
         if (++sends === 1) throw new BrokerThrottled(origin, retryAfterMs, 'test cooldown')
         return 'answered'

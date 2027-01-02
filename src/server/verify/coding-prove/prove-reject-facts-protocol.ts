@@ -8,8 +8,25 @@ import type { BrokerCircuitGap } from '../../core/coverage/broker-circuit-outcom
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 
-/** The 9 closed protocol-custody sub-gaps a resolved `protocol_state` sub-oracle's round can leave open. */
+/**
+ * The restricted-field premise slot the kernel refused as `restricted_premise_missing`, by what the host recorded for each
+ * source that can fill it. No control arm fills it: a denied read or write is not a premise the kernel takes.
+ */
+export interface RestrictedPremiseSubGap {
+  readonly gap: 'restricted_premise_missing'
+  /** The write the premise must name: method + path template. */
+  readonly operation: string
+  /** The restricted field's path in that write's body. */
+  readonly fieldPath: readonly string[]
+  /** The round's OpenAPI / Swagger document: none read, read without custody, or read but not restricting the field. */
+  readonly schemaDocument: 'not_recorded' | 'custody_broken' | 'not_restricting'
+  /** `params.restrictionAnchor` + `params.restriction`: none given, unparsable, or a line that proves no restriction. */
+  readonly sourceCitation: 'absent' | 'malformed' | 'not_restricting'
+}
+
+/** The 10 closed protocol-custody sub-gaps a resolved `protocol_state` sub-oracle's round can leave open. */
 export type ResolvedProtocolCustodySubGap =
+  | RestrictedPremiseSubGap
   | { readonly gap: 'role_arm_missing'; readonly role: string }
   | { readonly gap: 'mint_missing'; readonly kinds: readonly string[] }
   | { readonly gap: 'param_missing'; readonly name: string }
