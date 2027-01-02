@@ -42,7 +42,10 @@ import type { Browser } from '@playwright/test'
 import { getAppRuntime } from '../../src/server/app-runtime.ts'
 import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import { Execution } from '../../src/server/execution.ts'
-import { listenDisposable, listenDisposableStream } from '../../src/server/runtime/disposable-handles.ts'
+import {
+  listenDisposable,
+  listenDisposableStream,
+} from '../../src/server/runtime/disposable-handles.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../../src/server/store.ts'
 import { readWorkerSession } from '../../src/server/worker-session-reader.ts'
@@ -652,7 +655,7 @@ test(
     assert.ok(v9LegMs < 6_000, `v9 must never stall on the tarpit (v9 leg took ${v9LegMs}ms)`)
     checkPerfBudget({
       file: import.meta.filename,
-      name: 'layer-1-hostile-multi-origin-black',
+      name: 'layer-1-hostile-multi-origin-local-lab',
       ms: runMs,
       budgetMs: 35_000,
     })
