@@ -84,7 +84,7 @@ import {
   requestVerdict,
   walkStartsOf,
   type Hit,
-  type LabSeedAdoptionRefusal,
+  type OwnershipRefusal,
   type Refusal,
 } from './lab-db-row-ownership.ts'
 import {
@@ -160,18 +160,21 @@ export interface LabSeedAdoptionInput {
 /** A lossless adopted custody row (the sealed `PersonaPlantedRow` custody variant). */
 type AdoptedRow = SealedPlantedRow
 
-/** One database's verdict for one request: the attested custody row, absent here, or a typed refusal. */
-export type DbAdoption =
+type Refused<R extends Refusal> = { readonly kind: 'refused' } & R & {
+    /** The located row's table (`null`: the marker matched rows of several tables). */
+    readonly table: string | null
+  }
+
+/** One located row's ownership answer: the attested custody row, or why it is not proven the owner's. */
+type OwnershipAdoption =
   | { readonly kind: 'row'; readonly row: AdoptedRow; readonly match: MarkerMatch }
-  | { readonly kind: 'absent' }
-  | ({
-      readonly kind: 'refused'
-      /** The located row's table (`null`: the marker matched rows of several tables). */
-      readonly table: string | null
-    } & Refusal)
+  | Refused<OwnershipRefusal>
+
+/** One database's verdict for one request: the attested custody row, absent here, or a typed refusal. */
+export type DbAdoption = OwnershipAdoption | { readonly kind: 'absent' } | Refused<Refusal>
 
 const ABSENT: DbAdoption = { kind: 'absent' }
-const refused = (refusal: Refusal, table: string | null): DbAdoption => ({
+const refused = <R extends Refusal>(refusal: R, table: string | null): Refused<R> => ({
   kind: 'refused',
   ...refusal,
   table,
@@ -228,7 +231,10 @@ interface PendingWalk {
 }
 
 /** The walked row's verdict (`combineWalks`): owned adopts with its direct owner FK edges, if any; else the refusal. */
-function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutcome[]): DbAdoption {
+function walkedVerdict(
+  pending: PendingWalk,
+  walked: readonly OwnershipWalkOutcome[],
+): OwnershipAdoption {
   const table = pending.table
   const w = combineWalks(
     pending.inputs.map(i => i.start),
