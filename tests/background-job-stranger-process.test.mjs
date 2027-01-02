@@ -139,7 +139,10 @@ test('a system that takes 15 s for each answer leaves the job its time to end', 
 })
 
 /** At the second question the job is gone; `first`: what happened to its record before that. */
-const goneMeanwhile = (first = ':') => pid => `if [ -e "$HOME/asked" ]; then
+const goneMeanwhile =
+  (first = ':') =>
+  pid =>
+    `if [ -e "$HOME/asked" ]; then
   ${first}
   kill -- -${pid}
   while kill -0 ${pid} 2>/dev/null; do sleep 0.02; done
