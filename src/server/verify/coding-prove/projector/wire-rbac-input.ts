@@ -9,7 +9,7 @@
 import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
 import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
 import type { SealedSighting } from '../prove-auto-infer.ts'
-import { around, isAnon, sameActor, sameAddress, sameWire, served } from './round-hops.ts'
+import { around, sameActor, sameAddress, sameWire, senderOf, served } from './round-hops.ts'
 import type { AttestedRound, AuthzCoreBuild } from './attested-round.ts'
 import { proveWireBodyScanText } from '../prove-recorded-wire-body.ts'
 
@@ -28,7 +28,11 @@ const sentBy = ({ ex }: SealedSighting, value: string): boolean =>
 /** The probe's `superior`: the last named principal other than the prober that was served exactly `wire`. */
 const superiorOf = (round: AttestedRound, wire: SealedSighting): SealedSighting | undefined =>
   round.hops.findLast(
-    h => !isAnon(h) && !sameActor(h, round.probe) && served(h) && sameWire(h.ex, wire.ex),
+    h =>
+      senderOf(h) === 'named' &&
+      !sameActor(h, round.probe) &&
+      served(h) &&
+      sameWire(h.ex, wire.ex),
   )
 
 function refusalClaim(round: AttestedRound, base: Omit<WireRbacInput, 'claim'>): Build {
@@ -52,9 +56,9 @@ function refusalClaim(round: AttestedRound, base: Omit<WireRbacInput, 'claim'>):
 
 export function buildWireRbacInput(round: AttestedRound): Build {
   const { view, universe, ledger, probe, hops } = round
-  if (isAnon(probe) || !served(probe)) return none('probe_not_served')
+  if (senderOf(probe) !== 'named' || !served(probe)) return none('probe_not_served')
   if (!round.isRead(probe)) return none('probe_is_no_read')
-  const anon = hops.find(h => isAnon(h) && sameWire(h.ex, probe.ex))
+  const anon = hops.find(h => senderOf(h) === 'nobody' && sameWire(h.ex, probe.ex))
   if (anon === undefined) return none('no_anonymous_replay')
   const base = { view, universe, ledger, probe: probe.at.ref, anon: anon.at.ref }
   return refusalClaim(round, base)

@@ -16,7 +16,7 @@ import {
   roundQuiesceScopeOf,
 } from '../prove-prior-run-grants.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { around, isAnon, sameActor, sameAddress, served, sharedSpelling } from './round-hops.ts'
+import { around, sameActor, sameAddress, senderOf, served, sharedSpelling } from './round-hops.ts'
 
 type LiveUniverse = Extract<StateUniverse, { readonly kind: 'canonical_live' }>
 
@@ -80,7 +80,8 @@ function siblingControlOf(
 ) {
   const at = hops.indexOf(probe)
   const pairs = hops.slice(0, at).flatMap((reads, i) => {
-    if (isAnon(reads) || sameActor(reads, probe) || !isRead(reads) || !served(reads)) return []
+    if (senderOf(reads) !== 'named' || sameActor(reads, probe)) return []
+    if (!isRead(reads) || !served(reads)) return []
     const plant = around(hops, reads, h => sameActor(h, reads) && !isRead(h)).before
     if (plant === undefined) return []
     const denied = hops
