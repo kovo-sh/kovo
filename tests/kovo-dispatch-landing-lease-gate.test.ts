@@ -17,7 +17,6 @@ const GATE_LAND_ARG = 4 // landWithLeaseGate(row, planJob, plan, gate, land)
 const LANDING_FUNCTIONS = new Set([
   'fastMergeOntoTarget',
   'runRepairMerge',
-  'runMergeStream',
   'runMergeStreamOffLoop',
   'waitRedMainThenRemerge',
 ])
@@ -156,7 +155,7 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
       ungated.map(u => [u.name, u.allowed]),
       [['mergeTrain.enqueue', null]],
     )
-    const viaValue = scanLandingUses('x.mjs', 'const deps = { remerge: runMergeStream }')
+    const viaValue = scanLandingUses('x.mjs', 'const deps = { remerge: runMergeStreamOffLoop }')
     assert.deepEqual(
       viaValue.map(u => u.allowed),
       [null],
@@ -172,7 +171,7 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
     )
     const wrongArg = scanLandingUses(
       'x.mjs',
-      'const r = landWithLeaseGate(row, j, plan, { say: () => runMergeStream(b) }, () => null)',
+      'const r = landWithLeaseGate(row, j, plan, { say: () => runMergeStreamOffLoop(b) }, () => null)',
     )
     assert.deepEqual(
       wrongArg.map(u => u.allowed),

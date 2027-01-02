@@ -43,16 +43,6 @@ export declare function runJobDone(
   argv: readonly string[],
   deps?: Readonly<Record<string, unknown>>,
 ): Promise<number>
-export declare function runMergeStream(
-  branch: string,
-  opts: {
-    readonly repoRoot: string
-    readonly env: Env
-    readonly spawnSync?: typeof spawnSync | undefined
-    readonly say?: Say
-    readonly label?: string
-  },
-): { readonly exit: number; readonly line?: string }
 export declare function runPreGateOxfmtAll(
   job: PreGateOxfmtJob,
   deps?: PreGateOxfmtDeps,
@@ -69,7 +59,13 @@ export interface MergeStreamOutcome {
 }
 export declare function mergeStreamSpawnArgs(
   branch: string,
-  opts: { readonly repoRoot: string; readonly env: Env; readonly say: Say },
+  opts: {
+    readonly repoRoot: string
+    readonly env: Env
+    readonly say: Say
+    /** What MERGE_START names instead of `branch=<branch>`. */
+    readonly label?: string
+  },
 ): [
   file: string,
   args: string[],
