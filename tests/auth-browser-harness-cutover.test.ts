@@ -341,7 +341,7 @@ test('a refresh lets a paused hop leave only when its policy admits that method 
       browser.pause('allowed hop', 'GET', `${APP}/home`)
       browser.pause('admitted write', 'POST', `${APP}/rotate`)
       browser.pause('repeated write', 'POST', `${APP}/api/mutate`)
-      browser.pause('denylisted', 'GET', `${APP}/logout`)
+      browser.pause('ambiguous path', 'GET', `${APP}/app/..%2flogout`)
       browser.pause('other origin', 'GET', `${IDP}/authorize`)
       browser.pause('no origin', 'GET', `blob:${APP}/part`)
     },
@@ -351,9 +351,7 @@ test('a refresh lets a paused hop leave only when its policy admits that method 
       createTestBrowserRefreshOptions({
         ...{ targetOrigin: APP, verifyPath: '/me', storageState: signedIn, settleMs: 200 },
         ...{ launchBrowser: browser.launchBrowser, resolveHost: async () => [PUBLIC] },
-        scopePolicy: buildTestBrowserRefreshScopePolicy({
-          ...{ targetOrigin: APP, routeDenylist: ['/logout'] },
-        }),
+        scopePolicy: buildTestBrowserRefreshScopePolicy({ targetOrigin: APP }),
         custodyManifest: {
           ...{ v: 1, capturedAt: Date.now(), truncated: false },
           refreshTuples: [{ origin: APP, method: 'POST', path: '/rotate' }],
@@ -367,7 +365,7 @@ test('a refresh lets a paused hop leave only when its policy admits that method 
     ['allowed hop', 'Fetch.continueRequest'],
     ['admitted write', 'Fetch.continueRequest'],
     ['repeated write', 'Fetch.failRequest'],
-    ['denylisted', 'Fetch.failRequest'],
+    ['ambiguous path', 'Fetch.failRequest'],
     ['other origin', 'Fetch.failRequest'],
     ['no origin', 'Fetch.continueRequest'],
   ])

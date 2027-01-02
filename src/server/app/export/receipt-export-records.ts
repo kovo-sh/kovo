@@ -87,6 +87,11 @@ export function scrubPersistedProofReceipt(
   }
 }
 
+/** What Kovo observed; `null` when the stored text is only a copy of the claim. Compares raw text, before redaction. */
+function observedTextOf({ receipt, verification }: ReplayProofReceiptRow): string | null {
+  return verification.observed === receipt.claimedDelta ? null : verification.observed
+}
+
 /** Redacted verification summary: the persisted receipt verdict, or a legacy unreceipted fallback. */
 export function buildReceiptExportVerification(
   persistedReceipt: ReplayProofReceiptRow | undefined,
@@ -97,13 +102,17 @@ export function buildReceiptExportVerification(
   secrets: readonly NamedSecret[],
   zdr: boolean,
 ): PortableReceiptRecord['verification'] {
+  const observedText = persistedReceipt
+    ? observedTextOf(persistedReceipt)
+    : (f.check?.observed ?? null)
+  const observed = observedText === null ? null : scrubText(observedText, secrets, zdr)
   return persistedReceipt
     ? {
         confirmed: persistedReceipt.verification.confirmed,
         vulnClass: persistedReceipt.verification.vulnClass,
         rule: persistedReceipt.verification.rule,
         reason: scrubText(persistedReceipt.verification.reason, secrets, zdr),
-        observed: scrubText(persistedReceipt.verification.observed, secrets, zdr),
+        observed,
         expected: scrubText(persistedReceipt.verification.expected, secrets, zdr),
       }
     : {
@@ -111,7 +120,7 @@ export function buildReceiptExportVerification(
         vulnClass: f.category || 'unknown',
         rule: 'legacy_unreceipted',
         reason: scrubText(f.verification ?? f.reason, secrets, zdr),
-        observed: scrubText(f.check?.observed ?? f.reason, secrets, zdr),
+        observed,
         expected: scrubText(f.check?.expected ?? 'denied or safe control behavior', secrets, zdr),
       }
 }

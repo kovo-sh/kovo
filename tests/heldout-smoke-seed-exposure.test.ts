@@ -3,6 +3,7 @@
  * exposure registry, so a later `--certify --seeds` reuse of an exposed smoke seed is refused and a
  * certify draw never re-issues it.
  */
+// @watches-folder: it watches the state folder to see the lock of a running process
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

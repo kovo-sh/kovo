@@ -73,7 +73,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
           new RegExp(`span ${tenants} tenant\\(s\\) with no equal-rank peer pair`),
         )
         assert.doesNotMatch(fix, /wrong_oracle_pivot/)
-        assert.match(fix, /--prove cross_tenant_read \(anonymous probe\)/)
+        assert.match(fix, /--oracle cross_tenant_read \(anonymous probe\)/)
       }
     }
   })

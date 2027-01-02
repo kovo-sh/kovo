@@ -572,12 +572,12 @@ function recordEstimatedUsage(state: RunTokenTelemetryState, input: ProviderUsag
   state.estimatedUsage.inputTokens += inputTokens
   state.estimatedUsage.cachedInputTokens += Math.min(inputTokens, nonNegInt(input.cachedInputTokens))
   state.estimatedUsage.outputTokens += nonNegInt(input.outputTokens)
+  const { uncachedInputTokens: _estimated, ...attempt } = input
   recordProviderUsageTelemetry({
-    ...input,
+    ...attempt,
     usageProvenance: 'measured',
     inputTokens: 0,
     cachedInputTokens: 0,
-    uncachedInputTokens: undefined,
     cacheWriteInputTokens: 0,
     outputTokens: 0,
   })

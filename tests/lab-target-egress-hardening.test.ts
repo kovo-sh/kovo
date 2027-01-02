@@ -7,7 +7,7 @@ import { request, type IncomingMessage } from 'node:http'
 import { after, describe, test } from 'node:test'
 import {
   labAssetOrigin,
-  parseSeedOrigin,
+  parseLabOrigin,
   supportOriginForProject,
 } from '../src/domain/project-inputs.ts'
 import {
@@ -32,7 +32,7 @@ const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
 after(() => env[Symbol.dispose]())
 
 const PUBLIC = '93.184.216.34'
-const lab = (input: string) => parseSeedOrigin(input, 'local-lab', true)
+const lab = parseLabOrigin
 
 describe('lab target origins', () => {
   test('loopback, .localhost names and lab container names are accepted', () => {
@@ -134,7 +134,6 @@ describe('lab target egress', () => {
       mode: 'ephemeral_lab',
       targetOrigins: [origin],
       authOrigins,
-      routeDenylist: [],
     },
     audit: () => {},
   })
@@ -192,7 +191,6 @@ describe('lab target egress', () => {
       mode: 'ephemeral_lab' as const,
       targetOrigins: [origin],
       authOrigins: [provider],
-      routeDenylist: [],
     }
     const allowLocalLab = true
     const refresh = refreshPolicy({ targetUrl: new URL(origin), allowLocalLab, scopePolicy })

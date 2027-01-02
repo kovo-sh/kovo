@@ -139,7 +139,7 @@ const legacyGrant = (): Grant => ({
 })
 const scopedGrant = (): Grant => ({
   ...legacyGrant(),
-  scopePolicy: { mode: 'prod_readonly', targetOrigins: [APP] },
+  scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [APP] },
 })
 
 const isLoopbackLiteralOrigin = (origin: string) => new URL(origin).hostname === '127.0.0.1'
@@ -161,6 +161,7 @@ async function armedVisitHops(base: Grant) {
   try {
     await browser.visitPage(
       {
+        runId: null,
         requestGuard: UNGUARDED_REQUESTS,
         origin: APP,
         pathAndQuery: '/page',

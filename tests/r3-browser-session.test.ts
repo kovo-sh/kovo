@@ -188,12 +188,11 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
   )
 })
 
-test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy.authOrigins, and enforces routeDenylist', () => {
+test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy.authOrigins, and refuses ambiguous paths', () => {
   const scopePolicy: ScopePolicy = {
-    mode: 'staging_isolated',
+    mode: 'ephemeral_lab',
     targetOrigins: ['https://app.northstar.example'],
     authOrigins: ['https://sso.northstar-idp.example'],
-    routeDenylist: ['/admin/delete-all'],
   }
 
   const policy = refreshPolicy({
@@ -219,9 +218,9 @@ test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy
     true,
   )
   assert.equal(
-    egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/admin/delete-all')).allowed,
+    egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/app/..%2fadmin')).allowed,
     false,
-    'ScopePolicy routeDenylist must be enforced',
+    'an ambiguous path must be refused',
   )
 
   // Rejects targetOrigin outside ScopePolicy

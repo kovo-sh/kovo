@@ -18,6 +18,7 @@ import {
   DEFAULT_TEST_NODE_OPTIONS,
   parseTapOutput,
   prepareHermeticTestDir,
+  testSandboxRoot,
   type ParsedTapResult,
 } from '../runtime-profile.ts'
 import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
@@ -138,7 +139,7 @@ export function runScopedFile(file: string, timeoutSec: number): Promise<FileRun
   const abs = resolve(file)
   if (!existsSync(abs))
     return Promise.resolve({ file, klass: 'TEST_FAIL', line: `TEST_FAIL ${file}: file not found` })
-  const sandbox = prepareHermeticTestDir(undefined, 'ks-')
+  const sandbox = prepareHermeticTestDir(testSandboxRoot(abs), 'ks-')
   const tapPath = join(sandbox, 'r.tap')
   const probePath = join(sandbox, 'handles.json')
   const env = buildHermeticTestEnv(sandbox, {

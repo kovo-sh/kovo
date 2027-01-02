@@ -34,7 +34,12 @@ import {
   KERNEL_BASELINE_ID_SHAPE,
   norm,
 } from '../inline/live-tenancy-baseline-helpers.ts'
-import { deriveSingleLeafClaim, jsonDocumentLeaves } from './prove-claim-derivation.ts'
+import { assertNever } from '../../run-status.ts'
+import {
+  deriveSingleLeafClaim,
+  jsonDocumentLeaves,
+  type SingleLeafClaim,
+} from './prove-claim-derivation.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
 import {
   AMBIGUOUS_PROBE_SLOT_COUNTER,
@@ -252,6 +257,17 @@ function ineligibleFkIdRejection(
   }
 }
 
+/** A probe body leaf's path. */
+type FkLeafPath = readonly string[]
+
+/** The leaves {@link anchoredFkLeavesOf} found, or why it read no probe body. */
+type AnchoredFkLeaves =
+  | { readonly kind: 'read'; readonly paths: readonly FkLeafPath[] }
+  /** The round has no single probe; the plan says so once the script names a field. */
+  | { readonly kind: 'no_single_probe' }
+  /** The probe body is longer than the host's decoder opens. */
+  | { readonly kind: 'body_cut' }
+
 /**
  * The probe body leaves an omitted `fkLeafPath` may mean: each one carrying a strong object id that the owner anchor (a
  * tagged `victimSetup`, else an exchange a value was adopted from) returned. A small integer never counts, since it can
@@ -260,12 +276,12 @@ function ineligibleFkIdRejection(
 function anchoredFkLeavesOf(
   exchanges: readonly RecordedProveExchange[],
   adopted: readonly ProveAdoptedValue[],
-): readonly (readonly string[])[] {
+): AnchoredFkLeaves {
   const slotted = probeSlotOf(exchanges)
-  if (slotted.kind !== 'one') return []
+  if (slotted.kind !== 'one') return { kind: 'no_single_probe' }
   const { probe } = slotted
   const body = probeBodyRootOf(probe)
-  if (body.truncated) return []
+  if (body.truncated) return { kind: 'body_cut' }
   const tagged = exchanges.filter(e => e.roleTag === 'victimSetup')
   const sources =
     tagged.length > 0
@@ -278,13 +294,41 @@ function anchoredFkLeavesOf(
         adopted.some(a => a.exchangeId === e.exchangeId && a.value === id) ||
         responseCarriesScalar(e.responseJson, id) !== false,
     )
-  return [...jsonDocumentLeaves(body.root)]
+  const paths = [...jsonDocumentLeaves(body.root)]
     .filter(
       ({ value }) =>
         isFkScalar(value) && isValidBaselineObjectId(String(value)) && returned(String(value)),
     )
     .map(leaf => leaf.path().map(String))
     .filter(path => path.length > 0)
+  return { kind: 'read', paths }
+}
+
+/** The script's own field, else the sole anchored leaf; `body_cut`: no field named, and the body was not read whole. */
+function fkLeafClaimOf(
+  explicit: FkLeafPath | undefined,
+  leaves: AnchoredFkLeaves,
+): SingleLeafClaim<FkLeafPath> | { readonly kind: 'body_cut' } {
+  switch (leaves.kind) {
+    case 'read':
+      return deriveSingleLeafClaim(explicit, leaves.paths)
+    case 'no_single_probe':
+      return deriveSingleLeafClaim(explicit, [])
+    case 'body_cut':
+      return explicit === undefined ? leaves : { kind: 'explicit', value: explicit }
+    default:
+      return assertNever(leaves, 'AnchoredFkLeaves')
+  }
+}
+
+function scanTruncated(
+  onCounter: ((name: string) => void) | undefined,
+): SecondaryFkBindingRejection {
+  onCounter?.('coding_prove.secondary_fk.leaf_scan_truncated')
+  return {
+    reasonCode: 'fk_leaf_scan_truncated',
+    hint: 'The probe body exceeds SECONDARY_FK_SCAN_BUDGETS or the wire parse window; send a smaller body.',
+  }
 }
 
 /** Resolve the `secondary_fk_write` bindings to the claim's hops, or a fail-closed rejection. */
@@ -295,7 +339,8 @@ export function planSecondaryFkSettlement(args: {
   readonly onCounter?: ((name: string) => void) | undefined
 }): SecondaryFkSettlementPlan | SecondaryFkBindingRejection {
   const { exchanges, adopted } = args
-  const leaf = deriveSingleLeafClaim(args.fkLeafPath, anchoredFkLeavesOf(exchanges, adopted))
+  const leaf = fkLeafClaimOf(args.fkLeafPath, anchoredFkLeavesOf(exchanges, adopted))
+  if (leaf.kind === 'body_cut') return scanTruncated(args.onCounter)
   if (leaf.kind === 'missing' || leaf.kind === 'ambiguous') {
     const several =
       leaf.kind === 'ambiguous' ? ` ${leaf.count} body leaves carry an id the owner returned.` : ''
@@ -322,13 +367,7 @@ export function planSecondaryFkSettlement(args: {
   const scan = body.truncated
     ? { values: [], truncated: true }
     : fkLeafValuesOf(body.root, fkLeafPath)
-  if (scan.truncated) {
-    args.onCounter?.('coding_prove.secondary_fk.leaf_scan_truncated')
-    return {
-      reasonCode: 'fk_leaf_scan_truncated',
-      hint: 'The probe body exceeds SECONDARY_FK_SCAN_BUDGETS or the wire parse window; send a smaller body.',
-    }
-  }
+  if (scan.truncated) return scanTruncated(args.onCounter)
   if (scan.values.length === 0) {
     return {
       reasonCode: 'fk_leaf_path_unresolved',

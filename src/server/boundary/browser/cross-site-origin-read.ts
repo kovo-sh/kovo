@@ -27,7 +27,6 @@ import {
   type CrossSiteCookieBroker,
   type CrossSiteCookieSource,
 } from './cross-site-seed-cookies.ts'
-import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 
 export interface CrossOriginReadRequest {
   readonly persona: string
@@ -253,7 +252,7 @@ function readOrigins(req: CrossOriginReadRequest): { target: URL; canary: URL } 
 /**
  * One real Chromium credentialed cross-origin read of `targetUrl` from the cross-site page, seeded with ONLY `persona`'s
  * own cookies, as its session jar left them. `unavailable` = no browser runtime, an invalid / out-of-grant request, or nothing seedable; `blocked` =
- * Chromium refused the read; `read` = the cross-site page script read the body. Tier 0 throws (scoped-browser parity).
+ * Chromium refused the read; `read` = the cross-site page script read the body.
  */
 export async function runCrossSiteRead(
   req: CrossOriginReadRequest,
@@ -261,7 +260,6 @@ export async function runCrossSiteRead(
   broker: CrossSiteCookieBroker,
   launcher?: CrossSiteLauncher,
 ): Promise<CorsCrossOriginReadOutcome> {
-  assertBrowserTierEnabled(grant)
   const origins = readOrigins(req)
   if (typeof origins === 'string') return { kind: 'unavailable', reason: origins }
   const { target, canary } = origins

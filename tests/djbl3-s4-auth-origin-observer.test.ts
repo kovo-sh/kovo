@@ -31,10 +31,9 @@ const IDP = 'https://idp-b.example'
 const BEARER = 'Bearer s4_target_token_0123456789'
 
 const SCOPE: ScopePolicy = {
-  mode: 'staging_isolated',
+  mode: 'ephemeral_lab',
   targetOrigins: [APP, API],
   authOrigins: [IDP],
-  routeDenylist: ['/admin/purge'],
 }
 
 function policyFor(profile: AuthEgressProfile): AuthOriginPolicy {
@@ -235,8 +234,8 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
       /refused plaintext HTTP origin/,
     )
     assert.match(
-      refusal(interactive, 'GET', `${APP}/admin/purge`),
-      /refused denylisted route "\/admin\/purge"/,
+      refusal(interactive, 'GET', `${APP}/app/..%2fadmin`),
+      /refused ambiguous path "\/app\/\.\.%2fadmin"/,
     )
     assert.equal(interactive.connectAllowed('10.0.0.5', 443), false)
 
@@ -262,8 +261,8 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
       /blocked non-GET\/HEAD method "DELETE"/,
     )
     assert.match(
-      refusal(refresh, 'GET', `${APP}/admin/purge`),
-      /refused denylisted route "\/admin\/purge"/,
+      refusal(refresh, 'GET', `${APP}/app/..%2fadmin`),
+      /refused ambiguous path "\/app\/\.\.%2fadmin"/,
     )
     assert.equal(refresh.connectAllowed('evil-e.example', 443), false)
     assert.throws(

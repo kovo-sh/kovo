@@ -421,7 +421,6 @@ const SKIP_REASONS: Record<Skipped['reason'], string> = {
   declared_surface_covers_target: 'the declared API surface already covers the target',
   not_public_target: 'the target is not public',
   no_repository: 'no repository',
-  live_requests_not_allowed: 'live requests are not allowed for this run',
 }
 
 const STOP_REASONS: Record<StopReason, string> = {

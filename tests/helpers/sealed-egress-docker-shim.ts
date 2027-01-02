@@ -4,6 +4,7 @@
  * output shapes, after applying the armed fault. Any command, flag, filter or template it does not model exits non-zero
  * with a message, so a test can never read an invented answer (a trial `run` / `create` is refused).
  */
+import { LAB_PROXY_IMAGE_DEFAULT } from '../../src/server/lab-proxy.ts'
 import { parseArgs } from 'node:util'
 import { templateKey } from './go-json-template.ts'
 
@@ -345,6 +346,16 @@ function answer(argv: readonly string[], state: ShimState, print: (line: string)
     case 'pause':
     case 'unpause': {
       for (const id of rest) verb === 'pause' ? state.held.add(id) : state.held.delete(id)
+      return
+    }
+    // The lab's helper image, and no other, is on the engine.
+    case 'image': {
+      const [sub, ...args] = rest
+      const { values, positionals } = parsed(args)
+      if (sub !== 'inspect' || positionals.some(ref => ref !== LAB_PROXY_IMAGE_DEFAULT))
+        unsupported(`command ${argv.join(' ')}`)
+      const find = (): Doc => ({ Id: `sha256:${'e'.repeat(64)}` })
+      inspect(positionals, values.format, find, ref => `No such image: ${ref}`, print)
       return
     }
     // No container of it ever wrote to its rootfs.

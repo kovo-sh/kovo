@@ -1,6 +1,6 @@
 /**
  * UI tier (real Chromium): an unattended session refresh holds every redirect hop to the policy it holds a direct
- * request to (the run's route denylist, and writes only to a custody-manifest tuple). The app keeps a ledger: a refused
+ * request to (no ambiguous path, and writes only to a custody-manifest tuple). The app keeps a ledger: a refused
  * request must never have reached it. Over plain HTTP the loopback proxy reads each hop; over HTTPS it sees a tunnel.
  */
 import assert from 'node:assert/strict'
@@ -61,9 +61,7 @@ async function refreshAgainst(t: TestContext, scheme: Scheme, routes: Routes) {
   }
   const outcome = await refreshBrowserSessionForTest({
     ...{ targetOrigin: origin, verifyPath: '/dashboard', allowLocalLab: true, launchBrowser },
-    scopePolicy: buildTestBrowserRefreshScopePolicy({
-      ...{ targetOrigin: origin, allowLocalLab: true, routeDenylist: ['/logout'] },
-    }),
+    scopePolicy: buildTestBrowserRefreshScopePolicy({ targetOrigin: origin, allowLocalLab: true }),
     storageState: {
       cookies: [
         {
@@ -88,10 +86,10 @@ async function refreshAgainst(t: TestContext, scheme: Scheme, routes: Routes) {
 
 for (const scheme of ['http', 'https'] as const)
   describe(`an unattended refresh over ${scheme}`, () => {
-    test('a redirect to a denylisted route is not followed', async t => {
+    test('a redirect to an ambiguous path is not followed', async t => {
       const { ledger } = await refreshAgainst(t, scheme, {
-        'GET /dashboard': { status: 302, location: '/logout' },
-        'GET /logout': { body: 'Signed out' },
+        'GET /dashboard': { status: 302, location: '/app/..%2flogout' },
+        'GET /app/..%2flogout': { body: 'Signed out' },
       })
       assert.deepEqual(ledger, ['GET /dashboard'])
     })
@@ -104,9 +102,9 @@ for (const scheme of ['http', 'https'] as const)
       assert.deepEqual(ledger, ['GET /dashboard', 'POST /rotate', 'GET /sent'])
     })
 
-    test('control: the same denylisted route and write asked for directly are refused', async t => {
+    test('control: the same ambiguous path and write asked for directly are refused', async t => {
       for (const [method, path] of [
-        ['GET', '/logout'],
+        ['GET', '/app/..%2flogout'],
         ['POST', '/api/mutate'],
       ] as const) {
         const { ledger } = await refreshAgainst(t, scheme, {

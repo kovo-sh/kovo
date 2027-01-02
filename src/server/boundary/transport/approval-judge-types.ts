@@ -1,5 +1,4 @@
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { ApprovalRiskLevel } from '../../core/ports/storage-upward.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 import type { RequestMutationKind } from './request-admission-types.ts'
@@ -28,7 +27,6 @@ export interface ApprovalRequestFacts {
   isStructuralMutation?: boolean
   mutationKind: RequestMutationKind
   hostFloor: ApprovalRiskLevel
-  environmentMode?: ScopePolicy['mode'] | null
   confirmedGraphqlEndpoints?: readonly string[]
 }
 

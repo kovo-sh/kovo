@@ -257,11 +257,6 @@ export async function retestPersistedProveArtifact(
       { origin },
     )
   }
-  if ((params.grant.tier ?? 1) === 0) {
-    return refusal('live_retest_disabled', 'Live prove-script retest is disabled in Tier 0.', {
-      origin,
-    })
-  }
   // The repos mount resolved exactly as the agentic seam resolves it, so source-attested witnesses (signed-URL handler)
   // re-attest over the current checkout. Without one the retest sends nothing.
   const repoRoot = params.reposDir ? resolveWhiteBoxRepoRoot(params.reposDir) : null

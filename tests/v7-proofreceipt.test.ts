@@ -6,19 +6,14 @@
  * timing), the replay/retest adapter, and the async `pending_oob` promotion path.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { Execution } from '../src/server/execution.ts'
-import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { proofReceiptMode } from '../src/server/proof-receipt.ts'
 import {
   HostMintedOracle,
@@ -28,7 +23,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import type { ImpactStep, ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
-import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -426,72 +421,6 @@ test('M0 receipt: mode env is off/shadow/strict, defaults to strict, and only NO
       assert.throws(() => proofReceiptMode(env(vars)), /rejected outside NODE_ENV=test; strict receipt confirmation is mandatory/, `${raw} under NODE_ENV=${nodeEnv ?? '(unset)'}`)
     }
   }
-})
-
-// ============================================================================
-// Cut 2 — real verify + patch retest carry the receipt
-// ============================================================================
-
-test('M0: legacy http_chain replay is retired and sends no requests on a real replay', async (t) => {
-  let state = { owner_id: 'u1', status: 'open' }
-  const server = createServer((req, res) => {
-    if (req.method === 'GET' && req.url === '/api/invoices/42') {
-      res.setHeader('content-type', 'application/json')
-      res.end(JSON.stringify(state))
-      return
-    }
-    if (req.method === 'PATCH' && req.url === '/api/invoices/42') {
-      let body = ''
-      req.on('data', chunk => { body += chunk })
-      req.on('end', () => {
-        try { state = { ...state, ...JSON.parse(body) } } catch { /* ignore */ }
-        res.setHeader('content-type', 'application/json')
-        res.end(JSON.stringify(state))
-      })
-      return
-    }
-    res.statusCode = 404
-    res.end('{}')
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const port = (server.address() as { port: number }).port
-  t.after(async () => {
-    server.closeAllConnections()
-    await new Promise<void>(resolve => server.close(() => resolve()))
-  })
-  const origin = `http://127.0.0.1:${port}`
-  const grant = makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) })
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const signal = AbortSignal.timeout(20_000)
-
-  // The retired legacy jq `http_chain` VM fails closed: it never executes and never confirms.
-  const legacySpec = {
-    version: 1,
-    kind: 'http_chain',
-    origin,
-    title: 'Business logic owner reassignment',
-    category: 'business-logic-race',
-    cwe: 'CWE-840',
-    severity: 'high',
-    severityRationale: 'An owner field moves outside the workflow rules.',
-    impact: 'A caller reassigns the object owner and the change persists.',
-    remediation: 'Bind owner changes to an authorized workflow transition.',
-    recheckInstructions: 'Replay the before/write/after chain after the patch.',
-    assertionsJq: '{ controlPassed: (.steps.p1.status == 200), confirmed: (.steps.a1.json.owner_id == "u2"), observed: ("owner=" + (.steps.a1.json.owner_id | tostring)), expected: "owner=u1" }',
-    expectedImpactEvents: ['invariant_violation'],
-    steps: [
-      { id: 'b1', role: 'control', description: 'Read before', expectedStatus: 200, request: { origin, method: 'GET', pathAndQuery: '/api/invoices/42', followRedirects: false } },
-      { id: 'p1', role: 'probe', description: 'Reassign owner', expectedStatus: 200, request: { origin, method: 'PATCH', pathAndQuery: '/api/invoices/42', jsonBody: { owner_id: 'u2' }, followRedirects: false } },
-      { id: 'a1', role: 'control', description: 'Read after', expectedStatus: 200, request: { origin, method: 'GET', pathAndQuery: '/api/invoices/42', followRedirects: false } },
-    ],
-  } as unknown as DeclarativeReplaySpec
-  const legacy = await verifyReplaySpec({ spec: legacySpec, broker, grant, signal, envelopeTrust: 'host_persisted' })
-  assert.equal(legacy.verdict, 'dismissed')
-  assert.equal(legacy.outcome.confirmed, false)
-  assert.equal(legacy.outcome.reason, RETIRED_LEGACY_SPEC_REASON)
-  assert.equal(legacy.receipt, undefined, 'a retired legacy spec never carries a confirming receipt')
-  assert.deepEqual(state, { owner_id: 'u1', status: 'open' }, 'the retired VM sends no requests')
 })
 
 // ============================================================================

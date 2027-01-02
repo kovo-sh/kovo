@@ -29,11 +29,9 @@ import type { Store } from '../src/server/store.ts'
 import {
   classifyRequestMutation,
   RequestAdmissionEngine,
-  resolveGrantApprovalContext,
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
-import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 import { authWsRelayOf, SIGN_IN_WS_RELAY } from '../src/server/boundary/auth/auth-loopback-proxy.ts'
 import {
@@ -110,7 +108,6 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       origin: APP_ORIGIN,
       tier: 3,
       allowLocalLab: false,
-      approvalPolicy: 'auto_review',
       canRead: o => o === APP_ORIGIN,
       isStateChangeApproved: (origin, method, path, ctx) => {
         seenHostFloor = ctx?.hostFloor
@@ -267,96 +264,6 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     assert.equal(broker.isRouteCircuitOpen(origin, '/storage/*'), true)
   })
 
-  // ============================================================================
-  // 3. Admission explicit-environment-mode lookup + fail-closed catch
-  // ============================================================================
-
-  test('R2-01 admission env-mode: reads the live run, and a failed read NEVER grants allowed_environment_contract', () => {
-    const runId = 'run-r2-01-env-mode'
-    const scopePolicy: ScopePolicy = {
-      runId,
-      mode: 'staging_isolated',
-      targetOrigins: [APP_ORIGIN],
-      authOrigins: [],
-      assetOrigins: [],
-      routeDenylist: [],
-    }
-    const engine = new RequestAdmissionEngine({ env: {} })
-
-    // 1. A stored run answers with its live policy and mode, and its grant never carries an explicit contract.
-    const run = { id: runId, approvalPolicy: 'strict', capabilityTier: 3 } as const
-    const project = { seeds: [APP_ORIGIN] }
-    const live = resolveGrantApprovalContext({
-      approvalPolicy: undefined,
-      scopePolicy,
-      storage: realRunStore(after, { runs: [run], project }).store,
-    })
-    assert.deepEqual(live, {
-      ...{ effectivePolicy: 'strict', liveEnvironmentMode: 'staging_isolated' },
-      explicitEnvironmentMode: false,
-    })
-
-    // 2. When storage throws (either in run() or scopePolicy()), explicitEnvironmentMode stays false EVEN WHEN
-    //    grant.approvalPolicy === undefined, a structured degradation event is emitted, and admission MUST NOT grant
-    //    `allowed_environment_contract`.
-    for (const failAt of ['run', 'scopePolicy'] as const) {
-      const broken = realRunStore(after, { runs: [run], project })
-      broken.store.client.exec(
-        failAt === 'run'
-          ? `UPDATE runs SET approved = 'damaged' WHERE id = '${runId}'`
-          : `UPDATE projects SET seeds = 'damaged'`,
-      )
-
-      const degradedCtx = resolveGrantApprovalContext({
-        approvalPolicy: undefined,
-        scopePolicy,
-        storage: broken.store,
-      })
-      assert.equal(degradedCtx.explicitEnvironmentMode, false, `${failAt}: catch must ALWAYS fail closed`)
-      assert.equal(degradedCtx.degradation?.kind, 'admission.env_mode_lookup_degraded')
-      assert.equal(degradedCtx.degradation?.runId, runId)
-      assert.match(degradedCtx.degradation?.error ?? '', /JSON/)
-      const emitted = broken.events('admission.env_mode_lookup_degraded')
-      assert.equal(emitted.length, 1, 'must emit structured degradation event')
-      assert.equal(emitted[0]?.detail.explicitEnvironmentMode, false)
-
-      // End-to-end admission check: a non-lab write with approvalPolicy=undefined + throwing store is refused outright
-      // and NEVER returns `allowed_environment_contract`!
-      let approvalHookCalls = 0
-      const decision = engine.admit(
-        {
-          origin: APP_ORIGIN,
-          method: 'POST',
-          pathAndQuery: '/api/items',
-          headers: {
-            'content-type': 'application/json',
-          },
-          body: '{"name":"synthetic-probe"}',
-        },
-        {
-          origin: APP_ORIGIN,
-          tier: 3,
-          allowLocalLab: false,
-          approvalPolicy: undefined,
-          scopePolicy,
-          storage: broken.store,
-          canRead: o => o === APP_ORIGIN,
-          isStateChangeApproved: (o, m, p, c) => {
-            approvalHookCalls += 1
-            return tier3ApprovalRequired(o, m, p, c)
-          },
-        },
-      )
-      assert.notEqual(
-        decision.reasonCode,
-        'allowed_environment_contract',
-        `${failAt}: storage error must NEVER grant allowed_environment_contract`,
-      )
-      assert.equal(decision.allowed, false, `${failAt}: must fail closed`)
-      assert.equal(decision.reasonCode, 'readonly_environment')
-      assert.equal(approvalHookCalls, 0, `${failAt}: no approval can widen a read-only environment`)
-    }
-  })
 })
 
 // Consolidated from tests/v5-security-approvals2.test.ts.
