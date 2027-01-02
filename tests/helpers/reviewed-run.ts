@@ -34,6 +34,7 @@ import { placeRun } from './place-run.ts'
 import { backendOf, modelServer } from './post-loop-close.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
+import { sourceDirOf } from './source-repo.ts'
 
 /** A signed-in JSON request to `/api/<kind>/<id>`; `op` is `<METHOD> <kind>`. */
 interface AppRequest {
@@ -207,7 +208,12 @@ export async function reviewedRun(t: TestContext, setup: ReviewedRunSetup) {
       }
     },
   }
-  await runRunSession(graph, storage.run(runId), createLlmTurnSource(undefined, agents))
+  await runRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(undefined, agents),
+    sourceDirOf(storage, runId),
+  )
   // The product ends a run whose agents threw, and reports it.
   const failed = storage.eventsAfter(runId, 0).filter(e => e.kind === 'v9.option7.failed')
   assert.deepEqual(

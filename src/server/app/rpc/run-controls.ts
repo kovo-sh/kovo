@@ -1,5 +1,5 @@
 /** RPC read handlers for run labels and re-run presets (`src/actions-run-controls.ts`). */
-import { RunIntakeRefusedError, retiredModeRefusal } from '../../orchestration/execution-grants.ts'
+import { intakeError, retiredModeRefusal } from '../../orchestration/execution-grants.ts'
 import type { ActionContext } from '../action-context.ts'
 
 function listProjectRunLabels({ runs }: ActionContext, data: { projectId: string }) {
@@ -13,7 +13,7 @@ function listProjectRunLabels({ runs }: ActionContext, data: { projectId: string
 function getRunRerunPreset({ runs }: ActionContext, data: { runId: string }) {
   const run = runs().run(data.runId)
   const retired = retiredModeRefusal(run)
-  if (retired !== null) throw new RunIntakeRefusedError('mode_retired', retired)
+  if (retired !== null) throw intakeError(retired)
   return {
     projectId: run.projectId,
     goal: run.goal,

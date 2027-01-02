@@ -50,6 +50,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { realScanRuntime } from './helpers/real-scan-seam.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const DRAIN_MS = 40
 
@@ -136,7 +137,12 @@ async function slowUnwind(t: TestContext, deadline: 'passed' | 'ahead'): Promise
       },
       storage.run(runId),
     )
-    const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+    const session = openRunSession(
+      graph,
+      storage.run(runId),
+      createLlmTurnSource(),
+      sourceDirOf(storage, runId),
+    )
     const aborted = new Promise(resolve => signal.addEventListener('abort', resolve))
     opened.resolve()
     await aborted

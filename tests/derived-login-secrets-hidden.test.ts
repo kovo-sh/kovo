@@ -27,7 +27,7 @@ import { holdEnv } from './helpers/env-hold.ts'
 import { patchRunWithLab, startHeldPatch } from './helpers/held-patch-run.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { realGrant } from './helpers/real-grant.ts'
-import { mountSourceRepo } from './helpers/source-repo.ts'
+import { mountSourceRepo, sourceDirOf } from './helpers/source-repo.ts'
 
 const SEALED_BEFORE = 'qa_sealed_before_4f1c9d27ab'
 const FIRST_TOKEN = 'qa_first_login_81be3390cd'
@@ -153,6 +153,7 @@ async function openScan(t: TestContext) {
     },
     run,
     { kind: 'llm', worker: { title: 'Scan', objective: 'Scan the target' } },
+    sourceDirOf(graph.storage, run.id),
   )
   open.session = session
   const seam = buildV9LiveSeam(session)

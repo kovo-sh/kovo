@@ -36,6 +36,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { answering } from './helpers/result-arms.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -178,24 +179,29 @@ test('the live seam of a run shares its requests with a retest until the run end
       .unrecorded()
       .map(({ origin: at, method, settledAfterSeq }) => ({ at, method, settledAfterSeq }))
   const scans: HostFactLog[] = []
-  await runRunSession(graph, storage.run(runId), {
-    kind: 'null',
-    worker: { title: 'scan', objective: 'send one request beside a retest' },
-    prepare: (_graph, run) => run,
-    drive: async session => {
-      const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
-      assert.ok(seam.v9Transport && seam.swarmRuntime?.factLog)
-      scans.push(seam.swarmRuntime.factLog)
-      const { status } = await answering(seam.v9Transport)({
-        ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },
-        ...{ origin, method: 'GET', path: '/api/notes/none', headers: {} },
-      })
-      assert.equal(status, 404)
-      seam.onComplete?.({
-        ...{ turnsExecuted: 0, assets: [], confirmedFindings: [], stopReason: 'finished' },
-      } as never)
+  await runRunSession(
+    graph,
+    storage.run(runId),
+    {
+      kind: 'null',
+      worker: { title: 'scan', objective: 'send one request beside a retest' },
+      prepare: (_graph, run) => run,
+      drive: async session => {
+        const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
+        assert.ok(seam.v9Transport && seam.swarmRuntime?.factLog)
+        scans.push(seam.swarmRuntime.factLog)
+        const { status } = await answering(seam.v9Transport)({
+          ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },
+          ...{ origin, method: 'GET', path: '/api/notes/none', headers: {} },
+        })
+        assert.equal(status, 404)
+        seam.onComplete?.({
+          ...{ turnsExecuted: 0, assets: [], confirmedFindings: [], stopReason: 'finished' },
+        } as never)
+      },
     },
-  })
+    sourceDirOf(storage, runId),
+  )
   assert.deepEqual(heard(), [{ at: origin, method: 'GET', settledAfterSeq: 0 }])
   await disposeRunScope(runId)
   // The scan has ended: a retest that begins now is joined to no list.

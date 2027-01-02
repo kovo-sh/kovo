@@ -43,6 +43,7 @@ import { holdEnv } from './helpers/env-hold.ts'
 import { realRoundLedger, realScanRuntime } from './helpers/real-scan-seam.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { STORE_DB_FILE } from './helpers/store-template.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** A target that answers until `cut()`; from then on it drops every connection. */
 async function scriptedTarget(t: TestContext) {
@@ -132,10 +133,15 @@ async function scan(t: TestContext) {
       },
       now,
     )
-    const next = openRunSession(graph, now, {
-      kind: 'null',
-      worker: { title: 'Scan', objective: 'Scan the target' },
-    })
+    const next = openRunSession(
+      graph,
+      now,
+      {
+        kind: 'null',
+        worker: { title: 'Scan', objective: 'Scan the target' },
+      },
+      sourceDirOf(graph.storage, now.id),
+    )
     const seam = buildV9LiveSeam(next, { kind: 'disabled_no_llm' })
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, now)
     const end = async () => {

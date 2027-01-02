@@ -36,6 +36,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { brokerOver } from './helpers/real-never-casts.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const ORIGIN = 'https://parity.example.test'
 
@@ -118,7 +119,12 @@ test('agentic and --no-llm open an identical RunSession digest over the declared
   const digestOf = async (
     source: Parameters<typeof openRunSession>[2],
   ): Promise<{ digest: ReturnType<RunSession['digest']>; session: RunSession }> => {
-    const session = openRunSession(composeRun(deps, storage.run(runId)), storage.run(runId), source)
+    const session = openRunSession(
+      composeRun(deps, storage.run(runId)),
+      storage.run(runId),
+      source,
+      sourceDirOf(storage, runId),
+    )
     const digest = session.digest()
     const drained = await session.dispose()
     assert.equal(drained.errors.length, 0)
@@ -154,15 +160,20 @@ test("a run drives under its own contract scope: trips reach the run's events, i
   const graph = withEnv({ KOVO_RUN_TAG: 'pulse-1', KOVO_TRIP_NONCE: '9f2a' }, () =>
     composeRun(deps, run),
   )
-  await runRunSession(graph, run, {
-    ...createNullTurnSource(),
-    drive: async () => {
-      assert.equal(currentContractScope(), graph.contracts)
-      invariant(DROVE_ODD, false, { odd: 1 })
-      // A `catch` around the check hides nothing.
-      assert.throws(() => invariant(DROVE_BROKEN, false, { live: 2, forks: 1 }))
+  await runRunSession(
+    graph,
+    run,
+    {
+      ...createNullTurnSource(),
+      drive: async () => {
+        assert.equal(currentContractScope(), graph.contracts)
+        invariant(DROVE_ODD, false, { odd: 1 })
+        // A `catch` around the check hides nothing.
+        assert.throws(() => invariant(DROVE_BROKEN, false, { live: 2, forks: 1 }))
+      },
     },
-  })
+    sourceDirOf(graph.storage, run.id),
+  )
   t.mock.restoreAll()
   assert.equal(currentContractScope(), null)
   assert.equal(graph.trace.get('contract.scope.bound'), 1)
@@ -201,10 +212,15 @@ test('a Phase-0 frame the vault evicted is on record, and the session still open
       ...{ origin: ORIGIN, method: 'GET', path: `/page-${i}`, responseStatus: 200, responseBody },
       responseHeaders: { 'content-type': 'application/json' },
     })
-  await runRunSession(graph, storage.run(runId), {
-    ...createNullTurnSource(),
-    drive: async () => undefined,
-  })
+  await runRunSession(
+    graph,
+    storage.run(runId),
+    {
+      ...createNullTurnSource(),
+      drive: async () => undefined,
+    },
+    sourceDirOf(storage, runId),
+  )
   assert.deepEqual(
     graph.contracts.trips().map(({ first, count }) => [first.id, first.severity, count]),
     [['orchestration.session.phase0_zero_evictions', 'diagnostic', 2]],

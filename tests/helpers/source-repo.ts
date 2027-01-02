@@ -5,8 +5,11 @@
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { unwrapOrThrow } from '../../src/server/core/fx/result.ts'
 import { createSeamRepoPort } from '../../src/server/engine/coding-swarm/seam-repo-port.ts'
+import { intakeError, runSourceOf } from '../../src/server/orchestration/execution-grants.ts'
 import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
+import type { Store } from '../../src/server/store.ts'
 
 /** The committed checkout itself. Runs mount a copy, so nothing may write here. */
 export const SOURCE_REPO_DIR = fileURLToPath(new URL('../fixtures/source-repo', import.meta.url))
@@ -29,4 +32,9 @@ export function mountSourceRepo(
   const dir = join(projectReposDir(dataDir, projectId), ...repo.split('/'))
   cpSync(SOURCE_REPO_DIR, dir, { recursive: true })
   return dir
+}
+
+/** The source folder of a stored run, asked for as the product does just before it opens the run's session. */
+export function sourceDirOf(storage: Store, runId: string): string {
+  return unwrapOrThrow(runSourceOf(storage, storage.run(runId).projectId), intakeError)
 }

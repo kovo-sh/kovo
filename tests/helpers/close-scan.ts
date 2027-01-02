@@ -41,6 +41,7 @@ import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
 import { placeRun } from './place-run.ts'
 import { sentHeadersOf } from '../../src/server/boundary/transport/broker-outbound-request-plane.ts'
+import { sourceDirOf } from './source-repo.ts'
 
 export const REVOKE = '/api/orgs/org-a/api-keys/revoke'
 
@@ -172,7 +173,12 @@ export async function closeScan(
     )
   }
   const open = (...edges: Parameters<typeof compose>) =>
-    openRunSession(compose(...edges), storage.run(runId), createLlmTurnSource())
+    openRunSession(
+      compose(...edges),
+      storage.run(runId),
+      createLlmTurnSource(),
+      sourceDirOf(storage, runId),
+    )
   /** Closes `session`; returns the lead ids argued, and the close's own `v9.lead.settled` detail (`null`: none). */
   const close = async (
     session: ReturnType<typeof open>,

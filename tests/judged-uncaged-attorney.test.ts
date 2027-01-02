@@ -53,6 +53,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const ROTATE_TEMPLATE = '/api/orgs/{id}/api-keys/rotate'
 const KEYS_JS = [
@@ -237,7 +238,12 @@ describe('1. close ordering', () => {
       },
       storage.run(runId),
     )
-    const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+    const session = openRunSession(
+      graph,
+      storage.run(runId),
+      createLlmTurnSource(),
+      sourceDirOf(storage, runId),
+    )
     let clonesDisposed = false
     const seenDuringPass: Array<[boolean, number, string]> = []
     const pending = closeRunSession(

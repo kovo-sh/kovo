@@ -142,7 +142,6 @@ test('no run is created while the project has no seed, even if its default scope
   const { seeds, defaultScope } = store.project(projectId)
   assert.deepEqual([seeds, defaultScope], [[], ['http://127.0.0.1:10']])
   await assert.rejects(create(projectId), {
-    name: 'RunIntakeRefusedError',
     code: 'target_missing',
     message: /has no address to scan/,
   })

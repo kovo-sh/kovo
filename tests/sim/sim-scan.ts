@@ -61,6 +61,7 @@ import {
 } from './sim-transport.ts'
 import { mulberry32 } from './stateful-sim.ts'
 import { tenancyScriptOf } from './synth-records-twin.ts'
+import { sourceDirOf } from '../helpers/source-repo.ts'
 
 /** One resource per worker: every worker owns one operation, so confirmations and rows count one to one. */
 export const COLLECTIONS = ['/api/records', '/api/notes', '/api/files'] as const
@@ -587,7 +588,9 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
     }
     if (options.virtualDateNow) Date.now = runtime.wallNow
     const startedMs = performance.now()
-    await runtime.run(() => runRunSession(graph, run, createLlmTurnSource(topology)))
+    await runtime.run(() =>
+      runRunSession(graph, run, createLlmTurnSource(topology), sourceDirOf(graph.storage, run.id)),
+    )
     const elapsedRealMs = performance.now() - startedMs
     unsubscribe()
     const end = terminalOf(events)
