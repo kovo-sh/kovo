@@ -160,10 +160,14 @@ await kovo.control('revocationEvent', () => alice.fetch('/end', { method: 'POST'
     // The kernel infers the sub-rule from the bound role fields, so a complete row leaves no mode open.
     const all = `${script}
 await kovo.control('primaryDeniedCheck', () => alice.fetch('/a'))
-await kovo.probe('secondarySuccess', () => alice.fetch('/b'))`
+await kovo.control('secondarySuccess', () => alice.fetch('/b'))`
     const complete = await prove({ oracle, script: all })
     assert.equal(complete.outcome.confirmed, false)
-    assert.deepEqual(complete.outcome.rejectionFacts?.contractGaps, [])
+    assert.deepEqual(
+      complete.outcome.rejectionFacts?.contractGaps,
+      [],
+      JSON.stringify(complete.outcome),
+    )
   })
 
   it('every gap slot has a full, whitespace-free identifier', () => {

@@ -614,7 +614,8 @@ export function reportSeamVerdict(
   }
   sink.seam.onEvent?.('v9.option7.verify_result_linkage', `${v.oracle} ${linkage.kind}`, detail)
   // Final-verdict tally (the verify layer's `coding_prove.reject.witness_kind.*` counts rejected-round diagnostics).
-  if (!v.confirmed) sink.bump(`coding_prove.verify_result.witness_kind.${v.reject.witnessKind ?? 'none'}`)
+  if (!v.confirmed)
+    sink.bump(`coding_prove.verify_result.witness_kind.${v.reject.witnessKind ?? 'none'}`)
   if (linkage.kind === 'linked') sink.bump('kis.verify_result_linked_count')
   else sink.bump(`kis.verify_result_${linkage.kind}_count`)
 }
