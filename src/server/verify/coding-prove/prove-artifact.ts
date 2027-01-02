@@ -12,9 +12,11 @@
  * by persistence custody, so its `scriptSource` is display text only and a retest refuses it (`inconclusive`).
  */
 import { createHash } from 'node:crypto'
-import type { AntiForgeryWrite } from '../../boundary/transport/broker-anti-forgery-fields.ts'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
-import type { SettledProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import type {
+  AntiForgeryWrite,
+  SettledProofClaim,
+} from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
@@ -164,6 +166,8 @@ export function buildPersistedProveArtifact(input: {
   readonly receipt?: ProofScriptOutcome['receipt']
   /** The confirming outcome's claim; absent on a universal proof, no retest confirmation reads `reproduced`. */
   readonly settledClaim?: ProofScriptOutcome['settledClaim']
+  /** The confirming outcome's token writes; absent reads `unrecorded`. */
+  readonly antiForgeryWrites?: ProofScriptOutcome['antiForgeryWrites']
   readonly createdAt: number
 }): PersistedProveArtifact {
   const { proof } = input
@@ -192,7 +196,7 @@ export function buildPersistedProveArtifact(input: {
     queryEvidence: queryEvidenceOf(input.receipt),
     confirmingLabPlanes: confirmingLabPlanesOf(input.receipt),
     settledClaims: input.settledClaim === undefined ? [] : [input.settledClaim],
-    antiForgeryWrites: parseAntiForgeryWrites(input.receipt?.['antiForgeryWrites']),
+    antiForgeryWrites: input.antiForgeryWrites ?? 'unrecorded',
     createdAt: input.createdAt,
   })
 }

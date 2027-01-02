@@ -11,6 +11,7 @@ import type {
   RuntimeCsrfMode,
   RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { AntiForgeryWrite } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 export function brokerAntiForgeryFields(hop: {
@@ -28,13 +29,6 @@ export function brokerAntiForgeryFields(hop: {
   if (!names.has('origin')) headers['Origin'] = hop.origin
   if (!names.has('referer')) headers['Referer'] = `${hop.origin}/`
   return { headers, csrfBind: true }
-}
-
-/** One write the broker was asked to add the app's anti-forgery token to, and whether it did. Never the token. */
-export interface AntiForgeryWrite {
-  readonly persona: string
-  readonly method: string
-  readonly isBound: boolean
 }
 
 /** The writes of one proof round that asked for a token, in the order the host recorded them. */

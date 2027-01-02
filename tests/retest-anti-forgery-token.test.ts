@@ -26,6 +26,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import type { Store } from '../src/server/store.ts'
 import {
   provePersonasOfGrant,
   retestPersistedProveArtifact,
@@ -258,7 +259,7 @@ function savedBefore(artifact: PersistedProveArtifact): PersistedProveArtifact {
   return old as PersistedProveArtifact
 }
 
-/** The proof as the live seam confirms it, saved with its own receipt. `reads`: who reads the page before the proof. */
+/** The proof as the live seam confirms it, with its own receipt and the token writes the scan saved. `reads`: who reads the page before the proof. */
 async function confirmedArtifact(
   t: TestContext,
   origin: string,
@@ -285,7 +286,11 @@ async function confirmedArtifact(
   }
   const out = await rt.kernel.runProofScript(proof)
   assert.equal(out.confirmed, true, JSON.stringify([out.reasonCode, out.timeline]))
-  return artifactOf(origin, proof, out.receipt)
+  const storage = rt.cell.seam.storage as Store
+  const row = storage.findingsRepo.proveArtifact(rt.cell.run.id, out.receiptId ?? '')
+  assert.ok(row, 'the scan saved the proof')
+  const { antiForgeryWrites } = JSON.parse(row.artifactJson) as PersistedProveArtifact
+  return { ...artifactOf(origin, proof, out.receipt), antiForgeryWrites }
 }
 
 interface Retest {

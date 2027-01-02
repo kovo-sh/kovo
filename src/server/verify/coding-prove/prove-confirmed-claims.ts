@@ -122,9 +122,8 @@ export function confirmedClaimsOf(
         receipt: {
           round1: receiptOnFactLog({ ...first, result: r1.result }, factLog),
           round2: second === null ? null : receiptOnFactLog({ ...second, result }, factLog),
-          // A retest compares its own first round with this one.
-          antiForgeryWrites: antiForgeryWritesOf(first.attempt.exchanges),
         },
+        antiForgeryWrites: antiForgeryWritesOf(first.attempt.exchanges),
       },
     }
   }
