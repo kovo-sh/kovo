@@ -134,8 +134,8 @@ export function writesShellCat(script: string): boolean {
   return visit(ts.createSourceFile('/script.ts', round, ts.ScriptTarget.ES2022))
 }
 
-/** The worker's own mounts: no target file lives there, so a payload for the target never reads one. */
-const WORKER_MOUNTS = ['/kovo-scratch/', '/kovo-shared/', '/kovo-sdk/'] as const
+/** A shell read of the worker's own mounts (`/kovo-scratch`, `/kovo-shared`, `/kovo-sdk`): no target file lives there, so a payload for the target never reads one. */
+const WORKER_CAT = '$(cat /kovo-'
 
 /**
  * Every string or template text of `sf` holding a `$(cat <worker file>)` the shell never expanded, as its literal node. A
@@ -146,7 +146,7 @@ export function unexpandedWorkerCats(sf: ts.SourceFile): readonly ts.Node[] {
   const found: ts.Node[] = []
   const visit = (n: ts.Node): void => {
     if (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddleOrTemplateTail(n))
-      if (WORKER_MOUNTS.some(m => n.text.includes(`$(cat ${m}`))) found.push(n)
+      if (n.text.includes(WORKER_CAT)) found.push(n)
     ts.forEachChild(n, visit)
   }
   visit(sf)

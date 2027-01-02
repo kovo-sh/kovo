@@ -633,8 +633,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         const { observe } = blockOptionsOf('control', rawOpts, CONTROL_KEYS)
         const read = observe === undefined ? null : (observe as ScriptCallback)
         // A repeated named slot adds its own exchange (`bindSlotArms`); THE control stays one arm.
-        if (slot === null && p.controls.has(name))
-          throw misuse('control', ONE_CONTROL)
+        if (slot === null && p.controls.has(name)) throw misuse('control', ONE_CONTROL)
         if (p.isRace) throw misuse('control', BESIDE_RACE)
         countPrimitiveCall(prove.diff, 'control')
         const ran = await withoutSinkNonce('control', () => runControl(slot, fn, read))

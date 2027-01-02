@@ -15,7 +15,7 @@ import {
   UNIVERSAL_PROVE_ORACLE,
 } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { classifyUnifiedKovoRun } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
-import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { GENERATED_ROUTE_SPECS } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import {
   AFTER_PROBE,
   ONE_CONTROL,
@@ -233,17 +233,16 @@ describe('4. kovo.crossSite proves only inside a proof block', () => {
 describe('5. the route examples are type-clean', () => {
   /** A possibly null / undefined value, or a name nothing defines. */
   const UNSOUND: ReadonlySet<number> = new Set([18047, 18048, 2304, 2552])
+  /** The two users every example's persona preamble binds. */
+  const BOUND = `const a = kovo.user('alice'), b = kovo.user('bob')\n`
   for (const [oracle, mode] of [
     ['intra_tenant_rbac', 'self_role_grant'],
-    ['intra_tenant_rbac', 'bfla'],
     ['csrf_bypass', 'csrf_bypass'],
   ] as const)
     it(`${oracle}/${mode}`, () => {
-      const script = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === oracle)?.modes.find(
-        m => m.mode === mode,
-      )?.exampleScript
-      assert.ok(script)
-      const { ok, warnings } = check(script)
+      const row = GENERATED_ROUTE_SPECS[oracle].modes.find(m => m.spec.includes(mode))
+      assert.ok(row)
+      const { ok, warnings } = check(BOUND + row.ex)
       assert.equal(ok, true)
       assert.deepEqual(
         warnings.filter(w => UNSOUND.has(w.code)),

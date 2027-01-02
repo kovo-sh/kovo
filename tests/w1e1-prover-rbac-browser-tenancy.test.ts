@@ -98,10 +98,10 @@ describe('2. kovo-run routes every proof primitive to prove_inline', () => {
       assert.equal(classifyUnifiedKovoRun({}, `// kovo.${member}(fn)`), 'explore')
       assert.equal(classifyUnifiedKovoRun({}, `await other.${member}(fn)`), 'explore')
     })
-  it('clean twin: a script that only sets up or opens a cross-site page still explores', () => {
-    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.setup(fn)'), 'explore')
-    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.crossSite(fn)'), 'explore')
-  })
+  it('clean twin: a script that only sets up still explores', () =>
+    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.setup(fn)'), 'explore'))
+  it('a cross-site page opened outside every proof block explores', () =>
+    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.crossSite(fn)'), 'explore'))
 })
 
 const ORIGIN = 'http://127.0.0.1:9'
