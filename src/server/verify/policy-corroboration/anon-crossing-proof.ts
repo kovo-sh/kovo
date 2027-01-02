@@ -117,7 +117,6 @@ const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
 
 /** The kernel held every rule of an anonymous create but who may read what it made. */
 const isCreateLeftToSource = (s: KernelInputSnapshotV1): boolean =>
-  kisOracleIdentityOf(s) === 'missing_authentication' &&
   s.reasonCode === ('create_read_access_unproven' satisfies MissingAuthenticationRejectCode)
 
 /** What the selector already read off the capsule for its other questions. */
