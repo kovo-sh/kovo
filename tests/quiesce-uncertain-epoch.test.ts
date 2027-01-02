@@ -82,7 +82,8 @@ async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
   if (port.kind !== 'bound') throw new Error('bound port expected')
   const signal = AbortSignal.timeout(1_000)
   const caller = { kind: 'test' } as never
-  const token = await port.acquire(ORIGIN, signal, 'exclusive_prove', caller)
+  const pending = port.acquire(ORIGIN, signal, 'exclusive_prove', caller)
+  const token = valueOf(await pending)
   if (opts.retireOwnWrite) {
     // The round's own write is still on the wire when its drain gives up: retired as an uncertain epoch.
     const own = await barrier.enterHop({
@@ -102,7 +103,7 @@ async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
     roundLeases: new Map([
       [
         SESSION,
-        new Map([[ORIGIN, { pending: Promise.resolve(token), settled: token, forkId: null }]]),
+        new Map([[ORIGIN, { pending, state: { kind: 'held', leaseToken: token }, forkId: null }]]),
       ],
     ]),
     onCounter: name => void counters.push(name),
@@ -176,16 +177,14 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
   })
 
   it('a snapshot on a disposed barrier fails closed as uncertain and is counted', async () => {
-    const { core, barrier, counters } = await leasedCore({ retireOwnWrite: false })
+    const { core, barrier, counters, token } = await leasedCore({ retireOwnWrite: false })
     barrier.dispose()
     assert.deepEqual(
       roundQuiesceScopeOf(core, SESSION, 'none').leaseWindowOf([ORIGIN], ANY_UNIVERSE),
       {
         kind: 'round_lease',
         uncertainEpoch: true,
-        heldTokens: [...(core.roundLeases.get(SESSION)?.values() ?? [])].flatMap(
-          h => h.settled ?? [],
-        ),
+        heldTokens: [token],
       },
     )
     assert.equal(counters.length, 1)

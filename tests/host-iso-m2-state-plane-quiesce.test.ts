@@ -209,13 +209,8 @@ describe('round lease: the plane domain is held as one key', () => {
       caller: { kind: 'run_session' as const },
     }
     const signal = AbortSignal.timeout(5_000)
-    const leaseToken = await roundQuiesceHoldOf(
-      core,
-      round,
-      A,
-      signal,
-      'exclusive_prove',
-      CANONICAL_DIAL,
+    const leaseToken = valueOf(
+      await roundQuiesceHoldOf(core, round, A, signal, 'exclusive_prove', CANONICAL_DIAL),
     )
     assert.ok(leaseToken)
     assert.deepEqual([...core.roundLeases.get('round-1')!.keys()].sort(), [A, B].sort())

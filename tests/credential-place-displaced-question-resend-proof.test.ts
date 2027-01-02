@@ -24,6 +24,7 @@ import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const RUN = 'run-displaced-question'
 const COOKIE = 'sid=Sd4mWq8Zt1Lk6Vb3Np'
@@ -118,7 +119,7 @@ async function queryRoutedApp(t: TestContext) {
     webRead,
     burstHold: async () => {
       const scope = { runId: RUN, assignmentId: 'w2', origin }
-      const leaseToken = await broker.acquireQuiesceHold(scope, null, 'exclusive_burst')
+      const leaseToken = valueOf(await broker.acquireQuiesceHold(scope, null, 'exclusive_burst'))
       return {
         request: { assignmentId: 'w2', leaseToken },
         end: () => void broker.releaseQuiesceLease(RUN, leaseToken),

@@ -34,6 +34,7 @@ import { ORIGIN_QUIESCE_WAIT_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'https://app-a.example'
 const TOKENS = { owner: 'owner_tok_aaaa', member: 'member_tok_cccc' } as const
@@ -142,7 +143,7 @@ function startRun(
   /** A proof of another worker keeps every other request away from the app until `end`. */
   const proof = async () => {
     const scope = { runId, assignmentId: 'proof', origin: ORIGIN }
-    const leaseToken = await broker.acquireQuiesceHold(scope, null, 'exclusive_burst')
+    const leaseToken = valueOf(await broker.acquireQuiesceHold(scope, null, 'exclusive_burst'))
     isHeld = true
     return { leaseToken, end: () => void broker.releaseQuiesceLease(runId, leaseToken) }
   }

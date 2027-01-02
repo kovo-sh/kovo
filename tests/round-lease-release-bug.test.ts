@@ -16,6 +16,7 @@ import {
   roundSettlementHoldsOf,
 } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SESSION = 'round-1'
@@ -37,7 +38,9 @@ async function holdingRound(broken: Partial<BoundPort> = {}) {
   }
   const signal = AbortSignal.timeout(5_000)
   assert.ok(
-    await roundQuiesceHoldOf(core, round, ORIGIN, signal, 'exclusive_prove', CANONICAL_DIAL),
+    valueOf(
+      await roundQuiesceHoldOf(core, round, ORIGIN, signal, 'exclusive_prove', CANONICAL_DIAL),
+    ),
   )
   return { barrier, core, counters }
 }

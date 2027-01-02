@@ -13,6 +13,7 @@ import type {
 import type { Result } from '../../core/fx/result.ts'
 import type {
   LeaseGone,
+  NoOriginTurn,
   OriginQuiesceHoldDeadline,
   OriginQuiesceLeaseSnapshot,
   QuiesceHoldKind,
@@ -186,7 +187,7 @@ export type ProveOriginQuiescePort =
         hold: QuiesceHoldKind,
         /** C93 M1: the acquiring round's caller; the lease's barrier worker is attributed to it. */
         caller: RuntimeRoundCaller,
-      ) => Promise<string>
+      ) => Promise<Result<string, NoOriginTurn>>
       /** `round_end` retires the lease's own in-flight hops as uncertain first; `throttle_yield` retires nothing. */
       readonly release: (
         leaseToken: string,

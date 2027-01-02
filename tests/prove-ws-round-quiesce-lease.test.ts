@@ -83,7 +83,11 @@ function harness(round: 0 | 1) {
     originQuiesce: {
       kind: 'bound',
       acquire: (origin, signal) =>
-        broker.acquireQuiesceLease({ runId: RUN, assignmentId: ROUND_WORKER, origin }, signal),
+        broker.acquireQuiesceHold(
+          { runId: RUN, assignmentId: ROUND_WORKER, origin },
+          signal,
+          'exclusive_prove',
+        ),
       release: leaseToken => broker.releaseQuiesceLease(RUN, leaseToken),
       snapshot: leaseToken => broker.snapshotQuiesceLease(RUN, leaseToken),
       holdDeadline: leaseToken => broker.quiesceHoldDeadline(RUN, leaseToken),
