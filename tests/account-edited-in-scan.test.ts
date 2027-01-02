@@ -36,9 +36,11 @@ async function renewAfterEdit(
   // The app takes either password and every refresh token it gave: nothing on its side ends the session.
   let issued = 0
   let duringRenewal = () => {}
+  let refusal: string | null = null
   const app = await startHttpFixture(t, (req, _body, res) => {
     issued += 1
     if (req.url === '/refresh') duringRenewal()
+    if (refusal !== null) return void res.writeHead(401).end(refusal)
     res.writeHead(200, { 'content-type': 'application/json' })
     const tokens = { access_token: `access-${issued}-0123456789abcdef` }
     res.end(JSON.stringify({ ...tokens, refresh_token: `refresh-${issued}-0123456789abcdef` }))
@@ -88,6 +90,10 @@ async function renewAfterEdit(
     /** One more renewal, asked for by the clock. */
     renewAgain: () => manager.requestReauthOutcome(HANDLE, PERIODIC, runId),
     app,
+    last,
+    /** From now on the app refuses every request with `text`. */
+    refuse: (text: string) => void (refusal = text),
+    told: () => events('persona.refresh_failed').map(({ message }) => message),
     /** Files with the renewed session that belong to no account any more. */
     orphans: readdirSync(credentials, { recursive: true, encoding: 'utf8' })
       .filter(name => name.endsWith('.session') && !current.sessionPath?.endsWith(name))
@@ -127,4 +133,17 @@ test('a password edited while the app answers the renewal: the scan says that th
   const after = await renewAfterEdit(t, edit, 'during')
   assert.deepEqual(after.asked, ['/login', '/refresh'])
   assert.deepEqual([after.isSignedIn, after.messages], [false, 1])
+})
+
+test('a failed renewal shows neither the password nor the session an edited account got', async t => {
+  const after = await renewAfterEdit(t, { roleLabel: 'Member', secret: NEW_PASSWORD })
+  after.refuse(`The app refused ${NEW_PASSWORD} and ${after.last}`)
+  assert.equal((await after.renewAgain()).kind, 'failed')
+  const told = after.told()
+  assert.ok(told.length > 0, 'the failure is told')
+  for (const message of told) {
+    assert.equal(message.includes('The app refused'), true, 'the reason is shown')
+    for (const secret of [NEW_PASSWORD, 'MemberPassword!42', after.last])
+      assert.equal(message.includes(secret), false, 'the event shows a secret of the account')
+  }
 })

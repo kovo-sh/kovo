@@ -4,7 +4,7 @@ import {
   mergeRunSecretsWithCustody,
 } from '../boundary/custody/principal.ts'
 import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
-import { isErr, tryResult, type Result } from '../core/fx/result.ts'
+import { isErr, tryResult, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { clipHidden, hiddenText, hideSecrets, type HiddenText } from '../core/redact/hidden-text.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { Run, Store } from '../store.ts'
@@ -29,6 +29,18 @@ export function currentRunSecrets(
     error => ({ errorName: error instanceof Error ? error.name : typeof error }),
   )
 }
+
+/** Hides what the run holds when a text comes, not when this was made. Throws when the secrets cannot be read. */
+export const hideRunSecrets =
+  (storage: Store, run: Run) =>
+  (text: string): HiddenText =>
+    hideSecrets(
+      text,
+      unwrapOrThrow(
+        currentRunSecrets(storage, run),
+        ({ errorName }) => new Error(`The secrets of the run could not be read (${errorName}).`),
+      ),
+    )
 
 /**
  * Why a part of the run failed: the first `max` characters, without the run's secrets. Withheld whole when those cannot be

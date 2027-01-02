@@ -63,6 +63,7 @@ import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, PLANE_PERSONAS_FILE, publishPlanePersonas } from './seam-surface.ts'
+import { hideSecrets } from '../../core/redact/hidden-text.ts'
 import type { SavedResults } from '../../observability/loop-end.ts'
 import { openLoopTimeline, type LoopTimeline } from '../../observability/loop-timeline.ts'
 import {
@@ -460,7 +461,14 @@ export function buildCodingSwarmRuntimeFromSeam(
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
   const { repoRoot } = contract.repo
   const vault = createSeamVaultPort(st, allowedOrigins)
-  const timeline = openTurn0Timeline(seam.storage, run.id, runScratchDir, seam.hostRuntime)
+  const hostFacts = seamHostFactsOf(seam, contract.liveBaseUrl)
+  const timeline = openTurn0Timeline(
+    seam.storage,
+    run.id,
+    runScratchDir,
+    text => hideSecrets(text, hostFacts.vaultSecrets()),
+    seam.hostRuntime,
+  )
   const surface = createSeamSurface({
     timeline,
     repoRoot,
@@ -472,7 +480,6 @@ export function buildCodingSwarmRuntimeFromSeam(
     seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
     runtimeSpecRows: seam.swarmRuntime?.runtimeSpecRows ?? [], // project spec ops -> openapi-routes.jsonl
   })
-  const hostFacts = seamHostFactsOf(seam, contract.liveBaseUrl)
   let planeDir: string | null = null
   const workspace = bindSeamWorkspace(
     st,

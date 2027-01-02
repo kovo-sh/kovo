@@ -13,9 +13,8 @@ import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import type { Phase0ActiveDiscoveryHandoff } from '../../discovery/providers/phase0/types.ts'
 import type { SurfaceMapTimeline } from '../../discovery/providers/phase0/surface-map-trace.ts'
 import { StepAttempt } from '../../observability/run-timeline-tracer.ts'
-import { redact } from '../../redact.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
-import { shownRunError } from '../run-secrets.ts'
+import { hideRunSecrets, shownRunError } from '../run-secrets.ts'
 import {
   emitPreconditionUnmet,
   recordPhase0TransportDead,
@@ -26,18 +25,12 @@ import {
 } from './exec-recon-planner-state.ts'
 import { noteLifecycleWarning } from './lifecycle-warning.ts'
 
-type Phase0Grant = Pick<ReturnType<ExecReconPlannerHost['buildGrant']>, 'grant' | 'secrets'>
 /** Assignment/grant context `runStandalonePhase0` lends Phase-0 so it runs inside its threat-model worker. */
-export type Phase0Context = Phase0Grant & {
+export type Phase0Context = ReturnType<ExecReconPlannerHost['buildGrant']> & {
   job: Active
   claimed: Assignment
   approvedOrigins: ReadonlySet<string>
   reposDir: string | undefined
-}
-/** `phase0RootExchanges`: root `GET /` exchanges recorded by Phase-0, reused by the baseline capture. */
-export type Phase0Outcome = Phase0Grant & {
-  freshRun: ReturnType<Store['run']>
-  phase0RootExchanges: Map<string, BrokerExchangeResult>
 }
 
 /** Live wire statuses that attest a route exists (`2xx`, RFC 9110 `401` / `403`); a `404` never does. */
@@ -91,11 +84,8 @@ export function prioritizePhase0Origins(
 }
 
 /** One attempt at the timeline's surface-mapping step. */
-export const openSurfaceMapTimeline = (
-  storage: Store,
-  runId: string,
-  scrub: (text: string) => string,
-): SurfaceMapTimeline => ({ attempt: new StepAttempt(storage, runId, 'surface_map'), scrub })
+export const openSurfaceMapTimeline = (storage: Store, run: Run): SurfaceMapTimeline =>
+  new StepAttempt(storage, run.id, 'surface_map', hideRunSecrets(storage, run))
 
 type ServedSpecs = Awaited<ReturnType<typeof runRuntimeDeclaredSpecDiscovery>>
 
@@ -140,15 +130,12 @@ export async function runPhase0InWorker(
   run: Run,
   task: CoordinatorTask,
   ctx: Phase0Context,
-): Promise<Phase0Outcome> {
-  let freshRun = host.storage.run(run.id)
-  const { grant, secrets, job, claimed, approvedOrigins, reposDir } = ctx
+): Promise<void> {
+  const freshRun = host.storage.run(run.id)
+  const { grant, currentSecrets, job, claimed, approvedOrigins, reposDir } = ctx
   // Zero-LLM Phase-0 deterministic surface mapper (runs before LLM Turn 1)
-  const phase0RootExchanges = new Map<string, BrokerExchangeResult>()
   if (!freshRun.phase0CompletedAt && approvedOrigins.size > 0 && host.authorize(job)) {
-    const timeline = openSurfaceMapTimeline(host.storage, freshRun.id, text =>
-      redact(text, secrets),
-    )
+    const timeline = openSurfaceMapTimeline(host.storage, freshRun)
     try {
       const phase0Browser = freshRun.capabilityTier >= 2 ? host.browser : undefined
       if (!phase0Browser) {
@@ -168,8 +155,7 @@ export async function runPhase0InWorker(
         })
       }
       const onExchange = (ex: BrokerExchangeResult): string => {
-        if (ex.method === 'GET' && ex.pathAndQuery === '/' && !phase0RootExchanges.has(ex.origin))
-          phase0RootExchanges.set(ex.origin, ex)
+        const secrets = currentSecrets()
         const savedId = recordBrokerExchange(host.storage, freshRun, claimed.id, ex, secrets).id
         const catalog = getRunWireCatalog(freshRun.id)
         if (catalog && !catalog.disposed) {
@@ -214,7 +200,7 @@ export async function runPhase0InWorker(
       // its live origins (`approved \ transport_dead`), continuing the shared pre-pass request ledger. A resume
       // past phase0CompletedAt skips it.
       if (!task.controller.signal.aborted) {
-        await timeline.attempt.trace({
+        await timeline.trace({
           atom: { kind: 'served_specs_checked' },
           run: () =>
             runRuntimeDeclaredSpecDiscovery({
@@ -235,18 +221,15 @@ export async function runPhase0InWorker(
             }),
           succeeded: servedSpecsDetail,
           failed: () => null,
-          scrub: timeline.scrub,
         })
       }
     } catch (err) {
       if (task.controller.signal.aborted) throw err
       // A Phase-0 failure never blocks the threat model: surface it and continue from the approved roots.
-      // `secrets` is as old as the grant: a session renewed since then is only in what the run holds now.
       const reason = shownRunError(host.storage, freshRun, err, 240)
       noteLifecycleWarning(host.storage, freshRun.id, 'phase0.recon', reason)
     }
   }
-  return { freshRun, grant, secrets, phase0RootExchanges }
 }
 
 /** Claim a leased `threat_model` assignment over all approved origins; its job is active until `scope` ends. */

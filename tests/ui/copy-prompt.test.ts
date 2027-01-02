@@ -12,6 +12,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { hideSecrets } from '../../src/server/core/redact/hidden-text.ts'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
 import { openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
@@ -332,10 +333,11 @@ const LONG_REASON = `violationCase is missing\n${'and more of the answer\n'.repe
 
 /** A sign-in that failed and one that did not; two rejected proofs with one code; and the attempts the close read. */
 async function recordScan(store: Store, dataDir: string, runId: string) {
-  const auth = new StepAttempt(store, runId, 'persona_auth', liveHostRuntime)
+  const hide = (text: string) => hideSecrets(text, [])
+  const auth = new StepAttempt(store, runId, 'persona_auth', hide, liveHostRuntime)
   const signIn = (handle: string, run: () => void) =>
     auth.trace({
-      ...{ atom: { kind: 'persona_login', handle }, run, failed: () => null, scrub: String },
+      ...{ atom: { kind: 'persona_login', handle }, run, failed: () => null },
       succeeded: () => ({
         ...{ kind: 'persona_login', handle, adapter: 'json', signInOrigin: ORIGIN },
         ...{ refreshIntervalSec: null, requests: { kind: 'recorded', requests: [] } },

@@ -3,7 +3,15 @@
  * (see `persona-auth-pool.ts` for its single-flight refresh coordination).
  */
 
-import { err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import {
+  err,
+  isErr,
+  ok,
+  type Result,
+  tryResult,
+  unwrapOr,
+  unwrapOrThrow,
+} from '../../core/fx/result.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInFailure } from './sign-in-failure.ts'
@@ -25,9 +33,10 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { personaSecrets, resolveRunPersonas } from '../custody/vault.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
-import { redact } from '../../redact.ts'
+import { hideSecrets, type HiddenText } from '../../core/redact/hidden-text.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { StepAttempt, type LoginRequest } from '../../observability/run-timeline-tracer.ts'
+import { TEXT_WITHHELD } from '../../observability/step-record.ts'
 import { LoginRequestLog } from './login-request-log.ts'
 import { isPersonaRefreshCancellation, throwIfRefreshAborted } from './refresh-abort.ts'
 import {
@@ -35,7 +44,6 @@ import {
   runBoundedParallel,
   settledValuesOrThrow,
 } from '../../run-safety-budgets.ts'
-import { sanitizeErrorText } from './auth-credential-codec.ts'
 import type { PersonaSessionPool } from './persona-auth-pool.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import type { ChangeTurns } from '../egress/lab-firestore-turns.ts'
@@ -135,7 +143,6 @@ export function loadRunPersonas(
       })),
     }),
     failed: () => null,
-    scrub: redact,
   })
 }
 
@@ -157,8 +164,26 @@ export async function startPersonaRunRefreshers(
     throw abortError(signal)
   }
 
-  const timeline = new StepAttempt(storage, runId, 'persona_auth')
+  /**
+   * The accounts by credential file; an edit gives an account another file, and the old one's secrets stay hidden too.
+   * Empty until they are loaded, as no secret was read before: why an account cannot be loaded still shows.
+   */
+  const accounts = new Map<string, ResolvedPersona>()
+  const fileOf = ({ id, credentialId }: ResolvedPersona) => `${id}:${credentialId}`
+  /** Each text reads the session files again, so it also hides what a renewal stored. Throws when it cannot read them. */
+  const hide = (text: string): HiddenText => hideSecrets(text, personaSecrets(accounts))
+  /** For a record that is stored in any case. */
+  const shown = (text: string): string =>
+    unwrapOr(
+      tryResult(
+        () => hide(text),
+        () => null,
+      ),
+      TEXT_WITHHELD,
+    )
+  const timeline = new StepAttempt(storage, runId, 'persona_auth', hide)
   const resolved = loadRunPersonas(timeline, storage, projectId, approvedPersonaIds)
+  for (const account of resolved.values()) accounts.set(fileOf(account), account)
   const loginPersonas = [...resolved.values()].filter(p => p.authKind === 'login')
   if (!loginPersonas.length) return []
 
@@ -210,9 +235,8 @@ export async function startPersonaRunRefreshers(
               throw abortError(runController.signal)
             }
             const requestLog = new LoginRequestLog(liveHostRuntime)
-            const scrub = (text: string) => redact(text, personaSecrets(resolved))
             const sentRequests = () =>
-              requestLog.close().map(sent => ({ ...sent, path: scrub(sent.path) }))
+              requestLog.close().map(sent => ({ ...sent, path: shown(sent.path) }))
             const { signal: runSignal } = runController
             // Read before each opening: the run goes on writing.
             const changedByRun = ({ pathname, search, origin }: URL): boolean => {
@@ -224,8 +248,11 @@ export async function startPersonaRunRefreshers(
             let renewer: AuthenticateResult['refresh']
             /** The file that sign-in stores its session in. */
             let signedInFile: string | undefined
-            const accountNow = () =>
-              resolveRunPersonas(storage, projectId, [persona.id]).get(persona.handle)
+            const accountNow = () => {
+              const now = resolveRunPersonas(storage, projectId, [persona.id]).get(persona.handle)
+              if (now && !accounts.has(fileOf(now))) accounts.set(fileOf(now), now)
+              return now
+            }
             let inUse = new AbortController()
             /** One sign-in by the form. Once it worked, its page replaces the one before. */
             const signIn = async (
@@ -263,7 +290,6 @@ export async function startPersonaRunRefreshers(
                 ),
               succeeded: signedIn => loginDetail(persona, signedIn, sentRequests()),
               failed: () => loginDetail(persona, null, sentRequests()),
-              scrub,
             })
             // A login that ignored abort and resolved after supersession must not register over the successor.
             if (runController.signal.aborted) throw abortError(runController.signal)
@@ -288,7 +314,7 @@ export async function startPersonaRunRefreshers(
                 if (saidUnreachable.has(said)) return
                 saidUnreachable.add(said)
               }
-              const safeMsg = sanitizeErrorText(said, [persona.secret])
+              const safeMsg = shown(said).slice(0, 320)
               try {
                 storage.event(
                   runId,

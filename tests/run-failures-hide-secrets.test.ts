@@ -200,17 +200,25 @@ const mapSurface = (execution: Execution, run: Run) =>
     approvedOriginsSet(run),
   )
 
-test('the warning hides a credential that the app issued after the mapping began', async t => {
+test('no event shows a credential that the app issued after the mapping began', async t => {
   const { store, execution, fail } = await runWithAccount(t, 'threat_model', true)
   store.updateRunPhase0Completed = () => {
     getOrCreatePrincipalCustodyStore(runId).recordAdoptedCredential('member-a', RENEWED)
     return fail(RENEWED)
   }
   await mapSurface(execution, store.run(runId))
-  const warnings = store
-    .eventsAfter(runId, 0, 1_000)
-    .filter(e => e.kind === 'planner.lifecycle_warning')
+  const events = store.eventsAfter(runId, 0, 1_000)
+  const warnings = events.filter(e => e.kind === 'planner.lifecycle_warning')
   assert.equal(warnings.length, 1)
-  assertHidden(JSON.stringify(warnings), 'the warning')
+  for (const event of events) assertHidden(JSON.stringify(event), event.kind)
   assert.equal(warnings[0]!.message.includes('The app answered 401 to [redacted:'), true)
+  const failedSteps = events.filter(
+    e => e.kind === 'timeline.step_ended' && e.message === 'save the endpoint map: failed',
+  )
+  assert.equal(failedSteps.length, 1, 'the step that failed is on the timeline')
+  assert.equal(
+    JSON.stringify(failedSteps[0]!.detail).includes('The app answered 401 to [redacted:'),
+    true,
+    'its reason is shown without the credential',
+  )
 })

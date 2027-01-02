@@ -435,7 +435,6 @@ export class Execution {
 
   private buildGrant(job: Active, run: Run, permittedAtAdmission: ReadonlySet<string>): {
     grant: Grant
-    secrets: NamedSecret[]
     currentSecrets: () => NamedSecret[]
   } {
     const project = this.storage.project(run.projectId)
@@ -516,7 +515,7 @@ export class Execution {
       isStateChangeApproved: grantStateChangeApprover(this, job, run, project, allowLocalLab, currentSecrets),
       audit: grantAuditHook(this, job, run, currentSecrets),
     }
-    return { grant, secrets, currentSecrets }
+    return { grant, currentSecrets }
   }
 
 
