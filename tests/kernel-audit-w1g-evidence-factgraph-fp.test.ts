@@ -1,8 +1,8 @@
 /**
  * W1-G1 kernel audit: rejecting pins for the sealed evidence view and the fact graph, each beside a confirming twin.
  *
- * - FP-14: public data records that name the object, under any media type, or that were cut short, are a sighting; a bare
- *   id in an HTML, CSV, XML or text document is not.
+ * - FP-14: public data records that name the object, under any media type, are a sighting; a bare id in an HTML, CSV, XML
+ *   or text document is not, nor is an unrelated JSON document whose capture was cut short.
  * - FP-34: a `304` inherits the body of an earlier `200` in a settled order whose validator the origin matched.
  * - FP-35: an unstamped exchange lies in a window unless it is surely before its open or after its close.
  * - U-11: cache clocks (`Age`, `Expires`) alone never tell a real object from an absent one; every other header does.
@@ -122,17 +122,17 @@ describe('FP-14: public sightings in data records', () => {
       assert.equal(vetoes(reply('{"rows":[{"ref":"item_b9"}]}')), false, `${type} other records`)
     }
   })
-  test('a broker-cut reply vetoes any object; the whole reply does not', () => {
-    const cut = feed({ ...other, responseHeaders: { ...JSON_CT, 'x-kovo-truncated': '1' } })
-    assert.equal(vetoOf(cut)?.linksTruncated, true)
-    assert.equal(vetoes(cut), true)
-    assert.equal(vetoes(feed(other)), false)
-  })
-  test('a truncated binary capture marks the links truncated', () => {
-    const binary = (truncated: boolean) =>
-      vetoOf(feed({ ...other, responseBinary: { bodyBase64: 'AAEC', truncated } }))
-    assert.equal(binary(true)?.linksTruncated, true)
-    assert.equal(binary(false)?.linksTruncated, false)
+  test('a cut JSON capture vetoes the objects it shows, never an unrelated one', () => {
+    const CUT = { ...JSON_CT, 'x-kovo-truncated': '1' }
+    const named = { responseBody: '{"rows":[{"id":"item_a2","name":"original"}' }
+    for (const over of [
+      { responseHeaders: CUT },
+      { responseBinary: { bodyBase64: 'AAEC', truncated: true } },
+    ] satisfies Partial<Raw>[]) {
+      assert.equal(vetoOf(feed({ ...other, ...over }))?.linksTruncated, false)
+      assert.equal(vetoes(feed({ ...other, ...over })), false)
+      assert.equal(vetoes(feed({ ...named, ...over })), true)
+    }
   })
   test('an id past 128 characters vetoes only the object it names', () => {
     const long = `k7${'k'.repeat(127)}`

@@ -425,7 +425,7 @@ const mediaTypeOf = (ex: FactExchange): string =>
   (ex.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase()
 const BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
-// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / `isRecordSource` response bodies, link/disposition headers, path/query tokens, of any length. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) or a cut capture hid records, so it counts as linked.
+// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / `isRecordSource` response bodies, link/disposition headers, path/query tokens, of any length. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) or a cut event stream hid a link source, so it counts as linked. A cut JSON capture links what it shows: an unrelated document cut short names no object.
 function publicVetoObjectIds(
   ex: FactExchange,
   roots: readonly unknown[],
@@ -433,8 +433,6 @@ function publicVetoObjectIds(
 ): { readonly objectIds: readonly string[]; readonly linksTruncated: boolean } {
   const ids = new Set(ex.objectIds),
     records = isRecordSource(ex, roots, oversizedJson)
-  let linksTruncated =
-    records && (carriesBrokerCutMark(ex.responseHeaders) || ex.responseBinary?.truncated === true)
   // No length bound: a long id links exactly, and a long token (a JWT, a data URI) names only itself.
   const addId = (val: string): void => addObjectId(ids, val, Infinity)
   const addText = (val: string, nested: boolean): void => {
@@ -461,7 +459,7 @@ function publicVetoObjectIds(
     if (v) add(v)
   for (const t of sse?.texts ?? []) add(t)
   const visit = leafVisitor(add, { onEntry: k => (add(k), 'descend') })
-  if (rawCut || sse?.linksTruncated === true) linksTruncated = true
+  let linksTruncated = rawCut || sse?.linksTruncated === true
   for (const root of roots)
     if (walkJsonBounded(root, visit).kind === 'budget_exhausted') linksTruncated = true
   return { objectIds: Object.freeze([...ids]), linksTruncated }
