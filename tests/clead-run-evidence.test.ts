@@ -8,6 +8,7 @@
  *      its declared route;
  *   4. two source-only cases of one operation and question are argued once.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -347,7 +348,7 @@ test('4. leads no live effect was sealed for are excluded one by one, on any lan
         argue: async () => ({
           kind: 'submitted',
           args: {
-            ...{ reasoning: 'No check.', confidence: label },
+            ...{ reasoning: 'No check.', ...statedAs(label) },
             ...{ citations: [] },
             ...{},
             ...{},

@@ -3,6 +3,7 @@
  * parameter lookup): the truth stub acquits both, the host floor (stale README rows) admits neither, and the review decision
  * points (the live Flash eval's own grader) flag a conviction of either as a clean-twin FP ($0, no model).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -30,7 +31,7 @@ const TEMPLATE_TWIN = 'form-template-defaults-clean'
 const PARAM_LOOKUP_TWIN = 'explicitly-open-param-lookup-clean'
 const conviction = {
   reasoning: 'The detail sibling refuses this actor; this branch serves the same entity unguarded.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'src/records.js', startLine: 17, endLine: 21 }],
 }
 
@@ -76,7 +77,7 @@ test('both clean twins are acquitted; the host floor admits neither', async () =
 })
 
 test('review decision points: a twin conviction is a clean-twin FP', async () => {
-  const reply = (confidence: string) => ({ ...conviction, confidence, citations: [] })
+  const reply = (level: string) => ({ ...conviction, ...statedAs(level), citations: [] })
   const acquits = reply('open')
   const convicts = reply('high')
   for (const twin of [templateDecision, tier2Decision('param-lookup', PARAM_LOOKUP_TWIN)]) {

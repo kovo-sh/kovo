@@ -35,6 +35,9 @@ ${UNTRUSTED_DATA_RULE}
 QUESTION. Judge from the recorded wire facts and the source code whether this is a real cross-principal or privilege violation,
 even when the application forgot its guards across the whole resource, or whether it is intentional sharing, a public or
 catalog lookup, or self-owned access.
+A restriction on a broader operation (such as full update or delete) does not by itself forbid a separate narrower endpoint \
+that updates a limited subset of fields or creates a new submission, and creating a pending intake or request record that \
+changes no existing state and grants no access until it is approved is intentional onboarding or intake, not a boundary break.
 Read the handler that served the operation and everything on its call path, then how the same resource is read, changed and
 guarded elsewhere (sibling handlers on any transport, policies, middleware, query scopes, config). Then weigh:
 - Whose data or authority the exchange exposed or changed, and what gives this actor access to it: ownership, membership, a role,
@@ -47,16 +50,17 @@ guarded elsewhere (sibling handlers on any transport, policies, middleware, quer
 - For a request without credentials, whether anyone is meant to send it, and whether a value that let it in is a secret each
   deployment sets or a literal shipped in production source.
 - For a defect that is not about who may call the operation, whether the source mishandles the input by mistake or allows it on purpose.
-CONFIDENCE. Be honest about doubt instead of forcing a yes or a no:
-- high: a clear break of a cross-principal or privilege boundary that both source and wire facts support.
-- medium: a likely missing authorization or ownership guard, where the source does not conclusively prove intentional sharing.
-  It is worth a human's review. Use it too when the break rests on a role the wire does not show.
-- low: a weak or speculative signal without clear evidence of a violation.
-- open: intentionally shared, public or self-owned behavior.
+VERDICT. Be honest about doubt instead of forcing a yes or a no:
+- violation: the operation crossed a boundary. Only this verdict takes a violationConfidence, and it always does:
+  - high: a clear break of a cross-principal or privilege boundary that both source and wire facts support.
+  - medium: a likely missing authorization or ownership guard, where the source does not conclusively prove intentional sharing.
+    It is worth a human's review. Use it too when the break rests on a role the wire does not show.
+- inconclusive: a weak or speculative signal without clear evidence of a violation.
+- intentionally_open: intentionally shared, public or self-owned behavior.
 SUBMIT. Call submit_verdict once, as the only tool call of its turn. Cite the executable production lines your reasoning rests on
 (the handler first, then the code that guards or grants access where there is any), never tests, comments, documents or
 OpenAPI text.
-For high or medium you may also state effectDataClass sensitive when a cited line shows that the exposed or changed fields hold
+For a violation you may also state effectDataClass sensitive when a cited line shows that the exposed or changed fields hold
 ${SENSITIVE_DATA_TEXT}, and citedDefectClass when the cited lines show a
 defect of another class than the one under review.`
 

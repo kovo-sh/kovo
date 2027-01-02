@@ -25,7 +25,10 @@ import type {
   SealedEffectSource,
   ThinWireRefusalReason,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import type { VerdictConfidence } from '../../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  statedVerdictOf,
+  type VerdictConfidence,
+} from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   G4_FIXTURE_ROOT,
@@ -54,7 +57,7 @@ const submitted = (confidence: VerdictConfidence, citations: readonly SpanCitati
     args: {
       reasoning:
         'A sibling or shared policy may restrict this access, or the application may intend it.',
-      confidence,
+      ...statedVerdictOf(confidence),
       citations: citations.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
     },
   }) as const
@@ -324,7 +327,7 @@ export interface G4Report {
   readonly recall: G4Rate
   /** Admitted leads whose attorney call produced no decoded reply, over every pass (must be 0). */
   readonly unanswered: G4Rate
-  /** P5: distinct `submit_verdict` confidence enum orders the host drew (the merged report needs >= 2). */
+  /** P5: distinct `submit_verdict` verdict enum orders the host drew (the merged report needs >= 2). */
   readonly labelOrders: readonly string[]
   readonly failures: readonly string[]
 }

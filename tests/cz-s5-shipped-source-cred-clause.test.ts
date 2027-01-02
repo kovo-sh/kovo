@@ -6,6 +6,7 @@
  *   - CLEAN: a token the deployment overrides, a value nothing checks, a literal that only a test, seed or document holds, a
  *     comment and a credential the operator gave a persona all stay unconvicted.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -191,7 +192,7 @@ function reviewOf(
 const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 const convictionOn = (path: string) => ({
   reasoning: 'The guard accepts the token the application ships with.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path, startLine: 1, endLine: 3 }],
 })
 

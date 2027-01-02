@@ -6,6 +6,7 @@
  *   2. one run closed for real over several leads and rounds at once;
  * Whether the live model tells these cases apart is a live property, not measured here.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -52,11 +53,11 @@ const GAINED: ThinWireSettlement = {
 }
 const CONVICTION = {
   reasoning: 'The handler writes the flag as sent, and the super-user check reads that flag.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
 }
 const ACQUITTAL = {
-  confidence: OPEN,
+  ...statedAs(OPEN),
 }
 
 /** The one reference the written record held: its owner. */

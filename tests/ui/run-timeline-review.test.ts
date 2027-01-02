@@ -1,4 +1,5 @@
 /** Results, proofs and the post-loop review on the run viewer's timeline page, in a real browser. */
+import { statedAs } from '../helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -249,7 +250,7 @@ async function recordReview(store: Store, runId: string) {
   const transcript = createV9DurableTranscriptWriter({
     ...{ directory: reviewTranscriptDir(store.directory, runId), sessionId: file },
   })
-  const verdict = { confidence: 'high' }
+  const verdict = { ...statedAs('high') }
   for (const [index, name, args, result] of [
     [0, 'bash', { command: 'cat src/keys.js' }, 'the source'],
     [1, 'submit_verdict', {}, 'reasoning is missing'],
@@ -274,7 +275,8 @@ async function recordReview(store: Store, runId: string) {
   await transcript.close()
   const lines = { path: 'src/keys.js', startLine: 1, endLine: 4, role: 'unguarded_path' }
   review.verdictGiven(flaw!, () => ({
-    ...{ confidence: 'high', reasoning: 'Nothing checks the role.' },
+    ...{ verdict: 'violation', violationConfidence: 'high' },
+    reasoning: 'Nothing checks the role.',
     citations: [{ path: lines.path, startLine: 1, endLine: 4, check: null }],
   }))
   const check = review.factChecking(flaw!, [lines])

@@ -29,6 +29,19 @@ const PARTLY: RowStatus = { tone: 'partial', label: 'partly recorded' }
 /** Kovo's own word for a reason, as words. */
 export const words = (token: string): string => token.replaceAll('_', ' ')
 
+/** A verdict in one line, as `submit_verdict` states it. Runs recorded before that hold one flat `confidence` instead. */
+export function statedVerdictText(
+  stated:
+    | { readonly verdict: 'violation'; readonly violationConfidence: string }
+    | { readonly verdict: 'intentionally_open' | 'inconclusive' }
+    | { readonly confidence: string },
+): string {
+  if ('confidence' in stated) return `confidence: ${stated.confidence}`
+  return stated.verdict === 'violation'
+    ? `violation, confidence: ${stated.violationConfidence}`
+    : words(stated.verdict)
+}
+
 export function leadStatus({ kind }: LeadResult): RowStatus {
   switch (kind) {
     case 'flaw_seen_live':

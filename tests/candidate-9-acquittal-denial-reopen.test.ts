@@ -3,6 +3,7 @@
  * sibling denials included. A restriction recorded after the acquittal reopens the case on resume (TP twin); a repeat of
  * a shown denial, or a refusal the case file leaves out, never buys another draw (clean twin).
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -26,7 +27,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const OPEN_VERDICT = {
   reasoning: 'The handler runs with no check.',
-  confidence: 'open',
+  ...statedAs('open'),
   citations: [{ path: 'src/docs.js', startLine: 8, endLine: 9 }],
 }
 

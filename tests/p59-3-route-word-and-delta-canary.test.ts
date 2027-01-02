@@ -6,6 +6,7 @@
  *      Nobody else sent it, so the owner's earlier write does not explain it.
  * Each case ships its clean twins: whatever may be a leaked token, or another writer's change, still vetoes.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -183,7 +184,7 @@ describe('A. a word the declared route spells out is no token', () => {
     kind: 'submitted',
     args: {
       reasoning: 'The handler never checks the role.',
-      confidence: 'high',
+      ...statedAs('high'),
       citations: [cite(1), cite(2)],
     },
   }

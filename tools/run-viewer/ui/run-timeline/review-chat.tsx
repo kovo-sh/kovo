@@ -11,7 +11,7 @@ import { Folded, Message, SUBTLE, TEXT } from './chat-message.tsx'
 import { Explained } from './detail-parts.tsx'
 import { isBlank, LongTextView } from './long-text.tsx'
 import { fmtClock, fmtDuration } from './model.ts'
-import { leadResult, leadStatus, words } from './post-loop-rows.ts'
+import { leadResult, leadStatus, statedVerdictText, words } from './post-loop-rows.ts'
 import { reviewerSubject, type SubmittedVerdict } from './prompt-subjects.ts'
 import { turnRowNote, type ReviewStep } from './review-turn-rows.ts'
 import { skipSentence } from './skip-reasons.ts'
@@ -362,9 +362,9 @@ function VerdictBody({ verdict }: { verdict: Verdict }) {
   const { citations } = verdict
   return (
     <>
-      {'confidence' in verdict ? (
+      {!('label' in verdict) ? (
         <>
-          <p className="m-0">confidence: {verdict.confidence}</p>
+          <p className="m-0">{statedVerdictText(verdict)}</p>
           <Labelled label="The argument" text={verdict.reasoning} />
         </>
       ) : (

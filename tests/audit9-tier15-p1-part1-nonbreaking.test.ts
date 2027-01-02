@@ -4,6 +4,7 @@
  * Every test drives the real host code over real git repositories, a real run store or the real judged pass; the only
  * stand-ins are the outer model edge (a scripted attorney / checker reply). Each seal has a positive twin, so none holds by refusing everything.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -152,7 +153,7 @@ test('a path the intake commit does not hold is looked up once per pin; a reject
 
 const conviction = {
   reasoning: 'Rotation is owner-only.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'keys.js', startLine: 1, endLine: 4 }],
 } as const
 
@@ -242,7 +243,7 @@ test('F15: a verdict beside any other tool call never settles, whatever it says'
   })
 
   const drafted = open()
-  drafted.submit(2, JSON.stringify({ ...conviction, confidence: 'open' }))
+  drafted.submit(2, JSON.stringify({ ...conviction, ...statedAs('open') }))
   assert.deepEqual(drafted.submit(1, valid), {
     kind: 'accepted',
     invocation: { kind: 'submitted', args: conviction },

@@ -4,6 +4,7 @@
  *   - A capsule that records no probe never refutes a write restriction; a decoded read still does.
  *   - A lead with a lost alternate witness is never argued: a readable veto still refuses it, else it stays unresolved.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -57,7 +58,7 @@ const intakeOf = (over: Partial<UnifiedIntakeInput>) =>
 
 const convictionOn = (restrictionBasis: string) => ({
   reasoning: 'A sibling write of the item requires an admin; this one checks nothing.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [{ path: 'src/items.js', startLine: 1, endLine: 2 }],
 })
 const WRITE_BASIS = 'same_entity_same_operation_restricted'

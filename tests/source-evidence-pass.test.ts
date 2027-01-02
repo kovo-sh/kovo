@@ -8,6 +8,7 @@
  * container exec boundary. Leads enter the way a scan writes them
  * (`bindSwarmLeadPersistence`, sealed kernel-input snapshots, recorded broker exchanges), never as hand-built rows.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
@@ -150,7 +151,7 @@ const GUARD = { path: 'src/accounts.js', startLine: 3, endLine: 3 }
 const sourceVerdict = (label: VerdictConfidence, citations: readonly SpanCitation[]): PromptReply =>
   call(VERDICT, {
     reasoning: 'The handler changes account state from the request body with no check.',
-    confidence: label,
+    ...statedAs(label),
     citations: [...citations, GUARD],
   })
 const spanReport = (evidence = ''): PromptReply =>
@@ -169,7 +170,7 @@ const spanReport = (evidence = ''): PromptReply =>
 const openVerdict = (): PromptReply =>
   call('submit_verdict', {
     reasoning: 'Rotation may be owner-only.',
-    confidence: 'open',
+    ...statedAs('open'),
     citations: [{ path: 'src/keys.js', startLine: 3, endLine: 3 }],
   })
 
@@ -472,7 +473,7 @@ const ROTATES = { path: 'src/keys.js', startLine: 3, endLine: 3 }
 
 const DEFECT_ARGS = {
   reasoning: 'a',
-  confidence: VIOLATED,
+  ...statedAs(VIOLATED),
   citations: [{ ...SINK }, { ...GUARD }],
 }
 
@@ -946,7 +947,7 @@ describe('clean-twin FP pins: executable citations', () => {
             argued.push(brief.leadId)
             await new Promise(resolve => setImmediate(resolve))
             const verdict = brief.leadId === sealed.id ? label : VIOLATED
-            return { kind: 'submitted', args: { ...DEFECT_ARGS, confidence: verdict, citations } }
+            return { kind: 'submitted', args: { ...DEFECT_ARGS, ...statedAs(verdict), citations } }
           },
         },
         authority: NO_RUN_AUTHORITY,

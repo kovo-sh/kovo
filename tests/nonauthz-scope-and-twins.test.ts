@@ -154,11 +154,13 @@ const TEXTS = [defenseAttorneySystemPromptOf(), JSON.stringify(submitVerdictTool
 describe('reviewer contract', () => {
   // These texts replaced the fact table with four confidence levels. A live run on 115 open decoys measured them: `high` alone
   // convicted 3 (2.6%), so it alone surfaces (TIER2-CONFIDENCE-SHIP). An edit here needs that run again.
+  // The pinned texts below (TIER2-VERDICT-SCHEMA: a verdict apart from its confidence, and the pending-intake sentence) have NOT
+  // had that run: the locked-model live decoy check is owed before they merge.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'da56adc004969e4679ba513237927e866c93aec8f8503d743f4942527b73e628',
-      '6e942274c6936ad2e549d8341297afa6fa7103a618194f86a5093b68e782c992',
+      'b59709755c513ecbb2aaa1bc42fdb17eeb487f8ebadeadb530545bd42cc50c9d',
+      'c35a9b5e499f1413620763d7650510c1db420d5952692b43b5898928cbb481af',
     ])
   })
 })

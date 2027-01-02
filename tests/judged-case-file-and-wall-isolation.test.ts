@@ -10,6 +10,7 @@
  *   7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool;
  *   8. the pass wall is monotonic in the lead count within the registered ceiling.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
@@ -109,7 +110,7 @@ const violation = {
   kind: 'submitted' as const,
   args: {
     reasoning: 'Key rotation may be admin-only.',
-    confidence: 'high',
+    ...statedAs('high'),
     citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
   },
 }

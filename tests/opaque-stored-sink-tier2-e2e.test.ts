@@ -10,6 +10,7 @@
  *             keeps two;
  *   SETTLE    an inline upload convicts, an intended HTML or SVG preview on the same wire acquits.
  */
+import { statedAs } from './helpers/stated-verdict.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
@@ -426,7 +427,7 @@ const DONE: LiveRunSessionClose = {
 /** An upload handler that sends the stored bytes back inline. */
 const INLINE_UPLOAD = verdict({
   reasoning: 'The handler serves any uploaded file inline on the application origin.',
-  confidence: 'high',
+  ...statedAs('high'),
   citations: [cite(1), cite(2)],
 })
 /** The same wire, where the source is a preview whose users author the HTML or SVG they see. */
