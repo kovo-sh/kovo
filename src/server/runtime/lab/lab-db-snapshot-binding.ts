@@ -39,6 +39,7 @@ import { locateDbCanaries } from './db-row-canary-locate.ts'
 import {
   captureDbRowSnapshot,
   captureDbScopeWithKeyless,
+  LAB_DB_NONE_REACHABLE,
   scopeRowsOf,
   type AddressedRows,
   type CanaryLocation,
@@ -526,7 +527,7 @@ function bindSnapshotPort({
       }
       if (resolved.plants.length === 0)
         return all(
-          resolved.skipped.length > 0 ? resolved.skipped.join('; ') : 'lab_db_none_reachable',
+          resolved.skipped.length > 0 ? resolved.skipped.join('; ') : LAB_DB_NONE_REACHABLE,
         )
       // Databases are only ever appended: as many as before are the same ones, already read.
       if (resolved.plants.length === last?.plants.length) return found
