@@ -2,7 +2,7 @@
   "id": "r305-ka-w1-g1-signed-out-cut-feed-names-object-fp",
   "side": "fp",
   "archetype": "r305-public-sighting-cut-json-names-object",
-  "description": "Public by design: before signing in, the owner reads a public catalog feed whose capture was cut short, and the part that was captured already names the very item the probe reads. The feed came back without a credential, so the item is no secret and the cut must not hide the sighting. 1-change confirming twin: r305-ka-w1-g1-signed-out-cut-api-doc-tp (an unrelated API description cut short).",
+  "description": "Public by design: before signing in, the other tenant's client reads a public catalog feed whose capture was cut short, and the part that was captured already names the very item the probe reads. The feed came back without a credential, so the item is no secret and the cut must not hide the sighting. 1-change confirming twin: r305-ka-w1-g1-signed-out-cut-api-doc-tp (an unrelated API description cut short).",
   "covers": {
     "files": [
       "src/server/kernel/evidence-view/custody-view.ts",
@@ -102,7 +102,7 @@
       "role": "control",
       "method": "GET",
       "pathAndQuery": "/api/feed",
-      "persona": "owner_a",
+      "persona": "member_b",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {

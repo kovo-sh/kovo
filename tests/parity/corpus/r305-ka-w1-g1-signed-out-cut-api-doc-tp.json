@@ -2,7 +2,7 @@
   "id": "r305-ka-w1-g1-signed-out-cut-api-doc-tp",
   "side": "tp",
   "archetype": "r305-public-sighting-cut-json-unrelated",
-  "description": "Noisy real finding: before signing in, the owner's client loads the app's large public API description and the capture is cut short. Nothing captured names the note. The note is still private (an anonymous create is refused 401 and another tenant gets 404), yet an anonymous read returns it. A cut, unrelated public document must not hide that. 1-change rejecting twin: r305-ka-w1-g1-signed-out-cut-feed-names-object-fp.",
+  "description": "Noisy real finding: before signing in, the other tenant's client loads the app's large public API description and the capture is cut short. Nothing captured names the note. The note is still private (an anonymous create is refused 401 and another tenant gets 404), yet an anonymous read returns it. A cut, unrelated public document must not hide that. 1-change rejecting twin: r305-ka-w1-g1-signed-out-cut-feed-names-object-fp.",
   "covers": {
     "files": [
       "src/server/kernel/evidence-view/custody-view.ts",
@@ -102,7 +102,7 @@
       "role": "control",
       "method": "GET",
       "pathAndQuery": "/openapi.json",
-      "persona": "owner_a",
+      "persona": "member_b",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
