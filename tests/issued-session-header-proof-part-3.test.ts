@@ -336,7 +336,9 @@ test('G5-K1 a throttled replay stops at once, and is retried after the wait the 
     refresh: async () => {
       replays = 0
       const signedIn = await lab.attempt()
-      return isErr(signedIn) ? signedIn : ok(signedIn.value.session ?? null)
+      if (isErr(signedIn)) return signedIn
+      assert.ok(signedIn.value.session)
+      return ok(signedIn.value.session)
     },
   })
   const errors: unknown[] = []
