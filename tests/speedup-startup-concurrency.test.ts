@@ -222,7 +222,7 @@ test('scan-start repo sync: 15 linked repos sync with bounded parallelism, linke
       await sleep(fullName.endsWith('03') ? 5 : 60)
       inFlight -= 1
       if (fullName.endsWith('07')) throw new Error('GitHub API GET failed (502)')
-      return { fullName, commitSha: `sha${fullName.slice(-2)}`, defaultBranch: 'main', warnings: [], specsUnchanged: false }
+      return ok({ fullName, commitSha: `sha${fullName.slice(-2)}`, defaultBranch: 'main', warnings: [], specsUnchanged: false })
     },
   })
   const elapsed = Date.now() - started
@@ -248,7 +248,7 @@ test('scan-start repo sync: abort mid-fan-out still throws (never pins a partial
     signal: controller.signal,
     resync: async (_projectId, fullName) => {
       controller.abort(new Error('run paused'))
-      return { fullName, commitSha: 'abc', defaultBranch: 'main', warnings: [], specsUnchanged: false }
+      return ok({ fullName, commitSha: 'abc', defaultBranch: 'main', warnings: [], specsUnchanged: false })
     },
   }), /run paused/)
 })

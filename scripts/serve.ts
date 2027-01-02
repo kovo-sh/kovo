@@ -162,14 +162,9 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
   }
 
   function knowsRun(runId: string): boolean {
-    if (storeHandle === undefined) return false
-    try {
-      storeHandle.getRunTenant(runId)
-      return true
-    } catch (error) {
-      if (error instanceof Error && error.message === `Unknown run ${runId}`) return false
-      throw error
-    }
+    if (!storeHandle?.findRun(runId).ok) return false
+    storeHandle.getRunTenant(runId) // throws for the run of another tenant
+    return true
   }
 
   async function serve(req: IncomingMessage, res: ServerResponse) {

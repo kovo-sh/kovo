@@ -19,6 +19,10 @@ import { describe, test, type TestContext } from 'node:test'
 import { cloneGithubRepos } from '../src/server/remediation/github-repo-sync.ts'
 import { purgeExpiredArtifacts } from '../src/server/storage/artifact-ttl.ts'
 import { StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
+import {
+  recordLostAnswers,
+  STORED_ANSWERS_LOST_EVENT,
+} from '../src/server/storage/repos/lost-answers.ts'
 import { Store } from '../src/server/store.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { makeStore, makeTempDir, setupApprovedRun } from './v4-tier-helpers.ts'
@@ -49,6 +53,19 @@ async function runWithArtifact(t: TestContext) {
   return { storage, runId, worker, artifact, runDir: join(storage.directory, 'artifacts', runId) }
 }
 
+function recordPost(storage: Store, runId: string, assignmentId: string) {
+  return storage.recordExchange({
+    ...{ runId, assignmentId, scopeRevision: storage.run(runId).scopeRevision },
+    ...{ origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], mediaType: 'text/plain' },
+    ...{ respHeaders: {}, durationMs: 1, method: 'POST', personaHandle: null, status: 200 },
+    pathAndQuery: '/api/user_settings',
+    reqHeaders: { 'content-type': 'application/json' },
+    reqBody: { text: '{"a":1}', wireBytes: 7, truncated: false },
+    body: 'ok',
+    extent: 'whole',
+  })
+}
+
 describe('unreadable folders', { skip: process.getuid?.() === 0 && 'root ignores modes' }, () => {
   test('an artifact in a locked folder is refused by the disk, not "not found"', async t => {
     const { storage, runId, artifact, runDir } = await runWithArtifact(t)
@@ -73,19 +90,30 @@ describe('unreadable folders', { skip: process.getuid?.() === 0 && 'root ignores
     assert.throws(() => storage.readBlob(id, runId), /Artifact not found/)
   })
 
+  test('an answer that the disk refuses to read is not called gone or damaged; a removed one is', async t => {
+    const { storage, runId, worker, runDir } = await runWithArtifact(t)
+    recordPost(storage, runId, worker.id)
+    storage.flushNow()
+    const told = async () => {
+      await recordLostAnswers(storage.session, runId)
+      return storage.eventsAfter(runId, 0).findLast(e => e.kind === STORED_ANSWERS_LOST_EVENT)
+        ?.message
+    }
+    assert.equal(await told(), undefined)
+    {
+      using _locked = lock(join(runDir, 'blobs'))
+      const message = await told()
+      assert.match(message!, /2 stored answers could not be read \(EACCES\)\./)
+      assert.doesNotMatch(message!, /gone or damaged/)
+    }
+    fs.rmSync(join(runDir, 'blobs'), { recursive: true })
+    assert.match((await told())!, /2 stored answers were gone or damaged, as after a power cut\./)
+  })
+
   test('the store still opens when the saved request body of a finding is in a locked folder', async t => {
     const { storage, runId, worker, runDir } = await runWithArtifact(t)
     const run = storage.run(runId)
-    const exchange = storage.recordExchange({
-      ...{ runId, assignmentId: worker.id, scopeRevision: run.scopeRevision },
-      ...{ origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], mediaType: 'text/plain' },
-      ...{ respHeaders: {}, durationMs: 1, method: 'POST', personaHandle: null, status: 200 },
-      pathAndQuery: '/api/user_settings',
-      reqHeaders: { 'content-type': 'application/json' },
-      reqBody: { text: '{"a":1}', wireBytes: 7, truncated: false },
-      body: 'ok',
-      extent: 'whole',
-    })
+    const exchange = recordPost(storage, runId, worker.id)
     storage.flushNow()
     const finding = {
       ...{ origin: ORIGIN, cwe: 'CWE-639', category: 'bac', method: 'POST' },
