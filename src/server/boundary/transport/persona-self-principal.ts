@@ -65,22 +65,26 @@ export function namedValues(pathAndQuery: string): Set<string> {
 declare const wireIdBrand: unique symbol
 
 /**
- * A record id spelled as it crossed the wire: a string's decoded text or a number's verbatim numeral, so a 64-bit id
- * past 2^53 is never rounded to a neighbouring principal's. Minted only by {@link wireIdOf}.
+ * A record id as a path names it: a string's decoded text or a number's exact {@link numeralText}, so `7.0` is `7` and a
+ * 64-bit id past 2^53 is never rounded to a neighbouring principal's. Minted only by {@link recordOf}.
  */
 type WireIdSpelling = string & { readonly [wireIdBrand]: true }
 
 /**
  * A `2xx` JSON object read: its top-level scalar `id` plus every top-level scalar it attests, as JSON text (a number
- * keeps its verbatim wire numeral).
+ * is its exact {@link numeralText}).
  */
 interface RecordRead {
   readonly id: WireIdSpelling
+  /** The id verbatim as the body spelled it (`7.0` where `id` is `7`): a client may copy it into a path as is. */
+  readonly verbatimId: string
   readonly scalars: ReadonlyMap<string, string>
 }
 
 /** One differentially attested own principal id and the collections its record is attested to live in. */
 interface OwnPrincipal {
+  /** The texts a path may name the id by: the id itself and every verbatim spelling its caller-relative reads gave. */
+  readonly spellings: Set<string>
   /** The caller-relative read's top-level scalars (the record's identity for read-back matching). */
   readonly scalars: ReadonlyMap<string, string>
   /** Non-`id` keys of `scalars` whose value no peer persona's caller-relative read of the same path shares. */
@@ -112,29 +116,51 @@ const plainObject = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null
 
-/** The id a wire-spelled leaf names (`null`: an empty string, or no string / number at all). */
-function wireIdOf(leaf: unknown): WireIdSpelling | null {
-  const spelled = typeof leaf === 'string' ? readSpelledLeaf(leaf) : null
-  return spelled === null || spelled.spelling === '' ? null : (spelled.spelling as WireIdSpelling)
+/**
+ * The text of a JSON numeral, with every spelling of one integer (`7.0`, `7e0`, `0.7E1`) read as its plain decimal digits
+ * (`7`): a server that stores ids as doubles spells them so, while paths name the plain integer. Works on the digits, never
+ * through a double, so nothing is rounded. A fraction, or a number past the double range, stays verbatim.
+ */
+function numeralText(numeral: string): string {
+  if (!Number.isFinite(Number(numeral))) return numeral
+  const [mantissa = '', exponent = '0'] = numeral.toLowerCase().split('e')
+  const sign = mantissa.startsWith('-') ? '-' : ''
+  const [whole = '', fraction = ''] = mantissa.slice(sign.length).split('.')
+  const digits = whole + fraction
+  let [start, end] = [0, digits.length]
+  while (start < end && digits[start] === '0') start += 1
+  while (end > start && digits[end - 1] === '0') end -= 1
+  if (start === end) return '0'
+  const point = whole.length + Number(exponent)
+  return end > point ? numeral : sign + digits.slice(start, end).padEnd(point - start, '0')
 }
 
-/** The JSON text of a wire-spelled scalar: a number is its verbatim numeral, so `1` and `"1"` stay distinct. */
+/** The JSON text of a wire-spelled scalar: a number is its {@link numeralText}, so `1` and `"1"` stay distinct. */
 function scalarText(leaf: unknown): string {
   const spelled = typeof leaf === 'string' ? readSpelledLeaf(leaf) : null
   return spelled?.valueType === 'json_number'
-    ? spelled.spelling
+    ? numeralText(spelled.spelling)
     : JSON.stringify(spelled === null ? leaf : spelled.spelling)
 }
 
 /** The top-level `id` + scalars of a wire-spelled JSON object (`null` = no attested identifier). */
 function recordOf(spelled: Record<string, unknown> | null): RecordRead | null {
   if (spelled === null) return null
-  const id = wireIdOf(spelled.id)
-  if (id === null) return null
+  const leaf = typeof spelled.id === 'string' ? readSpelledLeaf(spelled.id) : null
+  if (leaf === null || leaf.spelling === '') return null
+  const verbatimId = leaf.spelling
+  const id = (
+    leaf.valueType === 'json_number' ? numeralText(verbatimId) : verbatimId
+  ) as WireIdSpelling
   const scalars = new Map<string, string>()
   for (const [k, v] of Object.entries(spelled))
     if (v === null || typeof v !== 'object') scalars.set(k, scalarText(v))
-  return { id, scalars }
+  return { id, verbatimId, scalars }
+}
+
+/** Whether a request naming the values `named` ({@link namedValues}) asked for `record` itself. */
+export function namesRecord(named: ReadonlySet<string>, record: RecordRead): boolean {
+  return named.has(record.id) || named.has(record.verbatimId)
 }
 
 /**
@@ -150,14 +176,14 @@ export function readRecord(body: string, mediaType: string): RecordRead | null {
   return members.length === 1 ? recordOf(plainObject(members[0])) : null
 }
 
-/** The path prefix directly preceding every segment of `path` that names `id` (`/` = the root). */
-function collectionsNaming(path: string, id: WireIdSpelling): string[] {
+/** The path prefix directly preceding every segment of `path` that is one of an id's `spellings` (`/` = the root). */
+function collectionsNaming(path: string, spellings: ReadonlySet<string>): string[] {
   const out: string[] = []
   let prefix = ''
   for (const raw of path.split('/')) {
     if (!raw) continue
     const seg = decodeURIComponentSafe(raw)
-    if (raw === id || seg === id) out.push(prefix || '/')
+    if (spellings.has(raw) || spellings.has(seg)) out.push(prefix || '/')
     prefix += `/${seg}`
   }
   return out
@@ -174,12 +200,13 @@ function decodedPath(pathAndQuery: string, parent: boolean): string {
 /** Collections the record's own top-level link values (absolute URL or rooted path) name its id in. */
 function linkedCollections(record: RecordRead): string[] {
   const out: string[] = []
+  const spellings = new Set([record.id, record.verbatimId])
   for (const encoded of record.scalars.values()) {
     const value: unknown = JSON.parse(encoded)
     if (typeof value !== 'string') continue
     const url = value.startsWith('/') ? URL.parse(value, 'http://link.invalid') : URL.parse(value)
     if (url?.protocol === 'http:' || url?.protocol === 'https:')
-      out.push(...collectionsNaming(url.pathname, record.id))
+      out.push(...collectionsNaming(url.pathname, spellings))
   }
   return out
 }
@@ -319,7 +346,7 @@ export class PersonaSelfPrincipalLedger {
     const record = recordOf(jsonObject(response.body, response.mediaType))
     if (record === null) return
     if (created) return this.observeCreated(x, record, host)
-    if (namedValues(x.pathAndQuery).has(record.id)) return this.observeRecordRead(x, record)
+    if (namesRecord(namedValues(x.pathAndQuery), record)) return this.observeRecordRead(x, record)
     const key = `${x.runKey}\0${x.origin}\0${x.pathAndQuery}`
     let readers = this.byPath.get(key)
     if (!readers) {
@@ -338,6 +365,7 @@ export class PersonaSelfPrincipalLedger {
       const peers = [...readers].filter(([h]) => h !== handle).map(([, p]) => p)
       const known = principals.get(r.id)
       const own = known ?? {
+        spellings: new Set<string>([r.id]),
         scalars: r.scalars,
         distinguishing: distinguishingKeys(r.scalars, peers),
         recordCollections: new Set<string>(),
@@ -353,6 +381,7 @@ export class PersonaSelfPrincipalLedger {
         const still = distinguishingKeys(own.scalars, peers)
         for (const k of [...own.distinguishing]) if (!still.has(k)) own.distinguishing.delete(k)
       }
+      own.spellings.add(r.verbatimId)
       own.selfReadParents.add(decodedPath(x.pathAndQuery, true))
       for (const c of linkedCollections(r)) own.linkedCollections.add(c)
       principals.set(r.id, own)
@@ -370,7 +399,7 @@ export class PersonaSelfPrincipalLedger {
     record: RecordRead,
     host: Pick<CustodyHost, 'event'>,
   ): void {
-    if (!collectionLocalId(record.id) || namedValues(x.pathAndQuery).has(record.id)) return
+    if (!collectionLocalId(record.id) || namesRecord(namedValues(x.pathAndQuery), record)) return
     const selfKey = `${x.runKey}\0${x.handle}`
     const collection = decodedPath(x.pathAndQuery, false)
     const byId =
@@ -404,7 +433,7 @@ export class PersonaSelfPrincipalLedger {
         : selfKey === `${prefix}${x.handle}` && foreignRowOf(own, record.scalars)
           ? own.foreignCollections
           : null
-      if (scope) for (const c of collectionsNaming(path, record.id)) scope.add(c)
+      if (scope) for (const c of collectionsNaming(path, own.spellings)) scope.add(c)
     }
   }
 
@@ -449,7 +478,7 @@ export class PersonaSelfPrincipalLedger {
   ): { readonly path: string; readonly untry: () => void } | null {
     if (SAFE_METHODS.has(method.toUpperCase())) return null
     for (const [id, own] of this.selfIds.get(`${runKey}\0${handle}`) ?? []) {
-      const named = collectionsNaming(pathname, id)
+      const named = collectionsNaming(pathname, own.spellings)
       if (named.length === 0 || own.recordCollections.size > 0 || !collectionLocalId(id)) continue
       if (!targetsOwnRecord(id, own, named)) continue
       if (named.some(c => own.linkedCollections.has(c) || own.selfReadParents.has(c))) continue
@@ -486,7 +515,7 @@ export class PersonaSelfPrincipalLedger {
   /** The attested own principal id of `selfKey` that `pathname` names in a collection its record may live in. */
   private ownPrincipalNamedBy(selfKey: string, pathname: string): WireIdSpelling | null {
     for (const [id, own] of this.selfIds.get(selfKey) ?? []) {
-      const named = collectionsNaming(pathname, id)
+      const named = collectionsNaming(pathname, own.spellings)
       if (named.length > 0 && targetsOwnRecord(id, own, named)) return id
     }
     return null
