@@ -70,11 +70,12 @@ export { pullProxyImage, pullStackImages }
  * for /health: it is off, or runs the image of an older CLI. A tag an older CLI saved is not passed on: after a reinstall it would
  * name a server this CLI refuses. Nobody asked for this restart, so it turns private copies neither on nor off, whatever switch the
  * command that needs it was given.
+ * @param {import('./active-scans.mjs').StartLines} [lines] of that command
  * @returns {Promise<{ kind: 'started' } | { kind: 'failed', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }>}
  */
-export async function restartServer(ctx, home) {
+export async function restartServer(ctx, home, lines) {
   try {
-    await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home })
+    await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home }, lines)
     return { kind: 'started' }
   } catch (error) {
     if (isQuestion(error)) throw error
@@ -135,19 +136,21 @@ export async function recordServerPin(ctx, config, flags) {
 
 /**
  * Would a start of the stack put a new server in the place of the one that runs? Compose goes by the hash of its settings, which it
- * writes on the container. What the switch of the private copies changes, it learns only later ({@link settleCopies}).
+ * writes on the container, and by the image that their name means now. What the switch of the private copies changes, it learns only later ({@link settleCopies}).
  */
 async function replacesServer(ctx, config) {
-  const format = '{{.State.Running}} {{index .Config.Labels "com.docker.compose.config-hash"}}'
+  const format = '{{.State.Running}} {{index .Config.Labels "com.docker.compose.config-hash"}} {{.Image}}'
   const container = `${config.project}-${KOVO_SERVICE}-1`
   const server = await runStackDocker(ctx, config, ['inspect', '--type', 'container', '--format', format, container])
-  const [running, hash] = String(server.stdout ?? '').trim().split(' ')
+  const [running, hash, image] = String(server.stdout ?? '').trim().split(' ')
   if (server.code !== 0 || running !== 'true') return false
   const { pin } = stackPaths(config.home)
   if (!existsSync(pin) || readFileSync(pin, 'utf8') !== renderPinFile(config)) return true
   if (hasCopyGate(config.home) !== (ctx.env.KOVO_LAB_COPIES === '1')) return true
   const next = await compose(ctx, config, ['config', '--hash', KOVO_SERVICE])
-  return String(next.stdout ?? '').trim() !== `${KOVO_SERVICE} ${hash}`
+  if (String(next.stdout ?? '').trim() !== `${KOVO_SERVICE} ${hash}`) return true
+  const named = await runStackDocker(ctx, config, ['image', 'inspect', '--format', '{{.Id}}', config.kovoImage])
+  return String(named.stdout ?? '').trim() !== image
 }
 
 /** @param {{ dir?: string, json?: boolean, force?: boolean }} flags @returns {import('./active-scans.mjs').StartLines} */
@@ -180,12 +183,12 @@ async function startServer(ctx, flags, lines) {
   await assertImagePin(ctx, config, flags)
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
-  // The download can take long: a scan can have started since the command looked first.
+  await pullProxyImage(ctx, config, flags)
+  // The downloads can take long: a scan can have started since the command looked first.
   if (await replacesServer(ctx, config)) tellLabNews(ctx, await askBeforeNewServer(ctx, config, flags, lines))
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   await beforeNewServer(ctx, config, log)
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
-  await pullProxyImage(ctx, config, flags)
 
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)

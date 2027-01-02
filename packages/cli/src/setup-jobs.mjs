@@ -537,10 +537,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
       const off = await offSinceDown(ctx, home)
       // Before a lab stops, which the scan can be at work on. The start of the server looks again.
-      if (!off && serverOutdated(ctx, home)) {
-        const lines = { again: bootLine(ctx, task), now: 'kovo up --force --json' }
-        await askBeforeNewServer(ctx, resolveStackConfig(ctx, home), { json: true }, lines)
-      }
+      const lines = { again: bootLine(ctx, task), now: 'kovo up --force --json' }
+      if (!off && serverOutdated(ctx, home)) await askBeforeNewServer(ctx, resolveStackConfig(ctx, home), { json: true }, lines)
       // Before anything else of Kovo starts.
       await holdAndTell(ctx, () => deps.labEngine(ctx, home), home, labProjectName(task.repo))
       if (off || serverOutdated(ctx, home)) {
@@ -551,7 +549,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         moving()
         const telling = tellDownloads(ctx, await deps.imageDownloads(ctx, home), say, moving)
         const local = withDatabaseWork(telling, onProgress, { label, step: 0, total: null })
-        const moved = await restartAnswering(local, home, deps)
+        const moved = await restartAnswering(local, home, deps, lines)
         if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
       /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, files: import('./lab-app-files.mjs').AppFiles,
@@ -715,10 +713,11 @@ const RESTART_HEALTH_WAIT_MS = 90_000
 /**
  * Restart the server, then wait until the server answers /health over HTTP: a Kovo VM's loopback
  * port forward accepts TCP while the server inside is still restarting, so an accepted connection proves nothing.
+ * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {import('./active-scans.mjs').StartLines} lines
  * @returns {ReturnType<typeof restartServer>}
  */
-async function restartAnswering(ctx, home, deps) {
-  const restarted = await deps.restartServer(ctx, home)
+async function restartAnswering(ctx, home, deps, lines) {
+  const restarted = await deps.restartServer(ctx, home, lines)
   if (restarted.kind !== 'started') return restarted
   const conn = localConnection(ctx, home)
   const deadline = ctx.now() + RESTART_HEALTH_WAIT_MS

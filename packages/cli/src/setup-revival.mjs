@@ -13,7 +13,7 @@ import { labFileOf } from './lab-state.mjs'
 import { whyHeld, whyNoBoot, whyOff, whyUnreadable } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
-import { askedLater, jobReport, sayEnd, settleReport } from './reports.mjs'
+import { askedLater, forgetEnd, jobReport, sayEnd, settleReport } from './reports.mjs'
 import { errorFixes, serverOutdated } from './server-pin.mjs'
 import {
   appRepo, labBootTask, labJobName, liveLabBoot, onRunning, pollLabTask, pollTask, SETUP_LINES, START_JOB, yesFor,
@@ -91,6 +91,9 @@ export async function bringStackUp(local, home, state, deps, deadline, announce,
   const start = async () => {
     // This one looks for itself. Why one failed is still told.
     await settleReport(local, home, jobReport(START_JOB), deps, async () => 'no')
+    // It asked about a scan that can be over by now: the new one asks anew.
+    forgetEnd(local, home, START_JOB, end => end.kind === 'finished' && end.result.kind === 'error' &&
+      end.result.fixes.some(({ command }) => command === SETUP_LINES.now))
     const task = { kind: /** @type {const} */ ('start'), ...(local.force ? { force: /** @type {const} */ (true) } : {}) }
     const started = startRevival(await pollTask(local, home, task, deps, deadline, whileRunning))
     if (started.kind !== 'live') return started

@@ -83,7 +83,8 @@ test('setup asks about a silent server that runs, and about none that ends at ea
   })
   assert.deepEqual(await ask(healthy, { force: true }), [])
   // Right after a restart of the computer.
-  assert.deepEqual(await ask({ ...RUNS, Health: { Status: 'starting' } }), [])
+  for (const Status of ['starting', 'unhealthy'])
+    assert.deepEqual(await ask({ ...RUNS, Health: { Status } }), [])
   for (const state of [WAITS, NEVER_RAN]) assert.deepEqual(await ask(state), [])
   // The start repairs the Docker first, and then it looks again.
   const broken = () => ({ code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' })

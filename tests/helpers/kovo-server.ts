@@ -18,6 +18,8 @@ import type { Server } from 'node:http'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+// @ts-expect-error The CLI is plain JavaScript without declarations.
+import { LISTENS } from '../../packages/cli/src/server-refusal.mjs'
 import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 
@@ -118,7 +120,7 @@ function awaitListening(
   readOutput: () => string,
   timeoutMs: number,
 ): Promise<StartOutcome> {
-  const listening = new RegExp(`Kovo listening on http://\\S+:${port}(?!\\d)`)
+  const listening = new RegExp(`${LISTENS}http://\\S+:${port}(?!\\d)`)
   return new Promise<StartOutcome>(settle => {
     const check = () => {
       const output = readOutput()

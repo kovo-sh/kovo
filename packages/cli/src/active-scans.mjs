@@ -2,7 +2,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection, RpcError } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
-import { databaseWork, isStillStarting } from './server-refusal.mjs'
+import { databaseWork, hasNotListened } from './server-refusal.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { isScanAtWork } from './scan-record.mjs'
 import {
@@ -106,13 +106,24 @@ export async function whyServerOff(ctx, config) {
   return isOff(look, health) ? dockerSays(look) : null
 }
 
+/** The session in the container of the local stack; undefined: nobody could read it. @param {StackConfig} config */
+async function containerSession(ctx, config) {
+  try {
+    return await readContainerSessionToken(ctx, config)
+  } catch (error) {
+    if (isQuestion(error)) throw error
+    return undefined
+  }
+}
+
 /**
  * Which scans has the server not finished (running, queued, waiting, paused, budget-paused)? None when it surely does not run; any
  * other server is asked, however its `/health` is. An insecure or malformed session.json throws, as everywhere else in the CLI.
- * Session: KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
+ * Session: `session` > KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
+ * @param {object} ctx @param {StackConfig} config @param {{ url?: string }} [flags] @param {string} [session]
  * @returns {Promise<ScansSeen>}
  */
-export async function detectActiveScans(ctx, config, flags = {}) {
+export async function detectActiveScans(ctx, config, flags = {}, session) {
   let conn
   try {
     conn = flags.url ? { url: normalizeServerUrl(flags.url), origin: normalizeServerUrl(flags.url) } : { url: config.url, origin: config.origin }
@@ -122,15 +133,8 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   const health = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
   const look = speaks(health) ? null : await lookAtServer(ctx, config)
   if (look !== null && isOff(look, health)) return NO_SCANS
-  let token = resolveConnection(ctx, { url: conn.url, home: config.home }).token
-  if (!token && !flags.url) {
-    try {
-      token = await readContainerSessionToken(ctx, config)
-    } catch (error) {
-      if (isQuestion(error)) throw error
-      token = undefined
-    }
-  }
+  let token = session ?? resolveConnection(ctx, { url: conn.url, home: config.home }).token
+  if (!token && !flags.url) token = await containerSession(ctx, config)
   const scans = !token && health.status === 0
     ? notChecked(`Kovo does not answer at ${conn.url}: ${health.error}`)
     : await listActiveScans(ctx, conn, token)
@@ -215,11 +219,11 @@ function whyInTheWay(run, line) {
 
 /**
  * What the server says about its scans now. @param {object} ctx @param {StackConfig} config @param {{ url?: string }} flags
- * @param {(run: OpenRun) => boolean} isKept whether the command leaves this scan as it is
+ * @param {(run: OpenRun) => boolean} isKept whether the command leaves this scan as it is @param {string} [session]
  * @returns {Promise<{ scans: ScansSeen, kept: OpenRun[] }>} `scans`: without those that are `kept`
  */
-async function sortScans(ctx, config, flags, isKept) {
-  const seen = await detectActiveScans(ctx, config, flags)
+async function sortScans(ctx, config, flags, isKept, session) {
+  const seen = await detectActiveScans(ctx, config, flags, session)
   if (!seen.checked) return { scans: seen, kept: [] }
   // A `kovo scan` that has made its run approves the scope itself, in a moment.
   const isStarting = (/** @type {OpenRun} */ { id, status }) => status === 'waiting' && isScanAtWork(config.home, id)
@@ -247,16 +251,17 @@ function keptNews(kept, line) {
 const changesDatabase = async (ctx, config) => ['at_work', 'tries_again'].includes((await databaseWork(ctx, config)).kind)
 
 /**
- * May a start go on beside a server that does not answer? Not when it may only be slow. A Docker that does not answer either is what the
- * start brings back first, and then it looks again. @param {StackConfig} config @param {ServerLook} look
+ * Does Docker show that a server which did not name its scans has none to cut off? It has no container that runs, and then another program
+ * answers at its address; or the server has not begun its work. When Docker does not answer either, the start brings that back first,
+ * and then it looks again. @param {StackConfig} config @param {Extract<ScansSeen, { checked: false }>} seen
  */
-const mayGoOnBeside = async (ctx, config, look) =>
-  look.kind === 'unknown' || (await changesDatabase(ctx, config)) || (await isStillStarting(ctx, config))
+const hasNoScan = async (ctx, config, seen) =>
+  (await lookAtServer(ctx, config)).kind !== 'up' || (seen.look !== null && (await hasNotListened(ctx, config)))
 
 /**
  * Before a start of Kovo puts a new server in the place of the one that runs: ask the user when that would cut off a scan, unless
  * `--force`. It asks as {@link refuseWhileScanning}, but a paused scan of an older server, which does not say whether its last work is
- * over, is kept: after a restart of the computer every scan is paused.
+ * over, is kept: after a restart of the computer every scan is paused. The session in its container is the one that holds.
  * @param {object} ctx @param {StackConfig} config @param {{ dir?: string, json?: boolean, force?: boolean }} flags
  * @param {StartLines} lines @returns {Promise<import('./lab-news.mjs').LabNews[]>} what the answer says of the scans that stay
  * @typedef {{ again: string, now: string }} StartLines `again`: the command that goes on once the scan is over; `now`: the one that does
@@ -266,11 +271,9 @@ export async function askBeforeNewServer(ctx, config, flags, { again, now }) {
   const { bind, port } = readState(config.home)
   // The new server can get another address than the one that runs.
   const running = port ? { ...config, ...stackConnection({ bind, port }) } : config
-  const { scans, kept } = await sortScans(ctx, running, {}, run => run.work !== 'under_way')
+  const { scans, kept } = await sortScans(ctx, running, {}, run => run.work !== 'under_way', await containerSession(ctx, config))
   const line = lineFor(ctx, flags)
-  const isFree = scans.checked
-    ? scans.active.length === 0
-    : scans.look !== null && (await mayGoOnBeside(ctx, config, scans.look))
+  const isFree = scans.checked ? scans.active.length === 0 : await hasNoScan(ctx, config, scans)
   if (isFree || flags.force) return keptNews(kept, line)
   const ids = scans.active.map(({ id }) => id)
   const [why, how] = scans.checked

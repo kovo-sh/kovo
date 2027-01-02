@@ -28,7 +28,7 @@ import {
 } from '../packages/cli/src/version.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { releasedPackage } from './helpers/released-package.ts'
-import { serverWith } from './helpers/silent-kovo.mjs'
+import { labelsOf, serverWith } from './helpers/silent-kovo.mjs'
 
 const OLD_TAG = 'sha-a7af711'
 const OLD_REVISION = 'a7af711'.padEnd(40, '0')
@@ -45,6 +45,25 @@ const HERE = {
   kovo: { harness, restartServer },
   pin: { image: DEFAULT_KOVO_IMAGE, labels: { [VERSION_LABEL]: DEFAULT_IMAGE_TAG } },
 }
+
+/** The container of the server, as the CLI has Docker print it. */
+const serverRow = (home, image) => ({
+  ...{
+    Id: 'kovoid',
+    Name: '/kovo-kovo-1',
+    Image: image,
+    Ref: image,
+    Labels: labelsOf(home, 'kovo'),
+  },
+  ...{
+    Created: '',
+    StartedAt: '2027-01-01T00:00:00Z',
+    Restarts: 0,
+    Running: true,
+    Restarting: false,
+  },
+  ...{ Mounts: [], Networks: {} },
+})
 
 /**
  * Setup got as far as writing the lab file with an older CLI, whose server still runs; then the CLI was reinstalled. `kovo`: the new
@@ -92,7 +111,16 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
       }
       return ok()
     }
-    if (args.some(arg => arg.includes('config-hash'))) return ok(`true ${docker.hash}\n`)
+    if (args.some(arg => arg.includes('config-hash')))
+      return ok(`true ${docker.hash} ${docker.image}\n`)
+    // An image has its name as its id.
+    if (args[0] === 'image') return ok(`${args.at(-1)}\n`)
+    if (args[0] === 'ps' && args.includes(`label=com.docker.compose.service=kovo`))
+      return ok('kovoid\n')
+    if (args[0] === 'container' && args.at(-1) === 'kovoid')
+      return ok(JSON.stringify(serverRow(h.home, docker.image)))
+    if (args.includes('{{json .State}}'))
+      return ok('{"Running":true,"Restarting":false,"StartedAt":"2027-01-01T00:00:00Z"}\n')
     if (args[0] === 'inspect')
       return ok(labels(args.at(-1) === 'kovoid' ? docker.image : args.at(-1)))
     return ok()
@@ -113,7 +141,7 @@ async function reinstalled(t, before = OLD, { kovo, pin } = HERE) {
   const withEngine = ctx => ({ ...ctx, stackRuntime: h.readyRuntime })
   const setup = {
     startStack: undefined,
-    restartServer: (ctx, home) => kovo.restartServer(withEngine(ctx), home),
+    restartServer: (ctx, home, lines) => kovo.restartServer(withEngine(ctx), home, lines),
     loadImages: async () => {},
   }
   const cli = (args, more = {}) => h.cli(args, { ...host, setup: { ...setup, ...more } })

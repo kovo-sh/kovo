@@ -21,6 +21,9 @@ const REFUSALS = ['NO_ROOM_FOR_COPY', 'NO_ROOM_FOR_CHANGE', 'NO_ROOM_FOR_LOG', '
 /** The word of `store-before-migration.ts` while it changes the database, as one line of JSON. */
 const CHANGE = 'DATABASE_CHANGE'
 
+/** What `scripts/serve.ts` writes to stdout once it takes requests. */
+export const LISTENS = 'Kovo listening on '
+
 /** @typedef {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} StackConfig */
 
 /** @param {StackConfig} config */
@@ -58,10 +61,14 @@ async function serverState(ctx, config) {
 }
 
 /**
- * Has the health check of its image not passed once since the server started, as right after a restart of the computer? Then it has begun
- * no scan. @param {object} ctx @param {StackConfig} config
+ * Has the server not taken one request since it started, as right after a restart of the computer, or when it hangs at each start? Then it
+ * has begun no scan. Its own word tells, and a health check that passed. @param {object} ctx @param {StackConfig} config
  */
-export const isStillStarting = async (ctx, config) => (await serverState(ctx, config))?.Health?.Status === 'starting'
+export async function hasNotListened(ctx, config) {
+  const now = await serverState(ctx, config)
+  if (now === null || now.Health?.Status === 'healthy') return false
+  return (await serverLog(ctx, config, now.StartedAt, 'stdout'))?.includes(LISTENS) === false
+}
 
 /** Has the server ended since a command started it, so that Docker started it again by itself? null: Docker did not say */
 async function hasRestarted(ctx, config) {
@@ -71,10 +78,10 @@ async function hasRestarted(ctx, config) {
   return res.code !== 0 || count === undefined ? null : Number(count) > 0
 }
 
-/** Everything the server wrote to stderr since then; null: Docker did not say. @param {string} since */
-async function serverLog(ctx, config, since) {
+/** Everything the server wrote since then; null: Docker did not say. @param {string} since @param {'stdout' | 'stderr'} [stream] */
+async function serverLog(ctx, config, since, stream = 'stderr') {
   const log = await runStackDocker(ctx, config, ['logs', '--since', since, serverContainer(config)])
-  return log.code === 0 ? String(log.stderr ?? '') : null
+  return log.code === 0 ? String(log[stream] ?? '') : null
 }
 
 /**
