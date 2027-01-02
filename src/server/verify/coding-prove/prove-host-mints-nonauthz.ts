@@ -21,7 +21,11 @@ import {
 } from '../../runtime/lab/fs-sentinel-snapshot.ts'
 import { walkInRootlessUserns } from '../../runtime/lab/fs-sentinel-userns.ts'
 import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
-import { evidenceFactLog, FS_SENTINEL_READ_ONLY, FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
+import {
+  evidenceFactLog,
+  FS_SENTINEL_READ_ONLY,
+  FS_SENTINEL_UNAVAILABLE,
+} from './prove-host-ports.ts'
 import { handshakeActorOf } from './prove-handshake-ledger.ts'
 import type { HostPersonaSession } from './prove-host-persona-sessions.ts'
 import {
@@ -315,11 +319,6 @@ export function latestFsSentinel(state: RoundState): FsSentinelRecord {
   )
 }
 
-const NOT_LISTED_BY_REASON = {
-  entry_ceiling_exceeded: 'too_many_entries',
-  depth_ceiling_exceeded: 'too_deep',
-} as const
-
 /** What a proof script sees of a listing that failed; its message is also the text of the host's own refusals. */
 export function fsNotListedMisuse(failure: FsNotListed): ProveSandboxApiMisuseError {
   const inconclusive = (reason: string) =>
@@ -378,7 +377,14 @@ export function listFsSentinel(
     inUserns: walkInRootlessUserns,
   })
   if (tree.kind === 'inconclusive')
-    return err({ kind: NOT_LISTED_BY_REASON[tree.reason] })
+    switch (tree.reason) {
+      case 'entry_ceiling_exceeded':
+        return err({ kind: 'too_many_entries' })
+      case 'depth_ceiling_exceeded':
+        return err({ kind: 'too_deep' })
+      default:
+        return assertNever(tree, 'FsSentinelTreeSnapshot')
+    }
   // The host lists one dir many times a round: an entry that did not change shares the bytes already retained for it.
   const held = new Map(rec.snapshots.at(-1)?.entries.map(e => [e.name, e]))
   const entries = tree.entries.map(e => {

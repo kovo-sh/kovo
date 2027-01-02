@@ -201,7 +201,12 @@ describe('file_boundary settlement after the round released its copy', () => {
       ...newRoundExecLedgers(),
       ...{ round: 1, explore: false, mints: new Map(), canaries: [], exchanges: [], deferred: [] },
       ...{ mathChallenges: [], booleanPairs: [], booleanOperands: [], oobMints: [] },
-      ...{ seq: 0, notes: new Map(), session: 'drop-listing', signal: new AbortController().signal },
+      ...{
+        seq: 0,
+        notes: new Map(),
+        session: 'drop-listing',
+        signal: new AbortController().signal,
+      },
     } as unknown as RoundState
     const mint = roundMintApi(core, state, new Set(), 'out_of_root_write')
     const s = mint('fsSentinel', { webRoot: '/app/public' }) as { dir: string; nonce: string }
@@ -214,7 +219,12 @@ describe('file_boundary settlement after the round released its copy', () => {
         ...{ exchangeId: `ex-${state.seq}`, seq: state.seq, roleTag, origin, method: 'POST' },
         ...{ path, pathAndQuery: path, query: {}, rawRequestUrl: origin + path, usedHandles: [] },
         ...{ rawRequestHeaders: headers, rawRequestBody: body, requestHeaders: headers },
-        ...{ requestBody: body, requestJson: JSON.parse(body), status: 202, actorPersona: 'member' },
+        ...{
+          requestBody: body,
+          requestJson: JSON.parse(body),
+          status: 202,
+          actorPersona: 'member',
+        },
         ...{ responseHeaders: headers, responseBody: '{"ok":true}', responseJson: { ok: true } },
       } as unknown as RecordedProveExchange)
     }
@@ -302,7 +312,12 @@ describe('listFsSentinel names why, and the script sees the error it always saw'
     const state = { ...ledgers, seq: 0, mints: new Map() } as unknown as RoundState
     return { dir, rec, state }
   }
-  const assertScriptSees = (state: RoundState, rec: FsSentinelRecord, code: string, why: RegExp) => {
+  const assertScriptSees = (
+    state: RoundState,
+    rec: FsSentinelRecord,
+    code: string,
+    why: RegExp,
+  ) => {
     assert.throws(
       () => snapshotFsSentinel(state, rec),
       (err: unknown) => {
@@ -320,7 +335,8 @@ describe('listFsSentinel names why, and the script sees the error it always saw'
     const { dir, rec, state } = planted()
     tooDeep(dir)
     assert.deepEqual(failureOf(listFsSentinel(state, rec)), { kind: 'too_deep' })
-    const why = /^kovo\.mint\("fsSnapshot"\): drop tree inconclusive \(depth_ceiling_exceeded\); no snapshot recorded\./
+    const why =
+      /^kovo\.mint\("fsSnapshot"\): drop tree inconclusive \(depth_ceiling_exceeded\); no snapshot recorded\./
     assertScriptSees(state, rec, 'fs_sentinel_unavailable', why)
   })
 
@@ -328,7 +344,8 @@ describe('listFsSentinel names why, and the script sees the error it always saw'
     const { rec, state } = planted({ mountedName: 'kovo-fs-a' })
     leaveForkSentinels(state.fork.sentinels)
     assert.deepEqual(failureOf(listFsSentinel(state, rec)), { kind: 'copy_released' })
-    const why = /^kovo\.mint\("fsSentinel"\): the round released its fork, and the sentinel drop dir with it\./
+    const why =
+      /^kovo\.mint\("fsSentinel"\): the round released its fork, and the sentinel drop dir with it\./
     assertScriptSees(state, rec, 'fs_sentinel_unavailable', why)
   })
 
@@ -345,6 +362,11 @@ describe('listFsSentinel names why, and the script sees the error it always saw'
   test('a read-only sentinel has no drop dir', () => {
     const { rec, state } = planted({ access: 'pre_planted_read_only' })
     assert.deepEqual(failureOf(listFsSentinel(state, rec)), { kind: 'read_only' })
-    assertScriptSees(state, rec, 'fs_sentinel_read_only', /read-only lab sentinel has no write-drop dir/)
+    assertScriptSees(
+      state,
+      rec,
+      'fs_sentinel_read_only',
+      /read-only lab sentinel has no write-drop dir/,
+    )
   })
 })
