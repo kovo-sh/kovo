@@ -320,7 +320,8 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
           objectHint = 's3_presigned_post_fields'
         }
       } else if (Array.isArray(child)) {
-        for (const item of child) if (typeof item === 'string') held.push({ value: item, ownHint: null })
+        for (const item of child)
+          if (typeof item === 'string') held.push({ value: item, ownHint: null })
       }
       // A member name is response text too: escaped (`https:\/\/`), only its decoded reading shows the URL it holds.
       deferred.push(k, child)
