@@ -19,6 +19,7 @@ import { Execution } from '../src/server/execution.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { ServerPlace } from '../src/server/runtime/lab/lab-shared-names.ts'
 import type { Assignment } from '../src/server/store.ts'
+import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
@@ -95,9 +96,11 @@ async function server(
     faked = [] as string[],
   } = {},
 ) {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-shared-name-'))
   const store = openPrimedStore(dir)
+  // The server resumes no scan without a model. This one is never asked.
+  await seedEnabledModelProfile(store)
   /** What sent requests, in order. */
   const sent: string[] = []
   const personaAuth = new PersonaAuthManager()
