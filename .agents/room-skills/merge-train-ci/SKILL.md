@@ -64,7 +64,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
    hand-edits it (a hand-written pause makes the dispatcher and queue supersede the fix stream it names). To stop a fix
    loop, dispatch a wider fix or post a decision card. Route per routing ladder (Codex `sol` (local or a `codexAttested` node) for mechanical
    non-kernel; Opus for kernel / repeats). **Counts before blame:** call a worker host or test unhealthy only with
-   per-host failure counts per gate run over a stated window (e.g. `node scripts/lib/gate-worker-health.mts --status`). Two incidents alone are not evidence.
+   failure counts over a stated window. `node scripts/lib/gate-worker-health.mts --status` counts each host's gate events in the last 30 minutes: `healthy`, `quarantined` (gets no gates) or `tripped_kept` (faulty, but the last host left, so still used). Two incidents alone are not evidence.
 3. Same failure class twice in a day → stop patching branches, fix the class at the source ([AGENTS.md systemic fix 6](../../../AGENTS.md#systemic-fixes-over-point-patches)).
 
 ## 3. Train stall runbook (act first)
