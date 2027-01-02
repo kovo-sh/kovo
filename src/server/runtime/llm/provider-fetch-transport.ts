@@ -10,7 +10,7 @@ import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
-import { chargeOfStream, neverConnected } from './provider-attempt-charge.ts'
+import { chargeOfStream, estimatedOrigin, neverConnected } from './provider-attempt-charge.ts'
 import {
   ProviderFailureError,
   diagnoseLocalMutation400,
@@ -212,7 +212,9 @@ export function makeFetch(
     )
     const emitPreStreamAbortUsage = () => {
       const costUsd = estimateUsageCostUsd(settings, abortUsage)
-      hold?.settle({ kind: 'unknown', usd: costUsd, tokens: abortUsage.inputTokens })
+      const { inputTokens: tokens, cachedInputTokens } = abortUsage
+      const origin = estimatedOrigin(cachedInputTokens)
+      hold?.settle({ kind: 'unknown', usd: costUsd, tokens, origin })
       notifyUsageObserver(options.onUsage, {
         ...abortUsage,
         costUsd,
@@ -521,7 +523,10 @@ export function makeFetch(
                 })
                 const id = failed ? null : usageAccumulator.responseIdSnapshot()
                 const lookup = [endpointOrigin, settings.key, id, wireFetch] as const
-                void attributeOpenRouterUpstream(lookup, usage, recordAttempt)
+                void attributeOpenRouterUpstream(lookup, usage, event => {
+                  recordAttempt(event)
+                  hold?.servedBy(event.upstreamProvider)
+                })
               }
             }
           }
@@ -731,7 +736,11 @@ export function makeFetch(
         if (awaitingResponse && (firstEventController.signal.aborted || totalSignal.aborted))
           emitPreStreamAbortUsage()
         const uncharged = answeredError || attempt.overBudget || neverConnected(error)
-        hold?.settle(uncharged ? { kind: 'not_charged' } : { kind: 'unknown', usd: 0, tokens: 0 })
+        hold?.settle(
+          uncharged
+            ? { kind: 'not_charged' }
+            : { kind: 'unknown', usd: 0, tokens: 0, origin: estimatedOrigin(0) },
+        )
         if (firstEventController.signal.aborted && !totalSignal.aborted) {
           const stallErr =
             firstEventController.signal.reason instanceof ProviderFailureError

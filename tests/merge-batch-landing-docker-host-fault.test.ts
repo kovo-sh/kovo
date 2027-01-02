@@ -357,13 +357,17 @@ const poll = setInterval(() => {
   const main = () => sh('git rev-parse main', own)
   t.after(release)
   /** Run the batch: `end` is the gate's, reached once the suite runs beside it (a tip that runs one). */
-  async function run(end: (req: GateRequest) => Promise<object>, branches = ['agents/vm']) {
+  async function run(
+    end: (req: GateRequest) => Promise<object>,
+    branches = ['agents/vm'],
+    priorities: Record<string, string> = {},
+  ) {
     let stderr = ''
     t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
       stderr += Buffer.from(chunk).toString('utf8')
       return true
     })
-    const opts = { repo: own, branches, base: 'main', stateDir: state }
+    const opts = { repo: own, branches, priorities, base: 'main', stateDir: state }
     const settled = mb.runMergeBatch(
       { ...opts, remoteGate: 'off', opusReview: false },
       {
@@ -485,6 +489,7 @@ for (const [when, siblingFirst] of [
         return reply
       },
       ['agents/vm', 'agents/ok'],
+      { 'agents/ok': 'critical' }, // it waits for nobody, so the two gate side by side
     )
     assert.deepEqual(
       rows.map(r => [r.branch, r.status]),
@@ -494,7 +499,7 @@ for (const [when, siblingFirst] of [
       ],
       stderr,
     )
-    assert.deepEqual(gated.toSorted(), ['agents/ok', 'agents/vm', 'agents/vm,agents/ok'], stderr)
+    assert.deepEqual(gated.toSorted(), ['agents/ok', 'agents/ok,agents/vm', 'agents/vm'], stderr)
     assert.doesNotMatch(stderr, /^REGATE /m)
     assert.match(rows[0]!.note, new RegExp(`docker landing suites \\(${VM_SUITE}\\) exited 1`))
   })

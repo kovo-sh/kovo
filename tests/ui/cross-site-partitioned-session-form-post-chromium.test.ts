@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { cookieCodec } from '../../src/server/boundary/auth/auth-credential-codec.ts'
-import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 import {
   crossSiteSeedCookies,
   openCrossSiteLiveOrigin,
@@ -257,7 +257,10 @@ describe('browser_csrf on a CHIPS Partitioned session (real Chromium)', () => {
         capture.cookies.map(c => [c.name, c.value]),
         [['sid', SESSION]],
       )
-      await assert.rejects(refresh('https://embedder.example'), SessionLivenessError)
+      await assert.rejects(
+        refresh('https://embedder.example'),
+        (err: unknown) => err instanceof SignInFailed && err.failure.kind === 'session_ended',
+      )
     } finally {
       await app.close()
     }

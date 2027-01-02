@@ -169,7 +169,7 @@ async function fixture(t: TestContext, clean: boolean) {
     prior = frontier
     return text
   }
-  const unsentReads = () => [...rootOpenWorkOf(adapter.tally(), []).unsent_source_reads.keys()]
+  const unsentReads = () => [...rootOpenWorkOf(adapter.tally(), [], []).unsent_source_reads.keys()]
   return { adapter, anomalies, exercise, ledger, push, target, unsentReads }
 }
 

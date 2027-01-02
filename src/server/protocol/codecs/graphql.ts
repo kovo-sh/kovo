@@ -21,6 +21,7 @@ import type {
   TargetResponseDecode,
 } from '../operation-types.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   authRedirectDecode,
   classifyErrorCode,
@@ -48,6 +49,7 @@ import {
   decodeFormFields,
   isSubstantive,
   multipartJsonField,
+  oversizedMultipartFields,
   parseMultipartFields,
   slotsFromRecord,
 } from './rest.ts'
@@ -635,6 +637,26 @@ function fidelityOf({ pairs, overflow, conflict }: ParsedGqlRequest): OperationF
   return unidentified
     ? { kind: 'opaque', reason: 'graphql_persisted_unidentified' }
     : { kind: 'exact' }
+}
+
+/**
+ * c60-2046d38526: the GraphQL operation the fields of a multipart upload past the parse bound carry: its sole
+ * `operations` part, else its `query` / `extensions` fields. `null`: none, or no single reading. It names the operation
+ * (and whether it only reads); a URL document alone is not what the upload carries.
+ */
+export function oversizedGraphqlUpload(
+  req: ProtocolRequestView,
+): CodecRequestMatch<'graphql'> | null {
+  const fields = oversizedMultipartFields(req)
+  if (fields === null) return null
+  const operations = fields.filter(([name]) => name === UPLOAD_CARRIER_KEY)
+  if (operations.length > 1) return null
+  const whole = operations.length === 1 ? parseWireJsonText(operations[0]![1].trim()) : null
+  if (whole !== null && whole.kind !== 'unique') return null
+  const value = whole === null ? decodeFormFields(fields, null).fields : whole.value
+  // A scalar carries no envelope, and the URL document beside it would be read instead.
+  if (!isRecord(value) && !Array.isArray(value)) return null
+  return decodeGraphqlRequest({ ...req, body: { kind: 'pre_parsed_lossy', value } })
 }
 
 /** Decode a GraphQL request; `null` when the request is not GraphQL-shaped. */

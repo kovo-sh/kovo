@@ -2,7 +2,8 @@
 import type { PersonaAuthTestOutcome } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError, type PersonaAuthErrorCode } from './persona-auth-types.ts'
-import type { FailedAttempt, SignInFailure } from './sign-in-failure.ts'
+import { describeSessionLivenessRefusal } from './session-liveness-refusal.ts'
+import type { NoTurn, SignInFailure } from './sign-in-failure.ts'
 import type { SignInObservation } from './sign-in-seen.ts'
 
 interface CheckedSignIn {
@@ -12,9 +13,9 @@ interface CheckedSignIn {
   readonly retryAfterSec: number | null
 }
 
-/** What a sign-in that failed says of the account. */
+/** What a sign-in that failed says of the account. A captured session has no sign-in to judge: its check ends with words alone. */
 export function checkedSignInOf(
-  failure: FailedAttempt,
+  failure: Exclude<SignInFailure, NoTurn>,
   scrub: (message: string) => string,
 ): CheckedSignIn {
   const said = {
@@ -39,6 +40,11 @@ export function checkedSignInOf(
     case 'headers_unproven':
     case 'not_completed':
       return { ...said, outcome: 'failed' }
+    case 'session_ended':
+    case 'session_undecided':
+      throw new Error(describeSessionLivenessRefusal(failure))
+    case 'session_unchecked':
+      throw new Error(failure.message)
     default:
       return assertNever(failure)
   }
@@ -58,6 +64,9 @@ function codeOf(failure: SignInFailure): PersonaAuthErrorCode {
     case 'no_turn':
     case 'headers_unproven':
     case 'not_completed':
+    case 'session_ended':
+    case 'session_undecided':
+    case 'session_unchecked':
       return 'AUTH_FAILED'
     default:
       return assertNever(failure)

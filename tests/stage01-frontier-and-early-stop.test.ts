@@ -257,7 +257,7 @@ describe('4. the named frontier and the declared parameters', () => {
     ])
     s.send('POST /gate', 303, { location: '/orders' })
     const { frontier } = s.push([], [])
-    const named = rootOpenWorkOf(s.adapter.tally(), [])
+    const named = rootOpenWorkOf(s.adapter.tally(), [], [])
     assert.deepEqual([...named.unsent_mutating_ops.keys()], ['PUT /orders/:id'])
     assert.deepEqual(frontier.unprovedRedirectOps, ['POST /gate'])
     assert.deepEqual([...named.unplaced_graphql_ops.keys()], ['query me (schema.graphql:4)'])

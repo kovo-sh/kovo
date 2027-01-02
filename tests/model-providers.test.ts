@@ -246,6 +246,7 @@ test('v15 is idempotent: reopening, or re-running the step on a migrated DB, cha
       'v20_steps_and_patches',
       'v21_unfinished_checks',
       'v22_mvp_cleanup',
+      'v23_run_llm_costs',
     ],
   )
   assert.deepEqual(profileProviders(storage), before)

@@ -95,11 +95,11 @@ import {
   type LeadFault,
   type LeadJudgedOutcome,
 } from './attorney-outcomes.ts'
-import { adjudicate, type FaultSink } from './attorney-conversation.ts'
+import type { FaultSink } from './attorney-conversation.ts'
 import {
-  assessedReviewOf,
   NO_FIRST_REVIEWS,
   resumeFirstReview,
+  reviewCase,
   type EarlyFirstReview,
   type FirstReviews,
 } from './first-review.ts'
@@ -344,7 +344,7 @@ type OpenPass = Tier2JudgedPass & {
 
 /**
  * Record what a case settled on. After the wall only a conviction is: whoever settles one here had its answer in time (a late
- * one is no answer, `assessedReviewOf`). An acquittal stays unsettled, so a resumed run asks again.
+ * one is no answer, `reviewCase`). An acquittal stays unsettled, so a resumed run asks again.
  */
 const settle = (
   pass: OpenPass,
@@ -445,7 +445,7 @@ async function waveOneOf(
   siblings: { readonly hasSiblings: boolean; readonly alreadyReopened: boolean },
   onFault: FaultSink,
 ): Promise<WaveOneEnd> {
-  const review = assessedReviewOf(pass, sealed, await adjudicate(pass, sealed), onFault)
+  const { review } = await reviewCase(pass, sealed, onFault)
   return review.kind === 'unassessed'
     ? { kind: 'settled', outcome: review.outcome, inspected: [] }
     : waveOneEndOf(pass, sealed, review, { ...siblings, factsAdded: false })
@@ -470,10 +470,9 @@ async function waveTwoOf(
   first: WaveOneReviewOutcome,
   onFault: FaultSink,
 ): Promise<LeadJudgedOutcome> {
-  const end = await adjudicate(pass, reopened)
+  const { review: second } = await reviewCase(pass, reopened, onFault)
   // The wall already settled the held case on its first answer (`settleCut`).
   if (pass.signal.aborted) return WALL_EXHAUSTED
-  const second = assessedReviewOf(pass, reopened, end, onFault)
   return settle(pass, reopened, settleWaveTwo(first, second.kind === 'assessed' ? second : null))
 }
 

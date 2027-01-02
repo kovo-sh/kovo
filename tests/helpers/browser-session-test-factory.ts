@@ -21,6 +21,7 @@ import type { RefreshTargetCandidate } from '../../src/server/boundary/auth/brow
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { globalKillSwitch } from '../../src/server/kill-switch.ts'
 import type { ScopePolicy } from '../../src/server/core/scope/policy.ts'
+import { succeeded } from './sign-in-result.ts'
 
 export type TestRefreshBrowserSessionOptions = Omit<
   RefreshBrowserSessionOptions,
@@ -70,8 +71,9 @@ export function createTestBrowserRefreshOptions(
   }
 }
 
+/** The refreshed session; a refresh that failed throws `SignInFailed` with its failure. */
 export async function refreshBrowserSessionForTest(
   options: TestRefreshBrowserSessionOptions,
 ): Promise<RefreshedBrowserSession> {
-  return await refreshBrowserSession(createTestBrowserRefreshOptions(options))
+  return succeeded(await refreshBrowserSession(createTestBrowserRefreshOptions(options)))
 }

@@ -399,7 +399,7 @@ describe('what the Root and a prover read', () => {
       verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
       reasonCode: 'public_operation_veto',
     })
-    const line = renderRootOpenWork(rootOpenWorkOf(s.adapter.tally(), null), FRESH_OPEN_WORK)
+    const line = renderRootOpenWork(rootOpenWorkOf(s.adapter.tally(), null, []), FRESH_OPEN_WORK)
     assert.match(line, / accessOpen=admin:unjudged unsentParams=query:q,/)
     assert.match(line, / testedBy=query_differential\(query:sort\)/)
     assert.ok(!line.includes('a]; [x'), line)

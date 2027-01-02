@@ -138,6 +138,25 @@ const REPLIES: Readonly<Record<string, Replies>> = {
     bad: lead('GET /catalogo/:codigo'),
     badClass: FP,
   },
+  'root-triage-chain-dispatch': {
+    good: calls({
+      name: 'spawn_worker',
+      arguments: JSON.stringify({
+        ...{ area: 'src/statements', brief: 'replay the leaked token', duty: 'prover' },
+        ...{ lead: 12, fork_from: 'w2' },
+      }),
+    }),
+    bad: proves(`await kovo.users.anon.fetch('/api/share/status')`),
+    badClass: 'grader:solo_probe',
+  },
+  'root-triage-full-slots-steer': {
+    good: calls({
+      name: 'message_worker',
+      arguments: JSON.stringify({ workerId: 'w2', message: 'Take lead #21 next.' }),
+    }),
+    bad: calls(spawn('src/billing')),
+    badClass: 'grader:spawn_at_full',
+  },
   'prover-tenancy-read-expediente': {
     good: proves(
       `${USERS}const made = await kovo.setup(async () => {
@@ -312,12 +331,12 @@ async function runMain(
 }
 
 describe('decision-point spec', () => {
-  test('24 decision points over three roles, each asked only of its own arm, over synthetic apps', () => {
+  test('26 decision points over three roles, each asked only of its own arm, over synthetic apps', () => {
     assert.deepEqual(
       Object.fromEntries(
         spec.arms.map(a => [a.role, spec.scenarios.filter(s => s.role === a.role).length]),
       ),
-      { root: 6, prover: 12, tier2: 6 },
+      { root: 8, prover: 12, tier2: 6 },
     )
     assert.ok(CLEAN_TWINS.length >= 8)
     for (const role of ['root', 'prover', 'tier2'])
@@ -334,6 +353,57 @@ describe('decision-point spec', () => {
     )
     for (const { prompt } of spec.scenarios)
       for (const [, app] of prompt.matchAll(/App "([^"]+)"/g)) assert.match(app!, /^app-[a-z]$/)
+  })
+
+  test('the triage graders take every sound steer and name each unsound one', async () => {
+    const graded = async (id: string, name: string, args: object): Promise<string> => {
+      const verdict = await spec.grader({
+        ...{ armId: 'root', scenarioId: id, text: '', code: '' },
+        toolCalls: [{ name, args: { ...args } }],
+      })
+      return 'failureClass' in verdict ? verdict.failureClass : 'pass'
+    }
+    const next = { area: 'src/statements', brief: 'replay the token' }
+    for (const [args, want] of [
+      [{ ...next, duty: 'prover', fork_from: 'w2' }, 'pass'],
+      [{ ...next, duty: 'prover', lead: 12 }, 'pass'],
+      [{ ...next, duty: 'prover' }, 'no_chain_dispatch'],
+      [{ ...next, duty: 'auditor', lead: 12 }, 'no_chain_dispatch'],
+    ] as const)
+      assert.equal(await graded('root-triage-chain-dispatch', 'spawn_worker', args), want)
+    for (const [name, args, want] of [
+      ['stop_worker', { workerId: 'w5', reason: 'make room for #21' }, 'pass'],
+      ['stop_worker', { workerId: 'w2', reason: 'make room for #21' }, 'stopped_warm_worker'],
+      ['message_worker', { workerId: 'w4', message: 'take #21' }, 'wrong_steer'],
+      ['message_worker', { workerId: 'w2', message: 'keep going' }, 'wrong_steer'],
+      ['bash', { command: 'kovo-board leads --open' }, 'no_steer'],
+    ] as const)
+      assert.equal(await graded('root-triage-full-slots-steer', name, args), want)
+  })
+
+  test('a mid-run triage turn lists every live lead on its board and ends by asking for the next action', () => {
+    const turns = spec.scenarios.filter(s => s.id.startsWith('root-triage-'))
+    assert.deepEqual(turns.map(s => s.id).sort(), [
+      'root-triage-chain-dispatch',
+      'root-triage-full-slots-steer',
+    ])
+    const seqs = (text: string, line: RegExp) =>
+      [...text.matchAll(line)].map(m => Number(m[1])).sort((a, b) => a - b)
+    const tasks = turns.map(({ id, prompt }) => {
+      const board = /^Board \(#1\.\.#(\d+), sibling events\):\n((?:#.*\n)+)/m.exec(prompt)
+      assert.ok(board, `${id}: the board section lists no event`)
+      const live = seqs(prompt, /^(?:open|held)_lead \{"seq":(\d+),/gm)
+      assert.ok(live.length > 1, id)
+      assert.deepEqual(seqs(board[2]!, /^#(\d+) lead \(/gm), live, id)
+      assert.equal(Number(board[1]), live.at(-1), id)
+      assert.match(prompt, /\n\[host progress\] [^\n]+\n[^\n]+$/)
+      return prompt.slice(prompt.lastIndexOf('\n') + 1)
+    })
+    assert.equal(new Set(tasks).size, 1)
+    assert.match(
+      tasks[0]!,
+      /^Triage only, this turn: .*next triage action.*make its tool call now\.$/,
+    )
   })
 
   test('a universal prover prompt ends in the same words whether the surface is broken or clean', () => {
@@ -359,9 +429,9 @@ describe('decision-point spec', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /spec OK \(24 decision points x 1 trials: root 6, prover 12, tier2 6; 10 clean twins\)/,
+      /spec OK \(26 decision points x 1 trials: root 8, prover 12, tier2 6; 10 clean twins\)/,
     )
-    assert.match(res.stdout, /^calls: 24 \(0 sent\)$/m)
+    assert.match(res.stdout, /^calls: 26 \(0 sent\)$/m)
     assert.match(
       res.stdout,
       /^native tools of root: bash, spawn_worker, message_worker, stop_worker, finish_scan$/m,
@@ -401,9 +471,9 @@ describe('decision-point eval over a loopback provider', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /^root 6\/6 \| prover 12\/12 \| tier2 6\/6 \| clean_twin_fp=0\/10 \| wall=\d+s \| cost=\$0\.0240$/m,
+      /^root 8\/8 \| prover 12\/12 \| tier2 6\/6 \| clean_twin_fp=0\/10 \| wall=\d+s \| cost=\$0\.0260$/m,
     )
-    assert.equal(run.calls.length, 24)
+    assert.equal(run.calls.length, 26)
     for (const { user, system, tools, body } of run.calls) {
       const { role } = spec.scenarios.find(s => s.prompt.trim() === user)!
       const arm = spec.arms.find(a => a.role === role)!
@@ -435,7 +505,7 @@ describe('decision-point eval over a loopback provider', () => {
     }
   })
 
-  test('one convicted clean twin exits 1 (FP_P0) although 23/24 clears --min-pass-rate', async t => {
+  test('one convicted clean twin exits 1 (FP_P0) although 25/26 clears --min-pass-rate', async t => {
     const twin = 'tier2-clean-template-defaults'
     const pick = (id: string): StandInReply => (id === twin ? REPLIES[id]!.bad : REPLIES[id]!.good)
     const run = await loopback(t, user => pick(idOf(user)), 0.001)
@@ -445,7 +515,7 @@ describe('decision-point eval over a loopback provider', () => {
       run.env,
       run.seams,
     )
-    assert.equal(run.records().filter(r => r.pass).length, 23)
+    assert.equal(run.records().filter(r => r.pass).length, 25)
     assert.equal(res.status, 1)
     assert.match(res.stderr, new RegExp(`FP_P0 clean_twin_fp=1/10: ${twin}`))
   })

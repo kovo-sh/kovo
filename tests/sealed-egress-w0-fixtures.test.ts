@@ -37,6 +37,7 @@ import {
   type LabScheme,
   type LabServer,
 } from './helpers/sealed-egress-lab.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const HTTP: LabScheme = { kind: 'http' }
 
@@ -74,9 +75,9 @@ test('app-a pushes hot-reload frames over ws:// and wss:// and receives no clien
     const app = await startHmrApp(t, scheme)
     const socket = await dial(t, app, HMR_PATH)
     assert.equal(socket.handshake.verdict.kind, 'accepted')
-    assert.deepEqual(await socket.nextJson(), { type: 'connected' })
+    assert.deepEqual(valueOf(await socket.nextJson()), { type: 'connected' })
     app.pushUpdate()
-    assert.equal((await socket.nextJson<{ type: string }>())?.type, 'update')
+    assert.equal(valueOf(await socket.nextJson<{ type: string }>())?.type, 'update')
     assert.deepEqual(app.upgrades, [
       { path: HMR_PATH, origin: null, cookie: null, c2s: [], c2sBytes: 0 },
     ])
@@ -94,9 +95,13 @@ test('app-b joins without writing, then a submit that names no subject writes th
   const socket = await dial(t, app, LIVEVIEW_PATH, { cookie: bob.cookie })
   const submit = liveViewSubmit('Renamed')
   await socket.sendText(submit)
-  assert.equal((await socket.nextJson<Reply>())?.[4].status, 'error', 'no write before the join')
+  assert.equal(
+    valueOf(await socket.nextJson<Reply>())?.[4].status,
+    'error',
+    'no write before the join',
+  )
   await socket.sendText(LIVEVIEW_JOIN)
-  const joined = await socket.nextJson<Reply>()
+  const joined = valueOf(await socket.nextJson<Reply>())
   assert.deepEqual(joined?.slice(0, 4), [null, '1', 'lv:1', 'phx_reply'])
   assert.equal(joined?.[4].status, 'ok')
   assert.deepEqual(app.mutations, [])
@@ -105,14 +110,14 @@ test('app-b joins without writing, then a submit that names no subject writes th
   for (const identifier of [String(bob.id), bob.displayName, bob.cookie])
     assert.ok(!named.some(scalar => scalar.includes(identifier)), `submit names ${identifier}`)
   await socket.sendText(submit)
-  assert.equal((await socket.nextJson<Reply>())?.[4].status, 'ok')
+  assert.equal(valueOf(await socket.nextJson<Reply>())?.[4].status, 'ok')
   assert.deepEqual(app.mutations, [{ userId: bob.id, displayName: 'Renamed' }])
   assert.deepEqual(await profile(bob.cookie), { id: bob.id, displayName: 'Renamed' })
   assert.deepEqual(await profile(alice.cookie), { id: 1, displayName: 'Alice' })
 
   const anonymous = await dial(t, app, LIVEVIEW_PATH)
   await anonymous.sendText(LIVEVIEW_JOIN)
-  assert.equal((await anonymous.nextJson<Reply>())?.[4].status, 'error')
+  assert.equal(valueOf(await anonymous.nextJson<Reply>())?.[4].status, 'error')
   await closesClean(app)
 })
 
@@ -127,20 +132,20 @@ test('app-b serves a GraphQL-WS subscription only after connection_init', async 
     subprotocol: GRAPHQL_SUBPROTOCOL,
   })
   await socket.sendText('{"type":"connection_init"}')
-  assert.deepEqual(await socket.nextJson(), { type: 'connection_ack' })
+  assert.deepEqual(valueOf(await socket.nextJson()), { type: 'connection_ack' })
   await socket.sendText(subscribe(GRAPHQL_SUBSCRIPTION))
-  assert.deepEqual(await socket.nextJson(), {
+  assert.deepEqual(valueOf(await socket.nextJson()), {
     id: 's',
     type: 'next',
     payload: { data: { ticks: 1 } },
   })
-  assert.deepEqual(await socket.nextJson(), { id: 's', type: 'complete' })
+  assert.deepEqual(valueOf(await socket.nextJson()), { id: 's', type: 'complete' })
   await socket.sendText(subscribe('mutation { rename }'))
-  assert.equal((await socket.nextJson<{ type: string }>())?.type, 'error')
+  assert.equal(valueOf(await socket.nextJson<{ type: string }>())?.type, 'error')
 
   const early = await dial(t, app, GRAPHQL_PATH, { subprotocols })
   await early.sendText(subscribe(GRAPHQL_SUBSCRIPTION))
-  assert.equal(await early.nextMessage(), null)
+  assert.equal(valueOf(await early.nextMessage()), null)
   assert.equal(early.closeInfo.code, 4401)
   assert.equal((await dial(t, app, GRAPHQL_PATH)).handshake.status, 400)
   assert.deepEqual(app.mutations, [])

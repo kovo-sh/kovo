@@ -338,7 +338,6 @@ export function settleFailedNow(
  * still claimed (an operator hold stopped it) is released as it was claimed, a dropped one stays put; the rest -> failed.
  * A `settledFailed` row's ticket is failed already and stays as it is, whoever moved it since; only when its commits landed
  * with the rest after all is it settled landed, over that failure or a re-queue of the same head.
- * Also folds a sized-lane batch's outcome into that lane's adaptive batch size (`q.batchSize` | `q.kernelBatchSize`).
  */
 export function applyBatchResults(
   claimed: readonly ClaimedHead[],
@@ -369,8 +368,6 @@ export function applyBatchResults(
       if (settle(q, landed, c.branch, c.sha, patch, from, requeue)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)
     }
-    const adapt = size.recordBatchOutcome(q, claimed, results || [])
-    if (adapt) log(adapt)
     return out
   })
 }

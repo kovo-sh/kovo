@@ -325,6 +325,7 @@ class CallMeter implements LlmSpendMeter {
         if (state === 'held') state = 'sent'
       },
       settle,
+      servedBy: () => undefined, // an eval call keeps no record of its hosts
       release: () => {
         if (state === 'held') settle({ kind: 'not_charged' })
       },

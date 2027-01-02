@@ -331,7 +331,8 @@ test('area workers run beside the Root: rows, system lines, links, stop causes, 
   const died = lifeOf(chats.get('w4')!, 'agent_stopped')
   assert.ok(died.row.state.kind === 'failed')
   assert.match(died.detail.report, /TypeError: cannot read /)
-  assert.deepEqual(died.detail.unsettled, [], 'it died before it claimed the lead')
+  const unsettled = [{ seq: 4, route: 'GET /items/:id' }]
+  assert.deepEqual(died.detail.unsettled, unsettled, 'it held its lead from the spawn on')
   const cutOff = ['w2', 'w3'].map(id => lifeOf(chats.get(id)!, 'agent_stopped').row.state)
   assert.deepEqual(
     cutOff.map(state => state.kind === 'stopped' && state.reason),

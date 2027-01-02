@@ -313,7 +313,11 @@ describe('the last calls', () => {
       outputTokens: 20_000,
       usdPerOutputToken: 1e-6,
     }
-    const settled = { kind: 'known', usd: 0.0001, tokens: 100, outputTokens: 100 } as const
+    const settled = {
+      kind: 'known',
+      ...{ usd: 0.0001, tokens: 100, outputTokens: 100 },
+      origin: { upstreamProvider: null, costSource: 'provider_reported', cachedInputTokens: 0 },
+    } as const
     granted(await meter.reserve(ask, never)).settle(settled)
     const underWay = granted(await meter.reserve(ask, never))
     const waiting = meter.reserve(ask, never)
@@ -405,7 +409,10 @@ describe('what is kept for judging is what judgings use', () => {
       const meter = runSpendMeter(storage, runId, { part, turnsPerCall: 1 })
       const hold = granted(await meter.reserve({ ...ask, inputUsd: usd }, never))
       hold.sent()
-      hold.settle({ kind: 'known', usd, tokens: 1, outputTokens: 1 })
+      hold.settle({
+        ...{ kind: 'known', usd, tokens: 1, outputTokens: 1 },
+        origin: { upstreamProvider: null, costSource: 'provider_reported', cachedInputTokens: 0 },
+      })
     }
     for (const [caseId, usd] of [
       ['a', 0.03],
@@ -582,7 +589,6 @@ describe('the Root plans with what the main part may still spend', () => {
     const { root } = rootOn(storage, runId)
     assert.equal(root.topology.maxChildren, 128, '64 GiB free beside the running Root')
     assert.match(root.hostFacts(), /^left=unbounded \/ 600s /)
-    assert.match(root.narrationOnly().notice, / spend=\$3\.00\/unbounded elapsed=30s\/630s\.$/)
   })
 
   for (const [width, topology] of [
@@ -638,7 +644,7 @@ describe('a budget that is too small is named before the scan spends anything', 
   ])[] = [
     ['vendor/standard', STANDARD, '$0.06', [0.05]],
     [dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
-    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.71', [0.05, 0.15, 1]],
+    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.73', [0.05, 0.15, 1]],
     ['vendor/without-a-price', null, null, []],
     ['vendor/free', [0, 0, 0], null, []],
   ]

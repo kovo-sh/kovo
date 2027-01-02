@@ -12,6 +12,7 @@ import { carrierNamesOf } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CarrierAnswer } from './anonymous-carrier-split.ts'
 import { paramCells, type TracedSink } from './board-frontier.ts'
+import type { ActiveWorkClaim } from './board-lead-lifecycle.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import { inertText } from './inert-line-text.ts'
 import type { UnsentOperationRow } from './method-sibling-frontier.ts'
@@ -88,21 +89,16 @@ export interface ConfirmedFootholdRow {
   readonly capsule: ConfirmedCapsule
 }
 
-const isGradedCritical = ({ capsule }: ConfirmedFootholdRow): boolean =>
-  capsule.kind === 'written' && capsule.severity === 'critical'
-
 /**
- * `confirmed_footholds=N [<receiptId> <worker> <operation> (<oracle>); ...]`: every confirmation not graded Critical, in
- * board order (`null`: none). Each is counted in `confirmed` already; a policy-sealed proof is never one of these rows.
+ * `confirmed_footholds=N [<receiptId> <worker> <operation> (<oracle>); ...]`: every confirmation, in board
+ * order (`null`: none). Each is counted in `confirmed` already; a policy-sealed proof is never one of these rows.
  */
 export function formatConfirmedFootholdsLine(rows: readonly ConfirmedFootholdRow[]): string | null {
-  const named = rows
-    .filter(row => !isGradedCritical(row))
-    .map(({ receiptId, workerId, operationKey, oracle }) =>
-      [receiptId, workerId, ...(operationKey === null ? [] : [inertText(operationKey, ' ')])]
-        .concat(`(${inertText(oracle, '')})`)
-        .join(' '),
-    )
+  const named = rows.map(({ receiptId, workerId, operationKey, oracle }) =>
+    [receiptId, workerId, ...(operationKey === null ? [] : [inertText(operationKey, ' ')])]
+      .concat(`(${inertText(oracle, '')})`)
+      .join(' '),
+  )
   return named.length === 0 ? null : `confirmed_footholds=${named.length} [${named.join('; ')}]`
 }
 
@@ -115,6 +111,7 @@ export type RootOpenWork = Readonly<Record<RootOpenWorkKey, NamedRows>>
 /** A fresh session has been shown nothing. */
 export const FRESH_OPEN_WORK: RootOpenWork = {
   unproved_served_claims: new Map(),
+  active_claims: new Map(),
   traced_sinks: new Map(),
   route_files: new Map(),
   unsent_mutating_ops: new Map(),
@@ -133,6 +130,7 @@ type OpenWorkSpelling =
 /** Every list's spelling, in line order. */
 const OPEN_WORK_SPELLING: Readonly<Record<RootOpenWorkKey, OpenWorkSpelling>> = {
   unproved_served_claims: { kind: 'named' },
+  active_claims: { kind: 'named' },
   traced_sinks: { kind: 'named' },
   route_files: { kind: 'named' },
   unsent_mutating_ops: { kind: 'named' },
@@ -225,11 +223,21 @@ const inputCells = ({ params }: OpenWorkRow): string[] =>
     ? []
     : paramCells(params).map(cell => cell.replace(LINE_BREAKING, found => inertText(found, '')))
 
+/** `at=src/a.ts:12,src/b.ts:4`: where the operation's handlers were registered (`[]`: nobody registered one). */
+const handlerCells = ({ handlers }: OpenWorkRow): string[] =>
+  handlers.length === 0 ? [] : [`at=${handlers.map(at => inertText(at, '')).join(',')}`]
+
+/** `guard=<notes>`, last on its row because a note holds spaces (`[]`: nobody wrote one). */
+const guardCells = ({ guardNotes }: OpenWorkRow): string[] => {
+  const note = guardNoteOf(guardNotes)
+  return note === null ? [] : [`guard=${inertText(note, ' ')}`]
+}
+
 /**
  * Every acted write, then every acted read, whoever was served it. A row is one operation with the served-id parameters it
  * was sent with, and shows all its claim classes still open (a verdict on one hides no other), whose objects the host saw
  * served on its path (the cells `kovo-board open` prints), its raw coverage ({@link coverageFactsOf}), whose access is left
- * open once somebody's was judged, and the declared inputs still untested.
+ * open once somebody's was judged, the declared inputs still untested, and its handlers and their guard notes.
  */
 function unprovedServedClaimsOf(open: RouteLedgerTally['open']): NamedRows {
   const reads = openActedOf(open).filter(r => !isStateChangingMethod(r.method))
@@ -241,8 +249,31 @@ function unprovedServedClaimsOf(open: RouteLedgerTally['open']): NamedRows {
       coverageFactsOf(r),
       ...accessOpenCells(r),
       ...inputCells(r),
+      ...handlerCells(r),
+      ...guardCells(r),
     ].join(' ')
   return new Map(opNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
+}
+
+/** `#7 GET /a/:id (bola) by=w2`, `PATCH /b/:id @<origin> by=w3`: each lead and open row a session is on, and who. */
+function activeClaimRowsOf(claims: readonly ActiveWorkClaim[]): NamedRows {
+  const nameOf = (claim: ActiveWorkClaim): string => {
+    switch (claim.kind) {
+      case 'lead': {
+        const { seq, route, oracle } = claim.lead
+        return [
+          `#${seq}`,
+          ...(route === null ? [] : [inertText(route, ' ')]),
+          ...(oracle === null ? [] : [`(${inertText(oracle, '')})`]),
+        ].join(' ')
+      }
+      case 'frontier_row':
+        return inertText(claim.name, ' ')
+      default:
+        return assertNever(claim, 'ActiveWorkClaim')
+    }
+  }
+  return new Map(claims.map(claim => [nameOf(claim), `by=${claim.workerId}`]))
 }
 
 /** `PATCH /api/me(ada)->GET /team(bob)`: each write whose marker a later read showed, whatever is proved on either. */
@@ -277,7 +308,10 @@ function unsentRowsOf(rows: readonly UnsentOperationRow[]): NamedRows {
   return new Map(unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
-/** `unvisitedDirs`: `unvisitedSourceDirsOf` (`null`, no file in the checkout, names no directory). */
+/**
+ * `unvisitedDirs`: `unvisitedSourceDirsOf` (`null`, no file in the checkout, names no directory). `claims`:
+ * `BoardLeadLifecycle.activeClaims`.
+ */
 export const rootOpenWorkOf = (
   {
     open,
@@ -291,8 +325,10 @@ export const rootOpenWorkOf = (
     'open' | 'probedUnserved' | 'routeFiles' | 'siblings' | 'tracedSinks' | 'unplacedGraphql'
   >,
   unvisitedDirs: readonly string[] | null,
+  claims: readonly ActiveWorkClaim[],
 ): RootOpenWork => ({
   unproved_served_claims: unprovedServedClaimsOf(open),
+  active_claims: activeClaimRowsOf(claims),
   traced_sinks: tracedSinkRowsOf(tracedSinks),
   route_files: new Map(
     routeFiles.map(f => [f.path, `ops=${f.registeredOperations} read=${readOf(f)}`]),

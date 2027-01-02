@@ -133,7 +133,7 @@ describe('(a) open work stands until it is settled', () => {
         footer = next.state
         return next.text
       },
-      named: () => renderRootOpenWork(rootOpenWorkOf(adapter.tally(), []), FRESH_OPEN_WORK),
+      named: () => renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], []), FRESH_OPEN_WORK),
       frontier: () => rootFrontierOf(adapter.tally()),
       send: (method: string, path: string, persona: string, status: number): void => {
         const exchangeId = `x${++n}`

@@ -10,8 +10,8 @@ import { assertNever } from '../../src/shared/run-status.ts'
 import { selfIdNorm } from '../../src/server/kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../src/server/protocol/wire-outcome.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
+import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
 import { storedLeadOf } from '../../src/server/verify/leads/stored-lead-projection.ts'
-import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
@@ -21,16 +21,13 @@ import {
   exactJsonLeavesOf,
   readOwnExactId,
 } from '../../src/server/verify/policy-corroboration/exact-id.ts'
+import { unissuedGatedCredentialOf } from '../../src/server/verify/policy-corroboration/gated-credential.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
-import type { OmittedExchangeCatalog } from '../../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
-import { priorExchangeBodiesOf } from '../../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
 import { standaloneRecordsOf } from '../../src/server/verify/policy-corroboration/prober-recipient.ts'
 import {
   spanClaimProbeOf,
   type SpanClaimProbe,
 } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { writtenRecordOwnerOf } from '../../src/server/verify/policy-corroboration/own-record-defect.ts'
-import type { VerdictOffer } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   thinWireEffectOf,
   wireEffectOf,
@@ -39,8 +36,10 @@ import {
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   VERDICT_CONFIDENCES,
+  type ConfidenceOrder,
   type VerdictConfidence,
 } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import type { SealedEffectCase } from '../../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
   decodedRequestOf,
   objectArgsOf,
@@ -190,18 +189,16 @@ export interface ScreenCase<Item extends ScreenItem = ScreenItem> {
   readonly stratum: StratumId
   /** Whether the production `$0` thin wire hands it to the Tier 2 reviewer, recorded and never applied before the conversation. */
   readonly gatePasses: boolean
-  /** The effect a conviction is settled on: the one the thin wire sealed, else the one the claim itself asserts. */
-  readonly wire: LiveWire
+  readonly lead: StoredVerificationLead
+  /** The case as production states it, on the effect the thin wire sealed, else on the one the claim itself asserts. */
+  readonly sealed: SealedEffectCase
   /** The current kernel confirms the recorded capsule. A G4 capsule is synthetic, so it never says so. */
   readonly tier1Proved: boolean
   /** A served write whose recorded exchanges carry no state delta. */
   readonly noReadback: boolean
   readonly caseFile: string
-  readonly priorBodies: AttorneyBrief['priorBodies']
   readonly probe: SpanClaimProbe
-  readonly offer: VerdictOffer
-  /** What the case file leaves out, for its reviewer to read on request. */
-  readonly omitted: OmittedExchangeCatalog
+  readonly confidenceOrder: ConfidenceOrder
   /** Served reads the case file shows of who the application says the actor, or a persona the record names, is. */
   readonly actorIdentityReads: number
   readonly ownerIdentityReads: number
@@ -250,15 +247,16 @@ function screenCaseOf<Item extends ScreenItem>(
   const { item } = known
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)!
   const isWrite = !decodedRequestOf(probe).isReadOperation
-  const [lead] = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] }).leads
-  if (lead === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)
+  const [admitted] = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] }).leads
+  if (admitted === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)
+  const lead = storedLeadOf(`stratified-${item.app}`, admitted)
   const draw = hostDrawOf({ kind: 'seeded', seed })
   const wire = thinWireEffectOf(snapshot, WIRE_ONLY)
   const acceptedWrite =
     wire.kind === 'live_effect' && wire.effect.kind === 'accepted_write' ? wire.effect : 'none'
   const doc = defenseCaseDocOf(
     {
-      lead: storedLeadOf(`stratified-${item.app}`, lead),
+      lead,
       snapshot,
       secrets: [],
       draw,
@@ -272,29 +270,26 @@ function screenCaseOf<Item extends ScreenItem>(
   )
   const claimProbe = spanClaimProbeOf(doc)
   if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)
-  const settled = wire.kind === 'live_effect' ? wire : claimedWireOf(probe, isWrite)
+  const { effect, bearing } = wire.kind === 'live_effect' ? wire : claimedWireOf(probe, isWrite)
   const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
   return {
     ...known,
     gatePasses: wire.kind === 'live_effect',
-    wire: settled,
+    lead,
+    sealed: {
+      ...{ kind: 'sealed_effect', doc, effect, bearing },
+      premise: {
+        operation: reviewedOperationOf(snapshot, wire),
+        gatedCredential: unissuedGatedCredentialOf(snapshot, [], effect),
+      },
+    },
     noReadback:
       isWrite &&
       outcomeIsOk(foldStatus(probe.status)) &&
       wireEffectOf(snapshot, probe)?.kind !== 'state_delta',
     caseFile: projectDefenseCaseFile(doc),
-    priorBodies: priorExchangeBodiesOf(doc),
     probe: claimProbe,
-    omitted: {
-      omittedExchanges: doc.omittedExchanges,
-      omittedCatalogSha256: doc.omittedCatalogSha256,
-    },
-    offer: {
-      confidenceOrder: [a!, b!, c!, d!],
-      writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner, settled.effect),
-      operation: reviewedOperationOf(snapshot, wire),
-      gatedCredential: 'none',
-    },
+    confidenceOrder: [a!, b!, c!, d!],
     actorIdentityReads: doc.actorIdentity.length,
     ownerIdentityReads: doc.ownerIdentity.length,
     create: createReadingOf(snapshot, probe, wire),

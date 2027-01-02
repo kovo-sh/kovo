@@ -99,7 +99,7 @@ import { landedAwareRelease } from './lib/merge-train-settle.mts'
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
-import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
+import { batchCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
@@ -138,8 +138,8 @@ const landingCommitOf = (repo, sha, ref) =>
  * pool wait never blocks this event loop. Fails closed when the child names no verdict. A direct run used to call the checker with the plain manifest and so passed a new
  * unlisted kernel file the train blocked; `tests/merge-batch-kernel-lane-unmanifested-file.test.ts` pins parity.
  */
-export function defaultKernelReview({ worktree, base, stop }, cli = TRAIN_KERNEL_REVIEW_CLI) {
-  return reviewRangeInChild({ worktree, base, cli, stop })
+export function defaultKernelReview(r, cli = TRAIN_KERNEL_REVIEW_CLI) {
+  return reviewRangeInChild({ ...r, cli })
 }
 
 /** Solo fan-out pool picker. Injected gates (tests) never probe the real pool unless a picker is injected too. */
@@ -158,8 +158,8 @@ export function consumeMergeHookEnv(push, env = process.env) {
  * Programmatic entry. deps (all optional, injectable for hermetic tests):
  *   gate({ baseSha, tipSha, label, branches, hint: 'any'|'remote'|'local', onStarted, shardRequest }) => Promise<{ ok, unavailable?,
  *     host?, logPath?, placeMs? }> (onStarted(): the gate child is running -> the tip's post-gate checks start beside it)
- *   kernelReview({ repo, worktree, base, branch, stop }) => TrainKernelReview | { ok, note? } (preflight per branch + every
- *     landing tip; an `infra_fault` = never ran -> GATE_UNAVAILABLE retry, merge-infra-verdict.mts reviewOutcome)
+ *   kernelReview({ repo, base, branch, stop, ...ReviewedTree }) => TrainKernelReview | { ok, note? } (preflight per branch:
+ *     `kind: 'commit'` + `commit`; every landing tip: `kind: 'worktree'` + `worktree`; an `infra_fault` = never ran -> GATE_UNAVAILABLE retry, merge-infra-verdict.mts reviewOutcome)
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:
@@ -304,7 +304,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const envHooks = consumeMergeHookEnv(o.push)
   const landing = createCycleLanding({ push: envHooks.push,
     remoteGate: o.remoteGate || 'auto', syncWarmFarm: envHooks.syncWarmFarm }, (l) => process.stderr.write(`merge-batch: ${l}\n`),
-  { localCeiling: adaptiveCeiling(null).ceiling }) // the solo ceiling a local (`off`) cycle's fan-out actually has
+  { localCeiling: batchCeiling(null).ceiling }) // the solo ceiling a local (`off`) cycle's fan-out actually has
   let specGate = null // speculative gates run only after the head claim fixed the cycle landing
   const gate = deps.gate || ((req) => (specGate ??= makeDefaultGate({ repo, base, remoteGate: landing.resolved().remoteGate, stateDir,
     dryRun: !!o.dryRun }, { planned }))(req))

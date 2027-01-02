@@ -7,7 +7,7 @@ export const STORE_COLUMNS: {
   readonly form: number
   readonly tables: Readonly<Record<string, string>>
 } = {
-  form: 22,
+  form: 23,
   tables: {
     api_dependencies:
       'consumer_endpoint_id created_at id observed_transitions persona_handle producer_endpoint_id resource_key ' +
@@ -108,6 +108,7 @@ export const STORE_COLUMNS: {
     retest_runs:
       'created_at evidence_ids exchange_ids finding_id id project_id replay_spec_id run_id scope_revision summary ' +
       'verdict',
+    run_llm_costs: 'cached_input_tokens calls cost_source cost_usd run_id upstream_provider',
     run_persona_keyring: 'persona_id recorded_at run_id',
     runs:
       'allow_web_search approval_policy approved approved_endpoint_patterns approved_persona_ids asset_origins ' +

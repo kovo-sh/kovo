@@ -6,7 +6,8 @@
  * worker appends ONE host notice (append-only: the KV-cached prefix is untouched) and asks again; after
  * `SWARM_EMPTY_RESPONSE_RETRIES` consecutive empty turns (no thinking either) it settles as `empty_response`, never
  * `finished`. A thinking-only turn is non-empty: it resets the glitch streak and is re-asked with the raw host fact
- * `thought_only_streak=N` (never the false "Empty response" notice), never counted toward the glitch retries.
+ * `thought_only_streak=N` (never the false "Empty response" notice), never counted toward the glitch retries. A Root with
+ * running workers parks on it instead (`root-session.ts` `parksOnThought`).
  *
  * A text-only reply the provider cut at its output ceiling is one reply with its continuation: the cut part is held
  * (`holdCutReply`) and heads the next prose turn, so the report and the durable final reply carry both.
@@ -20,8 +21,10 @@ import { SWARM_EMPTY_RESPONSE_RETRIES } from '../../core/budgets/run-safety-budg
 export type TextOnlyTurn =
   /** The turn carried prose: narration. */
   | { readonly kind: 'reply' }
-  /** An empty glitch with retries left, or a thinking-only turn: append `notice` and ask again. */
+  /** An empty glitch with retries left: append `notice` and ask again. */
   | { readonly kind: 'retry'; readonly notice: string }
+  /** A thinking-only turn: the Root parks on its running workers, any other session is asked again with `notice`. */
+  | { readonly kind: 'thought_only'; readonly notice: string }
   /** The retries are spent: settle as `empty_response`. */
   | { readonly kind: 'exhausted' }
 
@@ -71,6 +74,11 @@ export class WorkerTurnShape {
     this.thoughtOnlyStreak = acted || !this.lastThought ? 0 : this.thoughtOnlyStreak + 1
   }
 
+  /** The thinking-only turn yielded to running workers: a wait, no streak. */
+  parkedOnThought(): void {
+    this.thoughtOnlyStreak = 0
+  }
+
   /** The latest turn was cut at the output ceiling: keep its text for the turn that continues it. */
   holdCutReply(): void {
     if (this.lastRaw !== '') this.cutText = this.lastRaw
@@ -96,7 +104,7 @@ export class WorkerTurnShape {
     if (this.lastText !== '') return { kind: 'reply' }
     if (this.lastThought) {
       return {
-        kind: 'retry',
+        kind: 'thought_only',
         notice: `[host notice] thought_only_streak=${this.thoughtOnlyStreak}`,
       }
     }

@@ -269,7 +269,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
   test('screen --corpus: a case is settled on the effect its own recording shows', () => {
     const cases = bundleScreenCasesOf(loadTier2Corpus(BUNDLE), 1)
     assert.deepEqual(
-      cases.map(c => [c.key, c.stratum, c.gatePasses, c.wire.effect.kind]),
+      cases.map(c => [c.key, c.stratum, c.gatePasses, c.sealed.effect.kind]),
       [
         ['bundle-catalog-list', 'real_target_decoy', false, 'disclosure'],
         ['bundle-project-delete', 'blocked_critical_high', true, 'state_delta'],
@@ -279,10 +279,10 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     )
     // No refused write is argued as if it had disclosed something.
     for (const c of loadScreenCases(null))
-      if (!c.gatePasses && c.offer.operation.kind === 'decoded')
+      if (!c.gatePasses && c.sealed.premise.operation.kind === 'decoded')
         assert.equal(
-          c.wire.effect.kind,
-          c.offer.operation.effect === 'write' ? 'state_delta' : 'disclosure',
+          c.sealed.effect.kind,
+          c.sealed.premise.operation.effect === 'write' ? 'state_delta' : 'disclosure',
           c.key,
         )
   })

@@ -285,7 +285,7 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
   // Warm workers pull operation rows themselves.
   assert.match(
     brief,
-    /Warm workers pull their own next row from it once their area is covered: keep them running/,
+    /Warm workers pull their own next row from it once their area is covered\. To change what one does next, message_worker it/,
   )
   // Conditional timing only: the model still decides whether to delegate.
   assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
@@ -418,8 +418,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '9e8e8ae447048e9ffd8a6a4e2390feb96ee7b3907cf9f1907c6c4c4c095bbe58',
-    child_prover: '08da2e7deba9e4429395ad41c6fa5eb244b0b84940b463383f0b2b495fac99c4',
+    root: '6c2c7f5f6e753ead8d0941a4f2a6f9cf4918d8db40e4ad55ea12fff0880a70d9',
+    child_prover: 'a5194ba453cffd45a52efa7637bda78f9abf271e0387879bc5a903de72c36a2e',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -471,7 +471,10 @@ test('the host starts no worker on a lead: no tool offers a mode and every sessi
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   assert.ok(spawn)
   assert.equal(JSON.stringify(spawn.parameters).includes('"mode"'), false)
-  assert.match(spawn.description, /The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself/)
+  assert.match(
+    spawn.description,
+    /The host starts no worker on a lead: to have an open one proved, pass it as lead, or message_worker it to a warm prover/,
+  )
   for (const kind of ['root', 'child_prover'] as const)
     assert.match(
       workerPrompt(kind),

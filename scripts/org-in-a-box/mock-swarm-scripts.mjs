@@ -87,7 +87,7 @@ export function outputsForTurn(req, turn) {
  * `tests/org-sim-whitebox-scorecard.test.ts` pins every opener against the real prompt builder (no silent drift).
  */
 export const SWARM_SESSION_OPENERS = Object.freeze({
-  root: 'You are the Root agent of a defensive QA swarm',
+  root: 'You are the Root Triage Coordinator of a defensive QA swarm',
   child_auditor: 'You are a Source Auditor in a defensive QA swarm',
   child_prover: 'You are a prover in a defensive QA swarm',
 })

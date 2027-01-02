@@ -19,6 +19,7 @@ import {
   type Adjudication,
   type ConversationPass,
   type FaultSink,
+  type ReviewableCase,
 } from './attorney-conversation.ts'
 import {
   leadFaulted,
@@ -42,9 +43,9 @@ export interface UnassessedReview {
  * What the host makes of a conversation that ended just now. Nothing is recorded here. Once the pass aborted, its lead was
  * already reported unsettled: a late verdict is never persisted behind the summary.
  */
-export const assessedReviewOf = (
+const assessedReviewOf = (
   pass: ConversationPass,
-  c: BriefedCase,
+  c: ReviewableCase,
   outcome: Adjudication,
   onFault: FaultSink,
 ): AssessedReview | UnassessedReview =>
@@ -55,7 +56,7 @@ export const assessedReviewOf = (
 /** The same for an answer whenever it was given: one the scan already had stands however the pass ends. */
 function settledAnswerOf(
   pass: Pick<ConversationPass, 'repo'>,
-  { lead, brief, packetSha256, effect, bearing, entry, probe }: BriefedCase,
+  { lead, brief, packetSha256, effect, bearing, entry, probe }: ReviewableCase,
   outcome: Adjudication,
   onFault: FaultSink,
 ): AssessedReview | UnassessedReview {
@@ -91,6 +92,22 @@ function settledAnswerOf(
     : { kind: 'assessed', verdict, reply: null, retrievedExchangeIds: null, inspected: [] }
 }
 
+/** One conversation of a case, and what the host settled it as. */
+export interface CaseReview {
+  readonly review: AssessedReview | UnassessedReview
+  readonly outcome: Adjudication
+}
+
+/** One briefed case to its settled outcome: every review goes through here, the offline eval's too. It records nothing. */
+export async function reviewCase(
+  pass: ConversationPass,
+  c: ReviewableCase,
+  onFault: FaultSink,
+): Promise<CaseReview> {
+  const outcome = await adjudicate(pass, c)
+  return { review: assessedReviewOf(pass, c, outcome, onFault), outcome }
+}
+
 /** One early review that ended with an answer. */
 export interface AnsweredFirstReview {
   readonly review: AssessedReview
@@ -124,9 +141,8 @@ export async function argueFirstReview(
   pass: ConversationPass,
   sealed: BriefedCase,
 ): Promise<AnsweredFirstReview | null> {
-  const outcome = await adjudicate(pass, sealed)
   // A fault leaves no answer, so the pass argues the case again and counts what ends that review.
-  const review = assessedReviewOf(pass, sealed, outcome, () => undefined)
+  const { review, outcome } = await reviewCase(pass, sealed, () => undefined)
   return review.kind === 'unassessed' ? null : { review, outcome }
 }
 

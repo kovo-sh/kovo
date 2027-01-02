@@ -1,3 +1,5 @@
+import type { UsageCostSource } from '../ports/llm-judge.ts'
+
 /**
  * One served LLM turn's billed usage + latency: the `data.usage` record the v9 durable transcript writer persists on
  * each turn row, and the codec every reader (seam transcript binding, `session-query`) parses it with.
@@ -13,6 +15,34 @@ export type Option7TurnUsage = {
   /** Provider-reported reasoning tokens (part of `outputTokens`); absent when none were reported and on older rows. */
   readonly reasoningTokens?: number
   readonly costUsd: number
+  /** Where `costUsd` came from; absent on older rows. */
+  readonly costSource?: UsageCostSource
+  /** The upstream a router's response stream named; absent when it named none. */
+  readonly upstreamProvider?: string
+}
+
+/** How far a cost can be trusted, `0` the most; `null` for a value that is no cost source. */
+function costSourceRank(source: unknown): number | null {
+  const known = source as UsageCostSource
+  switch (known) {
+    case 'provider_reported':
+      return 0
+    case 'token_rates':
+      return 1
+    case 'abort_delta_estimate':
+      return 2
+    default:
+      known satisfies never
+      return null
+  }
+}
+
+/** The source of a sum of two costs: the less certain of them. */
+export function costSourceOfSum(
+  a: UsageCostSource | undefined,
+  b: UsageCostSource | undefined,
+): UsageCostSource | undefined {
+  return (costSourceRank(a) ?? -1) > (costSourceRank(b) ?? -1) ? a : b
 }
 
 const isFiniteNonNegative = (v: unknown): v is number =>
@@ -37,6 +67,9 @@ export function readTurnUsage(
   if (!nums.every(k => isFiniteNonNegative(r[k]))) return undefined
   const reasoningTokens = r['reasoningTokens']
   if (reasoningTokens !== undefined && !isFiniteNonNegative(reasoningTokens)) return undefined
+  const { costSource, upstreamProvider } = r
+  if (costSource !== undefined && costSourceRank(costSource) === null) return undefined
+  if (upstreamProvider !== undefined && typeof upstreamProvider !== 'string') return undefined
   return {
     model,
     durationMs: r['durationMs'] as number,
@@ -45,5 +78,7 @@ export function readTurnUsage(
     outputTokens: r['outputTokens'] as number,
     ...(reasoningTokens ? { reasoningTokens } : {}),
     costUsd: r['costUsd'] as number,
+    ...(costSource ? { costSource: costSource as UsageCostSource } : {}),
+    ...(upstreamProvider ? { upstreamProvider } : {}),
   }
 }

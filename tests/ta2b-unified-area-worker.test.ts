@@ -137,7 +137,7 @@ describe('the unified area worker', () => {
       'Step B, live proof',
       'run it with `kovo-run`',
       '`await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`',
-      'Area covered: `kovo-board open`',
+      'post it with `kovo-board lead`, claim it and prove it here too',
     ])
   })
 

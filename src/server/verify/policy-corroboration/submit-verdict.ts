@@ -1,16 +1,18 @@
 /**
  * The reviewer's ONE terminal tool:
- * `submit_verdict({ reasoning, confidence, effectDataClass?, citedDefectClass?, citations })`.
+ * `submit_verdict({ reasoning, confidence, effectDataClass?, citedDefectClass?, presentedValue?, citations })`.
  *
  * The schema is minted per call: `confidence` is an enum in the host-drawn per-call order of the four levels. A citation is
  * just a repo-relative `path` and a 1-based inclusive `startLine..endLine`; the host resolves it at the run's pinned intake
  * commit (`span-attestor.ts`), so no hash echo is ever asked of the model.
  *
  * `decodeSubmitVerdict` is the fail-closed decoder of the raw tool arguments: unknown keys, blank reasoning, an unoffered
- * level or a malformed citation reject the call. Two optional fields refine a finding, and no dropped level is read for them:
+ * level or a malformed citation reject the call. Optional fields refine a finding, and no dropped level is read for them:
  *   - `effectDataClass` rates impact; left out it is `metadata`;
  *   - `citedDefectClass` names the taxonomy class of the cited defect when it is not the lead's own. A name the taxonomy does
- *     not know is ignored. Only a finding on the actor's own record owes one (`own-record-defect.ts`).
+ *     not know is ignored. Only a finding on the actor's own record owes one (`own-record-defect.ts`);
+ *   - `presentedValue` is offered only where one value let an anonymous probe in, and says what that value is to the source
+ *     (`PRESENTED_VALUE_KINDS`); left out it is held to the rule of a secret.
  * JSON key order is never read. In the live loop a rejection is the tool result (`submitVerdictRejectionText`) and the model
  * resubmits; a conversation that ends without a valid verdict settles `abstain` / `malformed_reply`.
  */
@@ -25,6 +27,7 @@ import {
 } from './own-record-defect.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
+  PRESENTED_VALUE_KINDS,
   surfacedConfidenceOf,
   type ConfidenceOrder,
   type ParsedReviewerReply,
@@ -54,10 +57,26 @@ const REQUIRED_KEYS: readonly string[] = ['reasoning', 'confidence', 'citations'
 const ACCEPTED_KEYS: readonly string[] = [...REQUIRED_KEYS, 'effectDataClass', 'citedDefectClass']
 const SPAN_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 
+/** The keys this call accepts: what the presented value is, only where the host recorded that one value let the probe in. */
+const acceptedKeysOf = ({
+  gatedCredential,
+}: Pick<VerdictOffer, 'gatedCredential'>): readonly string[] =>
+  gatedCredential === 'none' ? ACCEPTED_KEYS : [...ACCEPTED_KEYS, 'presentedValue']
+
+const PRESENTED_VALUE_PROPERTY = {
+  type: 'string',
+  enum: [...PRESENTED_VALUE_KINDS],
+  description:
+    'Only with high or medium: what the value that let the request in is to the code that reads it. secret: the code compares ' +
+    'it with a key, token or code it holds. claimed_identity: the code takes it as who the caller is (a user name or id in a ' +
+    'header) and checks no proof that the caller is that user.',
+}
+
 /** The per-call schema: `confidence` offered exactly in `confidenceOrder`. */
 export const submitVerdictTool = ({
   confidenceOrder,
-}: Pick<VerdictOffer, 'confidenceOrder'>): SubmitVerdictToolSchema => ({
+  gatedCredential,
+}: Pick<VerdictOffer, 'confidenceOrder' | 'gatedCredential'>): SubmitVerdictToolSchema => ({
   name: SUBMIT_VERDICT_TOOL_NAME,
   description:
     'Submit your final verdict (ends the review). Write the reasoning first, then choose the confidence it supports. Each ' +
@@ -89,6 +108,7 @@ export const submitVerdictTool = ({
           'Only with high or medium: the defect your cited lines show, when it is not the class under review; always when the ' +
           'actor is the pre-write owner. Otherwise left out.',
       },
+      ...(gatedCredential === 'none' ? {} : { presentedValue: PRESENTED_VALUE_PROPERTY }),
       citations: {
         type: 'array',
         items: {
@@ -125,14 +145,16 @@ export function decodeSubmitVerdict(
   {
     confidenceOrder,
     writtenRecordOwner,
-  }: Pick<VerdictOffer, 'confidenceOrder' | 'writtenRecordOwner'>,
+    gatedCredential,
+  }: Pick<VerdictOffer, 'confidenceOrder' | 'writtenRecordOwner' | 'gatedCredential'>,
 ): ParsedReviewerReply {
   const malformed = (
     reason: SubmitVerdictRejection['reason'],
     detail: string,
   ): SubmitVerdictRejection => ({ kind: 'malformed', reason, detail })
   if (!isRecord(raw)) return malformed('not_an_object', typeof raw)
-  const extra = Object.keys(raw).find(k => !ACCEPTED_KEYS.includes(k))
+  const accepted = acceptedKeysOf({ gatedCredential })
+  const extra = Object.keys(raw).find(k => !accepted.includes(k))
   if (extra !== undefined) return malformed('unexpected_key', extra)
   const { reasoning, citations } = raw
   if (typeof reasoning !== 'string') return malformed('reasoning_not_string', typeof reasoning)
@@ -149,6 +171,10 @@ export function decodeSubmitVerdict(
   const effectDataClass = effectDataClassOf(surfaces ? raw['effectDataClass'] : undefined)
   if (effectDataClass === null)
     return malformed('effect_data_class_not_offered', JSON.stringify(raw['effectDataClass']))
+  const statedValue = surfaces ? raw['presentedValue'] : undefined
+  const presentedValue = PRESENTED_VALUE_KINDS.find(kind => kind === statedValue)
+  if (statedValue !== undefined && presentedValue === undefined)
+    return malformed('presented_value_not_offered', JSON.stringify(statedValue))
   const citedDefectClass = citedDefectClassOf(surfaces ? raw['citedDefectClass'] : undefined)
   if (surfaces && isOwnRecord(writtenRecordOwner) && !namesOwnRecordDefect(citedDefectClass))
     return malformed('own_record_defect_unstated', citedDefectClass ?? 'none')
@@ -157,6 +183,7 @@ export function decodeSubmitVerdict(
     reply: {
       ...{ reasoning, confidence, effectDataClass },
       ...(citedDefectClass === undefined ? {} : { citedDefectClass }),
+      ...(presentedValue === undefined ? {} : { presentedValue }),
       citations: spans.filter(span => span !== null),
     },
   }
@@ -168,7 +195,8 @@ export function submitVerdictRejectionText(
   {
     confidenceOrder,
     writtenRecordOwner,
-  }: Pick<VerdictOffer, 'confidenceOrder' | 'writtenRecordOwner'>,
+    gatedCredential,
+  }: Pick<VerdictOffer, 'confidenceOrder' | 'writtenRecordOwner' | 'gatedCredential'>,
 ): string {
   const fixed = (rule: string): string =>
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (${reason}: ${detail}): ${rule} ` +
@@ -179,7 +207,8 @@ export function submitVerdictRejectionText(
     case 'not_an_object':
     case 'unexpected_key':
       return fixed(
-        `arguments are exactly one object with keys ${REQUIRED_KEYS.join(', ')}, and optionally effectDataClass and citedDefectClass.`,
+        `arguments are exactly one object with keys ${REQUIRED_KEYS.join(', ')}, and optionally ` +
+          `${acceptedKeysOf({ gatedCredential }).slice(REQUIRED_KEYS.length).join(' and ')}.`,
       )
     case 'reasoning_not_string':
       return fixed('reasoning must be a non-empty string.')
@@ -187,6 +216,10 @@ export function submitVerdictRejectionText(
       return fixed(`confidence must be exactly one of ${confidenceOrder.join(', ')}.`)
     case 'effect_data_class_not_offered':
       return fixed(`effectDataClass must be one of ${EFFECT_DATA_CLASSES.join(', ')}, or left out.`)
+    case 'presented_value_not_offered':
+      return fixed(
+        `presentedValue must be one of ${PRESENTED_VALUE_KINDS.join(', ')}, or left out.`,
+      )
     case 'citations_not_array':
       return fixed(`citations must be an array; ${citation}.`)
     case 'citation_malformed':

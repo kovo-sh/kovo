@@ -32,6 +32,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { wsResolver } from './helpers/ws-handle-resolver.ts'
+import { assertFailure, valueOf } from './helpers/result-arms.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 }
@@ -295,31 +296,32 @@ test('kovo.ws untilFirstNext: a script connection_init rides as the init payload
     canaryOrigins: new Set<string>(),
     uncoveredOrigins: new Set<string>(),
   }
-  const plan = planProveWebsocket(
-    {
-      url: '/graphql',
-      protocol: 'graphql-transport-ws',
-      untilFirstNext: true,
-      initMessage: JSON.stringify({ type: 'connection_init', payload: { token: '{{h}}' } }),
-      subscribeMessage: { id: '1', type: 'subscribe', payload: { query: 'subscription { n }' } },
-    },
-    scope,
-    wsResolver(t => t.replace('{{h}}', 'minted')),
-  )
-  assert.deepEqual(plan.graphqlSubscription?.initPayload, { token: 'minted' })
-  assert.throws(() =>
+  const plan = valueOf(
     planProveWebsocket(
       {
         url: '/graphql',
         protocol: 'graphql-transport-ws',
         untilFirstNext: true,
-        initMessage: { type: 'connection_init', payload: 'not-an-object' },
+        initMessage: JSON.stringify({ type: 'connection_init', payload: { token: '{{h}}' } }),
         subscribeMessage: { id: '1', type: 'subscribe', payload: { query: 'subscription { n }' } },
       },
       scope,
-      wsResolver(),
+      wsResolver(t => t.replace('{{h}}', 'minted')),
     ),
   )
+  assert.deepEqual(plan.graphqlSubscription?.initPayload, { token: 'minted' })
+  const refused = planProveWebsocket(
+    {
+      url: '/graphql',
+      protocol: 'graphql-transport-ws',
+      untilFirstNext: true,
+      initMessage: { type: 'connection_init', payload: 'not-an-object' },
+      subscribeMessage: { id: '1', type: 'subscribe', payload: { query: 'subscription { n }' } },
+    },
+    scope,
+    wsResolver(),
+  )
+  assertFailure(refused, 'invalid_request', /initMessage\.payload must be a plain object/)
 })
 
 test('kovo.ws record: host-minted exchange id (target header ignored) and per-frame JSON', async () => {

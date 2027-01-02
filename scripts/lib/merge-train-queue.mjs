@@ -109,7 +109,7 @@ const pidAliveIn =
     entries.every(e => e.claimedBy !== pid || ownerAlive(pid, parseBootIdentity(e.claimOwner)))
 
 /**
- * Claim up to min(`max`, adaptive N <= SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), claimed lane's pass-rate size) queued
+ * Claim up to min(`max`, SOLO_ROUNDS_BUDGET x `soloSlots` (null: default slots), claimed lane's pass-rate size) queued
  * tickets oldest first for ONE rolling cycle (merge-train-batch-size.mts; BATCH_SIZE). Dead claims reclaimed first.
  * Oldest = `queueAgeStart` (merge-train-first-enqueue.mts): a conflict repair keeps its place, a gate failure does not.
  * Only the highest ready lane is claimed (merge-train-priority.mts lane, non-kernel fast lane + starvation rules);
@@ -216,7 +216,7 @@ export function dequeueReadyBatch({
 
 /**
  * The batch a claim makes of `tickets` on `q` (claims nothing; writes only `q.batchCeiling`): the highest lane's
- * tickets, oldest first, of one class, gate lane and Docker side, cut to that pass-rate lane's own batch size and to `max`, less the
+ * tickets, oldest first, of one class and gate lane, cut to that pass-rate lane's own batch size and to `max`, less the
  * `joined` tickets already in it. A batch of its own (no `joined`) is led by its overdue P0 fixes (`overdue`).
  */
 function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
@@ -233,7 +233,7 @@ function composeBatch(q, tickets, { max, now, soloSlots, env, role, joined }) {
       : usual
   const sweeps = lane.queueNonKernelSweeps(q) // non-kernel fast lane + its kernel starvation guard
   const fullSweeps = gateHint.queueFullSweeps(q) // gate-lane split + its FULL starvation guard
-  // One class (kernel | non-kernel), one gate lane (FULL | scoped) and one Docker side unless a P0 claim.
+  // One class (kernel | non-kernel) and one gate lane (FULL | scoped) unless a P0 claim.
   const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
   const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
   const solo = size.isolateUnverified(claim.tickets) // at most one ticket without a check verdict is grouped
@@ -250,7 +250,7 @@ export function claimableCount(file = queuePath()) {
 }
 /**
  * Would ONE head claim made now take every claimable ticket (that `admit` admits)? The claim's own composition and
- * size answer it, so tickets a claim never groups (two classes, gate lanes or Docker sides, a second isolated one) do not fit.
+ * size answer it, so tickets a claim never groups (two classes or gate lanes, a second isolated one) do not fit.
  * A read: nothing is claimed or written back.
  */
 export function fitsNextBatch({

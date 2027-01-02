@@ -219,7 +219,7 @@ export interface RootFooterFacts {
   readonly uncollectedReports: number
   readonly provesRun: OracleClassSplit
   readonly confirmed: OracleClassSplit
-  /** The rows of `confirmed` not graded Critical (`formatConfirmedFootholdsLine`, `null` when none). */
+  /** The rows of `confirmed` (`formatConfirmedFootholdsLine`, `null` when none). */
   readonly confirmedFootholds: string | null
   /** The proofs sealed for policy review (`formatPolicySealedFootholdsLine`, `null` when none); none is in `confirmed`. */
   readonly policySealedFootholds: string | null

@@ -16,6 +16,7 @@ export const unlimitedSpend = (): LlmSpendMeter => ({
       resize: () => ok(undefined),
       sent: () => undefined,
       settle: () => undefined,
+      servedBy: () => undefined,
       release: () => undefined,
     }),
 })

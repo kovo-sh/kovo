@@ -1,24 +1,27 @@
 /**
- * How the job of a claimed backlog row ended, and what follows from it without a person: a job that found nothing to change
- * closes its row with the reason and tells the rooms that wait for it, one that needs more files opens it with those files,
- * and one whose kernel review refused it opens it with a brief that quotes the refusal. Any other end needs a person, and
- * says so. The outcomes are the dispatcher's own typed ones, never read out of prose.
+ * Settle claimed rows from the dispatcher's outcomes. An unnecessary fix closes the row, and never names a fix commit: no
+ * ending here proves one. An empty transient exit reopens it, as do requests for more files and kernel refusals with
+ * instructions for the next try.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type BacklogItem, briefSource, dropItem, releaseItems } from './coord-backlog.mts'
 import { CLAIMED_BY } from './coord-backlog-drainer.mts'
 import { briefItem, neutralizeSecurityBriefText } from './coord-backlog-drainer-brief.mts'
-import type { DagSummaryRow } from './coord-backlog-drainer-requeue.mts'
+import { type DagSummaryRow, neverRan } from './coord-backlog-drainer-requeue.mts'
 import { REQUEUE_POLICY } from './coord-backlog-drainer-wait.mts'
 import { authorRejectNote } from './kernel-reject-findings.mts'
 import { reviewRejectsDir, savedRejects } from './kernel-review-reject-log.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
-import { readJobResult } from './kovo-dispatch-job-log.mts'
+import { parseJobLog, readJobLog, readJobResult } from './kovo-dispatch-job-log.mts'
 import { decideLeaseWiden } from './kovo-dispatch-lease-widen.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
-import { assertNever } from './merge-infra-verdict.mts'
-import { ALREADY_ON_MAIN_DETAIL, noCommitsKindOfDetail } from './no-commits-outcome.mts'
+import { assertNever, INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+import {
+  ALREADY_ON_MAIN_DETAIL,
+  citedBeforeBase,
+  noCommitsKindOfDetail,
+} from './no-commits-outcome.mts'
 
 const REVIEW_MOD = new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
 const { KERNEL_REVIEW_FAILED } = (await import(REVIEW_MOD)) as { KERNEL_REVIEW_FAILED: string }
@@ -29,6 +32,7 @@ const LOG_LINE = /^\[kovo-dispatch\] LOG path=(.+)$/m
 /** `log` is the most exact one there is: that of the job, else of its dispatch. */
 export type Ending = { readonly log: string } & (
   | { readonly kind: 'nothing_to_change'; readonly reason: string }
+  | { readonly kind: 'retry' }
   | { readonly kind: 'needs_files'; readonly added: readonly string[] }
   | { readonly kind: 'kernel_refused'; readonly report: string; readonly brief: NextBrief }
   | { readonly kind: 'needs_person'; readonly reason: string }
@@ -102,27 +106,41 @@ function refusalOf(item: BacklogItem, o: Where): Refusal {
   return { report, brief: { path: join(o.stateDir, BRIEFS_DIR, newest.name), text } }
 }
 
+function noResultOrRescuedCommit(jobLog: string | null): boolean {
+  if (jobLog === null) return true
+  const log = readJobLog(jobLog)
+  if (log.kind === 'unreadable') return false
+  const { resultText, rescue } = parseJobLog(log.text)
+  return resultText === null && !rescue?.committed
+}
+
 /** Names the end of the job of `item`. It reads logs and reports, and writes nothing. */
 export function endingOf(item: BacklogItem, end: JobEnd, o: Where): Ending {
-  const { detail } = end.row
+  const { detail, exit, status } = end.row
   const jobLog = jobLogOf(item.id, end.output)
   const log = jobLog ?? end.outputPath
-  const person = (reason: string): Ending => ({ kind: 'needs_person', reason, log })
+  const person = (reason = `${status} exit ${exit}: ${detail}`): Ending => ({
+    kind: 'needs_person',
+    reason,
+    log,
+  })
   if (detail === KERNEL_REVIEW_FAILED) {
     const refusal = refusalOf(item, o)
     if ('why' in refusal) return person(`${detail}: ${refusal.why}`)
     return { kind: 'kernel_refused', ...refusal, log }
   }
+  // Only the worker says that nothing is left to do. That is not enough to close what holds a release back.
+  const workersWord = (): Ending =>
+    item.defect === 'wrong_confirmation'
+      ? person(detail)
+      : { kind: 'nothing_to_change', reason: detail, log }
   const outcome = noCommitsKindOfDetail(detail)
   switch (outcome) {
     case 'already_on_main':
       return { kind: 'nothing_to_change', reason: ALREADY_ON_MAIN_DETAIL, log }
     case 'non_repro_or_fp_guard':
     case 'unverified':
-      // Only the worker says so. That is not enough to close what holds a release back.
-      return item.defect === 'wrong_confirmation'
-        ? person(detail)
-        : { kind: 'nothing_to_change', reason: detail, log }
+      return workersWord()
     case 'blocked_lease': {
       const asked = { stream: item.id, mode: 'implement', detail, log: jobLog }
       const deps = { repo: o.repoDir, readResult: readJobResult, inLease: fileInLease }
@@ -130,10 +148,19 @@ export function endingOf(item: BacklogItem, end: JobEnd, o: Where): Ending {
       if (wider.kind === 'widen') return { kind: 'needs_files', added: wider.added, log }
       return person(`${detail} (${wider.kind}${'reason' in wider ? `: ${wider.reason}` : ''})`)
     }
-    case 'blocked_missing_prereq':
     case 'empty_unexpected':
+      // The host refused the cited commit as proof: it is no fix to record, only the worker's word.
+      return citedBeforeBase(detail) ? workersWord() : person()
     case null:
-      return person(`${end.row.status} exit ${end.row.exit}: ${detail}`)
+      if (
+        exit === String(INFRA_FAULT_EXIT) &&
+        !neverRan(end.row) &&
+        noResultOrRescuedCommit(jobLog)
+      )
+        return { kind: 'retry', log }
+      return person()
+    case 'blocked_missing_prereq':
+      return person()
     default:
       return assertNever(outcome)
   }
@@ -157,6 +184,8 @@ export function settleEnding(
       const why = `Nothing to change: ${ending.reason} (log: ${ending.log})`
       return items.map(i => (i === row ? dropItem(i, why, now) : i))
     }
+    case 'retry':
+      return releaseItems(items, [id], CLAIMED_BY, now).items
     case 'needs_files':
       return reopen(i => ({ files: [...new Set([...i.files, ...ending.added])].sort() }))
     case 'kernel_refused':

@@ -141,6 +141,18 @@ function decodeGraphqlWsFrame(dialect: GraphqlWsDialect, text: string): GraphqlW
   return { kind, type, id, payload: rec.payload }
 }
 
+/** GraphQL-over-WS message `type` of a JSON text frame (`connection_init` / `connection_ack` gating); else `null`. */
+export function graphqlWsFrameType(text: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    const type =
+      parsed !== null && typeof parsed === 'object' ? (parsed as { type?: unknown }).type : null
+    return typeof type === 'string' ? type : null
+  } catch {
+    return null
+  }
+}
+
 const GRAPHQL_WS_DIALECTS: Readonly<Record<GraphqlWsDialect, true>> = {
   'graphql-ws': true,
   'subscriptions-transport-ws': true,
@@ -287,7 +299,17 @@ async function converse(
       { opcode: 'text', data: Buffer.from(text) },
       { kind: 'until_close' },
     )
-    return sent.kind === 'budget_exhausted' ? BUDGET_CUTS[sent.exhausted] : null
+    switch (sent.kind) {
+      case 'budget_exhausted':
+        return BUDGET_CUTS[sent.exhausted]
+      case 'sent':
+      // The session ended first: the next read says by whom.
+      case 'session_failed':
+      case 'closed':
+        return null
+      default:
+        return assertNever(sent, 'WsSendOutcome')
+    }
   }
   // A null read is an expired wait on a still-open session or a closed session. Classify it by session state,
   // never by re-reading the wall clock: libuv timers start from the cached loop time, so under load the wait
@@ -302,10 +324,16 @@ async function converse(
       if (got.kind === 'idle') return { kind: 'ended', end: stopped() }
       if (got.kind === 'budget_exhausted') return { kind: 'ended', end: BUDGET_CUTS[got.exhausted] }
       if (got.kind === 'session_failed') {
-        if (got.by === 'byte_budget')
-          return { kind: 'ended', end: BUDGET_CUTS.byte_budget_exhausted }
-        error = got.message
-        return { kind: 'ended', end: { kind: 'server_error' } }
+        const { failure } = got
+        switch (failure.kind) {
+          case 'byte_budget':
+            return { kind: 'ended', end: BUDGET_CUTS.byte_budget_exhausted }
+          case 'frame_protocol':
+            error = failure.message
+            return { kind: 'ended', end: { kind: 'server_error' } }
+          default:
+            return assertNever(failure, 'WsSessionFailure')
+        }
       }
       const frame = decodeGraphqlWsFrame(dialect, got.message.text)
       if (frame.kind === 'ping') {

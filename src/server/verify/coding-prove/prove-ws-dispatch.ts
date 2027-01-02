@@ -73,6 +73,7 @@ import {
   type CodingProveWsOutcome,
   type CodingProveWsSend,
   type WsHandleResolver,
+  type WsRequestRefusal,
   wsPlanScope,
 } from './prove-ws-external.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
@@ -127,19 +128,13 @@ export async function runProveWebsocket(
   const input = normalizeProveWsCall(...args) // (persona, req) | ({ persona?, ... }); misuse fails closed
   // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
   const persona = wsPersonaOf(core, state, input.persona ?? ANONYMOUS_PERSONA, 'round_dial')
-  let req: ReturnType<typeof planProveWebsocket>
-  let wsSend: CodingProveWsSend
-  try {
-    wsSend = boundWebsocketSendOf(core.ws)
-    req = planProveWebsocket(
-      { ...input, persona },
-      wsPlanScope(core, state.mints.values()),
-      resolver,
-    )
-  } catch (cause) {
-    if (cause instanceof ProveWsRequestError) core.onCounter?.(`coding_prove.ws.${cause.code}`)
-    throw cause
+  const refused = ({ kind, message }: WsRequestRefusal): Error => {
+    core.onCounter?.(`coding_prove.ws.${kind}`)
+    return new ProveWsRequestError(kind, message)
   }
+  const wsSend = unwrapOrThrow(boundWebsocketSendOf(core.ws), refused)
+  const scope = wsPlanScope(core, state.mints.values())
+  const req = unwrapOrThrow(planProveWebsocket({ ...input, persona }, scope, resolver), refused)
   const dial = await wsHopDialOf(core, state, req.origin, ROUND_DIAL)
   // An explore hop on the shared live target re-checks its persona on the recon lane (`kovo.http` parity).
   if (state.explore && dial.kind === 'canonical')
@@ -476,11 +471,17 @@ export async function sendWsAnonReplay(
   core.onCounter?.('coding_prove.anon_control.ws_upgrade')
   const failed = (cause: 'transport' | 'error', code: string | null) =>
     ({ kind: 'failed', cause, code }) as const
+  const refused = ({ kind }: WsRequestRefusal) => failed('transport', `ws_${kind}`)
   try {
     const wsSend = boundWebsocketSendOf(core.ws)
-    const { origin, pathAndQuery, headers: framing } = planProveWebsocket(input, scope, resolver)
+    if (isErr(wsSend)) return refused(wsSend.error)
+    const plain = planProveWebsocket(input, scope, resolver)
+    if (isErr(plain)) return refused(plain.error)
+    const blankedPlan = planProveWebsocket(input, scope, blank)
+    if (isErr(blankedPlan)) return refused(blankedPlan.error)
+    const { origin, pathAndQuery, headers: framing } = plain.value
     const req: BrokerWsRequest = {
-      ...planProveWebsocket(input, scope, blank),
+      ...blankedPlan.value,
       origin,
       pathAndQuery,
       ...(framing ? { headers: framing } : {}),
@@ -489,7 +490,7 @@ export async function sendWsAnonReplay(
     // The control meets the state its probe met: it inherits the probe's dial, never the round's current one.
     const dial = await wsHopDialOf(core, state, origin, { kind: 'inherit', dial: planned.dial })
     if (effectiveRoundSignal(state.signal).aborted) return failed('transport', 'round_aborted')
-    const sent = await sendConversation(core, state, wsSend, {
+    const sent = await sendConversation(core, state, wsSend.value, {
       ...{ persona: ANONYMOUS_PERSONA, wirePersona: null, exchangeId, req, dial },
       planes: [`${origin}${pathAndQuery}`, ...Object.values(framing ?? {}), ...blanked],
     })
@@ -502,23 +503,24 @@ export async function sendWsAnonReplay(
     if (isUnanswered(sent.value.res)) return failed('transport', 'ws_upgrade_unanswered')
     return { kind: 'recorded', exchange: exchange.value }
   } catch (cause) {
-    const unplannable = cause instanceof ProveWsRequestError
-    return failed(unplannable ? 'transport' : 'error', hostReasonCodeOf(cause) ?? null)
+    return failed('error', hostReasonCodeOf(cause) ?? null)
   }
 }
 
 type BrokerWsRequest = Parameters<CodingProveWsSend>[1]
 
-/** The bound brokered WebSocket send; an `unavailable` port fails the call closed with its reason. */
-function boundWebsocketSendOf(port: ProveHostCore['ws']): CodingProveWsSend {
+/** The bound brokered WebSocket send; an `unavailable` port refuses the call with its reason. */
+function boundWebsocketSendOf(
+  port: ProveHostCore['ws'],
+): Result<CodingProveWsSend, WsRequestRefusal> {
   switch (port.kind) {
     case 'bound':
-      return port.send
+      return ok(port.send)
     case 'unavailable':
-      throw new ProveWsRequestError(
-        'unavailable',
-        `kovo.ws: no brokered WebSocket port (${port.reason})`,
-      )
+      return err({
+        kind: 'unavailable',
+        message: `kovo.ws: no brokered WebSocket port (${port.reason})`,
+      })
     default:
       return assertNever(port, 'ProveWebsocketPort')
   }

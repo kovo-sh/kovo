@@ -99,6 +99,20 @@ const FAIL_SLUG = {
   unverified: 'unverified-already-on-main',
 } as const satisfies Record<Exclude<NoCommitsOutcome['kind'], 'already_on_main'>, string>
 
+const CITED_BEFORE_BASE_PREFIX = 'already-on-main claim: '
+const CITED_BEFORE_BASE_SEPARATOR = ' is not a commit made after base '
+const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
+
+/** Whether the dispatch detail records a citation rejected for predating the dispatch base. It proves no landing. */
+export function citedBeforeBase(detail: string): boolean {
+  const prefix = `${FAIL_SLUG.empty_unexpected}: ${CITED_BEFORE_BASE_PREFIX}`
+  if (!detail.startsWith(prefix)) return false
+  const [claim = '', base = '', ...extra] = detail
+    .slice(prefix.length)
+    .split(CITED_BEFORE_BASE_SEPARATOR)
+  return extra.length === 0 && COMMIT_SHA.test(claim) && COMMIT_SHA.test(base)
+}
+
 /** The job-done `{ exit, detail }` for an outcome: exit 0 only for host-verified `already_on_main`. */
 export function noCommitsResult(o: NoCommitsOutcome): { exit: 0 | 1; detail: string } {
   const fail = (kind: keyof typeof FAIL_SLUG, why: string) => ({
@@ -263,8 +277,7 @@ async function verifyCitedAncestor(
   if (cited.length !== 1) return bad(`ambiguous ${ALREADY_ON_MAIN_PREFIX} (${cited.join(',')})`)
   if (!job.baseSha) return bad('already-on-main claim: dispatch base unknown')
   const claim = cited[0]!
-  if (!/^[0-9a-f]{7,64}$/i.test(claim))
-    return bad(`already-on-main claim: not a commit sha (${claim})`)
+  if (!COMMIT_SHA.test(claim)) return bad(`already-on-main claim: not a commit sha (${claim})`)
   const { repoRoot, git } = deps
   const sha = resolveCommit(git, repoRoot, claim)
   if (!sha) return bad(`already-on-main claim: unknown commit ${claim}`)
@@ -276,7 +289,7 @@ async function verifyCitedAncestor(
   if (job.alreadyFixedAfterSha === null) {
     // The base and everything before it was on main when the job was dispatched: citing it proves nothing.
     if (git(repoRoot, ['merge-base', '--is-ancestor', sha, job.baseSha]).code === 0)
-      return bad(`already-on-main claim: ${claim} is not a commit made after base ${job.baseSha}`)
+      return bad(`${CITED_BEFORE_BASE_PREFIX}${claim}${CITED_BEFORE_BASE_SEPARATOR}${job.baseSha}`)
   } else {
     // A CI heal: the failed head and everything before it is red (or older than the red), so it proves nothing either.
     const failed = resolveCommit(git, repoRoot, job.alreadyFixedAfterSha)

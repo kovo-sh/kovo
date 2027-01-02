@@ -165,7 +165,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
       assert.equal(text.includes(token), false, token)
     assert.match(
       SPAWN_WORKER_PI_TOOL.description,
-      /^Launch one parallel sub-worker while you investigate something else/,
+      /^Launch one parallel sub-worker on an area or a lead \(idle slots = spare wall\)\./,
     )
   })
 

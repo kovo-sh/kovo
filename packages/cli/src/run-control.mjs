@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { waitForRunText } from './agent-wait.mjs'
 import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
 import { liveVerifiedSentence, readLiveVerified } from './live-verified.mjs'
-import { holdQuestion, nextCommands, pendingApprovals, runHold, runTurn, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
+import { holdQuestion, nextCommands, runHold, runTurn, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, connect, requireRunId, summarizeRun } from './runs.mjs'
 import { shownScans } from './scan-overview.mjs'
@@ -14,7 +14,7 @@ import { CliError, parseNumberOption } from './util.mjs'
 const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
 
 /**
- * Report where the run stands after a command: status, hold, pending approvals and next commands.
+ * Report where the run stands after a command: status, hold and next commands.
  * @param {string} message what the command did @param {object} [extra] @param {any} [stopped] its `runData` after a stop: the
  *   answer about the end of a scan, with the link also while the server still ends it
  */
@@ -31,7 +31,7 @@ async function reportRun(ctx, conn, emit, runId, message, extra = {}, stopped = 
     const waits = turn === 'working' ? ` ${waitForRunText(runId)}` : ''
     const opens = link === null ? '' : turn === 'over' ? openResults(link) : openScan(link)
     const payload = {
-      runId, ...extra, status, phase: data?.run?.phase, hold, pendingApprovals: pendingApprovals(data), nextCommands: next,
+      runId, ...extra, status, phase: data?.run?.phase, hold, nextCommands: next,
       ...(link === null ? {} : { dashboardLink: link.dashboardLink }),
     }
     return emit('ok', `${text}${waits}${opens}`, payload, next)

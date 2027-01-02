@@ -540,6 +540,7 @@ export class PersonaSessionPool {
         if (failure.observation === null) return
         return PersonaSessionPool.pauseSignIns(entry)
       case 'no_turn':
+      case 'session_unchecked':
         return PersonaSessionPool.pauseSignIns(entry)
       // A throttled refresh judged nothing: it waits as long as the server asked and never opens the circuit.
       case 'rate_limited': {
@@ -554,6 +555,8 @@ export class PersonaSessionPool {
       case 'origin_refused':
       case 'headers_unproven':
       case 'not_completed':
+      case 'session_ended':
+      case 'session_undecided':
         return PersonaSessionPool.recordRefreshFailure(entry)
       default:
         return assertNever(failure)

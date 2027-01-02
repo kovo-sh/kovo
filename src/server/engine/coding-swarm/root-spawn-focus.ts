@@ -9,6 +9,7 @@
  * (`worker-context-fork.ts`); whether that worker has one is the orchestrator's to say.
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
+import type { LeadWireRead } from './board-lead-lifecycle.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
 import {
   attemptSlotLabel,
@@ -22,7 +23,9 @@ import {
 import { boardLeadRows } from './root-finish-telemetry.ts'
 import type { LiveWorkerSlots } from './root-worker-slots.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
+import type { RunSharedPlane } from './run-artifacts.ts'
 import { assertNever } from './seam-contracts.ts'
+import { readLedgerRows } from './source-leads.ts'
 import {
   FORKED_PROVER_LINE,
   SUB_WORKER_DUTIES,
@@ -139,6 +142,32 @@ export const attemptForkRoom = (
   attempt === null
     ? ''
     : ` attempt_fork_room=${forkBranchFactor(attempt.k, provers, activeProvers)}`
+
+/**
+ * Take the lead for the prover before it launches, so no two spawns start on one: the refusal naming its holder, else `null`.
+ * The attempts of a pass@k group share their lead unclaimed, and one that is settled, or reproduced and still to be proved, has
+ * no claim to take. A launch that fails gives the claim back (`stopped`). `plane`: whose route ledger says what was sent before
+ * the claim (`null`: no run plane is bound, so nothing was).
+ */
+export function claimSpawnLead(
+  board: SwarmBoard,
+  workerId: string,
+  { attempt, lead }: SpawnFocus,
+  plane: Pick<RunSharedPlane, 'hostDir'> | null,
+  count: (name: string) => void,
+): string | null {
+  if (attempt !== null || lead === null) return null
+  const { seq } = lead
+  const readWire = (cursor: number): LeadWireRead =>
+    plane === null
+      ? { rows: [], cursor }
+      : readLedgerRows(plane.hostDir, cursor, () => count('board.route_ledger_row_unparsable'))
+  if (board.leads.claim(seq, workerId, { readWire }).kind === 'claimed') return null
+  const held = board.leads.activeClaims().find(c => c.kind === 'lead' && c.lead.seq === seq)
+  if (held === undefined) return null
+  count('root.spawn.refused_lead_claimed')
+  return `[host facts] spawn_worker refused: lead #${seq} is claimed by ${held.workerId}`
+}
 
 /** Why a spawn got no pass@k slot of its attempt group. */
 export function attemptRefusal(

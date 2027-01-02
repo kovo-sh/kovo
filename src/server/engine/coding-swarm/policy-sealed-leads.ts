@@ -115,10 +115,16 @@ export class PolicySealLedger {
     { readonly sent: SentOperation; readonly seals: SealedOpRecord[] }
   >()
   private ledger: Pick<LeadRouteLedger, 'snapshot'> | null = null
+  private onSealed: () => void = () => {}
 
   /** Bind the ledger of the run's answers, read again at each match. */
   bind(ledger: Pick<LeadRouteLedger, 'snapshot'>): void {
     this.ledger = ledger
+  }
+
+  /** `onSealed` runs after each recorded proof: no board event tells of one. */
+  listen(onSealed: () => void): void {
+    this.onSealed = onSealed
   }
 
   record(workerId: string, roundId: string, sent: SentOperation, outcome: ObservedProof): void {
@@ -131,6 +137,7 @@ export class PolicySealLedger {
     const on = this.byOperation.get(at) ?? { sent, seals: [] }
     on.seals.push({ roundId, workerId, exchangeIds, oracle, seals: sealsClaimOf(outcome) })
     this.byOperation.set(at, on)
+    this.onSealed()
   }
 
   /** The review dropped a case, so its seal answers no lead. Each case is told once. */
@@ -164,5 +171,6 @@ export class PolicySealLedger {
     this.proofs.length = 0
     this.dropped.clear()
     this.byOperation.clear()
+    this.onSealed = () => {}
   }
 }
