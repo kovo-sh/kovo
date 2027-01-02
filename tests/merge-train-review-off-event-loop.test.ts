@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
+import type { ReviewedTree } from '../scripts/lib/kernel-check-offload.mts'
 import { createTipChecks, passedRanges } from '../scripts/lib/merge-batch-spec-checks.mts'
 import { buildTipInChild } from '../scripts/lib/merge-train-compose-child.mts'
 import type { TrainKernelReview } from '../scripts/lib/merge-train-kernel-review.mts'
@@ -22,7 +23,7 @@ import { gitFaultRepo } from './helpers/git-fault-shim.ts'
 const lib = (name: string) => new URL(`../scripts/lib/${name}`, import.meta.url).href
 const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).href)) as {
   defaultKernelReview: (
-    o: { worktree: string; base: string },
+    o: ReviewedTree & { base: string },
     cli?: string,
   ) => Promise<TrainKernelReview>
   runMergeBatch: (
@@ -54,7 +55,7 @@ function stubCli(t: TestContext, body: string) {
   return cli
 }
 const review = (cli: string) =>
-  reviewRangeInChild({ worktree: '/wt', base: 'base', cli, stop: null })
+  reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'base', cli, stop: null })
 
 function captureStderr(t: TestContext) {
   const lines: string[] = []
@@ -144,7 +145,7 @@ test('the existing checker timeout ends the review as an infra fault and kills t
   const cli = stubCli(
     t,
     `import { reviewCandidateRange } from ${JSON.stringify(lib('merge-train-kernel-review.mts'))}\n` +
-      `const v = reviewCandidateRange({ worktree: ${JSON.stringify(f.repo)}, base: 'HEAD', ` +
+      `const v = reviewCandidateRange({ kind: 'worktree', worktree: ${JSON.stringify(f.repo)}, base: 'HEAD', ` +
       `isSpecial: () => false, script: ${JSON.stringify(checker)} })\n` +
       `console.log(JSON.stringify(v))\nprocess.exitCode = 75\n`,
   )
@@ -165,7 +166,7 @@ test('a stopped consumer leaves no review child, even when it is SIGKILLed', asy
   )
   const src =
     `import { reviewRangeInChild } from ${JSON.stringify(lib('merge-train-kernel-review-child.mts'))}\n` +
-    `await reviewRangeInChild({ worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
+    `await reviewRangeInChild({ kind: 'worktree', worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
   const owners = new ProcessGroupSet()
   t.after(() => owners.reapAll())
   for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
@@ -188,7 +189,11 @@ test('the default review runs the real range CLI', async t => {
   captureStderr(t)
   const f = gitFaultRepo(t, { conflict: false })
   // An unreadable range is the CLI's own infra fault (exit 75): its note crosses the child boundary intact.
-  const r = await mb.defaultKernelReview({ worktree: f.repo, base: 'no-such-rev' })
+  const r = await mb.defaultKernelReview({
+    kind: 'worktree',
+    worktree: f.repo,
+    base: 'no-such-rev',
+  })
   assert.equal(r.kind, 'infra_fault')
   assert.match(r.note, /^could not read the candidate diff for R3-05/)
   const cli = spawnSync(
@@ -230,7 +235,7 @@ test('a landing-tip review awaits the child on its own worktree, never one share
 /** A landing batch of `feature`; `kernelReview` undefined leaves merge-batch's own default in place. */
 async function batch(
   t: TestContext,
-  kernelReview?: (r: { base: string; worktree: string }) => object,
+  kernelReview?: (r: ReviewedTree & { base: string }) => object,
   onMain = false,
 ) {
   const lines = captureStderr(t)
@@ -272,9 +277,15 @@ test('a branch already on top of main lands on its one preflight review: the tip
   const ranges: string[] = []
   const { row, lines } = await batch(
     t,
-    ({ base, worktree }) => {
-      const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' })
-      ranges.push(`${base}..${head.stdout.trim()}`)
+    r => {
+      const head =
+        r.kind === 'commit'
+          ? r.commit
+          : spawnSync('git', ['rev-parse', 'HEAD'], {
+              cwd: r.worktree,
+              encoding: 'utf8',
+            }).stdout.trim()
+      ranges.push(`${r.base}..${head}`)
       return PASS
     },
     true,
