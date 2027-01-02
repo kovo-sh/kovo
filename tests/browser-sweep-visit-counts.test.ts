@@ -55,7 +55,17 @@ async function sweptCounts(t: TestContext, calls: number) {
     onCounter: (name, delta = 1) => void counts.push([name, delta]),
   })
   const noMints = new Set<string>()
-  const { state } = openRoundSandbox(core, 1, 1, { args: {} }, noMints, new Map(), [], PROOF_ROUND_IO, null)
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    { args: {} },
+    noMints,
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
   const sweep = roundRenderSweepOf(core, state)
   assert.ok(sweep.kind === 'bound')
   const visit = await sweep.port.visit({

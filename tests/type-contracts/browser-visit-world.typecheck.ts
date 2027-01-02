@@ -33,7 +33,11 @@ export const copy: ScopedBrowserVisitOptions = {
 export const unnamed: ScopedBrowserVisitOptions = { ...host }
 
 // @ts-expect-error a visit whose counts go nowhere
-export const uncounted: ScopedBrowserVisitOptions = { universe: CANONICAL_LOGIN, requestGuard, signal }
+export const uncounted: ScopedBrowserVisitOptions = {
+  universe: CANONICAL_LOGIN,
+  requestGuard,
+  signal,
+}
 
 // --- a round's browser ---
 export const inRound = () => round.visitPage('alice', '/', { ...host })

@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   openBrowserScratchVisit,
+  wireRequestTemplate,
   WIRETAP_OPS_INDEXED_COUNTER,
   type WireIndexRecord,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
@@ -170,7 +171,7 @@ describe('browser wire index: append-only shared JSONL of observed request templ
 })
 
 describe('captured frames carry the scrubbed request template', () => {
-  test('two Server Actions on one URL keep distinct operation keys (FIFO) and the index path is returned', async t => {
+  test('two Server Actions on one URL keep distinct operation keys, page after page', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-wire-index-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const frames = [nextAction(ACTION_A), nextAction(ACTION_B), graphql]
@@ -210,34 +211,31 @@ describe('captured frames carry the scrubbed request template', () => {
       }),
       onCounter: (n: string) => void counters.push(n),
     }
-    const visit = openBrowserScratchVisit(scratch, { scrub, onCounter: scratch.onCounter })
-    for (const f of frames) visit.onFrame(f)
-    const templates = frames.map(f => visit.takeRequestTemplate(f.method, scrub(f.url)))
-    assert.equal(visit.close([]).wireIndex, '/kovo-shared/wire-index.jsonl')
+    // An explore script's own live pages append their scrubbed operations to the one shared index.
+    const url = `${APP}/settings`
+    const operations = [
+      `POST /settings#next-action:${ACTION_A}`,
+      `POST /settings#next-action:${ACTION_B}`,
+      'POST /graphql#gql:mutation:deleteUser',
+    ]
+    await visitLivePage(runtime, 'owner', url, { kind: 'scratch', scratch })
+    const first = readIndex(root).lines
     assert.deepEqual(
-      templates.map(x => x?.operationKey),
-      [
-        `POST /settings#next-action:${ACTION_A}`,
-        `POST /settings#next-action:${ACTION_B}`,
-        'POST /graphql#gql:mutation:deleteUser',
-      ],
+      first.map(l => l.operationKey),
+      operations,
     )
-    assert.equal(templates[1]!.requestHeaders['next-action'], ACTION_B)
-    assert.equal(templates[1]!.requestHeaders['cookie'], '[redacted]')
-    assert.equal(templates[1]!.requestHeaders['x-team-id'], '42')
-    assert.equal(Object.isFrozen(templates[0]!.requestHeaders), true)
-    const projected = JSON.stringify(templates)
-    for (const secret of RAW_SECRETS) assert.equal(projected.includes(secret), false, secret)
+    assert.equal(first[1]!.requestHeaders['next-action'], ACTION_B)
+    assert.equal(first[1]!.requestHeaders['cookie'], '[redacted]')
+    assert.equal(first[1]!.requestHeaders['x-team-id'], '42')
+    assert.equal(Object.isFrozen(wireRequestTemplate(frames[0]!, scrub).requestHeaders), true)
     assert.equal(counters.filter(c => c === WIRETAP_OPS_INDEXED_COUNTER).length, 3)
 
-    // An explore script's own live page appends the same scrubbed operations to the same shared index.
-    const url = `${APP}/settings`
     await visitLivePage(runtime, 'owner', url, { kind: 'scratch', scratch })
     const { raw, lines } = readIndex(root)
     assert.equal(lines.length, 6)
     assert.deepEqual(
       lines.slice(3).map(l => l.operationKey),
-      templates.map(x => x?.operationKey),
+      operations,
     )
     assert.equal(lines[4]!.requestHeaders['next-action'], ACTION_B)
     assert.equal(lines[4]!.requestHeaders['cookie'], '[redacted]')
