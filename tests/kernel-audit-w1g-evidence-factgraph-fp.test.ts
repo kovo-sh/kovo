@@ -166,7 +166,7 @@ describe('FP-14: public sightings of any media type', () => {
       assert.equal(vetoes(big(type, { pathAndQuery: '/files/item_a2' })), true, `${type} path`)
     }
     const script = { responseHeaders: { 'content-type': 'text/javascript' } }
-    assert.equal(vetoes(feed({ ...script, responseJson: { id: 'item_a2' } })), true, 'decoded')
+    assert.equal(vetoes(feed(script)), true, 'decoded JSON')
     const rows = `{"pad":"${'x'.repeat(263_000)}","id":"item_a2"}`
     assert.equal(vetoes(feed({ ...script, responseBody: rows })), true, 'oversized JSON')
   })
