@@ -9,8 +9,11 @@ export type WorkerSubject =
   | { readonly kind: 'none' }
 
 /** The phases that check a fix. Each of their workers works on a finding. */
-export type FixPhase = typeof isFixTrial extends (phase: string) => phase is (infer P extends string)
-  ? P : never
+export type FixPhase = typeof isFixTrial extends ((
+  phase: string,
+) => phase is infer P extends string)
+  ? P
+  : never
 export type FindingSubject = Extract<WorkerSubject, { kind: 'finding' }>
 
 /** The one place that writes the column: only a fix check still gets a subject. */
