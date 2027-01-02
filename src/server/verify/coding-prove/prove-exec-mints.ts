@@ -3,21 +3,53 @@
  * code, and their handles in a replayed wire body. Read off the round's own mint ledger, never off script text.
  */
 import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 type RoundMints = Pick<RoundState, 'mints'>
 type MintKind = NonNullable<ReturnType<RoundState['mints']['get']>>['kind']
 
-/** Arithmetic expressions count with their host-replayed deletion twins, which keep the template's opening syntax. */
-function execMintKindOf(kind: MintKind | undefined): RuntimeHostExecMint['mintKind'] | null {
+/**
+ * Arithmetic expressions count with their host-replayed deletion twins, which keep the template's opening syntax. A
+ * `boolean_arm` is no evaluation challenge, so it admits no upload, but a replay swaps it like one. `null`: neither.
+ */
+function execMintKindOf(kind: MintKind): RuntimeHostExecMint['mintKind'] | 'boolean_arm' | null {
   switch (kind) {
     case 'blindExecChallenge':
       return 'blind_exec'
     case 'mathChallenge':
     case 'mathTwin':
       return 'template_eval'
-    default:
+    case 'booleanTrue':
+    case 'booleanFalse':
+    case 'booleanOperandA':
+    case 'booleanOperandEqual':
+    case 'booleanOperandUnequal':
+      return 'boolean_arm'
+    // `booleanBase` and `timingDose` may be one digit: naming their handles again would hit other text of the body.
+    case 'booleanBase':
+    case 'timingDose':
+    case 'mathBenign':
+    case 'booleanPair':
+    case 'booleanOperands':
+    case 'oobCanary':
+    case 'victimCanary':
+    case 'mutationCanary':
+    case 'fsSentinel':
+    case 'fsSnapshot':
+    case 'corsCanaryOrigin':
+    case 'redirectCanary':
+    case 'archiveEntryCanary':
+    case 'browserExecNonce':
+    case 'passwordCanary':
+    case 'membershipDecoy':
+    case 'stepUpFactor':
+    case 'webhookKey':
+    case 'webauthnKeypair':
+    case 'chainValue':
       return null
+    default:
+      return assertNever(kind, 'MintKind')
   }
 }
 
@@ -27,13 +59,13 @@ export function execMintsWireOf(state: RoundMints): {
 } {
   const execMints = [...state.mints.values()].flatMap(({ kind, plaintext }) => {
     const mintKind = execMintKindOf(kind)
-    return mintKind ? [{ mintKind, text: plaintext }] : []
+    return mintKind === null || mintKind === 'boolean_arm' ? [] : [{ mintKind, text: plaintext }]
   })
   return execMints.length > 0 ? { execMints } : {}
 }
 
 /**
- * A recorded wire body holds the sent bytes, so its challenges are plaintext: put their handles back, so a replay can
+ * A recorded wire body holds the sent bytes, so its challenges and boolean arms are plaintext: put their handles back, so a replay can
  * swap one and the re-sent hop still counts as carrying it. The send substitutes the same bytes again.
  */
 export function rehandleExecMints(
