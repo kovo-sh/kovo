@@ -442,6 +442,7 @@ const {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
   prepareHermeticTestDir,
+  testSandboxRoot,
   parseTapOutput,
   skippedCaseNames,
 } = profileMod
@@ -1548,7 +1549,7 @@ function unitCacheHitResult(file) {
 // a base re-run sees the paths the gate saw. The runner's own bookkeeping (flake ledger) keeps the real state dir.
 function runOneRaw(file, attempt) {
   const absFile = isDefaultTestsDir ? file : join(testsDirAbs, file.replace(/^tests\//, ''))
-  const sandboxDir = prepareHermeticTestDir(preferredTmpRoot, 'kf-')
+  const sandboxDir = prepareHermeticTestDir(testSandboxRoot(absFile, preferredTmpRoot), 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
   const extraEnv = { ...testChildJobsEnv(file) }

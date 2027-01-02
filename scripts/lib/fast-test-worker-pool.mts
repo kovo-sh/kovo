@@ -45,6 +45,7 @@ import {
   parseTapOutput,
   prepareHermeticTestDir,
   PRODUCTION_NODE_FLAGS,
+  testSandboxRoot,
   tracerImports,
 } from '../runtime-profile.ts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -368,7 +369,7 @@ type WorkerMessage =
 
 export interface WarmRunnerPoolOptions {
   heapRecycleBytes: number
-  /** Parent dir for per-file hermetic sandboxes (`prepareHermeticTestDir`). */
+  /** Parent dir for per-file hermetic sandboxes (`prepareHermeticTestDir`), but for a `testSandboxRoot` of its own. */
   sandboxRoot: string
   /** `--import` specifiers a `repo-guard` affinity process preloads (the shared TypeScript program hook). */
   repoGuardImports: readonly string[]
@@ -428,6 +429,7 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
     telemetry,
     async run(req) {
       if (closed) throw new Error('warm runner pool is closed')
+      const root = testSandboxRoot(req.file, opts.sandboxRoot)
       const key = affinityKey(req.affinity) + warmTraceKey(req.gate)
       const reuse = idle.findLastIndex(s => s.key === key)
       let slot: WorkerSlot
@@ -442,7 +444,7 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
         slot = startWorker(scratchDir, (nextWorkerId += 1), key, imports, req.gate)
       }
       all.add(slot)
-      const sandbox = prepareHermeticTestDir(opts.sandboxRoot, 'kw-')
+      const sandbox = prepareHermeticTestDir(root, 'kw-')
       let warm: WarmFileResult
       let residue = false
       try {

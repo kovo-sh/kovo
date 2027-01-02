@@ -2,6 +2,7 @@
  * Release readiness (scripts/lib/release-readiness.mts): the newest `main` commit the release check passes, kept while a
  * later tip is blocked, and the standing consumer's watch that re-evaluates it. A real git repo and the real CLI process.
  */
+// @watches-folder: it waits for the release readiness watch of the state folder
 import assert from 'node:assert/strict'
 import { type spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'

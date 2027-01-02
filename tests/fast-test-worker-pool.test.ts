@@ -43,6 +43,7 @@ import {
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
 import { reapLocalOrphans } from '../scripts/lib/pool-orphan-reaper.mts'
+import { parseWatchesFolderHeader } from '../scripts/lib/test-file-header.mts'
 import {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
@@ -726,6 +727,20 @@ describe('fast-test warm admission', () => {
     // Only the header counts: a mention deep in a test body or inside a string is not an opt-in.
     assert.equal(S.parseIsolatedHeader(`${'// filler\n'.repeat(500)}// ${HDR}\n`), null)
     assert.equal(admit('tests/h.test.ts', `const s = '${HDR}'\n${PURE_SRC}`).kind, 'warm')
+  })
+
+  test('the watches-folder header needs a reason, counts only in the header, and isolates nothing', () => {
+    const mark = ['@', 'watches-folder'].join('')
+    const parse = (source: string) => parseWatchesFolderHeader(source, 'tests/w.test.ts')
+    const withReason = `// ${mark}: waits for a wake\n${PURE_SRC}`
+    assert.deepEqual(parse(withReason), { reason: 'waits for a wake' })
+    assert.deepEqual(parse(`/**\n * Suite.\n * ${mark}: waits\n */\n`), { reason: 'waits' })
+    for (const bare of [`// ${mark}\n${PURE_SRC}`, `// ${mark}:\n`, `/* ${mark} */\n`])
+      assert.throws(() => parse(bare), /tests\/w\.test\.ts: @watches-folder needs a reason/)
+    assert.equal(parse(PURE_SRC), null)
+    assert.equal(parse(`const s = '${mark}'\n`), null)
+    assert.equal(parse(`${'// filler\n'.repeat(500)}// ${mark}\n`), null)
+    assert.equal(admit('tests/w.test.ts', withReason).kind, 'warm')
   })
 })
 
