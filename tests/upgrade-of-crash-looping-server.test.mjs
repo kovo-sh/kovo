@@ -77,15 +77,18 @@ const signIn = home => {
   const url = 'http://127.0.0.1:8000'
   writeSession(home, { url, origin: url, token: 'a'.repeat(64) })
 }
-/** `/health` does this, and the list of scans has one at work. */
-const withScan = health => async url => {
-  if (String(url).endsWith('/health')) return health()
-  const workspace = { projects: [], recentRuns: [], openRuns: [{ id: 'run-7', status: 'running' }] }
-  return {
-    ...{ status: 200, headers: {} },
-    text: JSON.stringify(encodePayload({ result: workspace }).t),
+const AT_WORK = { id: 'run-7', status: 'running' }
+/** `/health` does this, and the list of scans has this one. */
+const withScan =
+  (health, scan = AT_WORK) =>
+  async url => {
+    if (String(url).endsWith('/health')) return health()
+    const workspace = { projects: [], recentRuns: [], openRuns: [scan] }
+    return {
+      ...{ status: 200, headers: {} },
+      text: JSON.stringify(encodePayload({ result: workspace }).t),
+    }
   }
-}
 
 test('a silent server that is up may have scans, whatever Kovo has on record of it', async t => {
   const home = tempHome(t)
@@ -140,6 +143,9 @@ test('kovo upgrade --back asks for --force when the server of an upgrade --no-wa
     refuseWhileScanning(ctx, config, {}, { ...COMMANDS[1], say: () => {} }),
     /^CliError: Active scan\(s\) in progress/,
   )
+  const paused = { id: 'run-8', status: 'paused', sendsRequests: false }
+  request = withScan(noAnswer('timed out'), paused)
+  await assert.rejects(cmdBack(ctx, { dir: home }, null), /^CliError: Unfinished scan\(s\)/)
   const degraded = async url =>
     String(url).endsWith('/health')
       ? { status: 503, headers: {}, text: '{"status":"degraded"}' }

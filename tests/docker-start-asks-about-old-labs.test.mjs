@@ -285,6 +285,18 @@ test('kovo upgrade asks whether a scan runs before it stops a lab: refused, it h
   assert.deepEqual(pc.world.did, ['the lab of desk stopped', 'Kovo started'])
 })
 
+test('kovo upgrade goes on with a scan that is only paused, and says how to go on with it afterwards', async t => {
+  const pc = await startedByDocker(t)
+  const paused = { id: 'run-1', status: 'paused', sendsRequests: false }
+  const answer = await upgrade(pc, { json: true }, undefined, serverWith([paused]))
+  assert.equal(answer.code, 0, answer.said)
+  assert.deepEqual(pc.world.did, ['the lab of desk stopped', 'Kovo started'])
+  const { data, warnings } = answer.envelope
+  assert.deepEqual([data.forced, data.activeScans], [false, { checked: true, count: 0 }])
+  const [kept] = warnings.filter(({ code }) => code === 'scans_kept')
+  assert.match(kept.message, /keeps .* run-1 \(paused\) with `kovo runs resume run-1 --json`\.$/)
+})
+
 /** `desk` is setup's app, and nothing at all of its lab is on record. Kovo is off. */
 async function setupsAppWithoutRecord(t) {
   const pc = await labComputer(t, SYSTEMS.macOS.make)

@@ -41,7 +41,7 @@ newer (0.17.0 with Docker Compose 2.40.1 or newer).
 | Command                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `kovo up [--port 8000] [--bind 127.0.0.1] [--tag vX.Y.Z] [--pull] [--no-wait] [--timeout 180] [--json]` | Writes `docker-compose.yml` and `docker/chromium-seccomp.json` into the Kovo home, pulls the pinned `kovo` and `kovo-worker` images, starts the stack, waits for `/health`, and prints a sign-in link.                                                                                                                                     |
-| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]`              | Moves an existing stack to the version of this CLI, in place. For a newer Kovo, see [Upgrading](#upgrading). It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
+| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]`              | Moves an existing stack to the version of this CLI, in place. For a newer Kovo, see [Upgrading](#upgrading). It refuses while a scan is at work (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`.           |
 | `kovo down [--volumes] [--json]`                                                                        | Stops the stack, every running lab, and Kovo's own virtual machine or WSL distro. Lab containers and all data are kept, and the next `kovo up` or `kovo setup` starts the labs again. `--volumes` deletes your scan data.                                                                                                                  |
 | `kovo status [--url <url>] [--json]`                                                                    | Shows `docker compose ps` and the `/health` result.                                                                                                                                                                                                                                                                                        |
 | `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>] [--json]`                             | Shows or follows container logs.                                                                                                                                                                                                                                                                                                           |
@@ -165,8 +165,10 @@ server has that version already, it says so and names the command that gets a ne
 installed (in `remediation` with `--json`). It does not say whether there is a newer one. For a prerelease,
 use `@next` in place of `@latest` in the lines above.
 
-It checks the running server for active scans first and stops with exit code 1 if any are running or
-queued. Pass `--force` to upgrade anyway, which interrupts those scans.
+It asks the running server for its scans first and stops with exit code 1 if one is at work. Wait for it
+(`kovo wait <run-id>`), or pass `--force` to upgrade anyway, which interrupts it. A scan that only waits for you,
+such as a paused one, is kept: the upgrade goes on, and its answer names the command that goes on with the scan.
+An older server may not tell the two apart. Then a paused scan needs `--force` too.
 
 To roll back, go back to the previous CLI, which brings its server along. `kovo upgrade --tag <previous tag>` does
 not do it: a CLI refuses a server of another version, and the running one stays as it is.
@@ -179,7 +181,8 @@ kovo uninstall && npx @kovo-sh/cli@<X.Y.Z> setup        # when Kovo is in ~/.kov
 
 If the newer Kovo changed the form of the database, an older server refuses to open it. Run `kovo upgrade --back` first:
 Kovo saved a copy before it changed the database, and this puts the copy back and names the line that installs the
-version before. What you did in Kovo since the update is not in the copy.
+version before. What you did in Kovo since the update is not in the copy, so this refuses for a paused scan too, unless
+you pass `--force`.
 When that version will not find the key of your AI model, Kovo says so first, and afterwards where to give it again.
 
 In text mode, `kovo doctor` and `kovo status` print a one-line hint when a newer release exists. The
