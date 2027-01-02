@@ -18,8 +18,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { assertNever, type ChildExit, childVerdict, closeExit } from './merge-infra-verdict.mts'
-import { type GateLaneHint, gateLaneHintOfPlan } from './merge-train-lane-hint.mts'
+import { type ChildExit, childVerdict, closeExit } from './merge-infra-verdict.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps, WORKTREE_DEP_LINKS } from './link-worktree-deps.mts'
 import {
@@ -27,35 +26,17 @@ import {
   type ScopedSpawnSeams,
   spawnScopedChild,
 } from './post-merge-review-spawn.mts'
-import { gateLane, isDocsPlan } from './pre-enqueue-tree-check.mts'
+import { isDocsLane } from './pre-enqueue-tree-check.mts'
 
 type Env = NodeJS.ProcessEnv
 
 const DAEMON = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-queue-daemon.mjs')
 
-/**
- * The classifier's verdict on one ticket head. Only `docs-only` (a docs plan) takes the fast lane. A `code` head
- * carries the same plan's gate-lane hint (merge-train-lane-hint.mts; null when the plan was unavailable or
- * off-contract).
- */
+/** The classifier's verdict on one ticket head. Only `docs-only` (a docs plan) takes the fast lane. */
 export type DocsLaneDecision =
   | { readonly kind: 'docs-only' }
-  | { readonly kind: 'code'; readonly gateLane: GateLaneHint | null }
+  | { readonly kind: 'code' }
   | { readonly kind: 'unclassified'; readonly reason: string }
-
-/** The ticket's gate-lane hint from its decision: a docs-only head skips the fast suite (`scoped`). */
-export function decisionGateLane(d: DocsLaneDecision): GateLaneHint | null {
-  switch (d.kind) {
-    case 'docs-only':
-      return 'scoped'
-    case 'code':
-      return d.gateLane
-    case 'unclassified':
-      return null
-    default:
-      return assertNever(d)
-  }
-}
 
 /** A started docs fast lane (`null` from launchDocsLane: none started). */
 export interface DocsFastLane {
@@ -119,11 +100,10 @@ export async function classifyDocsLane(input: {
         encoding: 'utf8',
         maxBuffer: 64 << 20,
       })
-    return { ok: true as const, plan: gateLane(mainSha, run) }
+    return { ok: true as const, isDocs: isDocsLane(mainSha, run) }
   })
   if (!r.ok) return { kind: 'unclassified', reason: r.reason }
-  if (isDocsPlan(r.plan)) return { kind: 'docs-only' }
-  return { kind: 'code', gateLane: gateLaneHintOfPlan(r.plan) }
+  return { kind: r.isDocs ? 'docs-only' : 'code' }
 }
 
 /**
@@ -170,7 +150,7 @@ export function launchDocsLane(
 
 /**
  * One enqueue log line: `DOCS_LANE branch=<b> sha=<12> decision=<docs-only|code|unclassified>
- * [ reason=<r>][ gate_lane=<hint>][ fast_lane_pid=<pid> log=<f>]`.
+ * [ reason=<r>][ fast_lane_pid=<pid> log=<f>]`.
  */
 export function docsLaneLine(input: {
   readonly branch: string
@@ -181,12 +161,11 @@ export function docsLaneLine(input: {
   const d = input.decision
   const word = (s: string) => s.replace(/\s+/g, '_')
   const reason = d.kind === 'unclassified' ? ` reason=${word(d.reason)}` : ''
-  const hint = d.kind === 'code' && d.gateLane !== null ? ` gate_lane=${d.gateLane}` : ''
   const fast = input.fastLane
     ? ` fast_lane_pid=${input.fastLane.pid} log=${input.fastLane.log}`
     : ''
   const sha = input.sha.slice(0, 12)
-  return `DOCS_LANE branch=${input.branch} sha=${sha} decision=${d.kind}${reason}${hint}${fast}`
+  return `DOCS_LANE branch=${input.branch} sha=${sha} decision=${d.kind}${reason}${fast}`
 }
 
 /** Open (queued / in-flight) docs-only tickets, for `--status`. */

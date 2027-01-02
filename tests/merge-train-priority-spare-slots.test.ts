@@ -87,7 +87,7 @@ test('an age-boosted ticket alone in its lane leads a full batch; the oldest nor
     [true, false, false],
   )
   assert.equal(
-    formatClaimLine(sel.picked, sel, 0),
+    formatClaimLine(sel.picked, sel),
     `claimed agents/boosted@${sha(1).slice(0, 12)} agents/n1@${sha(2).slice(0, 12)} ` +
       `agents/n2@${sha(3).slice(0, 12)} lane=high (age-boosted) n=3 (+2 normal)`,
   )

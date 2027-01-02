@@ -583,7 +583,7 @@ test('tickets no node checked share a batch, also while their re-check is to com
     assert.deepEqual(checkedFirst(lead).branches, ['agents/v0', 'agents/v1', 'agents/v2'])
   // None of them joins the retest of a red batch.
   for (const preEnqueue of [neverRan, rechecking(neverRan)])
-    assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue }, [{ nonKernel: true }]), false)
+    assert.equal(mayJoinRetest({ preEnqueue }), false)
   // A check that ran to no verdict, and an unchecked ticket re-armed after two failures, still gate alone.
   const solo = (row: object) =>
     claim(queueOf(t, [{ branch: 'agents/x', ...row }, { branch: 'agents/v1' }])).branches
@@ -611,9 +611,8 @@ test('tickets whose container suites alone gave way group like checked ones, as 
   const rearmed = { branch: 'agents/rearmed', preEnqueue, requeues: REARMED }
   assert.deepEqual(claim(queueOf(t, [rearmed, { branch: 'agents/v' }])).branches, [rearmed.branch])
   // The retest of a red batch takes one too, but not the re-armed one.
-  const kept = [{ nonKernel: true }]
-  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue }, kept), true)
-  assert.equal(mayJoinRetest({ nonKernel: true, preEnqueue, requeues: REARMED }, kept), false)
+  assert.equal(mayJoinRetest({ preEnqueue }), true)
+  assert.equal(mayJoinRetest({ preEnqueue, requeues: REARMED }), false)
 })
 
 test('a critical ticket left queued is never passed by a normal rider', t => {

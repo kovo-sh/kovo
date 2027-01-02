@@ -1,18 +1,13 @@
 /**
  * A claim is full whenever enough tickets wait: its size is the solo-capacity ceiling or less by the measured pass rate,
- * put into the operator's band, and nothing about the batch before it. Tickets with container tests ride with the
- * others. Real `dequeueReadyBatch` / `applyBatchResults` / `composeClaim` over a temp queue file.
+ * put into the operator's band, and nothing about the batch before it. Kernel branches, full-suite branches and ones with
+ * container tests ride with the others. Real `dequeueReadyBatch` / `applyBatchResults` over a temp queue file.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import {
-  composeClaim,
-  HEAD_CLAIM,
-  selectPriorityBatch,
-} from '../scripts/lib/merge-train-priority.mts'
 import {
   QUEUE_SCHEMA,
   readQueue,
@@ -108,31 +103,67 @@ test('the measured pass rate still bounds the claim, and the operator band still
 test('two container changes and six others are one claim of eight, oldest first', t => {
   const rows = waiting('w', 8).map((r, i) => ({ ...r, needsDocker: i === 1 || i === 4 }))
   const f = train(t, rows)
-  const all = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8']
-  const ready = readQueue(f.file).entries
-  const sel = selectPriorityBatch(ready, null, Infinity, { boostMs: 0, nowMs: NOW }, null)
-  const composed = composeClaim(sel, { nonKernel: 0, full: 0 }, HEAD_CLAIM)
-  assert.deepEqual(
-    composed.tickets.map(e => e.branch),
-    all.map(b => `agents/${b}`),
-  )
-  assert.deepEqual(f.names(), all)
+  assert.deepEqual(f.names(), ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8'])
+})
+
+const KERNEL = { nonKernel: false }
+
+for (const [what, odd, rest] of [
+  ['a kernel branch', KERNEL, {}],
+  ['a branch among kernel ones', {}, KERNEL],
+  ['a full-suite branch among scoped ones', { gateLane: 'full' }, { gateLane: 'scoped' }],
+] as const)
+  test(`${what} and four others of its priority are one claim of five, oldest first`, t => {
+    const f = train(
+      t,
+      waiting('w', 5).map((r, i) => ({ ...r, ...(i === 2 ? odd : rest) })),
+    )
+    assert.deepEqual(f.names(), ['w1', 'w2', 'w3', 'w4', 'w5'])
+    assert.match(f.lines.join(''), /BATCH_SIZE lane=rest /)
+  })
+
+test('a higher priority still leads a mixed claim, whichever branch is the kernel one', t => {
+  for (const [low, high] of [
+    [KERNEL, {}],
+    [{}, KERNEL],
+  ] as const) {
+    const rows = [...waiting('w', 2, low), ...waiting('high', 1, { ...high, priority: 'high' })]
+    assert.deepEqual(train(t, rows).names(), ['high1', 'w1', 'w2'])
+  }
+})
+
+test('kernel and other branches share one measured pass rate; critical ones keep their own', t => {
+  const failed = { state: 'failed', status: 'GATE_FAILED', attempts: 1 }
+  const rows = [...landed(8), ...waiting('red', 2, { ...failed, ...KERNEL }), ...waiting('w', 10)]
+  const f = train(t, rows)
+  assert.equal(f.claim().length, 4, 'p = 0.8')
+  assert.match(f.lines.join(''), /BATCH_SIZE lane=rest p=0\.80 samples=10 /)
+  const critical = { priority: 'critical', laneAdmission: null }
+  const p0 = train(t, [...rows, ...waiting('crit', 1, critical)])
+  p0.claim()
+  assert.match(p0.lines.join(''), /BATCH_SIZE lane=critical p=none samples=0 /)
 })
 
 test('a queue file with the removed fields is read without error; the next write drops them', t => {
-  const old = { batchSize: 1, kernelBatchSize: 'broken' }
-  const rows = waiting('w', 8).map((r, i) => ({ ...r, needsDocker: i % 2 === 0 }))
+  const old = {
+    ...{ batchSize: 1, kernelBatchSize: 'broken' },
+    ...{ consecutiveNonKernelSweeps: 2, consecutiveFullSweeps: 'broken' },
+  }
+  const rows = waiting('w', 8).map((r, i) => ({
+    ...{ ...r, needsDocker: i % 2 === 0, nonKernel: i % 2 === 0 },
+    gateLane: ['full', 'scoped', null, 'broken'][i % 4],
+  }))
   const f = train(t, rows, old)
   const before = readFileSync(f.file, 'utf8')
   assert.equal(readQueue(f.file).entries.length, 8)
   assert.equal(readFileSync(f.file, 'utf8'), before, 'a read writes nothing')
   assert.equal(f.claim().length, 8)
   const q = f.stored()
-  assert.ok(!('batchSize' in q) && !('kernelBatchSize' in q))
-  assert.ok(q.entries.every(e => !('needsDocker' in e)))
+  for (const key of Object.keys(old)) assert.ok(!(key in q), key)
+  assert.ok(q.entries.every(e => !('needsDocker' in e) && !('gateLane' in e)))
 })
 
-test('what a claim still keeps apart: isolated tickets, the critical lane, kernel class and gate lane', t => {
+test('what a claim still keeps apart: isolated tickets and the critical lane', t => {
   const unverified = { preEnqueue: { kind: 'unverified', diagnostic: 'timed out' } }
   const failedRow = {
     ...{ cause: { kind: 'repair' }, prevState: 'failed', prevStatus: 'GATE_FAILED' },
@@ -146,22 +177,4 @@ test('what a claim still keeps apart: isolated tickets, the critical lane, kerne
   const critical = { priority: 'critical', laneAdmission: null }
   const p0 = train(t, [...waiting('w', 2), ...waiting('crit', 1, critical)])
   assert.deepEqual(p0.names(), ['crit1', 'w1', 'w2'])
-
-  const classes = train(t, [...waiting('kernel', 2, { nonKernel: false }), ...waiting('w', 2)])
-  assert.deepEqual(
-    [classes.names(), classes.names()],
-    [
-      ['w1', 'w2'],
-      ['kernel1', 'kernel2'],
-    ],
-  )
-  const full = waiting('full', 2, { gateLane: 'full' })
-  const lanes = train(t, [...full, ...waiting('scoped', 2, { gateLane: 'scoped' })])
-  assert.deepEqual(
-    [lanes.names(), lanes.names()],
-    [
-      ['scoped1', 'scoped2'],
-      ['full1', 'full2'],
-    ],
-  )
 })

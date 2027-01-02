@@ -1,7 +1,7 @@
 /**
  * E2L-NORMAL-STARVE a: while a ticket enqueued `critical` is ready, the P0 batch's spare slots (after the criticals,
- * the rider, drum feeders and highs) fill with the oldest lane-compatible `normal`, then `low` tickets
- * (merge-train-priority.mts selectPriorityBatch `spareFill`), so a steady critical stream never parks the normal lane
+ * the rider, drum feeders and highs) fill with the oldest `normal`, then `low` tickets, kernel branches or not
+ * (merge-train-priority.mts selectPriorityBatch), so a steady critical stream never parks the normal lane
  * for hours. Criticals still lead and keep every slot; the claim line counts the filled normals (`normal_fill=<n>`).
  */
 import { test, type TestContext } from 'node:test'
@@ -37,7 +37,6 @@ type T = {
   priority: string
   enqueuedAt: string
   nonKernel: boolean
-  gateLane?: string
 }
 const ticket = (
   branch: string,
@@ -68,7 +67,7 @@ test('a P0 batch fills its spare slots with the oldest normal tickets after the 
   assert.deepEqual(names(sel.picked), ['c1', 'n1', 'h1', 'n2', 'n3'])
   assert.deepEqual(names(sel.piggybacked), ['n1', 'h1', 'n2', 'n3'])
   assert.match(
-    formatClaimLine(sel.picked, sel, 0),
+    formatClaimLine(sel.picked, sel),
     / lane=critical n=5 \(\+1 high \+3 normal\) rider=n1 normal_fill=2$/,
   )
   // Without a rider-eligible normal older than the high, the highs still precede every filled normal.
@@ -108,50 +107,21 @@ test('normal tickets fill before low tickets; criticals keep every slot', () => 
   const full = selectPriorityBatch(sixCritical, null, 6, NO_BOOST, null)
   assert.deepEqual(names(full.picked), ['c0', 'c1', 'c2', 'c3', 'c4', 'c5'])
   assert.deepEqual(full.piggybacked, [])
-  assert.doesNotMatch(formatClaimLine(full.picked, full, 0), /normal_fill/)
+  assert.doesNotMatch(formatClaimLine(full.picked, full), /normal_fill/)
 })
 
-test('a normal ticket outside the batch lane (kernel class or gate lane) is not added', () => {
-  const ready = [
-    ticket('n-kernel', 1, 'normal', 300, false),
-    ticket('n-fast', 2, 'normal', 250),
-    ticket('c1', 3, 'critical', 10),
-  ]
-  // A non-kernel critical lead: the kernel normal stays queued (the rider is not a filler: unchanged rule).
-  const nonKernelLed = selectPriorityBatch(ready.slice(1), null, 6, NO_BOOST, null)
-  assert.deepEqual(names(nonKernelLed.picked), ['c1', 'n-fast'])
-  const withKernelNormal = selectPriorityBatch(
-    [ticket('h1', 4, 'high', 400), ...ready],
-    null,
-    6,
-    NO_BOOST,
-    null,
-  )
-  assert.deepEqual(names(withKernelNormal.picked), ['c1', 'h1', 'n-fast'])
-  // A kernel critical lead: only kernel normals fill.
-  const kernelLed = selectPriorityBatch(
-    [ticket('h1', 4, 'high', 400), ticket('c-k', 5, 'critical', 5, false), ...ready.slice(0, 2)],
-    null,
-    6,
-    NO_BOOST,
-    null,
-  )
-  assert.deepEqual(names(kernelLed.picked), ['c-k', 'h1', 'n-kernel'])
-  // Gate lane: a FULL critical never carries a scoped filler; unhinted normals ride either.
-  const gated = selectPriorityBatch(
-    [
+test('normal tickets fill the spare slots oldest first, whichever of them or the critical is a kernel one', () => {
+  for (const kernelLed of [true, false]) {
+    const ready = [
       ticket('h1', 4, 'high', 400),
-      { ...ticket('n-scoped', 6, 'normal', 300), gateLane: 'scoped' },
-      ticket('n-plain', 7, 'normal', 200),
-      { ...ticket('n-full', 8, 'normal', 100), gateLane: 'full' },
-      { ...ticket('c1', 3, 'critical', 10), gateLane: 'full' },
-    ],
-    null,
-    6,
-    NO_BOOST,
-    null,
-  )
-  assert.deepEqual(names(gated.picked), ['c1', 'h1', 'n-plain', 'n-full'])
+      ticket('n-kernel', 1, 'normal', 300, false),
+      ticket('n-fast', 2, 'normal', 250),
+      ticket('c1', 3, 'critical', 10, !kernelLed),
+    ]
+    const sel = selectPriorityBatch(ready, null, 6, NO_BOOST, null)
+    assert.deepEqual(names(sel.picked), ['c1', 'h1', 'n-kernel', 'n-fast'])
+    assert.deepEqual(names(sel.piggybacked), ['h1', 'n-kernel', 'n-fast'])
+  }
 })
 
 function tempDir(t: TestContext): string {
@@ -200,6 +170,6 @@ test('dequeueReadyBatch claims the filled normals and logs normal_fill in the cl
   const claimLine = lines.find(l => l.startsWith('merge-train-queue: claimed '))
   assert.match(
     String(claimLine),
-    /lane=critical n=3 \(\+2 normal\) rider=agents\/n1 normal_fill=1 /,
+    /lane=critical n=3 \(\+2 normal\) rider=agents\/n1 normal_fill=1$/m,
   )
 })

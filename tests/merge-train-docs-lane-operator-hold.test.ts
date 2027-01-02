@@ -90,10 +90,7 @@ test('a docs-only fast lane never lands a branch held until another branch lands
   const f = fixture(t)
   // Operator holds x behind y BEFORE x is enqueued (the hold-sweep contract), then x arrives as docs-only.
   setHold(HELD, TARGET, 'land y first', f.file)
-  const r = enqueueBranch(
-    { branch: HELD, sha: SHA, docsOnly: true, gateLane: 'scoped' },
-    { file: f.file },
-  )
+  const r = enqueueBranch({ branch: HELD, sha: SHA, docsOnly: true }, { file: f.file })
   assert.equal(
     r.enqueued,
     true,
@@ -114,7 +111,7 @@ test('a docs-only fast lane never lands a branch held until another branch lands
 
 test('a branch dropped while the fast lane waits for the consumer flock is never landed', async t => {
   const f = fixture(t)
-  enqueueBranch({ branch: HELD, sha: SHA, docsOnly: true, gateLane: 'scoped' }, { file: f.file })
+  enqueueBranch({ branch: HELD, sha: SHA, docsOnly: true }, { file: f.file })
   let probes = 0
   const lane = fastLane(f, {
     // First probe: a batch holds the flock. The operator drops x during the wait; the next probe takes the flock.
