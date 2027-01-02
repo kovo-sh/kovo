@@ -196,11 +196,14 @@ const atMostLow = (impact: CvssV31Impact): CvssV31Impact => (impact === 'H' ? 'L
 
 /**
  * The grade of a write that was only accepted. Some class profiles state full impact whatever the method, but nobody saw this
- * request change or disclose anything, so neither its integrity nor its confidentiality impact is graded above low.
+ * request change, disclose or disrupt anything, so none of its three impacts is graded above low.
  */
 function unwitnessedImpactOf(grade: Tier2VerifiedCvss31): Tier2VerifiedCvss31 {
-  const { C, I } = grade.components
-  const components: CvssV31Components = { ...grade.components, C: atMostLow(C), I: atMostLow(I) }
+  const { C, I, A } = grade.components
+  const components: CvssV31Components = {
+    ...grade.components,
+    ...{ C: atMostLow(C), I: atMostLow(I), A: atMostLow(A) },
+  }
   const score = cvssV31BaseScore(components)
   const vector = cvssV31Vector(components)
   return { ...grade, components, score, vector, severity: cvssV31Severity(score) }

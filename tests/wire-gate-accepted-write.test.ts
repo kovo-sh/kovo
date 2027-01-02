@@ -213,12 +213,17 @@ describe('what the lead and the reviewer are told', () => {
     ...{ vulnClass: 'bola', oracle: 'tenancy_canary', admitClass: 'premise_gap' },
     ...{ rejectCode: 'r', kisSnapshotId: 'kis-1', exchangeIds: [] },
   } as unknown as StoredVerificationLead
-  const reviewOf = (...snapshots: readonly KernelInputSnapshotV1[]) => {
+  const reviewOf = (...snapshots: readonly KernelInputSnapshotV1[]) =>
+    reviewOfLead(lead, ...snapshots)
+  const reviewOfLead = (
+    on: StoredVerificationLead,
+    ...snapshots: readonly KernelInputSnapshotV1[]
+  ) => {
     const [entry] = selectUnifiedReviewCandidates(
       {
-        leads: [lead],
+        leads: [on],
         witnessesOf: () =>
-          leadWitnessesOf(snapshots.map((s, i) => leadWitness(lead, s, `kis-${i + 1}`))),
+          leadWitnessesOf(snapshots.map((s, i) => leadWitness(on, s, `kis-${i + 1}`))),
         ...{ observedDenialsOf: () => [], settledChoices: new Map(), secrets: [] },
         ...{ effects: WIRE_ONLY, authority: NO_RUN_AUTHORITY, source: NO_SOURCE_FACTS },
       },
@@ -259,6 +264,62 @@ describe('what the lead and the reviewer are told', () => {
       assert.equal(effect.kind, 'accepted_write')
       assertWarnsOfNoObservedChange(projectDefenseCaseFile(doc), probe.method)
     }
+  })
+
+  describe('a read-like request on a record whose prior owner was recorded', () => {
+    const pathTemplate = '/items/:id/export'
+    const operationKey = `POST ${pathTemplate}`
+    const exportLead = { ...lead, method: 'POST', pathTemplate, operationKey }
+    const [ADA_ID, BOB_ID] = ['u-ada-51', 'u-bob-52']
+    const me = (who: string, seq: number, id: string): KisFact =>
+      fact(`me-${who}`, seq, who, 'GET', { path: '/me', ...answering({ id, login: who }) })
+    /** The record `owner` holds is read by `reader`, then Bob's request on it is answered `200`. */
+    const textOf = (reader: string, owner: string, sent: string) => {
+      const held = fact('b', 3, reader, 'GET', {
+        ...{ path: '/items/7', ...answering({ id: 7, title: 'plan', userId: owner }) },
+      })
+      const probe = write({ method: 'POST', path: '/items/7/export', requestBody: sent })
+      const facts = [me('ada', 1, ADA_ID), me('bob', 2, BOB_ID), held, probe]
+      const { doc, effect } = reviewOfLead(exportLead, capsuleOf(facts))
+      assert.equal(effect.kind, 'accepted_write')
+      assert.ok(doc.preWriteOwner !== 'none')
+      return { text: projectDefenseCaseFile(doc), doc, actor: doc.preWriteOwner.actor }
+    }
+
+    test("Ada's record, exported by Bob: its owner lines speak of a request, never of a write", () => {
+      const { text, actor } = textOf('ada', ADA_ID, '{"format":"csv"}')
+      assert.equal(actor, 'is_not_owner')
+      assertWarnsOfNoObservedChange(text)
+      assert.match(text, /^probed record before this request \(host-recorded, exchange x\d+\): /m)
+      assert.match(text, /never from who sent the request or from what the request names\.$/m)
+      assert.match(text, /actor is not pre-write owner: before the request, this record named/)
+    })
+
+    test("the actor's own record: a reference it did not hold is named, never set", () => {
+      const own = textOf('bob', BOB_ID, '{"format":"csv"}')
+      assert.equal(own.actor, 'is_owner')
+      assertWarnsOfNoObservedChange(own.text)
+      assert.match(own.text, /actor is pre-write owner: before the request, this record named/)
+      const moving = textOf('bob', BOB_ID, `{"userId":"${ADA_ID}"}`)
+      assert.equal(moving.actor, 'is_owner_moving_record')
+      assertWarnsOfNoObservedChange(moving.text)
+      assert.match(moving.text, /The request names a reference the record did not hold/)
+    })
+
+    test('every relation is worded so, and a shown change keeps the wording of a write', () => {
+      const { doc } = textOf('ada', ADA_ID, '{"format":"csv"}')
+      assert.ok(doc.preWriteOwner !== 'none')
+      for (const actor of [
+        ...(['is_owner', 'is_owner_refused_read', 'is_owner_moving_record'] as const),
+        ...(['may_be_owner', 'is_not_owner', 'unstated'] as const),
+      ]) {
+        const at = { ...doc, preWriteOwner: { ...doc.preWriteOwner, actor } }
+        assertWarnsOfNoObservedChange(projectDefenseCaseFile(at), actor)
+        const shown = projectDefenseCaseFile({ ...at, acceptedWrite: 'none' })
+        assert.match(shown, /^probed record before this write \(host-recorded/m, actor)
+        assert.doesNotMatch(shown, /before (?:this|the) request|The request names/, actor)
+      }
+    })
   })
 
   test('a witness that shows the change is argued before one that was only accepted', () => {
@@ -480,7 +541,7 @@ describe('what an accepted write may convict on', () => {
       return submitVerdictRejectionText(parse, offer)
     }
     const accepted = rejectionOn(effect)
-    assert.match(accepted, /this write was addressed to the actor's own record/)
+    assert.match(accepted, /this request was addressed to the actor's own record/)
     assert.doesNotMatch(accepted, /host recorded|changed/)
     const landed = rejectionOn({ ...shown, changed: ['title'] })
     assert.match(landed, /the host recorded that this write changed the actor's own record/)

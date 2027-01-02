@@ -9,13 +9,13 @@ import { tier2CvssOf, type JudgedAttempt } from '../../src/server/verify/tier2-c
 export const NO_OBSERVED_CHANGE =
   /^answer with no observed change \(host-recorded\): x\d+ \(probe\) was answered 2\d\d; no recorded exchange shows that server state changed, and the host does not know whether this endpoint mutates server state\.$/m
 
-/** The case file states no write and no change, only what the host does not know. */
+/** The case file calls the request no write and states no change, only what the host does not know. */
 export function assertWarnsOfNoObservedChange(caseFile: string, hint = ''): void {
   assert.match(caseFile, NO_OBSERVED_CHANGE, hint)
-  assert.doesNotMatch(caseFile, /accepted write|confirmed write/, hint)
+  assert.doesNotMatch(caseFile, /accepted write|confirmed write|\b(?:this|the) write\b/i, hint)
 }
 
-/** Whatever data class its reviewer attested, the grade claims neither high integrity nor high confidentiality impact. */
+/** Whatever data class its reviewer attested, the grade claims no high impact of any kind. */
 export function assertNoHighImpact(
   attempt: Omit<JudgedAttempt, 'effectDataClass'>,
   hint = '',
@@ -26,6 +26,7 @@ export function assertNoHighImpact(
     assert.ok(grade !== null, `${hint}: ${attempt.vulnClass} has no grade`)
     assert.notEqual(grade.components.I, 'H', `${hint}: ${attempt.vulnClass} ${grade.vector}`)
     assert.notEqual(grade.components.C, 'H', `${hint}: ${attempt.vulnClass} ${grade.vector}`)
-    assert.doesNotMatch(grade.vector, /\/[CI]:H/, hint)
+    assert.notEqual(grade.components.A, 'H', `${hint}: ${attempt.vulnClass} ${grade.vector}`)
+    assert.doesNotMatch(grade.vector, /\/[CIA]:H/, hint)
   }
 }

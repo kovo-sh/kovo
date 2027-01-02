@@ -106,7 +106,7 @@ function ownRecordFactOf(owner: WrittenRecordOwner): string {
     case 'actor':
       return "the host recorded that this write changed the actor's own record"
     case 'actor_addressed':
-      return "this write was addressed to the actor's own record"
+      return "this request was addressed to the actor's own record"
     case 'not_settled_as_actor':
       throw new Error('a finding on a record not settled as the actor owes no defect class')
     default:
