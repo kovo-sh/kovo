@@ -10,10 +10,10 @@ import { CliError } from './util.mjs'
  * @typedef {import('./model-in-use.mjs').SavedModel} SavedModel
  */
 
-/** Is this the model that setup itself adds for a key of its provider, in whatever region? @param {SavedModel} model */
+/** Is this a model that setup itself adds for a key of its provider, in whatever region? @param {SavedModel} model */
 export function isOwn(model) {
   const place = placeOfModel(model)
-  return place !== null && model.model === modelProfile(place).model
+  return place !== null && [modelProfile(place).model, newestAt(place)?.model].includes(model.model)
 }
 
 /** @template {KeyState} S @param {S} state @param {ModelPlace['provider']} provider @param {string} profileId @returns {S} */
@@ -58,15 +58,18 @@ export function modelInUse(saved, state) {
 }
 
 /**
- * What the server saves for a new key at `place`: the newest model when it has no other one yet, or when that is the model of the key
- * before; else the one of always.
- * @param {readonly SavedModel[]} saved @param {ModelPlace} place @param {KeyState} state
+ * What the server saves for a new key at `place`: the newest model when it has none at all yet, or when the one that setup added there
+ * before is that; else the one of always.
+ * @param {readonly SavedModel[]} saved without the new one @param {ModelPlace} place @param {KeyState} state before the key step
  */
 export function profileForKey(saved, place, state) {
   const newest = newestAt(place)
-  const isNewest = (/** @type {SavedModel | undefined} */ model) => model?.model === newest?.model
-  const known = saved.find(({ id }) => id === knownProfile(state, place.provider))
-  return { ...modelProfile(place), ...(newest !== null && (isNewest(known) || saved.every(isNewest)) ? newest : {}) }
+  const own = saved.filter(model => placeOfModel(model)?.provider === place.provider && isOwn(model))
+  const known = own.find(({ id }) => id === knownProfile(state, place.provider))
+  const counts = known?.enabled ? [known] : own.filter(model => model.enabled || model === known)
+  const before = counts.length > 0 ? counts : own
+  const isNewest = saved.length === 0 || (before.length > 0 && before.every(({ model }) => model === newest?.model))
+  return { ...modelProfile(place), ...(isNewest ? newest : {}) }
 }
 
 /**

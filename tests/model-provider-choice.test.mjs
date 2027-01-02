@@ -986,6 +986,109 @@ test('away to another provider and back without a new key: the newest model agai
   assert.deepEqual(pricesOf(h.find(h.own)), [0.15, 0.003, 0.6])
 })
 
+const KIMI = { name: 'Mine', model: 'moonshotai/kimi-k2' }
+const added = (h, ...known) => h.all().find(({ id }) => !known.includes(id))
+
+test('--reset and a new key, without a model of the user', async t => {
+  const h = await withModelServer(t)
+  const { model } = h.find(h.own)
+  await h.edit(h.own, { region: 'eu' })
+  await h.run(['--reset', '--app-current'])
+  done(await h.pipe(NEXT))
+  const next = added(h, h.own)
+  assert.deepEqual([h.find(h.own).enabled, next.model, next.region], [false, model, 'eu'])
+})
+
+test('--reset and a new key, with one model of the user: the old key is switched off', async t => {
+  const h = await withModelServer(t)
+  const mine = await h.add(h.own, KIMI)
+  await h.run(['--reset', '--app-current'])
+  const out = await h.pipe(NEXT)
+  done(out)
+  assert.equal(h.find(h.own).enabled, false, out.data.message)
+  assert.equal(h.find(mine).enabled, true)
+})
+
+test('--reset and a new key, with one model of the user: the AI model stays the same', async t => {
+  const h = await withModelServer(t)
+  const { model } = h.find(h.own)
+  const mine = await h.add(h.own, KIMI)
+  await h.run(['--reset', '--app-current'])
+  done(await h.pipe(NEXT))
+  assert.equal(added(h, h.own, mine).model, model)
+})
+
+test('--reset and a new key, with a model of the user ranked first: the limit to the EU holds', async t => {
+  const h = await withModelServer(t)
+  await h.edit(h.own, { region: 'eu' })
+  const mine = await h.add(h.own, { ...KIMI, priority: 900 })
+  await h.run(['--reset', '--app-current'])
+  const out = await h.pipe(NEXT)
+  done(out)
+  assert.equal(added(h, h.own, mine).region, 'eu', out.data.message)
+})
+
+test('--reset, another provider and back without a key: the model of setup, not the one of the user', async t => {
+  const h = await withModelServer(t)
+  await h.add(h.own, { ...KIMI, priority: 900 })
+  await h.run(['--reset', '--app-current'])
+  done(await h.pipe(THIRD, ...DEEPINFRA))
+  done(await h.run(['--model-provider', 'openrouter']))
+  assert.deepEqual(
+    h.on().map(({ id }) => id),
+    [h.own],
+  )
+})
+
+test('reinstall while the key is refused and a model of the user works: the next key switches the refused one off', async t => {
+  const h = await withModelServer(t)
+  const mine = await h.add(h.own, { ...KIMI, key: THIRD })
+  h.loseKey(h.own)
+  resetKeepingAnswers(h.home, Date.now(), false)
+  done(await h.run(['--app-current']))
+  assert.equal(h.state().steps.model_key.details.profileId, mine)
+  const out = await h.pipe(NEXT)
+  assert.equal(h.find(h.own).enabled, false, out.data.message)
+})
+
+test('the user has gone over to 1017 in the dashboard: a new key keeps that, and takes its place', async t => {
+  const h = await withModelServer(t)
+  const model = 'deepseek/deepseek-v4.1-flash-1017'
+  const mine = await h.add(h.own, { name: 'Mine', model })
+  h.toggle(h.own, false)
+  done(await h.pipe(NEXT))
+  assert.deepEqual(
+    h.on().map(one => one.model),
+    [model],
+  )
+  assert.equal(h.find(mine).enabled, false)
+})
+
+test('the user deletes the model of setup and adds the same one again: the next key keeps it, and takes its place', async t => {
+  const h = await withModelServer(t)
+  const { model } = h.find(h.own)
+  await h.add(h.own, KIMI)
+  const again = await h.add(h.own, { name: 'Again' })
+  h.remove(h.own)
+  done(await h.pipe(NEXT))
+  const [next] = h.on().filter(one => one.model !== KIMI.model)
+  assert.deepEqual([next.model, h.find(again).enabled], [model, false])
+})
+
+test('set up by an older Kovo, with the newest model added by the user: a new key changes nothing but the key of 1017', async t => {
+  for (const isOff of [false, true]) {
+    const h = await withModelServer(t)
+    await h.edit(h.own, { model: `${FLASH}1017`, region: 'eu' })
+    const mine = await h.add(h.own, { name: 'Mine', model: `${FLASH}1214`, priority: 900 })
+    if (isOff) h.toggle(h.own, false)
+    const before = h.find(mine)
+    done(await h.pipe(NEXT))
+    const next = added(h, h.own, mine)
+    assert.deepEqual([next.model, next.region, next.enabled], [`${FLASH}1017`, 'eu', true])
+    assert.deepEqual([h.find(mine), h.find(h.own).enabled], [before, false])
+  }
+})
+
 test('after a reinstall, and after a no to the kept key, a new key keeps the region of the model before', async t => {
   for (const no of [false, true]) {
     const h = await withModelServer(t)
