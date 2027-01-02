@@ -27,6 +27,8 @@ import {
   type ForkLaunchSettled,
 } from '../runtime/lab/lab-fork-launch-pipeline.ts'
 import type { CloneRestoreStepMs } from '../runtime/lab/vm/vm-clone-materializer.ts'
+import type { ImageStage } from '../runtime/lab/vm/vm-image-stage.ts'
+import type { TemplateCaptureStepMs } from '../runtime/lab/vm/vm-template-builder.ts'
 
 const OPAQUE_S0_FROZEN = 'lab.fork.opaque_s0_frozen'
 const OPAQUE_SIBLING_READY = 'lab.fork.opaque_sibling_ready'
@@ -55,6 +57,9 @@ type VmTemplateCaptured = {
   readonly digest: string
   readonly ramBytes: number
   readonly captureMs: number
+  readonly stepMs: TemplateCaptureStepMs
+  /** One entry per image staged into the guest, in order. */
+  readonly imageStages: readonly ImageStage[]
 }
 type VmCloneServed = {
   readonly runId: string
@@ -176,8 +181,8 @@ export function recordRunForkLaunches(
       VM_TEMPLATE_CAPTURED,
       VM_TEMPLATE_CAPTURED,
       'VM template captured.',
-      ({ templateId, storage, digest, ramBytes, captureMs }) => ({
-        ...{ templateId, storage, digest, ramBytes, captureMs },
+      ({ templateId, storage, digest, ramBytes, captureMs, stepMs, imageStages }) => ({
+        ...{ templateId, storage, digest, ramBytes, captureMs, stepMs, imageStages },
       }),
     ),
     record<VmCloneServed>(
