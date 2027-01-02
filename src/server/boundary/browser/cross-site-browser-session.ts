@@ -214,6 +214,12 @@ export async function openCrossSiteLiveOrigin(
     if (persona !== null && seeds.length === 0)
       throw new Error(nothingSeedable('cross_site_no_seedable_cookies', dropped))
     const sessionCookies = attestedCrossSiteCookies(cookies, sessionKey)
+    if (seeds.length > 0 && sessionCookies.length === 0)
+      throw new Error(
+        `cross_site_cookie_samesite_unattested: the host saw no Set-Cookie that issued ` +
+          `${seeds.map(s => s.name).join(', ')} of "${persona}", so their SameSite is unknown. ` +
+          'A cross-site page opens only as a user whose cookies the host saw issued; do not retry as this one',
+      )
     const channel = persona === null ? null : openCrossSiteChannel(grant, persona)
     const session = await openCrossSiteOriginPage({
       ...{ browser, server, grant, persona, seeds, sessionCookies, sessionKey },

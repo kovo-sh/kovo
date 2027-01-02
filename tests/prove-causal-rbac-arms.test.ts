@@ -85,6 +85,7 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
       ...gap(pivot),
       confirmed: true,
       reasonCode: 'kernel_confirmed',
+      receipt: { decidingExchangeId: 'x1' },
     }
     assert.equal(retargetPeerTenancy(confirmed, cases[0]!.mints, count).kind, 'settled')
   })

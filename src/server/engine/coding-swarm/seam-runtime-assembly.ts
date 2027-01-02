@@ -579,8 +579,12 @@ export function createSeamTranscript(
   let turnsCommitted = 0
   let closed = false
   const secrets = st.seam.transcript?.secrets ?? []
-  const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
-  const clean = (text: string): string => redactWithMatcher(text, matcher)
+  // Compiled per use (cached while the list is unchanged): a login made during the run adds its secrets to the list.
+  const clean = (text: string): string =>
+    redactWithMatcher(
+      text,
+      secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined,
+    )
   /** Exact + heuristic scrub of every turn string: `onTurn` observers get the same scrubbed record the writer persists. */
   const sanitize = (record: Option7TurnRecord): Option7TurnRecord => ({
     ...record,

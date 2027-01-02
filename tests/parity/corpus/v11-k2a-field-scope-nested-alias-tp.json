@@ -151,6 +151,23 @@
       "requestJson": {
         "query": "query Emp { employee(id: \"emp-42\") { id __typename name salary } }"
       }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"Sign in first\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestJson": {
+        "query": "query Team { team(id: \"t-1\") { id members { id __typename pay: salary } } }"
+      }
     }
   ],
   "replaySpec": {

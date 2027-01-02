@@ -24,6 +24,10 @@ import {
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
 import { deleteModelProviderSentence } from '../src/components/settings/delete-model-copy.ts'
+import {
+  providerAccountIdText,
+  readProviderAccountId,
+} from '../src/server/core/ids/provider-account-id.ts'
 import { Store } from '../src/server/store.ts'
 
 const E1 = 'https://api.provider-a.example/v1'
@@ -63,7 +67,7 @@ const model = (name: string, extra: Record<string, unknown> = {}) => ({
 const credentialFile = (dir: string, id: string) => join(dir, 'credentials', id)
 
 function providerCredentialId(storage: Store, providerId: string): string {
-  const row = storage.modelProviderRows.find(providerId)
+  const row = storage.modelProviderRows.find(readProviderAccountId(providerId))
   assert.ok(row)
   return row.credentialId
 }
@@ -174,7 +178,8 @@ const LEGACY: readonly LegacyProfile[] = [
 ]
 
 function profileProviders(storage: Store): Map<string, string> {
-  return new Map(storage.modelProfileRows.list().map(row => [row.id, row.providerId]))
+  const rows = storage.modelProfileRows.list()
+  return new Map(rows.map(row => [row.id, providerAccountIdText(row.providerId)]))
 }
 
 test('v15 groups legacy profiles into providers by endpoint, protocol and key bytes, then sweeps duplicate keys', t => {
@@ -192,7 +197,7 @@ test('v15 groups legacy profiles into providers by endpoint, protocol and key by
   assert.equal(new Set(byProfile.values()).size, 4)
   assert.equal(storage.modelProviderRows.list().length, 4)
 
-  const shared = storage.modelProviderRows.find(byProfile.get('a')!)!
+  const shared = storage.modelProviderRows.find(readProviderAccountId(byProfile.get('a')!))!
   assert.equal(
     shared.credentialId,
     'model-legacy-b',
@@ -415,7 +420,7 @@ test('a provider update keeps its key, but moving endpoint or protocol needs a n
     ).kind,
     'rotated',
   )
-  assert.equal(storage.modelProviderRows.find(providerId)?.endpoint, E2)
+  assert.equal(storage.modelProviderRows.find(readProviderAccountId(providerId))?.endpoint, E2)
 })
 
 // --- Endpoint + key convenience path ------------------------------------------------------------------------------
@@ -526,7 +531,8 @@ test('a model-save rotation re-reads the provider row inside the transaction', a
   })
   const existing = storage.modelProfileRows.find(saved.id)
   // The plan snapshots the provider row; another save rotates the key before this one commits (the `await` gap).
-  const plan = planModelProvider(storage, { kind: 'rotate', providerId, key: K3 }, existing)
+  const ref = { kind: 'rotate', providerId: readProviderAccountId(providerId), key: K3 } as const
+  const plan = planModelProvider(storage, ref, existing)
   assert.equal(plan.kind, 'rotate')
   const snapshotCredential = providerCredentialId(storage, providerId)
   rotateModelProviderKey({ providerId, key: K2 }, storage)

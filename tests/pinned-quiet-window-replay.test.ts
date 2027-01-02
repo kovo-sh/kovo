@@ -134,6 +134,7 @@ describe('FP-2 pinned rate-limit proof: Round 2 replay', () => {
       confirmed: true,
       pathTemplate: '/api/items',
       reasonCode: 'kernel_confirmed:synthetic',
+      receipt: { decidingExchangeId: 'x1' },
     }
     const timedOut: RoundExecutionResult = {
       confirmed: false,

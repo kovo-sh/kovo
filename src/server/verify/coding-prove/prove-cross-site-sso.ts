@@ -48,6 +48,7 @@ import {
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
+import type { DecidingRequest } from './settlement-result.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserSso } from '../../kernel/index.ts'
 
@@ -73,9 +74,23 @@ export interface SsoJudgedOutcome {
   readonly judgement: CrossSiteSsoJudgement
   readonly path: string | null
   readonly exchangeIds: readonly string[]
-  /** The request the finding names when no cited exchange is it (`null`: a cited exchange is). */
-  readonly navigatedTarget: ProofNavigatedTarget | null
+  /** The request the finding names: a cited exchange, or the one Chromium sent. */
+  readonly deciding: Extract<
+    DecidingRequest,
+    { readonly decidingExchangeId: string } | { readonly navigatedTarget: ProofNavigatedTarget }
+  >
+  /** The 3A attempts refused for their baseline alone, in judging order (`[]`: 3B, or one baseline leaked the canary). */
+  readonly refusedBaselines: readonly LeakAttempt[]
 }
+/** One judged 3A input, and its recorded exchanges: baseline, redemption, then the follow-up's baseline and the follow-up. */
+export type LeakAttempt = Pick<SsoJudgedOutcome, 'path' | 'exchangeIds'> & {
+  readonly input: SsoCredentialLeakInput
+}
+
+const judgementOf = (v: ReturnType<typeof evaluateBrowserSso>): CrossSiteSsoJudgement => ({
+  ...{ oracle: v.oracle, vulnClass: v.vulnClass, reasonCode: v.reasonCode, reason: v.reason },
+  ...(v.confirmed ? { confirmed: v.confirmed, witness: v } : { confirmed: v.confirmed }),
+})
 
 /**
  * Every candidate is kept: the extracted text is already bounded by the registered byte ceilings of its source
@@ -425,6 +440,7 @@ export function judgeCrossSiteSso3A(
   let leakVeto: SsoJudgedOutcome | null = null
   let firstRejection: SsoJudgedOutcome | null = null
   const rejectCodes = new Set<string>()
+  const refusedBaselines: LeakAttempt[] = []
   const judgedReceipts = new Set<string>()
 
   for (const receipt of receipts) {
@@ -469,23 +485,18 @@ export function judgeCrossSiteSso3A(
             }
             const v = judge(() => evaluateBrowserSso(input))
             const outcome: SsoJudgedOutcome = {
-              judgement: {
-                oracle: v.oracle,
-                vulnClass: v.vulnClass,
-                ...(v.confirmed
-                  ? { confirmed: v.confirmed, witness: v }
-                  : { confirmed: v.confirmed }),
-                reasonCode: v.reasonCode,
-                reason: v.reason,
-              },
+              judgement: judgementOf(v),
               path: redeemUrl?.pathname ?? null,
               exchangeIds: [
                 baseline.recorded.exchangeId,
                 redeem.recorded.exchangeId,
                 ...exchangeIds,
               ],
-              navigatedTarget: null,
+              deciding: { decidingExchangeId: redeem.recorded.exchangeId },
+              refusedBaselines: [],
             }
+            if (v.reasonCode === 'sso_baseline_invalid')
+              refusedBaselines.push({ ...outcome, input })
             if (v.reasonCode === 'sso_baseline_leaks_canary') {
               leaked = true
               leakVeto ??= outcome
@@ -512,7 +523,8 @@ export function judgeCrossSiteSso3A(
       }
     }
   }
-  return rejectionOf(leakVeto ?? firstRejection, rejectCodes)
+  const cited = rejectionOf(leakVeto ?? firstRejection, rejectCodes)
+  return cited === null || leakVeto !== null ? cited : { ...cited, refusedBaselines }
 }
 
 /**
@@ -770,15 +782,8 @@ export function judgeCrossSiteSso3B(
               }
               const v = judge(() => evaluateBrowserSso(input))
               const outcome: SsoJudgedOutcome = {
-                judgement: {
-                  oracle: v.oracle,
-                  vulnClass: v.vulnClass,
-                  ...(v.confirmed
-                    ? { confirmed: v.confirmed, witness: v }
-                    : { confirmed: v.confirmed }),
-                  reasonCode: v.reasonCode,
-                  reason: v.reason,
-                },
+                judgement: judgementOf(v),
+                refusedBaselines: [],
                 path: cbUrl?.pathname ?? null,
                 ...callbackCitationOf(attacker.minter, state.exchanges, canary, ownerPage, cb),
               }

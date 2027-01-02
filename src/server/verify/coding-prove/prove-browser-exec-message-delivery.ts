@@ -58,6 +58,7 @@ import {
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { inferPathTemplate, type RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import type { ConfirmedRoundReceipt } from './settlement-result.ts'
 
 /** The arming of one round's message delivery: no Mode-2 execution, a named host gap, or the kernel request. */
 export type CrossSiteMessageDelivery =
@@ -66,7 +67,7 @@ export type CrossSiteMessageDelivery =
   | {
       readonly kind: 'armed'
       readonly request: BrowserExecCausalRequest
-      readonly receipt: Readonly<Record<string, unknown>>
+      readonly receipt: ConfirmedRoundReceipt
     }
 
 /** One sealed page's facts: its CDP exchanges (ledger rows), receipts, verified callbacks and binding calls. */

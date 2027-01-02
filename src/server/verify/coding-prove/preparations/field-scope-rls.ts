@@ -11,6 +11,13 @@ export const prepare: ArmPrepare<FieldScopeEvidence> = async ctx => {
   const disclosure = await prepareSensitiveDisclosureVariant(ctx)
   if (disclosure !== null) return { kind: 'ready', evidence: { kind: 'disclosure', disclosure } }
   const probe = fieldScopeAnonProbeOf(ctx)
-  if (probe !== null) await armPlannedAnonReplay(ctx.core, ctx.state, ctx.input, probe)
+  // The kernel credits only the probe's own request, so the replay keeps every mint the probe sent.
+  if (probe !== null)
+    await armPlannedAnonReplay(ctx.core, ctx.state, ctx.input, probe, {
+      placement: 'any',
+      keepSecrets: ctx.state.canaries
+        .filter(c => probe.usedHandles.includes(c.handle))
+        .map(c => c.plaintext),
+    })
   return { kind: 'ready', evidence: { kind: 'transcript' } }
 }

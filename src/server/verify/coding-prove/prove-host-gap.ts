@@ -73,6 +73,11 @@ import {
 } from './prove-round-state.ts'
 import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { crossSiteRedirectOf } from './prove-cross-site-settlement.ts'
+import {
+  crossSiteRedirectProbeOf,
+  type CrossSiteRedirect,
+} from '../replay/kis-cross-site-redirect-codec.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { isMultiStepAuthRound } from './projector/builders/auth-state-machine.ts'
 import {
@@ -305,6 +310,13 @@ const claimSharersOf = (
     ? witness.rejects.filter(r => claimOf(r.oracle) === claim).length
     : 1
 
+/**
+ * The framed load of the control browser, which carries no persona of its own: its round stayed open only because the host
+ * attests that browser as signed out and its request as credential-free, so it is an anonymous control.
+ */
+const signedOutLoadOf = (redirect: CrossSiteRedirect | null): string | null =>
+  redirect?.oracle === 'browser_clickjacking' ? redirect.redirected.exchangeId : null
+
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
@@ -318,7 +330,7 @@ function hostGapOf(
       ? recordedWireOf(core, state, round)
       : documentLoadWireOf(core, state)
   if (wire === null) return null
-  const { probe, hops } = wire
+  const { hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
   const claimOf = (oracle: string) => roundClaimOf(state, input, oracle)
   const policy = openPolicyOf(core, state, called, result)
@@ -330,6 +342,11 @@ function hostGapOf(
   // The sealed claim is one capsule, whichever of its modes settled it.
   if (sealed.reasonCode === EFFECT_POLICY_OPEN && openClaims.includes(claim) && shared > 1)
     core.onCounter?.('coding_prove.universal.authz_kis_deduped', shared - 1)
+  // A cross-site claim is its own recording: its probe is the exchange that recording rests on, never a readback.
+  const isSoleOpenClaim =
+    sealed.reasonCode === EFFECT_POLICY_OPEN && openClaims.length === 1 && openClaims[0] === claim
+  const redirect = isSoleOpenClaim ? crossSiteRedirectOf(core, state, sealed.called) : null
+  const probe = redirect === null ? wire.probe : crossSiteRedirectProbeOf(redirect)
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
   const probed = wire.facts.find(f => f.exchangeId === probe)
@@ -354,13 +371,18 @@ function hostGapOf(
       before: slot('beforeRead'),
       after: slot('afterRead'),
       privilegedControl: slot('privilegedControl'),
-      anonControls: others.filter(h => h.anonymous).map(h => h.exchangeId),
+      anonControls: others
+        .filter(h => h.anonymous || h.exchangeId === signedOutLoadOf(redirect))
+        .map(h => h.exchangeId),
       controls: others.filter(h => h.roleTag === 'control').map(h => h.exchangeId),
       transcript: hops.map(h => h.exchangeId),
       priorRunGrants: wire.priorRunGrants,
     },
     canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null, core.personaMap)),
-    custody: probed === undefined ? custody : withProbeMint(core, state, custody, probed),
+    custody: {
+      ...(probed === undefined ? custody : withProbeMint(core, state, custody, probed)),
+      ...(redirect === null ? {} : { crossSiteRedirect: redirect }),
+    },
   }
 }
 

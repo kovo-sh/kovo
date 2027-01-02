@@ -206,7 +206,11 @@ describe('the id both handles state', () => {
   })
 
   test('the actor’s own account is never shown as another party', () => {
-    assert.deepEqual(namedFor(TOKEN).named, [])
+    // Nobody else is named, so the one other account of the run is shown, tied to nothing.
+    assert.deepEqual(
+      namedFor(TOKEN).named.map(n => [n.persona, n.relation, n.references]),
+      [[PEER, 'none_recorded', []]],
+    )
   })
 
   test('two accounts that state one id name nobody', () => {
@@ -216,7 +220,12 @@ describe('the id both handles state', () => {
       const ids = new Map(handles.map(handle => [handle, new Set([ADA_ID])]))
       return ownerIdentityFactsOf(snapshot, probe, references, ids, snapshot.facts, [])
     }
-    assert.equal(statedBy(SESSION, TOKEN).length, 1)
-    assert.deepEqual(statedBy(SESSION, PEER), [])
+    const relationsOf = (...handles: readonly string[]) =>
+      statedBy(...handles).map(n => [n.persona, n.relation, n.references])
+    assert.deepEqual(relationsOf(SESSION, TOKEN), [[SESSION, 'referenced', references]])
+    assert.deepEqual(relationsOf(SESSION, PEER), [
+      [SESSION, 'none_recorded', []],
+      [PEER, 'none_recorded', []],
+    ])
   })
 })

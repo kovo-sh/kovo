@@ -94,7 +94,7 @@ test(
     const among = 'control: Docker lists it among those that run'
     assert.deepEqual(listed, { status: 'fulfilled', value: true }, among)
     for (const command of checks(home, crashes.project, docker)) {
-      const value = { checked: true, active: [] }
+      const value = { checked: true, active: [], kept: [] }
       assert.deepEqual(await whileItWaits(command), { status: 'fulfilled', value })
     }
     for (const command of checks(home, slow.project, docker))

@@ -85,7 +85,12 @@ function queueOf(t: TestContext, results: readonly PreEnqueueResult[]) {
   const file = join(dir, 'merge-train-queue.json')
   const branches = results.map((r, i) => {
     const branch = `agents/t${i}`
-    recordPreEnqueueVerdict(dir, { branch, sha: shaOf(i + 1), result: r })
+    recordPreEnqueueVerdict(dir, {
+      branch,
+      sha: shaOf(i + 1),
+      result: r,
+      askedAt: new Date().toISOString(),
+    })
     const now = () => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()
     q.enqueueBranch({ branch, sha: shaOf(i + 1), nonKernel: true }, { file, now })
     return branch
@@ -169,7 +174,7 @@ test('re-checks run by queue priority, then oldest first, whatever the list orde
     const ticket = { branch: `agents/${name}`, sha: shaOf(minute + 1), nonKernel: true, priority }
     // An operator reason other than main-red: a critical ticket the emergency lane leaves to the re-check.
     const reason = priority === 'critical' ? { criticalReason: 'merge-infra' } : {}
-    recordPreEnqueueVerdict(dirname(file), { ...ticket, result: NO_HOST })
+    recordPreEnqueueVerdict(dirname(file), { ...ticket, result: NO_HOST, askedAt: now() })
     q.enqueueBranch({ ...ticket, ...reason }, { file, now })
   }
   enqueue('low-old', 'low', 0)
@@ -209,7 +214,7 @@ test('a ticket whose container suites alone gave way is never re-checked, and a 
   const sha = shaOf(9)
   const branch = 'agents/red'
   for (const result of [{ ...FAIL, testedMain: MAIN }, CONTAINERS_LEFT])
-    recordPreEnqueueVerdict(dir, { branch, sha, result })
+    recordPreEnqueueVerdict(dir, { branch, sha, result, askedAt: new Date().toISOString() })
   const row = join(dir, 'pre-enqueue-verdicts', `${encodeURIComponent(branch)}@${sha}.json`)
   const { verdict, ...rest } = JSON.parse(readFileSync(row, 'utf8'))
   assert.equal(verdict.kind, 'failed')
@@ -230,10 +235,15 @@ const recheck = (file: string, result: PreEnqueueResult, lines: string[] = []) =
     ...{ say: (l: string) => void lines.push(l), check: () => result },
   })
 
-test('a container failure outlives checks that gave way and new heads; a passed check closes it', async t => {
+test('a container failure outlives checks that gave way, new heads and the pass of another head', async t => {
   const { dir, file } = queueOf(t, [])
   const record = (i: number, result: PreEnqueueResult) =>
-    recordPreEnqueueVerdict(dir, { branch: X, sha: shaOf(i), result })
+    recordPreEnqueueVerdict(dir, {
+      branch: X,
+      sha: shaOf(i),
+      result,
+      askedAt: new Date().toISOString(),
+    })
   const enqueue = (i: number) => {
     q.enqueueBranch({ branch: X, sha: shaOf(i), nonKernel: true }, { file })
     return factOf(file, X)
@@ -258,15 +268,25 @@ test('a container failure outlives checks that gave way and new heads; a passed 
   assert.equal(factOf(file, X), 'unverified')
   assert.equal((await recheck(file, PASS)).verified, 1)
   record(4, CONTAINERS_LEFT)
-  assert.equal(enqueue(4), 'containers_left', 'its containers passed once')
+  assert.equal(enqueue(4), 'unverified', 'head 3 passed, this one did not')
 })
 
-test('a container failure closes with a landing or a drop after it; one that cannot be read stands', t => {
+test('no landing or drop closes a container failure; one that cannot be read stands', t => {
   const fact = (then: (dir: string, file: string) => void) => {
     const { dir, file } = queueOf(t, [])
-    recordPreEnqueueVerdict(dir, { branch: X, sha: shaOf(1), result: DOCKER_FAIL })
+    recordPreEnqueueVerdict(dir, {
+      branch: X,
+      sha: shaOf(1),
+      result: DOCKER_FAIL,
+      askedAt: new Date().toISOString(),
+    })
     then(dir, file)
-    recordPreEnqueueVerdict(dir, { branch: X, sha: shaOf(2), result: CONTAINERS_LEFT })
+    recordPreEnqueueVerdict(dir, {
+      branch: X,
+      sha: shaOf(2),
+      result: CONTAINERS_LEFT,
+      askedAt: new Date().toISOString(),
+    })
     const standing = preEnqueueStanding(dir, X, shaOf(2))
     return standing.kind === 'admitted' && standing.fact.kind
   }
@@ -278,11 +298,11 @@ test('a container failure closes with a landing or a drop after it; one that can
     fact(() => {}),
     'unverified',
   )
-  assert.equal(fact(landed(new Date(Date.now() + 60_000).toISOString())), 'containers_left')
+  assert.equal(fact(landed(new Date(Date.now() + 60_000).toISOString())), 'unverified')
   assert.equal(fact(landed('2026-01-01T00:00:00.000Z')), 'unverified', 'it landed before')
   assert.equal(
     fact((_dir, file) => q.dropBranch(X, 'not needed', file)),
-    'containers_left',
+    'unverified',
   )
   const damaged = (dir: string) => {
     const at = join(dir, 'pre-enqueue-open-container-failures')
@@ -297,7 +317,12 @@ test('after a gate failure of an earlier head, containers that gave way stay unv
     const { dir, file } = queueOf(t, [PASS])
     const branch = 'agents/t0'
     const enqueue = (i: number, result: PreEnqueueResult) => {
-      recordPreEnqueueVerdict(dir, { branch, sha: shaOf(i), result })
+      recordPreEnqueueVerdict(dir, {
+        branch,
+        sha: shaOf(i),
+        result,
+        askedAt: new Date().toISOString(),
+      })
       q.enqueueBranch({ branch, sha: shaOf(i), nonKernel: true }, { file })
       return factOf(file, branch)
     }
@@ -488,8 +513,18 @@ function supersededFixture(t: TestContext, oldHead: PreEnqueueResult) {
     claimed.map((e: Entry) => e.branch),
     [a],
   )
-  recordPreEnqueueVerdict(dir, { branch: 'agents/b', sha: shaOf(9), result: PASS })
-  recordPreEnqueueVerdict(dir, { branch: a, sha: shaOf(8), result: PASS })
+  recordPreEnqueueVerdict(dir, {
+    branch: 'agents/b',
+    sha: shaOf(9),
+    result: PASS,
+    askedAt: new Date().toISOString(),
+  })
+  recordPreEnqueueVerdict(dir, {
+    branch: a,
+    sha: shaOf(8),
+    result: PASS,
+    askedAt: new Date().toISOString(),
+  })
   q.enqueueBranch({ branch: 'agents/b', sha: shaOf(9), nonKernel: true }, { file })
   assert.equal(
     q.enqueueBranch({ branch: a, sha: shaOf(8), nonKernel: true }, { file }).enqueued,

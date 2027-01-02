@@ -8,22 +8,12 @@
  * (a type error says nothing about the tests that failed before it).
  * Reader: gate-failure-history.mts, which also closes the record of a branch that landed or was dropped since.
  *
- * `pre-enqueue-open-container-failures/<branch>.json` is the same record for a check that ended with the reason
- * `docker-suite`: a container suite of the branch failed. It is a record of its own because a later failure on other tests
- * replaces the first one, and says nothing about the containers. While it stands, a check whose container suites gave way
- * to a landing's does not let the branch share a group (`preEnqueueStanding`).
- *
  * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-/** The directory of each kind of record. */
-const OPEN_FAILURES_DIR = {
-  tests: 'pre-enqueue-open-failures',
-  containers: 'pre-enqueue-open-container-failures',
-} as const
-export type OpenFailureKind = keyof typeof OPEN_FAILURES_DIR
+const OPEN_FAILURES_DIR = 'pre-enqueue-open-failures'
 const RECORD_SUFFIX = '.json'
 
 export interface OpenCheckFailure {
@@ -36,28 +26,20 @@ export interface OpenCheckFailure {
   readonly failedTests: readonly string[]
 }
 
-const recordPath = (queueDir: string, kind: OpenFailureKind, branch: string): string =>
-  join(queueDir, OPEN_FAILURES_DIR[kind], `${encodeURIComponent(branch)}${RECORD_SUFFIX}`)
+const recordPath = (queueDir: string, dir: string, branch: string): string =>
+  join(queueDir, dir, `${encodeURIComponent(branch)}${RECORD_SUFFIX}`)
 
 /** Replace the branch's record (a sibling renamed over it: a reader never sees a torn one from this writer). */
-export function writeOpenCheckFailure(
-  queueDir: string,
-  kind: OpenFailureKind,
-  failure: OpenCheckFailure,
-): void {
-  const file = recordPath(queueDir, kind, failure.branch)
+export function writeOpenCheckFailure(queueDir: string, failure: OpenCheckFailure): void {
+  const file = recordPath(queueDir, OPEN_FAILURES_DIR, failure.branch)
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   writeFileSync(tmp, `${JSON.stringify(failure)}\n`)
   renameSync(tmp, file)
 }
 
-export function clearOpenCheckFailure(
-  queueDir: string,
-  kind: OpenFailureKind,
-  branch: string,
-): void {
-  rmSync(recordPath(queueDir, kind, branch), { force: true })
+export function clearOpenCheckFailure(queueDir: string, branch: string): void {
+  rmSync(recordPath(queueDir, OPEN_FAILURES_DIR, branch), { force: true })
 }
 
 /** The record in `text`; throws on a malformed one. */
@@ -86,17 +68,11 @@ function readRecord(file: string): OpenCheckFailure | 'unreadable' | null {
   }
 }
 
-export const readOpenCheckFailure = (
-  queueDir: string,
-  kind: OpenFailureKind,
-  branch: string,
-): OpenCheckFailure | 'unreadable' | null => readRecord(recordPath(queueDir, kind, branch))
-
 /** Every branch's record of failed tests; null when nothing was ever recorded here. A damaged one is counted, never thrown. */
 export function readOpenCheckFailures(
   queueDir: string,
 ): { readonly failures: readonly OpenCheckFailure[]; readonly unreadable: number } | null {
-  const dir = join(queueDir, OPEN_FAILURES_DIR.tests)
+  const dir = join(queueDir, OPEN_FAILURES_DIR)
   let names: string[]
   try {
     names = readdirSync(dir)

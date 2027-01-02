@@ -357,7 +357,8 @@ describe('the websocket_endpoint target fails closed', () => {
       for (const exchangeIds of [[], ['r2-readback']])
         assert.equal(persist(receiptOf(round(), { ...other, exchangeIds })), null, other.oracle)
     assert.equal(persist(receiptOf(round(), { exchangeIds: ['r2-forged'] })), null)
-    assert.equal(persist(receiptOf(round(), { target: { kind: 'last_cited_exchange' } })), null)
+    const readback = { kind: 'probe_exchange', exchangeId: 'r2-readback' } as const
+    assert.equal(persist(receiptOf(round(), { target: readback })), null)
     assert.equal(recorded.outcomes.length, 0)
 
     // A state-mutation round cites its readbacks: they stay cited, and the socket (not a readback) names the finding.

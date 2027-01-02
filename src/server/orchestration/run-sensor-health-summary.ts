@@ -12,13 +12,14 @@ import type { HostSensorDigest } from '../core/ports/host-sensor-digest.ts'
 import { COUNTERS_CHECKPOINT_EVENT } from '../engine/coding-swarm/seam-counters-checkpoint.ts'
 import { runEventsOfKinds } from '../storage/repos/run-coverage-reads.ts'
 import { FACT_LOG_UNBOUND } from '../verify/coding-prove/prove-host-ports.ts'
+import type { OobSensorOutcome } from '../verify/coding-prove/prove-host-sensor-digest.ts'
 import { STATEMENT_PROBE_UNJOURNALED_COUNTER } from '../verify/coding-prove/prove-statement-probe.ts'
 
 type Counters = Readonly<Record<string, number>>
 
 /** What a round counts of each sensor (`countHostSensors`; the statement journal's own read counts itself). */
 interface SensorOutcome {
-  readonly oob: HostSensorDigest['oob']['kind']
+  readonly oob: OobSensorOutcome
   readonly browser_exec: HostSensorDigest['browserExec']['kind']
   readonly fs_sentinel: HostSensorDigest['fsSentinel']['kind']
   readonly db_diff: HostSensorDigest['dbDiff']['kind']
@@ -41,7 +42,11 @@ interface PlaneCounters {
 
 const OOB_HITS = [sensed('oob', 'landed'), sensed('oob', 'landed_unattributed')]
 const BROWSER_HITS = [sensed('browser_exec', 'fired')]
-const FS_HITS = [sensed('fs_sentinel', 'disclosed')]
+const FS_HITS = [
+  sensed('fs_sentinel', 'disclosed'),
+  sensed('fs_sentinel', 'landed'),
+  sensed('fs_sentinel', 'unexpected_entry'),
+]
 const JOURNAL_HITS = [sensed('statement_journal', 'read')]
 const JOURNAL_UNAVAILABLE = [
   sensed('statement_journal', 'unavailable'),
@@ -69,7 +74,11 @@ const PLANE_COUNTERS: Readonly<Record<HostSensorPlane, PlaneCounters>> = {
   },
   browser_exec: {
     bound: [],
-    exercised: [sensed('browser_exec', 'minted_silent'), ...BROWSER_HITS],
+    exercised: [
+      sensed('browser_exec', 'unobserved'),
+      sensed('browser_exec', 'minted_silent'),
+      ...BROWSER_HITS,
+    ],
     hits: BROWSER_HITS,
     unavailable: ['coding_prove.rejected.browser_unavailable'],
   },
@@ -89,8 +98,9 @@ const PLANE_COUNTERS: Readonly<Record<HostSensorPlane, PlaneCounters>> = {
       sensed('db_diff', 'mutated'),
       sensed('db_diff', 'mutated_unattributed'),
       sensed('db_diff', 'no_mutation'),
+      sensed('db_diff', 'bracket_unchanged'),
     ],
-    // Not the digest's own `unavailable`: a round that never opened a bracket, such as any read, counts there too.
+    // Not the digest's own `unavailable.<reason>`: these name each failed read itself, one by one.
     unavailable: DB_READS.flatMap(phase =>
       ['truncated', 'refused'].map(kind => `coding_prove.db_row_snapshot.${phase}.${kind}`),
     ),

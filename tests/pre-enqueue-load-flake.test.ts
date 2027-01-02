@@ -91,7 +91,11 @@ test('the load flake replaces exactly its own FAIL row with an inconclusive defe
     kind: 'not-ledgered',
     why: 'no-full-check-verdict',
   })
-  recordPreEnqueueVerdict(dir, { ...head, result: failed(WALL_CAP_KILL) })
+  recordPreEnqueueVerdict(dir, {
+    ...head,
+    result: failed(WALL_CAP_KILL),
+    askedAt: new Date().toISOString(),
+  })
   assert.equal(preEnqueueStanding(dir, head.branch, head.sha).kind, 'refused')
   const other = recordFlakeRecheckOutcome(dir, head, { files: ['tests/other.test.ts'] }, final)
   assert.equal(other.kind, 'not-ledgered', 'a recheck of other files never rewrites the row')

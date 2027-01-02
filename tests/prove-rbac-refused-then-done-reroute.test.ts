@@ -158,6 +158,8 @@ describe('intra_tenant_rbac premise gap: refused-then-done reroute (real kernel)
     assert.equal(out.confirmed, true, String(out.hint))
     assert.equal(out.receipt?.oracle, 'same_tenant_refused_then_done')
     assert.deepEqual(out.receipt?.evidence, ['d', 'r', 'rb'])
+    // The finding's address is read off this id: the refused write, never the allowed probe `p`.
+    assert.equal(out.receipt?.decidingExchangeId, 'd')
     // The verdict names the refused route the kernel evidence attests, never the allowed probe's route.
     assert.equal(out.pathTemplate, normalizePathTemplate(SETTINGS))
     assert.notEqual(out.pathTemplate, normalizePathTemplate(PROJECT))

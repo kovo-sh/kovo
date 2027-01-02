@@ -174,7 +174,10 @@ describe('the judge buffer holds every effect until its commit', () => {
     const { port, seen, evaluate } = harness()
     const [first, second] = [openJudgeBuffer(port), openJudgeBuffer(port)]
     const held = first.hold(evaluate('bracket'))
-    const result = { confirmed: true, reasonCode: 'kernel_confirmed' }
+    const result = {
+      ...{ confirmed: true as const, reasonCode: 'kernel_confirmed' },
+      receipt: { decidingExchangeId: 'x1' },
+    }
     // The first pass ended before its commit: the pass that adopts the bracket's evaluation commits it.
     first.adopt(held, result)
     second.adopt(held, result)

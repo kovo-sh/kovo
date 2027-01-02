@@ -393,6 +393,7 @@ export function settleEconomicConservation(
     mode: verdict.subRule,
     vulnClass: 'race_condition',
     evidence: verdict.evidence,
+    decidingExchangeId: shaped.probe.exchangeId,
     exchangeIds: [...new Set(shaped.cited.map(e => e.exchangeId))],
   })
 }

@@ -38,7 +38,7 @@ Top-level room host ONLY (never loaded by workers). You plan, lease, review summ
 
 ## 2. Routing, authorship & reviews
 
-- **Code and research:** Opus via `scripts/kovo-dispatch.mjs` first, then Codex, Neon, OpenCode → [`rules/routing-ladder.md`](rules/routing-ladder.md)
+- **Code and research:** Opus via `scripts/kovo-dispatch.mjs` first, then Codex, Neon, OpenCode (mechanical non-kernel PRs start on Codex `sol`) → [`rules/routing-ladder.md`](rules/routing-ladder.md)
 - **Gemini ban:** no `gemini-*` `implement` workers, and no Gemini `invoke_subagent` coding or research outside the listed exemptions → [`rules/gemini-workers.md`](rules/gemini-workers.md)
 - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** send every edit to `@meta-agent-docs-skills`, the single writer → [`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)
 - **Reviews:** never Codex; kernel changes are reviewed before landing, everything else after it → [`rules/review-models.md`](rules/review-models.md)

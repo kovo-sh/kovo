@@ -36,6 +36,7 @@ const CONFIRMED: RoundExecutionResult = {
   confirmed: true,
   pathTemplate: '/api/items/:id',
   reasonCode: 'kernel_confirmed:synthetic',
+  receipt: { decidingExchangeId: 'x1' },
 }
 const rejectedAs = (reasonCode: string): RoundExecutionResult => ({
   confirmed: false,

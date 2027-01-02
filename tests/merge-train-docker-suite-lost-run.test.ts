@@ -167,7 +167,7 @@ process.stderr.write = function (text, ...rest) {
     ['agents/checked', 'a'.repeat(40), passed],
     ['agents/urgent', 'b'.repeat(40), held.got],
   ] as const) {
-    recordPreEnqueueVerdict(dir, { branch, sha, result })
+    recordPreEnqueueVerdict(dir, { branch, sha, result, askedAt: new Date().toISOString() })
     queue.enqueueBranch({ branch, sha, nonKernel: true }, at)
   }
   const urgent = queue.withQueue(at.file, (s: { entries: Record<string, unknown>[] }) =>
