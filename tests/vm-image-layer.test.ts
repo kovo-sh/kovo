@@ -57,7 +57,7 @@ if (verb === 'inspect') {
   else for (const ref of refs) {
     const id = state.ids[ref] ?? Object.values(state.ids).find(known => 'sha256:' + known === ref)
     if (!id) fail('No such image')
-    console.log(format === '{{.Id}}' ? 'sha256:' + id : 'arm64')
+    console.log(format === '{{.ID}}' ? 'sha256:' + id : 'arm64')
   }
 } else if (verb === 'save') {
   if (!state.ids[argv[4]]) fail('No such image')

@@ -133,7 +133,7 @@ async function hostImageId(
   hostEnv: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ): Promise<string> {
-  const argv = ['image', 'inspect', '--format', '{{.Id}}', image]
+  const argv = ['image', 'inspect', '--format', '{{.ID}}', image]
   assertSandboxRuleArgv(argv, 'lab')
   return imageIdOf(await engineCli(argv, hostEnv, signal))
 }
