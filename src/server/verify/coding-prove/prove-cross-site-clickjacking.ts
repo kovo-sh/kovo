@@ -28,8 +28,7 @@ import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
 import type { CrossSiteKernelJudge } from './prove-cross-site-round-records.ts'
 import { assertNever } from '../../run-status.ts'
-import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
-import { navigatedTargetOf } from './prove-cross-site-record-assembly.ts'
+import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import { completeExchangesOf, unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 
 /** One framed-click arm: its page session, its action transcript, and the `observe()` readbacks bracketing it. */
@@ -58,7 +57,7 @@ export type CrossSiteClickjackingJudgement = KernelWitnessRelay & {
   /** URL of the framed target document the owner clicked into (`null`: none sealed). */
   readonly framedUrl: string | null
   /** The request that loaded that document: what a finding names (`null`: none sealed). */
-  readonly framedRequest: ProofNavigatedTarget | null
+  readonly framedRequest: CrossSiteWireExchange | null
   /** The owner click's embedder document, point and action-transcript digest the twin was bound to (`null`: none). */
   readonly actionSite: {
     readonly embedderUrl: string
@@ -107,7 +106,7 @@ const hitFrameOf = (click: CrossSiteDispatchedClick | undefined): string | null 
 /** A framed document and the request that loaded it. */
 interface FramedDocument {
   readonly document: SealedFramedDocument
-  readonly request: ProofNavigatedTarget
+  readonly request: CrossSiteWireExchange
 }
 
 /**
@@ -143,7 +142,7 @@ function framedDocumentBefore(
     responseHeaders: ex.responseHeaders,
     hostSpan: ex.hostSpan,
   }
-  return { document, request: navigatedTargetOf({ session }, ex) }
+  return { document, request: ex }
 }
 
 /**

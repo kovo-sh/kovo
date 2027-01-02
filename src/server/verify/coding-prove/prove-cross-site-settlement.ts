@@ -32,6 +32,7 @@ import {
   armWindows,
   buildCrossSiteClickjackingRecord,
   judgedRequestEntries,
+  navigatedTargetOf,
   readbackOf,
 } from './prove-cross-site-record-assembly.ts'
 import {
@@ -444,8 +445,7 @@ function settleClickjackingRound(
     return rejectedSettlement(path, code, judged.reason, stage)
   }
   // The kernel confirms only over the sealed framed document, so its request is always there.
-  const framedDocument = judged.framedRequest
-  if (framedDocument === null)
+  if (judged.framedRequest === null)
     throw new TypeError('browser_clickjacking: confirmed without a framed document')
   count('confirmed')
   const { record } = entry
@@ -460,7 +460,7 @@ function settleClickjackingRound(
       actionSite: judged.actionSite,
       reason: judged.reason,
     },
-    framedDocument,
+    framedDocument: navigatedTargetOf(record.victim, judged.framedRequest),
     exchangeIds: entry.readbackExchangeIds,
   })
 }
