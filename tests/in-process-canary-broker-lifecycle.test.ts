@@ -319,5 +319,4 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
       }
     },
   )
-
 })

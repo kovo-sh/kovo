@@ -46,10 +46,7 @@ beforeEach(() => {
   received.length = 0
 })
 
-async function send(
-  pathAndQuery: string,
-  options: ConstructorParameters<typeof RequestBroker>[0],
-) {
+async function send(pathAndQuery: string, options: ConstructorParameters<typeof RequestBroker>[0]) {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const broker = new RequestBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],

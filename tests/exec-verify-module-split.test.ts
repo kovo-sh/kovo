@@ -37,7 +37,6 @@ describe('inline verifier has one path per helper', () => {
     ])
       assert.equal(member in facade.ExecVerifier.prototype, false, `${member} must stay retired`)
   })
-
 })
 
 describe('finding store helpers', () => {
@@ -83,5 +82,4 @@ describe('retired replay-verifier shim stays pruned', () => {
     assert.equal('extractSpecEndpointAndMethod' in facade, false)
     assert.equal('extractSpecEndpointAndMethod' in identity, false)
   })
-
 })

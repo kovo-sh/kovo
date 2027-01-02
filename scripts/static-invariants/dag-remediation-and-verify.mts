@@ -52,8 +52,7 @@ const siblings = (ctx: RepoInvariantContext, dir: string, prefix: string): strin
 
 export const invariant: RepoInvariant = {
   id: 'dag-remediation-and-verify',
-  description:
-    'patch-workflow keeps type-only kernel edges; exec-verify adds no upward edge',
+  description: 'patch-workflow keeps type-only kernel edges; exec-verify adds no upward edge',
   check(ctx) {
     const out: string[] = []
     const workflow = siblings(ctx, REMEDIATION, 'patch-workflow')

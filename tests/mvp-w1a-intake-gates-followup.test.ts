@@ -319,15 +319,16 @@ test('the scope of a project outside the labs holds no target', t => {
   for (const origin of [LAB, 'https://app-a.example']) {
     const { store } = openStore(t)
     const projectId = projectOn(store, origin)
-    const { id } = store.createRun(
-      newRun.parse({ requestId: randomUUID(), projectId, goal: 'g' }),
-    )
+    const { id } = store.createRun(newRun.parse({ requestId: randomUUID(), projectId, goal: 'g' }))
     const asset = { id: randomUUID(), origin, source: 'Project seed', thirdParty: false }
     store.updateRun(id, { candidates: [asset], approved: [asset.id] })
     const { allowed, code } = evaluateScopeRequest(store.scopePolicy(id), {
       ...{ origin, method: 'GET', pathAndQuery: '/' },
     })
-    assert.deepEqual([allowed, code === 'out_of_scope'], origin === LAB ? [true, false] : [false, true])
+    assert.deepEqual(
+      [allowed, code === 'out_of_scope'],
+      origin === LAB ? [true, false] : [false, true],
+    )
   }
 })
 

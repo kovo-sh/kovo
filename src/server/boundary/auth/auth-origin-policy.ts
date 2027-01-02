@@ -262,8 +262,13 @@ function interactiveCapturePolicy(
       }
     }
     return (
-      ambiguousPathVerdict(scopePolicy, normalized, (method || 'GET').toUpperCase(), url, INTERACTIVE) ??
-      ALLOWED
+      ambiguousPathVerdict(
+        scopePolicy,
+        normalized,
+        (method || 'GET').toUpperCase(),
+        url,
+        INTERACTIVE,
+      ) ?? ALLOWED
     )
   }
   /**

@@ -157,5 +157,4 @@ describe('Phase-0 active-discovery hand-off', () => {
     assert.deepEqual(activeDiscovery.liveOrigins, [WWW, API])
     assert.deepEqual(activeDiscovery.observedPathsByOrigin, { [WWW]: [], [API]: REDIRECT })
   })
-
 })

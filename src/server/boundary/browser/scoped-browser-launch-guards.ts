@@ -124,12 +124,7 @@ function isScopedWebSocketAllowed(httpEquivalent: URL, scope: ScopedSocketScope 
       pathAndQuery: wsPath,
       redirectHop: false,
     })
-    if (
-      !decision.allowed ||
-      decision.role !== 'target' ||
-      isAmbiguousPath(wsPath)
-    )
-      return deny()
+    if (!decision.allowed || decision.role !== 'target' || isAmbiguousPath(wsPath)) return deny()
   }
   return grant.canRead(origin) ? true : deny()
 }

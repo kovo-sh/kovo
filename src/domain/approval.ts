@@ -501,11 +501,7 @@ export function defaultPrimaryApprovalScope(ap: {
   method?: string | null
   riskLevel?: string | null
 }): 'once' | 'route' {
-  if (
-    ap.riskLevel === 'high' ||
-    (ap.method ?? '').trim().toUpperCase() === 'DELETE'
-  )
-    return 'once'
+  if (ap.riskLevel === 'high' || (ap.method ?? '').trim().toUpperCase() === 'DELETE') return 'once'
   return 'route'
 }
 

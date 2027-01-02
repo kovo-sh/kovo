@@ -9,11 +9,7 @@
  * primitives reach these stages through `AdmissionEngineCore.host`.
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import {
-  hasUnsafeAdmissionPath,
-  isAmbiguousPath,
-  originRoleFor,
-} from '../../core/scope/policy.ts'
+import { hasUnsafeAdmissionPath, isAmbiguousPath, originRoleFor } from '../../core/scope/policy.ts'
 import { computeHostApprovalRiskFloor, detectMultipartRequest } from './approval-judge.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { classifyRequestTarget, targetReadings } from './admitted-request-target.ts'
@@ -487,11 +483,7 @@ function admitTargetUrl(
         parsedUrl: url,
       })
     }
-    if (
-      target.kind === 'ambiguous' &&
-      effectiveScopePolicy &&
-      isAmbiguousPath(reading)
-    ) {
+    if (target.kind === 'ambiguous' && effectiveScopePolicy && isAmbiguousPath(reading)) {
       return build(
         'deny',
         'malformed_path',

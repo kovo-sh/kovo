@@ -581,11 +581,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         this.options.storage ?? grant.storage,
       )
     }
-    if (
-      origin &&
-      decision.reasonCode !== 'malformed_origin'
-    )
-      audit(origin)
+    if (origin && decision.reasonCode !== 'malformed_origin') audit(origin)
     return err({ kind: 'denied', message: decision.reason, meta })
   }
 

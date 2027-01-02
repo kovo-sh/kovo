@@ -316,7 +316,9 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
     <div data-slot="report-header" className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <span className="flex min-w-0 max-w-full items-center gap-2 text-[12px] font-medium text-fg-muted" title={modeMeta.name}>
         <Icon name="report" className="flex-none" />
-        <span className="min-w-0 truncate">Report v{rep.version} · <LocalTime ms={rep.createdAt} format={fmtDate} /> · {modeMeta.short}</span>
+        <span className="min-w-0 truncate">
+          Report v{rep.version} · <LocalTime ms={rep.createdAt} format={fmtDate} /> · {modeMeta.short}
+        </span>
       </span>
       {rep.partial ? <Tag tone="warn" title="Saved as a checkpoint before verification finished">Partial</Tag> : <Tag>Final</Tag>}
       <span className="min-w-2 flex-1" />

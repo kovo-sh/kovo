@@ -208,7 +208,11 @@ describe('runCell port bindings (arena / smoke / Execution share one spine)', ()
   it('a cell whose source is missing is refused before its engine runs', async () => {
     const repoDir = join(makeRepo(), 'missing')
     await assert.rejects(
-      runContractCell({ repo: { kind: 'whitebox', repoDir }, llm: { kind: 'live' }, withBrowser: false }),
+      runContractCell({
+        repo: { kind: 'whitebox', repoDir },
+        llm: { kind: 'live' },
+        withBrowser: false,
+      }),
       { code: 'ENOENT' },
     )
   })

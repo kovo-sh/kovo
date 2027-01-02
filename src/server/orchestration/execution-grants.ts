@@ -258,9 +258,7 @@ export function grantStateChangeApprover(
     // so a single-use Tier-3 grant scoped to one assignment can never be spent by another worker.
     const context = rawContext ? { ...rawContext, assignmentId: job.assignment.id } : rawContext
     const localLabAutoApproval =
-      allowLocalLab &&
-      fresh.capabilityTier >= 3 &&
-      isLocalLabAutoApprovalOrigin(origin)
+      allowLocalLab && fresh.capabilityTier >= 3 && isLocalLabAutoApprovalOrigin(origin)
     // Approved only by the local-lab rule or an exact single-use fingerprint (`R3-03`).
     const verdict = authorizeStateChange({
       runId: run.id,
