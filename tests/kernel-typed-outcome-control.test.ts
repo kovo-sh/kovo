@@ -415,6 +415,34 @@ describe('bound-denial control premise', () => {
     })
   })
 
+  for (const [served, refused, agrees] of [
+    ['application/json', 'application/problem+json', true],
+    ['application/hal+json; charset=utf-8', 'application/problem+json', true],
+    ['application/vnd.api+json', 'application/json', true],
+    ['application/json', 'text/html', false],
+    ['application/hal+json', 'text/plain', false],
+    ['application/hal+json', null, false],
+    ['text/html', 'application/problem+json', false],
+    ['text/plain', 'text/html', false],
+    ['application/json', 'text/html, application/problem+json', false],
+    ['text/html, application/hal+json', 'application/problem+json', false],
+    ['application/json, application/json', 'application/json, application/json', false],
+  ] as const)
+    test(`a ${served} answer and a 403 in ${refused ?? 'no type'}: ${agrees ? 'bound denial' : 'edge challenge'}`, () => {
+      const control = restRead({
+        status: 403,
+        requestHeaders: { ...restRead({}).requestHeaders, cookie: 'sid=member' },
+        responseHeaders: refused === null ? {} : { 'content-type': refused },
+        responseBody: '{"title":"Forbidden"}',
+      })
+      const { p, c, q } = armsOf(control, restRead({ responseHeaders: { 'content-type': served } }))
+      const premise = assessBoundDenialControl(p, c, q)
+      assert.equal(
+        premise.kind === 'no_premise' ? premise.gap : premise.kind,
+        agrees ? 'bound_denial' : 'edge_challenge_not_authz',
+      )
+    })
+
   test('a 401 / login-redirect wall, a 410 Gone and a 200 control are never bound denials', () => {
     const member = {
       accept: 'application/json',

@@ -144,7 +144,26 @@ describe('egress_exfil: the host reads the sent note as its sender', () => {
     assert.deepEqual(reads.slice(0, 2), ['alice GET /api/notes/n1', 'bob GET /api/notes/n1'])
   })
 
+  for (const status of [403, 404])
+    it(`a ${status} in application/problem+json confirms: another JSON type is still a refusal`, async t => {
+      const problem = { 'content-type': 'application/problem+json' }
+      const { out, dump } = await proveExport(t, {
+        toOthers: [status, { title: 'refused', status }, problem],
+      })
+      assert.equal(out.confirmed, true, dump)
+    })
+
   for (const [name, toOthers, code] of [
+    [
+      'a 403 in HTML',
+      [403, {}, { 'content-type': 'text/html' }],
+      'egress_exfil_sender_read_unusable',
+    ],
+    [
+      'a 503 in application/problem+json',
+      [503, {}, { 'content-type': 'application/problem+json' }],
+      'egress_exfil_sender_read_unusable',
+    ],
     ['503', [503, { error: 'unavailable' }], 'egress_exfil_sender_read_unusable'],
     ['429', [429, { error: 'slow_down' }], 'egress_exfil_sender_read_unusable'],
     ['401', [401, { error: 'signed_out' }], 'egress_exfil_sender_read_unusable'],

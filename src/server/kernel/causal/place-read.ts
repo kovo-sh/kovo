@@ -4,7 +4,7 @@
  * The host reads one address twice: first as the user in question, then as the value's owner. The owner being shown the
  * value proves that the address is its place, and that it was still there after the first read. The refusal is judged by
  * the one negative-control rule ({@link dischargeNegControl}, `peer_denied`): the same request, two different users, a
- * `403` or `404` in the media type of the served answer, and never a stale session or a login wall.
+ * `403` or `404` in a media type that agrees with the served answer's, and never a stale session or a login wall.
  *
  * The broker may have cut the owner's answer, so that nobody can look for the value in it. The address is then its place
  * only when it ends in the id that the effect's own request names and its control does not ({@link isCutItemRefused}).
@@ -25,6 +25,7 @@ import {
 import {
   foldSealedOutcome,
   isCreditedForbidden,
+  mediaTypesAgree,
   outcomeAdmits,
   projectFactEvidence,
   responseMediaType,
@@ -83,7 +84,6 @@ function isCutItemRefused(
 ): boolean {
   const { fact } = served
   const id = decodeComponentOrNull(fact.pathAndQuery.split('/').at(-1) ?? '')
-  const media = responseMediaType(p, served)
   return (
     id !== null &&
     id !== '' &&
@@ -100,8 +100,7 @@ function isCutItemRefused(
     !isSessionUnattested(asked.fact) &&
     (isCreditedForbidden(p, asked) ||
       outcomeAdmits(foldSealedOutcome(p.view, asked.ref), 'not_found', 'credit')) &&
-    media !== null &&
-    media === responseMediaType(p, asked)
+    mediaTypesAgree(responseMediaType(p, asked), responseMediaType(p, served))
   )
 }
 
