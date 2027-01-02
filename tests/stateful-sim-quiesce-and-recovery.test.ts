@@ -723,7 +723,7 @@ async function livenessSettle(w: BreakerWorld, ctx: StepContext): Promise<void> 
   w.probe = null
   const waiting = [...w.requests.values()].filter(r => !r.done && r.waitingSinceWire !== null)
   for (const r of waiting) r.waitingSinceWire = r.wire.length
-  resolve({ kind: 'recovered', status: 200, attempts: 1 })
+  resolve({ kind: 'recovered', attempts: 1 })
   await settleMicrotasks()
   bump(w.coverage, 'recovered')
   const state = w.broker.getCircuitState(LAB_ORIGIN)

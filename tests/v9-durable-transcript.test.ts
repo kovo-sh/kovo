@@ -484,7 +484,7 @@ test('redaction: a rotated persona-vault Set-Cookie is scrubbed from the live wi
   assert.deepEqual(res.wireCredentialProvenance?.vaultCookieNames, ['sid'])
   const response = {
     status: res.status, exchangeId: 'ex-1', headers: res.respHeaders, bodyText: res.body,
-    bodyTruncated: false, durationMs: 1, stateMutated: false,
+    bodyTruncated: false,
   }
   const view = (vaultCookieNames: readonly string[]) => {
     const rotation = { persona: 'alice', rawHeaders: capture.headers, vaultCookieNames }

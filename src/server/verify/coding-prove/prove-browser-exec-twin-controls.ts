@@ -40,7 +40,7 @@ import type {
   RenderSweepBudget,
   SweptRender,
 } from './prove-browser-render-sweep.ts'
-import { recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
+import { logFailedVisit, recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import type { StoredTwinParityDrift, TwinRequestFingerprint } from './prove-reject-facts-types.ts'
@@ -554,6 +554,7 @@ export async function observedVisitOf(
   if (seal.refused() !== null) return { kind: 'unrun', reason: 'live_write_refused' }
   switch (visit.kind) {
     case 'failed':
+      logFailedVisit(visit)
       return { kind: 'unrun', reason: 'visit_failed' }
     case 'aborted':
       return { kind: 'unrun', reason: 'visit_aborted' }

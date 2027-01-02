@@ -782,8 +782,8 @@ await freezeStackS0(
       writeFileSync(join(dir, 'engine.sock'), '')
       return ['--volume', `${join(dir, 'engine.sock')}:/engine.sock:ro`]
     })
-    const resolveCgroup: ContainerHost['resolveCgroup'] = async (_docker, container) => ({
-      ...{ kind: 'unmapped', reason: 'cgroup_v1_or_hybrid', container },
+    const resolveCgroup: ContainerHost['resolveCgroup'] = async () => ({
+      ...{ kind: 'unmapped', reason: 'cgroup_v1_or_hybrid' },
       detail: 'pid 7 is not in a single unified cgroup-v2 hierarchy',
     })
     const host = { ...LOCAL_CONTAINER_HOST, resolveCgroup }

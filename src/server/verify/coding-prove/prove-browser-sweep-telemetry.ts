@@ -2,7 +2,9 @@
  * What a render sweep reports about its visits beside their verdict (`layer: verify`): why a pre-write clean twin is
  * missing, and which passive subresources a page was refused. Nothing here decides a round.
  */
+import { custodyErrorDetail } from '../../boundary/browser/browser-custody-failure.ts'
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
+import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 
 /** Why a visit gave no page. */
@@ -25,6 +27,15 @@ export function thrownVisitCauseOf(
   if (visit.roundEnded) return 'round_aborted'
   const timedOut = err instanceof Error && err.name === 'TimeoutError'
   return timedOut || visit.tookMs >= visit.timeoutMs ? 'timed_out' : 'browser_error'
+}
+
+/** The counters name only the cause of a failed visit: the error's own words go to the log. */
+export function logFailedVisit(visit: {
+  readonly cause: VisitFailureCause
+  readonly reason: string
+}): void {
+  const detail = redact(redactSignedUrlQueryParams(custodyErrorDetail(visit.reason)))
+  console.warn(`[coding-prove] render visit failed (${visit.cause}): ${detail}`)
 }
 
 /**

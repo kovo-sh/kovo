@@ -156,7 +156,6 @@ test('registryPolicy allow_public is forwarded too (reaches the lockfile check i
 
 function authorWith(syntaxCheck: PatchSyntaxCheckResult): PatchAuthorOutput {
   return {
-    repo: 'app',
     coverageInventory: [],
     fixBefore: '  return true',
     fixAfter: '  return Boolean(user && user.isOwner)',

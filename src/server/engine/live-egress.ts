@@ -706,8 +706,6 @@ function recordV9Exchange(
         ...responseEvidenceInvalidOf(res),
         ...responseSessionDoubtOf(res),
         ...responsePersonaSessionOf(res),
-        durationMs: res.durationMs,
-        stateMutated: isCrudMutationMethod(res.method) && res.status >= 200 && res.status < 300,
       },
       raw ? { ...withoutRequestCookie(raw), secrets: exact } : null,
     ),

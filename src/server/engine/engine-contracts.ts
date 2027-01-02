@@ -140,9 +140,6 @@ export interface EngineHttpResponse {
   readonly sessionDoubt?: true
   /** The broker's session stamp (`responsePersonaSessionOf`); absent = the hop was not judged. */
   readonly personaSession?: PersonaSessionStamp
-  readonly stateMutated?: boolean
-  readonly crossTenantData?: boolean
-  readonly durationMs?: number
 }
 
 export type Option7HttpTransport = (req: EngineHttpRequest) => Promise<EngineHttpResponse>

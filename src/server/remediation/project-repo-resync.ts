@@ -30,7 +30,6 @@ export interface ProjectRepoResyncResult {
   fullName: string
   defaultBranch: string
   commitSha: string | null
-  filesCount: number
   specsImported: number
   /** True when HEAD was unchanged and spec re-extraction was skipped. */
   specsUnchanged: boolean
@@ -119,7 +118,6 @@ export async function resyncProjectRepo(
     fullName: repo.fullName,
     defaultBranch: repo.defaultBranch,
     commitSha: repo.commitSha,
-    filesCount: repo.files.length,
     specsImported,
     specsUnchanged,
     warnings: [...repo.warnings, ...keptSpecWarnings],

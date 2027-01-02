@@ -44,7 +44,8 @@
  *
  *   2e. Live parts (`scripts/lib/check-unwired-capability-ports.ts`): fails on a field of a `src/server/**` type that holds a
  *      function (a port, journal, sensor or callback) when product code fills it and never reads it, or reads it and never
- *      fills it (also under `--prod-only`). Its exceptions are removal-only.
+ *      fills it (also under `--prod-only`). Its exceptions are removal-only. A plain field of what an asynchronous member of
+ *      such a type answers fails when product code never reads it; that has no exceptions.
  *
  * This file keeps the scan, `--prod-only`, the monotone baseline writer and the CLI. Siblings in `scripts/lib/`:
  * `unwired-model.ts` (types, entrypoint lists), `unwired-import-cycles.ts`, `unwired-reachability.ts`, and
@@ -683,7 +684,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
     + `testOnly=${res.reachability.testOnly}, unreachable=${res.reachability.unreachable}], `
     + `activeEngine=[modules=${res.activeEngine.activeModules}, reachable=${res.activeEngine.reachable}, `
     + `unreachable=${res.activeEngine.unreachable.length}, new=${res.activeEngine.newUnreachable.length}], `
-    + `liveParts=${parts.partsChecked}, ${res.durationMs}ms)`,
+    + `liveParts=${parts.partsChecked}, answerFields=${parts.answerFieldsChecked}, ${res.durationMs}ms)`,
   )
 
   if (res.proofKernelCyclePresent) {
