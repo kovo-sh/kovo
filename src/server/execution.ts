@@ -59,6 +59,7 @@ import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
 import { isPrivacySwitchOn } from '../domain/env-switch.ts'
 import type { LabGateway } from '../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
+import type { HiddenText } from './core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
   RunActor,
@@ -128,6 +129,7 @@ import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.t
 import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
 import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
 import { requireOwnAddresses } from './orchestration/run-own-addresses.ts'
+import { currentRunSecrets } from './orchestration/run-secrets.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
 type Active = ExecAdmittedJob
@@ -328,13 +330,14 @@ export class Execution {
     }
     const buildGrant = (job: Active, run: Run, allowed: ReadonlySet<string>) => this.buildGrant(job, run, allowed)
     const reposMount = (projectId: string) => this.projectReposMount(projectId)
-    const completeWorker = (w: Assignment, r: Run, o: string, e: string[], c?: CheckCoverage[], s?: readonly NamedSecret[]) =>
-      this.completeWorker(w, r, o, e, c, s)
+    const completeWorker = (w: Assignment, r: Run, o: HiddenText, e: string[], c?: CheckCoverage[]) =>
+      this.completeWorker(w, r, o, e, c)
 
     this.board = new RunBoardPoster(this.storage)
     this.verifier = new ExecVerifier({
       ...core, approvedOriginsSet, permitted, buildGrant, projectReposMount: reposMount, completeWorker,
       check: job => check(this, job),
+      runSecrets: run => currentRunSecrets(this.storage, run),
       isCanaryDnsConfigured,
       isCanaryListenerConfigured,
     })
@@ -638,12 +641,11 @@ export class Execution {
   private completeWorker(
     worker: Assignment,
     run: Run,
-    summary: string,
+    outcome: HiddenText,
     artifactIds: string[],
     checks?: CheckCoverage[],
-    secrets: readonly NamedSecret[] = [],
   ) {
-    return this.workerRunner.completeWorker(worker, run, summary, artifactIds, checks, secrets)
+    return this.workerRunner.completeWorker(worker, run, outcome, artifactIds, checks)
   }
 }
 /** Authoritative production `ExecutionOptions.turnTimeouts` (`KOVO_LLM_TURN_TIMEOUT_MS` bounded by run-safety budgets). */

@@ -20,10 +20,11 @@
 // version has worked once, the labs without a start record are still the older Kovo's: what this one took from them they have back as soon
 // as a start fails ({@link orLabsAsBefore}), and after a command that was cut off with `--back`. They are held before the server starts,
 // and not only once it works: on the way there Docker or its machine can restart, and a lab that runs behind a link has to stop at once.
+import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { refuseWhileScanning, UncheckedScansError } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { earlierKovo } from './install-behind.mjs'
+import { earlierKovo, isBeforeInstaller } from './install-behind.mjs'
 import { checkHealth, resolveHome } from './rpc.mjs'
 import { olderNeedsFolders, usersFilesInMachine } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
@@ -43,7 +44,7 @@ import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime 
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand, printedCommand } from './user-command.mjs'
-import { KOVO_IMAGE_REPOSITORY } from './version.mjs'
+import { INSTALL_DIR, KOVO_IMAGE_REPOSITORY } from './version.mjs'
 import { assertNever, capital, CliError, isQuestion, readState, StillRunning } from './util.mjs'
 
 /** The server's name in the Compose file; Compose knows its image. */
@@ -82,13 +83,22 @@ async function onDatabase(ctx, config, action) {
 }
 
 /**
+ * The state with the server that runs. A release from before the installer writes down its tag only, and leaves what is there about a
+ * server as it was: nothing, or null after a way back.
+ * @param {Record<string, any>} state @returns {Record<string, any>}
+ */
+const withFirstServer = state => (!state.server && isBeforeInstaller(state.tag ?? '')
+  ? { ...state, server: { pinned: { kind: 'release', tag: state.tag } } }
+  : state)
+
+/**
  * Before the server of another version starts: refuse one that would not open the database, or has no room for the copy, while the
  * server from before is still untouched; and remember that one. The pin file names the new image already, and the state does not yet.
  * @param {object} ctx @param {StackConfig} config @param {(line: string) => void} say
  */
 export async function beforeNewServer(ctx, config, say) {
   const { home } = config
-  const before = readState(home)
+  const before = withFirstServer(readState(home))
   if (before.tag === undefined) return
   const healthy = await healthyServer(ctx, config)
   const isHere = isDeepStrictEqual(before.server?.pinned, config.pin)
@@ -299,22 +309,38 @@ const isUpdated = ({ home }, { own, opens }, form) =>
  */
 async function installEarlier(ctx, config, flags, pin) {
   const start = kovoCommand(['up', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
-  if (pin === undefined) {
-    const images = await dockerLine(ctx, config, ['image', 'ls', KOVO_IMAGE_REPOSITORY])
-    return {
-      text: `Kovo does not know which version that was: \`${images}\` lists those that are still there. Install the version you had ` +
-        `before, then run \`${start}\`.`,
-      fixes: [{ text: 'See which versions of Kovo ran here', command: images }],
-    }
-  }
-  const { name, command, starts } = earlierKovo(ctx, pin)
-  if (isDeepStrictEqual(pin, config.pin)) {
+  if (pin !== undefined && isDeepStrictEqual(pin, config.pin)) {
+    const { name } = earlierKovo(ctx, pin)
     return { text: `This is ${name}, which fits: start it with \`${start}\`.`, fixes: [{ text: 'Start Kovo', command: start }] }
   }
-  const install = { text: `Install ${name}`, command: starts ? `${command}${start.slice('kovo up'.length)}` : command }
-  const text = `To install ${name}, run \`${install.command}\``
-  if (starts) return { text: `${text}, which starts it too.`, fixes: [install] }
-  return { text: `${text}, then \`${start}\`.`, fixes: [install, { text: 'Then start it', command: start }] }
+  const earlier = earlierKovo(ctx, pin)
+  if (earlier.kind === 'unnamed') return howToFind(ctx, config, `Install the version you had before, then run \`${start}\`.`)
+  const { kind, name } = earlier
+  const command = kind === 'installs' ? earlier.command : `${earlier.command}${start.slice('kovo up'.length)}`
+  const then = kind === 'installs' ? `, then \`${start}\`.` : ', which starts it too.'
+  // `kovo uninstall` takes the CLI and the server of one home: of another one, this server would run on.
+  const isOfHome = resolve(ctx.installDir ?? INSTALL_DIR) === resolve(config.home, 'cli')
+  const removes = isOfHome
+    ? ` Once ${name} works, \`kovo uninstall\` removes this one and keeps the data. That stops the server, so run the line of ${name} ` +
+      'once more after it.'
+    : ''
+  const stays = kind === 'runs_beside'
+    ? ` This newer Kovo stays installed, and its next start would update Kovo and its database again.${removes}`
+    : ''
+  if (pin === undefined) {
+    return howToFind(ctx, config, `Put the number of the version you had before in place of <version>, and run \`${command}\`${then}${stays}`)
+  }
+  const fixes = [{ text: `Install ${name}`, command }, ...(kind === 'installs' ? [{ text: 'Then start it', command: start }] : [])]
+  return { text: `To install ${name}, run \`${command}\`${then}${stays}`, fixes }
+}
+
+/** {@link installEarlier} when nobody knows which version it was. @param {object} ctx @param {StackConfig} config @param {string} then */
+async function howToFind(ctx, config, then) {
+  const images = await dockerLine(ctx, config, ['image', 'ls', KOVO_IMAGE_REPOSITORY])
+  return {
+    text: `Kovo does not know which version that was: \`${images}\` lists those that are still there. ${then}`,
+    fixes: [{ text: 'See which versions of Kovo ran here', command: images }],
+  }
 }
 
 /** {@link installEarlier} for the version to go back to with this form, and for another one that may open the database too. */

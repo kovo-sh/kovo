@@ -52,9 +52,23 @@ interface KovoHttpOptions {
    * token). \`{ from, to }\`: the host reads the token where \`from\` says and sends it where \`to\` says ({@link CsrfBinding}).
    */
   csrf?: 'auto' | 'omit' | CsrfBinding
+  /** Signed-in users only: the host changes this user's own JWT on the wire ({@link KovoAuthMutation}). */
+  authMutation?: KovoAuthMutation
   /** Return a \`429\` as it is and never wait out its \`Retry-After\`: for a script that measures the target's limiter. */
   raw429?: boolean
 }
+/**
+ * One change to the sending user's JWT (its \`Bearer\` token or a JWT cookie). The host holds the token; the script never
+ * sees it. \`bad_sig\` flips a signature bit, \`strip_signature\` drops the signature, \`rs256_to_hs256_jwks\` signs with
+ * the public key of \`jwksUrl\` (default \`/.well-known/jwks.json\`); the others edit a claim or a JOSE header field.
+ */
+type KovoAuthMutation =
+  | { kind: 'bad_sig' | 'alg_none' | 'strip_signature' }
+  | { kind: 'rs256_to_hs256_jwks'; jwksUrl?: string }
+  | { kind: 'expired_replay'; skewSeconds?: number }
+  | { kind: 'claim_swap'; claims: Record<string, string | number | boolean> }
+  | { kind: 'kid_inject'; value: string }
+  | { kind: 'jku_x5u_canary'; header?: 'jku' | 'x5u'; url?: string }
 ${KOVO_WEB_PLATFORM_DECLARATIONS}
 /** \`kovo.sync\` arms: thunks that each issue exactly one request; responses in index order. */
 type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<KovoResponse[]>
@@ -100,13 +114,6 @@ interface KovoUsers {
    * rounds: never rotated.
    */
   disposable(): { readonly email: string; readonly password: string }
-  /**
-   * This round's vault pool user (closed registration: operator-provisioned \`round_owned_disposable\` personas): a full
-   * \`KovoUser\` whose credentials never leave the vault, held by this round alone and retired at its end (round 2
-   * rotates to the next pool user; a rate-limit proof keeps round 1's, even after a \`429\`). Never in
-   * \`kovo.personas\` / \`all\`; \`undefined\` when no pool user is configured or left.
-   */
-  readonly disposableUser: KovoUser | undefined
 }
 
 /** A passkey credential as \`PublicKeyCredential.toJSON()\` spells it (base64url strings): send it verbatim as JSON. */

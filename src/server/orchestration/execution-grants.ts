@@ -14,6 +14,7 @@ import type { Run, Store } from '../store.ts'
 import { resolveV9RepoDir } from '../engine/multirepo-layout.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { BrokerDenied, type Grant } from '../boundary/transport/broker.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import {
   sharedReconDestructiveRefused,
@@ -410,13 +411,15 @@ export function grantAuditHook(
         const notifyKey = `${run.id}:${origin}`
         if (!ctx.circuitNotified.has(notifyKey)) {
           ctx.circuitNotified.add(notifyKey)
+          const at = hideSecrets(origin, auditSecrets)
+          const opened = hiddenText`Defensive circuit breaker opened for ${at} due to elevated 5xx/429 responses.`
           ctx.storage.message(
             run.id,
             fresh.coordinatorId,
             'kovo',
             action === 'pause_run'
-              ? `Defensive circuit breaker opened for ${origin} due to elevated 5xx/429 responses. Run paused to protect target availability.`
-              : `Defensive circuit breaker opened for ${origin} due to elevated 5xx/429 responses. Further traffic to ${origin} is blocked while healthy hosts continue.`,
+              ? hiddenText`${opened} Run paused to protect target availability.`
+              : hiddenText`${opened} Further traffic to ${at} is blocked while healthy hosts continue.`,
           )
           ctx.board.postBrokerBlocker(fresh, origin, status)
         }

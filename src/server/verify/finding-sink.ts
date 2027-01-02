@@ -13,7 +13,7 @@
  *   5. supersedes every open C19 `verification_leads` row on the same `(run, origin, operationKey)`.
  * Confirmed-only: a non-`confirmed` finding copy is a fail-closed `InvariantError` (unverified candidates are leads).
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   httpMethods,
   type CodeLocation,
@@ -28,6 +28,13 @@ import {
   type MutationIdentity,
 } from '../core/dedup/finding-fingerprint.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
+import {
+  broughtFindingId,
+  freshFindingId,
+  isStoredUnderNewId,
+  type NewFindingId,
+  type StoredFindingId,
+} from '../core/ids/finding-id.ts'
 import {
   foldSecretSegments,
   projectRedactedPath,
@@ -140,7 +147,7 @@ interface FindingCoverageLedger {
     category: string
     status: 'reported'
     summary: string
-    linkedFindingId: string
+    linkedFindingId: StoredFindingId
     route: string
     exchangeIds: string[]
   }): void
@@ -469,7 +476,8 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
         `FindingSink.confirm persists confirmed outcomes only (got status "${status}").`,
       )
     }
-    const findingId = outcome.findingId ?? randomUUID()
+    const findingId =
+      outcome.findingId === undefined ? freshFindingId() : broughtFindingId(outcome.findingId)
     const parentFindingIds = resolveParentFindingIds(
       storage,
       run.id,
@@ -499,17 +507,17 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       opId || undefined,
       outcome.vulnClass,
     )
-    const ref = { findingId: persistedId, created: persistedId === findingId }
+    const ref = { findingId: persistedId, created: isStoredUnderNewId(persistedId, findingId) }
     count(ref)
     return ref
   }
   /** The confirm's durable writes (run inside one store transaction by `confirm`). */
   const persistConfirmed = (
     outcome: ConfirmedOutcome,
-    findingId: string,
+    findingId: NewFindingId,
     calibrated: ConfirmedFindingCopy,
     parentFindingIds: readonly string[],
-  ): { finding: Finding & FindingAttribution; persistedId: string; opId: string } => {
+  ): { finding: Finding & FindingAttribution; persistedId: StoredFindingId; opId: string } => {
     const { attribution, operationKey, opId } = resolveFindingAttribution(deps, outcome)
     const lineageIds = acyclicParentFindingIds(
       storage,
@@ -571,8 +579,14 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     // Canonical attribution dedupes same (origin, template, method, input, cwe) terminals into one row: keep the PERSISTED id.
     // Validated lineage only: the store's provenance rules decide `chain_from_floor` (a floor parent, distinct key).
     const lineage = lineageIds.length > 0 ? { parentFindingIds: lineageIds } : {}
-    const stored = storage.upsertChainFinding(run, assetId, finding, specRow.id, origins, lineage)
-    const persistedId = stored?.id ?? findingId
+    const { id: persistedId } = storage.upsertChainFinding(
+      run,
+      assetId,
+      finding,
+      specRow.id,
+      origins,
+      lineage,
+    )
     // BH16-04: the repository matches the minted key and its canonical lead form (`:id` params, `#<opId>` kept).
     // Only a lead asking the question this class settles: any other contract on the operation is still unproved.
     storage.supersedeVerificationLeadByOperation(

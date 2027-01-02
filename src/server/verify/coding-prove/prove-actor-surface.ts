@@ -18,10 +18,7 @@
  * Any other slot the topology cannot fill is `undefined` (so `kovo.users.admin ?? owner` reads cleanly); `all`
  * lists every user in `kovo.personas` order; `disposable()` is the round's round-owned disposable account
  * (`{ email, password }` placeholders of a fresh host-minted identity, rotated every round except a rate-limit proof's,
- * which keeps one identity for both rounds: `prove-disposable-pool.ts`). `disposableUser` is the round's vault pool user
-(a closed-registration target's operator pre-provisioned `round_owned_disposable` persona, vault-custodied like every
-persona): a full `kovo.users` entry no other round ever holds (round 2 rotates to the next pool user, a rate-limit proof
-keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when the pool is empty or none is configured.
+ * which keeps one identity for both rounds: `prove-disposable-pool.ts`).
  * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name), as is
  * `kovo.users.<id>` for an id no member or built-in name takes (`bindsAsUsersKey`); an
  * unknown id fails fast with the known ids, and a roster id an explore round reserves for prove rounds fails fast as
@@ -113,8 +110,6 @@ export interface KovoUsers {
   readonly all: readonly SandboxUser[]
   /** The round's round-owned disposable account placeholders (`prove-disposable-pool.ts`). */
   readonly disposable: () => DisposableAccount
-  /** The round's vault pool user (`prove-disposable-pool.ts`); `undefined` when the pool is empty or unconfigured. */
-  readonly disposableUser: SandboxUser | undefined
 }
 
 export interface KovoUsersDeps {
@@ -134,8 +129,6 @@ export interface KovoUsersDeps {
   readonly freshSession: (persona: string) => Promise<SandboxPersonaView>
   /** The round's live disposable lease (`kovo.users.disposable()`). */
   readonly disposable: () => DisposableAccount
-  /** The vault pool persona view (`kovo.users.disposableUser`), allocated on first call; `undefined`: none held. */
-  readonly disposableUser: () => SandboxPersonaView | undefined
 }
 
 const LOGIN_AS_USAGE =
@@ -293,20 +286,10 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   }
   const users = deps.personas.map(userOf)
   const slots = userSlotsOf(users)
-  // Never a roster entry (`all`, slots, `kovo.user(id)`): only this handle reaches the round's pool user.
-  // A lazy getter: only a script that reads it claims a pool slot (`prove-disposable-pool.ts`).
-  let disposableUser: { readonly user: SandboxUser | undefined } | null = null
   const members: Pick<KovoUsers, UsersMember> = {
     ...slots,
     all: Object.freeze(users),
     disposable: () => deps.disposable(),
-    get disposableUser(): SandboxUser | undefined {
-      if (disposableUser === null) {
-        const view = deps.disposableUser()
-        disposableUser = { user: view === undefined ? undefined : userOf(view) }
-      }
-      return disposableUser.user
-    },
   }
   // `kovo.users.<personaId>`: the same user `kovo.user(id)` returns, hidden so the map still enumerates its members only.
   for (const user of users)
@@ -319,7 +302,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   )
 }
 
-/** The closed slot names `kovo.user(slot)` resolves (`disposableUser` is no slot: reading it claims a pool user). */
+/** The closed slot names `kovo.user(slot)` resolves. */
 const USER_SLOTS = {
   owner: true,
   outsider: true,

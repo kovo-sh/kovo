@@ -1,10 +1,12 @@
 /**
  * The one gateway of live eval provider calls, over the production `src/server/runtime/llm/provider.ts`:
- *   - only the locked model (`DEFAULT_PROVIDER.model`), through the operator's own OpenRouter profile;
+ *   - only the locked model (`DEFAULT_PROVIDER.model`), through the operator's own OpenRouter profile, unless the caller
+ *     names a model preset: then only the first profile of that preset, so that one run measures one model;
  *   - refused in a merge gate (`KOVO_MERGE_GATE`) before any file or socket is opened;
  *   - `onlyIfChanged`: nothing is opened when no model-facing file changed since a git base;
  *   - every attempt, retries included, is held against the run's `SpendCeiling` before it is sent;
- *   - a reply is returned only when the OpenRouter host that served it fits the provider routing;
+ *   - a reply is returned only when the OpenRouter host that served it fits the provider routing, which only a profile at
+ *     OpenRouter can have;
  *   - disposing the gateway prints the run's provider retries and exact dollars.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Api, AssistantMessage, Context, Model } from '@earendil-works/pi-ai'
-import type { ProviderRouting } from '../../src/domain/provider.ts'
+import { isOpenRouterOrigin, type ProviderRouting } from '../../src/domain/provider.ts'
 import { err, ok, type Err, type Result } from '../../src/server/core/fx/result.ts'
 import type {
   LlmCallHold,
@@ -24,6 +26,7 @@ import { providerOptionsFor } from '../../src/server/provider-runtime-policy.ts'
 import { noProviderTestSeams } from '../../src/server/runtime/llm/provider-core-options.ts'
 import { resolveOpenRouterGenerationMeta } from '../../src/server/runtime/llm/provider-routing.ts'
 import { providerWireFetch } from '../../src/server/runtime/llm/provider-wire-fetch.ts'
+import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import {
   provider,
   type ProviderFailureKind,
@@ -31,7 +34,8 @@ import {
   type UsageEvent,
 } from '../../src/server/runtime/llm/provider.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
-import { type LockedFlashProfile, lockedFlashProfile } from './eval-model-custody.mts'
+import { registerBenchmarkProviderHooks } from './benchmark-provider-hooks.ts'
+import { lockedFlashProfile, presetProfiles } from './eval-model-custody.mts'
 import {
   changedPathsSince,
   modelFacingChanges,
@@ -92,6 +96,15 @@ export type EvalProviderMode =
       /** Which OpenRouter hosts may serve (`null`: as the operator's profile says). */
       readonly routing: ProviderRouting | null
     }
+  | {
+      readonly kind: 'preset'
+      readonly dataDir: string
+      /** A preset of `<dataDir>/model-presets.json`. */
+      readonly presetName: string
+      readonly budgetUsd: number
+      /** As above; refused when the preset's first profile is not at OpenRouter. */
+      readonly routing: ProviderRouting | null
+    }
   /** Scripted replies: no profile, no key, no network. */
   | {
       readonly kind: 'injected'
@@ -118,7 +131,15 @@ export interface LiveEvalOptions {
   readonly print: (line: string) => void
 }
 
-export interface LiveEvalReport extends EvalCallSpend {
+/** What answers a run's calls. */
+interface EvalModel {
+  /** `null`: injected replies. */
+  readonly model: string | null
+  /** `null`: the locked model, or injected replies. */
+  readonly modelPreset: string | null
+}
+
+export interface LiveEvalReport extends EvalCallSpend, EvalModel {
   readonly calls: number
   /** `null`: injected replies, nothing to spend. */
   readonly budgetUsd: number | null
@@ -153,25 +174,39 @@ export async function openLiveEvalProvider(
   { mode, trigger, env, print }: LiveEvalOptions,
   testSeams: ProviderTestSeams = noProviderTestSeams,
 ): Promise<LiveEvalProvider | { readonly kind: 'unchanged' }> {
-  if (mode.kind === 'production_locked_flash') refuseLiveInMergeGate(env)
+  if (mode.kind !== 'injected') refuseLiveInMergeGate(env)
   if (!isTriggered(trigger, env)) {
     print('LIVE_EVAL_SKIPPED_UNCHANGED calls=0 retries=0 spent=$0')
     return { kind: 'unchanged' }
   }
   switch (mode.kind) {
     case 'injected':
-      return gateway(mode.complete, null, print)
-    case 'production_locked_flash': {
-      const { dataDir, budgetUsd, routing } = mode
+      return gateway(
+        mode.complete,
+        { model: null, modelPreset: null },
+        null,
+        print,
+        () => undefined,
+      )
+    case 'production_locked_flash':
+    case 'preset': {
+      const { budgetUsd, routing } = mode
       if (!Number.isFinite(budgetUsd) || budgetUsd <= 0)
         throw new Error(`a live eval needs a positive USD budget, got ${budgetUsd}`)
-      const saved = await readLockedProfile(dataDir)
+      const saved = await readProfile(mode)
+      if (routing !== null && !isAtOpenRouter(saved))
+        throw new Error(
+          `provider routing needs an OpenRouter profile, and "${saved.name}" is at ${new URL(saved.endpoint).host}`,
+        )
       const profile = routing === null ? saved : { ...saved, providerRouting: routing }
       const ceiling = new SpendCeiling(budgetUsd)
       const prices = priceList()
       const complete = (request: EvalRequest): Promise<EvalCompletion> =>
         liveCall(profile, request, new CallMeter(ceiling, prices), testSeams)
-      return gateway(complete, budgetUsd, print)
+      const modelPreset = mode.kind === 'preset' ? mode.presetName : null
+      // A preset may name providers that refuse a request without the headers these hooks add.
+      const close = mode.kind === 'preset' ? registerBenchmarkProviderHooks() : () => undefined
+      return gateway(complete, { model: profile.model, modelPreset }, budgetUsd, print, close)
     }
     default:
       return assertNever(mode)
@@ -192,10 +227,19 @@ function isTriggered(trigger: EvalTrigger, env: NodeJS.ProcessEnv): boolean {
   }
 }
 
-async function readLockedProfile(dataDir: string): Promise<LockedFlashProfile> {
+const isAtOpenRouter = ({ endpoint }: ResolvedModelProfile): boolean =>
+  isOpenRouterOrigin(new URL(endpoint).origin)
+
+async function readProfile(
+  mode: Exclude<EvalProviderMode, { kind: 'injected' }>,
+): Promise<ResolvedModelProfile> {
   const scratch = mkdtempSync(join(tmpdir(), 'live-eval-custody-'))
   try {
-    return await lockedFlashProfile(dataDir, scratch)
+    if (mode.kind === 'production_locked_flash')
+      return await lockedFlashProfile(mode.dataDir, scratch)
+    const [first] = await presetProfiles(mode.dataDir, scratch, mode.presetName)
+    if (first === undefined) throw new Error(`model preset "${mode.presetName}" has no profile`)
+    return first
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -203,11 +247,13 @@ async function readLockedProfile(dataDir: string): Promise<LockedFlashProfile> {
 
 function gateway(
   complete: LiveEvalProvider['complete'],
+  model: EvalModel,
   budgetUsd: number | null,
   print: (line: string) => void,
+  close: () => void,
 ): LiveEvalProvider {
   const done: EvalCompletion[] = []
-  const report = (): LiveEvalReport => reportOf(done, budgetUsd)
+  const report = (): LiveEvalReport => ({ ...model, ...reportOf(done, budgetUsd) })
   return {
     kind: 'open',
     complete: async request => {
@@ -216,11 +262,17 @@ function gateway(
       return completion
     },
     report,
-    [Symbol.dispose]: () => print(renderLiveEvalReport(report())),
+    [Symbol.dispose]: () => {
+      close()
+      print(renderLiveEvalReport(report()))
+    },
   }
 }
 
-function reportOf(done: readonly EvalCompletion[], budgetUsd: number | null): LiveEvalReport {
+function reportOf(
+  done: readonly EvalCompletion[],
+  budgetUsd: number | null,
+): Omit<LiveEvalReport, keyof EvalModel> {
   const sum = (key: keyof EvalCallSpend): number => done.reduce((n, { spend }) => n + spend[key], 0)
   const count = (kind: EvalCompletion['kind']): number => done.filter(c => c.kind === kind).length
   const served = done.flatMap(c =>
@@ -264,6 +316,7 @@ function renderLiveEvalReport(r: LiveEvalReport): string {
         ]),
     ...(r.budgetUsd === null ? [] : [`budget=${EXACT_USD.format(r.budgetUsd)}`]),
     `over_budget=${r.overBudget} not_attested=${r.notAttested} failed=${r.failed}`,
+    ...(r.modelPreset === null ? [] : [`model_preset=${r.modelPreset} model=${r.model}`]),
     `served_by=[${providers.join(', ')}]`,
   ].join(' ')
 }
@@ -373,7 +426,7 @@ class CallMeter implements LlmSpendMeter {
 }
 
 async function liveCall(
-  profile: LockedFlashProfile,
+  profile: ResolvedModelProfile,
   { scenario, contextOf, signal }: EvalRequest,
   meter: CallMeter,
   testSeams: ProviderTestSeams,
@@ -399,7 +452,10 @@ async function liveCall(
     const detail = message.errorMessage ?? message.stopReason
     return { kind: 'failed', failure: lastFailure()?.kind ?? null, detail, spend }
   }
-  const servingProvider = await servingProviderOf(profile, message, () => named, testSeams)
+  // Only OpenRouter keeps a record of who served a reply.
+  const servingProvider = isAtOpenRouter(profile)
+    ? await servingProviderOf(profile, message, () => named, testSeams)
+    : named
   const refusal = providerFailureOf(profile.providerRouting ?? null, servingProvider)
   return refusal === null
     ? { kind: 'reply', message, servingProvider, spend }
@@ -418,7 +474,7 @@ const EVAL_GENERATION_LOOKUP_TIMEOUT_MS = 25_000
  * eval's own time limit, which also replaces the shorter production limit on each request.
  */
 async function servingProviderOf(
-  profile: LockedFlashProfile,
+  profile: ResolvedModelProfile,
   { responseId }: AssistantMessage,
   named: () => string | null,
   testSeams: ProviderTestSeams,

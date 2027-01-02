@@ -68,16 +68,23 @@
 const [a,
  b] = kovo.personas\n
 const { anon } = kovo.users\n
-const me = token => anon.fetch('/fixture-a/me',
- { headers:
- { Authorization:
- 'Bearer ' + token } })\n
+const headers = { Authorization:
+ 'Bearer kovo-invalid-probe' }\n
 await kovo.control('baseline',
  () => a.fetch('/fixture-a/me'))\n
-await kovo.control(() => me('x'))\n
+await kovo.control(() => anon.fetch('/fixture-a/me',
+ { headers }))\n
 await kovo.control('unauthControl',
  () => anon.fetch('/fixture-a/me'))\n
-await kovo.probe(() => me(tamperedToken))"
+await kovo.probe(() => a.fetch('/fixture-a/me',
+ { authMutation:
+ { kind:
+ 'bad_sig' } }),
+ {\n
+  params:
+ { tamperKind:
+ 'bad_sig' },\n
+})"
     }
   ]
 }

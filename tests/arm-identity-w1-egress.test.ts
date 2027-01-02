@@ -462,6 +462,7 @@ test('caller-supplied cookies are caller custody; a slot-swap stand-in beside pe
         s: {
           outboundHeaders,
           url: new URL('http://app-a.test/api/me'),
+          prepared: {},
           wireCredentialProvenance: provenance,
           includePersona: opts.persona,
           personaHandle: personaHandle ?? undefined,
@@ -1134,6 +1135,7 @@ test('c60-37d01e6e7f: the negotiation plane reads the transport-built header sec
         s: {
           outboundHeaders,
           url: new URL('http://app-a.test/api/public'),
+          prepared: {},
           wireCredentialProvenance: buildWireCredentialProvenance({
             outboundHeaders,
             vaultHeaderNames: [],

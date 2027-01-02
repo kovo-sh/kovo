@@ -13,7 +13,7 @@
  * worker deps on converged checkouts using the lockfile stamps shared with pool-join.sh. `--with-image` also
  * rebuilds a missing or stale worker image using the guardian worker tree hash.
  *
- * `--with-creds` mirrors model profiles, their credentials, and the state files listed in STATE_FILES.
+ * `--with-creds` mirrors model profiles, their credentials, `model-presets.json`, and the state files listed in STATE_FILES.
  * Drifted files travel base64 over SSH stdin and are replaced atomically with mode 0600.
  * Missing lab manifests produce a warning because lab admission requires them.
  * GitHub credentials and pin ledgers stay node-local. Each registered node also gets ONLY its own registry entry as
@@ -671,6 +671,7 @@ export async function poolSync(opts, deps = {}) {
       creds: local.creds && {
         profiles: local.creds.profiles.length,
         skipped: local.creds.skipped,
+        modelPresets: local.creds.modelPresets ? 'present' : 'absent',
         ...Object.fromEntries(
           STATE_FILES.map(([key]) => [key, local.stateFiles[key] ? 'present' : 'absent']),
         ),
@@ -688,6 +689,7 @@ export function formatTable(res) {
       (c.remoteHead ?? c.remoteHash) && short(c.remoteHead ?? c.remoteHash),
       c.load && `${c.load.loaded}/${c.load.enabledRows}`,
       c.detail ?? c.error,
+      c.presets && `presets=${c.presets}`,
       c.cyberEnv && `cyber=${c.cyberEnv.state}`,
       c.frozenBlindTargets && `blind=${c.frozenBlindTargets.state}`,
       c.ossCorpusManifest && `corpus=${c.ossCorpusManifest.state}`,

@@ -9,10 +9,12 @@ import { assertNever } from '../../shared/run-status.ts'
 import { provenanceOriginsFor } from '../core/scope/policy.ts'
 import { projectLabVendorRoutes } from '../boundary/custody/lab-vendor-routes.ts'
 import { matchLabVendorHost } from '../boundary/egress/lab-vendor-route.ts'
-import { redact } from '../redact.ts'
+import { isErr } from '../core/fx/result.ts'
+import { hiddenText, hideSecrets, type HiddenText } from '../core/redact/hidden-text.ts'
 import { checkAddresses, type AddressCheck } from '../runtime/lab/lab-shared-names.ts'
 import type { Run } from '../store.ts'
 import type { ExecutionContext } from './execution-contract.ts'
+import { currentRunSecrets } from './run-secrets.ts'
 
 type AddressContext = Pick<ExecutionContext, 'storage' | 'serverPlace'>
 
@@ -27,28 +29,34 @@ const isShellWord = (path: string): boolean => /^[\w@%+=:,./-]+$/.test(path)
 
 /**
  * The refusal, in the words that the dashboard and the CLI both show. The CLI also offers the command that a message ends
- * with (`packages/cli/src/rpc.mjs`).
+ * with (`packages/cli/src/rpc.mjs`). When the secrets cannot be read it still shows the names the operator chose, but
+ * not what Docker said.
  */
-function refusalOf(check: Exclude<AddressCheck, { kind: 'own' }>): string {
+function refusalOf(
+  check: Exclude<AddressCheck, { kind: 'own' }>,
+  secrets: ReturnType<typeof currentRunSecrets>,
+): HiddenText {
+  const shown = (name: string) => hideSecrets(name, isErr(secrets) ? [] : secrets.value)
   switch (check.kind) {
     case 'shared': {
-      const { origin, lab, folder } = check
+      const host = shown(new URL(check.origin).hostname)
+      const folder = check.folder === null ? null : shown(check.folder)
       const down =
         folder !== null && isShellWord(folder)
-          ? `\`kovo lab down --repo ${folder} --json\``
-          : '`kovo lab down --json` in its app folder'
-      return (
-        `Not started: ${origin} can lead to the wrong app, because the lab of ${folder ?? lab} has a ` +
-        `container named ${new URL(origin).hostname}. Take that address out of the project and run \`kovo lab boot --force\` ` +
-        "for this app, which gives the container an address of its own. Or stop the other lab, which deletes that lab's " +
-        `data: ${down}`
-      )
+          ? hiddenText`\`kovo lab down --repo ${folder} --json\``
+          : hiddenText`\`kovo lab down --json\` in its app folder`
+      const why = hiddenText`${shown(check.origin)} can lead to the wrong app, because the lab of ${folder ?? shown(check.lab)}`
+      const own = hiddenText`run \`kovo lab boot --force\` for this app, which gives the container an address of its own`
+      const stop = hiddenText`stop the other lab, which deletes that lab's data: ${down}`
+      return hiddenText`Not started: ${why} has a container named ${host}. Take that address out of the project and ${own}. Or ${stop}`
     }
-    case 'unreadable':
-      return (
-        `Not started: Kovo could not check whether ${check.origin} leads to another app's lab ` +
-        `(${redact(check.reason)}). Try again when Docker answers.`
-      )
+    case 'unreadable': {
+      const reason = isErr(secrets)
+        ? hiddenText`the reason is withheld, because the run's persona credentials could not be read to redact it`
+        : hideSecrets(check.reason, secrets.value)
+      const unknown = hiddenText`whether ${shown(check.origin)} leads to another app's lab`
+      return hiddenText`Not started: Kovo could not check ${unknown} (${reason}). Try again when Docker answers.`
+    }
     default:
       return assertNever(check)
   }
@@ -90,7 +98,7 @@ export async function requireOwnAddresses(
   }
   const check = await checkAddresses(ctx.serverPlace, input, signal)
   if (check.kind === 'own') return
-  const refusal = refusalOf(check)
+  const refusal = refusalOf(check, currentRunSecrets(storage, run))
   storage.transaction(() => {
     const current = storage.run(runId)
     if (current.status !== 'running') return

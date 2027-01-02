@@ -62,8 +62,8 @@ function targetReachOf(
 
 /**
  * Seal `runId`'s live target ({@link targetReachOf}). `approvedOrigins`: the run's primary origin, then every other
- * approved one (repeats are fine). `personas`: the run's own, of which a disposable pool account is not shared. A `grant` seal bound after the run
- * session's adds its origins and personas and leaves the session's fork universe in charge.
+ * approved one (repeats are fine). `personas`: the run's own, all shared. A `grant` seal bound after the run session's
+ * adds its origins and personas and leaves the session's fork universe in charge.
  */
 export function sealRunEgress(
   broker: SealingBroker,
@@ -76,15 +76,10 @@ export function sealRunEgress(
     readonly forkUniverse: () => ProveForkUniversePort
   },
 ): void {
-  const shared = new Set(
-    [...target.personas]
-      .filter(([, p]) => p.lifecycle !== 'round_owned_disposable')
-      .map(([handle]) => handle),
-  )
   broker.bindRunEgressSeal(runId, {
     authority: target.authority,
     approvedOrigins: targetReachOf(target.approvedOrigins, target.personas),
-    sharedPersonas: shared,
+    sharedPersonas: new Set(target.personas.keys()),
     forkability: signal => forkabilityOf(target.forkUniverse())(signal),
   })
 }

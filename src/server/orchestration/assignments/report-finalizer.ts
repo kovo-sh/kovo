@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm'
 import { pollUntil, SYSTEM_POLL_CLOCK, type PollClock } from '../../core/async/poll-until.ts'
 import { isDeletedRunRaceError, type OobDrainCoordinator } from '../../core/ports/oob-drain.ts'
 import { isSqliteBusyError } from '../../core/result/stage-result.ts'
+import { hiddenText, type HiddenText } from '../../core/redact/hidden-text.ts'
 import { reports } from '../../storage/schema.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 
@@ -198,7 +199,7 @@ export interface FinalizeStore {
   transaction<T>(fn: () => T, options?: { behavior?: string }): T
   setStatus(run: Run, status: Run['status']): void
   writeReport(run: Run, partial: boolean): string
-  message(runId: string, threadId: string, role: 'kovo', content: string): unknown
+  message(runId: string, threadId: string, role: 'kovo', content: HiddenText): unknown
   /** Required: failed verification workers must always surface as partial-report gaps. */
   workerList(runId: string): Assignment[]
   db: Store['db']
@@ -315,7 +316,7 @@ function recordFinalReportFailure(host: FinalizeHost, run: Run): void {
           current.id,
           current.coordinatorId,
           'kovo',
-          'Verification finished, but the final report could not be written. The run was marked failed.',
+          hiddenText`Verification finished, but the final report could not be written. The run was marked failed.`,
         )
       },
       { behavior: 'immediate' },
@@ -398,18 +399,19 @@ export function commitFinalReport(host: FinalizeHost, run: Run): void {
         }
         const drainNote =
           drain && drain.promotedLate > 0
-            ? ` ${drain.promotedLate} late async callback(s) were promoted before finalizing.`
-            : ''
+            ? hiddenText` ${drain.promotedLate} late async callback(s) were promoted before finalizing.`
+            : hiddenText``
         const degradedNote =
           drainGaps.length > 0
-            ? ' OOB callback drain was degraded or stopped with pending callbacks; recorded an explicit coverage gap.'
-            : ''
+            ? hiddenText` OOB callback drain was degraded or stopped with pending callbacks; recorded an explicit coverage gap.`
+            : hiddenText``
         const summary = partial
           ? failureGaps.length > 0
-            ? `Verification finished with ${failureGaps.length} failed verification worker` +
-              `${failureGaps.length === 1 ? '' : 's'}. A partial report is ready.${drainNote}${degradedNote}`
-            : `Verification finished with an OOB drain coverage gap. A partial report is ready.${drainNote}${degradedNote}`
-          : `Verification finished. The complete report is ready.${drainNote}`
+            ? hiddenText`Verification finished with ${failureGaps.length} failed verification ${
+                failureGaps.length === 1 ? hiddenText`worker` : hiddenText`workers`
+              }. A partial report is ready.${drainNote}${degradedNote}`
+            : hiddenText`Verification finished with an OOB drain coverage gap. A partial report is ready.${drainNote}${degradedNote}`
+          : hiddenText`Verification finished. The complete report is ready.${drainNote}`
         host.storage.message(current.id, current.coordinatorId, 'kovo', summary)
       },
       { behavior: 'immediate' },

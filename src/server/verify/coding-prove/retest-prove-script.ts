@@ -20,8 +20,7 @@
  * that had no anti-forgery token where the scan sent one is `retest_anti_forgery_token_missing` (`antiForgeryGapOf`).
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
- * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
- * run already exhausted (`retest_disposable_pool_exhausted`) are all `inconclusive`. The retest's
+ * `redacted_display_only` artifact (custody changed a replay input) or persona-binding drift are all `inconclusive`. The retest's
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
  * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
@@ -65,7 +64,6 @@ import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import type { ProveSessionEnd } from './prove-host-ports.ts'
-import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
 import { TRUE_ARM_ERROR } from './prove-mutated-input-refusal.ts'
 import { STATEMENT_PROBE_UNJOURNALED_COUNTER } from './prove-statement-probe.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
@@ -671,12 +669,8 @@ export async function retestProveScript(
   const allowedOrigins = deps.allowedOrigins ?? [artifact.targetOrigin]
   if (deps.sendWebsocket.kind === 'bound') deps.onCounter?.('retest.prove_script.ws_port_bound')
   const horizon = streamHorizonTap(deps.send, deps.sendWebsocket)
-  // P1-A: the run's vault pool slots outlive this host core; a round that found the pool exhausted (every pool user
-  // held, parked or retired by the run's earlier cores) ran without its fresh account, so the retest is inconclusive.
-  let vaultPoolExhausted = false
   let statementProbeUnjournaled = false
   const onCounter = (name: string, delta?: number): void => {
-    if (name === DISPOSABLE_VAULT_EMPTY_COUNTER) vaultPoolExhausted = true
     if (name === STATEMENT_PROBE_UNJOURNALED_COUNTER) statementProbeUnjournaled = true
     deps.onCounter?.(name, delta)
   }
@@ -748,13 +742,6 @@ export async function retestProveScript(
     ...(artifact.settledClaims.length > 0 ? { onlyClaims: artifact.settledClaims } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
   })
-  if (vaultPoolExhausted) {
-    return settle({
-      verdict: 'inconclusive',
-      reasonCode: 'retest_disposable_pool_exhausted',
-      settled: outcome,
-    })
-  }
   const live = admitLiveRefutation(
     classifySettled(outcome, artifact),
     horizon.liveness(),

@@ -20,6 +20,8 @@ export interface TrialRecord extends ReplyChannels, CompletionTelemetry {
 
 export interface EvalReport {
   readonly model: string
+  /** The `--model-preset` the model came from (`null`: the locked production model). */
+  readonly modelPreset: string | null
   readonly trials: number
   readonly arms: readonly { readonly id: string; readonly label: string; readonly letter: string }[]
   readonly scenarioIds: readonly string[]
@@ -85,6 +87,8 @@ export function renderScorecard(report: EvalReport, dumpDir: string | null): str
     `## DX micro-eval scorecard: ${report.model}, ${report.trials} trial(s) per cell`,
     '',
   ]
+  if (report.modelPreset !== null)
+    out.push(`Model preset: ${report.modelPreset} (not the locked production profile)`, '')
   if (report.decisionPoints.length > 0) out.push(decisionSummary(report), '')
   out.push(
     '| arm | label | pass | rate | mean code lines | cost (usage) |',

@@ -12,11 +12,11 @@
  */
 import { spawnSync } from 'node:child_process'
 
-/** Starts every tag line; the same lines as merge-stream.sh `WARM_FORK_SUITE_TAG` and its two needs tags. */
+/** Starts every tag line; the same lines as docker-suite-pick.mts and the two needs tags of merge-stream.sh. */
 const TAG_RE = '^ [*] @landing-'
 const IMAGES = ' * @landing-docker-images '
-/** Where a tagged suite may be, as git pathspecs; the same as merge-stream.sh `WARM_FORK_SUITE_FILES`. */
-const SUITE_FILES = ['tests/*.test.ts', 'tests/*.test.mjs'] as const
+/** Where a tagged suite may be, as git pathspecs. */
+export const SUITE_FILES = ['tests/*.test.ts', 'tests/*.test.mjs'] as const
 /** What keeps a tagged suite from being plain. */
 type SuiteNeed = 'KVM' | 'Podman' | 'the worker image of its tree'
 const NEEDS: ReadonlyMap<string, SuiteNeed> = new Map([

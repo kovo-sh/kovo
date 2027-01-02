@@ -50,14 +50,14 @@ a probe may carry a token another answer leaked, \
 by plain fetch:
   const { token } = await (await kovo.users.anon.fetch(url)).json()
   await kovo.probe(() => alice.fetch(next + token))
-  The host then asks that read again with a made-up one; \
+  The host asks that read again with a fake one; \
 its refusal is the control.
   Mailed to inbox = kovo.mint('mutationCanary', \
 { format: \
 'email' }): \
-kovo.delivery('smtp', \
+(await kovo.delivery('smtp', \
 { to: \
-inbox }).links
+inbox })).links
 Source-to-live discovery: \
 resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; \

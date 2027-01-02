@@ -18,6 +18,7 @@ import { captureHostGapSnapshot, type RejectedRoundGap } from '../replay/kis-hos
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundHostNsSpan, roundHostOrder } from './prove-host-order.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { evidenceFactLog, type ProvePlaneCapturePort } from './prove-host-ports.ts'
 import {
   isNonMutatingHop,
@@ -35,6 +36,46 @@ export const sendOrderPortsOf = (
   roundOrderOf: id => roundHostOrder(state, id),
   roundNsOf: id => roundHostNsSpan(state, id),
 })
+
+/** The VM clone the round's wire is on, or was on last (`null`: the live target, or a fork the host engine booted). */
+function roundCloneOf({ fork }: Pick<RoundState, 'fork'>): string | null {
+  const dial = activeDialOf(fork)
+  if (dial.kind === 'fork') return dial.fork.templateId === null ? null : dial.fork.forkId
+  switch (fork.universe.kind) {
+    case 'fork_scope':
+    case 'fork_spent': {
+      const last = fork.served.at(-1)
+      return last?.kind === 'template_clone' ? last.cloneId : null
+    }
+    default:
+      return null
+  }
+}
+
+/** The planes that hold what the round's target sent, and whether they are one VM clone's own. */
+export interface RoundPlaneCaptures {
+  readonly of: 'run' | 'clone'
+  readonly captures: ProvePlaneCapturePort
+}
+
+/**
+ * Where the mails and webhooks of the round's target land: a VM clone's in planes of its own, every other universe's (a
+ * container fork shares the run's ext host) in the run's. A clone no plane observes reads `unavailable`, never the run's.
+ */
+export function roundPlaneCapturesOf(
+  { planeCaptures: run }: Pick<ProveHostCore, 'planeCaptures'>,
+  state: Pick<RoundState, 'fork'>,
+): RoundPlaneCaptures {
+  const clone = roundCloneOf(state)
+  if (clone === null || run.kind === 'unavailable') return { of: 'run', captures: run }
+  return {
+    of: 'clone',
+    captures:
+      'ofClone' in run
+        ? run.ofClone(clone)
+        : { kind: 'unavailable', reason: 'vm_clone_planes_unserved' },
+  }
+}
 
 type BoundCaptures = Extract<ProvePlaneCapturePort, { readonly kind: 'bound' }>['port']
 
@@ -106,7 +147,7 @@ export function sealedDeliveriesOf(
   gap: Omit<RejectedRoundGap, 'deliveries' | 'rejection'>,
 ): readonly SealedDeliveryFact[] {
   const log = evidenceFactLog(core.evidence)
-  const { planeCaptures: captures } = core
+  const { captures } = roundPlaneCapturesOf(core, state)
   if (log === undefined || captures.kind === 'unavailable') return []
   const deliveries = (['smtp_delivery', 'webhook_delivery'] as const).flatMap(kind => {
     const { status, records } = captures.port.sensors.envelopeFor(kind)

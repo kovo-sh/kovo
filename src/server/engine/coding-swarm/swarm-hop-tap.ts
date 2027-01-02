@@ -11,7 +11,6 @@
 import {
   graphqlDecodeOf,
   graphqlSlotResultsOf,
-  isGraphqlResult,
 } from '../../boundary/browser/wire-frame-operation.ts'
 import { recordedRequestBody } from '../../boundary/transport/broker-wire-body.ts'
 import { foldSecretSegments } from '../../core/redact/redact-path-projection.ts'
@@ -22,6 +21,7 @@ import type {
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import { isGraphqlResult } from '../../protocol/graphql-execution-attestation.ts'
 import { readGraphqlOpId } from '../../protocol/graphql-op-id.ts'
 import {
   decodeProtocolRequest,

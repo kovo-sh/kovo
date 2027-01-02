@@ -301,13 +301,13 @@ const DELIVERED = {
   smtp: `
 const to = kovo.mint('mutationCanary', { format: 'email' })
 await anon.fetch(at('/forgot?email=' + encodeURIComponent(to)))
-const mail = kovo.delivery('smtp', { to })
+const mail = await kovo.delivery('smtp', { to })
 const token = new URL(mail.links[0]).searchParams.get('token')
 await kovo.probe(() => alice.fetch(at('/export?token=' + token)))`,
   webhook: `
 const to = kovo.mint('mutationCanary', { format: 'slug' })
 await anon.fetch(at('/hook?url=' + encodeURIComponent('/sink/' + to)))
-const { json } = kovo.delivery('webhook', { to })
+const { json } = await kovo.delivery('webhook', { to })
 await kovo.probe(() => alice.fetch(at('/export?token=' + json.token)))`,
 } as const
 
@@ -476,7 +476,7 @@ describe('FP-2: kovo.delivery fails closed', () => {
   const reading = (to: string, sender = 'anon', kind = 'smtp') => `
 const to = ${to}
 await ${sender}.fetch(at('/forgot?email=' + encodeURIComponent(to)))
-kovo.delivery('${kind}', { to })
+await kovo.delivery('${kind}', { to })
 console.log('READ')`
   const MINE = "kovo.mint('mutationCanary', { format: 'email' })"
   const cases: Record<string, readonly [script: string, code: RegExp]> = {
@@ -487,13 +487,13 @@ console.log('READ')`
     'an address the script typed': [reading("'owner@lab.test'"), /chain_plane_custody_refused/],
     'an address two users sent': [
       reading(MINE).replace(
-        'kovo.delivery',
-        "await bob.fetch(at('/status?to=' + to))\nkovo.delivery",
+        'await kovo.delivery',
+        "await bob.fetch(at('/status?to=' + to))\nawait kovo.delivery",
       ),
       /chain_plane_custody_refused/,
     ],
     'an address nothing was sent to': [
-      `kovo.delivery('smtp', { to: ${MINE} })`,
+      `await kovo.delivery('smtp', { to: ${MINE} })`,
       /chain_plane_custody_refused/,
     ],
     'two mails of one request': [
