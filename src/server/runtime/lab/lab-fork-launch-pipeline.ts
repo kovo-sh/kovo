@@ -13,6 +13,7 @@
  *   - Teardown ({@link reapForkBuild}) works from the {@link ForkBuild} alone: the app container goes first, and only once
  *     it is gone what it depends on.
  */
+import type { LabForkId } from '../../../shared/brands.ts'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
@@ -90,7 +91,7 @@ export interface ForkBuild {
 export interface ForkLaunch {
   readonly mode: 'booted' | 'attach'
   readonly target: ForkTarget
-  readonly forkId: string
+  readonly forkId: LabForkId
   readonly build: ForkBuild
   readonly lifetime: ForkLifetimeScope
   readonly signal: AbortSignal
@@ -116,7 +117,7 @@ export type ForkPhase =
 /** One `lab.fork.phase_ms` record: when the stage began, in ms since its launch did, and how long it took. */
 export interface ForkPhaseMs {
   readonly runId: string
-  readonly forkId: string
+  readonly forkId: LabForkId
   readonly phase: ForkPhase
   readonly startMs: number
   readonly ms: number
@@ -127,7 +128,7 @@ const phaseMs = channel('lab.fork.phase_ms')
 /** One `lab.fork.launch_settled` record: how one launch ended and every stage it ran, in the order they ended. */
 export interface ForkLaunchSettled {
   readonly runId: string
-  readonly forkId: string
+  readonly forkId: LabForkId
   readonly mode: ForkLaunch['mode']
   readonly backend: LabForkBackend
   readonly outcome: 'launched' | 'refused' | 'failed' | 'aborted'
@@ -146,7 +147,7 @@ const TEARDOWN_SIGNAL = new AbortController().signal
 type TimedStage = <T>(phase: ForkPhase, stage: () => Promise<T>) => Promise<T>
 
 /** The clock of one launch: `timed` runs a stage and publishes how long it took, whether it worked or not. */
-function phaseClock(runId: string, forkId: string) {
+function phaseClock(runId: string, forkId: LabForkId) {
   const launchedAt = performance.now()
   const phases: ForkPhaseMs[] = []
   const timed: TimedStage = async <T>(phase: ForkPhase, stage: () => Promise<T>): Promise<T> => {
@@ -328,7 +329,7 @@ export const LAUNCHED_FORK_FORMAT = '[{{json .ID}},{{json .State.StartedAt}}]'
 export function forkSqlOf(
   fork: {
     readonly runId: string
-    readonly forkId: string
+    readonly forkId: LabForkId
     readonly s0: Pick<RunS0, 'app' | 'servers' | 'siblings' | 'observers'>
     readonly containerName: string
   },

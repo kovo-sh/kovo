@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { labRunIds } from '../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
@@ -272,7 +273,10 @@ async function booted(t: TestContext, gone: readonly string[]) {
     fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
-  return { outcome: await router.portFor(RUN).fork(signal(), FRESH_STATE), cloned: b.cloned }
+  return {
+    outcome: await router.portFor(labRunIds.of(RUN)).fork(signal(), FRESH_STATE),
+    cloned: b.cloned,
+  }
 }
 
 for (const [label, fork] of [

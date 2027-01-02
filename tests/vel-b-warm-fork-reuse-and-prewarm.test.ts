@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { ForkReadmission } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import type {
   LabForkOutcome,
@@ -75,7 +76,7 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
       resources.add(`${forkId}:container`)
       return pooledLaunch(
         {
-          ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
+          ...{ forkId: labForkIds.of(forkId), backend: 'cloned_server', sql: { kind: 'none' } },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_armed' },
         },

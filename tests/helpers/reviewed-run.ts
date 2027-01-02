@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../../src/server/core/ids/lab-ids.ts'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
@@ -138,7 +139,12 @@ export async function reviewedRun(t: TestContext, setup: ReviewedRunSetup) {
       const forkId = `kovo_fork_${String(++copies).padStart(16, '0')}`
       const containerName = `kovo-lab-fork-${forkId}`
       const launched = {
-        ...{ forkId, backend: 'sqlite_s0' as const, containerName, origin: await serve() },
+        ...{
+          forkId: labForkIds.of(forkId),
+          backend: 'sqlite_s0' as const,
+          containerName,
+          origin: await serve(),
+        },
         sql: testForkSql({ engine: 'sqlite', container: containerName, file: `/${forkId}.db` }),
         fsSentinel: { kind: 'not_armed' as const },
       }

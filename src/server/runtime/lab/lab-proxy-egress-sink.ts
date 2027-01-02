@@ -31,11 +31,13 @@ import type { Socket } from 'node:net'
 import { Transform } from 'node:stream'
 import type { Duplex, TransformCallback } from 'node:stream'
 import { join } from 'node:path'
+import type { LabRunId } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { labEgressPreambleHeaderLine } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
+import { textOf } from '../../core/ids/lab-ids.ts'
 import { listenDisposable } from '../disposable-handles.ts'
 import { isMissingDockerObjectError } from '../sandbox/container-supervisor-proxy-denial.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
@@ -159,7 +161,8 @@ export type VmForkContainerId = `vm-fork:${string}`
 export interface VmCloneListener {
   readonly kind: 'vm_clone_listener'
   readonly runId: string
-  readonly forkId: string
+  /** A fork's id, or the template's while it is captured. */
+  readonly vmId: string
   readonly containerId: VmForkContainerId
 }
 
@@ -173,9 +176,9 @@ export type LabPeerAttributionSource =
     }
   | VmCloneListener
 
-export function vmCloneListener(runId: string, forkId: string): VmCloneListener {
-  if (!SAFE_LABEL_VALUE.test(forkId)) throw new Error(`Unsafe VM fork id "${forkId}" rejected.`)
-  return { kind: 'vm_clone_listener', runId, forkId, containerId: `vm-fork:${forkId}` }
+export function vmCloneListener(runId: string, vmId: string): VmCloneListener {
+  if (!SAFE_LABEL_VALUE.test(vmId)) throw new Error(`Unsafe VM fork id "${vmId}" rejected.`)
+  return { kind: 'vm_clone_listener', runId, vmId, containerId: `vm-fork:${vmId}` }
 }
 
 /** The attestor of one host stream. */
@@ -524,7 +527,8 @@ type LabEgressEmit = (kind: string, message: string, detail: Record<string, unkn
  * reported through `emit` as a `lab.egress_sink.*` run event.
  */
 export async function bindLabProxyEgressSink(input: {
-  runId: string
+  /** The lab its callbacks are signed for, whichever scan asks. */
+  runId: LabRunId
   /** The trusted lab proxy container whose `kovo-egress` listener dials this sink. */
   proxyContainer: string
   proxyDir: string
@@ -543,7 +547,7 @@ export async function bindLabProxyEgressSink(input: {
     attribution: {
       kind: 'docker_network_ip',
       docker: input.docker,
-      runId: input.runId,
+      runId: textOf(input.runId),
       networks: { kind: 'proxy_attached', proxyContainer: input.proxyContainer },
     },
     socketPath: join(input.proxyDir, LAB_EGRESS_SINK_SOCKET_FILE),

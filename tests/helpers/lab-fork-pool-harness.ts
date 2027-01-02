@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../../src/server/core/ids/lab-ids.ts'
 import type {
   LabForkOutcome,
   LabForkUniverse,
@@ -83,7 +84,7 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
     running.add(forkId)
     return pooledLaunch(
       {
-        ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
+        ...{ forkId: labForkIds.of(forkId), backend: 'cloned_server', sql: { kind: 'none' } },
         ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
         fsSentinel: { kind: 'not_armed' },
       },

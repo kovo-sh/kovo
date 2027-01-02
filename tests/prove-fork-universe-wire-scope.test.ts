@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { brokerForkDialOf } from '../src/server/boundary/transport/broker-fork-dial.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -68,7 +69,12 @@ function harness(round: 0 | 1 = 1) {
         kind: 'forked',
         fork: pooledFork(
           {
-            ...{ forkId, backend: 'sqlite_s0', origin: FORK_ORIGIN, sql: testForkSql(connection) },
+            ...{
+              forkId: labForkIds.of(forkId),
+              backend: 'sqlite_s0',
+              origin: FORK_ORIGIN,
+              sql: testForkSql(connection),
+            },
             ...{ containerName: connection.container, fsSentinel: { kind: 'not_armed' } },
           },
           async () => {},

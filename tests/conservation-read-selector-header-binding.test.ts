@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import {
   evaluateEconomicConservation,
   type EconomicConservationInput,
@@ -198,7 +199,7 @@ async function proveRace(t: TestContext, kind: Ledger, readSlot: string) {
       const container = `kovo-lab-fork-${forkId}`
       const fork = pooledFork(
         {
-          forkId,
+          forkId: labForkIds.of(forkId),
           backend: 'sqlite_s0',
           origin: server.origin,
           containerName: container,

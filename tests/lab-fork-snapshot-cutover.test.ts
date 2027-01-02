@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
+import { textOf } from '../src/server/core/ids/lab-ids.ts'
 import type { ForkNeed } from '../src/server/core/ports/fork-entropy.ts'
 import {
   labForkDbSnapshots,
@@ -172,7 +173,7 @@ function kvmHost(
         return { kind: 'template_unusable', reason: 'scripted template mismatch' }
       if (fault === 'restore' && faulty)
         return { kind: 'clone_failed', reason: 'scripted restore failure' }
-      live.clones.add(forkId)
+      live.clones.add(textOf(forkId))
       const up = new AbortController()
       const app = await listenDisposable(t, sequentialApp())
       const cloneGenId = randomUUID()
@@ -180,16 +181,21 @@ function kvmHost(
         ...{ forkId, process: { pid: process.pid, vmToken: 'none' } },
         dispose: async () => {
           up.abort(new Error('clone ended'))
-          live.clones.delete(forkId)
+          live.clones.delete(textOf(forkId))
         },
       }
       const serving = (gates: CloneGatesReceipt) => ({
-        ...{ ...base, phase: 'serving' as const, gates, engine: guestEngine(forkId, up.signal) },
+        ...{
+          ...base,
+          phase: 'serving' as const,
+          gates,
+          engine: guestEngine(textOf(forkId), up.signal),
+        },
         appOrigin: app.origin,
         agent: { hostPort: 9, key: Buffer.alloc(32) },
         entropy: {
           ...{ kind: 'template_clone' as const, templateId: identity.templateId },
-          ...{ cloneId: forkId, vmgenidUuid: gates.cloneGenId },
+          ...{ cloneId: textOf(forkId), vmgenidUuid: gates.cloneGenId },
         },
         heap: attestCleanS0Heap({ kind: 'snapshot_clone', gates }),
       })
@@ -380,14 +386,18 @@ describe('a kvm_snapshot host', () => {
     const [clone, boot] = [await open(FRESH_STATE), await open(ROUND_TWO)]
     assert.equal(databasesOf(boot).dbExecutor.endpoint.kind, 'host')
     assert.deepEqual(databasesOf(clone).dbExecutor.endpoint, {
-      ...{ kind: 'guest', cloneId: clone.forkId, engineSocketPath: kvm.socketOf(clone.forkId) },
+      ...{
+        kind: 'guest',
+        cloneId: clone.forkId,
+        engineSocketPath: kvm.socketOf(textOf(clone.forkId)),
+      },
     })
     const port = labForkDbSnapshots(clone)
     const read = port.kind === 'bound' ? await port.digestScope(signal()) : assert.fail(port.reason)
     assert.equal(read.kind, 'attested')
     assert.ok(queries.length > 0)
     assert.deepEqual(new Set(queries.map(q => q.cloneId)), new Set([clone.forkId]))
-    assert.ok(kvm.dialed().includes(`unix://${kvm.socketOf(clone.forkId)}`))
+    assert.ok(kvm.dialed().includes(`unix://${kvm.socketOf(textOf(clone.forkId))}`))
     const before = queries.length
     labForkDbSnapshots(boot)
     assert.equal(queries.length, before, 'a host fork reports no guest query')

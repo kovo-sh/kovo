@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { MAX_JSON_PARSE_CHARS } from '../src/server/protocol/wire-payload.ts'
@@ -109,7 +110,7 @@ describe('economic_conservation: a balance read that was not read whole', () => 
         const db = { engine: 'sqlite', container: containerName, file: '/data/app.sqlite' } as const
         const fork = pooledFork(
           {
-            ...{ forkId, backend: 'sqlite_s0', origin, containerName },
+            ...{ forkId: labForkIds.of(forkId), backend: 'sqlite_s0', origin, containerName },
             ...{ fsSentinel: { kind: 'not_armed' }, sql: testForkSql(db) },
           },
           async () => {},

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labRunIds } from '../../src/server/core/ids/lab-ids.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../../src/server/lab-runner.ts'
 import type { LabForkTemplate } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
@@ -129,7 +130,7 @@ async function bootedFork(t: TestContext, peers: readonly PgForkEngineHost[]) {
     watchForkSensors: unwatchedForks,
   })
   t.after(() => router.disposeAll())
-  const fork = forked(await router.portFor(RUN).fork(signal(), FRESH_STATE))
+  const fork = forked(await router.portFor(labRunIds.of(RUN)).fork(signal(), FRESH_STATE))
   return { fork, engine, reads: calls.filter(isPeerRead) }
 }
 
