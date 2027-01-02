@@ -2,7 +2,8 @@
  * Rung-1 ($0, 127.0.0.1 only): who an anonymous jar acts as, from the recorded wire to the Tier 2 review. Real broker,
  * `CodingProveHost`, kernel and KIS taps, then the production lead selector and review intake.
  *   CLEAN  the script hands `owner`'s own sign-in code to a signed-out jar, and the jar then writes as `owner`: no state
- *          delta, no lead, no review, whether the session came in a cookie set on a `GET` or on a `POST`;
+ *          delta, no lead, no review, whether the session came in a cookie set on a `GET` or on a `POST`, and
+ *          whether the code was on record or came by mail;
  *   TP     a write with no credential, on a visitor's own cookie, by another signed-in user, by a jar on another account's
  *          session, or behind a forged identity header keeps its state delta.
  */
@@ -65,6 +66,12 @@ async function startApp(t: TestContext, writers: Writers): Promise<string> {
       // A link the owner got by mail: no answer on record ever showed its code.
       const id = `s-${String(++minted)}-4f8c20d97be1`
       sessions.set(id, 'owner')
+      return [200, { ok: true }, { 'set-cookie': `sid=${id}; Path=/; HttpOnly` }]
+    }
+    if (url.pathname === '/invite') {
+      if (who === null) return [401, { error: 'sign in first' }]
+      const id = `s-${String(++minted)}-4f8c20d97be1`
+      sessions.set(id, who)
       return [200, { ok: true }, { 'set-cookie': `sid=${id}; Path=/; HttpOnly` }]
     }
     if (url.pathname === '/welcome')
@@ -138,6 +145,12 @@ const BY_GET = `${CODE}
 const BY_POST = `${CODE}
     await jar.fetch('/session/callback', { method: 'POST', json: { code } })`
 const BY_MAIL = "await jar.fetch('/session/mailed?code=mailed-77d0a1c94e')"
+const BY_MAIL_POST = `await jar.fetch('/session/mailed', {
+      method: 'POST', json: { code: 'mailed-77d0a1c94e' },
+    })`
+/** A session that rolls on a write naming somebody else is still the one the mailed code opened. */
+const THEN_INVITES = `
+    await jar.fetch('/invite', { method: 'POST', json: { email: 'friend@example.test' } })`
 /** The jar goes on after the sign-in: nothing it does later makes it somebody else. */
 const THEN_WRITES = `${BY_GET}
     await jar.fetch('/signup-survey', { method: 'POST', json: { answer: 'fine' } })`
@@ -156,6 +169,9 @@ const SIGN_UP = `await jar.fetch('/signup', {
 describe("CLEAN: the jar holds the owner's own session", { concurrency: true }, () => {
   for (const [how, setup] of Object.entries({
     ...{ GET: BY_GET, POST: BY_POST, 'a mailed link': BY_MAIL },
+    ...{ 'POST of a mailed code': BY_MAIL_POST },
+    ...{ 'a mailed link, then an invitation': BY_MAIL + THEN_INVITES },
+    ...{ 'POST of a mailed code, then an invitation': BY_MAIL_POST + THEN_INVITES },
     ...{ 'GET, then a write': THEN_WRITES, 'POST of a code another jar got': VIA_JAR },
   }))
     for (const oracle of ['missing_authentication', 'auth_bypass'] as const)
@@ -180,6 +196,10 @@ describe("TP: the jar holds another account's session", { concurrency: true }, (
     "redeemed the peer's code by POST": PEER_BY_POST,
     'signed itself up, then searched': `${SIGN_UP}
     await jar.fetch('/search?q=plain')`,
+    'visited, then signed itself up': `await jar.fetch('/welcome')
+    ${SIGN_UP}`,
+    'signed itself up, then invited a friend': SIGN_UP + THEN_INVITES,
+    "redeemed the peer's code, then invited a friend": PEER_BY_POST + THEN_INVITES,
   }
   for (const [how, setup] of Object.entries(setups)) {
     test(`auth_bypass, ${how}: the owner's reads show the change, and it is reviewed`, async t => {
