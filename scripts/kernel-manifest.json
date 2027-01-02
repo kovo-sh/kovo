@@ -4611,6 +4611,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
