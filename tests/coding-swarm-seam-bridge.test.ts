@@ -1551,6 +1551,7 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     const saved = readSurfaceCheckpoint({ db, runId })
     assert.ok(saved.kind === 'loaded')
     return buildRunCoverageSummary({
+      sensorHealth: { kind: 'not_recorded' },
       routes: [],
       moduleRoutes: [],
       observed: [],

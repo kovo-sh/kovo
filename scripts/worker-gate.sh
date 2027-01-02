@@ -9,8 +9,7 @@
 #   tests-only: a scripts-only diff confined to tests/**; additionally skips the strict-scope typecheck job
 #     unless a changed file falls under a tsconfig.strict.json / tsconfig.scripts.json include.
 #   graph: a non-preflight gate's code diff (src/** etc.; preflight: additive-only parity pin JSON) runs every
-#     static/tsc/unwired check but only the fast suites the reverse import graph selects
-#     (scripts/lib/gate-graph-select.mts; kernel/unresolved -> full).
+#     static/tsc/unwired check but only the fast suites near the change (scripts/lib/gate-graph-select.mts).
 #   full: all other diffs, unknown or empty diffs, explicit full requests, and gate shards.
 #   The diff includes committed, staged, unstaged, and non-ignored untracked paths.
 #
@@ -671,8 +670,15 @@ function paths(raw) {
 let staticBase = null;
 const withStaticBase = (plan) => !staticBase || !plan.baseRef || staticBase === plan.baseRef ? plan : { ...plan,
   baseRef: staticBase, selectBaseRef: plan.baseRef, reason: 'selection base ' + plan.baseRef + '; ' + plan.reason };
+// A forced run reads the diff only to name the changed tests it leaves out: the picker answers it at once.
+async function forcedOrClassified() {
+  if (process.env.FORCE_FULL_SCOPE !== '1') return classify();
+  process.env.KOVO_GATE_FULL = '1';
+  const { reason } = process.env.PREFLIGHT === '1' ? { reason: '' } : await classify();
+  return full(reason.startsWith('forced full gate') ? reason
+    : 'forced full gate (KOVO_GATE_FULL=1, KOVO_GATE_FORCE_FULL=1, or --full)');
+}
 async function classify() {
-  if (process.env.FORCE_FULL_SCOPE === '1') return full('forced full gate (KOVO_GATE_FULL=1, KOVO_GATE_FORCE_FULL=1, or --full)');
   if (process.env.SHARD) return full('gate shard requested');
   let baseRef = null;
   let changedFiles = [];
@@ -702,57 +708,39 @@ async function classify() {
     const lintable = (file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file);
     const codePath = /^(?:src|worker|packages|\.github|\.githooks|benchmarks|public|drizzle|local-lab|dist|build|node_modules)\//;
     const config = /(?:^\.|^Dockerfile|^docker-compose|^tsconfig.*\.json$|\.config\.|\.(?:json[5c]?|ya?ml|toml|ini|cfg|conf)$)/i;
-    // The gate runner (test-impact-routes `gateRunnerFiles`, the one list) always runs the full lane; the selector's
-    // own code is graph-scoped (gate-lane-plan.mts unions the base selector). Without the selector shipped, every
-    // changed script is hard-protected (nothing can scope it).
-    const machineryPaths = changedFiles.filter((f) => f.startsWith('scripts/') || f === 'docs/reverify-v5.sh');
-    const classifierFiles = !machineryPaths.length ? new Set() : !stat('scripts/lib/test-impact.ts') ? new Set(machineryPaths)
-      : (await import(pathToFileURL(join(root, 'scripts/lib/test-impact.ts')))).gateRunnerFiles();
-    // Data JSON routed by test-impact's dataFileRoute (flat scripts/*.json rows, parity corpus/pin-signatures; non-`full`)
-    // is a code path for every non-preflight gate's graph selector (its guard suites). Other JSON + parity code: hard.
-    // Preflight joins that lane ONLY for a purely additive R3-05 pin diff: every path a flat corpus / pin-signature
-    // JSON file absent at both bases (R305-FLOOD-HOLISTIC-FIX a). Any edit/delete/code/other path stays full.
+    // A preflight joins the graph lane ONLY for a purely additive R3-05 pin diff: every path a flat corpus / pin-signature
+    // JSON file absent at both bases (R305-FLOOD-HOLISTIC-FIX a). Any other code or config path of a preflight is full.
     const parityPin = /^tests\/parity\/(?:corpus|pin-signatures)\/[^/]+\.json$/;
-    const graphEligible = process.env.PREFLIGHT !== '1' || changedFiles.every((f) => parityPin.test(f) &&
+    const graphLane = process.env.PREFLIGHT !== '1' || changedFiles.every((f) => parityPin.test(f) &&
       stat(f)?.isFile() && [baseRef, staticBase].every((ref) => !git('ls-tree', '-z', ref, '--', f).length));
-    const dataJson = graphEligible ? changedFiles.filter((f) => /^(?:scripts|tests\/parity)\/.+\.json$/.test(f) && stat(f)?.isFile()) : [];
-    const { dataFileRoute } = dataJson.length ? await import(pathToFileURL(join(root, 'scripts/lib/test-impact.ts'))) : {};
-    const routedJson = new Set(dataJson.filter((file) => (dataFileRoute(file)?.mode ?? 'full') !== 'full'));
-    const hardProtected = (file) => !routedJson.has(file) && (config.test(basename(file)) || classifierFiles.has(file) ||
-      /^tests\/(?:parity|kernel-prop)\//.test(file) || stat(file)?.isFile() === false);
-    // FAST_LANE / mode= name the exact path that forced the full lane (a hard-protected one wins over plain code).
-    const hardPath = changedFiles.find(hardProtected);
-    // Routed data (e.g. the timings seed the train autofix touches on most batches) is named only when no code path
-    // is in the diff: a full lane forced by co-changed code must not be attributed to an earlier-sorted data file.
-    const protectedPath = hardPath ?? changedFiles.find((file) => codePath.test(file)) ??
-      changedFiles.find((file) => routedJson.has(file));
-    const why = 'touches code/config path: ' + protectedPath + (hardPath ? ' (hard-protected)' : '');
-    if (hardPath || (protectedPath && !graphEligible)) return full(why, baseRef, changedFiles);
+    const hard = (file) => config.test(basename(file)) || /^tests\/(?:parity|kernel-prop)\//.test(file) || stat(file)?.isFile() === false;
     const markdown = (file) => /\.md$/i.test(file);
-    const docs = changedFiles.every((file) => /^(?:\.agents|docs)\//.test(file) ||
-      (!testsOrScripts(file) && markdown(file)));
-    // Every non-preflight diff but a docs-only one (code, routed data, scripts/tests/docs) takes the graph lane: every
-    // check still runs; fast suites come from gate-lane-plan.mts (kernel-core lane for kernel files / modified kernel
-    // tests, base ∪ tip selector for a selector diff). Worker --preflight keeps basename pairing below.
-    if (protectedPath || (process.env.PREFLIGHT !== '1' && !docs)) {
-      const reason = protectedPath ? why : 'script, test and doc paths';
-      const lanePlan = 'scripts/lib/gate-lane-plan.mts';
-      if (!stat(lanePlan)) return full(reason + '; graph selector not shipped', baseRef, changedFiles);
-      const { planGateGraphLane } = await import(pathToFileURL(join(root, lanePlan)));
-      const graph = await planGateGraphLane({ root, changedFiles, baseRef, trustedRef: staticBase });
-      if (graph.kind !== 'graph') return full(routedJson.has(protectedPath) ? graph.reason + ' (routed data ' + protectedPath +
-        ' alone stays scoped)' : reason + '; ' + graph.reason, baseRef, changedFiles);
+    // A config file, a program or a script among the documents has tests that read it: no docs-only diff.
+    const code = /\.(?:[mc]?[jt]sx?|sh|bash|py|ps1)$/;
+    const docs = changedFiles.every((file) => !hard(file) && !codePath.test(file) && !code.test(file) &&
+      (/^(?:\.agents|docs)\//.test(file) || (!testsOrScripts(file) && markdown(file))));
+    // Every other diff of a gate takes the graph lane: every check runs; the fast suites are the ones near the change
+    // (gate-graph-select.mts). Worker --preflight keeps basename pairing below.
+    if (!docs && graphLane) {
+      const selector = 'scripts/lib/gate-graph-select.mts';
+      if (!stat(selector)) return full('graph selector not shipped', baseRef, changedFiles);
+      const { browserSuitesNote, selectGateTests } = await import(pathToFileURL(join(root, selector)));
+      const graph = selectGateTests(root, changedFiles, baseRef);
+      if (graph.kind !== 'graph') return full(graph.reason + browserSuitesNote(root, changedFiles), baseRef, changedFiles);
       const lane = (process.env.KOVO_MERGE_STREAM_BASE ? 'merge gate ' : 'gate ') + graph.reason;
       const testsOnly = changedFiles.every((file) => file.startsWith('tests/'));
       return { ...full(lane, baseRef, changedFiles), mode: 'graph', fastTestMode: 'scoped', scopedTestFiles: graph.selectedTests,
         fastTestCount: graph.fastTestCount, testsOnly, runStrictScope: !testsOnly || strictScopeInputTouched(changedFiles),
         scriptLintFiles: changedFiles.every(testsOrScripts) ? changedFiles.filter(lintable) : [] };
     }
+    const hardPath = changedFiles.find(hard);
+    const protectedPath = hardPath ?? changedFiles.find((file) => codePath.test(file));
+    if (protectedPath) return full('touches code/config path: ' + protectedPath + (hardPath ? ' (hard-protected)' : ''), baseRef, changedFiles);
     if (!docs && !changedFiles.every(testsOrScripts)) {
       return full('path outside fast-lane allowlists', baseRef, changedFiles);
     }
 
-    // Preflight / docs only here: a kernel file in a graph-eligible diff took the kernel-core lane above.
+    // Preflight / docs only here: every other diff took the graph lane above.
     const { loadKernelManifestStrict } = await import(pathToFileURL(join(root, 'scripts/gen-kernel-manifest.ts')));
     const { files: kernel } = loadKernelManifestStrict(root, { manifestPath: 'scripts/kernel-manifest.json' });
     const kernelFile = changedFiles.find((file) => kernel.has(file));
@@ -850,7 +838,7 @@ function render(plan) {
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
   ].join('\n');
 }
-classify().then(withStaticBase).then(withPreflight).then((plan) => process.stdout.write(render(plan)));
+forcedOrClassified().then(withStaticBase).then(withPreflight).then((plan) => process.stdout.write(render(plan)));
 EOF
 )" || SCOPE_PLAN_RC=$?
 if (( PRINT_PLAN == 1 )); then cat -- "$PLAN_ERR" >&2

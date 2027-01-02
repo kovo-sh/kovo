@@ -550,7 +550,7 @@ test('containers: concurrent boots get distinct kovo-lab-* names + run labels; r
       }
       return ''
     }
-    if (verb === 'inspect' && args.includes('{{.Id}}')) {
+    if (verb === 'inspect' && args.includes('{{.ID}}')) {
       const name = args.at(-1) ?? ''
       if (!containers.has(name)) throw new Error(`Error: No such container: ${name}`)
       ids += 1

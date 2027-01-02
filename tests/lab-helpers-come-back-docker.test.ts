@@ -151,7 +151,7 @@ async function bootedLab(t: TestContext, policy: string) {
   }
   const container = (service: string) => `${project}-${service}-1`
   const stateOf = async (service: string, of = container) => {
-    const format = '{{.Id}} {{.State.StartedAt}} {{.State.Running}}'
+    const format = '{{.ID}} {{.State.StartedAt}} {{.State.Running}}'
     const [id, startedAt, running] = (
       await did(['inspect', '--format', format, of(service)])
     ).split(' ')

@@ -21,6 +21,7 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
 const OWNER_PID = 5_001
@@ -155,7 +156,7 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
 
   test('an active run tracks a launch/swap residual in state so teardown reaps it', async t => {
     const { d, stateDir, sup } = setup(t)
-    const runId = 'run-swap-fail-1'
+    const runId = 'run-swap-fail-1' as LabRunId
     putUp(sup, runId, activeState(runId))
     d.images.add(IMAGE)
     d.volumes.add('kovo-lab-data-next')

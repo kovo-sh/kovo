@@ -59,6 +59,7 @@ const SUMMARY: RunCoverageSummary = {
     ...{ kind: 'recorded', found: 4, requested: 3, proved: 2 },
     notRequested: ['GET /billing/export'],
   },
+  sensorHealth: { kind: 'not_recorded' },
 }
 
 /** What a new run leaves behind: one worker for the whole swarm, one lead, one finding and the notes of its close. */

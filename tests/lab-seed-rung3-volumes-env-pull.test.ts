@@ -24,6 +24,7 @@ import type {
   LaunchedLabService,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   createSeedLabPort,
@@ -198,7 +199,7 @@ describe('early lab container exit', () => {
       // An image-declared non-root user keeps the fresh named volume (it inherits the image's ownership of /data).
       if (args[0] === 'image' && args[1] === 'inspect') return '1000:1000'
       if (args[0] === 'inspect' && args.includes('{{json .State}}')) return JSON.stringify(state)
-      if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'a'.repeat(64)
+      if (args[0] === 'inspect' && args.includes('{{.ID}}')) return 'a'.repeat(64)
       if (args[0] === 'logs') return 'starting gitapp\nfatal: cannot create /data/git\n'
       return ''
     })
@@ -211,7 +212,7 @@ describe('early lab container exit', () => {
     const repo = mkdtempSync(join(scratch, 'repo-'))
     await assert.rejects(
       runner.launch({
-        runId: 'run-early-exit',
+        runId: 'run-early-exit' as LabRunId,
         networkName: 'kovo-lab-net',
         sanitizedRepoDir: repo,
         service: {

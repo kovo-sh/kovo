@@ -67,6 +67,17 @@ const settlement = {
     proved: 1,
     notRequested: ['GET /billing/export'],
   },
+  sensorHealth: {
+    kind: 'recorded',
+    planes: {
+      oob: { provisioned: true, hits: 2, unavailable: 0, degraded: false },
+      browser_exec: { provisioned: false, hits: 0, unavailable: 0, degraded: false },
+      fs_sentinel: { provisioned: false, hits: 0, unavailable: 0, degraded: false },
+      db_diff: { provisioned: true, hits: 1, unavailable: 3, degraded: true },
+      statement_journal: { provisioned: false, hits: 0, unavailable: 0, degraded: false },
+    },
+    degradedPlanes: ['db_diff'],
+  },
 } as const
 const v1: RunCoverageSummaryV1 = {
   schemaVersion: 1,
@@ -100,6 +111,7 @@ test('both versions round-trip through a persisted report body', () => {
 test('the live producer always satisfies the reader', () => {
   const route = { origin: 'http://app.test', method: 'GET' }
   const built = buildRunCoverageSummary({
+    sensorHealth: { kind: 'not_recorded' },
     routes: [
       { ...route, pathTemplate: '/a' },
       { ...route, pathTemplate: '/b' },
@@ -153,7 +165,12 @@ test('each integrity invariant refuses the summary that breaks it', () => {
 
 test('the portable summary carries exactly its listed fields, at every depth', () => {
   for (const summary of [v1, v2] satisfies RunCoverageSummary[]) {
-    const { openFrontierSnapshot: _resumeOnly, surface: _routeNames, ...expected } = summary
+    const {
+      openFrontierSnapshot: _resumeOnly,
+      surface: _routeNames,
+      sensorHealth: _hostOnly,
+      ...expected
+    } = summary
     const leaky = {
       ...summary,
       internalNote: 'PRIVATE',
@@ -172,6 +189,24 @@ test('a report saved before routes were recorded reads as not recorded, never as
       summary: { ...old, surface: { kind: 'not_recorded' } },
     })
   }
+})
+
+test('sensor health an older report lacks reads as not recorded, and a torn one is refused', () => {
+  const { sensorHealth, ...old } = v1
+  assert.deepEqual(readRunCoverageSummary(persisted(old)), {
+    kind: 'valid',
+    summary: { ...old, sensorHealth: { kind: 'not_recorded' } },
+  })
+  const cases: [unknown, CoverageSummaryViolation][] = [
+    [{ ...sensorHealth, degradedPlanes: [] }, 'completeness_mismatch'],
+    [{ ...sensorHealth, planes: {} }, 'malformed'],
+    [{ kind: 'healthy' }, 'malformed'],
+  ]
+  for (const [torn, violation] of cases)
+    assert.deepEqual(readRunCoverageSummary(persisted({ ...v1, sensorHealth: torn })), {
+      kind: 'invalid',
+      violation,
+    })
 })
 
 test('route counts that do not add up are refused', () => {
@@ -240,6 +275,7 @@ function reported(
   given: Partial<Parameters<typeof buildRunCoverageSummary>[0]> = {},
 ): Extract<RunCoverageSurface, { kind: 'recorded' }> {
   const summary = buildRunCoverageSummary({
+    sensorHealth: { kind: 'not_recorded' },
     ...{ routes: [], moduleRoutes: [], observed: [], secrets: [], stopReason: 'completed' },
     checkpoint: { kind: 'loaded', surface: saved },
     ...given,

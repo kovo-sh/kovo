@@ -167,7 +167,7 @@ describe('an unread container is a transient gap', () => {
   const engine = (neighbours: () => string): DbPlantExecutor => ({
     run: async argv => {
       if (argv[0] === 'ps') return argv.includes('-q') ? `${DB}\n` : `${DB} db \n`
-      return argv.some(a => a.startsWith('[{{json .Id}}')) ? neighbours() : 'null'
+      return argv.some(a => a.startsWith('[{{json .ID}}')) ? neighbours() : 'null'
     },
     listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,

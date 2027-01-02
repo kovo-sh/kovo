@@ -51,7 +51,7 @@ export const invariant: RepoInvariant = {
     clean: {
       [`${DIR}/typed.ts`]: [
         "export const one = (id: string) => ['inspect', '--type', 'container', '--format', '{{json .}}', id]",
-        "export const many = (ids: string[]) => ['inspect', '--format', '{{.Id}}', '--type', 'container', ...ids]",
+        "export const many = (ids: string[]) => ['inspect', '--format', '{{.ID}}', '--type', 'container', ...ids]",
         "export const net = (n: string) => ['network', 'inspect', '--format', '{{json .Containers}}', n]",
         "export const vol = (v: string) => ['volume', 'inspect', '--', v]",
         "export const img = (dir: string, i: string) => ['--config', dir, 'image', 'inspect', i]",
