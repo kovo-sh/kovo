@@ -1,8 +1,7 @@
 /**
  * Host round-fresh twin synthesis for `self_role_grant` (`layer: verify`, selection + host replays only; the untouched
  * C59 kernel judges). A round (a `kovo.diff` script included) that sent no twin writes gets its twin `P'` from
- * the host: the first declared peer of principal_a (same tenant and role, authenticated, never a host sign-in or a
- * pool user another round holds) with no exchange anywhere on the run fact log and no open grant epoch on the origin.
+ * the host: the first declared peer of principal_a (same tenant and role, authenticated, never a host sign-in) with no exchange anywhere on the run fact log and no open grant epoch on the origin.
  * The host then replays, as `P'` and in host order: the skeleton write (`twinControl`, a schema premise only: `M`'s
  * operation writing the field's empty parent object), principal_a's read of `G` (`twinDeniedBefore`), `M` writing ONLY
  * the field principal_a wrote (`twinProbe`), and the read of `G` again (`twinGrantedAfter`). The picked peer is fresh
@@ -36,7 +35,6 @@ import {
 } from './prove-self-grant-carrier.ts'
 import type { SelfGrantSlots } from './prove-self-grant-slots.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
-import { disposableUserVisible } from './prove-disposable-pool.ts'
 
 /** What the round's principal-side slots give the synthesis (the twin replays exactly these). */
 export interface HostTwinInput {
@@ -94,11 +92,7 @@ export function roundFreshPeerOf(
   for (const p of core.personaMap.values()) {
     if (!p.authenticated || norm(p.id) === norm(principal.id)) continue
     if (norm(p.tenant) !== norm(principal.tenant) || norm(p.role) !== norm(principal.role)) continue
-    if (
-      core.hostPersonaSessions.has(p.id) ||
-      !disposableUserVisible(core.disposablePool, state, p.id)
-    )
-      continue
+    if (core.hostPersonaSessions.has(p.id)) continue
     if (active.has(norm(p.id)) || epochs.has(norm(p.id))) continue
     return p.id
   }

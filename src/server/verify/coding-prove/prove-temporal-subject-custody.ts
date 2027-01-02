@@ -5,12 +5,12 @@
  * A revoker-issued or account-scoped revocation (`account_disable`, `grant_revoke`, `share_revoke`, `password_reset`)
  * acts on the subject's ACCOUNT or grant, not on one login token: every session of that account (the shared persona
  * session every other round and worker rides included) is disabled, demoted or re-keyed with it. Such a round may only
- * revoke a principal provisioned for the round itself (a `round_owned_disposable` vault pool user, or an identity the
+ * revoke a principal provisioned for the round itself (an identity the
  * round minted), never a shared run persona. A `logout` / `token_revoke` ends only the subject's own isolated upstream
  * login (`prove-session-lifecycle-custody.ts`), so its subject custody is `session_scoped`.
  *
- * Provenance is the host's attested persona registry (`ProveHostCore.personaMap`: the vault grant's `lifecycle`,
- * canonical persona id; `hostPersonaSessions`: which round signed an identity in, and how) plus, for an external-flow
+ * Provenance is the host's attested persona registry (`ProveHostCore.personaMap`: the vault grant's canonical persona id;
+ * `hostPersonaSessions`: which round signed an identity in, and how) plus, for an external-flow
  * `user.loginAs` identity, the round's own wire order (the revocation names an id the round minted before signing it
  * in) — no name, route or wordlist decides it. A refusal is a typed host gap the next round fixes by revoking a
  * disposable subject (`flash_suppliable`), never a refutation of the lead. Before the wire, the run broker's
@@ -71,7 +71,7 @@ function sharedSubjectHint(kind: RevocationKind, persona: string): string {
   return (
     `${TEMPORAL_SUBJECT_IS_SHARED_PERSONA}: a ${kind} revocation acts on persona "${persona}"'s account, which ` +
     'every other round shares; revoke a principal provisioned for this round instead ' +
-    '(kovo.users.disposableUser, or an account the round itself signs up).'
+    '(an account the round itself signs up: kovo.users.disposable()).'
   )
 }
 
@@ -132,9 +132,8 @@ const SHARED: PersonaProvenance = Object.freeze({ kind: 'shared' })
 const ROUND_PROVISIONED: PersonaProvenance = Object.freeze({ kind: 'round_provisioned' })
 
 /**
- * The registry provenance of `persona` in `state`'s round: a vault pool user (`round_owned_disposable`, its login
- * generations included) or an unauthenticated id is `round_provisioned`; an external-flow sign-in this round
- * registered is a `round_sign_in`; every other authenticated persona (a configured run persona, or a vault login
+ * The registry provenance of `persona` in `state`'s round: an unauthenticated id is `round_provisioned`; an external-flow
+ * sign-in this round registered is a `round_sign_in`; every other authenticated persona (a configured run persona, or a vault login
  * generation of one) is `shared`.
  */
 function registryProvenanceOf(
@@ -143,7 +142,7 @@ function registryProvenanceOf(
   persona: string,
 ): RegistryProvenance {
   const info = personaInfoOf(core, persona)
-  if (!info.authenticated || info.lifecycle === 'round_owned_disposable') return ROUND_PROVISIONED
+  if (!info.authenticated) return ROUND_PROVISIONED
   const slot = core.hostPersonaSessions.get(info.id)
   if (slot?.kind !== 'registered' || slot.owner !== state) return SHARED
   switch (slot.rides.kind) {
@@ -172,12 +171,10 @@ export function roundPersonaProvenanceOf(
 }
 
 /**
- * Whether `state`'s round holds a principal provisioned for it: a vault pool user it leased, or an identity it signed
- * in through an external flow (never a vault login of a shared persona).
+ * Whether `state`'s round holds a principal provisioned for it: an identity it signed in through
+ * an external flow (never a vault login of a shared persona).
  */
 export function roundSubjectCustodyOf(core: ProveHostCore, state: RoundState): RoundSubjectCustody {
-  for (const slot of core.disposablePool.vaultUsers.values())
-    if (slot.kind === 'held' && slot.round === state) return 'provisioned_subject_held'
   for (const slot of core.hostPersonaSessions.values())
     if (slot.kind === 'registered' && slot.owner === state && slot.rides.kind !== 'vault_persona')
       return 'provisioned_subject_held'
@@ -212,17 +209,12 @@ export function temporalSharedSubjectPreWireRefusal(
 
 /**
  * The shared persona ids the round's session-ending transport shield protects (`ProveSessionEndingRoundPort.open`):
- * every authenticated configured persona that is not a vault pool user (host sign-ins ride no broker persona handle).
+ * every authenticated configured persona (host sign-ins ride no broker persona handle).
  */
 export function sharedRunPersonasOf(core: ProveHostCore): ReadonlySet<string> {
   const out = new Set<string>()
   for (const p of core.personaMap.values())
-    if (
-      p.authenticated &&
-      p.lifecycle !== 'round_owned_disposable' &&
-      !core.hostPersonaSessions.has(p.id)
-    )
-      out.add(p.id)
+    if (p.authenticated && !core.hostPersonaSessions.has(p.id)) out.add(p.id)
   return out
 }
 

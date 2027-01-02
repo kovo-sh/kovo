@@ -244,6 +244,6 @@ export function sessionEndingSharedPrincipalDenial(
     `${SESSION_ENDING_SHARED_PRINCIPAL_REASON}: ${hop.method.toUpperCase()} ${hop.pathname} addresses shared ` +
     `persona "${addressed.handle}"'s own principal while a session-ending proof round is open ` +
     '(temporal_subject_is_shared_persona); refused before the wire. Revoke a principal provisioned for the round ' +
-    'instead (kovo.users.disposableUser, or an account the round itself signs up).'
+    'instead (an account the round itself signs up: kovo.users.disposable()).'
   )
 }

@@ -155,9 +155,7 @@ export function anonTargetRoutingHeaders(
   configured: Iterable<CodingProvePersonaInfo>,
   scriptHeaderNames: Iterable<string>,
 ): ReadonlyMap<string, string> {
-  const personas = [...configured].filter(
-    p => p.authenticated && p.lifecycle !== 'round_owned_disposable',
-  )
+  const personas = [...configured].filter(p => p.authenticated)
   const [first, ...rest] = personas.map(p => declaredReplayRouting(p.routingHeaders))
   if (first === undefined) return new Map()
   const scriptNames = new Set([...scriptHeaderNames].map(k => k.toLowerCase()))

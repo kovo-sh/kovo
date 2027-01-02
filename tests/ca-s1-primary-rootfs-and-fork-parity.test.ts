@@ -323,7 +323,7 @@ test('each signed-in persona is asked for its check page, else a page it read, e
     ['alice', persona({ verifyPath: '/me' })],
     ['bob', persona()],
     ['carol', persona()],
-    ['pool-1', persona({ lifecycle: 'round_owned_disposable' })],
+    ['anonymous', persona()],
   ])
   const frames = [frame('/out', 302), frame('/save', 200, 'POST'), frame('/inbox', 200)]
   assert.deepEqual(parityPagesOf(personas, frames, origin), [

@@ -111,10 +111,10 @@ describe('vault custody: an explicit custody policy persists across create / upd
       custody: 'prove_lane',
       lifecycle: 'shared',
     })
-    edit(store, projectId, id, { lifecycle: 'round_owned_disposable' })
+    edit(store, projectId, id, { lifecycle: 'shared' })
     assert.deepEqual(custodyOf(store, projectId, id), {
-      custody: 'round_disposable_pool',
-      lifecycle: 'round_owned_disposable',
+      custody: 'shared_any',
+      lifecycle: 'shared',
     })
     edit(store, projectId, id, { lifecycle: 'shared', custody: 'recon_only' })
     assert.deepEqual(custodyOf(store, projectId, id), {

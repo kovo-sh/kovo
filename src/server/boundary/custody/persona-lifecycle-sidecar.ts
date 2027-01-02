@@ -2,9 +2,9 @@
  * Vault custody of a persona's `lifecycle` (`PersonaLifecycle`) and custody policy (`PersonaCustodyPolicy`): an
  * owner-only `<credential>.lifecycle` sidecar beside the credential file (like `.routing` / `.planted-rows`). The
  * default record (`shared` / `shared_any`) writes no sidecar; any other record writes `{ v: 2, lifecycle, custody }`.
- * A v1 sidecar (`{ v: 1, lifecycle }`, written before custody policies existed) stays readable as `shared_any`. The
- * credential itself never moves: a pool persona's wire auth stays the vault's (broker-injected, never in script source
- * or logs). A sidecar with unsafe permissions, an unknown version, lifecycle or custody fails closed at resolve time
+ * A v1 sidecar (`{ v: 1, lifecycle }`, written before custody policies existed) stays readable as `shared_any`. An account
+ * stored under the retired `round_owned_disposable` lifecycle reads as a `shared` one that recon takes last
+ * (`round_disposable_pool`), so it stays usable and editable. A sidecar with unsafe permissions, an unknown version, lifecycle or custody fails closed at resolve time
  * (never silently read as `shared`).
  */
 import { readFileSync, rmSync, statSync } from 'node:fs'
@@ -25,6 +25,9 @@ export interface PersonaCustodyRecord {
   readonly lifecycle: PersonaLifecycle
   readonly custody: PersonaCustodyPolicy
 }
+
+/** What older versions stored for an account of one round alone; nothing writes it any more. */
+const RETIRED_POOL_LIFECYCLE = 'round_owned_disposable'
 
 const DEFAULT_RECORD: PersonaCustodyRecord = { lifecycle: 'shared', custody: 'shared_any' }
 
@@ -67,10 +70,11 @@ export function readPersonaLifecycleFile(credentialPath: string): PersonaCustody
     lifecycle?: unknown
     custody?: unknown
   }
-  const lifecycle = personaLifecycles.find(l => l === raw.lifecycle)
+  const wasPool = raw.lifecycle === RETIRED_POOL_LIFECYCLE
+  const lifecycle = wasPool ? 'shared' : personaLifecycles.find(l => l === raw.lifecycle)
   if (lifecycle === undefined)
     throw new Error('Persona lifecycle file declares an unknown lifecycle.')
-  if (raw.v === 1) return { lifecycle, custody: 'shared_any' }
+  if (raw.v === 1) return { lifecycle, custody: wasPool ? 'round_disposable_pool' : 'shared_any' }
   if (raw.v !== 2) throw new Error('Persona lifecycle file declares an unknown version.')
   const custody = personaCustodyPolicies.find(c => c === raw.custody)
   if (custody === undefined)
@@ -98,7 +102,7 @@ export function carryPersonaLifecycleFile(
   const record = stored
     ? { lifecycle: stored.lifecycle, custody: next.custody ?? stored.custody }
     : personaCustodyRecordOf(next.lifecycle ?? 'shared', next.custody)
-  // Written first, so a failed write never drops the stored record (a pool persona silently turning `shared`).
+  // Written first, so a failed write never drops the stored record (a reserved persona silently turning `shared_any`).
   writePersonaLifecycleFile(toPath, record)
   if (fromPath !== toPath) rmSync(fromPath + PERSONA_LIFECYCLE_SUFFIX, { force: true })
 }

@@ -107,7 +107,7 @@ function setup(t: TestContext) {
         handle,
         secret: 'fixture-first-bearer-value',
         principalIdentifier: 'user-1',
-        lifecycle: 'round_owned_disposable',
+        custody: 'prove_lane',
         canaryMarkers: ['fixture-planted-marker'],
       }),
       { 'X-Partner-Pin': '1234' },
@@ -136,7 +136,7 @@ function setup(t: TestContext) {
 const beside = (path: string, suffixes: readonly string[]) =>
   ['', ...suffixes].map(suffix => basename(path) + suffix).sort()
 
-test('a rotation keeps headers, routing, planted rows and lifecycle, and drops the declared principal', t => {
+test('a rotation keeps headers, routing, planted rows and custody, and drops the declared principal', t => {
   const { create, rotate, persona, files } = setup(t)
   const id = create()
   const before = persona(id)
@@ -154,7 +154,7 @@ test('a rotation keeps headers, routing, planted rows and lifecycle, and drops t
   assert.deepEqual(after.extraHeaders, before.extraHeaders)
   assert.deepEqual(after.routingHeaders, before.routingHeaders)
   assert.deepEqual(after.plantedRows, before.plantedRows)
-  assert.equal(after.lifecycle, 'round_owned_disposable')
+  assert.deepEqual([after.lifecycle, after.custody], ['shared', 'prove_lane'])
 })
 
 test('a rotation that cannot keep a sidecar fails and leaves the old persona whole', t => {

@@ -70,9 +70,7 @@ export function parityPagesOf(
   const byPath = new Map<string, string[]>()
   byPath.set('/', [])
   for (const [handle, persona] of personas) {
-    // A disposable account is signed in by the round that owns it.
-    if (isUnauthenticatedPersonaId(handle) || persona.lifecycle === 'round_owned_disposable')
-      continue
+    if (isUnauthenticatedPersonaId(handle)) continue
     const path = personaVerifyPathOn(persona, target) ?? readAs(handle) ?? '/'
     byPath.set(path, [...(byPath.get(path) ?? []), handle])
   }

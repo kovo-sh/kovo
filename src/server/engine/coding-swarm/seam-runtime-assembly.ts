@@ -32,10 +32,7 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove
 import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import { personaCustodyOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import { roundCancelOf } from './seam-worker-identity.ts'
-import {
-  disposableLifecycleOf,
-  grantProvePersonaAttestationsOf,
-} from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
+import { grantProvePersonaAttestationsOf } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-web-response.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
@@ -146,7 +143,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     const grant = grantPersonas?.get(id)
     // The operator's role label, sanitized ONCE here for both `kovo.personas` and `/kovo-shared/personas.json`.
     const label = personaLabelOf(grant?.roleLabel, [grant?.secret, ...(grant?.secretHistory ?? [])])
-    const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
+    const { seedMarkers, seedRows, routingHeaders } = attestationsOf(id, tenant)
     const parentTenant = declaredParentTenantOf(p?.parentTenantId)
     return {
       id,
@@ -160,7 +157,6 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
-      ...disposableLifecycleOf(lifecycle),
       // Recon custody (`sendablePersonasOf`): an explore round sends only as the lane the boot crawls as.
       ...(grant ? { custody: personaCustodyOf(grant) } : {}),
     }

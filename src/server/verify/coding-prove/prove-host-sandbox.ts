@@ -104,7 +104,8 @@ import {
 } from './prove-temporal-subject-custody.ts'
 
 const SHARED_SUBJECT_USAGE =
-  "kovo.users.disposableUser as the revoked subject, then kovo.probe(fn, { params: { revocationKind: '<kind>' } })"
+  'sign up kovo.users.disposable() with anon.loginAs({ label, steps }) as the revoked subject, then ' +
+  "kovo.probe(fn, { params: { revocationKind: '<kind>' } })"
 import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
@@ -588,21 +589,12 @@ export function openRoundSandbox(
       return view
     },
     disposable: handshake.disposable,
-    disposableUser: () => {
-      const info = handshake.disposableUser()
-      // The pool user is sendable in the one round that draws it, explore or prove.
-      return info === undefined
-        ? undefined
-        : sandboxPersonaViewOf(info, true, core.personaMap.values())
-    },
   })
   // Roster personas this round withholds (explore: reserved for prove rounds; a proof round withholds none).
   const sendableIds = new Set(sendablePersonasOf(core, state, 'round_dial').map(p => p.id))
   const reservedIds = new Set(
     roundPersonasOf(core, state)
-      .filter(
-        p => p.authenticated && p.lifecycle !== 'round_owned_disposable' && !sendableIds.has(p.id),
-      )
+      .filter(p => p.authenticated && !sendableIds.has(p.id))
       .map(p => p.id),
   )
   // Every slot and param bind of the round; a bound `credential_redemption` redeem arm registers its minted bearer.

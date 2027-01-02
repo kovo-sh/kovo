@@ -38,10 +38,7 @@ import {
   retestProveScript,
   type RetestProveScriptDeps,
 } from '../coding-prove/retest-prove-script.ts'
-import {
-  disposableLifecycleOf,
-  grantProvePersonaAttestationsOf,
-} from '../coding-prove/support/host-tenancy-helpers.ts'
+import { grantProvePersonaAttestationsOf } from '../coding-prove/support/host-tenancy-helpers.ts'
 import { bindProberIdentityPort } from '../fact-log-prober-identity.ts'
 import { hearScanDispatches } from '../scan-dispatch-feed.ts'
 import { listSignIns } from '../scan-sign-in-marks.ts'
@@ -80,7 +77,7 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
     })
     const tenant = p.tenantRef?.trim() || cls.tenants[0] || null
     const role = declaredGridRoleOf(p, cls.elevated)
-    const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
+    const { seedMarkers, seedRows, routingHeaders } = attestationsOf(id, tenant)
     const parentTenant = declaredParentTenantOf(p.parentTenantRef)
     out.push({
       id,
@@ -93,7 +90,6 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
-      ...disposableLifecycleOf(lifecycle),
     })
   }
   return out.sort((a, b) => a.id.localeCompare(b.id))

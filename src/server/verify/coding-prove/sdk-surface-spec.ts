@@ -370,7 +370,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
     "An `oob_custody` URL sent on it also needs the identical mint request sent once as `kovo.user('anonymous')` (only a 401 counts).",
     'A jar session replayed after its logout never confirms `temporal_revocation`: the host must have signed the session in',
-    'itself, so send login, logout and replay as `kovo.user(id)` or `kovo.users.disposableUser`.',
+    'itself, so send login, logout and replay as `kovo.user(id)`.',
   ),
   forgeSession: member(
     "(opts: { readonly secret: { readonly from: KovoExchangeRef; readonly envKey?: string; readonly jsonPath?: string; readonly line?: number }; readonly alg: 'HS256' | 'HS384' | 'HS512'; readonly claims: Readonly<Record<string, unknown>>; readonly carrier: { readonly kind: 'cookie'; readonly name: string } | { readonly kind: 'authorization_bearer' } }) => KovoAuthJar",
@@ -400,10 +400,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
     'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`user.fetch`',
     'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`, `xff_ratelimit_bypass`) keeps',
-    'ONE account for both rounds and never rotates it on a `429`.',
-    "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
-    "(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1's.",
-    'Use it as the subject of a revocation that ends the whole account (`password_reset`, `account_disable`).',
+    'ONE account for both rounds and never rotates it on a `429`. An account the round signed up is the subject of a',
+    'revocation that ends the whole account (`password_reset`, `account_disable`).',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +

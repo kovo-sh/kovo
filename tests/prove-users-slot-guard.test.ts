@@ -51,7 +51,7 @@ describe('kovo.users fixed slot map guard', () => {
       'undefined',
       'anonymous',
       3,
-      'owner,outsider,peer,admin,anon,all,disposable,disposableUser',
+      'owner,outsider,peer,admin,anon,all,disposable',
       'member_a',
       'function',
       false,
