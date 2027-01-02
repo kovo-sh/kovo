@@ -441,7 +441,7 @@ function signIn(h, over) {
     rmSync(join(runDir(home), 'openrouter-signin.json'), { force: true })
   h.setup.browserSignIn = (ctx, home, options) => {
     const state = readSignInState(home)
-    if (state?.kind === 'saved') return { kind: 'ready', ...state.profile }
+    if (state?.kind === 'saved') return { kind: 'ready', ...state.profile, said: [] }
     return browserSignIn(ctx, home, {
       ...options,
       spawnListener: (_ctx, { sink, timeoutMs }) => {

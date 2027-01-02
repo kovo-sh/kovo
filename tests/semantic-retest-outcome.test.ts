@@ -13,6 +13,7 @@ import { fingerprintLoginShell, PersonaAuthManager } from '../src/server/boundar
 import { detectSessionExpiry, poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { expiredAt, reauthSucceeded } from './helpers/refresh-trigger.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const ORIGIN = 'https://gql.example.test'
 const GQL_PATH = '/graphql'
@@ -65,7 +66,7 @@ test('requestReauthOutcome returns typed outcomes instead of an erased false', a
     assert.ok(!JSON.stringify(failed).includes('sk_live'), 'error messages never leak into the outcome')
     assert.deepEqual(await mgr.requestReauthOutcome('alice', expiredAt(1)), { kind: 'skipped', reason: 'paced' })
     assert.equal(await mgr.requestReauthOutcome('alice', expiredAt(1)).then(reauthSucceeded), false, 'reauthSucceeded derives from the typed outcome')
-    mgr.registerSession('bob', { session: session('tok-b'), allowlist, refresh: async () => session('tok-b2') })
+    mgr.registerSession('bob', { session: session('tok-b'), allowlist, refresh: async () => ok(session('tok-b2')) })
     assert.deepEqual(await mgr.requestReauthOutcome('bob', expiredAt(1)), { kind: 'refreshed' })
     const ac = new AbortController(); ac.abort()
     assert.deepEqual(await mgr.requestReauthOutcome('bob', expiredAt(2), undefined, ac.signal), { kind: 'skipped', reason: 'aborted' })

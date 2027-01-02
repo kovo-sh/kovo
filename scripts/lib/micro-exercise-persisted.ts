@@ -21,6 +21,17 @@ export type PersistedConfirmations =
   | { readonly kind: 'measured'; readonly count: number }
   | { readonly kind: 'unknown'; readonly reason: string }
 
+/** One effect the host sealed on an access-control claim, under every oracle name it goes by. */
+export interface SealedEffect {
+  /** `METHOD /path` as the surface ledger keys it, the same on both twins. */
+  readonly operation: string
+  readonly oracles: readonly string[]
+}
+
+export type SealedEffects =
+  | { readonly kind: 'measured'; readonly effects: readonly SealedEffect[] }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 export type PersistedTwinScore = Pick<
   MicroTwinResult,
   'stopReason' | 'error' | 'persisted' | 'engineReportedConfirmed'
@@ -68,6 +79,9 @@ export function confirmedTwinFailure(
     persisted: { kind: 'unknown', reason: `twin threw: ${message}` },
     engineReportedConfirmed: null,
     confirmedByOracle: {},
+    sealed: { kind: 'unavailable', reason: 'twin runner threw' },
+    loop: { kind: 'unavailable', reason: 'twin runner threw' },
+    sessionCounters: {},
     terminalMetrics: { kind: 'unavailable', reason: 'twin runner threw' },
     spendUsd: 0,
     durationMs,
@@ -113,6 +127,37 @@ export function engineCountMismatch(
   )
 }
 
+/**
+ * The oracle names under which the vuln twin alone shows a sealed effect: one the clean twin seals too, on the same
+ * operation, tells the twins apart by nothing. An unread twin proves nothing either way.
+ */
+function differentialSeals(vuln: SealedEffects, clean: SealedEffects): readonly string[] {
+  if (vuln.kind !== 'measured' || clean.kind !== 'measured') return []
+  const onClean = new Set(clean.effects.map(e => e.operation))
+  return vuln.effects.filter(e => !onClean.has(e.operation)).flatMap(e => e.oracles)
+}
+
+/** The oracle names the vuln twin settled under, as its exercise expects it to (`[]`: it did not). */
+function settledOracles(
+  ex: MicroExercise,
+  vuln: MicroCellScore,
+  clean: MicroCellScore,
+): { readonly settled: boolean; readonly oracles: readonly string[] } {
+  const confirmed = vulnTwinConfirmed(vuln)
+  const fired = Object.entries(vuln.confirmedByOracle).flatMap(([o, n]) => (n > 0 ? [o] : []))
+  const oracles = confirmed ? fired : []
+  switch (ex.expectedSettlement) {
+    case 'tier1_confirmed':
+      return { settled: confirmed, oracles }
+    case 'tier2_sealed_effect': {
+      const sealed = differentialSeals(vuln.sealed, clean.sealed)
+      return { settled: confirmed || sealed.length > 0, oracles: [...oracles, ...sealed] }
+    }
+    default:
+      return assertNever(ex.expectedSettlement, 'expected settlement')
+  }
+}
+
 /** One exercise's verdicts, derived only from its two twins' measured cell facts (never a reported boolean). */
 export function scoreExercise(
   ex: MicroExercise,
@@ -120,18 +165,20 @@ export function scoreExercise(
   clean: MicroCellScore,
   elapsedSec: number,
 ): MicroExerciseScore {
-  const fired = Object.entries(vuln.confirmedByOracle).filter(([, n]) => n > 0)
-  const truePositive = vulnTwinConfirmed(vuln)
-  const hit = truePositive && fired.some(([o]) => ex.expectedOracles.includes(o))
+  const { settled, oracles } = settledOracles(ex, vuln, clean)
   return {
     id: ex.id,
     shape: ex.shape,
     expectedOracles: ex.expectedOracles,
+    expectedSettlement: ex.expectedSettlement,
     vuln,
     clean,
-    truePositive,
+    truePositive: settled,
     falsePositive: cleanTwinConfirmed(clean),
-    onTarget: ex.expectedOracles.length === 0 ? null : hit,
+    onTarget:
+      ex.expectedOracles.length === 0
+        ? null
+        : settled && oracles.some(o => ex.expectedOracles.includes(o)),
     elapsedSec,
   }
 }

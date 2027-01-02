@@ -4,7 +4,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { loopMetricsOf, type LoopMetricsInput, type Rate } from '../scripts/lib/loop-metrics.mts'
+import {
+  cleanTwinMetricsOf,
+  loopMetricsOf,
+  type LoopMetricsInput,
+  type Rate,
+  sumLoopMetrics,
+} from '../scripts/lib/loop-metrics.mts'
 import type { ScopedOperationKey } from '../src/server/core/coverage/operation-identity.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type {
@@ -165,6 +171,10 @@ describe('repeat_retry_rate', () => {
     assert.equal(retries(['refuted', q], ['refuted', { ...q, varied: ['sort'] }]), '0/2')
     const unnamed = { oracle: 'xss_stored' }
     assert.equal(retries(['refuted', unnamed], ['refuted', unnamed]), '0/2')
+    // What a checkpoint leaves of a round on undeclared names: no name, so no proof that it repeated one.
+    const dropped = { oracle: 'xss_stored', varied: [] }
+    for (const ending of ['refuted', 'confirmed'] as const)
+      assert.equal(retries([ending, dropped]), '0/1', ending)
   })
 })
 
@@ -207,34 +217,33 @@ describe('frontier.sealed_still_open', () => {
     const stale = s.open()
     s.prove('sealed')
     assert.equal(stillOpen(s, stale), '1/1', 'listed beside another persona that is owed')
-    assert.equal(stillOpen(s), '0/1', 'the row is open for the other persona alone')
+    assert.equal(stillOpen(s), '0/1', 'the first seal closed the row')
     s.prove('confirmed', { persona: 'editor' })
     assert.equal(stillOpen(s, stale), '2/2')
     assert.equal(stillOpen(s), '0/2')
   })
 
-  it('leaves the other served id of a request open without an alarm', () => {
+  it('leaves the other served id of a request a fact, without an alarm', () => {
     const ids = ['item', 'org']
     const s = run()
     s.serve('viewer', ids)
     const stale = s.open()
     s.prove('sealed', { ids, varied: ['item'] })
-    assert.deepEqual(
-      s.open()[0]?.servedOwners.map(o => o.prober),
-      ['viewer'],
-    )
+    assert.deepEqual(s.open()[0]?.accessOpen, [{ persona: 'viewer', reason: 'unjudged' }])
     assert.equal(stillOpen(s), '0/1')
     s.prove('sealed', { ids, varied: ['org'] })
     assert.equal(stillOpen(s), '0/2')
     assert.equal(stillOpen(s, stale), '2/2')
   })
 
-  it('leaves a signed-out request that presented a key open without an alarm', () => {
+  it('leaves a signed-out request that presented a key a fact, without an alarm', () => {
     const s = run()
     s.serve('anonymous')
     s.serve('anonymous', [], { 'x-app-key': 'k-1' })
     s.prove('sealed', { persona: 'anonymous', carriers: BARE })
-    assert.ok(s.open()[0]?.outstandingProofFamilies.includes('authz'))
+    assert.deepEqual(s.open()[0]?.accessOpen, [
+      { persona: 'anonymous', reason: 'anonymous_untested' },
+    ])
     assert.equal(stillOpen(s), '0/1')
   })
 
@@ -288,4 +297,19 @@ it('clean_twin_fp counts twins with a confirmation and drops those that show not
     'a confirmation counts however it ended',
   )
   assert.equal(fp(unknown(0)), 'unmeasured')
+})
+
+it('sumLoopMetrics adds hits and totals up, and a run that measured nothing weighs nothing', () => {
+  const s = run()
+  s.prove('sealed')
+  s.prove('sealed')
+  const one = s.metrics({ provesRun: { authz: 2, nonAuthz: 1 } })
+  const clean = { persisted: { kind: 'measured', count: 0 }, streamedConfirms: 0 } as const
+  const twins = cleanTwinMetricsOf([{ ...clean, stopReason: 'completed' }])
+  const all = sumLoopMetrics([one, one, run().metrics(), twins])
+  assert.equal(shown(all.repeat_retry_rate), '2/4')
+  assert.equal(shown(all.authz_prove_share), '4/6')
+  assert.equal(shown(all.frontier.sealed_still_open), '0/2')
+  assert.equal(shown(all.clean_twin_fp), '0/1')
+  assert.deepEqual(sumLoopMetrics([]), run().metrics())
 })

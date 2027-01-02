@@ -1,7 +1,7 @@
 /**
- * Rung 1 (`$0`): an operation is off the list of open work only while its proof stands. Real prove host, kernel and lab
+ * Rung 1 (`$0`): an operation is off the list of open work only while a proof of it stands. Real prove host, kernel and lab
  * copies over 127.0.0.1, the run's own surface ledger, and the list `kovo-board open` prints.
- *   - a case the policy review dropped lists its operation again, where its lead opens again, and once;
+ *   - a case the policy review dropped lists its operation again once no other proof stands, and its lead opens again;
  *   - a round the host calls an outage of the target rules nothing out.
  */
 import assert from 'node:assert/strict'
@@ -66,6 +66,7 @@ async function scan(t: TestContext, setup: Pick<AuthzLoopbackLab, 'guard' | 'uni
   const owedOn = (on: RunSurfaceAdapter) => ({
     personas: [...new Set(rowOn(on)?.servedOwners.map(o => o.prober))].toSorted(),
     authz: rowOn(on)?.outstandingProofFamilies.includes('authz') === true,
+    unjudged: (rowOn(on)?.accessOpen ?? []).map(f => f.persona).toSorted(),
   })
   let proofs = 0
   return {
@@ -100,7 +101,7 @@ async function scan(t: TestContext, setup: Pick<AuthzLoopbackLab, 'guard' | 'uni
       rt.surfaceLedger
         .snapshot()
         .operations.flatMap(o => o.proofs.map(p => `${p.persona}:${p.phase}`)),
-    /** Who was served the report and has no verdict, and whether access control is open there: now, and after a resume. */
+    /** Whether access control is open there and for whom, and whom no verdict judged once it closed: now, and after a resume. */
     owed: () => {
       const read = parseSurfaceCheckpoint(
         JSON.parse(JSON.stringify(surfaceCheckpointOf(rt.surfaceLedger.snapshot()))),
@@ -116,7 +117,8 @@ async function scan(t: TestContext, setup: Pick<AuthzLoopbackLab, 'guard' | 'uni
 }
 
 const probeOf = (out: ProofScriptOutcome): string => out.timeline!.at(-1)!.exchangeId
-const CLOSED = { personas: [], authz: false }
+const CLOSED = { personas: [], authz: false, unjudged: [] }
+const REOPENED = { personas: ['mia', 'olga'], authz: true, unjudged: [] }
 
 describe('a case the policy review dropped', () => {
   const sealed = async (t: TestContext) => {
@@ -126,21 +128,23 @@ describe('a case the policy review dropped', () => {
     } as Parameters<typeof s.board.postLead>[4])
     const mia = await s.prove('mia')
     assert.equal(mia.reasonCode, 'effect_policy_open')
-    assert.deepEqual(s.owed(), { personas: ['olga'], authz: true }, 'one seal leaves less open')
-    await s.prove('olga')
+    assert.deepEqual(s.owed(), { ...CLOSED, unjudged: ['olga'] }, 'one seal closes it')
+    const olga = await s.prove('olga')
     assert.deepEqual(s.owed(), CLOSED)
-    return { ...s, mia, state: () => s.board.leads.rows()[0]!.state.kind }
+    return { ...s, mia, olga, state: () => s.board.leads.rows()[0]!.state.kind }
   }
 
-  it('lists its operation again for that persona alone, once, as its lead opens again', async t => {
+  it('lists its operation again once no other seal stands, as its lead opens again', async t => {
     const s = await sealed(t)
     s.drop(probeOf(s.mia))
     assert.equal(s.state(), 'open')
-    assert.deepEqual(s.owed(), { personas: ['mia'], authz: true })
+    assert.deepEqual(s.owed(), { ...CLOSED, unjudged: ['mia'] }, "olga's seal still stands")
+    s.drop(probeOf(s.olga))
+    assert.deepEqual(s.owed(), REOPENED)
     await s.prove('mia')
-    assert.deepEqual(s.owed(), CLOSED, 'a new proof closes it')
+    assert.deepEqual(s.owed(), { ...CLOSED, unjudged: ['olga'] }, 'a new proof closes it')
     s.drop(probeOf(s.mia))
-    assert.deepEqual(s.owed(), CLOSED, 'the same case, told again')
+    assert.deepEqual(s.owed(), { ...CLOSED, unjudged: ['olga'] }, 'the same case, told again')
   })
 
   it('leaves the operation closed while another proof of that persona stands', async t => {
@@ -148,8 +152,10 @@ describe('a case the policy review dropped', () => {
     const again = await s.prove('mia')
     s.drop(probeOf(s.mia))
     assert.deepEqual(s.owed(), CLOSED)
+    s.drop(probeOf(s.olga))
+    assert.deepEqual(s.owed(), { ...CLOSED, unjudged: ['olga'] })
     s.drop(probeOf(again))
-    assert.deepEqual(s.owed(), { personas: ['mia'], authz: true })
+    assert.deepEqual(s.owed(), REOPENED)
   })
 
   it('opens neither when its probe ran on no copy', async t => {
@@ -194,12 +200,16 @@ describe('a round the host calls an outage', () => {
   ] as const)
     it(`settles nothing for its prover, and the same ${name} round with the target up does`, async t => {
       const s = await scan(t, { ...{ guard: 'none', universe: 'live' }, ...lab })
-      const isOwed = (who: Who) => s.owed().personas.includes(who)
+      const isUnjudged = (who: Who) => s.owed().unjudged.includes(who)
       assert.equal((await s.prove('mia')).reasonCode, reasonCode)
-      assert.deepEqual([isOwed('mia'), isOwed('olga')], [false, true], 'one verdict leaves less')
+      assert.deepEqual(
+        [isUnjudged('mia'), isUnjudged('olga')],
+        [false, true],
+        'one verdict leaves less',
+      )
       s.suspect()
       assert.equal((await s.prove('olga')).reasonCode, 'infra_unavailable')
-      assert.deepEqual([isOwed('mia'), isOwed('olga')], [false, true])
+      assert.deepEqual([isUnjudged('mia'), isUnjudged('olga')], [false, true])
       assert.deepEqual(s.attempts(), ['mia:live', 'olga:live'])
     })
 
@@ -207,8 +217,9 @@ describe('a round the host calls an outage', () => {
     const s = await scan(t, { guard: 'none', universe: 'live', serve: servePublicReports })
     await s.prove('mia')
     await s.prove('olga')
-    const { personas } = s.owed()
-    assert.ok(!personas.includes('mia') && !personas.includes('olga'), personas.join())
+    const { authz, unjudged } = s.owed()
+    assert.equal(authz, false)
+    assert.ok(!unjudged.includes('mia') && !unjudged.includes('olga'), unjudged.join())
   })
 
   it('is no attempt when the outage cut it short', () => {

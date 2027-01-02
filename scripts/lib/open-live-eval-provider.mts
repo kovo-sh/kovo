@@ -144,13 +144,17 @@ export class LiveProviderRefusedError extends Error {
   }
 }
 
+/** Throws in a merge gate: every script that may spend on a live model asks before it opens anything. */
+export function refuseLiveInMergeGate(env: NodeJS.ProcessEnv): void {
+  if (env.KOVO_MERGE_GATE) throw new LiveProviderRefusedError()
+}
+
 /** Open the gateway, or say that nothing changed. `testSeams` replaces the wire below the production provider. */
 export async function openLiveEvalProvider(
   { mode, trigger, env, print }: LiveEvalOptions,
   testSeams: ProviderTestSeams = noProviderTestSeams,
 ): Promise<LiveEvalProvider | { readonly kind: 'unchanged' }> {
-  if (mode.kind === 'production_locked_flash' && env.KOVO_MERGE_GATE)
-    throw new LiveProviderRefusedError()
+  if (mode.kind === 'production_locked_flash') refuseLiveInMergeGate(env)
   if (!isTriggered(trigger, env)) {
     print('LIVE_EVAL_SKIPPED_UNCHANGED calls=0 retries=0 spent=$0')
     return { kind: 'unchanged' }

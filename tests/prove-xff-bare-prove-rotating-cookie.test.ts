@@ -110,7 +110,7 @@ const scriptOf = (tail: string): string => `
   const anon = kovo.users.anon
   const page = await (await anon.fetch('/login')).text()
   const _token = /name="_token" value="([^"]+)"/.exec(page)[1]
-  const chain = ip => ip + ', 198.51.100.1, 198.51.100.2, 198.51.100.3'
+  const chain = ip => ip + ', 198.51.99.1, 198.51.99.2, 198.51.99.3'
   const [IP_A, IP_B] = [chain('203.0.113.' + kovo.round), chain('192.0.2.' + (100 + kovo.round))]
   const login = ip => () => anon.fetch('/login', {
     method: 'POST',

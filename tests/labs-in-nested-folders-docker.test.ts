@@ -169,7 +169,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
   const down = async () => {
     const stopped = { name: repo, repo, stop: { kind: 'stopped' } }
     const done = await stopRunningLabs(clock, engine, home, false)
-    assert.deepEqual(done, { kind: 'done', labs: [stopped] })
+    assert.deepEqual(done, { kind: 'done', labs: [stopped], unsure: null })
     assert.equal(isStartedByUp(planOf({ ...clock, platform: 'linux' }, home, repo)), false)
   }
   /** Whether a lab may start in a folder inside this one's. */
@@ -283,6 +283,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
       assert.deepEqual(await stopRunningLabs(clock, engine, home, false), {
         kind: 'done',
         labs: [],
+        unsure: null,
       })
     },
     'kovo down and kovo lab stop': async () => {

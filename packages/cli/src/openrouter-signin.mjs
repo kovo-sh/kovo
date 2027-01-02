@@ -30,7 +30,7 @@ import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mj
 import { HOST_PROCESSES, isSameProcess, isSurelySameProcess, processMark } from './process-identity.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { acquireLockFile, lockRecord, mtimeOrNull } from './setup-lock.mjs'
-import { aboutNow, SIGN_IN_STAGES } from './setup-state.mjs'
+import { aboutNow, loadSetupState, SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
 
@@ -51,14 +51,14 @@ const LISTENER_START_MS = 10_000
  * @typedef {{source: string, profileId: string, profileName: string, model: string,
  *   credit: import('./openrouter-auth.mjs').CreditStatus}} SavedProfile
  * @typedef {({kind:'waiting', pid:number, sink:SignInSink, url:string, expiresAt:number}
- *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile, setupId?:string|null}
- *   | {kind:'staged', pid:number, sink:'stage'}
+ *   | {kind:'saved', pid:number, sink:'save', profile:SavedProfile, said?:string[], setupId?:string|null}
+ *   | {kind:'staged', pid:number, sink:SignInSink}
  *   | ({kind:'needs_human', pid:number, sink:SignInSink, action:string, url:string|null} & SignInFailure)
  *   | ({kind:'blocked', pid:number, sink:SignInSink} & SignInFailure)) & {way: SignInWay, madeAt?: number}
  *   & import('./process-identity.mjs').ProcessMark} ListenerState `saved.setupId`: whose server got the key (`aboutNow`), null
- *   for that of the first setup; a listener of an older Kovo does not say it
+ *   for that of the first setup; `saved.said`: what the user has to know of the save; a listener of an older Kovo says neither
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
- * @typedef {({kind:'ready'} & SavedProfile) | {kind:'staged'}
+ * @typedef {({kind:'ready', said:string[] | null} & SavedProfile) | {kind:'staged'}
  *   | {kind:'needs_human', reason:string, action:string, url:string, way:SignInWay}
  *   | {kind:'retry', failure:SignInFailure, reason:string, action:string, url:string, way:SignInWay} the previous listener failed
  *     (now recorded); a fresh one waits at `url`, and `reason` explains that link
@@ -301,8 +301,10 @@ export const pendingKeyPlace = home => splitRecord(pendingKeyRecord(home) ?? '')
 
 /** @param {string} record */
 function splitRecord(record) {
-  const [provider, region] = record.split('\n', 1)[0].split(' ')
-  const place = { provider, region }
+  const [provider, region, asked] = record.split('\n', 1)[0].split(' ')
+  // An older Kovo did not say it, and wrote `us` only when the user had asked for that.
+  const isAsked = asked === 'asked' || (asked === undefined && region === 'us')
+  const place = { provider, region, ...(isAsked ? { isAsked: true } : {}) }
   return isPlace(place) ? { place, text: record.slice(record.indexOf('\n') + 1) } : { place: OPENROUTER_PLACE, text: record }
 }
 
@@ -320,8 +322,12 @@ async function protectedText(ctx, text) {
   return result.stdout.trim()
 }
 
-/** The line above a kept key. @param {import('./model-providers.mjs').ModelPlace} place */
-export const pendingKeyHead = place => (place.provider === 'openrouter' ? '' : `${place.provider} ${place.region}\n`)
+/**
+ * The line above a kept key; `noted`: setup knows that region, and the user has not asked for it now.
+ * @param {import('./model-providers.mjs').ModelPlace} place
+ */
+export const pendingKeyHead = ({ provider, region, isAsked }) =>
+  provider === 'openrouter' ? '' : `${provider} ${region} ${isAsked ? 'asked' : 'noted'}\n`
 
 /**
  * Keep an accepted key until the server can save it; it replaces an older one.
@@ -338,7 +344,8 @@ export async function stageModel(ctx, home, { key, source, credit, place = OPENR
 }
 
 /**
- * The user wants `place` now: a kept key of another provider is not saved any more, and one of the same provider is for that region.
+ * The user wants `place` now: a kept key of another provider is not saved any more, and one of the same provider is for
+ * the region they ask for.
  * @param {string} home @param {import('./model-providers.mjs').ModelPlace} place
  */
 export function movePendingKey(home, place) {
@@ -348,7 +355,7 @@ export function movePendingKey(home, place) {
     if (record === null) return
     const { place: before, text } = splitRecord(record)
     if (before.provider !== place.provider) rmSync(pendingKeyFile(home), { force: true })
-    else if (before.region !== place.region) writePrivateFile(pendingKeyFile(home), `${pendingKeyHead(place)}${text}`)
+    else if (place.isAsked) writePrivateFile(pendingKeyFile(home), `${pendingKeyHead(place)}${text}`)
   })
 }
 
@@ -432,7 +439,12 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     if (config.conn === null) throw new CliError('No Kovo server to save the OpenRouter key to.')
     const session = resolveConnection({ ...ctx, env: {} }, { home, url: config.conn.url })
     if (!isMine()) return replaced()
-    const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared)
+    const state = loadSetupState(home, ctx.now())
+    // Nobody reads this process: the call of setup that takes the key up says it.
+    /** @type {string[]} */
+    const said = []
+    const before = { state, say: (/** @type {string} */ text) => void said.push(text) }
+    const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared, before)
     if (saved.kind === 'ready') {
       answer(connected())
       const { source, profileId, profileName, model, credit } = saved
@@ -441,7 +453,14 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
         kind: 'saved',
         ...(now === null ? {} : { setupId: now.setupId ?? null }),
         profile: { source, profileId, profileName, model, credit },
+        said,
       })
+    }
+    if (!saved.answered) {
+      // The server has said nothing against the key, and the user does not sign in twice: the next call of setup saves it.
+      if (!(await stageModel(ctx, home, prepared, isMine))) return replaced()
+      answer(connected())
+      return publish({ kind: 'staged' })
     }
     answer({ kind: 'failed', reason: saved.reason })
     return fail(saved)
@@ -514,7 +533,7 @@ export async function browserSignIn(ctx, home, options) {
     switch (state.kind) {
       case 'saved':
         stopSignInListener(home)
-        return { kind: 'ready', ...state.profile }
+        return { kind: 'ready', ...state.profile, said: state.said ?? null }
       case 'staged':
         // Else that key has been saved, or removed, since.
         if (pendingKeyRecord(home) === null) break

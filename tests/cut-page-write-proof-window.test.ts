@@ -38,6 +38,7 @@ import {
   type SeamScanRuntime,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -303,7 +304,9 @@ function checkSignIn(rt: SeamScanRuntime, personaId: string) {
 function signInForRun(rt: SeamScanRuntime, personaId: string) {
   const { projectId, id: runId } = rt.cell.run
   const manager = new PersonaAuthManager()
-  return manager.authenticatePersona(host.storage, projectId, personaId, undefined, runId)
+  return manager
+    .authenticatePersona(host.storage, projectId, personaId, undefined, runId)
+    .then(succeeded)
 }
 
 /** The marks of the scan's ordered list that stand for a request without an answer. */

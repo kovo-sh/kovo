@@ -66,6 +66,7 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { placeWorker } from './helpers/place-worker.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 // Consolidated from tests/fix-m16-runid-vault.test.ts.
 describe('run-id vault threading and batched flush', () => {
@@ -309,7 +310,7 @@ describe('run-id vault threading and batched flush', () => {
       refresh: async () => {
         refreshCallsA += 1
         commitPersonaSessionSnapshot(resolvedA.sessionPath!, sessionAFresh)
-        return sessionAFresh
+        return ok(sessionAFresh)
       },
     }, runA.id)
 
@@ -320,7 +321,7 @@ describe('run-id vault threading and batched flush', () => {
       refresh: async () => {
         refreshCallsB += 1
         commitPersonaSessionSnapshot(resolvedB.sessionPath!, sessionBFresh)
-        return sessionBFresh
+        return ok(sessionBFresh)
       },
     }, runB.id)
 

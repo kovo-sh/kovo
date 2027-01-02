@@ -1,6 +1,6 @@
 /**
  * Rate limiting seen while signing in: a sign-in the app (or its identity provider) throttled says nothing about the
- * credentials, so every sign-in adapter reports it as the typed `RATE_LIMITED` error with the wait the server asked for.
+ * credentials, so every sign-in adapter reports it as the failure `rate_limited` with the wait the server asked for.
  * Read from the response status and standard headers only (RFC 6585 `429`, RFC 9110 `Retry-After`), never body wording:
  * a body that names no such header's wait is quoted for the reader, never parsed for one.
  */
@@ -15,7 +15,7 @@ import {
 } from './login-observation.ts'
 import type { SignInResponder } from './sign-in-seen.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
-import { PersonaRateLimitedError } from './persona-auth-types.ts'
+import type { Throttled } from './sign-in-failure.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 export interface RateLimitAnswer {
@@ -82,21 +82,19 @@ export function describeRateLimit(
   return `${who} is rate limiting Kovo: it answered ${request} with HTTP ${limit.status}${wait}. The credentials were not judged.`
 }
 
-/** The typed error for a throttled credential request of a non-browser sign-in, or nothing when it was not throttled. */
-export function rejectRateLimitedResponse(
+/** The failure of a throttled credential request of a non-browser sign-in, or null when it was not throttled. */
+export function throttledResponse(
   res: Response,
   body: string,
   method: string,
   url: string,
   hidden: HiddenValues,
-): void {
+): Throttled | null {
   const limit = rateLimitAnswer(res.status, res.headers, Date.now())
-  if (limit === null) return
+  if (limit === null) return null
   const request = `${method} ${sanitizedOriginPath(url) ?? 'the sign-in URL'}`
-  throw new PersonaRateLimitedError(
-    describeRateLimit('The app', request, limit, body, hidden),
-    limit.retryAfterSec,
-  )
+  const message = describeRateLimit('The app', request, limit, body, hidden)
+  return { kind: 'rate_limited', message, retryAfterSec: limit.retryAfterSec, observation: null }
 }
 
 export interface SignInRateLimit {

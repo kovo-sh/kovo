@@ -74,6 +74,7 @@ export function harness(t: TestContext, platform = 'linux') {
     profileId: 'profile',
     profileName: 'OpenRouter',
     model: 'deepseek/deepseek-v4.1-flash-1017',
+    said: [],
     credit: { kind: 'ok', balanceUsd: 2 },
   }
   const readyRuntime = {

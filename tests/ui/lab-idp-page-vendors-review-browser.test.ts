@@ -33,6 +33,7 @@ import {
   withPassword,
   type Program,
 } from '../lab-idp-page-vendors-review-lab.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -395,7 +396,10 @@ describe('a page that goes on or changes after Kovo read it', () => {
       },
     })
     const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
-    await manager.authenticatePersona(store, projectId, personaId).catch(() => undefined)
+    await manager
+      .authenticatePersona(store, projectId, personaId)
+      .then(succeeded)
+      .catch(() => undefined)
     return proofsIn(
       services.at(IDP).map(({ text }) => text),
       'r-1',

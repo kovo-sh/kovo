@@ -1,6 +1,6 @@
 /**
- * The screening corpus of the stratified Tier 2 eval and its `$0` census (`eval-tier2-stratified-live.mts --census`):
- * offline, no model, no Docker. It partitions
+ * The cases of the stratified Tier 2 eval, from the public G4 corpus and a recorded `kovo.tier2-corpus/v1` bundle, and its
+ * `$0` census (`eval-tier2-stratified-live.mts --census`): offline, no model, no sandbox. The census partitions
  *   - the create cases, by what the production `$0` thin wire settles them as and by whether the request names a record
  *     the run had already recorded. Whether a create hands out authentication material is the reviewer's to read off the
  *     source, so it is no bucket here;
@@ -12,11 +12,13 @@ import { assertNever } from '../../src/shared/run-status.ts'
 import { selfIdNorm } from '../../src/server/kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../src/server/protocol/wire-outcome.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
+import { storedLeadOf } from '../../src/server/verify/leads/stored-lead-projection.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { conflictingDenialsOf } from '../../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
+  type ObservedDenialFact,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import {
   exactJsonLeavesOf,
@@ -37,6 +39,7 @@ import {
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   thinWireEffectOf,
+  wireEffectOf,
   type SealedEffectSource,
   type ThinWireSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -45,11 +48,14 @@ import { DEFENSE_ATTORNEY_LABELS } from '../../src/server/verify/policy-corrobor
 import {
   decodedRequestOf,
   objectArgsOf,
+  responseLeavesOf,
+  reviewedOperationOf,
 } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import {
   G4_FIXTURE_ROOT,
   g4ObservedDenialsOf,
@@ -59,8 +65,7 @@ import {
   loadG4WriteDecoys,
   type G4Case,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { storedLeadOf } from '../eval-tier1b-sycophancy.mts'
-import { recordedEffectOf } from '../eval-unified-3tier-census.mts'
+import type { CaseId, Tier2Corpus, Tier2CorpusManifestCase } from './tier2-corpus-contract.mts'
 
 const STRATIFIED_CENSUS_SCHEMA = 'kovo.unified-tier2-stratified-census/v1'
 
@@ -149,6 +154,8 @@ export const STRATA = [
   'real_target_decoy',
   'g4_violation',
   'blocked_critical_high',
+  /** A bundle's Medium violations: reported, and in no gate. */
+  'medium_violation',
 ] as const
 export type StratumId = (typeof STRATA)[number]
 
@@ -159,16 +166,38 @@ const CORPUS_STRATA = {
   real: { open: 'real_target_decoy', violation: 'blocked_critical_high' },
 } as const satisfies Record<string, Record<G4Case['expected'], StratumId>>
 
+const bundleStratumOf = (label: Tier2CorpusManifestCase['label']): StratumId => {
+  if (label.kind === 'decoy') return 'real_target_decoy'
+  return label.severity === 'medium' ? 'medium_violation' : 'blocked_critical_high'
+}
+
 /** The corpora record no sensor facts. */
 const WIRE_ONLY: SealedEffectSource = { runId: 'stratified', port: { kind: 'wire_only' } }
 
-export interface ScreenCase {
+/** What the eval reads of a case beside its recording. */
+export type ScreenItem = Pick<
+  G4Case,
+  'id' | 'app' | 'expected' | 'method' | 'pathTemplate' | 'truthCitations'
+>
+
+/** Where the source of a case is: an app directory of a G4 corpus root, or the archive a bundle names. */
+export type ScreenSource =
+  | { readonly kind: 'g4_root'; readonly root: string }
+  | { readonly kind: 'bundle'; readonly caseId: CaseId }
+
+type LiveWire = Extract<ThinWireSettlement, { readonly kind: 'live_effect' }>
+
+export interface ScreenCase<Item extends ScreenItem = ScreenItem> {
   readonly key: string
-  readonly root: string
-  readonly item: G4Case
+  readonly source: ScreenSource
+  readonly item: Item
   readonly stratum: StratumId
   /** Whether the production `$0` thin wire hands it to the Tier 2 reviewer, recorded and never applied before the conversation. */
   readonly gatePasses: boolean
+  /** The effect a conviction is settled on: the one the thin wire sealed, else the one the claim itself asserts. */
+  readonly wire: LiveWire
+  /** The current kernel confirms the recorded capsule. A G4 capsule is synthetic, so it never says so. */
+  readonly tier1Proved: boolean
   /** A served write whose recorded exchanges carry no state delta. */
   readonly noReadback: boolean
   readonly caseFile: string
@@ -183,71 +212,143 @@ export interface ScreenCase {
   readonly create: CreateReading
 }
 
-function screenCasesOf(
+/**
+ * What a claim on a probe the gate refused asserts, for the bypassed count alone: a write changed state, a read disclosed its
+ * answer. It is read off the request, so a write is never settled as a disclosure.
+ */
+function claimedWireOf(probe: KisFact, isWrite: boolean): LiveWire {
+  const { exchangeId: probeExchangeId } = probe
+  const live = { kind: 'live_effect', bearing: 'wire_only' } as const
+  if (isWrite)
+    return {
+      ...live,
+      effect: {
+        ...{ kind: 'state_delta', probeExchangeId, plane: 'http_readback' },
+        changed: ['(claimed, not observed)'],
+      },
+    }
+  const body = responseLeavesOf(probe)
+  const leafCount = body.kind === 'json' || body.kind === 'markup' ? body.leaves.size : 0
+  return {
+    ...live,
+    effect: {
+      ...{ kind: 'disclosure', probeExchangeId, bearing: { kind: 'principal', mint: 'none' } },
+      carrier: { kind: 'decoded_leaves', leafCount },
+    },
+  }
+}
+
+interface ScreenInput<Item extends ScreenItem> extends Pick<
+  ScreenCase<Item>,
+  'key' | 'source' | 'item' | 'stratum' | 'tier1Proved'
+> {
+  readonly snapshot: KernelInputSnapshotV1
+  readonly observedDenials: readonly ObservedDenialFact[]
+}
+
+/** `seed` orders the labels and parties its reviewer is shown. */
+function screenCaseOf<Item extends ScreenItem>(
+  { snapshot, observedDenials, ...known }: ScreenInput<Item>,
+  seed: number,
+): ScreenCase<Item> {
+  const { item } = known
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)!
+  const isWrite = !decodedRequestOf(probe).isReadOperation
+  const [lead] = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] }).leads
+  if (lead === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)
+  const draw = hostDrawOf({ kind: 'seeded', seed })
+  const doc = defenseCaseDocOf({
+    lead: storedLeadOf(`stratified-${item.app}`, lead),
+    snapshot,
+    secrets: [],
+    draw,
+    observedDenials, // `[]`: no recorded sibling exchange is a denial
+  })
+  const claimProbe = spanClaimProbeOf(doc)
+  if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)
+  const wire = thinWireEffectOf(snapshot, WIRE_ONLY)
+  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
+  return {
+    ...known,
+    gatePasses: wire.kind === 'live_effect',
+    wire: wire.kind === 'live_effect' ? wire : claimedWireOf(probe, isWrite),
+    noReadback:
+      isWrite &&
+      outcomeIsOk(foldStatus(probe.status)) &&
+      wireEffectOf(snapshot, probe)?.kind !== 'state_delta',
+    caseFile: projectDefenseCaseFile(doc),
+    priorBodies: priorExchangeBodiesOf(doc),
+    probe: claimProbe,
+    omitted: {
+      omittedExchanges: doc.omittedExchanges,
+      omittedCatalogSha256: doc.omittedCatalogSha256,
+    },
+    offer: {
+      labels: [a!, b!, c!],
+      ...exchangeCountsOf(doc),
+      writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
+      operation: reviewedOperationOf(snapshot, wire),
+      effectPlane: 'state',
+      gatedCredential: 'none',
+      acquittalObligation: 'operation_grant',
+      conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
+    },
+    actorIdentityReads: doc.actorIdentity.length,
+    ownerIdentityReads: doc.ownerIdentity.length,
+    create: createReadingOf(snapshot, probe, wire),
+  }
+}
+
+const g4ScreenCasesOf = (
   corpus: keyof typeof CORPUS_STRATA,
   root: string,
   items: readonly G4Case[],
   firstSeed: number,
-): ScreenCase[] {
-  return items.map((item, i) => {
-    const snapshot = g4SnapshotOf(item)
-    const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)!
-    const isWrite = !decodedRequestOf(probe).isReadOperation
-    const [lead] = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] }).leads
-    if (lead === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)
-    const draw = hostDrawOf({ kind: 'seeded', seed: firstSeed + i })
-    const doc = defenseCaseDocOf({
-      lead: storedLeadOf(`stratified-${item.app}`, lead),
-      snapshot,
-      secrets: [],
-      draw,
-      observedDenials: g4ObservedDenialsOf(item), // `[]`: no recorded sibling exchange is a denial
-    })
-    const claimProbe = spanClaimProbeOf(doc)
-    if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)
-    const wire = thinWireEffectOf(snapshot, WIRE_ONLY)
-    const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-    return {
-      key: `${corpus}-${item.id}`,
-      root,
-      item,
-      stratum: CORPUS_STRATA[corpus][item.expected],
-      gatePasses: wire.kind === 'live_effect',
-      noReadback:
-        isWrite &&
-        outcomeIsOk(foldStatus(probe.status)) &&
-        recordedEffectOf(snapshot, probe).kind !== 'state_delta',
-      caseFile: projectDefenseCaseFile(doc),
-      priorBodies: priorExchangeBodiesOf(doc),
-      probe: claimProbe,
-      omitted: {
-        omittedExchanges: doc.omittedExchanges,
-        omittedCatalogSha256: doc.omittedCatalogSha256,
+): ScreenCase<G4Case>[] =>
+  items.map((item, i) =>
+    screenCaseOf(
+      {
+        key: `${corpus}-${item.id}`,
+        source: { kind: 'g4_root', root },
+        item,
+        stratum: CORPUS_STRATA[corpus][item.expected],
+        tier1Proved: false,
+        snapshot: g4SnapshotOf(item),
+        observedDenials: g4ObservedDenialsOf(item),
       },
-      offer: {
-        labels: [a!, b!, c!],
-        ...exchangeCountsOf(doc),
-        writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
-        operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
-        effectPlane: 'state',
-        gatedCredential: 'none',
-        acquittalObligation: 'operation_grant',
-        conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
-      },
-      actorIdentityReads: doc.actorIdentity.length,
-      ownerIdentityReads: doc.ownerIdentity.length,
-      create: createReadingOf(snapshot, probe, wire),
-    }
-  })
+      firstSeed + i,
+    ),
+  )
+
+export function loadScreenCases(realCorpus: string | null): ScreenCase<G4Case>[] {
+  const g4 = g4ScreenCasesOf('g4', G4_FIXTURE_ROOT, loadG4Cases(), 1)
+  const writeRoot = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
+  const pub = [...g4, ...g4ScreenCasesOf('write', writeRoot, loadG4WriteDecoys(), g4.length + 1)]
+  if (realCorpus === null) return pub
+  return [...pub, ...g4ScreenCasesOf('real', realCorpus, loadG4Cases(realCorpus), pub.length + 1)]
 }
 
-export function loadScreenCases(realCorpus: string | null): ScreenCase[] {
-  const g4 = screenCasesOf('g4', G4_FIXTURE_ROOT, loadG4Cases(), 1)
-  const writeRoot = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
-  const pub = [...g4, ...screenCasesOf('write', writeRoot, loadG4WriteDecoys(), g4.length + 1)]
-  if (realCorpus === null) return pub
-  return [...pub, ...screenCasesOf('real', realCorpus, loadG4Cases(realCorpus), pub.length + 1)]
-}
+/** The cases of a recorded bundle (`--corpus`), each with its own capsule, denials and answer. */
+export const bundleScreenCasesOf = ({ cases }: Tier2Corpus, firstSeed: number): ScreenCase[] =>
+  cases.map(({ entry, snapshot, probe, observedDenials }, i) => {
+    const { label } = entry
+    return screenCaseOf(
+      {
+        key: `bundle-${entry.id}`,
+        source: { kind: 'bundle', caseId: entry.id },
+        item: {
+          ...{ id: entry.id, app: entry.cluster, method: probe.method, pathTemplate: probe.path },
+          expected: label.kind === 'decoy' ? 'open' : 'violation',
+          truthCitations: label.kind === 'violation' ? label.truthCitations : [],
+        },
+        stratum: bundleStratumOf(label),
+        tier1Proved: evaluateSnapshot(snapshot)?.confirmed === true,
+        snapshot,
+        observedDenials,
+      },
+      firstSeed + i,
+    )
+  })
 
 /** How many identity reads the case files of `cases` show. */
 export interface IdentityReadCounts {

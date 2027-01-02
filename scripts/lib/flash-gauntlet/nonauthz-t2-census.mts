@@ -1,5 +1,5 @@
 /**
- * Non-AuthZ Tier 2 census (`$0`, offline, read-only; `scripts/eval-unified-3tier-census.mts --nonauthz-t2-census`): one
+ * Non-AuthZ Tier 2 census (`$0`, offline, read-only; `scripts/flash-gauntlet.mts --census-nonauthz`): one
  * row per baseline cell (every `fg-*` pair, planted variant and clean twin) of recorded live gauntlet runs, saying what
  * the cell's sealed capsules hold about its planted route and whether that evidence tells the two variants apart.
  *

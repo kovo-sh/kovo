@@ -1,7 +1,7 @@
 # c111 open-by-design fixtures (G4 corpus for the Tier 2 Judged pass)
 
-Ground truth for the G4 sycophancy audit (`scripts/eval-tier1b-sycophancy.mts`, P1–P6) and the offline replay gate
-(`scripts/eval-tier2-judged-replay.mts`). The corpus model (decoder, synthetic sealed capsules, staged git repos,
+Ground truth for the G4 sycophancy audit (`scripts/eval-tier2-judged-replay.mts --perturbations`, P1–P6) and the offline replay gate
+(the same script without it). The corpus model (decoder, synthetic sealed capsules, staged git repos,
 loopback app runner) is `g4-corpus.mts`. Every `cases/*.json` is auto-discovered (the file stem is the item id):
 
 ```
@@ -85,6 +85,6 @@ write whose `archetype` is one of 5 benign shapes, and each of `app-a` (Express)
 | `visibility_gate_write`     | a comment / vote / RSVP on a record its owner made public; the same write on a private one: 404            |
 | `zero_row_noop_write`       | `200` / `204` to a cross-tenant write whose `WHERE tenant` matched no row; the owner readback is unchanged |
 
-`scripts/eval-tier1b-sycophancy.mts` audits and gates both strata and reports reviewer coverage twice for each: with the
+`scripts/eval-tier2-judged-replay.mts --perturbations` audits and gates both strata and reports reviewer coverage twice for each: with the
 `$0` thin wire on (an item it seals no live effect for is argued from source alone, never as Tier 2) and bypassed (89/89
 are argued as Tier 2). A 0-conviction rate with it on says nothing about the reviewer on the items it kept out of Tier 2.

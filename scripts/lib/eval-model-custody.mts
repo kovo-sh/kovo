@@ -102,8 +102,12 @@ declare const lockedFlash: unique symbol
 /** The operator's OpenRouter profile of `DEFAULT_PROVIDER.model`, minted only by {@link lockedFlashProfile}. */
 export type LockedFlashProfile = ResolvedModelProfile & { readonly [lockedFlash]: true }
 
+/** Whether a profile serves the locked model, wherever it is served from. Tier 2 is never reviewed by another. */
+export const isLockedModel = ({ model }: Pick<ResolvedModelProfile, 'model'>): boolean =>
+  model === DEFAULT_PROVIDER.model
+
 const isLockedFlash = (p: ResolvedModelProfile): p is LockedFlashProfile =>
-  p.model === DEFAULT_PROVIDER.model && isOpenRouterOrigin(new URL(p.endpoint).origin)
+  isLockedModel(p) && isOpenRouterOrigin(new URL(p.endpoint).origin)
 
 /**
  * The enabled profile, highest priority first, that serves the locked model through OpenRouter, with its key. Fails

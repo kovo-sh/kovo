@@ -59,6 +59,7 @@ import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { signedInHome } from './helpers/cookie-login-probe.ts'
 import { insertWorker } from './helpers/place-worker.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 function streamFromText(text: string, chunkSize = 11): ReadableStream<Uint8Array> {
   const buf = Buffer.from(text, 'utf8')
@@ -457,7 +458,7 @@ describe('R4-H-17: Inbound provider stream sanitizer preserves protocol structur
     })
     t.after(() => authManager.stopAll())
 
-    await authManager.authenticatePersona(store, project.id, created.id)
+    succeeded(await authManager.authenticatePersona(store, project.id, created.id))
     const resolved = resolveRunPersonas(store, project.id, [created.id])
     const needles = personaSecrets(resolved).map(s => s.value)
     assert.ok(!needles.includes('response.output_text.delta'), 'target Set-Cookie protocol substring must not become a needle')
@@ -654,7 +655,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     t.after(() => authManager.stopAll())
 
     // 1. Initial authentication succeeds when /dashboard has not been mutated
-    const authRes = await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id)
+    const authRes = succeeded(await authManager.authenticatePersona(store, project.id, persona.id, undefined, run.id))
     assert.equal(authRes.adapterUsed, 'browser_session')
     assert.equal(stubCapture.launchCount, 1)
     assert.deepEqual(stubCapture.visitedUrls, [`${targetOrigin}/dashboard`])
@@ -740,11 +741,11 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     //    MUST raise BrowserSessionRefreshBlockedError WITHOUT launching Chromium!
     const launchesBeforeMutationBlock = stubCapture.launchCount
     await assert.rejects(
-      () => authRes.refresh!(),
+      () => authRes.refresh!().then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
     await assert.rejects(
-      () => authManager.authenticatePersona(store, project.id, persona.id),
+      () => authManager.authenticatePersona(store, project.id, persona.id).then(succeeded),
       err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
     )
     assert.equal(

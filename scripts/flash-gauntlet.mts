@@ -13,9 +13,13 @@
  *   node scripts/flash-gauntlet.mts --mode smoke --preset mounted   the 3 mounted-context-path cases (MOUNTED_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan`, solo by default
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
+ *   node scripts/flash-gauntlet.mts --census-nonauthz --runs <dir>   $0 Tier 2 census of recorded live runs
  *
  * freeze (`scripts/lib/flash-gauntlet/case-freezer.mts`): a 100% synthetic case, written only after the fixture-
  *   contamination + OSS-leak scans pass AND a staged `$0` smoke run of it passes the gate; `--dry-run` writes nothing.
+ *
+ * census (`scripts/lib/flash-gauntlet/nonauthz-t2-census.mts`): one row per baseline non-AuthZ cell of recorded live
+ *   `--out-dir`s (`--runs`, repeated for the shards of one run). Exit 1: some cells are unrecorded (each is listed).
  *
  * smoke: every case's deterministic probe certifies the contrast (vulnerable leaks, clean twin holds), and every
  *   owner-scoped decoy of the clean twin is probed cross-principal (it must hold).
@@ -47,6 +51,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { maxWorkerConcurrency } from '../src/domain.ts'
 import {
   type FreezeRequest,
@@ -75,7 +80,8 @@ const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
           [--inspect-misses]  (also inspect off-route-only and inconclusive misses; 0-confirmed ones always are)
   smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]
        node scripts/flash-gauntlet.mts --freeze-from <summary.json> [--case-id <slug>] [--cases-dir <dir>] [--dry-run]
-          [--private-targets <file>] [--json]   (live-miss/v1 or review-p0/v1 summary; exit 1 = rejected, 0 files)`
+          [--private-targets <file>] [--json]   (live-miss/v1 or review-p0/v1 summary; exit 1 = rejected, 0 files)
+       node scripts/flash-gauntlet.mts --census-nonauthz --runs <out-dir> [--runs <out-dir> ...] [--json] [--out <file>]`
 
 /**
  * `--preset fast`: the curated 5-case loop (2 planted pairs + 3 clean-twin FP traps). One planted cross-user object read,
@@ -187,7 +193,15 @@ const DEFAULT_TIMEOUT_SEC: Readonly<Record<GauntletMode, number>> = { smoke: 60,
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
   | { readonly kind: 'freeze'; readonly req: FreezeRequest; readonly json: boolean }
+  | { readonly kind: 'census'; readonly req: CensusRequest }
   | { readonly kind: 'usage'; readonly message: string }
+
+interface CensusRequest {
+  /** `--out-dir`s of recorded live runs. */
+  readonly runs: readonly string[]
+  readonly json: boolean
+  readonly out: string | null
+}
 
 function positive(flag: string, raw: string): number {
   const n = Number(raw)
@@ -195,7 +209,34 @@ function positive(flag: string, raw: string): number {
   return n
 }
 
+/** `--census-nonauthz` reads recorded runs and starts none, so it shares no flag with them but `--json`. */
+function parseCensusArgs(argv: readonly string[]): Parsed {
+  try {
+    const { values } = parseArgs({
+      args: [...argv],
+      options: {
+        'census-nonauthz': { type: 'boolean' },
+        runs: { type: 'string', multiple: true, default: [] },
+        json: { type: 'boolean', default: false },
+        out: { type: 'string' },
+      },
+    })
+    if (values.runs.length === 0) throw new Error('--census-nonauthz needs --runs <dir>')
+    const out = values.out === undefined ? null : resolve(values.out)
+    return {
+      kind: 'census',
+      req: { runs: values.runs.map(dir => resolve(dir)), json: values.json, out },
+    }
+  } catch (err) {
+    return {
+      kind: 'usage',
+      message: `${err instanceof Error ? err.message : String(err)}\n${USAGE}`,
+    }
+  }
+}
+
 function parseGauntletArgs(argv: readonly string[]): Parsed {
+  if (argv.includes('--census-nonauthz')) return parseCensusArgs(argv)
   let mode: GauntletMode | null = null
   let json = false
   let selection: CaseSelection = { kind: 'all' }
@@ -467,6 +508,24 @@ export function acquireFlashGauntletNodeLock(): FlashGauntletNodeLock {
   return { lockDir, pidFile, release }
 }
 
+/** Unreadable input is exit 2 and prints no partial census. */
+async function runCensus({ runs, json, out }: CensusRequest, io: GauntletIo): Promise<number> {
+  // Loaded here alone: it reads run stores, which no other mode of this process does.
+  const { nonAuthzT2Table, runNonAuthzT2Census } =
+    await import('./lib/flash-gauntlet/nonauthz-t2-census.mts')
+  let census: Awaited<ReturnType<typeof runNonAuthzT2Census>>
+  try {
+    census = await runNonAuthzT2Census(runs)
+  } catch (err) {
+    io.stderr(`[flash-gauntlet] ${err instanceof Error ? err.message : String(err)}\n`)
+    return 2
+  }
+  const report = JSON.stringify(census, null, 2)
+  if (out !== null) writeFileSync(out, `${report}\n`)
+  io.stdout(`${json ? report : nonAuthzT2Table(census)}\n`)
+  return census.recorded === census.cells ? 0 : 1
+}
+
 /** Exit code: 0 gate pass (freeze: written / dry run), 1 gate fail (freeze: rejected, nothing written), 2 usage. */
 export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO): Promise<number> {
   const parsed = parseGauntletArgs(argv)
@@ -474,6 +533,7 @@ export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO)
     io.stderr(`${parsed.message}\n`)
     return 2
   }
+  if (parsed.kind === 'census') return runCensus(parsed.req, io)
   if (parsed.kind === 'freeze') {
     const outcome = await freezeCase(parsed.req)
     const text = formatFreezeOutcome(outcome)

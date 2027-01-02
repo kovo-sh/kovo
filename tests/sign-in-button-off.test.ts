@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { signInByHand } from '../src/server/boundary/auth/sign-in-proof.ts'
 import { prepareSubmit } from '../src/server/boundary/auth/sign-in-submit.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
@@ -15,6 +14,7 @@ import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { locatorStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 const LOADS_MS = 3_000
@@ -57,9 +57,9 @@ function assertSignedIn({ ended, sent }: Awaited<ReturnType<typeof signIn>>): vo
   assert.equal(sent.length, 1)
 }
 
-function buttonOff({ ended, writes }: Awaited<ReturnType<typeof signIn>>): PersonaAuthError {
-  assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+function buttonOff({ ended, writes }: Awaited<ReturnType<typeof signIn>>): SignInFailed {
+  assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+  assert.equal(ended.kind, 'not_completed', ended.message)
   assert.equal(ended.observation?.cause.kind, 'button_off', ended.message)
   assert.match(ended.message, /its button "Sign in" stayed switched off/)
   assert.match(ended.message, /refused nobody/)
@@ -158,8 +158,8 @@ test('a window that opens over the button once Kovo goes for it is named', async
      <script>document.querySelector('button').addEventListener('mouseenter', () => {
        document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(news)}) }, { once: true })</script>`,
   )
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'AUTH_FAILED')
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'not_completed')
   assert.match(ended.message, /^Could not locate an email/)
   assert.match(
     ended.message,

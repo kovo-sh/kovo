@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 const SKIP = await chromiumGap()
 
@@ -73,8 +73,8 @@ type Ended = Awaited<ReturnType<typeof signIn>>['ended']
 
 /** Kovo names the window in its own words, blames no account and gives no advice on one. */
 function assertNamed(ended: Ended, name: RegExp, escape: 'pressed' | 'not_pressed'): void {
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+  assert.ok(ended instanceof SignInFailed, String(ended))
+  assert.equal(ended.kind, 'not_completed', ended.message)
   assert.match(ended.message, /^Kovo could not fill in the sign-in form, so the app refused nobody/)
   assert.match(ended.message, name)
   assert.equal(/pressed Escape once/.test(ended.message), escape === 'pressed', ended.message)
@@ -165,7 +165,7 @@ for (const [name, form] of [
   test(`${name} with nothing over it keeps the browser's own error`, async t => {
     if (SKIP !== null) return t.skip(SKIP)
     const { ended, writes, seen } = await signIn(t, form + REPORTS_ESCAPE)
-    assert.ok(ended instanceof PersonaAuthError, String(ended))
+    assert.ok(ended instanceof SignInFailed, String(ended))
     assert.match(ended.message, /^The sign-in browser failed at step identifier on /)
     assert.match(ended.message, /element is (not enabled|inert)/)
     assert.doesNotMatch(ended.message, /lies over|Escape/)
@@ -176,7 +176,7 @@ test('a window over the link that leads to the sign-in is named, and the link is
   if (SKIP !== null) return t.skip(SKIP)
   const link = '<a href="/authorize?client_id=app-a&response_type=code">Continue</a>'
   const { ended } = await signIn(t, `<main>${link}</main>${modal('never')}`)
-  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.ok(ended instanceof SignInFailed, String(ended))
   assert.match(ended.message, /^Kovo could not open the sign-in form, so the app refused nobody/)
   assert.match(ended.message, NEWS)
 })

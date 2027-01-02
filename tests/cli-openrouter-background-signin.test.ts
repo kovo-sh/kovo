@@ -98,8 +98,12 @@ test('background sign-in: a detached listener returns a live URL at once, then s
   })
   const saved: unknown[] = []
   const kovo = await listen(t, (req, body, res) => {
-    if (req.url !== `/_serverFn/${wire.serverFnId('saveModel')}`) return json(res, 404, {})
+    const { pathname } = new URL(req.url ?? '/', 'http://x')
+    const isList = pathname === `/_serverFn/${wire.serverFnId('listModels')}`
+    if (!isList && pathname !== `/_serverFn/${wire.serverFnId('saveModel')}`)
+      return json(res, 404, {})
     if (req.headers.cookie !== `kovo_local=${TOKEN}`) return json(res, 401, {})
+    if (isList) return json(res, 200, wire.encodePayload({ result: [] }).t)
     saved.push(wire.decodePayload(JSON.parse(body)).data)
     json(res, 200, wire.encodePayload({ result: { ok: true, id: PROFILE_ID } }).t)
   })

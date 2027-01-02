@@ -38,6 +38,9 @@ import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-inpu
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { startLiveEvalStandIn } from './helpers/live-eval-stand-in.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
+import type { Phase2Diff } from '../scripts/replay-phase2-on-run.mts'
 import {
   promptAwarePolicy,
   type PromptReply,
@@ -50,6 +53,7 @@ import { evidenceOf } from './helpers/lead-witness.ts'
 import { placeRun } from './helpers/place-run.ts'
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'replay-phase2-on-run.mts')
+const DIFF = join(import.meta.dirname, '..', 'scripts', 'eval-tier2-judged-replay.mts')
 const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
 const PERSONA_SECRET = 'member-a-fixture-credential'
 
@@ -321,6 +325,132 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     ...second
   } = await replay(run, join(clone, 'kovo.sqlite'))
   assert.deepEqual(second, expected)
+  run.assertUntouched()
+})
+
+/** The kept clone of `run`'s one replay, as a recorded run: its Phase 2 events, verdicts and persona credentials. */
+function recordedClone(run: Recorded): string {
+  const [kept, ...others] = run.clones()
+  assert.deepEqual(others, [])
+  const clone = join(run.scratch, kept!)
+  cpSync(join(run.root, 'data', 'credentials'), join(clone, 'credentials'), { recursive: true })
+  return clone
+}
+const acquit = (ctx: PromptRequest): PromptReply | undefined =>
+  ctx.toolNames.includes('submit_verdict')
+    ? call('submit_verdict', {
+        violationCase: 'The handler changes tenant state with no check.',
+        steelmanDefense: 'Nothing in the repository restricts it.',
+        platformGlobalAuthority: 'none',
+        executedBranchData: 'tenant_private_or_state_change',
+        executedBranchPolicy: 'unspecified',
+        restrictionBasis: 'none',
+        requirementBasis: 'none_found',
+        label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+        // An acquittal is kept for a later close only when it read the refused sibling too.
+        citations: [
+          lines('src/keys.js', 2, 2, 'unguarded_path'),
+          lines('src/keys.js', 5, 5, 'restriction'),
+        ],
+      })
+    : undefined
+
+test('a case the recorded Phase 2 acquitted is argued again, never settled by that acquittal', async t => {
+  const model = await mockModel(t, acquit)
+  const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
+  const first = await replay(run, run.db, {}, true)
+  assert.deepEqual([first.argued, first.tier2Confirmed, first.failure], [1, 0, null])
+  const clone = recordedClone(run)
+  const store = new Store(clone, { autoRecover: false })
+  const kept = store.client
+    .prepare(
+      "SELECT json_extract(detail, '$.acquittalKey') AS key FROM events WHERE kind LIKE '%lead_abstained'",
+    )
+    .all()
+  store.close()
+  assert.ok(kept.length === 1 && typeof kept[0]!['key'] === 'string', JSON.stringify(kept))
+  const second = await replay(run, join(clone, 'kovo.sqlite'))
+  assert.deepEqual([second.argued, second.outcomes], [1, first.outcomes])
+})
+
+test('only the locked model reviews: another one is refused by name and never picked', async t => {
+  const model = await mockModel(t)
+  const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
+  const other = 'example/other-model'
+  await saveModelProfile(
+    {
+      ...{ name: 'other', endpoint: model.baseUrl, model: other, protocol: 'responses' },
+      ...{ key: 'sk-synthetic-other-key', priority: 900, enabled: true },
+      ...{ contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium' },
+      roleAffinity: 'tactical',
+      ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+    },
+    run.storage,
+    { skipConnectionCheck: true },
+  )
+  run.storage.flushNow()
+  await assert.rejects(
+    replay(run, run.db, { model: other }),
+    /is example\/other-model: Tier 2 is reviewed by deepseek\//,
+  )
+  assert.equal(model.requests.length, 0)
+  assert.equal((await replay(run, run.db)).tier2Confirmed, 1)
+  const asked = model.requests.map(r => (r.body as { model?: unknown }).model)
+  assert.ok(asked.length > 0)
+  assert.deepEqual([...new Set(asked)], [FLASH])
+})
+
+test('--run-dir --diff: $0 over the intake; --live names the conviction another reviewer drops', async t => {
+  const model = await mockModel(t)
+  const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
+  await replay(run, run.db, {}, true)
+  const clone = recordedClone(run)
+  const args = ['--run-dir', clone, '--repo', run.repo, '--diff', '--json']
+  // The operator's own OpenRouter profile, never the recorded store's.
+  const standIn = await startLiveEvalStandIn(t, {
+    answer: ({ tools, system, user }) => {
+      const reply = acquit({ toolNames: tools, systemPrompt: system, userPrompt: user } as never)
+      assert.ok(reply?.kind === 'tool_calls')
+      return {
+        toolCalls: reply.calls.map(c => ({
+          ...{ name: c.name, arguments: JSON.stringify(c.arguments) },
+        })),
+      }
+    },
+  })
+  const env = { ...standIn.env, KOVO_TMPDIR: join(run.root, 'diff-scratch') }
+  const diff = (extra: readonly string[], over: NodeJS.ProcessEnv = {}) =>
+    spawnAsync(t, process.execPath, [...standIn.nodeArgs, DIFF, ...args, ...extra], {
+      ...{ cwd: run.root, env: { ...env, ...over }, signal: t.signal },
+    })
+  const asked = model.requests.length
+  const [intake, gated] = await Promise.all([diff([]), diff(['--live'], { KOVO_MERGE_GATE: '1' })])
+  assert.equal(intake.status, 0, intake.stderr + intake.stdout)
+  const same = JSON.parse(intake.stdout) as Phase2Diff
+  assert.deepEqual([same.changed, same.recorded.tier2Confirmed], [[], 1])
+  assert.deepEqual([gated.status, gated.stdout], [2, ''])
+  assert.match(gated.stderr, /live_provider_refused/)
+  assert.equal(standIn.calls.length, 0)
+
+  const live = await diff(['--live'])
+  assert.equal(live.status, 1, live.stderr + live.stdout)
+  const changed = JSON.parse(live.stdout) as Phase2Diff
+  assert.deepEqual(changed.changed, [
+    { what: `convicted ${ORIGIN} POST ${ROTATE}`, recorded: 1, replayed: 0 },
+  ])
+  assert.equal(changed.replayed.failure, null)
+  assert.ok(standIn.calls.length > 0)
+  assert.equal(model.requests.length, asked, 'the recorded profile is never called')
+
+  // The source store was never through a Phase 2, so there is nothing to compare with.
+  const none = await spawnAsync(
+    t,
+    process.execPath,
+    [DIFF, '--run-dir', run.root, '--repo', run.repo, '--diff'],
+    { cwd: run.root, env, signal: t.signal },
+  )
+  assert.equal(none.status, 2)
+  assert.match(none.stderr, /recorded no Phase 2/)
   run.assertUntouched()
 })
 

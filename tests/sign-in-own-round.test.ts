@@ -35,6 +35,7 @@ import {
   type SeamScanRuntime,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -332,10 +333,12 @@ async function scanOf(t: TestContext, { origin }: TeamApp, reads: '/api/me' | nu
   const { personaId } = personaAuth.ids.get('pat') ?? assert.fail()
   /** A sign-in that no round asked for: it names no run, or this one, as the renewal of a session does. */
   const signsIn = (names: 'no run' | 'the run') =>
-    personaAuth.authenticatePersona(
-      ...([host.storage, projectId, personaId, undefined] as const),
-      names === 'the run' ? runId : undefined,
-    )
+    personaAuth
+      .authenticatePersona(
+        ...([host.storage, projectId, personaId, undefined] as const),
+        names === 'the run' ? runId : undefined,
+      )
+      .then(succeeded)
   return { rt, ledger: originDispatchLedgerOf(factLog), signsIn }
 }
 

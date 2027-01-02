@@ -107,7 +107,7 @@ const SPEC = parseSpec(decisionPoints, decisionPoints.grader)
 async function failuresOf(scenarioId: string, code: string): Promise<string> {
   const { checks } = SPEC.scenarios.find(s => s.id === scenarioId)!
   const text = `\`\`\`ts\n${code}\n\`\`\``
-  const input = { armId: 'prover', scenarioId, text, code }
+  const input = { armId: 'prover', scenarioId, text, code, toolCalls: [] }
   return [
     ...(await runChecks(checks, text, code)),
     ...(await customGraderFailures(decisionPoints.grader, input)),

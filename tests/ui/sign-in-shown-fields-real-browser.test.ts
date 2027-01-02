@@ -9,12 +9,12 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import type { AuthBrowserPage } from '../../src/server/boundary/auth/auth-browser-driver.ts'
-import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { coverOf } from '../../src/server/boundary/auth/sign-in-cover.ts'
 import { seeing } from '../../src/server/boundary/auth/sign-in-fields.ts'
 import { ACCOUNT, signInAt } from '../helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE, signedInAs } from '../helpers/real-sign-in-browser.ts'
 import { signInFlowApp } from '../helpers/sign-in-flow-app.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -157,8 +157,8 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
     return { ended, sent }
   }
   const refused = (ended: unknown): void => {
-    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-    assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+    assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+    assert.equal(ended.kind, 'credentials_refused', ended.message)
     assert.equal(ended.observation?.cause.kind, 'credentials_refused', ended.message)
   }
   const ALONE = `event.preventDefault(); await start('email=' + form.email.value);`
@@ -220,8 +220,8 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
     ]
     for (const onAddress of ways) {
       const { ended, sent } = await signInAtBox(t, onAddress, { timeoutMs: 3_000 })
-      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-      assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+      assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+      assert.equal(ended.kind, 'credentials_refused', ended.message)
       assert.ok(!sent.some(([path]) => path === '/enter'), JSON.stringify(sent))
     }
   })
@@ -232,8 +232,8 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
       await start(JSON.stringify({ user: form.email.value.toUpperCase(), secret: form.kept.value })); location.href = '/password'`
     for (const onAddress of ['', inJson]) {
       const { ended, sent } = await signInAtBox(t, onAddress, { timeoutMs: 3_000 })
-      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
-      assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+      assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
+      assert.equal(ended.kind, 'not_completed', ended.message)
       assert.equal(ended.observation?.cause.kind, 'password_asked_again', ended.message)
       assert.match(ended.message, /Either the password is wrong, or the app did not look at it/)
       assert.deepEqual(sent, [['/start', 1]])
@@ -256,7 +256,7 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
     if (SKIP !== null) return t.skip(SKIP)
     const hashed = `event.preventDefault(); await start('hash=' + btoa(form.kept.value)); location.href = '/login'`
     const { ended, sent } = await signInAtBox(t, hashed, { timeoutMs: 3_000 })
-    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
     assert.equal(ended.observation?.cause.kind, 'secret_not_judged', ended.message)
     assert.equal(sent.length, 2)
   })
@@ -317,7 +317,7 @@ describe('a sign-in that sends only a hash of the password', { concurrency: 4 },
       const { ended, writes } = await signInByHash(t, lands, ACCOUNT.password, given)
       assert.deepEqual(writes, ['POST /enter'])
       // That form may as well be the next step of the sign-in, so Kovo claims neither.
-      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
       assert.equal(ended.observation?.cause.kind, 'secret_not_judged', ended.message)
     }
   })
@@ -325,7 +325,7 @@ describe('a sign-in that sends only a hash of the password', { concurrency: 4 },
   test('is refused: the password is typed once more at most', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     const { ended, writes } = await signInByHash(t, change(field('old')), 'another')
-    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.ok(ended instanceof SignInFailed, JSON.stringify(ended))
     assert.deepEqual(writes, ['POST /enter', 'POST /enter'])
   })
 })
@@ -352,7 +352,7 @@ describe('a form that shows both of its fields', { concurrency: 2 }, () => {
       })
       const ended = await signInAt(app.origin, { timeoutMs: 6_000 })
       if (known) signedInAs(ended)
-      else assert.equal(ended instanceof PersonaAuthError && ended.code, 'INVALID_CREDENTIALS')
+      else assert.equal(ended instanceof SignInFailed && ended.kind, 'credentials_refused')
       assert.equal(sent.length, 1)
       assert.deepEqual(app.seen, ['typed'])
     })

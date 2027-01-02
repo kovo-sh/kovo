@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { Tool } from '@earendil-works/pi-ai'
 import { type ProviderRouting, providerRoutingSchema } from '../../src/domain/provider.ts'
 
 export type CheckSpec =
@@ -37,6 +38,8 @@ export interface ArmSpec {
   /** `null`: the arm answers every scenario of a spec without decision points. */
   readonly role: DecisionRole | null
   readonly replyFormat: ReplyFormat
+  /** The native tools the call offers (`[]`: none); an arm with tools is answered in `tool_calls`. */
+  readonly tools: readonly Tool[]
 }
 
 interface ScenarioBase {
@@ -55,13 +58,24 @@ export interface DecisionPointScenario extends ScenarioBase {
 
 export type ScenarioSpec = (ScenarioBase & { readonly kind: 'plain' }) | DecisionPointScenario
 
+/** One native tool call of a reply, its arguments decoded. */
+export interface ReplyToolCall {
+  readonly name: string
+  readonly args: Readonly<Record<string, unknown>>
+}
+
 export interface GraderInput {
   readonly armId: string
   readonly scenarioId: string
   /** The full model reply. */
   readonly text: string
-  /** `proof_script`: the first TS/JS code fence (the whole reply without one); `json_object`: the JSON object's text. */
+  /**
+   * `proof_script`: the first TS/JS code fence (the whole reply without one); `json_object`: the JSON object's text;
+   * `tool_calls`: the first script the turn has the host prove (`''`: none).
+   */
   readonly code: string
+  /** The turn's native tool calls (`[]` in every other reply format). */
+  readonly toolCalls: readonly ReplyToolCall[]
 }
 
 export type GraderVerdict =
@@ -84,24 +98,19 @@ export type CustomGrader = (input: GraderInput) => CustomVerdict | Promise<Custo
 
 /**
  * What `code` a reply is graded on: `proof_script` (the first proof script it carries) or `json_object` (its last fenced
- * block that parses as a JSON object, so a quoted source snippet never shadows the answer).
+ * block that parses as a JSON object, so a quoted source snippet never shadows the answer) or `tool_calls` (the native calls
+ * of an arm that offers tools).
  */
-const REPLY_FORMATS = ['proof_script', 'json_object'] as const
+const REPLY_FORMATS = ['proof_script', 'json_object', 'tool_calls'] as const
 export type ReplyFormat = (typeof REPLY_FORMATS)[number]
 
-const REASONING_EFFORTS = ['low', 'medium', 'high'] as const
-export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
+/** Retired: a call goes out as the operator's own profile sends it in a scan, so a spec sets no limits of its own. */
+const RETIRED_KEYS = ['maxOutputTokens', 'maxReasoningTokens', 'reasoningEffort'] as const
 
 export interface EvalSpec {
   readonly arms: readonly ArmSpec[]
   readonly scenarios: readonly ScenarioSpec[]
   readonly grader: CustomGrader | null
-  /** Completion tokens per call, hidden reasoning included (`null`: the CLI default). */
-  readonly maxOutputTokens: number | null
-  /** The part of the output tokens reasoning may use; the rest is reserved for the answer (`null`: no cap is sent). */
-  readonly maxReasoningTokens: number | null
-  /** Never set together with `maxReasoningTokens` (`null`: no effort is sent). */
-  readonly reasoningEffort: ReasoningEffort | null
   /** OpenRouter's `provider` request field; its `only` / `ignore` are also checked on every reply (`null`: not sent). */
   readonly provider: ProviderRouting | null
 }
@@ -137,15 +146,6 @@ function intField(v: unknown, where: string, problems: string[], fallback: numbe
   return v
 }
 
-function optPositiveInt(v: unknown, where: string, problems: string[]): number | null {
-  if (v === undefined) return null
-  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) {
-    problems.push(`${where}: expected a positive integer`)
-    return null
-  }
-  return v
-}
-
 /** `v` as one of `allowed`; `null` for an absent field, or (with a problem) for any other value. */
 function optOneOf<T extends string>(
   v: unknown,
@@ -176,6 +176,19 @@ function optProvider(v: unknown, problems: string[]): ProviderRouting | null {
   for (const { path, message } of parsed.error.issues)
     problems.push(`${['provider', ...path].join('.')}: ${message}`)
   return null
+}
+
+/** An arm's native tools, as the provider takes them (`{ name, description, parameters }`). */
+function toolList(v: unknown, where: string, problems: string[]): readonly Tool[] {
+  if (v === undefined) return []
+  const isTool = (t: unknown): t is Tool =>
+    isRecord(t) &&
+    typeof t.name === 'string' &&
+    typeof t.description === 'string' &&
+    isRecord(t.parameters)
+  if (Array.isArray(v) && v.length > 0 && v.every(isTool)) return v
+  problems.push(`${where}: expected a non-empty array of { name, description, parameters }`)
+  return []
 }
 
 function parseCheck(raw: unknown, where: string, problems: string[]): CheckSpec | null {
@@ -304,6 +317,11 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
       if (id && !ID_RE.test(id)) problems.push(`${w}.id: ${JSON.stringify(id)} must match ${ID_RE}`)
       const promptCard = typeof a.promptCard === 'string' ? a.promptCard : null
       if (promptCard === null) problems.push(`${w}.promptCard: expected a string`)
+      const tools = toolList(a.tools, `${w}.tools`, problems)
+      const format =
+        optOneOf(a.replyFormat, REPLY_FORMATS, `${w}.replyFormat`, problems) ?? replyFormat
+      if ((a.tools !== undefined) !== (format === 'tool_calls'))
+        problems.push(`${w}: "tools" and replyFormat "tool_calls" go together`)
       arms.push({
         id,
         label: optString(a.label, `${w}.label`, problems) ?? id,
@@ -313,8 +331,8 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
             : optString(a.systemPrompt, `${w}.systemPrompt`, problems),
         promptCard: promptCard ?? '',
         role: optOneOf(a.role, DECISION_ROLES, `${w}.role`, problems),
-        replyFormat:
-          optOneOf(a.replyFormat, REPLY_FORMATS, `${w}.replyFormat`, problems) ?? replyFormat,
+        replyFormat: format,
+        tools,
       })
       if (a.label === undefined) problems.push(`${w}.label: required`)
     })
@@ -340,28 +358,13 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
     })
   uniqueIds(arms, 'arms', problems)
   uniqueIds(scenarios, 'scenarios', problems)
-  const maxOutputTokens = optPositiveInt(raw.maxOutputTokens, 'maxOutputTokens', problems)
-  const maxReasoningTokens = optPositiveInt(raw.maxReasoningTokens, 'maxReasoningTokens', problems)
-  const reasoningEffort = optOneOf(
-    raw.reasoningEffort,
-    REASONING_EFFORTS,
-    'reasoningEffort',
-    problems,
-  )
-  if (raw.reasoningEffort !== undefined && raw.maxReasoningTokens !== undefined)
-    problems.push('reasoningEffort and maxReasoningTokens: set only one of them')
+  for (const key of RETIRED_KEYS)
+    if (raw[key] !== undefined)
+      problems.push(`${key}: retired, the operator's profile sets the limits of every call`)
   const provider = optProvider(raw.provider, problems)
   if (problems.length === 0) problems.push(...unpairedProblems(arms, scenarios))
   if (problems.length > 0) throw new SpecError(problems)
-  return {
-    arms,
-    scenarios,
-    grader,
-    maxOutputTokens,
-    maxReasoningTokens,
-    reasoningEffort,
-    provider,
-  }
+  return { arms, scenarios, grader, provider }
 }
 
 /** Import a custom grader module (`grade` or default export); `where` labels contract errors. */

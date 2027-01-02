@@ -13,9 +13,10 @@ import { describeSignInFailure } from '../src/server/boundary/auth/sign-in-failu
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { ownNetworkGap, signInWhileNetworkChanges } from './helpers/changing-network.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
-const REFUSED = ['INVALID_CREDENTIALS', 'error_answer']
-const CHANGED = ['AUTH_FAILED', 'network_changed']
+const REFUSED = ['credentials_refused', 'error_answer']
+const CHANGED = ['not_completed', 'network_changed']
 
 const skip = ownNetworkGap() ?? (await chromiumGap()) ?? false
 const LOST_AFTER = ['GET /login', 'POST /login']
@@ -94,7 +95,10 @@ async function told(events: readonly Event[]): Promise<readonly (string | undefi
   const hidden = { first: () => hidden, count: async () => 0 }
   const field = { kind: 'default', selector: 'input' }
   const error = await describeSignInFailure({
-    error: new PersonaAuthError('INVALID_CREDENTIALS', 'The form stayed.'),
+    stopped: {
+      kind: 'threw',
+      error: new PersonaAuthError('INVALID_CREDENTIALS', 'The form stayed.'),
+    },
     page: { url: () => LOGIN, locator: () => hidden },
     ...{ step: 'completion', codeTyped: false, mailed: false, cover: null, policy: {} },
     pageError: null,
@@ -112,7 +116,7 @@ async function told(events: readonly Event[]): Promise<readonly (string | undefi
     providerSearch: { signIn: { vendorRoutes: { kind: 'none' }, idpOrigins: [] } },
     ...{ emailField: field, passwordField: field, validatedLoginUrl: LOGIN },
   } as unknown as Parameters<typeof describeSignInFailure>[0])
-  return [error.code, error.observation?.cause.kind]
+  return [error.kind, error.observation?.cause.kind]
 }
 
 test('the order of answers and drops says whether the app refused the password', async () => {

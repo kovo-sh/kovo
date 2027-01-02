@@ -41,7 +41,7 @@ function exchange(
     actor: 'alice',
     credentialFingerprint: arm.credentialFingerprint ?? BASE_FP,
     requestBodyHash: '1'.repeat(32),
-    egressIp: '203.0.113.10',
+    egressIp: '93.184.216.10',
     requestHeaders: { ...COMMON, ...arm.headers },
     responseHeaders: {
       'RateLimit-Limit': '3',
@@ -118,7 +118,7 @@ describe('ORACLE-SHAPE-11 rate-limit bypass header independence (@kernel)', () =
     )
     assert.equal(added.confirmed, true, added.reason)
     const egress = evaluateXffRateLimitBypass(
-      trace({ headers: {} }, { headers: { 'x-client-ip': '203.0.113.10' } }),
+      trace({ headers: {} }, { headers: { 'x-client-ip': '93.184.216.10' } }),
     )
     assert.equal(egress.confirmed, false)
     assert.equal(egress.rejectedBy, 'xff_spoofed_ip_matches_egress_ip')

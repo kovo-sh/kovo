@@ -20,6 +20,7 @@ import { PRE_W1_ARM_IDENTITY } from '../helpers/pre-w1-arm-identity.ts'
 import { PERIODIC } from '../helpers/refresh-trigger.ts'
 import { heldSessionOf } from '../helpers/session-file-state.ts'
 import { signInFlowApp } from '../helpers/sign-in-flow-app.ts'
+import { succeeded } from '../helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 // A missing browser fails here, by name, and not as a sign-in that did not work.
@@ -136,7 +137,7 @@ async function openPageOf(t: TestContext, attributes: string, renewedBy: 'answer
   const renewTo = async (n: number): Promise<void> => {
     due = n
     while (app.seen.length < n - 1) await new Promise(done => setTimeout(done, 20))
-    assert.equal(await refresh(undefined, PERIODIC), undefined)
+    assert.equal(succeeded(await refresh(undefined, PERIODIC)), 'renewed')
   }
   return { app, proofWith, renewTo }
 }

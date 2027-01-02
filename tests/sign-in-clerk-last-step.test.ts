@@ -14,7 +14,6 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   deliveredValues,
   readSignInRequest,
@@ -26,6 +25,7 @@ import {
 import { asRawCallerHeaders, toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
 import { ACCOUNT, signInResultAt } from './helpers/form-login-driver.ts'
 import { routedProvider, signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { SignInFailed } from './helpers/sign-in-result.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const CODE = '424242'
@@ -197,8 +197,8 @@ describe('a page that ends its sign-in with a POST to the app, in Chromium', () 
     if (missing !== null) return t.skip(missing)
     const lab = await libraryLab(t, { forgets: true })
     const failed = await lab.signIn()
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
-    assert.equal(failed.code, 'AUTH_FAILED')
+    assert.ok(failed instanceof SignInFailed, String(failed))
+    assert.equal(failed.kind, 'not_completed')
     assert.match(
       failed.message,
       /^Kovo blocked a request the sign-in page needs, \/login \(its headers/,
@@ -214,8 +214,8 @@ describe('a page that ends its sign-in with a POST to the app, in Chromium', () 
     if (missing !== null) return t.skip(missing)
     const lab = await libraryLab(t, { code: '131313' })
     const failed = await lab.signIn()
-    assert.ok(failed instanceof PersonaAuthError, String(failed))
-    assert.equal(failed.code, 'MFA_REQUIRED')
+    assert.ok(failed instanceof SignInFailed, String(failed))
+    assert.deepEqual([failed.kind, failed.by], ['blocked', 'second_factor'])
     assert.deepEqual([lab.writes, lab.homes], [[], []], 'and the app is not opened again')
   })
 
@@ -227,8 +227,8 @@ describe('a page that ends its sign-in with a POST to the app, in Chromium', () 
       if (missing !== null) return t.skip(missing)
       const lab = await libraryLab(t, { code: '131313', saysNoWith200 })
       const failed = await lab.signIn()
-      assert.ok(failed instanceof PersonaAuthError, String(failed))
-      assert.equal(failed.code, 'AUTH_FAILED')
+      assert.ok(failed instanceof SignInFailed, String(failed))
+      assert.equal(failed.kind, 'not_completed')
       assert.match(
         failed.message,
         /Kovo cannot tell whether the identity provider accepted what Kovo typed: it answered without an HTTP error/,

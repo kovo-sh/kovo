@@ -77,6 +77,22 @@ export async function httpsAskedOfLab(
   return `${why} for ${url.origin}, but the lab's address ${lab} answers only http`
 }
 
+/** Whether an address that gave no answer was not reached at all; one that is slow, or answers no HTTP, was. */
+export function notReached(observed: UnansweredNavigation['observed']): boolean {
+  switch (observed) {
+    case 'host_unresolved':
+    case 'connection_refused':
+    case 'connection_reset':
+    case 'failed':
+      return true
+    case 'time_limit':
+    case 'unreadable_answer':
+      return false
+    default:
+      return assertNever(observed)
+  }
+}
+
 /** The navigation Kovo's egress proxy answered itself because the host gave it no address or no answer, or null. */
 export function unansweredNavigation(response: unknown): UnansweredNavigation | null {
   if (typeof response !== 'object' || response === null) return null

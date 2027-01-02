@@ -74,8 +74,6 @@ import {
 } from './types.mts'
 import { type GauntletServer, mintPrincipals, probeDecoy, serveRepoApp } from './wire-helpers.mts'
 
-export { operatorModelCustody, seedScanStore }
-
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export const DEFAULT_CASES_DIR = join(REPO_ROOT, 'scripts', 'lib', 'flash-gauntlet', 'cases')
 export const DEFAULT_KOVO_CLI = join(REPO_ROOT, 'scripts', 'cli.ts')
