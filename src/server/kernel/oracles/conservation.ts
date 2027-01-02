@@ -67,6 +67,7 @@ import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import {
   actorOf,
   excludesInterveningWrites,
+  freshTokenAbstraction,
   resolveTwinStates,
   type InterveningWriteExclusion,
   type RaceIsolationCustody,
@@ -214,13 +215,14 @@ const isTwin = (t: unknown): t is ConservationTwin =>
   Boolean(t && typeof t === 'object' && Array.isArray((t as ConservationTwin).mutations))
 /**
  * Actor + every request header of a twin's read: any of them may pick the persona (BH6-C23) or the wallet behind one
- * path (c60-dd9047d485). Volatile transport / trace headers never count; the twin's own object id reads as `null`.
+ * path (c60-dd9047d485). Volatile transport / trace headers never count; the twin's own object id reads as one
+ * placeholder wherever a value spells it (a `Referer` of its page), by the surface comparison's token-boundary rule.
  */
 const readBinding = (r: WitnessedWireExchange, { binding }: ConservationTwin): string => {
-  const own = binding?.kind === 'own_object' ? binding.token : null
+  const abstract = freshTokenAbstraction(binding?.kind === 'own_object' ? binding.token : null)
   const headers = [...wireHeaderValues(r.requestHeaders).values]
     .filter(([name]) => !isVolatileTransportHeader(name))
-    .map(([name, vs]) => [name, vs.map(v => (v.trim() === own ? null : v.trim())).sort()])
+    .map(([name, vs]) => [name, vs.map(v => abstract(v.trim())).sort()])
   return JSON.stringify([actorOf(r), headers])
 }
 /** Every arm of one evaluation, read only through its sealed `EvidenceView`. */
