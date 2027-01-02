@@ -661,10 +661,15 @@ describe('a clone that lost the session and answers signed-out pages', () => {
 
   /** How the round settles `refused` beside a same-tenant privileged control that opened the operation. */
   const settledAs = (refused: RoundRecord) => {
-    const privControl = { ...refused, exchangeId: 'ex-lead', actorPersona: 'lead', status: 200 }
+    /** What `app-a` answers a visitor it serves: never the body of the refusal the exchange is copied from. */
+    const served = (json: unknown) => ({
+      ...{ status: 200, responseBody: JSON.stringify(json), responseJson: json },
+    })
+    const opened = { ...refused, ...served({ items: [] }) }
+    const privControl = { ...opened, exchangeId: 'ex-lead', actorPersona: 'lead' }
     // The same credential is served a later page: alone, that would make a `401` a decision.
-    const later = { ...refused, exchangeId: 'ex-later', seq: refused.seq + 1, status: 200 }
-    const page = { ...later, path: '/about', pathAndQuery: '/about' }
+    const later = { ...refused, exchangeId: 'ex-later', seq: refused.seq + 1 }
+    const page = { ...later, ...served({ about: 'app-a' }), path: '/about', pathAndQuery: '/about' }
     const exchanges = [refused, privControl, page]
     return {
       access: accessDecisionOf(refused, exchanges),
