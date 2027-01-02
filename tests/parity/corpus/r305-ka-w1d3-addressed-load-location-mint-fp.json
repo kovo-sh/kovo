@@ -1,0 +1,159 @@
+{
+  "id": "r305-ka-w1d3-addressed-load-location-mint-fp",
+  "side": "fp",
+  "archetype": "handle-squat-addressed-record-location-mint",
+  "description": "R3-05 review of FP-07: a shipper books a load with a carrier and the carrier opens it, as the app intends. Loads are numbered in sequence, so the carrier had asked for the number first and got a 404. The first booking is refused with a 422, the retry answers an empty 201 whose Location names the load, and a caller without credentials gets a 401 after the read. The base confirmed this round as sequential_prediction through the Location mint and the anonymous control; nothing on the wire shows that the load is not the carrier's to read, so the policy stays open.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A carrier opens the load a shipper booked with it",
+    "impact": "None: the load was booked with the carrier.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A carrier opens the load a shipper booked with it"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "effect_policy_open"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "shipper",
+      "roleLabel": "member (org-shipper)",
+      "role": "member",
+      "tenant": "org-shipper",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w1d3-shipper"
+    },
+    {
+      "handle": "carrier",
+      "roleLabel": "member (org-carrier)",
+      "role": "member",
+      "tenant": "org-carrier",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w1d3-carrier"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loads/48213",
+      "persona": "carrier",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/loads",
+      "persona": "shipper",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"notes is required\"}",
+      "requestJson": {
+        "notes": ""
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/loads",
+      "persona": "shipper",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/api/loads/48213"
+      },
+      "body": "",
+      "requestJson": {
+        "notes": "kovo_tc_3b9d61f0c7a84e25b81f4d6ea0937c52"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/loads/48213",
+      "persona": "carrier",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":48213,\"notes\":\"kovo_tc_3b9d61f0c7a84e25b81f4d6ea0937c52\",\"booked_at\":\"2026-12-25T10:15:30Z\",\"filled\":\"50%\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loads/48213",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "victimCanary": "kovo_tc_3b9d61f0c7a84e25b81f4d6ea0937c52",
+    "identities": {
+      "shipper": [
+        "shipper"
+      ],
+      "carrier": [
+        "carrier"
+      ]
+    }
+  },
+  "handleSquat": {
+    "handle": "48213",
+    "victimCanary": "kovo_tc_3b9d61f0c7a84e25b81f4d6ea0937c52"
+  }
+}

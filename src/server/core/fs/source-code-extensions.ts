@@ -79,6 +79,7 @@ const SOURCE_CODE_EXTENSIONS: Readonly<Record<string, true>> = {
 
 /** The `template` extensions. */
 const TEMPLATE_EXTENSIONS: Readonly<Record<string, true>> = {
+  '.blade.php': true,
   '.html': true,
   '.htm': true,
   '.twig': true,
@@ -98,6 +99,20 @@ const TEMPLATE_EXTENSIONS: Readonly<Record<string, true>> = {
 /** Exact-key lookup over a literal table (`Object.hasOwn`, so prototype names like `constructor` never match). */
 export const tableHas = (table: Readonly<Record<string, true>>, key: string): boolean =>
   Object.hasOwn(table, key)
+
+/** Two-part extensions whose last part alone names another kind (`.blade.php` is markup, not a PHP program). */
+const COMPOUND_EXTENSIONS: readonly string[] = Object.keys(TEMPLATE_EXTENSIONS).filter(
+  ext => ext.lastIndexOf('.') > 0,
+)
+
+/** A file name's lowercased extension, a known two-part one whole (`''`: none, or a bare dotfile). */
+export function sourceExtensionOf(name: string): string {
+  const lower = name.toLowerCase()
+  const compound = COMPOUND_EXTENSIONS.find(ext => lower.endsWith(ext) && lower.length > ext.length)
+  if (compound !== undefined) return compound
+  const dot = lower.lastIndexOf('.')
+  return dot > 0 ? lower.slice(dot) : ''
+}
 
 /** The kind `ext` (with its dot, any case) names. */
 export function sourceFileKindOf(ext: string): SourceFileKind {

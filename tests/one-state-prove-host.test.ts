@@ -50,7 +50,7 @@ async function round(t: TestContext, script: string) {
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
     forRound: () => ({
-      ...{ visitPage: unused, runSession: unused },
+      ...{ visitPage: unused },
       openLivePage: async (_persona, { requestGuard }) => {
         assert.ok(requestGuard.kind === 'admitted')
         await requestGuard.admit({ method: 'PATCH', url: `${origin}/api/users/${BOB_ID}` })

@@ -21,6 +21,9 @@ const MISSING_AUTHENTICATION_KERNEL = {
   mutation_not_persisted: 'inconclusive',
   missing_non_public_premise: 'inconclusive',
   publicness: 'inconclusive',
+  visitor_read_unanswered: 'inconclusive',
+  // Nobody is seen to read what the create made: a form open on purpose looks the same, so only the source tells (Tier 2).
+  create_read_access_unproven: 'structural_block',
   // C101 M3: an anonymous update / delete confirms only through the causal `missing_authentication` family.
   existing_entity_mutation: 'inconclusive',
 } as const satisfies Record<MissingAuthenticationRejectCode, NonRefutedRejectClass>

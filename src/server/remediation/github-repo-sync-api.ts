@@ -31,7 +31,7 @@ import {
   parseRepoFullName,
   withRepoOperationLock,
 } from './github-repo-sync-helpers.ts'
-import { listMountedRepos } from '../static-workspace-snapshot.ts'
+import { listMountedRepos } from '../discovery/mounted-repos.ts'
 import { githubRepoSyncHost } from './github-repo-sync-host.ts'
 
 export { listMountedRepos }

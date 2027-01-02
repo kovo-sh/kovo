@@ -71,7 +71,6 @@ function createProjectAndRun(
     budgetRequests?: number
     workerConcurrency?: number
     maxRpsPerOrigin?: number
-    sandboxWriteAllowlist?: Array<{ origin: string; method: string; pathPattern: string }>
     approvedPersonaIds?: string[]
   } = {},
 ) {
@@ -80,7 +79,6 @@ function createProjectAndRun(
     requestId: randomUUID(),
     name: `UX A123 ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
@@ -495,71 +493,31 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
 })
 
 // ---------------------------------------------------------------------------
-// 5. Bug 4: project.sandboxWriteAllowlist propagates onto Grant
+// 5. Tier-2 writes through the grant a run really gets
 // ---------------------------------------------------------------------------
 
-test('Grant propagation: project.sandboxWriteAllowlist propagates cleanly from Execution.buildGrant()', async t => {
+test('a Tier-2 grant of Execution.buildGrant() sends a POST in a local lab and none anywhere else', async t => {
   const storage = makeStorage(t)
-  const allowlist = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/api/sandbox/*' }]
-
-  // Case A: Non-empty sandboxWriteAllowlist on a Tier-2 run propagates onto Grant and authorizes matching POSTs
-  const withAllowlist = createProjectAndRun(storage, {
-    tier: 2,
-    sandboxWriteAllowlist: allowlist,
-  })
-  approveScopeForRun(storage, withAllowlist.runId)
-
   const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = []
   const execution = new Execution(storage, { broker: makeStubBroker(calls) })
   t.after(() => execution.stop())
-
-  const { grant: grantWithRules } = buildExecutionGrant(execution, storage, withAllowlist.runId)
-  assert.deepEqual(grantWithRules.sandboxWriteAllowlist, allowlist)
-
-  // Matching non-multipart POST on Tier-2 run succeeds via sandboxWriteAllowlist
-  const allowedPost = await execution.broker.executeHttp({
-    hopCustody: 'host_choreography',
-    egress: { plane: 'script_http', roundId: null },
-    origin: APP_ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/api/sandbox/create',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"ok":true}',
-  }, grantWithRules, AbortSignal.timeout(5_000))
-  assert.equal(allowedPost.status, 200)
-  assert.equal(calls.length, 1)
-
-  // Non-matching POST on the same Tier-2 run is still denied
-  await assert.rejects(
-    execution.broker.executeHttp({
+  const post = (runOrigin: string) => {
+    const { runId } = createProjectAndRun(storage, { origin: runOrigin, tier: 2 })
+    approveScopeForRun(storage, runId)
+    const { grant } = buildExecutionGrant(execution, storage, runId, runOrigin)
+    return execution.broker.executeHttp({
       hopCustody: 'host_choreography',
       egress: { plane: 'script_http', roundId: null },
-      origin: APP_ORIGIN,
+      origin: runOrigin,
       method: 'POST',
-      pathAndQuery: '/api/other/create',
+      pathAndQuery: '/api/sandbox/create',
       headers: { 'Content-Type': 'application/json' },
       body: '{"ok":true}',
-    }, grantWithRules, AbortSignal.timeout(5_000)),
-    BrokerDenied,
-  )
-  assert.equal(calls.length, 1)
+    }, grant, AbortSignal.timeout(5_000))
+  }
+  await assert.rejects(post('https://public.example.test'), BrokerDenied)
+  assert.equal(calls.length, 0)
 
-  // Case B: Empty sandboxWriteAllowlist is omitted from Grant so local-lab fallback is preserved
-  const prevLocalLab = process.env.KOVO_ALLOW_LOCAL_LAB
-  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  t.after(() => {
-    if (prevLocalLab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
-    else process.env.KOVO_ALLOW_LOCAL_LAB = prevLocalLab
-  })
-  const emptyAllowlist = createProjectAndRun(storage, {
-    origin: 'http://127.0.0.1:41234',
-    tier: 2,
-  })
-  approveScopeForRun(storage, emptyAllowlist.runId)
-  const { grant: labGrant } = buildExecutionGrant(execution, storage, emptyAllowlist.runId, 'http://127.0.0.1:41234')
-  assert.equal(
-    labGrant.sandboxWriteAllowlist,
-    undefined,
-    'empty project.sandboxWriteAllowlist must be omitted so local-lab fallback stays intact',
-  )
+  assert.equal((await post(APP_ORIGIN)).status, 200)
+  assert.equal(calls.length, 1)
 })

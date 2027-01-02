@@ -182,7 +182,7 @@ function assertUpgraded(
   gone: SeededProject,
   kept: readonly SeededProject[],
 ): void {
-  assert.equal(store.client.prepare('PRAGMA user_version').get()?.user_version, 23)
+  assert.equal(store.client.prepare('PRAGMA user_version').get()?.user_version, 24)
   assert.deepEqual(legacyLeft(store.client), [])
   assert.deepEqual(
     store.client
@@ -247,6 +247,7 @@ test('from form 21, public projects go with their rows and files, and lab projec
   assert.deepEqual(store.migrationReport.applied, [
     { version: 22, name: 'v22_mvp_cleanup' },
     { version: 23, name: 'v23_run_llm_costs' },
+    { version: 24, name: 'v24_parked_approvals_and_write_rules' },
   ])
   assertUpgraded(store, dir, gone, kept)
   assert.equal(store.project('lab').name, 'lab')
@@ -301,8 +302,8 @@ test('a step that fails rolls back: rows, columns and files are as before', t =>
 
 test('a new database reaches the newest form without the legacy columns and tables', t => {
   const store = openStore(t, dataDir(t))
-  assert.equal(STORE_SCHEMA_VERSION, 23)
-  assert.equal(store.client.prepare('PRAGMA user_version').get()?.user_version, 23)
+  assert.equal(STORE_SCHEMA_VERSION, 24)
+  assert.equal(store.client.prepare('PRAGMA user_version').get()?.user_version, 24)
   assert.deepEqual(legacyLeft(store.client), [])
 })
 

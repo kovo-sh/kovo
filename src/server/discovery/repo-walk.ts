@@ -12,7 +12,7 @@ import {
   type WithheldTally,
 } from '../core/fs/secret-workspace-path.ts'
 import { isTestFile, isTestTreeDir } from '../core/fs/non-production-path.ts'
-import { sourceFileKindOf } from '../core/fs/source-code-extensions.ts'
+import { sourceExtensionOf, sourceFileKindOf } from '../core/fs/source-code-extensions.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
   isIgnored,
@@ -30,8 +30,9 @@ export interface RepoSourceFile {
 }
 /**
  * Why source the walk was asked for is missing from the index. `max_depth`, `unreadable` (on a directory) and
- * `walk_budget` stand for a whole subtree / the rest of the walk; `no_grammar` is program source or a template the caller
- * asked for no reading of (never opened). Policy exclusions (ignored, vendored, test, secret and symlinked paths) are out of scope by
+ * `walk_budget` stand for a whole subtree / the rest of the walk; `no_grammar` is program source, and
+ * `no_grammar_template` a template, the caller asked for no reading of (never opened). Policy exclusions (ignored,
+ * vendored, test, secret and symlinked paths) are out of scope by
  * contract and are not gaps.
  */
 export type RepoWalkSkipReason =
@@ -41,6 +42,7 @@ export type RepoWalkSkipReason =
   | 'max_depth'
   | 'walk_budget'
   | 'no_grammar'
+  | 'no_grammar_template'
 
 /** How much of a source path the graph holds: its extracted text, or only its name and why nothing more. */
 export type SourceFileCoverage =
@@ -51,7 +53,7 @@ export type SourceFileCoverage =
 export type SourceFileEligibility =
   | { readonly kind: 'grammar_backed' }
   /** Program source or a template the caller has no grammar for: a recorded gap, never a silent drop. */
-  | { readonly kind: 'unmapped_source'; readonly ext: string }
+  | { readonly kind: 'unmapped_source' | 'unmapped_template'; readonly ext: string }
   /** Data, configuration, style or an extensionless file. */
   | { readonly kind: 'non_source_asset' }
 
@@ -63,8 +65,9 @@ export function sourceFileEligibilityOf(
   const kind = sourceFileKindOf(ext)
   switch (kind) {
     case 'code':
-    case 'template':
       return { kind: 'unmapped_source', ext }
+    case 'template':
+      return { kind: 'unmapped_template', ext }
     case 'non_source_asset':
       return { kind }
     default:
@@ -81,8 +84,6 @@ export interface RepoSourceIndex {
   readonly files: readonly RepoSourceFile[]
   readonly truncated: boolean
   readonly bytesRead: number
-  /** Files skipped for exceeding `maxFileBytes` (never read; structured truncation telemetry). */
-  readonly oversizeSkipped?: number
 }
 
 const errnoOf = (err: unknown): string =>
@@ -90,15 +91,11 @@ const errnoOf = (err: unknown): string =>
 
 /** Directory pruned before descent: the shared vendored / build-output / fixture registry, or the repo's own `.gitignore`. */
 const isPrunedDir = (name: string): boolean => PRUNED_DIRS.has(name) || NOISE_DIRS.has(name)
-const extOf = (name: string): string => {
-  const dot = name.lastIndexOf('.')
-  return dot > 0 ? name.slice(dot).toLowerCase() : ''
-}
 
 type WalkIgnoreFile =
   | { readonly kind: 'rules'; readonly rules: readonly IgnoreRule[]; readonly bytes: number }
   | { readonly kind: 'not_regular_file' }
-  | { readonly kind: 'oversize' }
+  | { readonly kind: 'oversize'; readonly bytes: number }
   | { readonly kind: 'unreadable' }
 /** lstat-gated `.gitignore` read: symlinks, devices, FIFOs and dirs are never opened; size is checked before the read. */
 function readWalkIgnoreFile(path: string, maxFileBytes: number): WalkIgnoreFile {
@@ -109,14 +106,14 @@ function readWalkIgnoreFile(path: string, maxFileBytes: number): WalkIgnoreFile 
     return { kind: 'unreadable' }
   }
   if (!st || !st.isFile()) return { kind: 'not_regular_file' }
-  if (st.size > maxFileBytes) return { kind: 'oversize' }
+  if (st.size > maxFileBytes) return { kind: 'oversize', bytes: st.size }
   let text: string
   try {
     text = readFileSync(path, 'utf8')
   } catch {
     return { kind: 'unreadable' }
   }
-  if (text.length > maxFileBytes) return { kind: 'oversize' } // grew between lstat and read
+  if (text.length > maxFileBytes) return { kind: 'oversize', bytes: text.length } // grew between lstat and read
   return { kind: 'rules', rules: parseGitignore(text), bytes: text.length }
 }
 
@@ -138,7 +135,6 @@ export function buildRepoSourceIndex(
     readonly skipFileNames?: ReadonlySet<string>
   },
 ): RepoSourceIndex & {
-  readonly oversizeSkipped: number
   readonly skipped: readonly RepoWalkSkip[]
   readonly withheld: WithheldTally
 } {
@@ -151,15 +147,18 @@ export function buildRepoSourceIndex(
   } catch (err) {
     const skipped: RepoWalkSkip[] = [{ rel: '.', reason: 'unreadable', detail: errnoOf(err) }]
     const withheld = emptyWithheldTally()
-    return { files: [], truncated: true, bytesRead: 0, oversizeSkipped: 0, skipped, withheld }
+    return { files: [], truncated: true, bytesRead: 0, skipped, withheld }
   }
   const withheld = emptyWithheldTally()
   const files: RepoSourceFile[] = []
   const skipped: RepoWalkSkip[] = []
   let bytesRead = 0,
     budgetSpent = false,
-    incomplete = false,
-    oversizeSkipped = 0
+    incomplete = false
+  const dropOversize = (rel: string, bytes: number): void => {
+    const detail = `${bytes} bytes > ${budgets.maxFileBytes}`
+    skipped.push({ rel, reason: 'oversize', detail })
+  }
   const dropUnread = (rel: string, reason: 'unreadable' | 'max_depth', detail: string): void => {
     incomplete = true
     skipped.push({ rel, reason, detail })
@@ -181,7 +180,8 @@ export function buildRepoSourceIndex(
       if (ignore.kind === 'rules') {
         bytesRead += ignore.bytes
         local = [...scopes, { base: rel, rules: ignore.rules }]
-      } else if (ignore.kind === 'oversize') oversizeSkipped += 1
+      } else if (ignore.kind === 'oversize')
+        dropOversize(rel ? `${rel}/.gitignore` : '.gitignore', ignore.bytes)
       else if (ignore.kind === 'unreadable') incomplete = true
     }
     for (const name of names) {
@@ -213,7 +213,7 @@ export function buildRepoSourceIndex(
         else dropUnread(childRel, 'max_depth', `directory depth budget ${budgets.maxDepth}`)
         continue
       }
-      const ext = extOf(name)
+      const ext = sourceExtensionOf(name)
       const eligibility = sourceFileEligibilityOf(ext, exts)
       if (!st.isFile() || eligibility.kind === 'non_source_asset' || isTestFile(name)) continue
       if (isIgnored(local, childRel, false)) continue
@@ -223,9 +223,12 @@ export function buildRepoSourceIndex(
         continue
       }
       switch (eligibility.kind) {
-        case 'unmapped_source': {
+        case 'unmapped_source':
+        case 'unmapped_template': {
           const detail = `no grammar for ${eligibility.ext}`
-          skipped.push({ rel: childRel, reason: 'no_grammar', detail })
+          const reason =
+            eligibility.kind === 'unmapped_source' ? 'no_grammar' : 'no_grammar_template'
+          skipped.push({ rel: childRel, reason, detail })
           continue
         }
         case 'grammar_backed':
@@ -234,9 +237,7 @@ export function buildRepoSourceIndex(
           assertNever(eligibility, 'SourceFileEligibility')
       }
       if (st.size > budgets.maxFileBytes) {
-        oversizeSkipped += 1
-        const detail = `${st.size} bytes > ${budgets.maxFileBytes}`
-        skipped.push({ rel: childRel, reason: 'oversize', detail })
+        dropOversize(childRel, st.size)
         continue
       }
       let text: string
@@ -256,7 +257,7 @@ export function buildRepoSourceIndex(
   }
   visit(root, '', 0, [])
   const truncated = budgetSpent || incomplete
-  return { files, truncated, bytesRead, oversizeSkipped, skipped, withheld }
+  return { files, truncated, bytesRead, skipped, withheld }
 }
 
 // ---- logical router markers + GraphQL SDL ---------------------------------------------------------------------

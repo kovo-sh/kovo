@@ -193,13 +193,14 @@ export function bumpSurfaceTopology(
   bump('surface.openapi_routes.records', t.openapiRoutes.records.length)
   const dropped = t.openapiRoutes.truncated.reduce((n, x) => n + x.dropped, 0)
   if (dropped > 0) bump('surface.openapi_routes.truncated', dropped)
-  const { parseFailures, unresolvedPathRefs, incompleteBodies, serverMountGaps } =
+  const { parseFailures, unresolvedPathRefs, incompleteBodies, serverMountGaps, refusedPathKeys } =
     t.openapiRoutes.diagnostics
   if (parseFailures > 0) bump('surface.openapi_routes.parse_failures', parseFailures)
   if (unresolvedPathRefs > 0)
     bump('surface.openapi_routes.unresolved_path_refs', unresolvedPathRefs)
   if (incompleteBodies > 0) bump('surface.openapi_routes.incomplete_bodies', incompleteBodies)
   for (const gap of serverMountGaps) bump(`surface.openapi_routes.server_mount_gap.${gap}`)
+  if (refusedPathKeys > 0) bump('surface.openapi_routes.refused_path_keys', refusedPathKeys)
   // Why an empty declared-spec walk is empty (counts-only): no spec-kind file vs non-spec JSON/YAML vs ceiling drops.
   const { eligibleFiles, ineligibleFiles, emptyReason } = t.openapiRoutes.coverage
   bump('surface.openapi_routes.eligible_files', eligibleFiles)
@@ -212,14 +213,14 @@ function bumpDeclaredGraphql(
   bump: (name: string, delta?: number) => void,
   g: ReturnType<typeof declaredGraphqlRowsOf>,
 ): void {
+  bump('surface.graphql_sdl.documents', g.documents)
   bump('surface.graphql_sdl.operations', g.rows.length)
+  if (g.groupingConflicts > 0) bump('surface.graphql_sdl.grouping_conflicts', g.groupingConflicts)
   if (g.unread > 0) bump('surface.graphql_sdl.unread_documents', g.unread)
   if (g.withheldDocuments > 0) bump('surface.graphql_sdl.withheld_documents', g.withheldDocuments)
 }
 
 export interface SeamSurfaceDeps {
-  /** Unread since the plane stopped waiting for the code graph; kept so existing callers still compile. */
-  readonly runtime: HostRuntime
   /** The run's source checkout. */
   readonly repoRoot: string
   readonly origins: SurfaceOrigins
