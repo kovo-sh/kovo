@@ -307,22 +307,20 @@ class UncitedArm extends Error {
   }
 }
 
-/** The request members that hold recorded exchanges, never a citation of one. */
-const RECORDED_MEMBERS: ReadonlySet<string> = new Set(['ledger', 'priorRunExchanges'])
+/** Evidence the request carries, never a citation: a recorded exchange (sequenced) or a host-signed DB read. */
+const isCarriedEvidence = (v: object): boolean =>
+  'hostSignature' in v || ('exchangeId' in v && 'seq' in v)
 
 /**
- * Every slot of the request that holds the uncited `id` (recorded exchanges and host-signed DB reads are evidence, not
- * citations). It runs only after the request was refused, and only describes that refusal. An id no slot spells (a
- * decoded request missing the member) is reported on the request itself.
+ * Every slot of the request that holds the uncited `id`. It runs only after the request was refused, and only describes
+ * that refusal. An id no slot spells (a decoded request missing the member) is reported on the request itself.
  */
 function slotsCiting(req: NonCrossTenantRequest, id: ArmId): readonly UncitedSlot[] {
   const at = (v: unknown, path: string): readonly string[] => {
     if (v === id) return [path]
     if (Array.isArray(v)) return v.flatMap((x: unknown, i) => at(x, `${path}[${i}]`))
-    if (v === null || typeof v !== 'object' || 'hostSignature' in v) return []
-    return Object.entries(v).flatMap(([k, x]) =>
-      RECORDED_MEMBERS.has(k) ? [] : at(x, path === '' ? k : `${path}.${k}`),
-    )
+    if (v === null || typeof v !== 'object' || isCarriedEvidence(v)) return []
+    return Object.entries(v).flatMap(([k, x]) => at(x, path === '' ? k : `${path}.${k}`))
   }
   const slots = at(req, '')
   return (slots.length === 0 ? ['request'] : slots).map(slot => ({
@@ -595,20 +593,24 @@ function uncitedBracketSlots(
   { dbRowDiff: bracket, ledger, probe }: CrossTenantDbBracketRequest,
   arms: ReadonlyMap<string, CustodyArm>,
 ): readonly UncitedSlot[] {
-  const [slot, exchangeId] = ['dbRowDiff.probeExchangeId', bracket.probeExchangeId]
+  const wrapped = {
+    slot: 'dbRowDiff.probeExchangeId',
+    exchangeId: bracket.probeExchangeId,
+  }
   const unsealed = unsealedSlots(
     [
-      [slot, exchangeId],
-      ...bracket.controlsInPreWindow.map(
-        (id, i) => [`dbRowDiff.controlsInPreWindow[${i}]`, id] as const,
-      ),
-      ...ledger.map((raw, i) => [`ledger[${i}]`, raw.exchangeId] as const),
+      wrapped,
+      ...bracket.controlsInPreWindow.map((exchangeId, i) => ({
+        slot: `dbRowDiff.controlsInPreWindow[${i}]`,
+        exchangeId,
+      })),
+      ...ledger.map((raw, i) => ({ slot: `ledger[${i}]`, exchangeId: raw.exchangeId })),
     ],
     arms,
   )
-  return exchangeId === probe
+  return wrapped.exchangeId === probe
     ? unsealed
-    : [{ slot, exchangeId, problem: 'not_request_probe' }, ...unsealed]
+    : [{ ...wrapped, problem: 'not_request_probe' }, ...unsealed]
 }
 
 /**

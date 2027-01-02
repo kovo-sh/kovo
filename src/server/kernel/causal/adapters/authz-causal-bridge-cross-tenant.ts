@@ -87,6 +87,7 @@ export interface UncitedSlot {
   /** `not_sealed`: no exchange of the sealed run has this id; `not_request_probe`: the bracket wraps another probe. */
   readonly problem: 'not_sealed' | 'not_request_probe'
 }
+type SlotCitation = Pick<UncitedSlot, 'slot' | 'exchangeId'>
 interface UncitedDetail {
   readonly uncited: readonly UncitedSlot[]
 }
@@ -102,27 +103,22 @@ export function uncitedMiss(uncited: readonly UncitedSlot[]): Fail {
 export const namesUncitedSlots = <U extends object>(unsat: U): unsat is U & UncitedDetail =>
   'uncited' in unsat
 
-/** The `[slot, id]` citations whose id is no sealed arm, in the order given. */
-export const unsealedSlots = (
-  cited: readonly (readonly [slot: string, id: string])[],
-  arms: Arms,
-): readonly UncitedSlot[] =>
-  cited.flatMap(([slot, exchangeId]) =>
-    arms.has(exchangeId) ? [] : [{ slot, exchangeId, problem: 'not_sealed' as const }],
-  )
+/** The citations whose id is no sealed arm, in the order given. */
+export const unsealedSlots = (cited: readonly SlotCitation[], arms: Arms): readonly UncitedSlot[] =>
+  cited.flatMap(c => (arms.has(c.exchangeId) ? [] : [{ ...c, problem: 'not_sealed' as const }]))
 
 /** Every exchange a cross-tenant delta cites, by request slot. */
-const deltaCitations = (req: CrossTenantDeltaRequest): readonly (readonly [string, string])[] => [
-  ['probe', req.probe],
-  ['outsider.exchangeId', req.outsider.exchangeId],
-  ['anon', req.anon],
-  ['create', req.create],
+const deltaCitations = (req: CrossTenantDeltaRequest): readonly SlotCitation[] => [
+  { slot: 'probe', exchangeId: req.probe },
+  { slot: 'outsider.exchangeId', exchangeId: req.outsider.exchangeId },
+  { slot: 'anon', exchangeId: req.anon },
+  { slot: 'create', exchangeId: req.create },
   ...req.rounds.flatMap((r, i) => [
-    [`rounds[${i}].baseline`, r.baseline] as const,
-    [`rounds[${i}].write`, r.write] as const,
-    [`rounds[${i}].readback`, r.readback] as const,
+    { slot: `rounds[${i}].baseline`, exchangeId: r.baseline },
+    { slot: `rounds[${i}].write`, exchangeId: r.write },
+    { slot: `rounds[${i}].readback`, exchangeId: r.readback },
   ]),
-  ...req.otherWrites.map((id, i) => [`otherWrites[${i}]`, id] as const),
+  ...req.otherWrites.map((exchangeId, i) => ({ slot: `otherWrites[${i}]`, exchangeId })),
 ]
 
 /** The principal_b entity the C95-S4 vetoes bind: its create, the owner's reads of it, its handle path and host mints. */
