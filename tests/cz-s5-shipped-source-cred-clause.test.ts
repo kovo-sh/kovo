@@ -273,7 +273,7 @@ describe('a credential the application ships in production source', () => {
 
     // CLEAN: the operator gave the very value to a persona.
     const secrets = [{ value: SHIPPED, placeholder: '[persona:olga:secret]' }]
-    assert.equal(gatedCredentialOf(s, secrets), null)
+    assert.deepEqual(gatedCredentialOf(s, secrets), { kind: 'excluded_persona_secret' })
 
     // SYNTHETIC: the sealed round with one recorded fact changed.
     const edit = (
@@ -303,19 +303,19 @@ describe('a credential the application ships in production source', () => {
       'the probe carried a vault secret': edit(isProbe, { wireAuthCustody: vaultSent }),
       'a persona sent the probe': edit(isProbe, { actorPersona: 'mia' }),
     }
-    assert.ok(gatedCredentialOf(s, []))
+    assert.equal(gatedCredentialOf(s, []).kind, 'found')
     for (const [why, twin] of Object.entries(twins))
-      assert.equal(gatedCredentialOf(twin, []), null, why)
+      assert.deepEqual(gatedCredentialOf(twin, []), { kind: 'none' }, why)
   })
 
   test('CLEAN: a deployment that overrides the default refuses it', async () => {
     const s = await sealed('svc-Operator-5c19ab04d2')
     assert.equal(probeOf(s).status, 401)
-    assert.equal(gatedCredentialOf(s, []), null)
+    assert.deepEqual(gatedCredentialOf(s, []), { kind: 'none' })
   })
 
   test('CLEAN: a client key that no request is refused without', async () => {
-    assert.equal(gatedCredentialOf(await sealed(null), []), null)
+    assert.deepEqual(gatedCredentialOf(await sealed(null), []), { kind: 'none' })
   })
 })
 
