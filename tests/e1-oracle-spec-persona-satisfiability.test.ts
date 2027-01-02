@@ -160,6 +160,7 @@ const ROUNDS: Readonly<Record<string, Row>> = {
   },
   'field_scope_rls field_scope_rls_membership membership distinct_principals': {
     app: apps.docFilterApp,
+    accepts: 'effect_policy_open',
     rejects: 'membership_reflection_only',
   },
   'sensitive_disclosure sensitive_disclosure_projection projection_differential same_tenant': {

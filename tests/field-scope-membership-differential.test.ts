@@ -2,8 +2,9 @@
 /**
  * Track 2A — `field_scope_rls` membership differential (`witness: { kind: 'membership' }`).
  *
- * TP: an outsider who only sees masked rows narrows a list (or flips 2xx vs 404) by a private field value, proven with two
- * owner canaries, two host permutation decoys and ABBA nesting. FP: every clean twin (reflection, capability unlock,
+ * Open (FP-06): an outsider who only sees masked rows narrows a list (or flips 2xx vs 404) by a whole private value, shown
+ * with two owner canaries, two host permutation decoys and ABBA nesting. The wire cannot tell that from an intended exact
+ * lookup, so the round passes every check and settles `effect_policy_open`, never Tier 1. FP: every clean twin (reflection, capability unlock,
  * public filter, temporal drift, unsound decoys) must return `confirmed: false` with a stable `rejectedBy`.
  */
 import assert from 'node:assert/strict'
@@ -180,24 +181,24 @@ test('membershipDecoy: equal length and multiset, moves >= half, shares no 4-run
   assert.equal(membershipDecoy('abababababab'), null)
 })
 
-/* ─────────────────────────────── True positives ─────────────────────────────── */
+/* ───────────── Complete witnesses: every check holds, the policy stays open ───────────── */
 
-test('TP: 2xx list narrowed by a masked field value (ABBA, two canaries, two decoys)', () => {
+test('FP-06: 2xx list narrowed by a masked field value (ABBA, two canaries, two decoys)', () => {
   const v = run(transcript())
-  assert.equal(v.confirmed, true, v.reason)
+  rejected(v, 'effect_policy_open')
   assert.equal(v.mechanism, 'membership_differential')
   assert.equal(v.evidence.lowActor, 'bob')
   assert.equal(v.evidence.privilegedActor, 'alice')
   assert.deepEqual(v.evidence.maskExchangeIds, ['mask', 'mask'])
 })
 
-test('TP: 200 vs 404 status differential over the masked state; kernel facade witnesses it', () => {
+test('FP-06: 200 vs 404 status differential over the masked state; kernel facade witnesses it', () => {
   const graph = buildEvidenceFactGraph({ exchanges: transcript(STATUS), mintedCanaries: MINTS })
   const v = createKernel().evaluateFieldScopeRls({ graph, claim: CLAIM })
-  assert.equal(v.confirmed, true, v.reason)
+  rejected(v, 'effect_policy_open')
 })
 
-test('TP: list form survives a symmetric echo of the filter value', () => {
+test('FP-06: list form survives a symmetric echo of the filter value', () => {
   const echo = (v: string, rows: unknown[]) => body({ q: v, results: rows })
   const v = run(
     transcript(LIST, {
@@ -209,7 +210,7 @@ test('TP: list form survives a symmetric echo of the filter value', () => {
       f2: echo(P2.decoy, []),
     }),
   )
-  assert.equal(v.confirmed, true, v.reason)
+  rejected(v, 'effect_policy_open')
 })
 
 /* ───────────────────── Trap 1: reflection-driven variance ───────────────────── */

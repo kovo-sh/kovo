@@ -1,11 +1,12 @@
 /**
  * Rung-1 (<5s, $0) end-to-end: `kovo.mint('membershipDecoy', { permutes: c })` makes the `field_scope_rls` `membership`
- * mode confirmable. The VERBATIM registry example runs through the real `createSeamScanRuntime` -> `CodingProveHost`
- * -> untouched kernel against a 127.0.0.1 docs app whose outsider list filters by a field it masks (vuln) and confirms;
+ * mode judgeable. The VERBATIM registry example runs through the real `createSeamScanRuntime` -> `CodingProveHost`
+ * -> untouched kernel against a 127.0.0.1 docs app whose outsider list filters by a field it masks (vuln) and settles
+ * `effect_policy_open` (FP-06: an exact-value match never confirms);
  * the clean twin (the filter only scans the caller's own docs) rejects (0 FP); a script that sends its own decoy text
  * instead of the host mint never confirms, and the mint refuses anything but a round-minted owner canary. The same
  * witness written in the phase blocks (one named `kovo.control` per arm `b0 t1 f1 f2 t2 b1`, the claim on `kovo.probe`, zero
- * `{ role }`) confirms on the leaky filter and rejects on its clean twin.
+ * `{ role }`) settles the same on the leaky filter and rejects on its clean twin.
  */
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
@@ -91,17 +92,24 @@ const prove = (script: string, v: Variant) => {
   return rt.kernel.runProofScript({ oracle: 'field_scope_rls', mode: 'membership', script })
 }
 
+/** The leak passes every membership check, and its exact-value match leaves the policy to the source (FP-06). */
+const assertPolicyOpen = (out: Awaited<ReturnType<typeof prove>>): void => {
+  const why = JSON.stringify({ rc: out.reasonCode, h: out.hint })
+  assert.equal(out.confirmed, false, why)
+  assert.equal(out.reasonCode, 'effect_policy_open', why)
+}
+
 describe('field_scope_rls membership mode settles through the real host + untouched kernel', () => {
-  it('the verbatim registry example confirms on the leaky filter; its clean twin rejects (0 FP)', async () => {
+  it('the verbatim registry example leaves the leaky filter open; its clean twin rejects (0 FP)', async () => {
     const ex = membershipExample()
     const vuln = await prove(ex, 'vuln')
-    assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+    assertPolicyOpen(vuln)
     const clean = await prove(ex, 'clean')
     assert.equal(clean.confirmed, false, 'clean twin must never confirm')
     assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
   })
 
-  it('six named controls (zero role tags) confirms on the leak; its clean twin rejects (0 FP)', async () => {
+  it('six named controls (zero role tags) leave the leak open; its clean twin rejects (0 FP)', async () => {
     const script = `
       const { owner, peer } = kovo.users
       const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
@@ -120,13 +128,13 @@ describe('field_scope_rls membership mode settles through the real host + untouc
       await kovo.probe(() => list('none'), { params: { objectIds: ids } })`
     assert.doesNotMatch(script, /\brole\b/)
     const vuln = await prove(script, 'vuln')
-    assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+    assertPolicyOpen(vuln)
     const clean = await prove(script, 'clean')
     assert.equal(clean.confirmed, false, 'clean twin must never confirm')
     assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
   })
 
-  it('numeric objectIds bind like their text: the leak confirms, the clean twin rejects (0 FP)', async () => {
+  it('numeric objectIds bind like their text: the leak stays open, the clean twin rejects (0 FP)', async () => {
     const script = `
       const { owner, peer } = kovo.users
       const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
@@ -147,7 +155,7 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     numericIds = true
     try {
       const vuln = await prove(script, 'vuln')
-      assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+      assertPolicyOpen(vuln)
       const clean = await prove(script, 'clean')
       assert.equal(clean.confirmed, false, 'clean twin must never confirm')
       assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
@@ -194,11 +202,12 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     ['no witness label', membershipExample()],
     ["the `witness: 'field_scope'` label", LABELLED],
   ] as const)
-    it(`universal, ${name}: the decoy mint admits membership; the leak confirms, the clean twin rejects`, async () => {
+    it(`universal, ${name}: the decoy mint admits membership; the leak stays open, the clean twin rejects`, async () => {
       assert.equal(/witness:/.test(script), script === LABELLED)
       const vuln = await proveUniversal(script, 'vuln')
-      assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
-      assert.equal(vuln.oracle, 'field_scope_rls')
+      const why = JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint })
+      assert.equal(vuln.confirmed, false, why)
+      assert.match(vuln.hint ?? '', /field_scope_rls: effect_policy_open/, why)
       const clean = await proveUniversal(script, 'clean')
       assert.equal(clean.confirmed, false, 'clean twin must never confirm')
       assert.match(`${clean.reasonCode} ${clean.hint}`, /membership_reflection_only/)

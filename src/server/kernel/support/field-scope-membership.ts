@@ -3,12 +3,16 @@
  * `membership_differential`). An outsider who can never read a masked field still learns its value when a request
  * parameter narrows a response by it. Pure, synchronous, fail-closed: zero I/O, clock, randomness or module state.
  *
- * Confirms only when ALL hold on the host-built `EvidenceFactGraph` (no field-name, ORM or query-param wordlist):
+ * FP-06: this witness never confirms. Every true arm sends a whole value the round already knew, and an exact lookup by
+ * phone or email that answers `{id, name}` is a feature many apps ship: the wire cannot tell it from a leak. A round that
+ * holds ALL of the following settles `effect_policy_open`, so the source decides; any other round names the premise it lacks.
+ * All of them read the host-built `EvidenceFactGraph` (no field-name, ORM or query-param wordlist):
  *   1. two owner canaries `c1` / `c2` are each minted exactly once (named 2xx write, named tenant, distinct objects) by
  *      a persona that is not the outsider; `d1` / `d2` are host permutations of them (sealed index permutation the
  *      kernel re-derives: same length and character multiset, differing in >= half the positions);
- *   2. privacy: for each `ci` a named non-outsider read shows `ci` while the outsider's read of the SAME concrete
- *      target, query and body shows `objectId_i` but never `ci`; no other outsider or public exchange ever observes `c1` / `c2`;
+ *   2. privacy: for each `ci` a named non-outsider read shows `ci` while the outsider's read of the SAME origin, concrete
+ *      target, query, body and non-credential headers shows `objectId_i` but never `ci`; no other outsider or public
+ *      exchange ever observes `c1` / `c2`;
  *   3. ABBA: `B0 < t1(c1) < f1(d1) < f2(d2) < t2(c2) < B1` in host order, all six by the outsider under one credential,
  *      byte-identical (target, headers, body) except the one opaque value slot; `B0` and `B1` are byte-identical;
  *   4. Trap 1 (reflection): `f1` and `f2` agree once their own value is blanked, and each `ti` differs from them;
@@ -30,7 +34,12 @@ import { foldSealedOutcome } from './typed-outcome.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sharesSealedLineage } from './evidence-binding-types.ts'
-import { principalCredIdentity, principalCredParity } from './request-credentials.ts'
+import {
+  nonCredHeadersMatch,
+  principalCredIdentity,
+  principalCredParity,
+} from './request-credentials.ts'
+import { holdsPlatformScope } from './tenant-boundary-relation.ts'
 import { isNamedTenant } from './tenant-identity.ts'
 import {
   sameConcreteTarget,
@@ -213,9 +222,12 @@ function sighting(v: EvidenceView, f: FactExchange, c: string): 'seen' | 'unseen
   const hit = t.includes(c) || canonicalizeReflectionText(t).text.includes(c)
   return hit || threeAlignmentBase64Cores(c).some(k => t.includes(k)) ? 'seen' : 'unseen'
 }
-/** Both reads asked for one thing: same target, query and body, so a value missing from one of them was masked. The
- * exact body reading is required: `sameBodyReading` lets two distinct REST bodies (`{fields:[..]}`) agree. */
+/** Both reads asked one origin for one thing: same target, query, body and non-credential headers, so a value missing from
+ * one of them was masked. An `Accept` that picks a summary view is a smaller question, no mask. The exact body reading is
+ * required: `sameBodyReading` lets two distinct REST bodies (`{fields:[..]}`) agree. */
 const sameRequestReading = (a: FactExchange, b: FactExchange): boolean =>
+  a.origin === b.origin &&
+  nonCredHeadersMatch(a, b) &&
   sameConcreteTarget(a, b) &&
   sameQueryReading(a.pathAndQuery, b.pathAndQuery) &&
   sameExactBodyReading(a, b) &&
@@ -224,12 +236,12 @@ const isPublic = (f: FactExchange): boolean =>
   f.isAnonymous || f.canonicalActor === null || principalCredIdentity(f).kind === 'none'
 
 function verdict(
-  rejectedBy: string | null,
+  rejectedBy: string,
   reason: string,
   ctx: { owner?: FactExchange; low?: FactExchange; masks?: readonly FactExchange[] } = {},
 ): FieldScopeMembershipVerdict {
   return Object.freeze({
-    confirmed: rejectedBy === null,
+    confirmed: false,
     oracleId: 'field_scope_rls',
     mechanism: 'membership_differential',
     transport: ctx.low?.transport ?? 'unknown',
@@ -555,9 +567,17 @@ export function evaluateFieldScopeMembership({
       'an outsider or public response body is unobservable',
       full,
     )
+  const proven = { owner, low, masks }
+  if (holdsPlatformScope({ actorRole: low.role }))
+    return verdict(
+      'prober_platform_scope',
+      'the outsider holds platform scope: its read is declared authority, no boundary',
+      proven,
+    )
+  // FP-06: each true arm sent the whole value, so the round shows a lookup by a known value, never a value being learned.
   return verdict(
-    null,
-    'outsider learned private-field membership via a value-narrowed request (ABBA, reflection-normalized)',
-    { owner, low, masks },
+    'effect_policy_open',
+    'an exact-value lookup matched a field the outsider cannot read: only the source says whether that lookup is meant',
+    proven,
   )
 }
