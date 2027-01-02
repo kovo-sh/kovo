@@ -29,6 +29,7 @@ import { openTurn0Timeline } from '../src/server/observability/turn0-timeline.ts
 import { recordPersonasWithoutSignIn } from '../src/server/orchestration/execution-lanes.ts'
 import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
 import type { Store } from '../src/server/store.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -400,13 +401,12 @@ test('each replay of issued headers records its purpose, and every negative cont
     timeoutMs: 5_000,
     launchBrowser: async () => assert.fail('no browser is opened'),
     launchBrowserSession: undefined,
-    assertCredentialTarget: async (url: string) => ({
-      ...{ url: new URL(url), addresses: [], exactAllowlisted: true, labOrigin: true },
-    }),
+    assertCredentialTarget: async (url: string) =>
+      ok({ url: new URL(url), addresses: [], exactAllowlisted: true, labOrigin: true }),
     credentialFetch: async (_url: string, init: RequestInit) => {
       const got = new Headers(init.headers)
       const signedIn = Object.entries(live).every(([name, value]) => got.get(name) === value)
-      return new Response(null, { status: signedIn ? 200 : 401 })
+      return ok(new Response(null, { status: signedIn ? 200 : 401 }))
     },
   })
   const proof = succeeded(

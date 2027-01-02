@@ -50,7 +50,7 @@ import { type IsolatedMintResult, resolveIsolatedLogin } from './isolated-mint-t
 import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
 import { CredentialTransport } from './credential-transport.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
-import { ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { isOk, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { SignInFailure } from './sign-in-failure.ts'
 import { signInError } from './sign-in-failure-outcome.ts'
 import { runSignInPair } from './sign-in-pair.ts'
@@ -328,9 +328,9 @@ export class PersonaAuthManager {
         const mayWrite = !isReplaySafeReadMethod(init.method ?? 'GET')
         const endWrites = beginWrites(mayWrite ? [target.url.origin] : [])
         try {
-          const response = await this.transport.credentialFetch(url, init, target, ...rest)
-          endWrites('answered')
-          return response
+          const answer = await this.transport.credentialFetch(url, init, target, ...rest)
+          if (isOk(answer)) endWrites('answered')
+          return answer
         } finally {
           endWrites('unknown')
         }

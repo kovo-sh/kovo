@@ -52,23 +52,25 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
     beginWrites: () => () => undefined,
     mfaAbortMessage: email => `mfa:${email}`,
     assertCredentialTarget: async rawUrl =>
-      ({
+      ok({
         url: new URL(rawUrl),
         addresses: ['127.0.0.1'],
         exactAllowlisted: true,
-      }) as ValidatedCredentialTarget,
+      } as ValidatedCredentialTarget),
     credentialFetch: async (url, init) => {
       if (url.endsWith('/csrf')) {
         const headers = new Headers(prefetch.headers)
         for (const cookie of prefetch.cookies ?? []) headers.append('set-cookie', cookie)
-        return new Response(prefetch.body ?? '', { status: 200, headers })
+        return ok(new Response(prefetch.body ?? '', { status: 200, headers }))
       }
       capture.headers = { ...(init.headers as Record<string, string>) }
       capture.body = JSON.parse(String(init.body)) as Record<string, unknown>
-      return new Response(JSON.stringify({ access_token: jwt() }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
+      return ok(
+        new Response(JSON.stringify({ access_token: jwt() }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
     },
     finishSession: (_sessionPath, session) => session,
     browserHostSafety: async () => ok({ safe: true, addresses: [] }),

@@ -37,6 +37,9 @@ export function checkedSignInOf(
     case 'blocked':
       return { ...said, outcome: 'blocked' }
     case 'unreachable':
+      // A sign-in without a browser has nothing to show that nobody answered: its check ends with words alone.
+      if (failure.observation === null) throw new Error(failure.message)
+      return { ...said, outcome: 'failed' }
     case 'headers_unproven':
     case 'not_completed':
       return { ...said, outcome: 'failed' }

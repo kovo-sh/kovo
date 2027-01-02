@@ -4,6 +4,7 @@
  * folded. The purpose comes from the code that sends the request.
  */
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { isOk } from '../../core/fx/result.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { LoginRequest, LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { launchPlaywrightChromium } from '../browser/launch.ts'
@@ -43,7 +44,7 @@ export class LoginRequestLog {
         const entry = this.#sent(init.method ?? 'GET', url, purpose)
         const response = deps.credentialFetch(url, init, target, purpose, ...rest)
         void response.then(
-          ({ status }) => this.#ended(entry, status),
+          answer => this.#ended(entry, isOk(answer) ? answer.value.status : null),
           () => this.#ended(entry, null),
         )
         return response

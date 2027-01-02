@@ -537,8 +537,7 @@ export class PersonaSessionPool {
     switch (failure.kind) {
       // An open page that reached nobody started no sign-in: the first request after that renews the session.
       case 'unreachable':
-        if (failure.observation === null) return
-        return PersonaSessionPool.pauseSignIns(entry)
+        return failure.signInTried ? PersonaSessionPool.pauseSignIns(entry) : undefined
       case 'no_turn':
       case 'session_unchecked':
         return PersonaSessionPool.pauseSignIns(entry)
