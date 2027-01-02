@@ -17,8 +17,8 @@ import { createCodingProveHost } from '../../src/server/verify/coding-prove/prov
 import { sealedLoad, sealedProveRun } from './browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './browser-visit-outcome.ts'
 import { listenDisposable } from './disposable.ts'
-import { unexpectedRuntimeLivePage } from './live-page-test-fakes.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
+import { withRenderedLivePages } from './rendered-live-page.ts'
 
 export const TICKING =
   '<script>(function tick(){document.title=Date.now();requestAnimationFrame(tick)})()</script>'
@@ -141,10 +141,7 @@ export async function renderSweepApp(
     send: run.send,
     browserPort: {
       kind: 'bound',
-      forRound: () => ({
-        openLivePage: unexpectedRuntimeLivePage,
-        visitPage,
-      }),
+      forRound: () => withRenderedLivePages({ visitPage }),
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
       crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
     },
