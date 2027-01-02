@@ -14,9 +14,11 @@
  *     signed in a persona no fork can (by mail, provider or captured session: `personaLoginUniverseOf`);
  *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
  *     admission knows the live target's containers alone) or a boolean pair / operand mint while a live DB statement
- *     journal is attached (no tap sees a fork's cloned server, and the SQLite sensor log
- *     keeps the live target's statements alone). Minted, by the script or by host settlement, before the first hop
- *     it pins the round live; minted after the auto-fork, the next hop refuses.
+ *     journal is attached. A fork brings its own journal, but may bring a weaker one: none for SQLite or an installed
+ *     lab, and an incomplete one when the app connects to Postgres as a superuser, all of which a live tap or sensor
+ *     reads. No fork is there to ask before the first hop, so the live journal wins where there is one. Minted, by the
+ *     script or by host settlement, before the first hop it pins the round live; minted after the auto-fork, the next
+ *     hop refuses.
  * Such a hop, page, login or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks
  * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
  * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
@@ -91,7 +93,7 @@ type AutoForkRound = Pick<
 type LiveSensorCore = Pick<ProveHostCore, 'statementJournal'>
 type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs' | 'booleanOperands'>
 
-/** The live-bound sensor a mint of the round needs (`null`: none): it reads a fork's genuine witness as foreign or absent. */
+/** The live-bound sensor a mint of the round needs (`null`: none): on a fork its witness may be foreign or absent. */
 function liveSensorOf(
   { statementJournal }: LiveSensorCore,
   { oobMints, booleanPairs, booleanOperands }: LiveSensorRound,

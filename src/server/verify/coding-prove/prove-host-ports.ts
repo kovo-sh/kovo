@@ -38,6 +38,7 @@ import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
+import type { ProveStatementJournalPort } from './prove-statement-probe.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { MINT_CONTRACT } from './prove-mint-contract.ts'
 import type {
@@ -458,6 +459,8 @@ export interface ProveForkUniverse {
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
    */
   readonly dbSnapshots: ProveDbSnapshotPort
+  /** What THIS fork's own database servers say they ran (`roundStatementJournalOf`), or why it has no such log. */
+  readonly statementJournal: ProveStatementJournalPort
   /** Whose out-of-band callbacks are THIS fork's own (an explore round's sensors read it). */
   readonly oobPeers: ForkOobPeers
   /** Proof that no round dialed THIS fork: no fork ever serves a second one. */

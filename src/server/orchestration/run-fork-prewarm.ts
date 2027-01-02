@@ -9,7 +9,7 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../shared/run-status.ts'
-import type { ForkNeed, ForkServing } from '../core/ports/fork-entropy.ts'
+import type { CheckedOutForkEntropy, ForkNeed, ForkServing } from '../core/ports/fork-entropy.ts'
 import type { LabCopyPort, LabCopyState } from '../core/ports/lab-copy-state.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import type { RunForkSource } from '../engine/live-bootstrap.ts'
@@ -31,6 +31,7 @@ import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
 import type {
   ForkCheckoutPurpose,
   ProveDbSnapshotPort,
+  ProveForkUniverse,
   ProveForkUniversePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import type { RunSession, TurnSource } from './run-session.ts'
@@ -109,8 +110,46 @@ export const labForkDbSnapshots: ForkDbSnapshotBinder = fork => {
   }
 }
 
-/** A lab fork as the prove host checks it out: the lab's universe plus the snapshot port over its own databases. */
-type DbBoundFork = LabForkUniverse & { readonly dbSnapshots: ProveDbSnapshotPort }
+/** A lab fork as the run hands it over: what the prove host reads, and the lifetime the run's own reads of it end with. */
+type HandedOverFork = ProveForkUniverse & Pick<LabForkUniverse, 'lifetime'>
+
+/** The fields of a lab fork that stay in the lab, each with its reason. */
+interface LabOnlyForkFields {
+  readonly containerName: 'The lab addresses the container itself; a round dials the origin.'
+  readonly sql: 'A round reads the databases through dbSnapshots, which ends with the fork.'
+  readonly backend: 'No round asks how the state was copied; the lab tests check it.'
+  readonly witness: 'No round arms it yet: a file write is proven through fsSentinel.'
+}
+
+/** `Lab`, or the names of its fields that are neither handed over nor {@link LabOnlyForkFields}: no fork fits those. */
+export type AccountedFork<Lab> = [
+  Exclude<keyof Lab, keyof HandedOverFork | keyof LabOnlyForkFields>,
+] extends [never]
+  ? Lab
+  : { readonly forgotten: Exclude<keyof Lab, keyof HandedOverFork | keyof LabOnlyForkFields> }
+
+/** `fork` as its round gets it, field by field: a new field of the lab's fork does not compile until it has a place. */
+function handOverFork<E extends CheckedOutForkEntropy>(
+  fork: AccountedFork<LabForkUniverse> & { readonly entropy: E },
+  dbSnapshots: ProveDbSnapshotPort,
+): HandedOverFork & { readonly entropy: E } {
+  return {
+    forkId: fork.forkId,
+    servedFrom: fork.servedFrom,
+    vitalityMs: fork.vitalityMs,
+    readmitMs: fork.readmitMs,
+    entropy: fork.entropy,
+    origin: fork.origin,
+    fsSentinel: fork.fsSentinel,
+    dbSnapshots,
+    statementJournal: fork.statementJournal,
+    oobPeers: fork.oobPeers,
+    heap: fork.heap,
+    coldRestart: signal => fork.coldRestart(signal),
+    lifetime: fork.lifetime,
+    dispose: () => fork.dispose(),
+  }
+}
 
 /** The lab's fork port whose every checkout carries its fork-bound snapshot port (CF-01: never the live DB's). */
 export type DbBoundForkPort = Omit<LabForkPort, 'fork'> & {
@@ -119,7 +158,7 @@ export type DbBoundForkPort = Omit<LabForkPort, 'fork'> & {
     purpose: ForkCheckoutPurpose,
     need: N,
   ): Promise<
-    | { readonly kind: 'forked'; readonly fork: ForkServing<N, DbBoundFork> }
+    | { readonly kind: 'forked'; readonly fork: ForkServing<N, HandedOverFork> }
     | Exclude<LabForkOutcome, { readonly kind: 'forked' }>
   >
 }
@@ -132,12 +171,7 @@ function forkDbBound(port: LabForkPort, bind: ForkDbSnapshotBinder): DbBoundFork
     fork: async (signal, _purpose, need) => {
       const out = await port.fork(signal, need)
       if (out.kind !== 'forked') return out
-      const { fork } = out
-      const dbSnapshots = bind(fork)
-      return {
-        kind: 'forked',
-        fork: { ...fork, dbSnapshots, coldRestart: signal => fork.coldRestart(signal) },
-      }
+      return { kind: 'forked', fork: handOverFork(out.fork, bind(out.fork)) }
     },
   }
 }
