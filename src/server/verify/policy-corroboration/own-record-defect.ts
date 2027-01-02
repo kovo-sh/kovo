@@ -73,6 +73,7 @@ function ownershipMayExplain(effect: LiveEffectWitness): boolean {
     case 'disclosure':
     case 'state_delta':
     case 'stored_sink_execution':
+    case 'accepted_write':
       return true
     default:
       return assertNever(effect, 'LiveEffectWitness')

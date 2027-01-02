@@ -8,10 +8,12 @@
  *     reasoning, >= 1 cited span with EVERY one resolved at the run's pinned intake commit onto executable source, and, where
  *     one presented value let the probe in, that value found as a literal of the cited production source
  *     (`shipped-credential-literal.ts`);
- *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
- *     (`served_only`) never mints one, whatever the reviewer concluded;
+ *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: an answer that is only
+ *     `served_only` never mints one, whatever the reviewer concluded. An access-control write answered `2xx` is one
+ *     (`accepted_write`), and the assessment keeps saying that nobody saw it change anything;
  *   - a write to the actor's own record carries the verified class of its defect (`own-record-defect.ts`);
- *   - a read shows disclosed data in a cited executable line or the probe's own response (`read-impact.ts`).
+ *   - a read shows disclosed data in a cited executable line or the probe's own response, and an accepted write cites an
+ *     executable line, for its response shows no change (`read-impact.ts`).
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
@@ -87,7 +89,7 @@ export type AbstainReason =
   | 'actor_owns_record'
   /** The written record was the actor's own, and the defect the conviction names is not one its cited lines verify. */
   | 'own_record_defect_unverified'
-  /** A read, and neither its cited lines nor its response show any disclosed data. */
+  /** A read whose cited lines and response show no disclosed data, or an accepted write with no executable line cited. */
   | 'read_impact_unquoted'
   | ThinWireRefusalReason
 

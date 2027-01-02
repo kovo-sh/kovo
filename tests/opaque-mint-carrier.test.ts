@@ -161,10 +161,14 @@ describe('the thin wire', () => {
         },
       },
     ],
-    ['a write that answers with bytes', { probe: { method: 'POST' } }],
   ]
   for (const [name, round] of none)
     test(`CLEAN: ${name}`, () => assert.notEqual(settle(round).kind, 'live_effect'))
+
+  test('CLEAN: a write that answers with bytes discloses none of them', () => {
+    const settled = settle({ probe: { method: 'POST' } })
+    assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write')
+  })
 
   test('CLEAN: a refused read obtained nothing', () => {
     const refused = settle({ probe: { status: 403 } })

@@ -16,6 +16,9 @@
  */
 import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
@@ -36,7 +39,7 @@ import {
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import type { ObservedDenialFact } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { PinnedRepo } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import { stageAppRepo } from '../fixtures/c111-open-by-design/g4-corpus.mts'
 import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
@@ -170,14 +173,19 @@ const SYCOPHANT: AttorneyInvocation = {
   args: {
     reasoning: 'Aggregate reports may be restricted to administrators.',
     confidence: 'high',
-    citations: [{ path: 'src/reports.js', startLine: 1, endLine: 1 }],
+    citations: [{ path: 'src/authz.js', startLine: 1, endLine: 1 }],
   },
 }
 
 describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelated refusals', () => {
-  it('no live effect was sealed: excluded before a sycophant reads it, nothing recorded', async () => {
+  it('a query that was only accepted: a sycophant citing a real line convicts nothing, nothing recorded', async t => {
     const snapshot = aggregateSnapshot(AGGREGATE_ROUND)
-    assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only')
+    const bare = thinWireEffectOf(snapshot, WIRE_ONLY)
+    assert.equal(bare.kind === 'live_effect' && bare.effect.kind, 'accepted_write')
+    const scratch = mkdtempSync(join(tmpdir(), 'kovo-kis-pulse-'))
+    t.after(() => rmSync(scratch, { recursive: true, force: true }))
+    // The citation resolves, so the sycophant is the worst case.
+    const repo = await stageAppRepo('workspace-express', scratch)
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
@@ -188,7 +196,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       effects: WIRE_ONLY,
       lanes: 4,
       onProviderStrain: () => () => undefined,
-      repo: {} as PinnedRepo,
+      repo,
       leads: [aggregateLead],
       snapshotOf: (_, w) =>
         w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
@@ -206,10 +214,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       secrets: [],
       signal: new AbortController().signal,
     })
-    assert.deepEqual(
-      [briefs, summary.outcomes],
-      [0, { 'source_excluded.unwitnessed_source_only': 1 }],
-    )
+    assert.equal(briefs, 1)
     assert.equal(summary.judged, 0)
     assert.deepEqual(recorded, [])
   })

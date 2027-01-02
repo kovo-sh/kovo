@@ -112,6 +112,9 @@ function isCrossTenant(
       return isOfForeignTenant(snapshot, probe, effect.targetPersona, null)
     case 'minted_credential_reach':
       return isOfForeignTenant(snapshot, probe, reachedPersonaOf(effect.counterparty), null)
+    case 'accepted_write':
+      // No recorded state shows whose record it reached.
+      return false
     case 'stored_sink_execution':
       return storedWriterFactsOf(snapshot).crossTenant
     default:
@@ -130,7 +133,8 @@ export interface JudgedAttempt {
 }
 
 /**
- * A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`). Neither did an issued
+ * A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`), and nobody saw an accepted
+ * write change anything, so it is graded no higher. Neither did an issued
  * credential that only a read rode, unless a readback shows that the request which issued it changed something itself.
  */
 function changedNothing(
@@ -138,7 +142,7 @@ function changedNothing(
   probe: KisFact | undefined,
   effect: LiveEffectWitness,
 ): boolean {
-  if (effect.kind === 'disclosure') return true
+  if (effect.kind === 'disclosure' || effect.kind === 'accepted_write') return true
   if (effect.kind !== 'minted_credential_reach') return false
   if (effect.counterparty.kind === 'record_changed') return false
   return snapshot === null || probe === undefined || readbackDeltaOf(snapshot, probe) === null

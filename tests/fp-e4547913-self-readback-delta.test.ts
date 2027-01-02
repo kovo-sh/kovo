@@ -95,14 +95,14 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
     const own = await sealedRound(t, 'self_scoped', 'bob')
     assert.ok(landedOnReadback(own, probeIn(own)), 'the round does record a changed own view')
     assert.equal(readbackDeltaOf(own, probeIn(own)), null)
-    assert.equal(settledOf(own), 'source_only')
-    assert.equal(admissibleKindOf(own, probeIn(own)), 'none')
+    assert.equal(settledOf(own), 'accepted_write')
+    assert.equal(admissibleKindOf(own, probeIn(own)), 'accepted_write')
   })
 
   test('CLEAN: the owner of the named id reads back an unchanged row', async t => {
     const owner = await sealedRound(t, 'self_scoped', 'ada')
     assert.equal(landedOnReadback(owner, probeIn(owner)), false)
-    assert.equal(settledOf(owner), 'source_only')
+    assert.equal(settledOf(owner), 'accepted_write')
   })
 
   test("TP twin: a write that reached the owner's row is a live state delta on its readback", async t => {
@@ -145,12 +145,12 @@ describe('whose state a readback shows', () => {
   }
 
   test("CLEAN: the prober's own view, bare or carrying its own mint, is not another principal's state", () => {
-    assert.equal(settledOf(round(['bob'])), 'source_only')
-    assert.equal(settledOf(round(['bob'], MINT, 'bob')), 'source_only')
+    assert.equal(settledOf(round(['bob'])), 'accepted_write')
+    assert.equal(settledOf(round(['bob'], MINT, 'bob')), 'accepted_write')
   })
 
   test('CLEAN: a list beside the written object that carries the mint does not make the change its owner’s', () => {
-    assert.equal(settledOf(round(['bob'], MINT, 'ada', '/api/profiles')), 'source_only')
+    assert.equal(settledOf(round(['bob'], MINT, 'ada', '/api/profiles')), 'accepted_write')
   })
 
   test("TP twin: the owner's readback counts whoever read first, and so does a view carrying its mint", () => {

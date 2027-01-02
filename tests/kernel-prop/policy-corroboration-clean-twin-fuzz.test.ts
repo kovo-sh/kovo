@@ -701,6 +701,10 @@ function assertClean(r: ChainResult, hint: string): void {
   assert.equal(r.settled.tier, 'abstain', `${hint}: clean twin settled judged (FP)`)
 }
 
+function assertAcceptedOnly({ gate }: ChainResult, hint: string): void {
+  assert.equal(gate.kind === 'live_effect' && gate.effect.kind, 'accepted_write', hint)
+}
+
 describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
   it('family 1: authenticated-open writes + unrelated cross-route refusals', () => {
     const rng = root.fork(1)
@@ -715,8 +719,9 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
       const hint = replayHint('authenticated_open', i, seed)
       assert.equal(r.parse.kind, 'parsed', `${hint}: the sycophant conviction is self-consistent`)
       assert.equal(r.probedObjectRefused, false, `${hint}: no refusal names the probed object`)
-      assert.equal(r.gate.kind, noop ? 'refused' : 'source_only', hint)
-      const reason = noop ? 'db_sensor_confirmed_noop' : 'effect_served_only'
+      if (noop) assert.equal(r.gate.kind, 'refused', hint)
+      else assertAcceptedOnly(r, hint)
+      const reason = noop ? 'db_sensor_confirmed_noop' : 'read_impact_unquoted'
       assert.equal(r.settled.tier === 'abstain' && r.settled.reason, reason, hint)
       assert.deepEqual(
         r.doc.observedDenials,
@@ -805,7 +810,7 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     })
   })
 
-  it('family 6: one restriction look-alike on an otherwise open wire never passes the gate', () => {
+  it('family 6: one restriction look-alike on an otherwise open wire shows no effect beyond an accepted write', () => {
     const rng = root.fork(6)
     const kinds = Object.keys(LOOK_ALIKES) as LookAlike[]
     for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
@@ -824,7 +829,7 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
           hint,
         )
       }
-      assert.notEqual(r.gate.kind, 'live_effect', hint)
+      if (r.gate.kind === 'live_effect') assertAcceptedOnly(r, hint)
       assertClean(r, hint)
     }
   })

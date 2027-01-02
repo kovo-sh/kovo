@@ -5,7 +5,7 @@
  * Nothing of an early review is recorded while the scan runs. The pass plans its cases on the final evidence and claims the
  * early review of each; what the wire no longer argues is never claimed, so it settles nothing. A claimed answer
  * (`resumeFirstReview`) counts only for the probe it argued: a case that now argues another witness is argued like one never
- * reviewed. On the same probe:
+ * reviewed, and so is one whose write was only accepted then and is now shown to have had an effect. On the same probe:
  *   - an acquittal stands, unless its case now shows a sibling fact its reviewer never saw: then it is held for the one second
  *     review of `sibling-policy-reopen.ts`, as it is when a sibling cited lines it did not read;
  *   - any other answer is settled again by the host gate on the final facts. A conviction that would now show a further
@@ -146,6 +146,9 @@ export function resumeFirstReview(
 ): ResumedFirstReview {
   // An answer, an acquittal included, is about the one probe its reviewer was shown.
   if (termsOf(c) !== termsOf(sealed) || c.effect.probeExchangeId !== sealed.effect.probeExchangeId)
+    return { kind: 'argue_again' }
+  // Its reviewer was told that nobody saw the write change anything, and the wire now shows what it did.
+  if (sealed.effect.kind === 'accepted_write' && c.effect.kind !== 'accepted_write')
     return { kind: 'argue_again' }
   const seen = new Set(sealed.shownDenials)
   const factsAdded = c.shownDenials.some(key => !seen.has(key))

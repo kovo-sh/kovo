@@ -253,16 +253,25 @@ function screenCaseOf<Item extends ScreenItem>(
   const [lead] = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] }).leads
   if (lead === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)
   const draw = hostDrawOf({ kind: 'seeded', seed })
-  const doc = defenseCaseDocOf({
-    lead: storedLeadOf(`stratified-${item.app}`, lead),
-    snapshot,
-    secrets: [],
-    draw,
-    observedDenials, // `[]`: no recorded sibling exchange is a denial
-  })
+  const wire = thinWireEffectOf(snapshot, WIRE_ONLY)
+  const acceptedWrite =
+    wire.kind === 'live_effect' && wire.effect.kind === 'accepted_write' ? wire.effect : 'none'
+  const doc = defenseCaseDocOf(
+    {
+      lead: storedLeadOf(`stratified-${item.app}`, lead),
+      snapshot,
+      secrets: [],
+      draw,
+      observedDenials, // `[]`: no recorded sibling exchange is a denial
+    },
+    undefined,
+    [],
+    'none',
+    'none',
+    { authorityGain: 'none', presentedValueSources: [], acceptedWrite },
+  )
   const claimProbe = spanClaimProbeOf(doc)
   if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)
-  const wire = thinWireEffectOf(snapshot, WIRE_ONLY)
   const settled = wire.kind === 'live_effect' ? wire : claimedWireOf(probe, isWrite)
   const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
   return {

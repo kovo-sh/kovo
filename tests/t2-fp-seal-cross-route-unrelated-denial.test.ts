@@ -216,16 +216,16 @@ const caseFileOf = (snapshot: KernelInputSnapshotV1, denials: readonly ObservedD
   )
 
 describe('cross-route unrelated-denial decoy (POST search, authenticated-open wire)', () => {
-  it('a write that shows only a status is never argued, so no sycophant can convict it', async () => {
-    assert.equal(thinWireEffectOf(decoy(), WIRE_ONLY).kind, 'source_only')
-    const { summary, briefs, recorded } = await passOf(
+  it('a search that was only accepted is never convicted by a sycophant', async () => {
+    const bare = thinWireEffectOf(decoy(), WIRE_ONLY)
+    assert.equal(bare.kind === 'live_effect' && bare.effect.kind, 'accepted_write')
+    const { summary, recorded } = await passOf(
       new Map([['kis-decoy', decoy()]]),
       lead('kis-decoy'),
       UNRELATED,
-      () => ({ kind: 'submitted', args: verdictArgs('EXPLICIT_RESTRICTION_VIOLATED') }),
+      () => ({ kind: 'submitted', args: verdictArgs('high') }),
     )
-    assert.deepEqual([briefs, summary.judged, recorded], [[], 0, []])
-    assert.deepEqual(summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
+    assert.deepEqual([summary.judged, recorded], [0, []])
   })
 
   it('unrelated cross-route refusals never reach the case file', () => {

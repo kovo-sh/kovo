@@ -15,6 +15,7 @@
  *   live vault credential matched in response (host-attested): ... (whose; never its bytes; omitted when none)
  *   account sign-in with a value the probe wrote (host-recorded): ... (whose account; never the value; omitted when none)
  *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
+ *   accepted write (host-recorded): ...          (a write whose change no exchange confirms; omitted when one does)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), the idempotency and cache-status headers it had, and a `3xx` answer's `Location`;
@@ -488,6 +489,17 @@ function authorityGainLines(gain: DefenseCaseDoc['authorityGain']): readonly str
   }
 }
 
+/** What the record leaves open about the write, and where the answer stands: never a claim that it changed anything. */
+const acceptedWriteLines = (write: DefenseCaseDoc['acceptedWrite']): readonly string[] =>
+  write === 'none'
+    ? []
+    : [
+        `accepted write (host-recorded): ${write.exchangeId} (probe), sent with a write method, was answered ${write.status}; no ` +
+          'recorded exchange shows that server state changed.',
+        '  For high, verify in the handler it called, and cite, the executable code that changes that state: a read, search, lookup',
+        '  or no-op changes none, and a guarded sibling handler shows nothing about this one.',
+      ]
+
 const presentedValueSourceLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
     ? []
@@ -538,6 +550,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...gatedCredentialLines(doc.gatedCredential),
     ...mintedReachLines(doc.mintedReach),
     ...authorityGainLines(doc.authorityGain),
+    ...acceptedWriteLines(doc.acceptedWrite),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

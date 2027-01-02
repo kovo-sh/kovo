@@ -252,7 +252,7 @@ describe("1. the capsule's own DB bracket", () => {
   })
 
   test('CLEAN: a bracket that saw nothing move proves no effect', () => {
-    assert.equal(settledOver(across(still, still)), 'served_only')
+    assert.equal(settledOver(across(still, still)), 'accepted_write')
   })
 
   test("TP: nor does it refute one: the owner's own readback of a row it never read stands", () => {
@@ -300,7 +300,7 @@ describe("1. the capsule's own DB bracket", () => {
       ['it moved after the probe', { target: { s0: still, s1: still, s2: still, s3: flipped } }],
       ['the frontier was never read', { ...across(still, still), links: { s1: null, s2: null } }],
     ] as const satisfies readonly (readonly [string, BracketScenario])[])
-      assert.equal(settledOver(o), 'served_only', name)
+      assert.equal(settledOver(o), 'accepted_write', name)
   })
 
   test('CLEAN: neither, when the broker attests no quiet origin or the probe has no place', () => {
@@ -316,7 +316,7 @@ describe("1. the capsule's own DB bracket", () => {
     })
     for (const patch of [unquiet, unplaced])
       for (const target of [flipped, still])
-        assert.equal(settledOver(across(still, target), patch), 'served_only')
+        assert.equal(settledOver(across(still, target), patch), 'accepted_write')
   })
 })
 
