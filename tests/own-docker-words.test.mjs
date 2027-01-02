@@ -165,7 +165,14 @@ async function setUp(t, world) {
       ...extra,
     })
   const plain = args => readPlain(args, world, homedir)
-  const first = await run(['setup', '--json', '--runtime', 'native', '--skip-model-key', '--app-current'])
+  const first = await run([
+    'setup',
+    '--json',
+    '--runtime',
+    'native',
+    '--skip-model-key',
+    '--app-current',
+  ])
   assert.equal(first.data.complete, true, first.stdout)
   return { ...h, homedir, run, plain, first }
 }

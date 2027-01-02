@@ -136,7 +136,8 @@ test('--app-url is refused at once, whatever it names, and the answer names the 
 })
 
 test('a setup that an older Kovo finished with an address asks for the app again and says why', async t => {
-  const why = /^Kovo tests only apps that it runs itself, and this setup had the address of a running app/
+  const why =
+    /^Kovo tests only apps that it runs itself, and this setup had the address of a running app/
   const h = harness(t)
   assert.equal((await h.cli(['setup', '--json', '--app-current'])).data.complete, true)
   const file = join(h.home, 'setup-state.json')
