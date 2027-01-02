@@ -16,7 +16,7 @@
  *    sender, or a stranger not ranked below / equal to the actor) vetoes; so does any exchange whose wire mentions
  *    another party's id, handle or mailbox (`crossMentions`: a share link, an invite). G1: the owner's ONE fresh create
  *    of the judged row (`ownerCreate`) is no grant: a served owner write of the round strictly before `s0` whose path /
- *    query / body carries the row's own fresh host draw (`rowCanaries`: the ONE cell of the frontier-walked first read
+ *    query / body carries the row's own fresh host draw (`rowCanaries`: every cell of the frontier-walked first read
  *    holding it is the row's, never a key) and never the row's key, the round's only such owner write, still judged by
  *    `crossMentions` (it names no other party). An owner write that is the probe's own request re-addressed to another
  *    row key is never exempt: the wire cannot tell a sibling data row from the actor's own membership row (a role grant).
@@ -353,7 +353,7 @@ export interface OwnerCreateExemption {
 
 /**
  * The candidates that are the judged row's own host draw in the bracket's first read (G1): a >= 127-bit draw sitting in
- * exactly ONE cell of the whole read (rows and grant frontier), a cell of the present judged row, and inside no row's
+ * cells of exactly ONE row of the whole read (rows and grant frontier), the present judged row, and inside no row's
  * or frontier row's key. A read that never walked the frontier credits none: only the walked ancestor chain shows a
  * parent key spelled in a cell (an FK) to be another object's id, never the row's draw.
  */
@@ -363,10 +363,8 @@ function rowCanaries(frame: DbRowFrame, e: OwnerCreateExemption): readonly strin
   const all = [...capture.rows, ...capture.links]
   return [...new Set(e.targetCanaries)].filter(c => {
     if (uniformCanaryBits(c) === null || all.some(r => foldedId(r.pk).includes(c))) return false
-    const hits = all.flatMap(r =>
-      r.cells.flatMap(({ value: v }) =>
-        v.kind === 'text' && foldedId(v.spelling).includes(c) ? [r] : [],
-      ),
+    const hits = all.filter(r =>
+      r.cells.some(({ value: v }) => v.kind === 'text' && foldedId(v.spelling).includes(c)),
     )
     const [hit] = hits
     return (
