@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/authz/universe-isolation.ts",
-      "src/server/kernel/authz/authz-effect-witness.ts",
-      "src/server/verify/coding-prove/projector/authz-effect-input.ts"
+      "src/server/kernel/authz/authz-effect-witness.ts"
     ],
     "classes": [
       "idor",
