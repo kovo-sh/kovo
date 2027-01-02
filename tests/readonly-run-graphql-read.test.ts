@@ -23,7 +23,10 @@ const graphqlAnswer = (document: string): string =>
     ? '{"data":{"feed":[{"id":"1","title":"Hello"}]}}'
     : '{"data":{"__typename":"Query"}}'
 
-async function start(t: TestContext, respond?: (req: IncomingMessage, res: ServerResponse) => void) {
+async function start(
+  t: TestContext,
+  respond?: (req: IncomingMessage, res: ServerResponse) => void,
+) {
   const arrived: string[] = []
   const answer = (req: IncomingMessage, res: ServerResponse) => {
     let body = ''
@@ -65,13 +68,19 @@ test("a run reads the app's GraphQL API by POST once the app answered there as G
   const persisted = { persistedQuery: { version: 1, sha256Hash: 'a'.repeat(64) } }
   const refused: Record<string, string> = {
     mutation: '{"query":"mutation Wipe { wipe { ok } }"}',
-    'several operations': '{"query":"query A { feed { id } } mutation B { wipe { ok } }","operationName":"A"}',
+    'several operations':
+      '{"query":"query A { feed { id } } mutation B { wipe { ok } }","operationName":"A"}',
     'a persisted-query hash': JSON.stringify({ extensions: persisted }),
-    "a hash that is not the document's": JSON.stringify({ query: '{ feed { id } }', extensions: persisted }),
+    "a hash that is not the document's": JSON.stringify({
+      query: '{ feed { id } }',
+      extensions: persisted,
+    }),
   }
   for (const [name, body] of Object.entries(refused))
     await assert.rejects(ask('POST', '/graphql', body), { ok: false }, name)
-  await assert.rejects(ask('POST', '/graphql', FEED, { 'x-http-method-override': 'DELETE' }), { ok: false })
+  await assert.rejects(ask('POST', '/graphql', FEED, { 'x-http-method-override': 'DELETE' }), {
+    ok: false,
+  })
   // Neither another path nor the same path of another origin answered.
   await assert.rejects(ask('POST', '/api/graphql', FEED), REFUSED)
   await assert.rejects(ask('POST', '/graphql', FEED, {}, otherOrigin), REFUSED)

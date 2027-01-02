@@ -13,16 +13,21 @@ import { inspectGraphqlRequestSlots, type GraphqlSlotInfo } from './operation-ir
 import type { ProtocolRequestInput } from './operation-types.ts'
 import { isRecord } from './wire-error.ts'
 
-const ENVELOPE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
+/** GraphQL spec §7.1: execution results carry data, errors, or both, plus optional extensions. */
+export const isGraphqlResult = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  isRecord(v) &&
+  Object.keys(v).every(k => k === 'data' || k === 'errors' || k === 'extensions') &&
+  (isRecord(v.data) || (Array.isArray(v.errors) && v.errors.length > 0))
 
 function slotExecuted(slot: GraphqlSlotInfo, result: unknown): boolean {
   if (slot.truncated || slot.type === 'persisted') return false
-  if (!isRecord(result) || !Object.keys(result).every(k => ENVELOPE_KEYS.has(k))) return false
-  const data = result.data
+  if (!isGraphqlResult(result)) return false
+  const { data } = result
   if (!isRecord(data)) return false
   const got = Object.keys(data)
   // The codec lists no `__typename` among the root fields: a document of it alone (`{ __typename }`) has none.
-  if (slot.rootSelections.length === 0) return got.length === 1 && typeof data['__typename'] === 'string'
+  if (slot.rootSelections.length === 0)
+    return got.length === 1 && typeof data['__typename'] === 'string'
   const want = new Set(slot.rootSelections.map(s => s.responseKey))
   return got.length === want.size && got.every(k => want.has(k))
 }

@@ -555,7 +555,10 @@ describe('CE-2: a read-only GraphQL document to a confirmed path is admitted as 
     })
     const broker = new RequestBroker({ rejectUnauthorized: false })
     t.after(() => broker.closeTransport())
-    const ask = (over: Partial<Grant>, request: Pick<BrokerHttpRequest, 'method'> & Partial<BrokerHttpRequest>) =>
+    const ask = (
+      over: Partial<Grant>,
+      request: Pick<BrokerHttpRequest, 'method'> & Partial<BrokerHttpRequest>,
+    ) =>
       broker
         .executeHttp(
           {
@@ -584,7 +587,8 @@ describe('CE-2: a read-only GraphQL document to a confirmed path is admitted as 
         headers: { 'content-type': 'application/json' },
       })
     /** The path answers a query sent by `GET` as GraphQL. */
-    const confirm = () => ask({}, { method: 'GET', pathAndQuery: '/graphql?query=%7B__typename%7D' })
+    const confirm = () =>
+      ask({}, { method: 'GET', pathAndQuery: '/graphql?query=%7B__typename%7D' })
     return { send, confirm }
   }
 
