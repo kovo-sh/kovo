@@ -606,7 +606,7 @@ export function queryRbacPremiseOnHost(
  * The denial ledger of the universe `fork` is committed to, minus every witness naming (as owner or member) a principal
  * with an open grant epoch on the witness's origin in that SAME universe (pending restore or quarantined): a pre-grant
  * denial of an unrestored grantee is stale there, while a grant made on another fork never touched this universe. The
- * epoch filter applies to credit witnesses only: the same-origin transcript is forwarded verbatim and unfiltered.
+ * epoch filter applies to credit witnesses only: the same-origin transcript and the veto witnesses pass unfiltered.
  */
 export function epochFilteredRoleWitnesses(
   core: Pick<ProveHostCore, 'roleWitnesses' | 'onCounter'>,
@@ -619,6 +619,7 @@ export function epochFilteredRoleWitnesses(
     kind: 'bound',
     dispatchOrderOf: port.dispatchOrderOf,
     sameOriginExchanges: port.sameOriginExchanges,
+    vetoWitnesses: port.vetoWitnesses,
     witnesses: filter => {
       const all = port.witnesses(filter)
       const open = new Map<string, ReadonlySet<string>>()
