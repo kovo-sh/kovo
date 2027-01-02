@@ -617,17 +617,28 @@ async function writeFirstAccepted(
   p: Planned,
   signal: AbortSignal,
 ): Promise<Planned | DbPlantRefusal> {
-  if (await tryWrite(host, [p], signal)) return p
+  if (await writeAlone(host, p, signal)) return p
   let refusal: DbPlantRefusal = 'insert_rejected'
   for (const next of p.next) {
     const again = next()
     if (typeof again === 'string') refusal = again
-    else if (await tryWrite(host, [again], signal)) return again
+    else if (await writeAlone(host, again, signal)) return again
     else refusal = 'insert_rejected'
   }
   return refusal
 }
 
+/**
+ * Whether the database took `p`'s row. Each engine words a refusal its own way, so after a failure the same client runs a
+ * statement no database refuses: if that fails too, the client or its connection did, and its error is thrown.
+ */
+async function writeAlone(host: InsertOwnedHost, p: Planned, signal: AbortSignal): Promise<boolean> {
+  if (await tryWrite(host, [p], signal)) return true
+  await host.write(['SELECT 1'], signal)
+  return false
+}
+
+/** False says only that the write failed, not why. */
 async function tryWrite(
   host: InsertOwnedHost,
   planned: readonly Planned[],

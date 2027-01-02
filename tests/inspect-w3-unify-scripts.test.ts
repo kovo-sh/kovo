@@ -4,7 +4,7 @@
  * codes. Every case spawns the real script over synthetic fixtures.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
@@ -211,6 +211,22 @@ describe('INSPECT-W3 scripts over the session-query core', { concurrency: true }
         signal: t.signal,
       },
     )
+    assert.equal(res.status, 0, res.stderr)
+    const [run] = JSON.parse(res.stdout).runs
+    assert.equal(run.transcript.status, 'unreadable')
+    assert.equal(run.trajectory, null)
+  })
+
+  test('bench-trajectory-digest reports sessions it may not open as `unreadable`, never `missing`', async t => {
+    if (process.getuid?.() === 0) return t.skip('root may open every folder')
+    const dataDir = digestRunDir(scratch(t))
+    const sessions = join(dataDir, 'agent-sessions')
+    const args = [DIGEST, '--db', join(dataDir, 'kovo.sqlite'), '--json']
+    chmodSync(sessions, 0o400) // its files can be listed and not opened
+    const res = await spawnAsync(t, process.execPath, args, {
+      cwd: REPO_ROOT,
+      signal: t.signal,
+    }).finally(() => chmodSync(sessions, 0o700))
     assert.equal(res.status, 0, res.stderr)
     const [run] = JSON.parse(res.stdout).runs
     assert.equal(run.transcript.status, 'unreadable')
