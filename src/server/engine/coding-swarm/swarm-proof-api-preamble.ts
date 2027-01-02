@@ -75,7 +75,7 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Recipes: a probe may carry a token another answer leaked, by plain fetch:
   const { token } = await (await kovo.users.anon.fetch(url)).json()
   await kovo.probe(() => alice.fetch(next + token))
-  The host then asks that read again with a made-up token; its refusal is the control.
+  The host then asks that read again with a made-up one; its refusal is the control.
   Mailed to inbox = kovo.mint('mutationCanary', { format: 'email' }): kovo.delivery('smtp', { to: inbox }).links
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
