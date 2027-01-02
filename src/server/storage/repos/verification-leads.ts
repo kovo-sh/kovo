@@ -98,11 +98,12 @@ export interface MalformedLeadColumn {
 }
 
 /**
- * What `reconcileRunLeads` left: the reviewable admitted rows, how many stale open rows it deleted, and the admitted
- * rows it found corrupt and rewrote.
+ * What `reconcileRunLeads` left: the reviewable admitted rows, the ids of the replaced rows it opened again (a dismissed
+ * one too), how many stale open rows it deleted, and the admitted rows it found corrupt and rewrote.
  */
 export interface ReconciledRunLeads {
   readonly leads: readonly StoredVerificationLead[]
+  readonly reopened: readonly string[]
   readonly retracted: number
   readonly malformedExisting: readonly MalformedLeadColumn[]
 }
@@ -293,12 +294,17 @@ export class VerificationLeadsRepository {
 
   /**
    * Make the run's stored leads exactly what this close admitted, in one transaction: write every admitted lead and
-   * delete each open, unsuperseded row it no longer admits (newer wire evidence refuted it). Operator triage and
-   * finding supersession are never erased. `leads` are the reviewable admitted rows, in admission order: a dismissed or
-   * superseded one is left out, and a `reverify_requested` one keeps its id and disposition. A stale row is deleted
-   * without being decoded, so its corruption never rolls back the healthy leads.
+   * delete each open, unsuperseded row it no longer admits (newer wire evidence refuted it). Operator triage is never
+   * erased. An admitted lead whose row a finding replaced opens again, with what the operator had said, if `mayReopen`
+   * says so of that lead; any other stays replaced. `leads` are the reviewable admitted rows, in admission order: a
+   * dismissed or superseded one is left out, and a `reverify_requested` one keeps its id and disposition. A stale row is
+   * deleted without being decoded, so its corruption never rolls back the healthy leads.
    */
-  reconcileRunLeads(runId: string, admitted: readonly VerificationLeadInput[]): ReconciledRunLeads {
+  reconcileRunLeads(
+    runId: string,
+    admitted: readonly VerificationLeadInput[],
+    mayReopen: (lead: VerificationLeadInput) => boolean,
+  ): ReconciledRunLeads {
     for (const input of admitted) {
       assertLeadIdentity(input)
       if (input.runId !== runId)
@@ -309,7 +315,13 @@ export class VerificationLeadsRepository {
     }
     return this.source.transaction(
       () => {
-        const written = admitted.map(input => this.writeLead(input))
+        const reopened: string[] = []
+        const written = admitted.map(input => {
+          const row = this.writeLead(input)
+          if (row.lead.supersededByFindingId === null || !mayReopen(input)) return row
+          reopened.push(row.lead.id)
+          return { ...row, lead: this.reopen(row.lead.id) }
+        })
         const kept = new Set(written.map(w => w.lead.id))
         const t = verificationLeads
         const stale = this.db
@@ -329,7 +341,7 @@ export class VerificationLeadsRepository {
           .map(w => w.lead)
           .filter(l => l.operatorDisposition !== 'dismissed' && l.supersededByFindingId === null)
         const malformedExisting = written.flatMap(w => w.replacedMalformed ?? [])
-        return { leads, retracted: stale.length, malformedExisting }
+        return { leads, reopened, retracted: stale.length, malformedExisting }
       },
       { behavior: 'immediate' },
     )
@@ -357,6 +369,13 @@ export class VerificationLeadsRepository {
       },
       { behavior: 'immediate' },
     )
+  }
+
+  private reopen(id: string): StoredVerificationLead {
+    unwrapOrThrow(this.reviews.send(id, OnReview.Reopen()), no => new Error(no))
+    const t = verificationLeads
+    const touched = this.db.update(t).set({ updatedAt: Date.now() }).where(eq(t.id, id)).returning()
+    return fromRow(touched.all()[0]!)
   }
 
   private writeLead(input: VerificationLeadInput): WrittenLead {

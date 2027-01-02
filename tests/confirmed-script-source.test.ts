@@ -3,15 +3,22 @@
  * model). Every round is the real `CodingProveHost`, saved by the live KIS taps; the run session, its `FindingSink`, the
  * store, the lead selector and the streaming review are the real ones, and only the reviewer is scripted.
  *   - a finding on a script in the address leaves the stored-script lead of that page open, selected, stored and reviewed;
- *   - a finding on a script that came in the same way closes it, live and after a resume.
+ *   - a finding on a script that came in the same way closes it, live and after a resume;
+ *   - a row that a finding replaced opens again for a later script of another source, and for nothing else.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
+import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
+import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { createStreamingTier2Coordinator } from '../src/server/orchestration/streaming-tier2-coordinator.ts'
+import type { JudgedAssessmentRecord } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
 import {
   kernelCustodyReceiptRow,
   buildConfirmedProbeReplaySpec,
 } from '../src/server/verify/confirmed-finding-copy.ts'
+import { storedWitnessSnapshotIds } from '../src/lead.ts'
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
+import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import {
   createConfirmedOperationLedger,
@@ -19,7 +26,7 @@ import {
   type LedgerOperation,
 } from '../src/server/verify/leads/lead-admission.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { closeScan } from './helpers/close-scan.ts'
+import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
 import { committedFinding } from './helpers/committed-finding.ts'
 import { backendOf, CONVICTS, scripted } from './helpers/post-loop-close.ts'
 import { savedRound, settledRound, type RoundShape } from './helpers/stored-execution-round.ts'
@@ -195,6 +202,169 @@ describe('the stored row', () => {
   })
 })
 
+describe('a row that a finding replaced', () => {
+  /** The lead of a script in the address, as the finding on that script left it. */
+  async function replacedLead(
+    t: TestContext,
+    source: Source,
+    before: (s: Scan, leadId: string) => void = () => undefined,
+  ) {
+    const { s, session, replaced } = await savedLeads(t, await rejected(source))
+    const { id } = s.leads()[0]!
+    before(s, id)
+    session.findingSink.confirm(pageFinding(CLASS_OF[source]))
+    assert.deepEqual(replaced(), [[PAGE, true]])
+    return { s, session, replaced, id }
+  }
+  const rowOf = (s: Scan) => {
+    const [row, ...more] = s.leads()
+    assert.ok(row !== undefined && more.length === 0, 'the page has one row')
+    return {
+      ...{
+        id: row.id,
+        rounds: storedWitnessSnapshotIds(row.evidence),
+        said: row.operatorDisposition,
+      },
+      ...{ probedIn: row.kisSnapshotId, isReplaced: row.supersededByFindingId !== null },
+    }
+  }
+
+  for (const source of ['reflected', 'dom'] as const)
+    for (const when of ['in one session', 'in a resumed run'] as const)
+      test(`TP twin: it opens for a later stored script and is argued (${source}, ${when})`, async t => {
+        const { s, session, id } = await replacedLead(t, source)
+        const round = s.seal(await rejected('stored'))
+        const { argued } = await s.close(when === 'in one session' ? session : s.open(), 'complete')
+        const open = { id, rounds: [round], said: 'open', probedIn: round, isReplaced: false }
+        assert.deepEqual(rowOf(s), open)
+        assert.deepEqual(argued, [id])
+      })
+
+  test('clean twin: another round of the same source leaves it replaced', async t => {
+    for (const source of SOURCES) {
+      const { s, replaced } = await replacedLead(t, source)
+      s.seal(await rejected(source))
+      assert.deepEqual((await s.close(s.open(), 'complete')).argued, [], source)
+      assert.deepEqual(replaced(), [[PAGE, true]], source)
+    }
+  })
+
+  test('it opens with what the operator had said of it', async t => {
+    for (const said of ['dismissed', 'reverify_requested'] as const) {
+      const { s, id } = await replacedLead(t, 'reflected', (scan, leadId) => {
+        scan.storage.setVerificationLeadDisposition(scan.runId, leadId, said)
+      })
+      s.seal(await rejected('stored'))
+      const { argued } = await s.close(s.open(), 'complete')
+      const { isReplaced, said: now } = rowOf(s)
+      assert.deepEqual([isReplaced, now], [false, said])
+      assert.deepEqual(argued, said === 'dismissed' ? [] : [id], said)
+    }
+  })
+
+  test('clean twin: a lead of any other claim stays replaced, though the selection admits it', async t => {
+    const s = await closeScan(t)
+    s.seal(stripped())
+    await s.close(s.open(), 'budget_paused')
+    const [lead] = s.leads()
+    assert.ok(lead)
+    const { findingId } = s
+      .open()
+      .findingSink.confirm(committedFinding({ path: '/elsewhere', exchangeIds: ['elsewhere'] }))
+    // As an older Kovo did: by a finding that does not cover the lead.
+    const by = storedFindingIdOf({ id: findingId })
+    const { runId, origin, method, pathTemplate } = lead
+    const key = canonicalLeadOperationKey(method, pathTemplate)
+    assert.equal(
+      s.storage.supersedeVerificationLeadByOperation(runId, origin, key, by, () => true),
+      1,
+    )
+    const { argued, settled } = await s.close(s.open(), 'complete')
+    assert.equal(settled?.['admitted'], 1)
+    assert.deepEqual(argued, [])
+    assert.deepEqual(
+      s.leads().map(l => [l.id, l.supersededByFindingId]),
+      [[lead.id, findingId]],
+    )
+  })
+
+  test('the store opens only what its caller says may open, and names it', async t => {
+    const { s, id } = await replacedLead(t, 'reflected')
+    const { method, pathTemplate, operationKey, vulnClass, oracle } = s.leads()[0]!
+    const admitted = [
+      { runId: s.runId, origin: ORIGIN, method, pathTemplate, operationKey, vulnClass, oracle },
+    ]
+    const closed = s.storage.reconcileRunLeads(s.runId, admitted, () => false)
+    assert.deepEqual([closed.leads, closed.reopened, rowOf(s).isReplaced], [[], [], true])
+    const open = s.storage.reconcileRunLeads(s.runId, admitted, () => true)
+    assert.deepEqual([open.leads.map(l => l.id), open.reopened], [[id], [id]])
+    const again = s.storage.reconcileRunLeads(s.runId, admitted, () => true)
+    assert.deepEqual([again.leads.map(l => l.id), again.reopened], [[id], []])
+  })
+
+  test('once open again, only a finding on the stored script replaces it', async t => {
+    const { s, replaced } = await replacedLead(t, 'reflected')
+    s.seal(await rejected('stored'))
+    await s.close(s.open(), 'budget_paused')
+    assert.deepEqual(replaced(), [[PAGE, false]])
+    const { findingSink } = s.open()
+    findingSink.confirm(pageFinding('xss_reflected'))
+    assert.deepEqual(replaced(), [[PAGE, false]])
+    findingSink.confirm(pageFinding('xss_stored'))
+    assert.deepEqual(replaced(), [[PAGE, true]])
+  })
+
+  const verdictsOf = (s: Scan) =>
+    s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).map(a => [a.id, a.standing.kind])
+
+  test('clean twin: a conviction on the stored script does not count for a later one in the address', async t => {
+    const s = await closeScan(t)
+    s.seal(await rejected('stored'))
+    const { argued } = await s.closePaused(s.open(), async () => CONVICTS)
+    const [[old] = []] = verdictsOf(s)
+    assert.deepEqual(verdictsOf(s), [[old, 'standing']])
+    s.open().findingSink.confirm(pageFinding('xss_stored'))
+    assert.deepEqual(verdictsOf(s), [[old, 'superseded']])
+    const round = s.seal(await rejected('reflected'))
+    // The host saw no effect of this round that a reviewer could judge.
+    assert.deepEqual((await s.close(s.open(), 'complete')).argued, [])
+    const { id, rounds: named, isReplaced } = rowOf(s)
+    assert.deepEqual([[id], named, isReplaced], [argued, [round], false])
+    assert.deepEqual(verdictsOf(s), [])
+  })
+
+  test('TP twin: a verdict on the script in the address makes room for the one on the stored script', async t => {
+    const digest = 'a'.repeat(64)
+    // SYNTHETIC: no reviewer is asked about a script in the address today, so the store is given the verdict.
+    const judged = {
+      ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
+      ...{ reasoning: 'the script in the address', packetSha256: digest },
+      citedSpans: [
+        {
+          ...{ spanId: 's1', path: 'src/keys.js', startLine: 1, endLine: 1 },
+          ...{ commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
+        },
+      ],
+    } as unknown as JudgedAssessmentRecord
+    const { s, session, id } = await replacedLead(t, 'reflected', (scan, _leadId) => {
+      scan.storage.recordPolicyCorroboratedAssessment(scan.runId, scan.leads()[0]!, judged, null)
+    })
+    const [[old] = []] = verdictsOf(s)
+    assert.deepEqual(verdictsOf(s), [[old, 'superseded']])
+    s.seal(await rejected('stored'))
+    const atReview: unknown[] = []
+    const { argued } = await s.close(session, 'complete', async () => {
+      atReview.push(verdictsOf(s))
+      return CONVICTS
+    })
+    assert.deepEqual(argued, [id])
+    assert.deepEqual(atReview, [[]], 'no verdict is in the report before the new review')
+    const [[now, standing] = [], ...more] = verdictsOf(s)
+    assert.deepEqual([standing, more], ['standing', []])
+    assert.notEqual(now, old)
+  })
+})
+
 describe('the early review', () => {
   async function until(what: string, ready: () => boolean): Promise<void> {
     const deadline = performance.now() + 10_000
@@ -204,21 +374,25 @@ describe('the early review', () => {
     }
   }
 
-  /** A scan that streams its reviews; each stays open until it is cut. */
+  /** A scan that streams its reviews; each stays open until it is cut, or the close begins. */
   async function streaming(t: TestContext) {
     const s = await closeScan(t)
     const session = s.open('ahead', undefined, { backend: backendOf(() => ''), profiles: [] })
     const seen = { asked: 0, cut: 0 }
+    const argued: string[] = []
+    const closing = Promise.withResolvers<typeof ACQUITS>()
     const stream = createStreamingTier2Coordinator(
       session,
-      scripted((_brief, signal) => {
+      scripted((brief, signal) => {
         seen.asked += 1
-        return new Promise(resolve =>
+        argued.push(brief.leadId)
+        const cut = new Promise<typeof CONVICTS>(resolve =>
           signal.addEventListener('abort', () => {
             seen.cut += 1
             resolve(CONVICTS)
           }),
         )
+        return Promise.race([cut, closing.promise])
       }),
     )
     t.after(() => stream.dispose())
@@ -227,7 +401,20 @@ describe('the early review', () => {
       session.findingSink.confirm(pageFinding(vulnClass))
       stream.onConfirmedOperation()
     }
-    return { s, seen, confirm }
+    const close = async (): Promise<void> => {
+      closing.resolve(ACQUITS)
+      await closeRunSession(
+        session,
+        {
+          ...{ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1, partialReport: true },
+          ...{ runStatus: 'complete', threatModel: null, sweep: null },
+        },
+        () => undefined,
+        null,
+        (_s, reviewed, parent, released) => stream.drainAndFinalize(reviewed, parent, released),
+      )
+    }
+    return { s, seen, argued, confirm, close }
   }
 
   test('TP twin: a script in the address cuts no review of the stored one; a stored one does', async t => {
@@ -246,5 +433,44 @@ describe('the early review', () => {
     confirm('xss_reflected')
     s.seal(await rejected('stored'))
     await until('the review starts', () => seen.asked === 1)
+  })
+
+  const isReplaced = (s: Scan) => s.leads()[0]!.supersededByFindingId !== null
+
+  test('TP twin: a row that opens again is reviewed during the scan, and settled at the close', async t => {
+    const { s, seen, argued, confirm, close } = await streaming(t)
+    s.seal(await rejected('reflected'))
+    await until('the lead is stored', () => s.leads().length === 1)
+    confirm('xss_reflected')
+    assert.equal(isReplaced(s), true)
+    s.seal(await rejected('stored'))
+    await until('the review starts', () => seen.asked === 1)
+    assert.equal(isReplaced(s), false)
+    assert.deepEqual(
+      argued,
+      s.leads().map(l => l.id),
+    )
+    await close()
+    assert.equal(s.abstained().length, 1)
+    assert.equal(seen.asked, 1, 'the close takes that review')
+  })
+
+  test('a row opened again after its early review was cut gets no second one, and the close decides it', async t => {
+    const { s, seen, confirm, close } = await streaming(t)
+    s.seal(await rejected('stored'))
+    await until('the review starts', () => seen.asked === 1)
+    confirm('xss_stored')
+    assert.deepEqual([seen.cut, isReplaced(s)], [1, true])
+    s.seal(await rejected('reflected'))
+    await until('the row opens', () => !isReplaced(s))
+    await close()
+    assert.equal(seen.asked, 1)
+    const settled = s.storage
+      .eventsAfter(s.runId, 0)
+      .filter(e => e.kind === TIER2_JUDGED_EVENT.settled)
+    assert.deepEqual(
+      settled.map(e => e.detail?.['outcomes']),
+      [{ 'source_excluded.unwitnessed_source_only': 1 }],
+    )
   })
 })

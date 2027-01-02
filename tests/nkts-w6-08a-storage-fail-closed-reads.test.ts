@@ -297,7 +297,7 @@ test('reconcileRunLeads: corrupt stale rows are retracted, corrupt admitted rows
 
   const paths = ['/ok', '/ids', '/evidence', '/new']
   const admitted = paths.map(path => leadInput(runId, path))
-  const out = storage.reconcileRunLeads(runId, admitted)
+  const out = storage.reconcileRunLeads(runId, admitted, () => false)
   assert.deepEqual(
     out.leads.map(l => [l.pathTemplate, l.exchangeIds, l.attemptCount]),
     paths.map(path => [path, [`x-${path}`], 1]),
@@ -312,7 +312,7 @@ test('reconcileRunLeads: corrupt stale rows are retracted, corrupt admitted rows
     { leadId: badEvidence!.id, column: 'evidence_json' },
   ])
   // Clean twin: the repaired store replays with nothing to report.
-  const replay = storage.reconcileRunLeads(runId, admitted)
+  const replay = storage.reconcileRunLeads(runId, admitted, () => false)
   assert.deepEqual([replay.retracted, replay.malformedExisting], [0, []])
   assert.deepEqual(replay.leads, out.leads)
 })

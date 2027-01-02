@@ -31,6 +31,7 @@ import { leadOrigin, provedOperationOf } from '../verify/leads/confirmed-operati
 import { committedOperationsOf } from '../verify/leads/committed-confirmations.ts'
 import { confirmedProbeOfCapsule, type LedgerOperation } from '../verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
+import { isScriptLeadName } from '../verify/leads/lead-claim.ts'
 import { claimHeldBy } from '../verify/replay/kis-oracle-claim.ts'
 import type { RunEvidence } from './run-evidence.ts'
 
@@ -165,6 +166,29 @@ export function priorConfirmedOperationsOf(
 }
 
 /**
+ * The one way the run's stored leads follow its selection, for the early review and the close alike. All script leads of a
+ * page share one row, so a row that a finding on one script replaced opens again for a script that came in another way: the
+ * selection admits no script the finding covers. A verdict stored for that row was on the earlier script, so it is withdrawn.
+ */
+function reconcileWithSelection(
+  storage: LiveRunGraph['storage'],
+  runId: string,
+  admitted: readonly VerificationLeadInput[],
+): ReconciledRunLeads {
+  return storage.transaction(
+    () => {
+      const reconciled = storage.reconcileRunLeads(runId, admitted, lead =>
+        isScriptLeadName(lead.vulnClass),
+      )
+      for (const leadId of reconciled.reopened)
+        storage.policyCorroborated.withdrawPolicyCorroboratedAssessment(runId, leadId)
+      return reconciled
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+/**
  * The leads the run's evidence admits so far, saved like the close saves them (the same rows, so an early review and the
  * close name one lead). It only reads the funnel: the settlement's event and counters belong to the close. An unreadable
  * capsule admits none.
@@ -176,7 +200,8 @@ export function reconcileOpenLeads(
 ): readonly StoredVerificationLead[] {
   const { leads } = evidence.sealed().selection
   if (leads.length === 0) return []
-  return storage.reconcileRunLeads(
+  return reconcileWithSelection(
+    storage,
     run.id,
     leads.map(lead => leadRowInput(run.id, lead)),
   ).leads
@@ -212,7 +237,7 @@ export function settleRunSessionLeads(
     leadSet = { kind: 'selection_unreadable', unreadableSnapshots: unreadable }
   } else {
     try {
-      const reconciled = graph.storage.reconcileRunLeads(run.id, admitted)
+      const reconciled = reconcileWithSelection(graph.storage, run.id, admitted)
       retracted = reconciled.retracted
       malformedExisting = reconciled.malformedExisting
       leadSet = { kind: 'reconciled', leads: reconciled.leads }

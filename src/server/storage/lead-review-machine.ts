@@ -46,6 +46,8 @@ export type Review = AnyOf<typeof Review>
 export const OnReview = events('storage.lead-review.OnReview', {
   Decide: { decision },
   Replace: { findingId },
+  /** Evidence that the finding does not cover opens the lead again. */
+  Reopen: {},
 })
 export type OnReview = AnyOf<typeof OnReview>
 
@@ -60,12 +62,19 @@ const on = {
   Decide: (_: Review, e: { readonly decision: Decision }) => Review.Decided(e),
   Replace: (s: Review, e: { readonly findingId: string }) =>
     Review.Replaced({ findingId: e.findingId, said: saidIn(s) }),
+  Reopen: ignore,
 } as const
+/** Back to what the operator had said of the lead. */
+const saidBefore = ({ said }: { readonly said: Said }): Review =>
+  said === 'open' ? Review.Open() : Review.Decided({ decision: said })
 
 export const review = machine<typeof Review, typeof OnReview, NoReview>(Review, OnReview, {
   Open: { restarted: ignore, on },
   Decided: { restarted: ignore, on },
-  Replaced: { restarted: ignore, on: { Decide: NoReview.Replaced, Replace: ignore } },
+  Replaced: {
+    restarted: ignore,
+    on: { Decide: NoReview.Replaced, Replace: ignore, Reopen: saidBefore },
+  },
 })
 
 // The columns of the lead's row
