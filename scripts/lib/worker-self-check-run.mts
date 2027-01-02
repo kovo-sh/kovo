@@ -26,7 +26,7 @@
  * when it ends; failing files' output comes last, where the self-check's failure summary tails it.
  *
  * CLI (exit 0: every started test passed; 1: a test or the selection failed):
- *   node scripts/lib/worker-self-check-run.mts --selection <json file> --changed a.ts,b.ts --result <file>
+ *   node scripts/lib/worker-self-check-run.mts --selection <json file> --changed-from <file> --result <file>
  * `--result` gets `<chosen> <run> <deferred>` on line 1, then one failing test file per line. It is not written when
  * the selection itself fails. `deferred` also counts affected tests the selector left out by estimate.
  */
@@ -36,6 +36,7 @@ import { parseArgs } from 'node:util'
 import type { PreflightTestSelection } from './preflight-test-select.ts'
 import { ranWhere, runTestFiles } from './session-tests-run.mts'
 import { buildImportGraph, isCodeFile, listFastTests } from './test-impact.ts'
+import { readChangedList } from './worker-self-check-select.mts'
 
 type Selection = Pick<
   PreflightTestSelection,
@@ -81,17 +82,18 @@ async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
       selection: { type: 'string' },
-      changed: { type: 'string' },
+      'changed-from': { type: 'string' },
       result: { type: 'string' },
     },
   })
-  if (!values.selection || !values.changed || !values.result)
-    throw new Error('--selection, --changed and --result are required')
+  const changed = readChangedList(values['changed-from'])
+  if (!values.selection || changed.length === 0 || !values.result)
+    throw new Error('--selection, a non-empty --changed-from and --result are required')
   const s = parseSelection(readFileSync(values.selection, 'utf8'))
   console.log(`selection: ${s.reason}`)
   const chosen = s.selectedTests.length
   if (chosen + s.deferredTests.length === 0) {
-    const reached = reachedByFastTests(process.cwd(), values.changed.split(','))
+    const reached = reachedByFastTests(process.cwd(), changed)
     if (reached.length > 0)
       throw new Error(
         `the selector returned no tests, but fast tests reach ${reached.length} changed file(s): ` +

@@ -80,7 +80,9 @@ process.exit(r.status ?? 1)
 `
 /** Lists the changed files it was given and selects the changed test files. */
 const SELECT = `
-const changed = process.argv[process.argv.indexOf('--changed') + 1].split(',')
+import { readFileSync } from 'node:fs'
+const list = process.argv[process.argv.indexOf('--changed-from') + 1]
+const changed = readFileSync(list, 'utf8').split('\\n').filter(Boolean)
 const selectedTests = changed.filter(f => f.endsWith('.test.ts'))
 const classByTest = Object.fromEntries(selectedTests.map(f => [f, 'must-run']))
 const rest = { classByTest, deferredTests: [], budgetMs: 15000, jobs: 1 }

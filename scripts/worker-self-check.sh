@@ -238,13 +238,16 @@ step "changed / impacted tests"
 if ((${#SELECT_CHANGED[@]} == 0)); then
   echo "no changed files"
 else
-  CSV="$(IFS=,; echo "${SELECT_CHANGED[*]}")"
+  # A file, never an argument: Linux refuses a single argument over 128 KiB, which 3,000 paths are.
+  CHANGED_LIST="$LOG_DIR/changed-files.txt"
+  printf '%s\n' "${SELECT_CHANGED[@]}" >"$CHANGED_LIST"
   SELECTION="$LOG_DIR/selection.json"
   RESULT="$LOG_DIR/test-result.txt"
   TESTS_CHOSEN=unknown TESTS_RUN=unknown TESTS_DEFERRED=unknown
-  if node scripts/lib/worker-self-check-select.mts --changed "$CSV" \
+  if node scripts/lib/worker-self-check-select.mts --changed-from "$CHANGED_LIST" \
     --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}" >"$SELECTION"; then
-    run node scripts/lib/worker-self-check-run.mts --selection "$SELECTION" --changed "$CSV" --result "$RESULT"
+    run node scripts/lib/worker-self-check-run.mts --selection "$SELECTION" --changed-from "$CHANGED_LIST" \
+      --result "$RESULT"
     if [[ -s "$RESULT" ]]; then
       { read -r TESTS_CHOSEN TESTS_RUN TESTS_DEFERRED; mapfile -t FAILED_TEST_FILES; } <"$RESULT"
       ((${#FAILED_TEST_FILES[@]} == 0)) ||
