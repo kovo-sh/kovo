@@ -185,14 +185,15 @@ describe('an operation its spec declares without a parameter', () => {
       const s = surface(t)
       declare(s, PATH)
       s.answer('GET', PATH)
-      assert.deepEqual(s.owed(PATH), ['authz', 'input_execution', 'header_contract'])
+      assert.deepEqual(s.owed(PATH), ['authz', 'input_execution', 'header_contract', 'disclosure'])
       const [proof] = s.prove(PATH, 'xss_stored', ending)
       assert.equal(proof?.verdict.kind, ending === 'confirmed' ? 'confirmed' : 'kernel_judged')
       if (ending === 'refuted') assert.equal(proof?.reasonCode, 'public_operation_veto')
       // A refutation rules out one sink, so the input stays owed until a confirmation.
       const left = ending === 'confirmed' ? [] : ['input_execution']
-      assert.deepEqual(s.owed(PATH), ['authz', ...left, 'header_contract'])
-      for (const oracle of ['intra_tenant_rbac', 'header_contract']) s.prove(PATH, oracle, ending)
+      assert.deepEqual(s.owed(PATH), ['authz', ...left, 'header_contract', 'disclosure'])
+      for (const oracle of ['intra_tenant_rbac', 'header_contract', 'sensitive_disclosure'])
+        s.prove(PATH, oracle, ending)
       assert.deepEqual(s.owed(PATH), left.length === 0 ? null : left)
       if (ending === 'refuted') s.prove(PATH, 'query_differential', 'confirmed')
       assert.equal(s.owed(PATH), null)
@@ -383,10 +384,12 @@ describe('an operation with ids in its path', () => {
     declare(s, '/api/notes/{note}', param('note', 'path'))
     s.answer('GET', '/api/notes/9')
     s.prove('/api/notes/9', 'xss_stored', 'refuted')
-    assert.deepEqual(s.owed('/api/notes/:id'), ['authz', 'input_execution', 'header_contract'])
+    assert.deepEqual(s.owed('/api/notes/:id'), [
+      ...['authz', 'input_execution', 'header_contract', 'disclosure'],
+    ])
     s.prove('/api/notes/9', 'file_boundary', 'confirmed')
-    assert.deepEqual(s.owed('/api/notes/:id'), ['authz', 'header_contract'])
-    for (const oracle of ['intra_tenant_rbac', 'header_contract'])
+    assert.deepEqual(s.owed('/api/notes/:id'), ['authz', 'header_contract', 'disclosure'])
+    for (const oracle of ['intra_tenant_rbac', 'header_contract', 'sensitive_disclosure'])
       s.prove('/api/notes/9', oracle, 'refuted')
     assert.equal(s.owed('/api/notes/:id'), null)
   })
@@ -401,7 +404,7 @@ describe('an operation with ids in its path', () => {
       assert.ok(s.owed(TEMPLATE)?.includes('input_execution'), `round ${round + 1}`)
     }
     s.prove(PATH, 'xss_stored', 'confirmed')
-    assert.deepEqual(s.owed(TEMPLATE), ['authz', 'header_contract'])
+    assert.deepEqual(s.owed(TEMPLATE), ['authz', 'header_contract', 'disclosure'])
   })
 
   it('stays open while a declared parameter beside the ids has no verdict of its own', t => {

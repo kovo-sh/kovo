@@ -149,7 +149,12 @@ describe('(a) open work stands until it is settled', () => {
       /** A closing verdict in every family (`closingVerdictOf`), on an operation whose inputs a spec declares. */
       settle: (method: string, path: string, persona: string): void => {
         declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
-        for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract']) {
+        for (const oracle of [
+          'intra_tenant_rbac',
+          'xss_stored',
+          'header_contract',
+          'sensitive_disclosure',
+        ]) {
           const out = ledger.recordProve({
             ...{ origin: ORIGIN, method, path, persona, oracle },
             ...{ attestedOwners: [], wireObservedServedIdParams: [] },
@@ -176,7 +181,7 @@ describe('(a) open work stands until it is settled', () => {
     const refused = 'answered=bob:403 untested=anonymous,ada'
     assert.deepEqual(s.named().trim().split('\n'), [
       NO_PROVES_LINE,
-      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
+      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract,disclosure) ' +
         'coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0]',
       '[host facts] unsent_mutating_ops=1 [DELETE /notes (sibling_acted=ada)]',
       `[host facts] probed_unserved_ops=1 [GET /admin ${refused}]`,

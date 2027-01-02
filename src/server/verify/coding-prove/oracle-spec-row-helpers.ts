@@ -75,8 +75,10 @@ export type RouteEffectPlane = 'state' | 'sink_boundary' | 'cross_site_boundary'
 
 /** The question about an operation a proof of the route answers. A verdict never answers another family's question. */
 export type ProofFamily =
-  /** Who may reach it (tenancy, role, missing authentication, disclosure). */
+  /** Who may reach it (tenancy, role, missing authentication). */
   | 'authz'
+  /** What it shows of sensitive data to a reader who may reach it (a secret, a field withheld elsewhere). */
+  | 'disclosure'
   /** What its input reaches: an interpreter, a file, a callback, a browser script. */
   | 'input_execution'
   /** What its response headers let through: a redirect, a CORS grant, a split header. */
@@ -87,6 +89,13 @@ export type ProofFamily =
   | 'protocol_state'
   /** Whether a limit it sets holds (request rate, failed sign-ins, a stated quota, an upload size). */
   | 'usage_limit'
+
+/** The families of an access-control defect: who gets in, and what the ones let in are shown that they may not see. */
+type AccessFamily = Extract<ProofFamily, 'authz' | 'disclosure'>
+
+/** Whether a proof of `family` shows an access-control defect. A verdict still answers its own one of the two alone. */
+export const isAccessFamily = (family: ProofFamily): family is AccessFamily =>
+  family === 'authz' || family === 'disclosure'
 
 /**
  * Who sends the anonymous denied control a route's `+anon` mode contracts read:

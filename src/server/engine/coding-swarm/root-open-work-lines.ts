@@ -225,12 +225,14 @@ export function probedUnservedOf(rows: RouteLedgerTally['probedUnserved']): Name
 
 /**
  * `unsentParams=body:q explored_only=query:sort testedBy=query_differential(query:id)`: the declared inputs of a row, as
- * `kovo-board open` prints them (`[]`: none is declared). The names are the target's own text.
+ * `kovo-board open` prints them. The names are the target's own text. Where nothing declares any,
+ * `params=undeclared(sent=2)` counts the distinct names sent there (`[]`: none was).
  */
-const inputCells = ({ params }: OpenWorkRow): string[] =>
-  params.kind === 'undeclared'
-    ? []
-    : paramCells(params).map(cell => cell.replace(LINE_BREAKING, found => inertText(found, '')))
+const inputCells = ({ params }: OpenWorkRow): string[] => {
+  if (params.kind === 'undeclared')
+    return params.sentCount > 0 ? [`params=undeclared(sent=${params.sentCount})`] : []
+  return paramCells(params).map(cell => cell.replace(LINE_BREAKING, found => inertText(found, '')))
+}
 
 /** `at=src/a.ts:12,src/b.ts:4`: where the operation's handlers were registered (`[]`: nobody registered one). */
 const handlerCells = ({ handlers }: OpenWorkRow): string[] =>

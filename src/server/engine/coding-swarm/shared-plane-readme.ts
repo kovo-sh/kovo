@@ -228,7 +228,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       "accessOpen?: [{persona, reason: 'unjudged'|'refusal_recorded'|'anonymous_untested'}], handlers: ['path:line'], guardNotes, " +
-      "params: {kind: 'undeclared'} | {kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
+      "params: {kind: 'undeclared', sentCount, unreadRequests} | " +
+      "{kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
       'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, guardNotes, siblingActedPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
@@ -251,7 +252,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
       'protocol_state only where a 2xx or redirect issued a credential, a write set a value a later request was issued one ' +
       'for (credentialBearing), or the host itself signed in (sources auth_custody), cross_site only where a redirect or a write stored a ' +
-      'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only); ' +
+      'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only), disclosure only on a ' +
+      'read answered 2xx; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'siblingActedPersonas: whom the app acted for (actedBasis) on another operation of the same path; ' +
       "siblingReadOwners: who a read on the same path served whose object, by the owner's canary in the body, whatever was " +
@@ -293,7 +295,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema, form or kovo-board ' +
-      'route row names a parameter there or says there is none, so read the handler for the ones it takes; ' +
+      'route row names a parameter there or says there is none, so read the handler for the ones it takes ' +
+      '(sentCount: the distinct names sent there); ' +
       'declared with every list empty: it takes none beside path ids and credentials; ' +
       'unsent: parameters a spec, GraphQL schema, page form or ' +
       'kovo-board route row declares there that no 2xx / 3xx explore request sent and no settled prove tested ' +

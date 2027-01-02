@@ -128,6 +128,7 @@ describe('a marker that crossed personas', () => {
 
 describe('unprovedNonAuthzOps on the Root frontier', () => {
   const FAMILIES = '(input_execution,header_contract)'
+  const READ_FAMILIES = '(input_execution,header_contract,disclosure)'
 
   it('names a served read whose access claim is settled, and only its open families', () => {
     const s = surface()
@@ -135,13 +136,15 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     s.judge('GET /search', 'intra_tenant_rbac', REFUTED)
     s.answer('GET /refused', 'ada', 403)
     assert.deepEqual(s.root().unprovedServedReads, [])
-    assert.deepEqual(s.root().unprovedNonAuthzOps, [`GET /search ${FAMILIES}`])
+    assert.deepEqual(s.root().unprovedNonAuthzOps, [`GET /search ${READ_FAMILIES}`])
     s.judge('GET /search', 'header_contract', REFUTED)
-    assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (input_execution)'])
+    assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (input_execution,disclosure)'])
     s.bound('GET /search')
     s.judge('GET /search', 'xss_stored', REFUTED)
-    assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (input_execution)'])
+    assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (input_execution,disclosure)'])
     s.judge('GET /search', 'xss_stored', 'confirmed', CONFIRMED)
+    assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (disclosure)'])
+    s.judge('GET /search', 'sensitive_disclosure', REFUTED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, [])
   })
 
@@ -187,7 +190,7 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     const expected = [
       `PATCH /api/me ${FAMILIES}`,
       `POST /notes ${FAMILIES}`,
-      `GET /notes ${FAMILIES}`,
+      `GET /notes ${READ_FAMILIES}`,
     ]
     assert.deepEqual(names(), expected)
     s.land([write, page])

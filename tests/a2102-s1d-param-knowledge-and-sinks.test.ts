@@ -108,7 +108,7 @@ describe('what is known of an operation’s parameters', () => {
     const s = surface()
     s.answer(SENT)
     assert.deepEqual(s.cells(ITEM), ['params=undeclared'])
-    assert.deepEqual(s.knowledge(ITEM), { kind: 'undeclared' })
+    assert.deepEqual(s.knowledge(ITEM), { kind: 'undeclared', sentCount: 0, unreadRequests: 0 })
 
     s.declare(SENT, 'title', 'note')
     assert.deepEqual(s.cells(ITEM), ['unsentParams=body:title,body:note'])

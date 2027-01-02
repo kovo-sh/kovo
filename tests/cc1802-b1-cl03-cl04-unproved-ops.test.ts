@@ -81,13 +81,14 @@ function surface(ledger = new RunSurfaceLedger()) {
 
 describe('a refuted input claim', () => {
   const OP = 'GET /search'
+  const EVERY_READ = [...EVERY, 'disclosure']
 
   it('TP: leaves its parameter open for the other input sinks, and says which oracle tried it', () => {
     const s = surface()
     s.declare(OP, 'q')
     s.send(OP, 'mia', 200)
     s.judge(OP, 'query_differential', REFUTED, 'q')
-    assert.deepEqual(s.owed(OP), EVERY)
+    assert.deepEqual(s.owed(OP), EVERY_READ)
     assert.equal(s.testedCell(OP), 'testedBy=query_differential(query:q)')
     const { params } = s.row(OP) ?? assert.fail(OP)
     assert.ok(params.kind === 'declared')
@@ -114,7 +115,7 @@ describe('a refuted input claim', () => {
     resumed.ledger.restore(read.surface)
     resumed.declare(OP, 'q', 'sort')
     assert.equal(resumed.testedCell(OP), cell)
-    assert.deepEqual(resumed.owed(OP), EVERY)
+    assert.deepEqual(resumed.owed(OP), EVERY_READ)
   })
 
   it('clean twin: a confirmation closes the family, and no other', () => {
@@ -123,7 +124,7 @@ describe('a refuted input claim', () => {
     s.send(OP, 'mia', 200)
     s.judge(OP, 'xss_reflected', REFUTED, 'q')
     s.judge(OP, 'query_differential', CONFIRMED, 'q')
-    assert.deepEqual(s.owed(OP), ['authz', 'header_contract'])
+    assert.deepEqual(s.owed(OP), ['authz', 'header_contract', 'disclosure'])
   })
 
   it('clean twin: a verdict of another family names no input oracle, and a refuted header claim still closes', () => {
@@ -132,7 +133,7 @@ describe('a refuted input claim', () => {
     s.send(OP, 'mia', 200)
     s.judge(OP, 'header_contract', REFUTED, 'q')
     assert.equal(s.testedCell(OP), undefined)
-    assert.deepEqual(s.owed(OP), ['authz', 'input_execution'])
+    assert.deepEqual(s.owed(OP), ['authz', 'input_execution', 'disclosure'])
   })
 })
 
