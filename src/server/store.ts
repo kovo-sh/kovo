@@ -536,7 +536,6 @@ export class Store {
   addChainStep(...args: Parameters<RunsRepository['addChainStep']>) { return this.runsRepo.addChainStep(...args) }
   sendStep(...args: Parameters<RunsRepository['sendStep']>) { return this.runsRepo.sendStep(...args) }
   recordAutoApprovalDecision(...args: Parameters<RunsRepository['recordAutoApprovalDecision']>) { return this.runsRepo.recordAutoApprovalDecision(...args) }
-  setApprovalPolicy(...args: Parameters<RunsRepository['setApprovalPolicy']>) { return this.runsRepo.setApprovalPolicy(...args) }
   reserveLlmSpend(...args: Parameters<RunsRepository['reserveLlmSpend']>) { return this.runsRepo.reserveLlmSpend(...args) }
   recordLlmSpend(...args: Parameters<RunsRepository['recordLlmSpend']>) { return this.runsRepo.recordLlmSpend(...args) }
   checkBudgetExceeded(...args: Parameters<RunsRepository['checkBudgetExceeded']>) { return this.runsRepo.checkBudgetExceeded(...args) }

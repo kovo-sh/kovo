@@ -1,5 +1,5 @@
 /**
- * The five kernel-manifest leaf helpers outside `kernel/` and `proof-kernel/` fold runtime keys through a `Map` /
+ * The four kernel-manifest leaf helpers outside `kernel/` and `proof-kernel/` fold runtime keys through a `Map` /
  * `Object.fromEntries` (CreateDataProperty), never `out[k] = v` on a plain `{}`: a wire name equal to an
  * `Object.prototype` member (`__proto__`, `constructor`, `toString`) round-trips as an own key, never hits the
  * inherited `__proto__` setter, and an unsent `constructor` / `toString` never reads as a prior value.
@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import { buildImpactClassCwes, buildImpactClassLabels } from '../src/server/oracle-spec.ts'
 import { decodeFormFields } from '../src/server/protocol/codecs/rest.ts'
 import {
   decodeRequestArgsMeta,
@@ -90,20 +89,6 @@ test('host-fact-log recordExchange never copies a reserved input key onto the se
   assert.equal(fact.actor, 'alice')
   for (const k of RESERVED) assert.equal(Object.hasOwn(fact, k), false, k)
   assert.equal((fact as unknown as { polluted?: unknown }).polluted, undefined)
-})
-
-test('oracle-spec impact-class tables are plain records with own registry keys only', () => {
-  const labels = buildImpactClassLabels()
-  const cwes = buildImpactClassCwes()
-  assert.ok(isPlain(labels) && isPlain(cwes))
-  assert.ok(Object.keys(labels).length > 0)
-  assert.deepEqual(ownKeys(labels), ownKeys(cwes))
-  for (const k of RESERVED)
-    assert.equal(Object.hasOwn(labels, k) || Object.hasOwn(cwes, k), false, k)
-  for (const [k, v] of Object.entries(cwes)) {
-    assert.ok(Array.isArray(v), k)
-    assert.equal(typeof labels[k]?.vulnClass, 'string', k)
-  }
 })
 
 test('terminal-oracle-registry results stay plain and fail closed on a receipt carrying reserved keys', () => {

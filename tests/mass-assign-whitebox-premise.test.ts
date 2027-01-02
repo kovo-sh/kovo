@@ -1,15 +1,11 @@
 /**
- * Rung-1 (<5s, $0) `authority_twin_mass_assign` white-box premise wiring: with no restricting schema document in the
- * round, the round's white-box citation (`restrictionAnchor: 'relPath:line'` + `restriction`, the parser
- * `self_role_grant` shares) is re-read from the mounted repo by the shared field-restriction verifier and handed to the
- * untouched kernel as a `whitebox_declared_restriction` premise.
- *   - unit (`sourceAuthorityTwinPremise`): a cited line naming the field's leaf resolves bound to the probe operation; a
- *     recorded schema document still wins; a line that names no such field, a path outside the repo, a malformed
- *     anchor and no citation at all stay `unresolved` (each gap names why);
- *   - settlement (real `createSeamScanRuntime` -> prove host -> untouched kernel, one 127.0.0.1 app): a low-privilege
- *     writer whose write lands on the cited field confirms; the clean twins never do: an app that ignores the field
- *     (server-managed), a citation of a line that names no such field, and a privileged writer (the kernel's
- *     role-dependent premise veto).
+ * Rung-1 (<5s, $0) `authority_twin_mass_assign` premise sourcing. Only a host-recorded schema document restricts a field.
+ * The white-box citation (`restrictionAnchor: 'relPath:line'` + `restriction`) is retired as a premise (KERNEL-AUDIT
+ * FP-04): a source line that names the field does not show that writing it is restricted.
+ *   - unit (`sourceAuthorityTwinPremise`): every citation stays `unresolved`, and a recorded restricting schema document
+ *     resolves with or without one;
+ *   - settlement (real `createSeamScanRuntime` -> prove host -> untouched kernel, one 127.0.0.1 app): a cited round never
+ *     confirms, whatever line it cites and whoever writes.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,10 +17,7 @@ import { after, before, describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { ProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  sourceAuthorityTwinPremise,
-  whiteboxRestrictionCitationOf,
-} from '../src/server/verify/coding-prove/prove-mass-assign-premise.ts'
+import { sourceAuthorityTwinPremise } from '../src/server/verify/coding-prove/prove-mass-assign-premise.ts'
 import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { proveHostTestPorts, sealedRoundEvidence } from './helpers/prove-host-test-ports.ts'
@@ -137,13 +130,15 @@ const gapOf = (r: ReturnType<typeof source>): string => {
 }
 
 describe('authority_twin_mass_assign white-box premise sourcing', () => {
-  it('a cited line naming the field resolves a whitebox_declared_restriction bound to the probe', () => {
-    const r = source(cite(PLAN_LINE))
-    assert.equal(r.kind, 'whitebox_resolved', JSON.stringify(r))
-    if (r.kind !== 'whitebox_resolved') return
-    assert.equal(r.premise.kind, 'whitebox_declared_restriction')
-    assert.deepEqual(r.premise.fieldPath, ['plan'])
-    assert.deepEqual(r.premise.target, { method: 'PATCH', pathTemplate: '/account' })
+  it('a cited source line never restricts the field, whatever it names (FP-04)', () => {
+    for (const anchor of [PLAN_LINE, NAME_LINE, '../outside.ts:1', 'src/account.ts']) {
+      const r = source(cite(anchor))
+      assert.match(gapOf(r), /a cited source line proves no write restriction/, anchor)
+      assert.equal(r.kind === 'unresolved' && r.subGap.sourceCitation, 'not_restricting', anchor)
+    }
+    const none = source(bindings({}))
+    assert.match(gapOf(none), /no host-verified restricted-field premise/)
+    assert.equal(none.kind === 'unresolved' && none.subGap.sourceCitation, 'absent')
   })
 
   it('a recorded restricting schema document still wins over the citation', () => {
@@ -249,31 +244,6 @@ describe('authority_twin_mass_assign white-box premise sourcing', () => {
         )
     })
   })
-
-  it('clean twins stay unresolved: a line naming no such field, an out-of-repo path, malformed, absent', () => {
-    assert.match(gapOf(source(cite(NAME_LINE))), /field_token_absent/)
-    assert.match(gapOf(source(cite('../outside.ts:1'))), /source_outside_repo|source_unreadable/)
-    assert.match(
-      gapOf(source(cite('src/account.ts'))),
-      /restrictionAnchor must be a 'relPath:line'/,
-    )
-    assert.match(
-      gapOf(source(bindings({ restrictionAnchor: PLAN_LINE }))),
-      /params\.restriction must name/,
-    )
-    assert.match(
-      gapOf(source(bindings({}))),
-      /no host-verified restricted-field premise.*restrictionAnchor/,
-    )
-  })
-
-  it('the citation parser only takes a canonical 1-based line number', () => {
-    for (const anchor of ['src/account.ts:03', 'src/account.ts:1e1', 'src/account.ts:0', ':3'])
-      assert.equal(whiteboxRestrictionCitationOf(cite(anchor)).kind, 'malformed', anchor)
-    const ok = whiteboxRestrictionCitationOf(cite(PLAN_LINE))
-    assert.equal(ok.kind, 'cited')
-    if (ok.kind === 'cited') assert.deepEqual(ok.evidence.site, { file: 'src/account.ts', line: 3 })
-  })
 })
 
 // ===== Settlement: loopback app (`/account` binds `plan`; `/managed` ignores it) =====
@@ -367,10 +337,22 @@ const prove = (o: { who?: string; path?: string; anchor: string }) =>
 
 const brief = (o: ProofScriptOutcome) => JSON.stringify({ rc: o.reasonCode, h: o.hint })
 
-describe('authority_twin_mass_assign white-box premise: real settlement', () => {
-  it('a low-privilege write landing on the cited restricted field confirms', async () => {
-    const vulnerable = await prove({ anchor: PLAN_LINE })
-    assert.equal(vulnerable.confirmed, true, brief(vulnerable))
+describe('authority_twin_mass_assign cited source line: real settlement', () => {
+  it('a cited line is no premise: the persisted write never confirms (FP-04)', async () => {
+    for (const o of [
+      { anchor: PLAN_LINE },
+      { anchor: NAME_LINE },
+      { who: 'boss', anchor: PLAN_LINE },
+    ]) {
+      const cited = await prove(o)
+      assert.equal(cited.confirmed, false, brief(cited))
+      assert.equal(
+        cited.reasonCode,
+        'authority_twin_mass_assign_restricted_premise_missing',
+        brief(cited),
+      )
+      assert.match(cited.hint ?? '', /a cited source line proves no write restriction/)
+    }
   })
 
   it('clean twin: the server manages the field (the write never lands) never confirms', async () => {
@@ -380,23 +362,6 @@ describe('authority_twin_mass_assign white-box premise: real settlement', () => 
       managed.reasonCode,
       'authority_twin_mass_assign_restricted_not_persisted',
       brief(managed),
-    )
-  })
-
-  it('clean twin: a citation of a line that names no such field never confirms', async () => {
-    const miscited = await prove({ anchor: NAME_LINE })
-    assert.equal(miscited.confirmed, false, brief(miscited))
-    assert.equal(miscited.reasonCode, 'authority_twin_mass_assign_restricted_premise_missing')
-    assert.match(miscited.hint ?? '', /field_token_absent/, brief(miscited))
-  })
-
-  it('clean twin: a privileged writer never confirms on a role-dependent white-box premise', async () => {
-    const elevated = await prove({ who: 'boss', anchor: PLAN_LINE })
-    assert.equal(elevated.confirmed, false, brief(elevated))
-    assert.equal(
-      elevated.reasonCode,
-      'authority_twin_mass_assign_elevated_writer_role_dependent_premise',
-      brief(elevated),
     )
   })
 })

@@ -1,10 +1,10 @@
 /**
- * Three ways a real finding was written off (Rung 1, real modules): a served disclosure acquitted its own lead, a cited
- * restriction on an array element was read by its index, and one multipart body never hashed the same twice.
+ * Two ways a real finding was written off (Rung 1, real modules): a served disclosure acquitted its own lead, and one
+ * multipart body never hashed the same twice.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
@@ -27,7 +27,6 @@ import { agenticConfirmationOf } from '../src/server/engine/coding-swarm/shared-
 import { readLedgerRows } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { resolveFieldRestrictionPremise } from '../src/server/verify/coding-prove/prove-field-restriction-premises.ts'
 import { hostProofOf } from './helpers/host-proof.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -163,40 +162,6 @@ describe('a served answer cited against a lead on an executing input', () => {
     access.explore('r1', 200, 'p1')
     assert.match(access.acquit('r1').text, /rules nothing out/)
     assert.deepEqual(access.states(), ['claimed'])
-  })
-})
-
-describe('a cited restriction on an array element', () => {
-  const resolve = (t: TestContext, fieldPath: readonly string[], line: string) => {
-    const repoRoot = tempDir(t)
-    mkdirSync(join(repoRoot, 'src'))
-    writeFileSync(join(repoRoot, 'src/member.ts'), `${line}\n`)
-    const r = resolveFieldRestrictionPremise({
-      target: {
-        ...{ method: 'PATCH', path: '/api/members/m-1', opId: null },
-        ...{ mediaType: 'application/json', fieldPath },
-      },
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/member.ts', line: 1 },
-        restriction: 'only an owner sets it',
-      },
-      source: { kind: 'mounted', repoRoot },
-    })
-    return r.kind === 'resolved' ? r.premise.fieldPath : r.reason
-  }
-
-  it('is bound by the name of its array, and the premise keeps the full path', t => {
-    const line = "if (body.roles) requireOwner(session, 'roles')"
-    assert.deepEqual(resolve(t, ['roles', '0'], line), ['roles', '0'])
-    assert.deepEqual(resolve(t, ['grants', 'roles', '1', '0'], line), ['grants', 'roles', '1', '0'])
-  })
-
-  it('is rejected when the line names only the index, another field or a parent further up', t => {
-    for (const line of ['limits[0] = requireOwner(session)', 'requireOwner(body.title)', 'grants'])
-      assert.equal(resolve(t, ['grants', 'roles', '0'], line), 'field_token_absent', line)
-    assert.equal(resolve(t, ['0'], 'limits[0] = requireOwner(session)'), 'field_token_absent')
-    assert.equal(resolve(t, ['roles', '0', 'name'], 'requireOwner(roles)'), 'field_token_absent')
   })
 })
 

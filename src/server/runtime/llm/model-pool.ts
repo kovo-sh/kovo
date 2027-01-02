@@ -8,6 +8,7 @@ import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts
 import type { RuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { FAILURE_POLICY, failureKindPolicy, isPeakLoadRejection, isRetryableErrorFrame } from './failure-policy.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
+import type { ErrorFrame } from './provider-core-errors.ts'
 import type { ProviderFailureCode } from './retry-backoff.ts'
 import {
   computePeakLoadRetryMs,
@@ -25,9 +26,8 @@ interface PoolFailure {
   readonly retryable: boolean
   readonly status?: number
   readonly retryAfterMs?: number
-  /** Reported by a streamed error frame (`ProviderFailureError.fromErrorFrame`). */
-  readonly fromErrorFrame?: boolean
-  readonly providerErrorStatus?: number
+  /** The streamed error frame that reported it (`ProviderFailureError.errorFrame`). */
+  readonly errorFrame?: Pick<ErrorFrame, 'status'>
 }
 
 interface PoolRetryContext {
@@ -87,17 +87,20 @@ export function orderProfiles(
     : [...sorted].sort((a, b) => (a.cooldownUntil ?? 0) - (b.cooldownUntil ?? 0)).slice(0, 1)
 
   // Round-robin within equal (roleRank, priority) groups; pools pass a per-session tick (balance across sessions, not turns).
-  const out: ResolvedModelProfile[] = []
-  for (let i = 0; i < base.length;) {
-    let j = i + 1
-    while (j < base.length && compareProfiles(base[j], base[i], preferredRole) === 0) j++
-    const group = base.slice(i, j)
-    for (let k = 0; k < group.length; k++) out.push(group[(k + affinity.tick) % group.length])
-    i = j
+  const groups: ResolvedModelProfile[][] = []
+  for (const profile of base) {
+    const group = groups.at(-1)
+    const first = group?.[0]
+    if (group && first && compareProfiles(profile, first, preferredRole) === 0) group.push(profile)
+    else groups.push([profile])
   }
+  const out = groups.flatMap(group => {
+    const start = affinity.tick % group.length
+    return [...group.slice(start), ...group.slice(0, start)]
+  })
   // E2-A: the session's warm (last-successful) profile stays first while healthy, even above a recovered tier.
-  const pinned = affinity.pinnedId ? out.findIndex(p => p.id === affinity.pinnedId) : -1
-  return pinned > 0 ? [out[pinned], ...out.filter((_, k) => k !== pinned)] : out
+  const pinned = affinity.pinnedId ? out.find(p => p.id === affinity.pinnedId) : undefined
+  return pinned ? [pinned, ...out.filter(p => p !== pinned)] : out
 }
 
 /** Whether a profile may still hold a prompt that already overflowed a window of `overflowedWindow` tokens (`0`: none). */
@@ -140,7 +143,7 @@ export function planPeakLoadRetry(
     ...{ retryable, hard, transientAttempts, maxTransportRetries },
     isLastCandidate: true,
   })
-  return retries ? computePeakLoadRetryMs({ retryAfterMs, random }) : null
+  return retries ? computePeakLoadRetryMs({ ...(retryAfterMs !== undefined ? { retryAfterMs } : {}), random }) : null
 }
 
 export type SameProfileRetry =
@@ -168,7 +171,7 @@ export function planSameProfileRetry(
   })
   if (!retries) return null
   const waitMs = computeProviderRetryBackoffMs({
-    retryAfterMs: failure.retryAfterMs,
+    ...(failure.retryAfterMs !== undefined ? { retryAfterMs: failure.retryAfterMs } : {}),
     attempt: ctx.attempt + 1,
     baseMs: ctx.baseMs,
     maxBackoffMs,

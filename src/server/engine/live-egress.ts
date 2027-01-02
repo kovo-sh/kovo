@@ -533,6 +533,7 @@ function recordV9Exchange(
   )
   // Read the host clock once, as the response lands: the fact log's startedAt/endedAt is the clock OOB custody binds to.
   const clock = liveExchangeWallClock({ sentAtMs: sent0.atMs, durationMs: res.durationMs })
+  const runOrder = dispatch?.landed()
   e.metrics.probesSent += 1
   const saved = host.exchangeRecorder.record({
     assignmentId,
@@ -625,6 +626,7 @@ function recordV9Exchange(
     durationMs: res.durationMs,
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,
+    ...runOrder,
     ...responseEgressAttestationOf(res),
     timestampMs: clock.startedAt, // hop start (the recorder path's stamp): rate-limit custody reads it verbatim
   })

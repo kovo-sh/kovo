@@ -127,9 +127,11 @@ const FORMS = [
 
 describe('field_scope_rls membership: owner sight and outsider mask must come from one request', () => {
   for (const form of FORMS) {
-    it(`leaky twin confirms: identical ${form.name}, notes served to the owner only`, async () => {
+    it(`leaky twin passes every check and stays open: identical ${form.name}, notes served to the owner only`, async () => {
       const out = await prove('owner_only', form.full, form.full)
-      assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, h: out.hint }))
+      // FP-06: an exact-value match never confirms; reaching this code proves the privacy premise held.
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'effect_policy_open', out.hint ?? '')
     })
 
     it(`clean app never confirms: the outsider's ${form.name} did not ask for notes`, async () => {

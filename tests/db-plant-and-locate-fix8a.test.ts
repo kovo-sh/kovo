@@ -91,7 +91,6 @@ async function plantPost(at: { file: string; conn: DbConnection }) {
     [{ owner: 'alice', plaintext }],
     { personas: [] },
     signal,
-    'one',
   )
   return { plaintext, pk: cell.pk, row, located }
 }
@@ -152,17 +151,17 @@ describe('a canary with no kernel token is never searched for', () => {
     const refused = [{ kind: 'refused', reason: 'canary_untokened' }]
     const ctx = { personas: [] }
     assert.deepEqual(
-      await locateDbCanaries([createDbPlant(conn, exec)], [uuid], ctx, signal, 'one'),
+      await locateDbCanaries([createDbPlant(conn, exec)], [uuid], ctx, signal),
       refused,
     )
-    assert.deepEqual(await port.locate([uuid], ctx, signal, 'one'), refused)
+    assert.deepEqual(await port.locate([uuid], ctx, signal), refused)
     assert.deepEqual([execs - before, seen.discoveries], [0, 0])
   })
 
   it('beside it, a tokened canary no row holds is still row_absent', async () => {
     const { port } = boundPort([lab('body TEXT').conn])
     const missing = { owner: 'alice', plaintext: `kovo_tc_${randomBytes(16).toString('hex')}` }
-    assert.deepEqual(await port.locate([uuid, missing], { personas: [] }, signal, 'one'), [
+    assert.deepEqual(await port.locate([uuid, missing], { personas: [] }, signal), [
       { kind: 'refused', reason: 'canary_untokened' },
       { kind: 'refused', reason: 'row_absent' },
     ])

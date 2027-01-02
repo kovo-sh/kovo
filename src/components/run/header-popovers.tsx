@@ -4,7 +4,7 @@ import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { maxBudgetRequests, maxRpsPerOriginCeiling } from '../../domain.ts'
 import { isRunEditable } from '../../shared/run-status.ts'
-import { capabilityTierMeta, runModeMeta, runModeOf } from '../run-state.ts'
+import { tierMetaOf, runModeMeta, runModeOf } from '../run-state.ts'
 import { useRun, useRunModel } from './data.tsx'
 import type { Command } from './data.tsx'
 import { HostLabel } from './display.tsx'
@@ -123,7 +123,7 @@ export function TelemetryPopover({ onOpen }: { onOpen: (p: Popover) => void }) {
       >
         {row('Tokens', <Num value={r.spentTokens} kind="tokens" />)}
         {row('Turns', <Num value={r.turnsUsed} kind="turns" />)}
-        {row('Mode', mode.label, capabilityTierMeta[r.capabilityTier].name)}
+        {row('Mode', mode.label, tierMetaOf(r.capabilityTier).name)}
         {row('Scope', link(plural(model.scopeOrigins.length, 'host'), 'scope'))}
         {row('Rate limit', <Num value={r.maxRpsPerOrigin} kind="count" unit="req/s per origin" />)}
         {row('Started', <span suppressHydrationWarning>{fmtFullDateTime(r.createdAt)}</span>)}
@@ -270,7 +270,7 @@ export function ScopePopover({ onClose }: { onClose: () => void }) {
       }
     >
       <p>
-        {capabilityTierMeta[r.capabilityTier].name}. {capabilityTierMeta[r.capabilityTier].summary}
+        {tierMetaOf(r.capabilityTier).name}. {tierMetaOf(r.capabilityTier).summary}
       </p>
       <div className="-mx-1.5 flex flex-col font-mono">
         {model.scopeOrigins.map(o => {

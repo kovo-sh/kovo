@@ -1,6 +1,6 @@
 /**
  * Host-fact derivations of a composite proof chain (`layer: verify`, pure: no I/O, no LLM): the caller classes a chain
- * is judged under, who may act a chain hop, the causal edge each declared edge binds, the terminal's data class and
+ * is judged under, who may act a chain hop, the causal edge each handoff binds, the terminal's data class and
  * the `gradeComposite` archetype. `prove-chain-settlement.ts` assembles the receipt from these; the untouched kernel
  * still judges every edge and the terminal, and the grade reads only facts the host recorded.
  *
@@ -37,18 +37,17 @@ import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { AUTH_HANDSHAKE_PERSONA_PREFIX, canonicalPersonaId } from './persona-aliases.ts'
 import {
   hopIdOf,
-  type BuildableChainEdge,
+  stepOf,
   type ChainActorAdmission,
+  type ChainEdge,
   type ResolvedBrowserPivot,
+  type WireChain,
 } from './prove-chain-types.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-
-/** The declared round chain. */
-export type DeclaredRoundChain = Extract<RoundState['chain'], { readonly kind: 'declared' }>
 
 /** One oracle a chain is judged under and its kernel class. */
 export interface ChainCallerClass {
@@ -200,37 +199,34 @@ export function pivotHopOf(
 }
 
 /**
- * The causal edge of one buildable chain edge: a `state_transition_binding` when its value is the created-object
- * `Location` a 2xx write answered (the decoy is its ablation on a sibling entity), else a digest-only `value_binding`
- * (`valueDigest` = sha256 of the target-produced value; NEVER a capability handle).
+ * The causal edge of one ablated handoff: a `state_transition_binding` when its value is the created-object `Location` a
+ * 2xx write answered (the decoy is its ablation on a sibling entity), else a digest-only `value_binding` (`valueDigest` =
+ * sha256 of the target-produced value; NEVER a capability handle).
  */
 export function chainValueEdgeOf(
-  state: Pick<RoundState, 'mints'>,
-  chain: DeclaredRoundChain,
-  hops: readonly RecordedProveExchange[],
-  edge: BuildableChainEdge,
+  chain: Pick<WireChain, 'hops'>,
+  { producer, consumer, value, source, ablation }: ChainEdge,
 ): CausalEdgeBinding {
-  const fromStep = chain.hops.indexOf(edge.intent.producer)
-  const plaintext = state.mints.get(edge.intent.value)!.plaintext
-  const record = chain.values.find(v => v.handle === edge.intent.value)
-  const producer = hops[fromStep]
-  const ends = { fromHopId: hopIdOf(fromStep), toHopId: hopIdOf(edge.intent.consumerStep) }
-  const location = record?.source.kind === 'http_response' && record.source.from === 'location'
-  if (location && producer !== undefined && isAcceptedWrite(producer)) {
+  const ends = {
+    fromHopId: hopIdOf(stepOf(chain, producer)),
+    toHopId: hopIdOf(stepOf(chain, consumer)),
+  }
+  const location = source.kind === 'http_response' && source.from === 'location'
+  if (location && isAcceptedWrite(producer)) {
     return {
       kind: 'state_transition_binding',
       ...ends,
-      entityId: plaintext,
-      ablationExchangeIds: [String(edge.ablation.exchange)],
+      entityId: value,
+      ablationExchangeIds: [String(ablation)],
       mutationKind: producer.method.toUpperCase(),
     }
   }
   return {
     kind: 'value_binding',
     ...ends,
-    valueDigest: sha256Hex(plaintext),
-    sourceExchangeId: edge.intent.producer,
-    targetExchangeId: edge.consumer,
+    valueDigest: sha256Hex(value),
+    sourceExchangeId: producer.exchangeId,
+    targetExchangeId: consumer.exchangeId,
   }
 }
 
@@ -339,7 +335,7 @@ function credentialPrincipalOf(
   consumed: ReadonlySet<string>,
 ): CompositeHostPersona | null {
   const carried = Object.values(terminal.rawRequestHeaders).some(v =>
-    [...consumed].some(h => v.includes(h)),
+    [...consumed].some(value => v.includes(value)),
   )
   const fp = terminal.credentialFingerprint
   if (!carried || fp === null || fp === '') return null
@@ -353,9 +349,8 @@ function credentialPrincipalOf(
 /** A judged chain as the grade reads it (host facts only). */
 export interface JudgedChain {
   readonly state: Pick<RoundState, 'canaries'>
-  readonly chain: DeclaredRoundChain
   readonly hops: readonly RecordedProveExchange[]
-  readonly edges: readonly BuildableChainEdge[]
+  readonly edges: readonly ChainEdge[]
   readonly pivot: ResolvedBrowserPivot | null
   readonly hopSurfaces: CompositeGradeInput['hopSurfaces']
   readonly verification: CompositeGradeInput['verification']
@@ -378,7 +373,7 @@ function valueChainRolesOf(
   judged: JudgedChain,
   dataClass: EffectDataClass,
 ): ChainRoles {
-  const { chain, hops } = judged
+  const { hops } = judged
   const terminal = hops.at(-1)!
   const attacker = exchangePersonaOf(core, runLog, terminal)
   if (resolveTerminalContract(judged.verification.terminalVulnClass) === 'oob') {
@@ -387,10 +382,9 @@ function valueChainRolesOf(
   }
   const producers = new Map<string, RecordedProveExchange>()
   const consumed = new Set<string>()
-  for (const { intent } of judged.edges) {
-    const producer = hops[chain.hops.indexOf(intent.producer)]
-    if (intent.consumerStep !== hops.length - 1 || producer === undefined) continue
-    consumed.add(String(intent.value))
+  for (const { producer, consumer, value } of judged.edges) {
+    if (consumer.exchangeId !== terminal.exchangeId) continue
+    consumed.add(value)
     if (producer.actorPersona !== terminal.actorPersona)
       producers.set(producer.actorPersona, producer)
   }

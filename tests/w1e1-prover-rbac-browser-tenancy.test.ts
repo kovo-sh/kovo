@@ -91,7 +91,7 @@ describe('1. RBAC: a same-persona control never hides a served probe', () => {
 })
 
 describe('2. kovo-run routes every proof primitive to prove_inline', () => {
-  for (const member of ['probe', 'control', 'crossSite', 'chain'])
+  for (const member of ['probe', 'control', 'forgeSession'])
     it(`kovo.${member}`, () => {
       assert.equal(classifyUnifiedKovoRun({}, `await kovo.${member}(fn)`), 'prove_inline')
       assert.equal(classifyUnifiedKovoRun({}, `await kovo['${member}'](fn)`), 'prove_inline')
@@ -100,6 +100,8 @@ describe('2. kovo-run routes every proof primitive to prove_inline', () => {
     })
   it('clean twin: a script that only sets up still explores', () =>
     assert.equal(classifyUnifiedKovoRun({}, 'await kovo.setup(fn)'), 'explore'))
+  it('a cross-site page opened outside every proof block explores', () =>
+    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.crossSite(fn)'), 'explore'))
 })
 
 const ORIGIN = 'http://127.0.0.1:9'

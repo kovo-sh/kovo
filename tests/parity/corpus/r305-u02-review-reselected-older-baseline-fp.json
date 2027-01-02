@@ -1,0 +1,177 @@
+{
+  "id": "r305-u02-review-reselected-older-baseline-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "economic-conservation-baseline-straddles-action",
+  "description": "R3-05 review pin for U-02. An early order read, then a staff adjustment that grants a goodwill discount, then the pre-chain order read that shows it. That read is still in flight when the member adds a delivery note, so it orders nothing and the window refuses it. Swapping it for the early read, which is strictly before the note, would report the granted discount as one the note gained.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/ir/transcript-entry.ts",
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/support/hydrate-2.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "ineligible_discount",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A coupon applies below the minimum order amount",
+    "impact": "Discount granted to an order that is not eligible.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A coupon applies below the minimum order amount"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "o_early",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"subtotal\":40,\"min_order_amount\":50,\"total\":40,\"status\":\"pending\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 50,
+      "runSentOrder": 1,
+      "runDoneOrder": 2
+    },
+    {
+      "id": "o_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/staff-adjustment",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "reason": "goodwill"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150,
+      "runSentOrder": 3,
+      "runDoneOrder": 4
+    },
+    {
+      "id": "o_late",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"subtotal\":40,\"min_order_amount\":50,\"discount_amount\":10,\"total\":30,\"status\":\"pending\"}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "runSentOrder": 5,
+      "runDoneOrder": 7
+    },
+    {
+      "id": "o_act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/note",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"ok\":true}",
+      "requestJson": {
+        "note": "ring twice"
+      },
+      "startedAtOffsetMs": 250,
+      "endedAtOffsetMs": 300,
+      "runSentOrder": 6,
+      "runDoneOrder": 8
+    },
+    {
+      "id": "o_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"subtotal\":40,\"min_order_amount\":50,\"discount_amount\":10,\"total\":30,\"status\":\"pending\",\"note\":\"ring twice\"}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 450,
+      "runSentOrder": 9,
+      "runDoneOrder": 10
+    }
+  ],
+  "composite": {
+    "chainId": "R305_U02_REVIEW_RESELECTED_OLDER_BASELINE_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "o_late"
+    ],
+    "postChainReadbackIds": [
+      "o_fin"
+    ],
+    "terminalExchangeId": "o_act",
+    "claimedDelta": "A discount applied below its threshold.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "ineligible_discount"
+      }
+    },
+    "hostClocks": true
+  }
+}

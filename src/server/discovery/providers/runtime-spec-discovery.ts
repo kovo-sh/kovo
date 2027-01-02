@@ -156,7 +156,6 @@ export interface RuntimeSpecDiscoveryParams extends Pick<
   | 'storage'
   | 'runId'
   | 'scopeRevision'
-  | 'tier'
   | 'budgetRequests'
   | 'broker'
   | 'grant'
@@ -462,7 +461,7 @@ async function probeOrigin(
 
 /**
  * Post-approval entry point: project runtime-served declared specs on every live origin, then emit
- * `discovery.static_coverage`. Tier 0 (zero live requests) probes nothing.
+ * `discovery.static_coverage`.
  * Coverage is `runtime_spec` when a served document was projected, `static` when any target origin has static rows,
  * else `none`. Returns the emitted summary.
  */
@@ -484,7 +483,7 @@ export async function runRuntimeDeclaredSpecDiscovery(
     prefixesByOrigin: origin =>
       inferSpecProbeMountPrefixes(handoff.observedPathsByOrigin[origin] ?? []),
   }
-  const origins = params.tier > 0 ? handoff.liveOrigins : []
+  const origins = handoff.liveOrigins
   const outcomes = await mapOriginsWithConcurrency(origins, origin => probeOrigin(input, origin), {
     shouldStop: () => params.signal.aborted,
   })

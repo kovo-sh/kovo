@@ -254,10 +254,17 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
     assert.equal(out.reasonCode, 'sentinel_dir_not_empty')
   })
 
-  for (const target of ['control_late', 'control_cleaned_up'] as const)
+  // control_late: the listing after the benign upload is empty and the next one is not, so `stageSplitOf` reads the
+  // benign upload and the replay after it as one two-request control. That replay carries the nonce: refused first.
+  // control_cleaned_up: the listing after the benign upload already shows a file, so the split is void (`isDirty`) and
+  // `singleArmSplitOf` judges the benign upload alone: its own listing is the dirty one.
+  for (const [target, reasonCode] of [
+    ['control_late', 'nonce_in_control_request'],
+    ['control_cleaned_up', 'benign_control_tripped_sentinel'],
+  ] as const)
     it(`clean twin: ${target}: a control file in any control listing vetoes`, async () => {
       const out = await prove(target)
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.equal(out.reasonCode, 'benign_control_tripped_sentinel')
+      assert.equal(out.reasonCode, reasonCode)
     })
 })

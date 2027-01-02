@@ -1,18 +1,14 @@
 /**
- * Tier conversion, URL/port/origin scope, approval-context, and lease-eligibility primitives for request admission
+ * Tier conversion, URL/port/origin scope, and lease-eligibility primitives for request admission
  * (split from `request-admission.ts`).
  */
-import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
+import type { ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { canonicalPathAndQuery, originRoleFor } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { grantAllowsLocalLab, resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type {
-  AdmissionTier,
-  GrantApprovalContext,
-  GrantApprovalDegradation,
-} from './request-admission-types.ts'
+import type { AdmissionTier } from './request-admission-types.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 
 // ---------------------------------------------------------------------------
@@ -25,8 +21,6 @@ export function admissionTierToCapabilityTier(
   if (tier === undefined) return 1
   if (typeof tier === 'number') return tier
   switch (tier) {
-    case 'offline':
-      return 0
     case 'passive':
       return 1
     case 'supervised':
@@ -41,8 +35,6 @@ export function capabilityTierToAdmissionTier(
 ): AdmissionTier {
   const numeric = admissionTierToCapabilityTier(tier)
   switch (numeric) {
-    case 0:
-      return 'offline'
     case 1:
       return 'passive'
     case 2:
@@ -132,61 +124,6 @@ export function isOriginInGrantScope(
     if (role === 'auth' || role === 'asset') return true
   }
   return grant.canRead(origin)
-}
-
-export function resolveGrantApprovalContext(
-  grant: Pick<AdmissionGrant, 'approvalPolicy' | 'scopePolicy' | 'storage'>,
-): GrantApprovalContext {
-  let effectivePolicy = grant.approvalPolicy
-  let liveEnvironmentMode: ScopePolicy['mode'] | undefined
-  let explicitEnvironmentMode = false
-  let degradation: GrantApprovalDegradation | undefined
-  const runId = grant.scopePolicy?.runId
-  const store = grant.storage as
-    | {
-        run?: (id: string) => { approvalPolicy?: ApprovalPolicy }
-        scopePolicy: (id: string) => Pick<ScopePolicy, 'mode'>
-        event?: (
-          runId: string,
-          kind: string,
-          message: string,
-          detail?: Record<string, unknown>,
-        ) => unknown
-      }
-    | undefined
-  if (runId && store && typeof store.run === 'function') {
-    try {
-      const liveRun = store.run(runId)
-      if (liveRun.approvalPolicy) effectivePolicy = liveRun.approvalPolicy
-      liveEnvironmentMode = store.scopePolicy(runId).mode
-    } catch (err) {
-      // Fail closed (`R2-01`): a storage lookup failure never widens approval onto `allowed_environment_contract`,
-      // even if `grant.approvalPolicy` is undefined.
-      const message = err instanceof Error ? err.message : String(err)
-      degradation = {
-        kind: 'admission.env_mode_lookup_degraded',
-        runId,
-        error: message,
-      }
-      if (typeof store.event === 'function') {
-        try {
-          store.event(
-            runId,
-            'admission.env_mode_lookup_degraded',
-            `Failed to resolve the live scope mode for run ${runId}; failing closed (explicitEnvironmentMode=false).`,
-            { runId, explicitEnvironmentMode: false, error: message },
-          )
-        } catch {
-          // Best-effort persistence when storage itself is degraded.
-        }
-      }
-    }
-  } else {
-    explicitEnvironmentMode = grant.approvalPolicy === undefined
-  }
-  return degradation
-    ? { effectivePolicy, liveEnvironmentMode, explicitEnvironmentMode, degradation }
-    : { effectivePolicy, liveEnvironmentMode, explicitEnvironmentMode }
 }
 
 export function matchesSandboxWriteAllowlist(

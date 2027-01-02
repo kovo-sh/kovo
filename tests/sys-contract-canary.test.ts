@@ -138,7 +138,10 @@ import { renderKovoSdkDts, renderRunKovoSdkDts } from '../src/server/verify/codi
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { newRoundPhaseLedger, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
-import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
+import { NO_READBACKS, runProbePhase, type PhaseRun } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
@@ -388,6 +391,7 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
+    isBlindExecHandle: () => false,
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -432,8 +436,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   }
   const expected = {
     root: '2ae6ae34b13f4e899700c5a327b82b851dbae921bcad876993e7e9dfe55850aa',
-    root_solo: '6c2c7f5f6e753ead8d0941a4f2a6f9cf4918d8db40e4ad55ea12fff0880a70d9',
-    child_prover: 'a5194ba453cffd45a52efa7637bda78f9abf271e0387879bc5a903de72c36a2e',
+    root_solo: 'b223b57d164958bbf9323cd087ef2fac4ef296c95c78fb525f5c743427b20762',
+    child_prover: 'ad084f8673a911490767bad8a339fc596da8e50230fa00d7281729b521d423bc',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2225,7 +2229,7 @@ test('Check 31: the phase blocks are ONE contract across the member table, kovo.
 /** The closed-world `kovo.*` surface (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'crossSite', 'jar'],
-  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'forgeSession', 'hop'],
+  ...['args', 'delivery', 'fetchPageBundles', 'forgeSession'],
   ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
   ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
   ...['coldRestart'], // the round's own fork, stopped and started (`prove-cold-restart.ts`)
@@ -2337,4 +2341,55 @@ test('Check 35: the swarm preamble carries the phase-block signature and zero Au
   for (const kind of ['mathChallenge', 'victimCanary', 'mutationCanary']) assert.ok(dts.includes(`\n  ${kind}: {`), kind)
   for (const kind of PROVE_WITNESS_KINDS) assert.ok(dts.includes(`"${kind}"`), kind)
   assert.ok(dts.includes('/kovo-sdk/examples/index.md'))
+})
+
+/** Every diagnostic the host's own proof preflight gives `script` (`alice` / `owner` are signed-in users). */
+function sdkTypeErrorsOf(script: string): readonly string[] {
+  const bound = `const alice = kovo.user('a')\nconst owner = alice\n${script}`
+  const { hardErrors, warnings } = checkProofTypeScript(bound, 'body', UNBOUND_PERSONAS, proveTypeSurface())
+  return [...hardErrors, ...warnings].map(d => d.message)
+}
+
+test('Check 36: every page and cross-site call the preamble names type-checks against kovo.d.ts', () => {
+  const core = CODING_SWARM_PROOF_API_PREAMBLE
+  const [, plain, bySelector] = /Playwright page on alice's session \(([^;]+);\s+by selector: ([^;]+);/.exec(core) ?? []
+  assert.ok(plain && bySelector, 'the page line lists its methods')
+  const values: Readonly<Record<string, string>> = { fill: ", 'x'", getAttribute: ", 'href'" }
+  const selectorCalls = bySelector.split(', ').map(m => `await page.${m}('#a'${values[m] ?? ''})`)
+  assert.ok(selectorCalls.length >= 6)
+  const pageCalls = [...plain.split(', ').map(m => `page.${m}('button')`), ...selectorCalls]
+  const crossSite = [...core.matchAll(/\bcrossSite\.(\w+)(\([^)]*\))/g)].map(([, name, args]) => ({ name, args }))
+  assert.deepEqual(crossSite.map(c => c.name), ['submitForm', 'ws'])
+  const script = [
+    'const page = await alice.newPage()',
+    ...pageCalls,
+    "const [user, url, action, fields] = [alice, '/live', '/items', { name: 'x' }]",
+    ...crossSite.map(c => `await kovo.crossSite.${c.name}${c.args}`),
+  ].join('\n')
+  assert.deepEqual(sdkTypeErrorsOf(script), [])
+  assert.ok(sdkTypeErrorsOf('const page = await alice.newPage()\nawait page.noSuchMethod()').length > 0, 'not vacuous')
+})
+
+test('Check 36b: the one-sided cross-site refusal shows a script kovo.d.ts accepts', async () => {
+  const exchange = { exchangeId: 'x1', actorPersona: 'a', method: 'GET' } as unknown as RecordedProveExchange
+  const ran: PhaseRun = { value: null, recorded: [exchange], pageHopIds: new Set(), crossSitePages: [] }
+  const refusal = await runProbePhase(
+    {
+      run: async () => ran,
+      attribute: () => exchange,
+      misuse: problem => new Error(problem),
+      ledger: newRoundPhaseLedger(),
+    },
+    () => null,
+    NO_READBACKS,
+    { kind: 'cross_site', pages: [], before: null, after: null },
+    { onBeforeRead: () => {}, onProbeHop: () => {}, onProbe: async () => {} },
+  ).then(
+    () => assert.fail('a cross-site control beside a same-site probe is refused'),
+    (err: Error) => err.message,
+  )
+  const [problem, example] = refusal.split(', e.g. ')
+  assert.match(problem!, /control used kovo\.crossSite but probe did not/)
+  assert.ok(example)
+  assert.deepEqual(sdkTypeErrorsOf(example), [])
 })

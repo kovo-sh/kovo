@@ -130,7 +130,7 @@ describe('scoped browser loopback proxy cleanup on a failed visit', () => {
     await assert.rejects(
       runIsolatedVisit(
         host,
-        { requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
+        { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: TARGET, pathAndQuery: '/app' },
         makeGrant(t),
         AbortSignal.timeout(4_000),
       ),
@@ -156,6 +156,7 @@ describe('scoped browser loopback proxy cleanup on a failed visit', () => {
       runIsolatedVisit(
         host,
         {
+          runId: null,
           requestGuard: UNGUARDED_REQUESTS,
           origin: TARGET,
           pathAndQuery: '/app',

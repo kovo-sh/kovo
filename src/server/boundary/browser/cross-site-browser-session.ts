@@ -51,7 +51,6 @@ import {
   personaCrossSiteCookies,
   type CrossSiteCookieSource,
 } from './cross-site-seed-cookies.ts'
-import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
 export {
@@ -128,7 +127,6 @@ export async function openCrossSiteLiveOrigin(
   broker: Pick<RequestBroker, 'effectiveCrossSiteCookies' | 'getRegisteredSecrets'>,
   launcher?: CrossSiteLauncher,
 ): Promise<CrossSiteLiveOriginOutcome> {
-  assertBrowserTierEnabled(grant)
   if (!URL.canParse(req.targetOrigin))
     return { kind: 'unavailable', reason: 'cross_site_url_invalid' }
   const target = new URL(new URL(req.targetOrigin).origin)

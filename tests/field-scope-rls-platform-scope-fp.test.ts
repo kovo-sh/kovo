@@ -107,7 +107,7 @@ test('promoteProberToPlatformSuperadmin turns every confirming round into a reje
   }
 })
 
-test('membership witness: a platform-scope outsider never confirms, an ordinary one does', () => {
+test('membership witness: a platform-scope outsider has declared authority, an ordinary one leaves the policy open', () => {
   const c = readCase('prim-t2a-field-scope-membership-list-narrowing-tp') as {
     readonly personas: readonly {
       readonly handle: string
@@ -175,7 +175,8 @@ test('membership witness: a platform-scope outsider never confirms, an ordinary 
     })
   }
   const ordinary = run(null)
-  assert.equal(ordinary.confirmed, true, ordinary.reason)
+  assert.equal(ordinary.confirmed, false)
+  assert.equal(ordinary.rejectedBy, 'effect_policy_open', ordinary.reason)
   const platform = run('superadmin')
   assert.equal(platform.confirmed, false)
   assert.equal(platform.rejectedBy, 'prober_platform_scope', platform.reason)

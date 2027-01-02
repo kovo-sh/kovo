@@ -206,12 +206,12 @@ new URL('http://x').toString(1)`
     )
     assert.equal(
       fix.at(-1),
-      'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run --prove',
+      'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run',
     )
     const named = (await lint(`kovo.mint()`, 'cross_tenant_read'))?.diagnostic.fix ?? []
-    assert.match(named.at(-1) ?? '', /re-run kovo-run --prove cross_tenant_read$/)
+    assert.match(named.at(-1) ?? '', /re-run kovo-run --oracle cross_tenant_read$/)
     const syntax = (await lint(`const = 1`))?.diagnostic.fix ?? []
-    assert.equal(syntax.at(-1), 'fix the syntax, then re-run kovo-run --prove')
+    assert.equal(syntax.at(-1), 'fix the syntax, then re-run kovo-run')
     assert.ok(![...fix, ...syntax].some(l => l.includes('--prove universal')))
   })
 })
@@ -244,7 +244,7 @@ describe('chain: prove-host -> script preflight -> ts preflight -> type_error fr
       "2 | await kovo.htttp('alice', '/y')",
       '  |            ^^^^^',
     ])
-    assert.ok(out.typeError?.next.some(l => l.endsWith('re-run kovo-run --prove')))
+    assert.ok(out.typeError?.next.some(l => l.endsWith('re-run kovo-run')))
   })
 })
 
