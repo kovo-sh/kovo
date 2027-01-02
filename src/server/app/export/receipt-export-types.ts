@@ -87,7 +87,8 @@ export interface PortableReceiptRecord {
     vulnClass: string
     rule: string
     reason: string
-    observed: string
+    /** `null` when Kovo stored no observation of its own; the claim is in `receipt.claimedDelta`. */
+    observed: string | null
     expected: string
   }
   transcriptSlices: PortableTranscriptSlice[]

@@ -64,18 +64,12 @@ export interface FindingFingerprintInput {
   graphqlField?: string | null
   /** Explicit mutated input from the proof spec; when present it (not `param`) keys the finding. */
   mutated?: MutatedInput | null
-  /** Verified handler (reverse-proxy service path / resolved route). Distinct handlers never merge. */
-  handler?: string | null
-  /** Alias for `handler` as reported by the replay verifier's endpoint binding. */
-  verifiedEndpoint?: string | null
 }
 
 export interface ComputedFindingFingerprint {
   key: string
   hash: string
   normalizedEndpoint: string
-  /** Normalized verified handler, or '' when the finding carries none. */
-  handler: string
   /** Explicit mutated input used for the key, or null. */
   mutated: MutatedInput | null
   /** `explicit` when keyed by mutated input; `legacy` when the deprecated first-key heuristic ran. */
@@ -207,24 +201,6 @@ export function normalizeMutatedInput(input?: MutatedInput | null): MutatedInput
   return location ? { kind: input.kind, name: normalizedName, location } : { kind: input.kind, name: normalizedName }
 }
 
-/**
- * Normalize the verified handler/service path so reverse-proxy front paths that map to different
- * microservice handlers never collapse. Accepts a bare path, a URL, or a `"METHOD /path"` string.
- */
-export function normalizeHandlerRef(handler?: string | null): string {
-  const raw = (handler ?? '').trim()
-  if (!raw) return ''
-  let value = raw.replace(/^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)\s+/i, '')
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-    try {
-      value = new URL(value).pathname || '/'
-    } catch {
-      // Keep the raw value; it is still a stable handler identity.
-    }
-  }
-  return normalizeEndpointTemplate(value)
-}
-
 /** Deprecated first-key heuristic token (legacy keys must stay byte-identical). */
 function legacyMutationToken(input: Pick<FindingFingerprintInput, 'param' | 'graphqlField'>): string {
   const graphqlField = (input.graphqlField?.trim().toLowerCase() || '')
@@ -238,23 +214,18 @@ export function computeFindingFingerprint(input: FindingFingerprintInput): Compu
   const operation = input.dispatch ? `${normalizedEndpoint}?${input.dispatch}` : normalizedEndpoint
   const method = (input.method?.trim().toUpperCase() || 'ANY')
   const mutated = normalizeMutatedInput(input.mutated)
-  const handler = normalizeHandlerRef(input.handler?.trim() ? input.handler : input.verifiedEndpoint)
-  // A distinct verified handler means a distinct unit of work even when the public path matches
-  // (`/api/orders/:id` fronted by two microservices). Handler-less findings keep the v5 key shape.
-  const endpointComponent = handler ? `${operation}#${handler}` : operation
   // The key unit is the *explicitly* mutated input: parameter, header, GraphQL operation or RPC
   // procedure. `Object.keys(jsonBody)[0]` is only consulted when no explicit mutation was reported.
   const mutationToken = mutated ? `mutated:${mutated.kind}:${mutated.name}` : legacyMutationToken(input)
   // Deliberately exclude authState/specKind: one root cause observed through two personas or two
   // replay shapes is still the same finding. `(endpoint, method, mutation)` keeps distinct differential probe
-  // surfaces (GET vs DELETE BOLA, two parameters, two resolvers, two handlers) separate.
-  const key = `${origin}|${endpointComponent}|${method}|${mutationToken}|${cwe}`
+  // surfaces (GET vs DELETE BOLA, two parameters, two resolvers) separate.
+  const key = `${origin}|${operation}|${method}|${mutationToken}|${cwe}`
   const hash = createHash('sha256').update(key).digest('hex')
   return {
     key,
     hash,
     normalizedEndpoint,
-    handler,
     mutated,
     mutatedSource: mutated ? 'explicit' : 'legacy',
   }

@@ -394,7 +394,7 @@ describe('whose account a jar credential opens', () => {
 
   it('binds the persona whose attested identity the fresh session alone serves', () => {
     const { paths, bound } = read({ owner: me('olga'), before: me('mia'), after: me('olga') })
-    assert.deepEqual(paths, [['user', 'id']])
+    assert.deepEqual(paths, { kind: 'read', paths: [['user', 'id']] })
     assert.deepEqual(bound, { kind: 'bound', principal: 'olga' })
   })
 
@@ -413,6 +413,16 @@ describe('whose account a jar credential opens', () => {
 
   it('names no path and no persona without an identity the host attests', () => {
     const bodies = { owner: me('olga'), before: me('mia'), after: me('olga') }
-    assert.deepEqual(read(bodies, false), { paths: [], bound: { kind: 'unattested' } })
+    assert.deepEqual(read(bodies, false), {
+      paths: { kind: 'identity_unknown' },
+      bound: { kind: 'unattested' },
+    })
+  })
+
+  it('tells an answer without an account from one it cannot read and from one that names another', () => {
+    const pathsOf = (owner: unknown) => read({ owner }).paths
+    assert.deepEqual(pathsOf(null), { kind: 'no_account_served' })
+    assert.deepEqual(pathsOf([me('olga')]), { kind: 'answer_unreadable' })
+    assert.deepEqual(pathsOf(me('mia')), { kind: 'read', paths: [] })
   })
 })

@@ -138,12 +138,12 @@ function regionRefusal(
     case 'failed':
     case 'not_asked': {
       const why = lookup.kind === 'failed' ? lookup.why : 'not asked'
-      const status = (lookup.kind === 'failed' ? lookup.status : null) ?? undefined
-      const retryable = status === undefined || resolveStatusFailureRule(status)?.retryable === true
+      const status = lookup.kind === 'failed' ? lookup.status : null
+      const retryable = status === null || resolveStatusFailureRule(status)?.retryable === true
       return new ProviderFailureError(
         `Nothing was sent: this model may only run in ${place} (region), and OpenRouter's list of its hosts ` +
           `could not be read (${why}).`,
-        { kind: 'server', status, retryable, hard: !retryable },
+        { kind: 'server', ...(status === null ? {} : { status }), retryable, hard: !retryable },
       )
     }
     default:

@@ -24,7 +24,8 @@ interface TrackedToolCallSlot {
   outputIndex?: number
   callId?: string
   itemId?: string
-  name?: string
+  /** `null`: no frame named the call's tool yet. */
+  name: string | null
   deltaText: string
   doneText?: string
   itemDoneText?: string
@@ -147,17 +148,25 @@ export class SseToolCallArgTracker {
   }
 
   private openSlot(): TrackedToolCallSlot {
-    const slot: TrackedToolCallSlot = { ordinal: this.orderedSlots.length, deltaText: '' }
+    const slot: TrackedToolCallSlot = {
+      ordinal: this.orderedSlots.length,
+      name: null,
+      deltaText: '',
+    }
     this.orderedSlots.push(slot)
     return slot
   }
 
   /** A slot keeps its first ids (the ones pi-ai emits the call under); every later id still resolves to it. */
   private registerKey(slot: TrackedToolCallSlot, { callId, itemId }: ToolCallSlotKey): void {
-    slot.callId ??= callId
-    slot.itemId ??= itemId
-    if (callId) this.slotsByKey.set(callId, slot)
-    if (itemId) this.slotsByKey.set(itemId, slot)
+    if (callId !== undefined) {
+      slot.callId ??= callId
+      this.slotsByKey.set(callId, slot)
+    }
+    if (itemId !== undefined) {
+      slot.itemId ??= itemId
+      this.slotsByKey.set(itemId, slot)
+    }
     if (slot.callId && slot.itemId) this.slotsByKey.set(`${slot.callId}|${slot.itemId}`, slot)
   }
 
