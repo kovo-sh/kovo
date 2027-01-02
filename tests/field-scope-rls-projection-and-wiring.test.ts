@@ -35,6 +35,7 @@ import {
   testProveHostCore,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { withAnonControl } from './helpers/field-scope-anon-control.ts'
 
 const C = 'kovo_w3b1_5c8e2a9f4b7d1e3a6c'
 const OBJ = 'doc_7f3a'
@@ -169,7 +170,10 @@ function run(arms: readonly Arm[], tenants = TENANTS) {
     toFact({ ...a, persona: a.persona === 'anonymous' ? null : a.persona }, tenants),
   )
   return evaluateFieldScopeRls({
-    graph: buildEvidenceFactGraph({ exchanges: facts, mintedCanaries: [MINT] }),
+    graph: buildEvidenceFactGraph({
+      exchanges: withAnonControl(facts, 'bypass'),
+      mintedCanaries: [MINT],
+    }),
     claim: CLAIM,
   })
 }

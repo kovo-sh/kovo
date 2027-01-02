@@ -218,6 +218,12 @@ test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, 
     ablations.push({
       family: 'K2a',
       id: c.id,
+      ablation: 'a:anon_control_premise',
+      verdict: evalK2a({ ...c, exchanges: c.exchanges.filter(x => x.actorPersona !== null) }),
+    })
+    ablations.push({
+      family: 'K2a',
+      id: c.id,
       ablation: 'b:victim_canary_mint_record',
       verdict: evalK2a({ ...c, mints: [] }),
     })
