@@ -79,6 +79,52 @@ import { offWireHandleHop, withDecoded } from './off-wire-handle-hop.ts'
 const settlementMiss = (family: AuthzFamily, reason: string): AuthzCausalSettlement =>
   Object.freeze({ family, ...primitiveMiss('causal_spec_malformed', 'spec', reason) })
 
+/** One citation an `arm_uncited` reject refused: the request slot, the id it holds, and why that id binds no arm there. */
+export interface UncitedSlot {
+  /** The slot's path in the request (`outsider.exchangeId`, `rounds[0].write`): schema names, never wire text. */
+  readonly slot: string
+  readonly exchangeId: string
+  /** `not_sealed`: no exchange of the sealed run has this id; `not_request_probe`: the bracket wraps another probe. */
+  readonly problem: 'not_sealed' | 'not_request_probe'
+}
+interface UncitedDetail {
+  readonly uncited: readonly UncitedSlot[]
+}
+
+/** The ONE `arm_uncited` reject of every id-addressed request. `uncited` only describes the refusal: no gate reads it. */
+export function uncitedMiss(uncited: readonly UncitedSlot[]): Fail {
+  const refused = primitiveMiss('causal_spec_malformed', 'spec', 'arm_uncited')
+  const detail: UncitedDetail = { uncited: Object.freeze(uncited.map(s => Object.freeze(s))) }
+  return Object.freeze({ ...refused, unsat: Object.freeze({ ...refused.unsat, ...detail }) })
+}
+
+/** Whether a causal UNSAT is an `arm_uncited` reject naming its slots ({@link uncitedMiss} alone writes `uncited`). */
+export const namesUncitedSlots = <U extends object>(unsat: U): unsat is U & UncitedDetail =>
+  'uncited' in unsat
+
+/** The `[slot, id]` citations whose id is no sealed arm, in the order given. */
+export const unsealedSlots = (
+  cited: readonly (readonly [slot: string, id: string])[],
+  arms: Arms,
+): readonly UncitedSlot[] =>
+  cited.flatMap(([slot, exchangeId]) =>
+    arms.has(exchangeId) ? [] : [{ slot, exchangeId, problem: 'not_sealed' as const }],
+  )
+
+/** Every exchange a cross-tenant delta cites, by request slot. */
+const deltaCitations = (req: CrossTenantDeltaRequest): readonly (readonly [string, string])[] => [
+  ['probe', req.probe],
+  ['outsider.exchangeId', req.outsider.exchangeId],
+  ['anon', req.anon],
+  ['create', req.create],
+  ...req.rounds.flatMap((r, i) => [
+    [`rounds[${i}].baseline`, r.baseline] as const,
+    [`rounds[${i}].write`, r.write] as const,
+    [`rounds[${i}].readback`, r.readback] as const,
+  ]),
+  ...req.otherWrites.map((id, i) => [`otherWrites[${i}]`, id] as const),
+]
+
 /** The principal_b entity the C95-S4 vetoes bind: its create, the owner's reads of it, its handle path and host mints. */
 interface VictimEntity {
   readonly create: CustodyArm
@@ -465,7 +511,8 @@ function runWideMiss(
 /**
  * Seals the request's ledger (with the run's prior exchanges when `runWide` is present) and settles it through
  * the bridge vetoes (`settleCausalAuthzVetoes`), then the C95-S4 entity custody and run-wide provenance vetoes. Fails
- * closed as `causal_spec_malformed` when the seal refuses the exchanges or a cited id is not a sealed arm.
+ * closed as `causal_spec_malformed` when the seal refuses the exchanges or a cited id is not a sealed arm (every such
+ * slot is named: {@link uncitedMiss}).
  */
 export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): AuthzCausalSettlement {
   // A decoded request that omits the run-wide provenance never settles round-scoped (CE-03).
@@ -485,7 +532,10 @@ export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): Aut
   ]
   const cited = citeDelta(req, arms, entityOriginOf(req.anchor))
   if (!probe || !outsider || !anon || cited === null)
-    return settlementMiss(req.family, 'arm_uncited')
+    return Object.freeze({
+      family: req.family,
+      ...uncitedMiss(unsealedSlots(deltaCitations(req), arms)),
+    })
   // DJ-BHW F1b: a cited body-key control is minted on the ONE sealed run, or the request fails closed (never dropped).
   // Its write stays in every delta window's poisoning set (no exemption on this path).
   const bodyKeyControl =

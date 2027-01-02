@@ -13,6 +13,7 @@
  *  - `ledger_unsealed`: the bridge's ONE ledger seal (`sealLedger`) refuses: the seal refuses, the fact graph fails
  *    integrity (QA-36471066E n1), or it does not admit every ledger exchange exactly once;
  *  - `arm_uncited`: a cited id (an arm, or a member of a host-declared id group) is not a sealed ledger exchange;
+ *    `unsat.uncited` names each such request slot and its id;
  *  - `dominance_served_not_safe_read`: R3-05: a wire-witnessed dominance's served arm is named by the proof, so the
  *    bridge never poisons on it; a served WRITE there (an owner re-grant or role raise of the actor) would sit unseen
  *    between the denials and the probe, so it must be a sealed safe read (no redirect, no `Set-Cookie`).
@@ -59,7 +60,12 @@ import type {
   CrossTenantCausalRequest,
   CrossTenantDbBracketRequest,
 } from './authz-causal-bridge-helpers.ts'
-import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
+import {
+  settleCrossTenantDeltaRequest,
+  uncitedMiss,
+  unsealedSlots,
+  type UncitedSlot,
+} from './authz-causal-bridge-cross-tenant.ts'
 import { actorReadsRow, dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
 import type { DbRowStageOutcome } from '../db-row-diff-evaluation.ts'
 import { cleanlyRefused } from '../db-row-diff-run-vetoes.ts'
@@ -293,7 +299,38 @@ const malformed = (family: CausalProofFamily, reason: string): CausalSealedEvalu
 }
 
 /** A cited id that is not a sealed ledger exchange (unwinds resolution to one `arm_uncited` reject). */
-class UncitedArm extends Error {}
+class UncitedArm extends Error {
+  readonly id: ArmId
+  constructor(id: ArmId) {
+    super('arm_uncited')
+    this.id = id
+  }
+}
+
+/** The request members that hold recorded exchanges, never a citation of one. */
+const RECORDED_MEMBERS: ReadonlySet<string> = new Set(['ledger', 'priorRunExchanges'])
+
+/**
+ * Every slot of the request that holds the uncited `id` (recorded exchanges and host-signed DB reads are evidence, not
+ * citations). It runs only after the request was refused, and only describes that refusal. An id no slot spells (a
+ * decoded request missing the member) is reported on the request itself.
+ */
+function slotsCiting(req: NonCrossTenantRequest, id: ArmId): readonly UncitedSlot[] {
+  const at = (v: unknown, path: string): readonly string[] => {
+    if (v === id) return [path]
+    if (Array.isArray(v)) return v.flatMap((x: unknown, i) => at(x, `${path}[${i}]`))
+    if (v === null || typeof v !== 'object' || 'hostSignature' in v) return []
+    return Object.entries(v).flatMap(([k, x]) =>
+      RECORDED_MEMBERS.has(k) ? [] : at(x, path === '' ? k : `${path}.${k}`),
+    )
+  }
+  const slots = at(req, '')
+  return (slots.length === 0 ? ['request'] : slots).map(slot => ({
+    slot,
+    exchangeId: id,
+    problem: 'not_sealed',
+  }))
+}
 
 function oobControlTwin(t: OobCustodyCausalRequest['controlTwin'], cite: Citation): OobControlTwin {
   switch (t.kind) {
@@ -553,6 +590,27 @@ function siblingIntrudes(
   })
 }
 
+/** Every slot of a DB bracket request that binds no arm: an unsealed id, or a bracket around another probe. */
+function uncitedBracketSlots(
+  { dbRowDiff: bracket, ledger, probe }: CrossTenantDbBracketRequest,
+  arms: ReadonlyMap<string, CustodyArm>,
+): readonly UncitedSlot[] {
+  const [slot, exchangeId] = ['dbRowDiff.probeExchangeId', bracket.probeExchangeId]
+  const unsealed = unsealedSlots(
+    [
+      [slot, exchangeId],
+      ...bracket.controlsInPreWindow.map(
+        (id, i) => [`dbRowDiff.controlsInPreWindow[${i}]`, id] as const,
+      ),
+      ...ledger.map((raw, i) => [`ledger[${i}]`, raw.exchangeId] as const),
+    ],
+    arms,
+  )
+  return exchangeId === probe
+    ? unsealed
+    : [{ slot, exchangeId, problem: 'not_request_probe' }, ...unsealed]
+}
+
 /**
  * DJ-DBDIFF S1: a cross-tenant request carrying a DB row-diff bracket settles through `evaluateDbRowDiffStage` (a read
  * bracket, DJ-DB-OWNERSHIP-PLANE S1: `evaluateDbRowReadStage`) over the whole sealed run (prior rounds and the round);
@@ -584,7 +642,10 @@ function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluati
     !controls.every((c): c is CustodyArm => c !== undefined) ||
     !round.every((a): a is CustodyArm => a !== undefined)
   )
-    return malformed(req.family, 'arm_uncited')
+    return Object.freeze({
+      family: req.family,
+      ...uncitedMiss(uncitedBracketSlots(req, sealed.arms)),
+    })
   const common = { p: sealed.p, probe, controls, round, run: [...sealed.arms.values()] }
   // In-kernel `null` checks each snapshot's signature for its canonical 64-hex shape and re-derives its row digest
   // (`verifyDbRowOwnership`); the HMAC itself is verified at the host boundary before sealing (`buildDbRowDiffBracket`
@@ -677,7 +738,11 @@ export function settleCausalProofRequest(req: CausalProofRequest): CausalSealedE
       try {
         return settleSealed(req, sealed.p, cite, [...sealed.arms.values()])
       } catch (err) {
-        if (err instanceof UncitedArm) return malformed(req.family, 'arm_uncited')
+        if (err instanceof UncitedArm)
+          return Object.freeze({
+            family: req.family,
+            ...uncitedMiss(slotsCiting(req, err.id)),
+          })
         if (err instanceof UnsafeDominanceServed)
           return malformed(req.family, 'dominance_served_not_safe_read')
         throw err
