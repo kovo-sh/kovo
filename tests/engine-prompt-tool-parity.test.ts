@@ -79,14 +79,18 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
     for (const tool of ROOT_SESSION_TOOLS) {
       assert.deepEqual(unbacked(tool.function.description, offered), [], tool.function.name)
     }
-    const prompt = buildWorkerSystemPrompt(RUNTIME, TARGET, 'root')
-    assert.deepEqual(unbacked(prompt, offered), [])
-    const rootBrief = renderRootBrief({
-      target: TARGET,
-      maxChildren: 0,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-    assert.deepEqual(unbacked(rootBrief, offered), [])
+    for (const [kind, maxChildren] of [
+      ['root', 4],
+      ['root_solo', 0],
+    ] as const) {
+      assert.deepEqual(unbacked(buildWorkerSystemPrompt(RUNTIME, TARGET, kind), offered), [])
+      const rootBrief = renderRootBrief({
+        target: TARGET,
+        maxChildren,
+        wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+      })
+      assert.deepEqual(unbacked(rootBrief, offered), [])
+    }
     const brief = renderRootWorkerBrief('w1', { area: 'src/auth', brief: 'verify tenancy' })
     assert.deepEqual(
       unbacked(brief, names(sessionTools({ kind: 'subworker', duty: 'prover', brief: '' }))),

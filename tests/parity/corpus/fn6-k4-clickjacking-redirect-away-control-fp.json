@@ -90,6 +90,7 @@
         },
         "framedDocumentCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "frameId": "F-CHILD-1",
           "url": "https://app-a.example.test/settings/sharing",
           "status": 200,
@@ -156,6 +157,7 @@
         },
         "clickActionCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "hasUserGesture": true,
           "frameId": "F-CHILD-1",
           "hostSpan": {
@@ -193,6 +195,7 @@
           "authenticated": false,
           "framedDocumentCdp": {
             "sealed": true,
+            "browserContextId": "bctx_twin_cj",
             "frameId": "F-TWIN-1",
             "url": "https://app-a.example.test/settings/sharing",
             "status": 302,
@@ -223,8 +226,8 @@
               ]
             },
             "hostSpan": {
-              "sent": 2020,
-              "done": 2100
+              "sent": 520,
+              "done": 600
             }
           },
           "dispatchedClicksInContext": 0,
@@ -232,20 +235,21 @@
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 500,
+              "done": 510
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 700,
+              "done": 710
             }
           },
           "kind": "document_refused"
-        }
+        },
+        "targetAuthenticated": true
       },
       "expected": {
         "confirmed": true,
@@ -271,6 +275,7 @@
         },
         "framedDocumentCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "frameId": "F-CHILD-1",
           "url": "https://app-a.example.test/settings/sharing",
           "status": 200,
@@ -337,6 +342,7 @@
         },
         "clickActionCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "hasUserGesture": true,
           "frameId": "F-CHILD-1",
           "hostSpan": {
@@ -374,6 +380,7 @@
           "authenticated": false,
           "framedDocumentCdp": {
             "sealed": true,
+            "browserContextId": "bctx_twin_cj",
             "frameId": "F-TWIN-1",
             "url": "https://app-a.example.test/settings/sharing",
             "status": 302,
@@ -404,8 +411,8 @@
               ]
             },
             "hostSpan": {
-              "sent": 2020,
-              "done": 2100
+              "sent": 520,
+              "done": 600
             }
           },
           "dispatchedClicksInContext": 0,
@@ -413,20 +420,21 @@
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 500,
+              "done": 510
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 700,
+              "done": 710
             }
           },
           "kind": "document_refused"
-        }
+        },
+        "targetAuthenticated": true
       },
       "expected": {
         "confirmed": false,
@@ -452,6 +460,7 @@
         },
         "framedDocumentCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "frameId": "F-CHILD-1",
           "url": "https://app-a.example.test/settings/sharing",
           "status": 200,
@@ -518,6 +527,7 @@
         },
         "clickActionCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "hasUserGesture": true,
           "frameId": "F-CHILD-1",
           "hostSpan": {
@@ -555,6 +565,7 @@
           "authenticated": false,
           "framedDocumentCdp": {
             "sealed": true,
+            "browserContextId": "bctx_twin_cj",
             "frameId": "F-TWIN-1",
             "url": "https://app-a.example.test/settings/sharing",
             "status": 302,
@@ -585,8 +596,8 @@
               ]
             },
             "hostSpan": {
-              "sent": 2020,
-              "done": 2100
+              "sent": 520,
+              "done": 600
             }
           },
           "dispatchedClicksInContext": 0,
@@ -594,20 +605,21 @@
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 500,
+              "done": 510
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 700,
+              "done": 710
             }
           },
           "kind": "document_refused"
-        }
+        },
+        "targetAuthenticated": true
       },
       "expected": {
         "confirmed": false,
@@ -633,6 +645,7 @@
         },
         "framedDocumentCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "frameId": "F-CHILD-1",
           "url": "https://app-a.example.test/settings/sharing",
           "status": 200,
@@ -699,6 +712,7 @@
         },
         "clickActionCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "hasUserGesture": true,
           "frameId": "F-CHILD-1",
           "hostSpan": {
@@ -736,6 +750,7 @@
           "authenticated": false,
           "framedDocumentCdp": {
             "sealed": true,
+            "browserContextId": "bctx_twin_cj",
             "frameId": "F-TWIN-1",
             "url": "https://app-a.example.test/settings/sharing",
             "status": 302,
@@ -766,8 +781,8 @@
               ]
             },
             "hostSpan": {
-              "sent": 2020,
-              "done": 2100
+              "sent": 520,
+              "done": 600
             }
           },
           "dispatchedClicksInContext": 0,
@@ -775,20 +790,21 @@
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 500,
+              "done": 510
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 700,
+              "done": 710
             }
           },
           "kind": "document_refused"
-        }
+        },
+        "targetAuthenticated": true
       },
       "expected": {
         "confirmed": false,
@@ -814,6 +830,7 @@
         },
         "framedDocumentCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "frameId": "F-CHILD-1",
           "url": "https://app-a.example.test/settings/sharing",
           "status": 200,
@@ -880,6 +897,7 @@
         },
         "clickActionCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "hasUserGesture": true,
           "frameId": "F-CHILD-1",
           "hostSpan": {
@@ -917,6 +935,7 @@
           "authenticated": false,
           "framedDocumentCdp": {
             "sealed": true,
+            "browserContextId": "bctx_twin_cj",
             "frameId": "F-TWIN-1",
             "url": "https://app-a.example.test/settings/sharing",
             "status": 302,
@@ -947,8 +966,8 @@
               ]
             },
             "hostSpan": {
-              "sent": 2020,
-              "done": 2100
+              "sent": 520,
+              "done": 600
             }
           },
           "dispatchedClicksInContext": 0,
@@ -956,20 +975,21 @@
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 500,
+              "done": 510
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 700,
+              "done": 710
             }
           },
           "kind": "document_refused"
-        }
+        },
+        "targetAuthenticated": true
       },
       "expected": {
         "confirmed": false,
@@ -995,6 +1015,7 @@
         },
         "framedDocumentCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "frameId": "F-CHILD-1",
           "url": "https://app-a.example.test/settings/sharing",
           "status": 200,
@@ -1061,6 +1082,7 @@
         },
         "clickActionCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "hasUserGesture": true,
           "frameId": "F-CHILD-1",
           "hostSpan": {
@@ -1098,6 +1120,7 @@
           "authenticated": false,
           "framedDocumentCdp": {
             "sealed": true,
+            "browserContextId": "bctx_twin_cj",
             "frameId": "F-TWIN-1",
             "url": "https://app-a.example.test/settings/sharing",
             "status": 302,
@@ -1132,8 +1155,8 @@
               ]
             },
             "hostSpan": {
-              "sent": 2020,
-              "done": 2100
+              "sent": 520,
+              "done": 600
             }
           },
           "dispatchedClicksInContext": 0,
@@ -1141,20 +1164,21 @@
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 500,
+              "done": 510
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 700,
+              "done": 710
             }
           },
           "kind": "document_refused"
-        }
+        },
+        "targetAuthenticated": true
       },
       "expected": {
         "confirmed": false,
@@ -1180,6 +1204,7 @@
         },
         "framedDocumentCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "frameId": "F-CHILD-1",
           "url": "https://app-a.example.test/settings/sharing",
           "status": 200,
@@ -1246,6 +1271,7 @@
         },
         "clickActionCdp": {
           "sealed": true,
+          "browserContextId": "bctx_victim_cj",
           "hasUserGesture": true,
           "frameId": "F-CHILD-1",
           "hostSpan": {
@@ -1283,6 +1309,7 @@
           "authenticated": false,
           "framedDocumentCdp": {
             "sealed": true,
+            "browserContextId": "bctx_twin_cj",
             "frameId": "F-TWIN-1",
             "url": "https://app-a.example.test/settings/sharing",
             "status": 302,
@@ -1317,8 +1344,8 @@
               ]
             },
             "hostSpan": {
-              "sent": 2020,
-              "done": 2100
+              "sent": 520,
+              "done": 600
             }
           },
           "dispatchedClicksInContext": 0,
@@ -1326,20 +1353,21 @@
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 500,
+              "done": 510
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:share-off",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 700,
+              "done": 710
             }
           },
           "kind": "document_refused"
-        }
+        },
+        "targetAuthenticated": true
       },
       "expected": {
         "confirmed": false,

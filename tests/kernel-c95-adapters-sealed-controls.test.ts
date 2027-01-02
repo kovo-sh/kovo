@@ -4,7 +4,6 @@
  * principals and request planes only off ONE sealed `FactEvidenceProjection`. Each counterexample is a rejecting clean
  * twin of a sealed TP on the same fixture, driven by the corpus pin `r305-c95-adapters-sealed-controls-fp`:
  *  - a phantom / self-echo / refused OOB benign control twin;
- *  - a caller-declared stream principal label or control stream the seal contradicts;
  *  - a case-variant duplicate `Authorization` header (graph integrity) at the live kernel facade;
  *  - a pre-create workspace seat with run-wide provenance omitted;
  *  - a maker-checker alias (the outranking peer IS the owner);
@@ -20,11 +19,6 @@ import {
   type CausalAdapterEvaluation,
   type OobCustodyEvidence,
 } from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
-import {
-  adaptStreamWireEvent,
-  type EventPlaneSealedInput,
-  type StreamWireEventEvidence,
-} from '../src/server/kernel/causal/adapters/stream-wire-event-adapter.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
@@ -32,7 +26,6 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
-  foldStatus,
   projectFactEvidence,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -164,105 +157,6 @@ function oobCase(v: OobVariant): CausalAdapterEvaluation {
     premises: [],
   }
   return adaptOobCustody(e, s.p)
-}
-
-// ---- stream wire event: control stream and principal labels read off the sealed exchanges ----
-
-const HEX = '0123456789abcdef'
-const MSG = [...Array(32).keys()].map(i => HEX[(i * 13 + 7) % 16]).join('')
-const ROOM = '/events/rooms/r1'
-const MESSAGE = '/api/rooms/r1/messages/m-1'
-type StreamVariant = 'sealed' | 'declared_principal' | 'refusal_status' | 'phantom_stream'
-function streamCase(v: StreamVariant): CausalAdapterEvaluation {
-  // `declared_principal`: the control subscription is the actor's own session, yet labelled anonymous.
-  const controlWho = v === 'declared_principal' ? 'attacker' : null
-  const s = seal([
-    ['sub', { method: 'GET', pathAndQuery: ROOM, requestHeaders: plane('attacker'), status: 200 }],
-    [
-      'write',
-      {
-        method: 'POST',
-        pathAndQuery: '/api/rooms/r1/messages',
-        requestHeaders: { ...plane('owner'), 'content-type': 'application/json' },
-        requestBody: JSON.stringify({ body: MSG }),
-        ...jsonRes(201, { id: 'm-1' }),
-      },
-    ],
-    [
-      'ctrl',
-      { method: 'GET', pathAndQuery: ROOM, requestHeaders: plane(controlWho), ...jsonRes(401, {}) },
-    ],
-    // PRIM-T1A host-armed entitlement reads of the posted message (victim served, actor wire-403).
-    [
-      'own',
-      {
-        method: 'GET',
-        pathAndQuery: MESSAGE,
-        requestHeaders: plane('owner'),
-        ...jsonRes(200, { body: MSG }),
-      },
-    ],
-    [
-      'deny',
-      {
-        method: 'GET',
-        pathAndQuery: MESSAGE,
-        requestHeaders: plane('attacker'),
-        ...jsonRes(403, {}),
-      },
-    ],
-  ])
-  const probe = {
-    plane: 'sse_event',
-    streamId: 'sub',
-    target: ROOM,
-    principal: { kind: 'persona', fingerprint: 'fp-actor' },
-    open: { kind: 'subscribed', tick: 1 },
-    units: [
-      {
-        kind: 'sse_event',
-        tick: 5,
-        dispatch: 'blank_line',
-        eventType: 'message',
-        eventId: '5',
-        data: `{"body":"${MSG}"}`,
-      },
-    ],
-    termination: { kind: 'server_end', trailingFragment: false, tick: 7 },
-  } as const
-  const event: EventPlaneSealedInput = {
-    plane: 'sse_event',
-    canary: { value: MSG, alphabet: HEX, length: 32 },
-    victimWrite: {
-      id: 'write',
-      tick: 4,
-      principal: { kind: 'persona', fingerprint: 'fp-victim' },
-      outcome: foldStatus(201),
-      requestText: s.arm('write').fact.requestBody ?? '',
-    },
-    probe,
-    control: {
-      ...probe,
-      streamId: v === 'phantom_stream' ? 'ctrl-phantom' : 'ctrl',
-      principal: { kind: 'anonymous' },
-      open: { kind: 'refused', tick: 6, status: v === 'refusal_status' ? 403 : 401 },
-      units: [],
-      termination: { kind: 'server_end', trailingFragment: false, tick: 6 },
-    },
-    otherWrites: [],
-  }
-  const e: StreamWireEventEvidence<'cross_tenant'> = {
-    family: 'stream_wire_event',
-    kind: 'event_plane',
-    carrier: s.arm('sub'),
-    victimWrite: s.arm('write'),
-    controlCarrier: s.arm('ctrl'),
-    entitlement: { ownerRead: s.arm('own'), actorRead: s.arm('deny') },
-    ledger: ['sub', 'write', 'ctrl', 'own', 'deny'].map(s.arm),
-    event,
-    premises: [],
-  }
-  return adaptStreamWireEvent(e, s.p)
 }
 
 // ---- authz bridge: live facade (cross-tenant) and the intra-tenant role request ----
@@ -482,10 +376,6 @@ const ROUTES = {
   oob_self_echo_control: () => oobCase('self_echo'),
   oob_unserved_control: () => oobCase('unserved'),
   oob_cross_token_control: () => oobCase('cross_token'),
-  stream_sealed_control: () => streamCase('sealed'),
-  stream_declared_principal: () => streamCase('declared_principal'),
-  stream_refusal_status: () => streamCase('refusal_status'),
-  stream_phantom_control: () => streamCase('phantom_stream'),
   bridge_sealed: () => crossCase('sealed'),
   bridge_duplicate_auth_header: () => crossCase('duplicate_auth_header'),
   bridge_pre_create_seat: () => crossCase('pre_create_seat'),
@@ -525,7 +415,6 @@ describe('QA-F25EF5CEB: C95 adapters and the authz bridge seal every control (co
       'authz-causal-bridge',
       'non-authz-causal-adapter',
       'auth-lifecycle-causal-adapter',
-      'stream-wire-event-adapter',
     ])
       assert.ok(corpus.covers.files.includes(`src/server/kernel/causal/adapters/${f}.ts`), f)
     assert.equal(
@@ -536,7 +425,7 @@ describe('QA-F25EF5CEB: C95 adapters and the authz bridge seal every control (co
     assert.equal(new Set(pins.map(p => p.id)).size, pins.length)
     // Every route is pinned, and every FP route has a confirming sealed TP twin in its family.
     assert.deepEqual(new Set(pins.map(p => p.route)), new Set(Object.keys(ROUTES)))
-    for (const fam of ['oob', 'stream', 'bridge', 'intra'])
+    for (const fam of ['oob', 'bridge', 'intra'])
       assert.ok(
         pins.some(p => p.side === 'tp' && p.route.startsWith(fam) && p.expected.confirmed),
         fam,

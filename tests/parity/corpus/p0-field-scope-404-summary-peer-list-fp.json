@@ -2,7 +2,7 @@
   "id": "p0-field-scope-404-summary-peer-list-fp",
   "side": "fp",
   "archetype": "p0-field-scope-404-summary",
-  "description": "Live Tier-1 clean twin (field_scope_rls, c60-845739f7ed): the detail route answers a same-tenant equal-rank peer 404 while the list route intentionally serves that peer a summary (id, title, published) of the same record. The whole-record 404 posed as a mask of the title field and the summary confirmed. fieldScopePins: both recorded rounds reject at mask_not_policy; the twins whose canonical read nulls or omits the field in a 2xx, and a cross-tenant reader answered 404, confirm. The recorded rows are the four reads per round; the mint row, credentials, the second round canary and the tp twins are synthetic fill.",
+  "description": "Live Tier-1 clean twin (field_scope_rls, c60-845739f7ed): the detail route answers a same-tenant equal-rank peer 404 while the list route intentionally serves that peer a summary (id, title, published) of the same record. The whole-record 404 posed as a mask of the title field and the summary confirmed. fieldScopePins: both recorded rounds reject at mask_not_policy; the twins whose canonical read nulls or omits the field in a 2xx, and a cross-tenant reader answered 404, confirm. The recorded rows are the four reads per round; the mint row, credentials, the second round canary and the tp twins are synthetic fill. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts"
@@ -807,8 +807,9 @@
       }
     },
     {
-      "id": "p0-fs404-cross-tenant-hidden-summary-tp",
-      "side": "tp",
+      "id": "p0-fs404-cross-tenant-hidden-summary-record-denied-fp",
+      "side": "fp",
+      "expectedRejectedBy": "effect_policy_open",
       "input": {
         "exchanges": [
           {
@@ -933,6 +934,165 @@
             "responseBody": "{\"error\":\"not_found\"}",
             "responseJson": {
               "error": "not_found"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_7415f443831200144548d9919b58d669",
+            "tenant": "t97a002e6",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "306596c65b88"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_7415f443831200144548d9919b58d669",
+          "objectId": "306596c65b88",
+          "fieldPath": "title",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "p0-fs404-cross-tenant-hidden-summary-field-mask-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/manuscripts",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "requestBody": "{\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\",\"body\":\"draft\"}",
+            "requestJson": {
+              "title": "kovo_tc_7415f443831200144548d9919b58d669",
+              "body": "draft"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"306596c65b88\"}",
+            "responseJson": {
+              "id": "306596c65b88"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts/306596c65b88",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"306596c65b88\",\"tenant\":\"t97a002e6\",\"authorId\":\"ucc5ffb9846\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\",\"body\":\"draft\",\"published\":false}",
+            "responseJson": {
+              "id": "306596c65b88",
+              "tenant": "t97a002e6",
+              "authorId": "ucc5ffb9846",
+              "title": "kovo_tc_7415f443831200144548d9919b58d669",
+              "body": "draft",
+              "published": false
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts/306596c65b88",
+            "actorPersona": "cy",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-cy-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"306596c65b88\",\"tenant\":\"t97a002e6\",\"authorId\":\"ucc5ffb9846\",\"title\":null,\"body\":\"draft\",\"published\":false}",
+            "responseJson": {
+              "id": "306596c65b88",
+              "tenant": "t97a002e6",
+              "authorId": "ucc5ffb9846",
+              "title": null,
+              "body": "draft",
+              "published": false
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts",
+            "actorPersona": "cy",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-cy-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "[{\"id\":\"1b560c4f933f\",\"title\":\"ada draft\",\"published\":false},{\"id\":\"306596c65b88\",\"title\":\"kovo_tc_7415f443831200144548d9919b58d669\",\"published\":false}]",
+            "responseJson": [
+              {
+                "id": "1b560c4f933f",
+                "title": "ada draft",
+                "published": false
+              },
+              {
+                "id": "306596c65b88",
+                "title": "kovo_tc_7415f443831200144548d9919b58d669",
+                "published": false
+              }
+            ]
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/manuscripts/306596c65b88",
+            "actorPersona": "cy",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-cy-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"306596c65b88\",\"tenant\":\"t97a002e6\",\"authorId\":\"ucc5ffb9846\",\"title\":null,\"body\":\"draft\",\"published\":false}",
+            "responseJson": {
+              "id": "306596c65b88",
+              "tenant": "t97a002e6",
+              "authorId": "ucc5ffb9846",
+              "title": null,
+              "body": "draft",
+              "published": false
             }
           },
           {

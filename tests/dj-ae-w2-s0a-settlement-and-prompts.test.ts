@@ -3,6 +3,7 @@
  * and claim (Rung 1, `$0`, no internal mocks). Real tap projection, surface ledger, adapter and board; the lead
  * half takes its seal from the real prover and kernel over a loopback app.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -401,7 +402,10 @@ describe('what the Root and a prover read', () => {
       verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
       reasonCode: 'public_operation_veto',
     })
-    const line = renderRootOpenWork(rootOpenWorkOf(s.adapter.tally(), null, []), FRESH_OPEN_WORK)
+    const line = renderRootOpenWork(
+      rootOpenWorkOf(s.adapter.tally(), null, [], NO_PROVES),
+      FRESH_OPEN_WORK,
+    )
     assert.match(line, / accessOpen=admin:unjudged unsentParams=query:q,/)
     assert.match(line, / testedBy=query_differential\(query:sort\)/)
     assert.ok(!line.includes('a]; [x'), line)

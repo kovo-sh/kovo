@@ -363,7 +363,8 @@ const KERNEL = {
     | FieldScopeRlsRejectCode
     | TenancyHandleSquatRejectCode
     | TenancyCanaryRejectCode,
-    SharedRejectCode | keyof typeof REFUTED
+    // `effect_policy_open` is the host registry's own code (`host.ts`): the source settles it.
+    SharedRejectCode | 'effect_policy_open' | keyof typeof REFUTED
   >,
   NonRefutedRejectClass
 > &

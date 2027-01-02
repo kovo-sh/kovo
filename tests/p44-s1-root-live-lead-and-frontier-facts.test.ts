@@ -27,7 +27,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost, NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { endsByTask } from './helpers/ends-by-task.ts'
 
@@ -153,6 +153,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   assert.deepEqual(
     next.split('\n').slice(1),
     [
+      NO_PROVES_LINE,
       `[host facts] unproved_served_claims=2 [GET /openapi.json ${OPEN}; GET /api/items/:id ${OPEN}]`,
       '[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_acted=bob)]',
     ],

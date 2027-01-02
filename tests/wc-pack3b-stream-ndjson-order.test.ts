@@ -14,7 +14,6 @@ import {
   isNdjsonMediaType,
   streamHorizonAttestsAbsence,
   streamHorizonOf,
-  streamKindAttestsAbsence,
   type HostTick,
   type StreamHorizon,
 } from '../src/server/core/http/stream-horizon.ts'
@@ -107,8 +106,15 @@ describe('kernel NDJSON body decoder (declared only)', () => {
 
 describe('canonical stream horizon vocabulary', () => {
   const tick = (n: number) => n as HostTick
+  const horizonOfKind = (kind: string): StreamHorizon =>
+    ({
+      kind,
+      linksTruncated: false,
+      trailingFragment: false,
+      settledTick: tick(5),
+    }) as unknown as StreamHorizon
 
-  test('only complete_eof attests absence, by kind or by horizon; transport_error is a cut', () => {
+  test('only complete_eof attests absence, whatever the kind; transport_error is a cut', () => {
     const kinds: readonly StreamHorizon['kind'][] = [
       'complete_eof',
       'idle_window',
@@ -118,7 +124,7 @@ describe('canonical stream horizon vocabulary', () => {
       'transport_error',
     ]
     assert.deepEqual(
-      kinds.filter(k => streamKindAttestsAbsence(k)),
+      kinds.filter(kind => streamHorizonAttestsAbsence(horizonOfKind(kind))),
       ['complete_eof'],
     )
     const reset = streamHorizonOf('transport_error', false, tick(3))
@@ -127,7 +133,7 @@ describe('canonical stream horizon vocabulary', () => {
   })
 
   test('FP: a forged kind or a non-boolean trailing fragment never attests absence', () => {
-    assert.equal(streamKindAttestsAbsence('truncated' as string as StreamHorizon['kind']), false)
+    assert.throws(() => streamHorizonAttestsAbsence(horizonOfKind('truncated')), TypeError)
     const forged = { kind: 'complete_eof', linksTruncated: false, settledTick: tick(5) }
     assert.equal(streamHorizonAttestsAbsence(forged as unknown as StreamHorizon), false)
   })

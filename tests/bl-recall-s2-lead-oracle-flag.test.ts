@@ -1,6 +1,6 @@
 /**
  * A lead's named oracle reaches the worker that proves it as a runnable flag (rung 1, hermetic, `$0`): the brief carries
- * `kovo-run --oracle <id> --dry-run`, the lead's own board line names the id, the Root brief no longer denies the flag,
+ * `kovo-run --oracle <id> --dry-run`, the lead's own board line names the id, the solo Root brief no longer denies the flag,
  * and the text rides `messages[2]` only (`messages[0..1]` stay byte-identical with and without a lead).
  */
 import assert from 'node:assert/strict'
@@ -72,12 +72,15 @@ test('a lead naming no oracle gets no flag', () => {
   assert.doesNotMatch(line, /--oracle|--dry-run|null/)
 })
 
-test('the Root and area worker briefs point at the lead oracle instead of denying the flag', () => {
-  const rootBrief = renderRootBrief({
-    target: `${ORIGIN}/`,
-    maxChildren: 4,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-  })
+test('the solo Root and area worker briefs point at the lead oracle instead of denying the flag', () => {
+  const briefOf = (maxChildren: number): string =>
+    renderRootBrief({
+      ...{ target: `${ORIGIN}/`, maxChildren },
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+  const rootBrief = briefOf(0)
+  // A Root with sub-workers proves nothing itself, so its brief names no flag at all.
+  assert.doesNotMatch(briefOf(4), /no flag|--oracle/)
   assert.doesNotMatch(rootBrief, /no flag/)
   assert.match(rootBrief, /`kovo-run --oracle <id> --dry-run`/)
   assert.match(

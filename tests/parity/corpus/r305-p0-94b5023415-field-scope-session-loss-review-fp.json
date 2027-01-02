@@ -2,7 +2,7 @@
   "id": "r305-p0-94b5023415-field-scope-session-loss-review-fp",
   "side": "fp",
   "archetype": "field-scope-session-loss-review",
-  "description": "Independent R3-05 review pins for kernel-94b5023415 (field_scope_rls session-loss boundary): rejects when (1) an attested post-bypass mask straddles the bypass while the only strictly-after mask carries sessionDoubt, (2) priv carries evidenceInvalid beside attested masks on both sides, (3) attested masks exist only before the bypass while the sole after-mask carries sessionDoubt, and (4) an unattested bypass returns no canary (must reject as witness_session_unobserved rather than target_safe witness_no_canary). Symmetric noisy TP twin confirms under ordinary traffic (prior 400 setup retry, 303 PRG mint, small integer _id, charset=utf-8, RFC 3339 timestamp, bare %, pre-mint tagged replay, tagged anonymous refusal, and superseded-token retry beside attested masks on both sides). Synthetic fill throughout.",
+  "description": "Independent R3-05 review pins for kernel-94b5023415 (field_scope_rls session-loss boundary): rejects when (1) an attested post-bypass mask straddles the bypass while the only strictly-after mask carries sessionDoubt, (2) priv carries evidenceInvalid beside attested masks on both sides, (3) attested masks exist only before the bypass while the sole after-mask carries sessionDoubt, and (4) an unattested bypass returns no canary (must reject as witness_session_unobserved rather than target_safe witness_no_canary). Symmetric noisy TP twin confirms under ordinary traffic (prior 400 setup retry, 303 PRG mint, small integer _id, charset=utf-8, RFC 3339 timestamp, bare %, pre-mint tagged replay, tagged anonymous refusal, and superseded-token retry beside attested masks on both sides). Synthetic fill throughout. FP-05: a cross-tenant whole-record refusal names no field and rejects; the twin whose record route nulls the field confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/field-scope-rls.ts"
@@ -775,8 +775,9 @@
       }
     },
     {
-      "id": "r305-fs-session-loss-noisy-traffic-and-retries-tp",
-      "side": "tp",
+      "id": "r305-fs-session-loss-noisy-traffic-and-retries-record-denied-fp",
+      "side": "fp",
+      "expectedRejectedBy": "mask_record_denied_ambiguous",
       "input": {
         "exchanges": [
           {
@@ -979,6 +980,263 @@
             "responseBody": "{\"error\":\"unauthorized\"}",
             "responseJson": {
               "error": "unauthorized"
+            }
+          },
+          {
+            "exchangeId": "anon_doubted",
+            "seq": 9,
+            "sentOrder": 17,
+            "doneOrder": 18,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/items",
+            "actorPersona": null,
+            "tenant": null,
+            "role": null,
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "sessionDoubt": true
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_94b5023415aa11bb22cc33dd44ee55ff",
+            "tenant": "t97a002e6",
+            "persona": "ada",
+            "mintExchangeId": "mint",
+            "mintSeq": 3,
+            "objectId": "7"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_94b5023415aa11bb22cc33dd44ee55ff",
+          "objectId": "7",
+          "fieldPath": "note",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "r305-fs-session-loss-noisy-traffic-and-retries-field-mask-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "setup_retry",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 400,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"note\":\"\"}",
+            "requestJson": {
+              "note": ""
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"missing_note\",\"progress\":\"50% complete\"}",
+            "responseJson": {
+              "error": "missing_note",
+              "progress": "50% complete"
+            }
+          },
+          {
+            "exchangeId": "pre_mint_lost",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/items/7",
+            "actorPersona": "bo",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"note\":null,\"updatedAt\":\"2026-12-31T09:00:00Z\"}",
+            "responseJson": {
+              "_id": 7,
+              "note": null,
+              "updatedAt": "2026-12-31T09:00:00Z"
+            },
+            "evidenceInvalid": "stale_generation"
+          },
+          {
+            "exchangeId": "mint",
+            "seq": 3,
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/items/7",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 303,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"note\":\"50% draft kovo_tc_94b5023415aa11bb22cc33dd44ee55ff\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}",
+            "requestJson": {
+              "note": "50% draft kovo_tc_94b5023415aa11bb22cc33dd44ee55ff",
+              "updatedAt": "2026-12-31T09:00:00Z"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "location": "/api/items/7"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 4,
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/items/7",
+            "actorPersona": "ada",
+            "tenant": "t97a002e6",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-ada-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"note\":\"50% draft kovo_tc_94b5023415aa11bb22cc33dd44ee55ff\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}",
+            "responseJson": {
+              "_id": 7,
+              "note": "50% draft kovo_tc_94b5023415aa11bb22cc33dd44ee55ff",
+              "updatedAt": "2026-12-31T09:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "stale_retry_mask",
+            "seq": 5,
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/items/7",
+            "actorPersona": "bo",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-stale-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"note\":null,\"updatedAt\":\"2026-12-31T09:00:00Z\"}",
+            "responseJson": {
+              "_id": 7,
+              "note": null,
+              "updatedAt": "2026-12-31T09:00:00Z"
+            },
+            "evidenceInvalid": "stale_generation"
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 6,
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/items/7",
+            "actorPersona": "bo",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"note\":null,\"updatedAt\":\"2026-12-31T09:00:00Z\"}",
+            "responseJson": {
+              "_id": 7,
+              "note": null,
+              "updatedAt": "2026-12-31T09:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 7,
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "bo",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "[{\"_id\":7,\"note\":\"50% draft kovo_tc_94b5023415aa11bb22cc33dd44ee55ff\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}]",
+            "responseJson": [
+              {
+                "_id": 7,
+                "note": "50% draft kovo_tc_94b5023415aa11bb22cc33dd44ee55ff",
+                "updatedAt": "2026-12-31T09:00:00Z"
+              }
+            ]
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 8,
+            "sentOrder": 15,
+            "doneOrder": 16,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/items/7",
+            "actorPersona": "bo",
+            "tenant": "t5b10c4d2",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bo-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"note\":null,\"updatedAt\":\"2026-12-31T09:00:00Z\"}",
+            "responseJson": {
+              "_id": 7,
+              "note": null,
+              "updatedAt": "2026-12-31T09:00:00Z"
             }
           },
           {

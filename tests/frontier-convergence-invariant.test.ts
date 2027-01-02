@@ -3,6 +3,7 @@
  * operation, and whom it did not judge stays a raw fact there. Real prove host, kernel and lab copies over 127.0.0.1, the run's own surface ledger, the
  * list the Root is shown (`unproved_served_claims`) and the run counter `frontier.sealed_still_open`. No verdict is made up.
  */
+import { NO_PROVES } from './helpers/root-surface-host.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -59,7 +60,8 @@ async function scan(t: TestContext, setup: Pick<AuthzLoopbackLab, 'guard' | 'uni
     owed: (operation = REPORT) => {
       const tally = adapter.tally()
       const row = tally.open.find(r => `${r.method} ${r.pathTemplate}` === operation)
-      const claim = rootOpenWorkOf(tally, [], []).unproved_served_claims.get(operation) ?? ''
+      const claim =
+        rootOpenWorkOf(tally, [], [], NO_PROVES).unproved_served_claims.get(operation) ?? ''
       const isListed = /^\([^)]*\bauthz\b/.test(claim)
       assert.equal(row?.outstandingProofFamilies.includes('authz') === true, isListed, claim)
       return {

@@ -36,7 +36,7 @@ const rootRequestBytes = (): number => {
       wireIndex: { path: '' },
     },
   })
-  return estimatedRequestBytes([SESSION_STATIC_HEAD.root, brief, ROOT_SESSION_TOOLS])
+  return estimatedRequestBytes([SESSION_STATIC_HEAD.root_solo, brief, ROOT_SESSION_TOOLS])
 }
 
 const workerRequestBytes = (): number =>
