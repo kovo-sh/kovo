@@ -208,6 +208,9 @@ describe("planStoredSinkArm: the judged view was the writer's own", () => {
     // The script's own credential never rides a replay; a render sends no write.
     assert.deepEqual(plan(SELF, keyed), ['render_as viewer', 'render_as low'])
     assert.equal(plan(OTHER, keyed), 'write_carries_caller_auth_headers')
-    assert.equal(plan(SELF, { ...write, method: 'WS' }), 'write_not_http_replayable')
+    // A socket write is never replayed as HTTP either: its render alone is planned.
+    const socket = { ...write, method: 'WS' }
+    assert.deepEqual(plan(SELF, socket), ['render_as viewer', 'render_as low'])
+    assert.equal(plan(OTHER, socket), 'write_not_http_replayable')
   })
 })

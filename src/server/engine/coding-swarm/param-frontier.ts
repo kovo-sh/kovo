@@ -57,6 +57,17 @@ export interface ProvedParam {
   readonly oracle: string
 }
 
+/** What the settling verdicts on one row say of its inputs. */
+export interface JudgedInputs {
+  /** Each parameter a settling verdict tested and its oracle, once per family that verdict answers. */
+  readonly provedParams: readonly ProvedParam[]
+  /**
+   * The distinct oracles of its settling `input_execution` verdicts, first-seen order, whether or not the host could tell
+   * which parameter one tested (`[]`: none). A round that faulted only its own attempt tried no sink.
+   */
+  readonly triedInputOracles: readonly string[]
+}
+
 /** A declared parameter some `input_execution` verdict tested. */
 export interface TestedParam extends DeclaredParam {
   /** The distinct oracles of those verdicts, first-seen order: every other input sink is still untried on it. */
@@ -69,12 +80,14 @@ export interface TestedParam extends DeclaredParam {
  * a sent name may be data), and `unreadRequests` requests whose names the host could not all read. `declared`: how far the
  * run got on the ones declared; every list empty means a spec or schema declares none beside path ids and credentials. Where
  * only a form or a worker's source reading declares them, the handler may still read others ({@link ParamContract}).
+ * Both carry {@link JudgedInputs.triedInputOracles}: a verdict on an undeclared or unattributed input names no parameter.
  */
 export type ParamKnowledge =
   | {
       readonly kind: 'undeclared'
       readonly sentCount: number
       readonly unreadRequests: number
+      readonly triedInputOracles: readonly string[]
     }
   | {
       readonly kind: 'declared'
@@ -82,6 +95,7 @@ export type ParamKnowledge =
       /** Explored, or proved for other families alone: none has an `input_execution` verdict of its own. */
       readonly exploredOnly: readonly DeclaredParam[]
       readonly tested: readonly TestedParam[]
+      readonly triedInputOracles: readonly string[]
     }
 
 /**
@@ -213,16 +227,17 @@ export class ParamFrontier {
   /**
    * How far the run got on what `declaredBy` (each record that spells the operation) or a form on it declares, for an
    * operation spelled on its origin, whether or not the ledger holds a record of it. An object is named by its fields
-   * alone. A name is reached once a request or a verdict (`proved`) reached it or anything inside it.
+   * alone. A name is reached once a request or a verdict (`provedParams`) reached it or anything inside it.
    */
   coverageOn(
     declaredBy: readonly SurfaceOperationRecord[],
     origin: CanonicalOrigin,
     route: CanonicalOperationKey,
-    proved: readonly ProvedParam[],
+    { provedParams, triedInputOracles }: JudgedInputs,
   ): ParamKnowledge {
     const named = sourceIdentityOf({ origin, ...spelledOperation(route) })
-    if (named.kind === 'rejected') return { kind: 'undeclared', sentCount: 0, unreadRequests: 0 }
+    if (named.kind === 'rejected')
+      return { kind: 'undeclared', sentCount: 0, unreadRequests: 0, triedInputOracles }
     const at = this.ledger.paramsAt(named.identity.key)
     const declared = new Map<string, DeclaredParam>()
     for (const param of [
@@ -242,11 +257,12 @@ export class ParamFrontier {
       const isNoneDeclared = contract.kind === 'authoritative_schema' && contract.read === 'whole'
       if (!isNoneDeclared) {
         const { sentParams, unreadRequests } = at
-        return { kind: 'undeclared', sentCount: sentParams.length, unreadRequests }
+        const sentCount = sentParams.length
+        return { kind: 'undeclared', sentCount, unreadRequests, triedInputOracles }
       }
     }
     const objects = new Set([...declared.keys()].flatMap(key => [...parentsOf(key)]))
-    const stateOf = coverageStateReader(at.sentParams, proved)
+    const stateOf = coverageStateReader(at.sentParams, provedParams)
     const unsent: DeclaredParam[] = []
     const exploredOnly: DeclaredParam[] = []
     const tested: TestedParam[] = []
@@ -277,6 +293,7 @@ export class ParamFrontier {
       unsent: unsent.length === 0 ? NOTHING_UNSENT : { names: unsent, unreadRequests },
       exploredOnly,
       tested,
+      triedInputOracles,
     }
   }
 

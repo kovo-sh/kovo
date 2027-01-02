@@ -228,9 +228,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       "accessOpen?: [{persona, reason: 'unjudged'|'refusal_recorded'|'anonymous_untested'}], handlers: ['path:line'], guardNotes, " +
-      "params: {kind: 'undeclared', sentCount, unreadRequests} | " +
+      "params: {kind: 'undeclared', sentCount, unreadRequests, triedInputOracles: [oracle]} | " +
       "{kind: 'declared', unsent: {names: [{plane, name, sources}], unreadRequests}, " +
-      'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}]}}], ' +
+      'exploredOnly: [{plane, name, sources}], tested: [{plane, name, sources, testedBy: [oracle]}], ' +
+      'triedInputOracles: [oracle]}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, guardNotes, siblingActedPersonas, siblingReadOwners: [{prober, attestedOwner}], ' +
       'handlerFileSiblingsActed: [op]}], unsent_source_reads: [the same fields], ' +
@@ -305,7 +306,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'exploredOnly (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
       'tested (testedBy=query_differential(body:q) there): the oracles whose input_execution prove settled on it, each for its ' +
       'own sink alone, so another input oracle may still confirm there; input_execution stays outstanding until a prove of it ' +
-      'is confirmed on the operation, however many were refuted; unreadRequests: requests there whose ' +
+      'is confirmed on the operation, however many were refuted; triedInputOracles: every oracle whose input_execution ' +
+      'prove settled on the row, also where its input is undeclared or the host cannot tell which; unreadRequests: requests there whose ' +
       'parameter names the host could not all read)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },

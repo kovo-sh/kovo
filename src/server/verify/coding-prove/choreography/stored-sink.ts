@@ -107,7 +107,6 @@ export type StoredSinkDecline =
   | 'write_carries_foreign_seed_marker'
   | 'write_carries_caller_auth_headers'
   | 'write_not_http_replayable'
-  | 'write_has_no_http_status'
   | 'reject_not_rearmable'
 
 export type StoredSinkPlan =
@@ -364,16 +363,14 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
       ? declined('no_distinct_principal')
       : { kind: 'steps', steps: viewers.map(p => ({ kind, persona: p.id })) }
   }
-  // The kernel reads a stored write's HTTP status, and a WebSocket conversation has none: no render could confirm it.
-  const renderPlan = (): StoredSinkPlan =>
-    rodeWebsocket(write) ? declined('write_has_no_http_status') : asPrincipalB('render_as')
   switch (rearm.kind) {
     case 'render_as':
-      return renderPlan()
+      return asPrincipalB('render_as')
     case 'replant_as':
       return guardedReplantPlan(write, personas, rearm.distinct)
     case 'render_then_replant': {
-      const [render, replant] = [renderPlan(), guardedReplantPlan(write, personas, 'attested')]
+      const render = asPrincipalB('render_as')
+      const replant = guardedReplantPlan(write, personas, 'attested')
       if (render.kind === 'declined') return replant
       return replant.kind === 'declined'
         ? render

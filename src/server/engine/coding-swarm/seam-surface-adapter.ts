@@ -540,7 +540,8 @@ export class RunSurfaceAdapter {
         getOnlyPaths,
         wireAnomalies: this.settlement.openOn(operations),
       },
-      paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
+      paramsOf: ({ origin, route }) =>
+        this.params.coverageOn([], origin, route, { provedParams: [], triedInputOracles: [] }),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       tracedSinks: this.tracedSinks(),
       rankOf: this.rankOf,
