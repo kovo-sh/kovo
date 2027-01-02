@@ -97,10 +97,7 @@ const scratchOf = (root: string, sha: string) => ({
 function runAt(root: string, run: GateRun, placement: HealPlacement, via = exec): Ran {
   if (placement.kind === 'unplaced') return lost(run, placement.reason)
   const files = run.files.flatMap(f => ['--file', f])
-  const argv = onPinnedNode(
-    [...GATE_RUNNER, '--json', ...files],
-    PREFER_MISE_NODE[placement.kind],
-  )
+  const argv = onPinnedNode([...GATE_RUNNER, '--json', ...files], PREFER_MISE_NODE[placement.kind])
   const ctx = { exec: via, root, headSha: run.sha, placement }
   const at = (cwd: string) =>
     withHealRunner(ctx, go => ({ out: go(argv, cwd, CI_ONLY_RERUN_TIMEOUT_MS) }))
