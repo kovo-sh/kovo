@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { REMOTE_OWNER_FILE } from '../scripts/lib/node-boot-identity.mts'
 import { remoteWorktreeLifecycle } from '../scripts/lib/pool-remote-run.mts'
 import { REMOTE_TMP_GC_JS } from '../scripts/lib/remote-tmp-gc.mts'
 
@@ -81,6 +82,7 @@ test('the sweep of dead job folders takes its checkout off the list', t => {
   const added = run(join(job, 'wt'), 'remote_worktree add --quiet --detach "$WT" main')
   assert.equal(added.status, 0, added.stderr)
   git('worktree', 'lock', join(job, 'wt'))
+  writeFileSync(join(job, REMOTE_OWNER_FILE), 'an-earlier-boot 1\n')
   const r = spawnSync(process.execPath, ['-e', REMOTE_TMP_GC_JS, '--', root, '0', '-'], {
     encoding: 'utf8',
   })
