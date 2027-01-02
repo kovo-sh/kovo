@@ -67,6 +67,7 @@ async function startChainLoopbackTarget(decoy: 'denied' | 'served'): Promise<Cha
         return reply(200, { token })
       }
       if ((req.method === 'POST' || req.method === 'GET') && path === '/act') {
+        if (req.headers.authorization === undefined) return reply(401, { error: 'unauthenticated' })
         const token = url.searchParams.get('token')
         const ok = decoy === 'served' || (token !== null && issued.includes(token))
         return ok

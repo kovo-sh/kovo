@@ -316,11 +316,12 @@ describe('a value one answer hands to the next request', () => {
     confirms(await prove('vuln', LEAKED))
     const round = asked.slice(0, asked.length / 2)
     const tokens = round.flatMap(line => line.split('export?token=')[1] ?? [])
-    // The last three: the leak asked again, the made-up token, then the fresh one.
-    assert.match(round.at(-3)!, /status$/, asked.join('\n'))
-    assert.ok(!issued.has(tokens.at(-2)!), 'the control sends a token nobody was issued')
+    // The last four: the leak asked again, the made-up token, then the fresh one as a visitor and as alice.
+    assert.match(round.at(-4)!, /status$/, asked.join('\n'))
+    assert.ok(!issued.has(tokens.at(-3)!), 'the control sends a token nobody was issued')
     assert.ok(issued.has(tokens.at(-1)!))
-    for (const sent of tokens.slice(0, -2))
+    assert.equal(tokens.at(-2), tokens.at(-1), 'the visitor holds the real token')
+    for (const sent of tokens.slice(0, -3))
       assert.ok(issued.has(sent), 'no decoy during the script')
   })
 

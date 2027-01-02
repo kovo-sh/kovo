@@ -8,8 +8,13 @@
  *
  * A handoff needs an ablation control, and the kernel credits only one refused BEFORE the terminal. So the host asks again,
  * after the script, as the same senders: the producer (a read only; its fresh value replaces the spent one), the terminal with
- * an unrelated value of the same shape, then the terminal itself. Nothing is ever sent between two hops of the script, and
- * a round that plants a file, a payload or a callback ({@link sendsNoDecoy}) gets no decoy at all.
+ * an unrelated value of the same shape, the terminal as a visitor without an account, then the terminal itself. Nothing is
+ * ever sent between two hops of the script, and a round that plants a file, a payload or a callback ({@link sendsNoDecoy})
+ * gets no decoy at all.
+ *
+ * The visitor carries the real values: a page it opens is public, and the kernel's own public-page rule refuses the chain.
+ * It asks before the terminal, because a single-use value the terminal has spent would refuse the visitor of a public page.
+ * A visitor the target gave no decision (no answer, a throttle, a server error) leaves the chain unsettled.
  *
  * What is no handoff, so nothing is sent for it:
  *   - a value the terminal's own sender was given (its own object, token or link grants it nothing), or the request sent first;
@@ -37,6 +42,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
 import { isHighEntropyBindingToken } from '../../kernel/receipts/composite-terminal-1.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
@@ -44,6 +50,7 @@ import { assertNever } from '../../run-status.ts'
 import { requestSlotsOf } from '../policy-corroboration/decoy-selector-control.ts'
 import { jsonScalarsIn } from '../policy-corroboration/json-scalars.ts'
 import { kisFactOf } from '../replay/kernel-input-snapshot.ts'
+import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { roundAuthJarIdOf } from './prove-auth-jar-transition.ts'
 import { CHAIN_ABLATION_ROLE, synthesizeChainDecoy } from './prove-chain-ablation.ts'
 import { chainCallerClassesOf } from './prove-chain-archetypes.ts'
@@ -62,9 +69,14 @@ import {
 } from './prove-chain-types.ts'
 import { replayRequestOf, type HandleSwap } from './prove-control-replay.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import {
+  dispatchPreparedExchange,
+  prepareExchange,
+  sendAnonControl,
+} from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
+import { isSettledStatus } from './prove-jar-principal-binding.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import { withSettlementPacing } from './prove-rate-limit-probe.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
@@ -73,17 +85,21 @@ import { replayableReadOf } from './prove-replayable-read.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { sentInScriptPhase } from './prove-round-probe.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { noAnswerError } from './prove-transport-error.ts'
 import { withHostSendFailure } from './support/prove-armer-helpers.ts'
 
 /** Live counter: a chain's ablation control was answered before its terminal was asked again. */
 const CHAIN_ABLATION_SENT_COUNTER = 'coding_prove.chain_ablation_sent'
 /** Role tag of the producer and terminal the host asks again: no settlement reads one as an arm of its own. */
 const CHAIN_REPLAY_ROLE = 'chain_replay'
+/** Role tag of the terminal the host asks as a visitor without an account. */
+const CHAIN_VISITOR_ROLE = 'chain_visitor'
 
 /** Host refusals of a handoff the wire does show. */
 type ChainHandoffRefusalCode =
   | 'chain_ablation_unsent'
   | 'chain_ablation_not_denied'
+  | 'chain_visitor_undecided'
   | 'chain_hop_ceiling'
 
 type ChainDue =
@@ -333,7 +349,47 @@ type AblatedChain =
       readonly detail: string
     }
 
-/** Ask the producers, the decoy and the terminal again, in that order, each awaited before the next (module doc). */
+/**
+ * The terminal's request headers as a visitor sends them: the sender's credentials gone, every handed-on value kept (the
+ * credential strip goes by header name, and an `x-token` may be the very header that carries one).
+ */
+function visitorHeadersOf(
+  core: ProveHostCore,
+  terminal: RecordedProveExchange,
+  values: readonly string[],
+): Readonly<Record<string, string>> {
+  const { headers } = probeAnonReplayHeaders(core, terminal)
+  const kept = new Set(Object.keys(headers).map(name => name.toLowerCase()))
+  const carriers = Object.entries(terminal.rawRequestHeaders).filter(
+    ([name, text]) =>
+      !kept.has(name.toLowerCase()) &&
+      !isNoCapabilityHeader(name.toLowerCase()) &&
+      values.some(v => text.includes(v) || text.includes(encodeURIComponent(v))),
+  )
+  return { ...headers, ...Object.fromEntries(carriers) }
+}
+
+/**
+ * Asks the terminal once with the real values as a visitor without an account, on a cookie jar of its own (the script may
+ * have signed in on the anonymous one). Its answer is on the record for the kernel; returned is why there is none, or `null`.
+ */
+async function askAsVisitor(
+  core: ProveHostCore,
+  state: RoundState,
+  terminal: RecordedProveExchange,
+  real: readonly HandleSwap[],
+): Promise<string | null> {
+  const sent = real.map(([was]) => was)
+  const asVisitor = { ...terminal, rawRequestHeaders: visitorHeadersOf(core, terminal, sent) }
+  const request = { ...replayRequestOf(asVisitor, valueSwaps(real)), role: CHAIN_VISITOR_ROLE }
+  const visitor = await withHostSendFailure(async () =>
+    unwrapOrThrow(await sendAnonControl(core, state, request, 'absent'), noAnswerError),
+  )
+  if (visitor.kind === 'failed') return visitor.code
+  return isSettledStatus(visitor.value.status) ? null : `HTTP ${visitor.value.status}`
+}
+
+/** Ask the producers, the decoy, the visitor and the terminal again, in that order, each awaited before the next (module doc). */
 async function ablateHandoffs(
   core: ProveHostCore,
   state: RoundState,
@@ -400,11 +456,18 @@ async function ablateHandoffs(
       code: 'chain_ablation_not_denied',
       detail: `an unrelated value answered HTTP ${decoy.status}, which refuses nobody`,
     }
-  const consumer = await ask(
-    terminal,
-    live.map(({ was, now }) => [was, now.value] as const),
-    CHAIN_REPLAY_ROLE,
-  )
+  const real = live.map(({ was, now }): HandleSwap => [was, now.value])
+  // A decoy that was served refutes the chain by itself: the visitor would add nothing.
+  const undecided = isHttp2xx(decoy.status) ? null : await askAsVisitor(core, state, terminal, real)
+  if (undecided !== null)
+    return {
+      kind: 'refused',
+      code: 'chain_visitor_undecided',
+      detail:
+        `the host asked for the last page without an account and got no usable answer: ${undecided}; the page may be ` +
+        'open to everybody, so run the proof again',
+    }
+  const consumer = await ask(terminal, real, CHAIN_REPLAY_ROLE)
   const ablation = mintExchangeId(decoy.exchangeId)
   const edges = live.map(({ now }): ChainEdge => ({ ...now, consumer, ablation }))
   const [head, ...hops] = [...new Set(edges.map(e => e.producer))].sort((a, b) => a.seq - b.seq)
