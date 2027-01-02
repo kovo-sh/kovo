@@ -12,6 +12,7 @@ import {
   MIN_EXPLICIT_CONTEXT_WINDOW,
 } from '../../provider-runtime-policy.ts'
 import { redact } from '../../redact.ts'
+import { providerKeyHeader } from './provider-key-header.ts'
 import { providerEgressGet } from './provider.ts'
 
 /** Smallest live / catalog window accepted as real (smaller values are treated as absent). */
@@ -70,17 +71,12 @@ export function catalogAuthHeaders(
   target: Pick<ContextWindowTarget, 'endpoint' | 'protocol' | 'key'>,
 ): Record<string, string> {
   if (!target.key) return { accept: 'application/json' }
-  if (
-    target.protocol === 'messages' &&
-    new URL(target.endpoint).origin !== 'https://openrouter.ai'
-  ) {
-    return {
-      accept: 'application/json',
-      'x-api-key': target.key,
-      'anthropic-version': '2023-06-01',
-    }
+  const { name, value } = providerKeyHeader(target)
+  return {
+    accept: 'application/json',
+    [name]: value,
+    ...(name === 'x-api-key' ? { 'anthropic-version': '2023-06-01' } : {}),
   }
-  return { accept: 'application/json', authorization: 'Bearer ' + target.key }
 }
 
 async function probeLiveModelsEndpoint(target: ContextWindowTarget): Promise<LiveProbe> {

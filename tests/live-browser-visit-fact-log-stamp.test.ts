@@ -1,7 +1,8 @@
 /**
  * Live seam rendered-visit sink contract: every brokered `kovo.browser` hop lands in the run's ONE host fact log, so
  * the attested browser ledger feed receives a real host `factLogSeq` on the same timeline as broker probes. A hop
- * whose request-body projection is absent or clipped is never a host fact and is dropped (counted) from the ledger.
+ * whose request-body projection is absent or clipped is a host fact with an unread body, and is dropped (counted) from
+ * the ledger.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -9,6 +10,7 @@ import { test } from 'node:test'
 import { openBrowserHopDispatch } from '../src/server/boundary/browser/wire-tap-dispatch-span.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { observedCustodyText } from '../src/server/core/http/body-observation.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
 import { isFactResponseBinary } from '../src/server/verify/fact-response-custody.ts'
@@ -101,7 +103,7 @@ test('rendered visits are host fact-log stamped and reach the role-denial ledger
   assert.equal(ledger.pairsRecorded, 1)
 })
 
-test('a hop with an absent or clipped request-body projection is never a host fact (dropped, counted)', () => {
+test('a hop with an absent or clipped request body is a host fact marked unread (dropped, counted)', () => {
   const factLog = new HostFactLog()
   const ledger = new LiveRoleDenialLedger({})
   let n = 0
@@ -118,13 +120,19 @@ test('a hop with an absent or clipped request-body projection is never a host fa
     tapped(
       visit('viewer', 403, {
         method: 'POST',
-        reqBody: { text: 'a', wireBytes: 9, truncated: true },
+        reqBody: { text: 'a', wireBytes: 9, truncated: true, wireSha256: 'ab'.repeat(32) },
       }),
     ),
     null,
   )
-  assert.equal(factLog.getExchange(absent), undefined)
-  assert.equal(factLog.getExchange(clipped), undefined)
+  const bodyOf = (id: string) => factLog.getExchange(id)?.rawRequestBody
+  assert.equal(bodyOf(clipped), `[binary sha256:${'ab'.repeat(32)} bytes:9]`)
+  for (const id of [absent, clipped]) {
+    const body = bodyOf(id)
+    assert.ok(typeof body === 'string', 'recorded, and never as "no body sent"')
+    assert.equal(observedCustodyText(body), null, 'its readers take the body as unread')
+  }
+  assert.equal(ledger.pairsRecorded, 0)
   assert.equal(recorder.dropped, 2)
   // Anonymous visits are recorded as host facts but never ledger evidence (neither fed nor counted).
   const anon = recorder.record(

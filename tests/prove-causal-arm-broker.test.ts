@@ -224,6 +224,105 @@ describe('armForeignTenantPeerControl', () => {
     assert.deepEqual(unattested, { ok: false, reason: 'prober_tenant_unattested' })
   })
 
+  describe('a recorded denial counts only from a peer the host could pick itself', () => {
+    const ranked = (id: string, tenant: string, role: string): CodingProvePersonaInfo => ({
+      ...persona(id, tenant),
+      role,
+    })
+    const ROSTER: readonly CodingProvePersonaInfo[] = [
+      ranked('owner', 't-a', 'admin'),
+      ranked('attacker', 't-b', 'admin'),
+      ranked('admin-c', 't-c', 'admin'),
+    ]
+    const arm = (
+      ineligible: CodingProvePersonaInfo,
+      recorded: readonly RecordedProveExchange[],
+      hostPeerStatus: number,
+      probe = PROBE,
+    ) => {
+      const calls: string[] = []
+      const deps: ForeignPeerReplayPort = {
+        personaMap: new Map([...ROSTER, ineligible].map(p => [p.id, p])),
+        replayAsPersona: async id => {
+          calls.push(id)
+          return ok(exchange('ex-replay', 9, id, hostPeerStatus))
+        },
+      }
+      const input = { ...baseInput([CREATE, probe, ...recorded]), probe }
+      return armForeignTenantPeerControl(deps, input).then(outcome => ({ outcome, calls }))
+    }
+    const INELIGIBLE = [
+      ['lower-ranked member', ranked('member-c', 't-c', 'member')],
+      ['recon_only seat', { ...ranked('recon-c', 't-c', 'admin'), custody: 'recon_only' }],
+      ['platform-scope', { ...ranked('platform-c', 't-c', 'admin'), platformScope: true }],
+    ] as const satisfies readonly (readonly [string, CodingProvePersonaInfo])[]
+
+    for (const [name, peer] of INELIGIBLE) {
+      test(`FP: a ${name} 403 never hides the served equal-rank peer`, async () => {
+        const { outcome, calls } = await arm(peer, [exchange('ex-gate', 3, peer.id, 403)], 200)
+        assert.deepEqual(calls, ['admin-c'])
+        assert.deepEqual(outcome, {
+          ok: false,
+          reason: 'peer_not_denied',
+          peerPersona: 'admin-c',
+          status: 200,
+          exchangeId: 'ex-replay',
+        })
+      })
+
+      test(`TP twin: beside a ${name} 403 the denied equal-rank peer still arms`, async () => {
+        const gate = exchange('ex-gate', 3, peer.id, 403)
+        const replayed = await arm(peer, [gate], 403)
+        assert.ok(replayed.outcome.ok && replayed.outcome.source === 'replayed')
+        const own = exchange('ex-admin', 4, 'admin-c', 403)
+        const { outcome, calls } = await arm(peer, [gate, own], 200)
+        assert.deepEqual(calls, [])
+        assert.ok(outcome.ok && outcome.source === 'recorded')
+        assert.equal(outcome.exchangeId, 'ex-admin')
+      })
+
+      test(`FP: a served ${name} still voids the control`, async () => {
+        const recorded = [
+          exchange('ex-admin', 3, 'admin-c', 403),
+          exchange('ex-srv', 4, peer.id, 200),
+        ]
+        const { outcome } = await arm(peer, recorded, 403)
+        assert.equal(outcome.ok ? null : outcome.reason, 'peer_not_denied')
+      })
+    }
+
+    test('FP: a lower-ranked CONTROL_FIRST denial of an unsafe probe is never cited', async () => {
+      const member = ranked('member-c', 't-c', 'member')
+      const control = {
+        ...exchange('ex-gate', 2, member.id, 403),
+        method: 'POST',
+        roleTag: 'control' as const,
+      }
+      const probe = { ...exchange('ex-probe', 3, 'attacker', 200), method: 'POST' }
+      const { outcome, calls } = await arm(member, [control], 403, probe)
+      assert.deepEqual(calls, [])
+      assert.deepEqual(outcome, { ok: false, reason: 'control_first_peer_missing' })
+    })
+
+    test('a platform-scope prober: a recorded outsider denial reaches the kernel, never a replay', async () => {
+      const platform = { ...ranked('attacker', 't-b', 'admin'), platformScope: true }
+      const own = exchange('ex-admin', 3, 'admin-c', 403)
+      const recorded = await arm(platform, [own], 403)
+      assert.ok(recorded.outcome.ok && recorded.outcome.source === 'recorded')
+      const none = await arm(platform, [], 403)
+      assert.deepEqual(none.outcome, { ok: false, reason: 'no_foreign_tenant_persona' })
+      assert.deepEqual([...recorded.calls, ...none.calls], [])
+    })
+
+    test('a recorded higher-ranked or undeclared-role denial is still reused', async () => {
+      for (const peer of [ranked('owner-c', 't-c', 'owner'), persona('plain-c', 't-c')]) {
+        const { outcome, calls } = await arm(peer, [exchange('ex-peer', 3, peer.id, 404)], 200)
+        assert.deepEqual(calls, [])
+        assert.ok(outcome.ok && outcome.source === 'recorded')
+      }
+    })
+  })
+
   test('the armed control discharges a served cross_tenant probe in the kernel', async () => {
     const { deps } = port(id => exchange('ex-peer', 3, id, 403))
     const r = await armForeignTenantPeerControl(deps, baseInput([CREATE, PROBE]))
