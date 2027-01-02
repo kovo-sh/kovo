@@ -726,15 +726,16 @@ export function evaluateStepUpFactorBypass(
   const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
   const mint = chain?.factorMint?.mint
   const guarded = 'guardedFactorless' in input ? input.guardedFactorless : null
-  const cited = [...extra, ...(mint ? [mint] : []), ...(guarded ? [guarded] : [])]
-  const all = [before, wrong, unauth, probe, after, ...cited]
+  const cited = [before, wrong, unauth, probe, after, ...extra, ...(mint ? [mint] : [])]
+  const all = [...cited, ...(guarded ? [guarded] : [])]
   const av = sealArms([...all, ...(Array.isArray(input.transcript) ? input.transcript : [])])
   // C60-S5: a denied control still in flight when `before` read could commit the effect the probe is credited with.
   if (!av || ![wrong, unauth].every(c => H.spanPrecedes(c, before)) || !av.precedes(before, probe))
     return fail('ordering')
   if (!av.precedes(probe, after)) return fail('ordering')
   const start = login ? login.enrollmentWitness! : before
-  const mid = H.windowMutation(input.transcript, all, start, after, all.some(H.isSpanned))
+  // R3-05: `guarded` is another action, so like any other write it may not run between the two reads, refused or not.
+  const mid = H.windowMutation(input.transcript, cited, start, after, cited.some(H.isSpanned))
   if (mid) return H.midFail(fail, mid)
   const ids = { probe: probe.exchangeId, before: before.exchangeId, after: after.exchangeId }
   const ev = { ...ids, effect: input.effect }

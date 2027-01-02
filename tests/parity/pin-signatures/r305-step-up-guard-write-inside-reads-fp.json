@@ -1,0 +1,4 @@
+{
+  "id": "r305-step-up-guard-write-inside-reads-fp",
+  "signature": "protocol_state/step_up_bypass_intervening_mutation"
+}
