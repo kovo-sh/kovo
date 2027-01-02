@@ -18,13 +18,13 @@ import type { Assignment, Run, Store } from '../../store.ts'
 import { shownRunError } from '../run-secrets.ts'
 import {
   emitPreconditionUnmet,
-  noteLifecycleWarning,
   recordPhase0TransportDead,
   type Active,
   type CoordinatorTask,
   type ExecReconPlannerHost,
   type PlannerRunState,
 } from './exec-recon-planner-state.ts'
+import { noteLifecycleWarning } from './lifecycle-warning.ts'
 
 type Phase0Grant = Pick<ReturnType<ExecReconPlannerHost['buildGrant']>, 'grant' | 'secrets'>
 /** Assignment/grant context `runStandalonePhase0` lends Phase-0 so it runs inside its threat-model worker. */

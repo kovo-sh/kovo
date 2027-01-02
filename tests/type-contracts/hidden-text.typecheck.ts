@@ -9,7 +9,7 @@ import type {
   HiddenText,
   hideSecrets,
 } from '../../src/server/core/redact/hidden-text.ts'
-import type { noteLifecycleWarning } from '../../src/server/orchestration/planner/exec-recon-planner-state.ts'
+import type { noteLifecycleWarning } from '../../src/server/orchestration/planner/lifecycle-warning.ts'
 import type { recordVerificationOrRetestFailure } from '../../src/server/run-actor.ts'
 import type { agentTurn, UnansweredTurn } from '../../src/server/runtime/agent/agent-session.ts'
 import type { DbSession } from '../../src/server/storage/store-session-types.ts'

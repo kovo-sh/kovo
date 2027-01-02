@@ -145,27 +145,3 @@ export function recordPhase0TransportDead(
 export function transportDeadOrigins(state: PlannerRunState, runId: string): V9PriorQuarantine[] {
   return [...(state.transportDead.get(runId)?.values() ?? [])]
 }
-
-/** Emit structured warning telemetry for non-fatal planner lifecycle failures (never silent catch). */
-export function noteLifecycleWarning(
-  storage: Store,
-  runId: string,
-  hook: string,
-  reason: HiddenText,
-  extra: Record<string, unknown> = {},
-): void {
-  try {
-    storage.event(
-      runId,
-      'planner.lifecycle_warning',
-      `Planner lifecycle hook "${hook}" failed: ${reason}`,
-      {
-        hook,
-        error: reason,
-        ...extra,
-      },
-    )
-  } catch {
-    /* run may already be deleted */
-  }
-}
