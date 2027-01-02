@@ -1,12 +1,13 @@
 /**
  * Single authoritative secret-path classifier for repository / workspace files: a path is withheld when any segment
  * names a credential-store dot-directory (`.git` — so `.git/config` remote credentials — `.ssh`, cloud / orchestration
- * CLI config dirs), when the leaf is a secret-bearing file (`.env*`, private keys and key stores, `.netrc`, client
- * credential files), or when a directory named like a credential (`credentials/`, `aws-credentials/`) holds it and it is
- * not program source: a first-party `src/credentials/service.ts` module is read like any other. Lives in `core/fs` so
- * every layer that reads repo files (`discovery` snapshot walk, `verify` repo reads, `engine` source tools, sandbox
- * `/repos` mounts via `isSensitiveRepoPath`) shares one definition; the `ScopedRepoPath` jail (`scoped-path.ts`)
- * receives it as its `isSecretPath` policy. Malformed paths (`..` segments, NUL bytes) fail closed as secret.
+ * CLI config dirs), when the leaf is a secret-bearing file (`.env*`, `*.env`, private keys and key stores, Terraform
+ * state and variable values, `.netrc`, client credential files), or when a directory named like a credential
+ * (`credentials/`, `aws-credentials/`) holds it and it is not program source: a first-party
+ * `src/credentials/service.ts` module is read like any other. Lives in `core/fs` so every layer that reads repo files
+ * (`discovery` snapshot walk, `verify` repo reads, `engine` source tools, sandbox `/repos` mounts via
+ * `isSensitiveRepoPath`) shares one definition; the `ScopedRepoPath` jail (`scoped-path.ts`) receives it as its
+ * `isSecretPath` policy. Malformed paths (`..` segments, NUL bytes) fail closed as secret.
  */
 import { extname } from 'node:path'
 import { isSourceCodeExtension, tableHas } from './source-code-extensions.ts'
@@ -23,6 +24,12 @@ const SECRET_EXTENSIONS: Readonly<Record<string, true>> = {
   '.kdbx': true,
   '.ppk': true,
   '.token': true,
+  '.p8': true,
+  // `prod.env`, `config/production.env`: the same live values as `.env.production`.
+  '.env': true,
+  // Terraform state and variable values hold provider keys and database passwords in plain text.
+  '.tfstate': true,
+  '.tfvars': true,
 }
 
 const SECRET_EXACT_BASENAMES: Readonly<Record<string, true>> = {
@@ -115,6 +122,8 @@ const CREDENTIAL_FILE_EXTENSIONS: Readonly<Record<string, true>> = {
 const CREDENTIAL_STEM = 'credentials'
 /** Leaf suffixes that always name a secret file (`app.credentials`, `db.secret`, `prod.secrets`). */
 const SECRET_LEAF_SUFFIXES = ['.credentials', '.secret', '.secrets'] as const
+/** The JSON spelling of a Terraform variable-values file (`prod.auto.tfvars.json`); `*.tfvars.example` stays readable. */
+const TERRAFORM_JSON_VALUES_SUFFIX = '.tfvars.json'
 /** SSH identity key algorithms (`id_rsa`, `id_ed25519`, ...). */
 const SSH_IDENTITY_ALGORITHMS: Readonly<Record<string, true>> = {
   rsa: true,
@@ -158,6 +167,11 @@ function isSshIdentityBase(base: string): boolean {
   return false
 }
 
+/** Terraform files whose last extension hides them: JSON values, and state backups (`x.tfstate.backup`, `x.tfstate.17.backup`). */
+const isTerraformSecretBase = (base: string): boolean =>
+  base.endsWith(TERRAFORM_JSON_VALUES_SUFFIX) ||
+  (base.endsWith('.backup') && base.includes('.tfstate.'))
+
 /** A lowercased name that is exactly a known secret file (`.env`, `.env.local`, `.npmrc`, `secrets.json`, ...). */
 const isExactSecretName = (base: string): boolean =>
   base !== '.env.example' && (base.startsWith('.env.') || tableHas(SECRET_EXACT_BASENAMES, base))
@@ -186,7 +200,9 @@ function secretLeafCause(base: string): WithheldCause | null {
   if (isExactSecretName(base)) return 'secret_filename'
   // `extname('.token')` is empty, so a bare dotfile is looked up whole.
   if (tableHas(SECRET_EXTENSIONS, extname(base) || base)) return 'secret_extension'
-  return isSshIdentityBase(base) || isCredentialFileBase(base) ? 'secret_filename' : null
+  return isSshIdentityBase(base) || isCredentialFileBase(base) || isTerraformSecretBase(base)
+    ? 'secret_filename'
+    : null
 }
 
 /** Custody of one FILE by its workspace-relative path (either separator; `''`, the root, is admitted). */

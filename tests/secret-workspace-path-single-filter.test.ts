@@ -23,6 +23,8 @@ import {
   REPO_EXEC_TOOLCHAINS,
   stageLockfilesOnly,
 } from '../src/server/remediation/repo-exec-policy.ts'
+import { loadJailedSourceLines } from '../src/server/engine/source-tools.ts'
+import { stageReadableReposTree } from '../src/server/runtime/sandbox/worker-backend.ts'
 
 const FORMERLY_LEAKED = [
   'secrets.yaml',
@@ -31,9 +33,29 @@ const FORMERLY_LEAKED = [
   '.envrc',
   '.pgpass',
   '.my.cnf',
+  'terraform.tfstate',
+  'terraform.tfstate.backup',
+  'terraform.tfstate.1700000000.backup',
+  'prod.tfvars',
+  'prod.auto.tfvars.json',
+  'production.env',
+  'AuthKey_ABC123.p8',
 ]
 const WITHHELD = [...FORMERLY_LEAKED, ...FORMERLY_LEAKED.map(name => `deploy/${name}`)]
-const READABLE = ['src/app.ts', 'config/settings.yaml', 'pyproject.toml', '.env.example']
+/** First-party Terraform text next to the withheld state and values. */
+const TERRAFORM_SOURCE = [
+  'infra/main.tf',
+  'infra/prod.tfvars.example',
+  'src/parse.tfstate.ts',
+  'src/env.ts',
+]
+const READABLE = [
+  'src/app.ts',
+  'config/settings.yaml',
+  'pyproject.toml',
+  '.env.example',
+  ...TERRAFORM_SOURCE,
+]
 const BODY = 'canary = 1\n'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-single-secret-filter-'))
@@ -71,6 +93,20 @@ test('author read and the repo jail refuse every canonical secret and still read
   for (const rel of READABLE) {
     assert.equal((await authorRead(rel)).content, BODY, rel)
     assert.deepEqual(safeReadRepoFile(repo, hostParsedRepoRelPath(rel)), ok(BODY), rel)
+  }
+})
+
+test('the engine source read and the sandbox /repos mount hold no secret file', () => {
+  const mount = join(root, 'repos-mount')
+  stageReadableReposTree(repo, mount)
+  for (const rel of WITHHELD) {
+    const read = loadJailedSourceLines(repo, rel)
+    assert.equal(read.ok ? '' : read.errorCode, 'SECRET_PATH', rel)
+    assert.equal(existsSync(join(mount, rel)), false, rel)
+  }
+  for (const rel of READABLE) {
+    assert.equal(loadJailedSourceLines(repo, rel).ok, true, rel)
+    assert.equal(existsSync(join(mount, rel)), true, rel)
   }
 })
 
