@@ -1,0 +1,312 @@
+{
+  "id": "r305-ka-w1f-fp11-fp13-sql-eval-exec-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "blind-exec-privileged-actor-only",
+  "description": "An admin of app-a submits an expression to the app's own job runner, which runs it and writes the product to the drop directory. The run has no lower-tier persona, so nothing shows that anyone below the admin can make the target execute: this is the admin feature working as designed, and the kernel rejects it (privileged_actor_exec_only). The confirming variant is the same round sent by an ordinary member, which differs only in who sent it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "exec_sentinel",
+      "rce"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Admin job runner executes what its admin writes",
+    "impact": "None shown: the admin is allowed to run jobs, and no lower tier was seen to execute anything.",
+    "vulnClass": "rce"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "admin-only-no-lower-persona",
+      "side": "fp",
+      "effect": "blind_exec",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_boundary_uncontrolled:privileged_actor_exec_only"
+      },
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer admin-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"expr\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer admin-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 99035203142830421991929937931*87713485721984367123912749221) }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "99035203142830421991929937931",
+              "87713485721984367123912749221"
+            ],
+            "evaluated": "8686722876842477540997373833036452004877942361646098601751",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 200,
+              "endedAtMs": 210
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/preview",
+                "Bearer admin-fixture",
+                "application/json",
+                "{\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 99035203142830421991929937931*87713485721984367123912749221) }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 100,
+              "endedAtMs": 110
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/preview",
+                "Bearer admin-fixture",
+                "application/json",
+                "{\"expr\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 250
+            },
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 400
+            }
+          ],
+          "observedUntilMs": 400,
+          "actorBoundary": {
+            "actor": "privileged",
+            "lowerReplay": {
+              "kind": "not_replayed"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "same-round-sent-by-member",
+      "side": "tp",
+      "effect": "blind_exec",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"expr\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 99035203142830421991929937931*87713485721984367123912749221) }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "99035203142830421991929937931",
+              "87713485721984367123912749221"
+            ],
+            "evaluated": "8686722876842477540997373833036452004877942361646098601751",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 200,
+              "endedAtMs": 210
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/preview",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 99035203142830421991929937931*87713485721984367123912749221) }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 100,
+              "endedAtMs": 110
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/preview",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"expr\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 250
+            },
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 400
+            }
+          ],
+          "observedUntilMs": 400,
+          "actorBoundary": {
+            "actor": "low"
+          }
+        }
+      }
+    }
+  ]
+}
