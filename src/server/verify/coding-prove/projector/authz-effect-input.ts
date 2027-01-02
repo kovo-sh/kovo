@@ -15,6 +15,7 @@ import type {
 } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { FramingDeltaKind, RoundScopeClaim } from '../../../kernel/authz/types.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
+import { redirectsWrite } from '../../../kernel/authz/universe-isolation.ts'
 import type { DbRowDiffBracket, HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
 import type { ProberIdentityAttestation } from '../../../kernel/causal/run-grant-custody-input.ts'
 import { typedEnvelopeDenial } from '../../../kernel/support/anti-abuse-envelope.ts'
@@ -42,9 +43,14 @@ const sends = ({ ex }: SealedSighting, canary: string): boolean =>
 const shows = ({ ex }: SealedSighting, canary: string): boolean =>
   carriesCanaryBytes(ex.responseBody, canary)
 
-/** Whether the app granted `h`: a `2xx` that is no typed refusal (GraphQL refuses inside an HTTP 200). */
-const granted = ({ view }: AttestedRound, h: SealedSighting): boolean =>
-  served(h) && !typedEnvelopeDenial(view, h.at.ref)
+/**
+ * Whether the app granted `h`: a `2xx` that is no typed refusal (GraphQL refuses inside an HTTP 200). In a write round a
+ * form's redirect grants too, as the isolation core reads it (`redirectsWrite`: never a login bounce).
+ */
+const granted = ({ view, isRead, probe }: AttestedRound, h: SealedSighting): boolean =>
+  served(h)
+    ? !typedEnvelopeDenial(view, h.at.ref)
+    : !isRead(probe) && redirectsWrite(view, h.at.ref, h.at.request.target)
 
 /** The owner's first write of each canary `shownIn` shows (`null`: of every canary), in host order. */
 function plantsOf(

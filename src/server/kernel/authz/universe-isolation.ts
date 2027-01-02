@@ -7,18 +7,21 @@
  *     first showed each swapped-in atom in the owner's plant or locator response. A share token or PIN minted anywhere
  *     else is an extra slot or an unborn atom, however short it is.
  * It confirms nothing alone: the effect and scope cores judge the arms named here, and a round open to the prober by
- * design is isolated too. The control must send the probe's own write value (a differing one is no address atom).
+ * design is isolated too. The control must send the probe's own write value (a differing one is no address atom), and was
+ * served `2xx`; beside a write effect, which the owner's read or the DB shows, a form's redirect serves too (`redirectsWrite`).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import {
+  exchangeIsPostRedirectGet,
   foldStatus,
   outcomeIsDeniedOrNotFound,
   outcomeIsOk,
   outcomeIsRedirect,
   outcomeIsWholeOk,
+  returnToRedirectResidue,
 } from '../../protocol/wire-outcome.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -272,6 +275,46 @@ function keepsRoundClosed(hop: UnlistedForkHopClass): boolean {
   }
 }
 
+/**
+ * Whether `ref` is a decoded write answered by a same-origin Post/Redirect/Get `302` / `303`, never a login bounce: no
+ * sign-in or identity-provider target, no page carrying the request back to retry, no Server Action redirect beside it. It
+ * never proves the write landed.
+ */
+export function redirectsWrite(view: EvidenceView, ref: Ref, pathAndQuery: string): boolean {
+  const operation = view.decodedOperation(ref)
+  if (!operation.ok || operation.value.isReadOperation) return false
+  const locations = view.wireHeaders(ref, 'response', 'location')
+  const actions = view.wireHeaders(ref, 'response', 'x-action-redirect')
+  if ('kind' in locations || 'kind' in actions) return false
+  if (locations.length !== 1 || actions.length !== 0) return false
+  const location = view.read(locations[0]!)
+  const answer = {
+    status: view.read(view.status(ref)),
+    origin: operation.value.key.origin,
+    pathAndQuery,
+    responseHeaders: { location },
+  }
+  const isPrg = isSingleLocationUri(location) && exchangeIsPostRedirectGet(answer)
+  return isPrg && returnToRedirectResidue(answer) === null
+}
+
+/** Whether the prober's own control was served: `2xx`, or a form's redirect when the effect is no reading of a response. */
+function controlServed(
+  { view, effect }: UniverseIsolationInput,
+  { ref, request }: SightingExchange,
+): boolean {
+  if (outcomeIsOk(foldStatus(view.read(view.status(ref))))) return true
+  switch (effect.kind) {
+    case 'canary_disclosure':
+      return false
+    case 'wire_readback_delta':
+    case 'db_row_diff':
+      return redirectsWrite(view, ref, request.target)
+    default:
+      return assertNever(effect)
+  }
+}
+
 const refuse = (code: UniverseIsolationRejectCode): UniverseIsolationResult =>
   Object.freeze({ kind: 'refused', code })
 
@@ -310,7 +353,7 @@ export function evaluateUniverseIsolation(
     owner !== null && owner !== prober && locator.principal === owner,
     control.principal === prober && binds(probeRef, control.ref, 'principal'),
     binds(probeRef, ownerPlantRef, 'origin') && !binds(probeRef, ownerPlantRef, 'principal'),
-    outcomeIsOk(status(control.ref)) && view.order(ownerPlantRef, probeRef) === 'before',
+    controlServed(input, control) && view.order(ownerPlantRef, probeRef) === 'before',
   ]
   if (prober === null || bound.includes(false)) return refuse('round_arms_unbound')
 
