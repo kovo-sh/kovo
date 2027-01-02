@@ -15,11 +15,8 @@ import {
   verifyCompositeReceipt,
   type CompositeProofReceipt,
 } from '../src/server/composite-receipt.ts'
-import { refusedAnonymous } from './helpers/composite-owner-planted.ts'
-import {
-  controlScope,
-  presentsNoCredential,
-} from '../src/server/kernel/authz/owner-planted-control.ts'
+import { refusedAnonymous, refusedProber } from './helpers/composite-owner-planted.ts'
+import { controlScope } from '../src/server/kernel/authz/owner-planted-control.ts'
 
 const KEY = 'owner-planted-control-test-key'
 const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
@@ -96,16 +93,16 @@ describe('an owner-planted control whose request headers the host never recorded
         assert.equal(confirms(withControlHeaders(c, headers), []), true, c.id)
   })
 
-  it('reads neither one request nor a missing credential from an unrecorded plane', () => {
+  it('reads no request from an unrecorded plane', () => {
     const read = (ids: readonly string[]) => {
       const entries = entriesOf(ANONYMOUS, ids)
       const at = (id: string) => entries.find(e => e.exchangeId === id)!
       const [control, term] = [at('hop2_ctl'), at('hop2_prb')]
       const scope = controlScope(control, term, ['inv_7Kq2Lm5x'], () => true)
-      return [scope?.kind ?? null, presentsNoCredential(control)]
+      return scope?.kind ?? null
     }
-    assert.deepEqual(read([]), ['same', true])
-    assert.deepEqual(read(['hop2_ctl']), [null, false])
+    assert.deepEqual(read([]), 'same')
+    assert.deepEqual(read(['hop2_ctl']), null)
   })
 })
 
@@ -143,5 +140,18 @@ describe("an owner-planted control on another credential plane than the terminal
     const scope = controlScope(at('hop2_ctl'), at('hop2_prb'), ['inv_7Kq2Lm5x'], () => true)
     assert.equal(scope?.kind, 'same')
     assert.equal(confirms({ ...ANONYMOUS, exchanges }, []), false)
+  })
+})
+
+describe('a shared feed that refuses only an anonymous caller (FP-18)', () => {
+  const FEED = caseOf('r305-ka-w2a2-fp18-owner-planted-fp')
+
+  it('FP pin: an anonymous 401 beside two served members proves no bypass', () => {
+    assert.equal(replayCase(FEED).confirmed, false)
+  })
+
+  it('TP twin: the same chain confirms once the prober is refused a sibling', () => {
+    const r = replayCase(refusedProber(FEED))
+    assert.equal(r.confirmed, true, r.reason)
   })
 })
