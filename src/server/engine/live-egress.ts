@@ -298,7 +298,10 @@ export function toBrokerRequest(
   req: V9EngineHttpRequest,
   onRaw: (raw: RawResponseCapture) => void,
   timeoutMs?: number,
-): { brokerReq: BrokerHttpRequest & { readonly assignmentId: BrokerAssignmentId }; usePersona: boolean } {
+): {
+  brokerReq: BrokerHttpRequest & { readonly assignmentId: BrokerAssignmentId }
+  usePersona: boolean
+} {
   const persona = req.principalId ? e.grant.personas?.get(req.principalId) : undefined
   const usePersona = Boolean(req.principalId && persona)
   const method = normalizeHttpMethod(req.method)

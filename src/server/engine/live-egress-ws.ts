@@ -2,6 +2,7 @@
  * The seam's brokered WebSocket request (split out of `live-egress.ts`): its port types and the one call that hands a
  * planned `kovo.ws` conversation to `RequestBroker.probeWebsocket` under the run's custody.
  */
+import type { BrowserQuiesceHold } from '../boundary/browser/wire-tap.ts'
 import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
@@ -13,7 +14,6 @@ import { circuitOfNotAsked } from '../boundary/transport/origin-outage-recovery.
 import type { WsOutboundMessage } from '../boundary/transport/broker-ws.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import type { BrokerCircuitOutcome } from '../core/coverage/broker-circuit-outcome.ts'
-import type { BrokerAssignmentId } from '../core/ids/broker-assignment.ts'
 import { assertNever } from '../run-status.ts'
 import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import {
@@ -26,11 +26,8 @@ import { wsHostHooksOf, type WsHostHooks } from '../verify/coding-prove/prove-ws
 import { isPersonaOwnedHeader, personaVaultHeaderNames } from './exchange-custody-helpers.ts'
 import { assertV9BrokerAdmissible } from './live-seam-helpers.ts'
 
-/** A held broker quiesce lease: the assignment that opened it + its explicit token (never ambient state). */
-export interface V9QuiesceHold {
-  readonly assignmentId: BrokerAssignmentId
-  readonly leaseToken: string
-}
+/** A held broker quiesce lease: a page's hops and a script's re-enter the same one. */
+export type V9QuiesceHold = BrowserQuiesceHold
 export interface V9WebSocketRequest extends WsHostHooks {
   readonly runId: string
   /** The assignment the round's HTTP hops present: it keys the session jar the conversation shares with them. */

@@ -3,12 +3,12 @@
  * only (never executed, never a `node --test` file). If one fits again, its `@ts-expect-error` goes unused and `tsc` fails
  * with TS2578. Every refusal sits beside the right value, which is accepted.
  */
+import type { BrowserQuiesceHold } from '../../src/server/boundary/browser/wire-tap.ts'
 import {
   agentAssignment,
   type BrokerAssignmentId,
   runSessionAssignment,
 } from '../../src/server/core/ids/broker-assignment.ts'
-import type { V9QuiesceHold } from '../../src/server/engine/live-egress-ws.ts'
 import type { BrokerExchangeAttribution } from '../../src/server/storage/broker-exchange-attribution.ts'
 
 declare const leaseToken: string
@@ -18,13 +18,13 @@ const sessionUuid: string = crypto.randomUUID()
 const ofAgent: BrokerAssignmentId = agentAssignment(sessionUuid, agentName)
 const ofSession: BrokerAssignmentId = runSessionAssignment(sessionUuid)
 
-// --- A held lease names the assignment that opened it ---
-export const agentHold: V9QuiesceHold = { assignmentId: ofAgent, leaseToken }
-export const sessionHold: V9QuiesceHold = { assignmentId: ofSession, leaseToken }
+// --- A held lease names the assignment that opened it (`V9QuiesceHold` is this same type) ---
+export const agentHold: BrowserQuiesceHold = { assignmentId: ofAgent, leaseToken }
+export const sessionHold: BrowserQuiesceHold = { assignmentId: ofSession, leaseToken }
 // @ts-expect-error the name of an agent holds no lease
-export const nameHold: V9QuiesceHold = { assignmentId: agentName, leaseToken }
+export const nameHold: BrowserQuiesceHold = { assignmentId: agentName, leaseToken }
 // @ts-expect-error a plain uuid holds no lease
-export const uuidHold: V9QuiesceHold = { assignmentId: sessionUuid, leaseToken }
+export const uuidHold: BrowserQuiesceHold = { assignmentId: sessionUuid, leaseToken }
 
 // --- A stored request names what it was sent under ---
 export const agentRow: BrokerExchangeAttribution = { workerId: ofAgent }

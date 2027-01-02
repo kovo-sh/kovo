@@ -105,42 +105,42 @@ const SENDERS = [
 ]
 for (const { sentBy, after, agent } of SENDERS)
   test(`a rejected attempt of ${sentBy} is named for the team, and no model message carries it`, async t => {
-  const model = await modelServer(t, [submits(CONVICTING)])
-  const s = await closeScan(t)
-  // The whole round is recorded, so every fact of the capsule names an exchange of the run.
-  const sealed = stripped()
-  const ids = s.record(
-    sealed.facts.map(({ actorPersona, status, method, path, requestBody, responseBody }) => ({
-      ...{ who: actorPersona ?? null, status, method, path, response: responseBody ?? '' },
-      ...(requestBody === undefined ? {} : { request: JSON.stringify(requestBody) }),
-    })),
-  )
-  const recorded = sealed.facts.reduce(
-    (json, fact, i) => json.replaceAll(JSON.stringify(fact.exchangeId), JSON.stringify(ids[i])),
-    JSON.stringify(sealed),
-  )
-  const snapshot = JSON.parse(recorded) as typeof sealed
-  const stored = s.storage.client
-    .prepare(
-      'UPDATE broker_exchanges SET worker_id = assignment_id || ? WHERE id = ? RETURNING worker_id',
+    const model = await modelServer(t, [submits(CONVICTING)])
+    const s = await closeScan(t)
+    // The whole round is recorded, so every fact of the capsule names an exchange of the run.
+    const sealed = stripped()
+    const ids = s.record(
+      sealed.facts.map(({ actorPersona, status, method, path, requestBody, responseBody }) => ({
+        ...{ who: actorPersona ?? null, status, method, path, response: responseBody ?? '' },
+        ...(requestBody === undefined ? {} : { request: JSON.stringify(requestBody) }),
+      })),
     )
-    .get(after, snapshot.claims.probe)
-  const attempt = s.seal(snapshot)
-  await close(s, liveBinder(model.profile))
-  const { row, page } = await reviewed(s)
-  assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
-  assert.deepEqual(row.teamOnly.origin, {
-    agent,
-    from: { kind: 'rejected_attempts', kisSnapshotIds: [attempt] },
+    const recorded = sealed.facts.reduce(
+      (json, fact, i) => json.replaceAll(JSON.stringify(fact.exchangeId), JSON.stringify(ids[i])),
+      JSON.stringify(sealed),
+    )
+    const snapshot = JSON.parse(recorded) as typeof sealed
+    const stored = s.storage.client
+      .prepare(
+        'UPDATE broker_exchanges SET worker_id = assignment_id || ? WHERE id = ? RETURNING worker_id',
+      )
+      .get(after, snapshot.claims.probe)
+    const attempt = s.seal(snapshot)
+    await close(s, liveBinder(model.profile))
+    const { row, page } = await reviewed(s)
+    assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
+    assert.deepEqual(row.teamOnly.origin, {
+      agent,
+      from: { kind: 'rejected_attempts', kisSnapshotIds: [attempt] },
+    })
+    assert.equal(page.factCheck, null, 'a conviction asks no second model')
+    assert.equal(model.bodies.length, 1)
+    for (const body of model.bodies) {
+      for (const secret of [String(stored?.['worker_id']), attempt])
+        assert.equal(body.includes(secret), false)
+      assert.doesNotMatch(body, /\bw3\b/)
+    }
   })
-  assert.equal(page.factCheck, null, 'a conviction asks no second model')
-  assert.equal(model.bodies.length, 1)
-  for (const body of model.bodies) {
-    for (const secret of [String(stored?.['worker_id']), attempt])
-      assert.equal(body.includes(secret), false)
-    assert.doesNotMatch(body, /\bw3\b/)
-  }
-})
 
 test('a verdict is recorded without a planted credential', async t => {
   const model = await modelServer(t, [
