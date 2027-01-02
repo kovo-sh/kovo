@@ -21,6 +21,7 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { causalMissRejection } from './causal/producer-kit.ts'
 import {
   armDbInsertBracket,
+  captureUnguardedInsertReads,
   judgeDbInsertBracket,
   type DbInsertBracketArming,
 } from './prove-db-insert-bracket.ts'
@@ -238,14 +239,19 @@ export function settleAnonymousCreate(
       exchangeIds: bracket.exchangeIds,
     })
   }
-  // Sealed for policy review alone: the request cites no guard, so the kernel refuses it and the round keeps its verdict.
-  if (bracket.kind === 'no_sibling_guard') judgeDbInsertBracket(core, bracket.request)
+  // Sealed for policy review alone: the request cites no guard, so the round keeps the differential's own verdict.
+  const isUnguarded = bracket.kind === 'no_sibling_guard'
+  if (isUnguarded) captureUnguardedInsertReads(core, bracket.request)
+  const hint = isUnguarded
+    ? `${res.reason} ${bracket.reason}: the host replayed this write between database reads, but the round holds no ` +
+      'same-method write to a direct sibling route that was refused without credentials.'
+    : res.reason
   // W0C: a missing sibling guard relays the kernel's typed missing control (`sibling_guard`).
   return withObligationUnsat(
     rejectedSettlement(
       resolvedPath,
       machineCode('missing_authentication_rejected', res.rejectedBy),
-      res.reason,
+      hint,
       'missing_authentication',
     ),
     res.obligationUnsat,
