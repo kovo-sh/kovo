@@ -4,9 +4,10 @@
  * says of the app container, so a run id never travels beside containers of another copy.
  */
 import type { LabForkId } from '../../../shared/brands.ts'
+import type { EngineEndpoint } from '../../core/ports/engine-endpoint.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
-import type { ForkIo } from './lab-fork-cloned-server.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export const LAUNCHED_FORK_FORMAT = '[{{json .ID}},{{json .State.StartedAt}}]'
@@ -41,7 +42,7 @@ export class LaunchedCopy {
 
   /** The copy whose app container the host's engine reports, and the boot of that container. */
   static async read(
-    { endpoint, docker }: ForkIo['pod'],
+    { endpoint, docker }: { readonly endpoint: EngineEndpoint; readonly docker: DockerRunner },
     started: StartedContainers,
     signal: AbortSignal,
   ) {

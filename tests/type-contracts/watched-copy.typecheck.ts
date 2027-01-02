@@ -1,14 +1,14 @@
 /**
  * The sensors of a lab are told which copy to watch, checked by `tsc` only (type-only; never executed). If a run id
  * beside names, a hand-written object or a template's id fits again, its `@ts-expect-error` goes unused (TS2578).
- * `lab-captures-negative.ts` holds the contract of `LabRunner`, whose imports the strict config does not cover.
+ * `lab-copy-named-negative.ts` holds those of `LabRunner` and the coordinator, which the strict config does not cover.
  */
 import type { LabForkId } from '../../src/shared/brands.ts'
-import type { LabForkCoordinatorDeps } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
 import type { LaunchedCopy } from '../../src/server/runtime/lab/lab-launched-copy.ts'
 import type { vmCloneListener } from '../../src/server/runtime/lab/lab-proxy-egress-sink.ts'
+import type { LabRunExtServices } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
 
-declare const watch: LabForkCoordinatorDeps['watchForkSensors']
+declare const watch: LabRunExtServices['watchFork']
 declare const copy: LaunchedCopy
 declare const signal: AbortSignal
 declare const runId: string
