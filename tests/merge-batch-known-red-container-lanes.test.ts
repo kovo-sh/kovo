@@ -29,13 +29,18 @@ const names = (...cases: string[]) =>
   `echo 'suite failed cases: ${JSON.stringify(ends(cases))}' >&2; exit 1`
 
 /** A repository whose main holds SUITE and whose tip changes it, on the pool of two nodes. */
-function rig(t: TestContext, text: string, cmd: (dir: string) => string) {
+function rig(
+  t: TestContext,
+  text: string,
+  cmd: (dir: string) => string,
+  suites: readonly string[] = [SUITE],
+) {
   const s = sandbox(t, 1)
   const { dir, local } = s
   mkdirSync(join(local, 'tests'))
   mkdirSync(join(dir, 'tmp'), { recursive: true })
   const commit = (body: string) => {
-    writeFileSync(join(local, SUITE), body)
+    for (const suite of suites) writeFileSync(join(local, suite), body)
     gitIn(local, 'add', '-A')
     gitIn(local, 'commit', '-qm', 'suite')
     return gitIn(local, 'rev-parse', 'HEAD')
@@ -85,7 +90,10 @@ test('the real lanes and suite runner on a pool of two nodes', { concurrency: 2 
       const { got } = await r.ask(NO_DAEMON, 'runLandingChecks(req)')
       const { fault, suites } = got as { fault: string; suites: unknown }
       const record = { suite: SUITE, end: 'failed', runs: [ends(['a', 'b > c']), ends(['b > c'])] }
-      assert.deepEqual([fault, suites], ['lane', { failed: [SUITE], records: [record] }])
+      assert.deepEqual(
+        [fault, suites],
+        ['lane', { failed: [SUITE], records: [record], whole: true }],
+      )
     }),
     t.test('the base answers with the cases that failed in both runs', async t => {
       const r = rig(t, TAGGED, inTurn(names('a', 'b > c'), names('b > c')))
@@ -108,6 +116,61 @@ test('the real lanes and suite runner on a pool of two nodes', { concurrency: 2 
       assert.deepEqual([fault, known], ['known_red', [{ suite: SUITE, cases: TWO }]], stderr)
       assert.equal(runs, 4, 'two runs on the tip and two on the base')
     }),
+    t.test(
+      'three broken suites: one check, each suite once, and the base asked beside them',
+      async t => {
+        const suites = ['a', 'b', 'slow'].map(name => `tests/${name}-docker.test.ts`)
+        // Each waits for what must run beside it, or its second case fails: on the tip the slow suite for the questions about the
+        // other two, and on the base those two for the question about the slow one.
+        const text = `${TAGGED}import assert from 'node:assert/strict'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+const file = new URL(import.meta.url).pathname
+const side = readFileSync(file, 'utf8').endsWith('// changed\\n') ? 'tip' : 'base'
+const name = basename(file).split('-')[0]
+const seen = at => process.env.HOME + '/seen-' + at
+writeFileSync(seen(side + '-' + name), '')
+const beside = { 'tip-slow': ['base-a', 'base-b'], 'base-a': ['base-slow'], 'base-b': ['base-slow'] }
+test('main has broken this one', () => assert.equal(1, 2))
+test('runs beside the others', async () => {
+  for (const at of beside[side + '-' + name] ?? [])
+    for (let i = 0; !existsSync(seen(at)); i += 1) {
+      assert.ok(i < 600, at + ' did not run beside ' + side + '-' + name)
+      await delay(50)
+    }
+})
+`
+        const r = rig(t, text, () => 'unused', suites)
+        const { got, runs, stderr } = await r.ask(
+          'case "$PWD" in *kovo-merge-batch-landing-*) exit 1 ;; esac\nexit 0\n',
+          `(async () => {
+  let checks = 0
+  const check = (...a) => ((checks += 1), runLandingChecks(...a))
+  const end = await known.withKnownRed(check, known.createAskBase(known.suiteInChild), () => {})(req)
+  return { end, checks }
+})()`,
+          { KOVO_MERGE_DOCKER_SUITE_CMD: '' },
+        )
+        const { end, checks } = got as { end: { fault: string; known: unknown[] }; checks: number }
+        assert.equal(end.fault, 'known_red', stderr)
+        const cases = ['main has broken this one']
+        const bySuite = (end.known as { suite: string }[]).toSorted((x, y) =>
+          x.suite.localeCompare(y.suite),
+        )
+        assert.deepEqual(
+          bySuite,
+          suites.map(suite => ({ suite, cases })),
+        )
+        assert.deepEqual(
+          [checks, runs],
+          [1, 12],
+          'two runs of each suite on the tip and on the base',
+        )
+        assert.doesNotMatch(stderr, /; stopping /)
+      },
+    ),
     t.test('the real node:test run names its cases with their parents', async t => {
       const r = rig(
         t,

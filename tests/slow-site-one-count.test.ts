@@ -253,6 +253,8 @@ test('a site found dead before the session stays closed, and that is said once',
       s.storage.flushNow()
       const said = s.storage.eventsAfter(s.runId, 0).filter(e => e.kind === 'host.quarantined')
       assert.equal(said.length, 1)
+      assert.equal(said[0]?.detail.source, 'phase0_dead_host', 'and why')
+      assert.equal(said[0]?.detail.consecutiveTimeouts, 4, 'the first timeouts count')
     })
   }
 })

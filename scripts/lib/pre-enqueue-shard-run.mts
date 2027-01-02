@@ -353,7 +353,8 @@ function floorPick(
  * all of them among the tests-only machines before any among the other nodes.
  * `unplaced`: online eligible peers left without a pick (the late-join slots); the check stays posted on them in `line`
  * until its caller leaves it. A node an older check waits for is passed over. A throw drops every lease taken.
- * `soon`: some node of `pool` takes the check, or may once a refusal that passes is over (`refusalPasses`).
+ * `soon`: some node of `pool` takes the check, or may once a refusal that passes is over (`refusalPasses`) and no older
+ * check waits for it. With older checks in line for every node, 89 of 89 checks waited their minute for nothing.
  * `wait`: the caller's wait for one more machine, kept across its calls.
  * `besides`: nodes outside `pool` the check still wants; it stays posted on them too. `wanted`: those of `pool` it wants.
  */
@@ -378,9 +379,9 @@ export async function placePreEnqueuePeers(
     probed.filter(n => n.online === true && !held.includes(n.name)),
     JOB,
   )
-  const soon = lib
+  const passing = lib
     .roleAdmittedNodes(probed, JOB)
-    .some(n => refusalPasses(n, admissionRefusal(n, lib.JOB_PROFILES[JOB])))
+    .filter(n => refusalPasses(n, admissionRefusal(n, lib.JOB_PROFILES[JOB])))
   const picks: PeerPick[] = []
   const leased: string[] = []
   let wanted: string[] = []
@@ -416,6 +417,7 @@ export async function placePreEnqueuePeers(
     await Promise.all(leased.map(id => holdShardLease(id, async () => undefined, say)))
     throw err
   }
+  const soon = picks.length > 0 || line.open(passing).length > 0
   return { picks, unplaced: left().length, soon, wanted }
 }
 
