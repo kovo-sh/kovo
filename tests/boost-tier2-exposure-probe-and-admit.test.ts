@@ -8,7 +8,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { unarmedRejectCodeOf } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
 import type { SensitiveDisclosureUnarmedReason } from '../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
-import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { unadjudicated } from '../src/server/verify/coding-prove/prove-round-probe.ts'
 import { roundProbeOf } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -19,6 +18,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { recordedDenials } from './helpers/real-prove-host-b.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -83,21 +83,11 @@ const TIER1_ONLY: readonly Case[] = [
   caseOf('victim_tenancy_unattested', { ownerTenant: '' }),
 ]
 
-const rankedWitnesses = (origin: string): CodingProveHostOptions['getRoleDenialWitnesses'] =>
-  ({
-    kind: 'bound',
-    witnesses: () => [
-      {
-        tenant: 'tenant-a',
-        origin,
-        method: 'GET',
-        pathAndQuery: '/api/settings',
-        ownerExchange: { persona: 'owner' },
-        memberExchange: { persona: 'viewer', status: 403 },
-      },
-    ],
-    dispatchOrderOf: () => null,
-  }) as unknown as CodingProveHostOptions['getRoleDenialWitnesses']
+/** The run's own ledger saw the owner served where the viewer was refused. */
+const rankedWitnesses = (origin: string) =>
+  recordedDenials([
+    { tenant: 'tenant-a', origin, path: '/api/settings', served: 'owner', refused: 'viewer' },
+  ])
 
 /** One rejected live round: its outcome and the one capsule the run's KIS store kept of it. */
 async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCard) {
