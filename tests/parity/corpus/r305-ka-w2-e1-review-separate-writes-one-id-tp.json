@@ -2,7 +2,7 @@
   "id": "r305-ka-w2-e1-review-separate-writes-one-id-tp",
   "side": "tp",
   "archetype": "conservation-separate-writes-one-id",
-  "description": "R3-05 review confirming noisy-TP twin (economic_conservation): two accepted burst writes share one minted id and one whole reply body, yet they are separate commits and the balance moved once. In one pin the writes pay two different payees; in the other each 201 names its own created resource in Location beside a shared batch id. Noise: one RFC 3339 second, a bare % in a body and charset=utf-8 content types. The exchanges and the receipt are the recorded gift card over-debit of the cloned case.",
+  "description": "R3-05 review confirming noisy-TP twin (economic_conservation): two accepted burst writes share one minted id and one whole reply body, yet they are separate commits and the balance moved once. In one pin the writes pay two different payees; in the other each reply names its own created resource in Location beside a shared batch id. Noise: one RFC 3339 second, a bare % in a body and charset=utf-8 content types. The exchanges and the receipt are the recorded gift card over-debit of the cloned case.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/conservation.ts"
@@ -479,7 +479,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -500,7 +500,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -573,7 +573,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -594,7 +594,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {

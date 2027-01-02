@@ -2,7 +2,7 @@
   "id": "r305-ka-w2-e1-review-one-commit-location-fp",
   "side": "fp",
   "archetype": "conservation-coalesced-commit-location",
-  "description": "R3-05 review rejecting FP (economic_conservation): one commit answered two identical concurrent writes, and its 201 names the one resource it created in Location. Either both replies repeat that Location, or the follower's 200 leaves it out. Nothing was lost in either burst. The exchanges are the conserved clean twin's, replayed on the receipt path.",
+  "description": "R3-05 review rejecting FP (economic_conservation): one commit answered two identical concurrent writes, and its reply names the one resource it created in Location. Either both replies repeat that Location, or the follower leaves it out. Nothing was lost in either burst. The exchanges are the conserved clean twin's, replayed on the receipt path.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/conservation.ts"
@@ -189,7 +189,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -210,7 +210,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -283,7 +283,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -304,7 +304,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -393,7 +393,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -414,7 +414,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
@@ -487,7 +487,7 @@
                 "origin": "https://app.target.test",
                 "method": "POST",
                 "path": "/api/wallet/debit",
-                "status": 201,
+                "status": 200,
                 "principal": "buyer",
                 "credentialFingerprint": "fp-buyer",
                 "requestHeaders": {
