@@ -22,7 +22,10 @@ import {
   freshTurnBoundary,
 } from '../src/server/engine/coding-swarm/turn-boundary.ts'
 import { WorkerSession } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
-import type { SwarmLlmPort, SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type {
+  SwarmLlmPort,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { MinimalWorkerOptions } from '../src/server/engine/coding-swarm/worker-session-options.ts'
 import { collectRunSensorHealth } from '../src/server/orchestration/run-sensor-health-summary.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
