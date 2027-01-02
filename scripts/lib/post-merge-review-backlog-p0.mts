@@ -35,7 +35,7 @@ import { type ClosedFinding, resolveCommit } from './post-merge-review-release-s
 const LEDGER_REFS = [
   'post-merge-reviews:',
   'post-merge-p0-chain:',
-  'post-merge-p0-repeat-patch:',
+  'post-merge-p0-repeat-patch:', // only old rows: nothing writes it any more
 ] as const
 
 /** The review id of the findings filed from backlog row `rowId`. */

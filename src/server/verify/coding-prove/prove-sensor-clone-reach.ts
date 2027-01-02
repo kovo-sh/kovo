@@ -59,8 +59,8 @@ export type ForkNeedRound = Pick<RoundState, 'round' | 'mints' | 'oobMints'> & {
 }
 
 /**
- * What the round needs of its fork now; a later mint may raise it, nothing lowers it. An `oobCanary` keeps a round off the
- * auto-fork, but an explicit `kovo.fork()` still checks one out: no clone serves it.
+ * What the round needs of its fork now; a later mint may raise it, nothing lowers it. No clone serves an
+ * `oobCanary`: a round that minted one before an explicit `kovo.fork()` boots its own, and so does the next round.
  */
 export function forkNeedOf({ round, mints, oobMints, fork }: ForkNeedRound): ForkNeed {
   // Asked first: such a container is an independent boot too, so it serves Round 2.

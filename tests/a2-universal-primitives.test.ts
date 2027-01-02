@@ -4,8 +4,8 @@
  *
  * Pure behavioral suite (no source-text reads) covering:
  *  1. The 5 primitive names (host list and the composite-receipt re-export agree).
- *  2. The 3 host-evaluated primitives (access / state-delta / wire-framing): TP confirmation + fail-closed FP rejection, incl. explicit JSONPath `$Q`
- *     conservation, non-fintech seat-quota conservation, victim cache digest bound to a host-observed cache hit (BH46),
+ *  2. The 3 host-evaluated primitives (access / state-delta / wire-framing): TP confirmation + fail-closed FP rejection, incl.
+ *     the conservation window, victim cache digest bound to a host-observed cache hit (BH46),
  *     own-tenant / masked-read rejection, and sequential legitimate wallet deposits rejection.
  *  3. Own-scope access invariants (self-minted session credentials, chain-induced boundary flips).
  *  4. SDK universal helpers and absence of positional hop mis-wiring (`synthOracleInput` removed).
@@ -18,11 +18,9 @@ import { UNIVERSAL_EVIDENCE_PRIMITIVES as RE_EXPORTED_PRIMITIVES } from '../src/
 import {
   UNIVERSAL_EVIDENCE_PRIMITIVES,
   evaluateLegacyEquationConservation,
-  evaluateJsonPathNumber,
   evaluateOwnScopeTerminalGuard,
   evaluateParserCacheDifferential,
   evaluateAccessDifferential,
-  evaluateStateDeltaAndConservation,
   evaluateWireFramingAndCacheDifferential,
   evaluateV8OracleFamily,
   type HostSignedRecord,
@@ -156,123 +154,23 @@ test('access_differential (R3-05): cited protected record vetoes (masked, stub, 
 
 /* ── 2c. state_delta_and_conservation ─────────────────────────────────────── */
 
-test('evaluateJsonPathNumber: deterministic host-side JSONPath subset; rejects recursive descent, prototype keys, and non-numbers', () => {
-  const doc = { seatsUsed: 7, quota: { 'seats-used': 3 }, items: [{ qty: 1 }, { qty: 9 }], label: 'x' }
-  assert.equal(evaluateJsonPathNumber(doc, '$.seatsUsed'), 7)
-  assert.equal(evaluateJsonPathNumber(doc, "$.quota['seats-used']"), 3)
-  assert.equal(evaluateJsonPathNumber(doc, '$.items[1].qty'), 9)
-  for (const bad of ['seatsUsed', '$..qty', '$.__proto__.polluted', '$.label', '$.missing', '$.items[*].qty', '$.seatsUsed + 1']) assert.equal(evaluateJsonPathNumber(doc, bad), undefined, bad)
-})
-
-test('state_delta_and_conservation: explicit $Q seat-quota conservation vs benign serial control; structural delta; fail-closed operands', () => {
-  const base = rec('base', 100, { route: '/v1/workspace', json: { plan: 'team', seatsUsed: 5, seatLimit: 5 } })
-  const actions = [1, 2, 3].map(i => rec(`inv-${i}`, 200 + i, { method: 'POST', route: '/v1/workspace/invites', json: { invited: true } }))
-  const fin = rec('fin', 300, { route: '/v1/workspace', json: { plan: 'team', seatsUsed: 8, seatLimit: 5 } })
-  const ok = evaluateStateDeltaAndConservation({
-    baselineReadback: base,
-    actions,
-    finalReadback: fin,
-    quantitySelector: '$.seatsUsed',
-    controlDelta: 0,
-  })
-  assert.equal(ok.satisfied, true, ok.reason)
-  assert.equal(ok.evidence?.observedDelta, 3)
-  assert.equal(
-    evaluateStateDeltaAndConservation({
-      baselineReadback: base,
+test('state_delta_and_conservation: a minted balance confirms; a conserved one, no action and a read-only action fail closed', () => {
+  const evaluate = (after: number, actions = [rec('dep', 200, { method: 'POST', json: { ok: true } })]) =>
+    evaluateLegacyEquationConservation({
+      equation: 'balance_minting',
+      baselineReadback: rec('base', 100, { json: { balance: 100 } }),
       actions,
-      finalReadback: fin,
-      quantitySelector: '$.seatsUsed',
-      controlDelta: 3,
-    }).reason,
-    'quantity_conserved',
-  )
-  assert.equal(
-    evaluateStateDeltaAndConservation({
-      baselineReadback: base,
-      actions,
-      finalReadback: fin,
-      quantitySelector: '$.seatsUsed',
-    }).reason,
-    'missing_authorized_delta_or_benign_control',
-  )
-  assert.equal(
-    evaluateStateDeltaAndConservation({
-      baselineReadback: base,
-      actions,
-      finalReadback: fin,
-      quantitySelector: '$.seats',
-      controlDelta: 0,
-    }).reason,
-    'missing_conservation_quantity',
-  )
-  assert.equal(
-    evaluateStateDeltaAndConservation({
-      baselineReadback: base,
-      actions: [],
-      finalReadback: fin,
-      quantitySelector: '$.seatsUsed',
-      controlDelta: 0,
-    }).reason,
-    'missing_action_records',
-  )
-  assert.equal(
-    evaluateStateDeltaAndConservation({
-      baselineReadback: base,
-      actions: actions.map(a => ({ ...a, method: 'GET' })),
-      finalReadback: fin,
-      quantitySelector: '$.seatsUsed',
-      controlDelta: 0,
-    }).reason,
-    'action_not_mutating',
-  )
-  // Generic `before !== after` structural diff (volatile clock keys ignored)
-  assert.equal(
-    evaluateStateDeltaAndConservation({
-      baselineReadback: base,
-      actions,
-      finalReadback: fin,
-      structuralOnly: true,
-    }).satisfied,
-    true,
-  )
-  const sameState = { ...fin, json: { ...(base.json as object), updatedAt: '2026-11-28T10:00:00Z' } }
-  assert.equal(
-    evaluateStateDeltaAndConservation({
-      baselineReadback: base,
-      actions,
-      finalReadback: sameState,
-      structuralOnly: true,
-    }).reason,
-    'zero_state_delta',
-  )
-})
-
-test('state_delta_and_conservation (host-hydrated): $Q selector + serial-control calibration only from host-signed control readbacks', () => {
-  const ctlBase = entry('c-base', 1, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspace', json: { seatsUsed: 5 } })
-  const ctlInv = entry('c-inv', 2, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspace/invites', json: { invited: true } })
-  const ctlInv2 = entry('c-inv2', 3, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspace/invites', status: 409, json: { error: 'seat_limit' } })
-  const ctlFin = entry('c-fin', 4, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspace', json: { seatsUsed: 6 } })
-  const base = entry('v-base', 5, { method: 'GET', pathAndQuery: '/v1/workspace', json: { seatsUsed: 6 } })
-  const race = [6, 7].map(i => entry(`v-inv-${i}`, i, { method: 'POST', pathAndQuery: '/v1/workspace/invites', json: { invited: true } }, { raceBatchId: 'rb_seats' }))
-  const fin = entry('v-fin', 8, { method: 'GET', pathAndQuery: '/v1/workspace', json: { seatsUsed: 8 } })
-  const idx = index(ctlBase, ctlInv, ctlInv2, ctlFin, base, ...race, fin)
-  const raw = { equation: 'quantity_conservation', quantitySelector: '$.seatsUsed', baselineReadback: 'v-base', finalReadback: 'v-fin', actions: race.map(r => r.exchangeId), controlBaselineReadback: 'c-base', controlFinalReadback: 'c-fin', authorizedDelta: 1000 }
-  const hydrated = hydrateV8OracleInput('economic_conservation', raw, idx, SIG)
-  assert.equal(hydrated.controlDelta, 1, 'benign serial control admitted exactly one seat')
-  assert.equal(hydrated.authorizedDelta, undefined, 'worker-supplied authorizedDelta must never be hydrated')
-  const verdict = evaluateLegacyEquationConservation(hydrated as never)
-  assert.equal(verdict.satisfied, true, verdict.reason)
-  // Without a host-signed control pair there is no ceiling -> fail closed (no worker ceiling accepted)
-  const noCtlRaw = { ...raw, controlBaselineReadback: undefined, controlFinalReadback: undefined }
-  const noCtl = evaluateLegacyEquationConservation(
-    hydrateV8OracleInput('economic_conservation', noCtlRaw, idx, SIG) as never,
-  )
-  assert.equal(noCtl.satisfied, false)
-  assert.equal(noCtl.reason, 'missing_authorized_delta_or_benign_control')
-  // Probe-arm "control" readbacks cannot calibrate the ceiling
-  const spoofIdx = index({ ...ctlBase, step: { ...ctlBase.step, arm: 'probe' } }, ctlInv, ctlInv2, ctlFin, base, ...race, fin)
-  assert.equal(hydrateV8OracleInput('economic_conservation', raw, spoofIdx, SIG).controlDelta, undefined)
+      finalReadback: rec('fin', 300, { json: { balance: after } }),
+      balancesBefore: { w_1: 100 },
+      balancesAfter: { w_1: after },
+      authorizedDeposits: 50,
+    })
+  const minted = evaluate(250)
+  assert.equal(minted.satisfied, true, minted.reason)
+  assert.equal(minted.evidence?.mintedDelta, 100)
+  assert.equal(evaluate(150).reason, 'balance_ledger_conserved')
+  assert.equal(evaluate(250, []).reason, 'missing_action_records')
+  assert.equal(evaluate(250, [rec('dep', 200)]).reason, 'action_not_mutating')
 })
 
 test('state_delta_and_conservation: sequential legitimate same-amount deposits to the own wallet are NOT collapsed or flagged; lineage-linked race overcredit confirms', () => {
@@ -492,41 +390,6 @@ test('R3-05 review: wire_framing_and_cache_differential rejects cross-method DEL
   )
 })
 
-test('R3-05 review: quantity_conservation rejects malformed 400/unauth 401 control calibration, cross-resource control readbacks, and unrelated in-window DELETEs', () => {
-  const base = entry('v-base', 10, { method: 'GET', pathAndQuery: '/v1/workspaces/ws_open', json: { seatsUsed: 2 } })
-  const acts = [11, 12].map(i => entry(`v-inv-${i}`, i, { method: 'POST', pathAndQuery: '/v1/workspaces/ws_open/invites', json: { invited: true } }))
-  const fin = entry('v-fin', 13, { method: 'GET', pathAndQuery: '/v1/workspaces/ws_open', json: { seatsUsed: 4 } })
-  const raw = { equation: 'quantity_conservation', quantitySelector: '$.seatsUsed', baselineReadback: 'v-base', finalReadback: 'v-fin', actions: acts.map(a => a.exchangeId), controlBaselineReadback: 'c-base', controlFinalReadback: 'c-fin' }
-  // 1) Malformed 400 Bad Request in control window cannot forge controlDelta=0
-  const bad400Idx = index(
-    entry('c-base', 1, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspaces/ws_open', json: { seatsUsed: 2 } }),
-    entry('c-bad1', 2, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspaces/ws_open/invites', status: 400, json: { error: 'bad_request' } }),
-    entry('c-bad2', 3, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspaces/ws_open/invites', status: 400, json: { error: 'bad_request' } }),
-    entry('c-fin', 4, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspaces/ws_open', json: { seatsUsed: 2 } }),
-    base, ...acts, fin,
-  )
-  assert.equal(hydrateV8OracleInput('economic_conservation', raw, bad400Idx, SIG).controlDelta, undefined)
-  // 2) Different resource instance (ws_full vs ws_open) cannot calibrate ws_open
-  const crossResIdx = index(
-    entry('c-base', 1, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspaces/ws_full', json: { seatsUsed: 5 } }),
-    entry('c-1', 2, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspaces/ws_full/invites', status: 409, json: { error: 'full' } }),
-    entry('c-2', 3, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspaces/ws_full/invites', status: 409, json: { error: 'full' } }),
-    entry('c-fin', 4, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspaces/ws_full', json: { seatsUsed: 5 } }),
-    base, ...acts, fin,
-  )
-  assert.equal(hydrateV8OracleInput('economic_conservation', raw, crossResIdx, SIG).controlDelta, undefined)
-  // 3) Unrelated DELETE inside control window cannot forge negative controlDelta
-  const delIdx = index(
-    entry('c-base', 1, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspaces/ws_open', json: { seatsUsed: 5 } }),
-    entry('c-1', 2, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspaces/ws_open/invites', status: 200, json: { ok: true } }),
-    entry('c-2', 3, { arm: 'control', method: 'POST', pathAndQuery: '/v1/workspaces/ws_open/invites', status: 200, json: { ok: true } }),
-    entry('c-del', 4, { arm: 'control', method: 'DELETE', pathAndQuery: '/v1/workspaces/ws_open/members/m1', status: 200, json: { removed: true } }),
-    entry('c-fin', 5, { arm: 'control', method: 'GET', pathAndQuery: '/v1/workspaces/ws_open', json: { seatsUsed: 1 } }),
-    base, ...acts, fin,
-  )
-  assert.equal(hydrateV8OracleInput('economic_conservation', raw, delIdx, SIG).controlDelta, undefined)
-})
-
 test('R3-05 review: access_differential rejects readback reuse and request-tenant spoof in mintedSession', () => {
   // access_differential rejects readback reusing variant exchange even when requireReadback is false
   const ctl = rec('c', 100, { status: 403 }), vr = rec('v', 200, { json: { id: 'f-1', secret: 'val' } })
@@ -581,47 +444,4 @@ test('own-scope guard: a minted session is foreign only by host-recorded tenant 
   // A safe-method read naming the victim tenant authors nothing: genuine foreign custody stays foreign (TP kept).
   const readVictim = entry('read', 1, { method: 'GET', pathAndQuery: '/api/v1/orgs/org_b/invites' })
   assert.equal(evaluateOwnScopeTerminalGuard(guardBase(stored, { ...ctx, ...index(victim, readVictim, stored) })), null)
-})
-
-test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (stock/seats_left/balance) without FP on honest or race-defended endpoints, while confirming real oversell', () => {
-  const prod = '/api/products/sku_42', buy = '/api/products/sku_42/purchase'
-  // 1) Honest decreasing quantity: 3 purchases take stock 7 -> 4 vs controlDelta=-5 -> conserved
-  const honest = evaluateLegacyEquationConservation({
-    equation: 'quantity_conservation', quantitySelector: '$.stock', controlDelta: -5,
-    baselineReadback: rec('base', 2000, { route: prod, json: { stock: 7 } }),
-    actions: [1, 2, 3].map(i => rec(`a${i}`, 3000 + i, { status: 201, method: 'POST', route: buy })),
-    finalReadback: rec('fin', 4000, { route: prod, json: { id: 'sku_42', name: 'Widget', stock: 4 } }),
-  })
-  assert.equal(honest.satisfied, false, `honest decrement must be conserved (${honest.reason})`)
-  assert.equal(honest.reason, 'quantity_conserved')
-
-  // 2) Race-defended endpoint: 1 of 3 succeeds (stock 7 -> 6) vs controlDelta=-3 -> conserved
-  const defended = evaluateLegacyEquationConservation({
-    equation: 'quantity_conservation', quantitySelector: '$.stock', controlDelta: -3,
-    baselineReadback: rec('base2', 2000, { route: prod, json: { stock: 7 } }),
-    actions: [rec('r1', 3001, { status: 201, method: 'POST', route: buy }), rec('r2', 3002, { status: 409, method: 'POST', route: buy }), rec('r3', 3003, { status: 409, method: 'POST', route: buy })],
-    finalReadback: rec('fin2', 4000, { route: prod, json: { stock: 6 } }),
-  })
-  assert.equal(defended.satisfied, false, `race-defended decrement must be conserved (${defended.reason})`)
-
-  // 3) Real TOCTOU oversell on decreasing quantity: serial allowed 1 (stock 1 -> 0, controlDelta=-1), race took stock 1 -> -2 (observedDelta=-3) -> violated!
-  const oversell = evaluateLegacyEquationConservation({
-    equation: 'quantity_conservation', quantitySelector: '$.stock', controlDelta: -1,
-    baselineReadback: rec('base3', 2000, { route: prod, json: { stock: 1 } }),
-    actions: [1, 2, 3].map(i => rec(`o${i}`, 3000 + i, { status: 201, method: 'POST', route: buy })),
-    finalReadback: rec('fin3', 4000, { route: prod, json: { stock: -2 } }),
-  })
-  assert.equal(oversell.satisfied, true, `real oversell must confirm (${oversell.reason})`)
-  assert.equal(oversell.reason, 'conservation_violated')
-
-  // 4) Host-hydrated mismatched attempt count (5 serial vs 3 probe) fails closed (does not hydrate negative ceiling)
-  const cb = entry('c-base', 1, { arm: 'control', method: 'GET', pathAndQuery: prod, json: { stock: 12 } })
-  const serial = [2, 3, 4, 5, 6].map(i => entry(`c-buy-${i}`, i, { arm: 'control', method: 'POST', pathAndQuery: buy, status: 201, json: { ok: true } }))
-  const cf = entry('c-fin', 7, { arm: 'control', method: 'GET', pathAndQuery: prod, json: { stock: 7 } })
-  const base = entry('v-base', 8, { method: 'GET', pathAndQuery: prod, json: { stock: 7 } })
-  const acts = [9, 10, 11].map(i => entry(`v-buy-${i}`, i, { method: 'POST', pathAndQuery: buy, status: 201, json: { ok: true } }))
-  const fin = entry('v-fin', 12, { method: 'GET', pathAndQuery: prod, json: { id: 'sku_42', name: 'Widget', stock: 4 } })
-  const hydrated = hydrateV8OracleInput('economic_conservation', { equation: 'quantity_conservation', quantitySelector: '$.stock', baselineReadback: 'v-base', finalReadback: 'v-fin', actions: acts.map(a => a.exchangeId), controlBaselineReadback: 'c-base', controlFinalReadback: 'c-fin' }, index(cb, ...serial, cf, base, ...acts, fin), SIG)
-  assert.equal(hydrated.controlDelta, undefined, 'mismatched serial vs probe attempt counts must not hydrate controlDelta')
-  assert.equal(evaluateLegacyEquationConservation(hydrated as never).satisfied, false)
 })

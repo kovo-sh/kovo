@@ -190,8 +190,6 @@ const fullFacts: RootFooterFacts = {
     unsent: 1,
     live: 5,
     verbsSent: { GET: 4, POST: 1 },
-    getOnlyPaths: 1,
-    unsentAllowedPaths: 1,
     siblings: {
       unsentMutating: [
         {

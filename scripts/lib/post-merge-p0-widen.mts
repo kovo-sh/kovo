@@ -32,10 +32,6 @@
  * files + first assertion line) repeats the streak's previous failed attempt stops automatic retry: `p0_needs_owner`
  * + POST_MERGE_P0_UNOWNED (repeat-signature reason), once.
  *
- * Refused on purpose (terminal): a dispatcher that refuses the job through the repeat-patch tripwire (a kernel file with
- * >= 2 bugfixes in 72 hours) would refuse every retry too. The supervisor files one interrupt to the branch's owner room
- * (post-merge-p0-repeat-patch.mts) and ledgers `p0_needs_owner`.
- *
  * Infra fault (retryable, never terminal): an attempt that never wrote a worker RESULT (pool unavailable, timeout,
  * OOM: `no-result`), never spawned (`spawn-error`), or whose outcome could not be read (`decide-fault`: a throw while
  * deciding, e.g. an unreadable merge-train queue, a killed git, a ledger read fault) says nothing about the P0 itself. It ledgers
@@ -69,7 +65,6 @@ import {
   p0DispatchArgv,
   p0DispatchLogPath,
 } from './post-merge-p0-dispatch.mts'
-import { fileRepeatPatchInterrupt, repeatPatchRefusal } from './post-merge-p0-repeat-patch.mts'
 import { p0Rejections } from './post-merge-p0-rejections.mts'
 import { type P0Id, parseP0Id } from './post-merge-p0-id.mts'
 import { type P0BranchProgress, p0BranchProgress, readP0Stall } from './post-merge-p0-stall.mts'
@@ -116,8 +111,6 @@ export type P0WidenDecision =
   | { kind: 'gate-failed'; exit: number; reason: string }
   /** Infra fault: no worker RESULT marker (pool unavailable, timeout, OOM): retryable, never `p0_needs_owner`. */
   | { kind: 'no-result'; reason: string }
-  /** The dispatcher refused the job on purpose (repeat-patch tripwire): terminal, the owner room is told. */
-  | { kind: 'repeat-patch-refused'; refusal: string }
   /** Infra fault while deciding (unreadable queue, killed git, ledger read): retryable, never `p0_needs_owner`. */
   | { kind: 'decide-fault'; reason: string }
   | { kind: 'no-request' }
@@ -150,8 +143,6 @@ function skipReason(d: Exclude<P0WidenDecision, { kind: 'widen' }>): string {
       return `first attempt committed but its gate failed (exit ${d.exit}); ${d.reason}`
     case 'no-result':
       return `no worker result: ${d.reason}`
-    case 'repeat-patch-refused':
-      return `dispatch refused: ${d.refusal}`
     case 'decide-fault':
       return `decision faulted: ${d.reason}`
     case 'no-request':
@@ -309,7 +300,6 @@ export async function decideP0Widen(
     case 'progressed':
     case 'gate-failed':
     case 'no-result':
-    case 'repeat-patch-refused':
     case 'decide-fault':
     case 'widen':
       return d
@@ -335,11 +325,7 @@ async function widenPlanFor(
   { claimants, start }: { claimants: P0Claimants; start: P0WidenStart },
 ): Promise<P0WidenDecision> {
   const result = attemptResult(attemptText, p0Stream(id))
-  if (result.kind === 'missing') {
-    const refusal = repeatPatchRefusal(attemptText)
-    if (refusal !== null) return { kind: 'repeat-patch-refused', refusal }
-    return { kind: 'no-result', reason: result.reason }
-  }
+  if (result.kind === 'missing') return { kind: 'no-result', reason: result.reason }
   const request = parseLeaseWidenRequest(result.text)
   if (request.kind === 'none') return { kind: 'no-request' }
   const requested = request.paths
@@ -463,21 +449,6 @@ export async function superviseP0Attempts(
         [],
       )
   }
-  /** Refused on purpose: tell the owner room, then stop for good. An interrupt nobody could file stays retryable. */
-  const repeatPatchRefused = (attempt: string, refusal: string) => {
-    let told: string
-    try {
-      if (claimNotOurs(id, stateDir, deps) !== null) told = 'no interrupt filed'
-      else {
-        const { item, room } = fileRepeatPatchInterrupt({ id, ledger, refusal }, deps.env)
-        told = `interrupt=${item} room=${room}`
-      }
-    } catch (err) {
-      const why = `repeat-patch interrupt not filed: ${message(err)}; ${refusal}`
-      return attemptFault(attempt, 'decide-fault', why)
-    }
-    needsOwner(attempt, `repeat-patch refusal, automatic retry stopped; ${told}; ${refusal}`, [])
-  }
   const first = await runAttempt(argv, { repo, deps, onSpawn: () => {} })
   if (first.kind === 'spawn-error') {
     deps.say(`POST_MERGE_P0_SUPERVISOR_SPAWN_FAILED id=${id} reason=${first.reason}`)
@@ -501,8 +472,6 @@ export async function superviseP0Attempts(
     deps.say(line)
     if (decision.kind === 'no-result')
       attemptFault(p0Stream(id), 'no-result', `first attempt: ${decision.reason}`)
-    else if (decision.kind === 'repeat-patch-refused')
-      repeatPatchRefused(p0Stream(id), decision.refusal)
     else if (decision.kind === 'decide-fault')
       attemptFault(p0Stream(id), 'decide-fault', `first attempt: ${decision.reason}`)
     else if (decision.kind === 'gate-failed') attemptFailed(p0Stream(id), decision.exit, offset)
@@ -561,18 +530,12 @@ export async function superviseP0Attempts(
     return second.code
   }
   let result: JobResult
-  let refusal: string | null = null
   try {
     const text = readFileSync(logFile).subarray(secondAt).toString('utf8')
     result = attemptResult(text, stream)
-    if (result.kind === 'missing') refusal = repeatPatchRefusal(text)
   } catch (err) {
     deps.say(`POST_MERGE_P0_WIDEN_RESULT_UNREADABLE id=${id} reason=${message(err)}`)
     result = { kind: 'missing', reason: `dispatch log unreadable: ${message(err)}` }
-  }
-  if (refusal !== null) {
-    repeatPatchRefused(stream, refusal)
-    return second.code
   }
   if (result.kind === 'missing') {
     attemptFault(stream, 'no-result', `lease-widened retry (exit ${second.code}): ${result.reason}`)

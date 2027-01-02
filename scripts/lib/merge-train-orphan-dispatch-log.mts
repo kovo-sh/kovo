@@ -94,10 +94,7 @@ export function dispatchEnd(
 /** Startup reasons that judge the job (its manifest or brief): the same repair is refused the same way every time. */
 const JOB_REFUSALS: ReadonlySet<string> = new Set(['usage', 'brief_lint'])
 
-/**
- * A launch check that could not read git or the kernel manifest judged nothing (repeat-patch-tripwire.mts,
- * kovo-dispatch-kernel-launch.mts).
- */
+/** A launch check that could not read the kernel manifest judged nothing (kovo-dispatch-kernel-launch.mts). */
 const HOST_READ_FAULT_RE = /^error: [A-Z_]+: cannot read the /
 
 /** The escalation of a repair the dispatcher refused at launch (null: it ran, or a later try may pass). */

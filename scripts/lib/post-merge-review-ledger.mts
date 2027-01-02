@@ -44,8 +44,8 @@
  *                                                     p0_attempt_fault)
  *   p0_needs_owner    { id, stream, reason, files }  (terminal: the attempt supervisor saw its last attempt write a RESULT
  *                                                     but end without commits and no widened retry left (ineligible /
- *                                                     refused / spent), or the dispatcher refused the job through the
- *                                                     repeat-patch tripwire (post-merge-p0-repeat-patch.mts);
+ *                                                     refused / spent). Rows before 2027-01-02 may instead say that
+ *                                                     the dispatcher refused a repeat repair;
  *                                                     `files` = the worker's LEASE_WIDEN paths. Never re-claimed: only
  *                                                     a close or an operator's own claim ends it, post-merge-p0-widen)
  *   p0_deferred       { id, ticket, reason }          (file under a post-merge-p0-defer.json rule: not claimed, the

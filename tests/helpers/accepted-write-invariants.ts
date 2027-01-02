@@ -30,3 +30,21 @@ export function assertNoHighImpact(
     assert.doesNotMatch(grade.vector, /\/[CIA]:H/, hint)
   }
 }
+
+type Cited = { readonly path: string; readonly startLine: number; readonly endLine: number }
+
+/**
+ * Every kind of reply that must convict no accepted write, with the outcome the host settles it as. `resolved` is an executable
+ * line of the staged source, so only the level declines the first three; the last two are `high` without usable source.
+ */
+export const nonConvictingReplies = (resolved: Cited) =>
+  [
+    ['open', [resolved], 'abstain.label_intentionally_open'],
+    ['low', [resolved], 'abstain.label_insufficient_evidence'],
+    ['medium', [resolved], 'abstain.label_insufficient_evidence'],
+    ['high', [{ ...resolved, path: 'src/no-such-file.js' }], 'abstain.span_unverified'],
+    ['high', [], 'abstain.no_citation'],
+  ].map(([confidence, citations, outcome]) => ({
+    args: { reasoning: 'The operation may be restricted.', confidence, citations },
+    outcome: String(outcome),
+  }))
