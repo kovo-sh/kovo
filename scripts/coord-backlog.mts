@@ -302,7 +302,7 @@ function latestGreenMain(cwd: string): { sha: string; committedAtMs: number } | 
  * re-marked even when already accepted because new owned work closed). `closed` holds only items this call moved
  * to done, so a replayed `done` re-marks nothing.
  */
-function markRoomSignoffsDue(
+export function markRoomSignoffsDue(
   closed: readonly BacklogItem[],
   items: readonly BacklogItem[],
   io: {
