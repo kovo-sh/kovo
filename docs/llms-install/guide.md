@@ -257,13 +257,11 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
    `kovo persona test <handle> --json`. `rate_limited` is not an `error`: keep the account, wait as `data.message` says,
    then run `remediation[].command`.
-3. Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums.
-   Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. It starts nothing
-   yet: ask the user the question in `data.question`, also when they have named a budget before, wait for the answer, and start nothing
-   without a yes. Then run
-   the command in `remediation` that fits it: they pass the answer as `--budget quick|standard|deep` (a custom amount is
-   `--budget-usd <n>`, never with `--budget`). Only a first scan asks. A user who starts a later scan in the dashboard
-   can pick the matching `$10`, `$25` or `$50` budget chip.
+3. Do not ask about a scan or a budget yourself: `kovo scan` gives you the question.
+   Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. If the user has
+   named an amount before, add `--budget-usd <amount>`. It starts nothing yet: ask the user the question in `data.question` word for
+   word, offer only yes and no, name no other budget yourself, and start nothing without a yes. On a yes, run the first command in
+   `remediation`; the second is only for a user who answers with another amount. On a no, run nothing. Only a first scan asks.
    Run it in the app's folder and leave `--origin` out: a scan covers every address of the lab's project (the app, its API, the
    gateway of Supabase or Firestore), and in a lab `--origin` only says which lab. `data.target.covers` lists them. When
    `data.target.notCovered` is not empty, tell the user which addresses the scan leaves out and why.
@@ -272,7 +270,7 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    with the question; `data.changes` says it of a scan that has started. Only when they want less, add `--tier 2` (reads and POST) or
    `--tier 1` (only reads, without `--persona`).
    Tell the user the text of each entry in `warnings[]`. `model_credit_below_cap`: the user's OpenRouter balance is below that cap, and
-   the scan still starts and stops when credit runs out; let them choose: add credit, or the lower cap it names.
+   the scan still starts and stops when credit runs out.
    `budget_too_small`: a budget depends on the model's prices, since it must pay for the first calls and for judging what they
    find. The scan starts all the same.
    Do not mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.

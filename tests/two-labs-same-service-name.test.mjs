@@ -340,7 +340,7 @@ async function computer(t) {
     assert.equal(code, env.exitCode)
     return { ...env, message: env.data.message, commands: env.remediation.map(r => r.command) }
   }
-  const scan = name => cli(name, ['scan', '--no-wait', '--budget', 'quick'])
+  const scan = name => cli(name, ['scan', '--no-wait', '--yes'])
   /** The app whose container answers at an address, as Kovo reaches it now. */
   const leadsTo = origin => lookup(new URL(origin).hostname)?.lab
   const recordOf = name =>

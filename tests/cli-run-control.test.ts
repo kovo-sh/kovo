@@ -208,7 +208,7 @@ const WAITS =
   'your turn: wait on it again, until it ends.'
 const AT_WORK = { phase: 'investigation', status: 'running' }
 
-test('the first scan of a project asks for its budget, and starts nothing before the answer', async t => {
+test('the first scan of a project asks one yes-or-no question, and starts nothing before the yes', async t => {
   const { repo, home } = labHome(t)
   const state: State = { run: AT_WORK, approvals: [] }
   const fake = await fakeKovo(t, state)
@@ -221,33 +221,39 @@ test('the first scan of a project asks for its budget, and starts nothing before
     return { ...r, started }
   }
 
-  const asked = await scan(['--json'])
-  assert.equal(asked.code, 3)
-  assert.deepEqual(asked.started, [])
-  const env = JSON.parse(asked.stdout)
-  const question =
-    'Kovo is ready for the first scan of this app. It spends at most $25 on the AI model. It runs for up to 25 minutes, ' +
-    'and then Kovo checks what it found, which can take as long again. Shall I start it? ' +
-    'You can also say quick (at most $10) or deep (at most $50).'
-  assert.equal(env.status, 'needs_human')
-  assert.deepEqual(env.data, {
-    question,
-    message:
-      'No scan has started. Show the user the question in data.question word for word, also when they have named a budget before, ' +
-      'and start nothing without a yes.',
-  })
+  const question = (sum: string) =>
+    `Kovo is ready for the first scan of this app. It spends at most ${sum} on the AI model. It runs for up to 25 minutes, ` +
+    'and then Kovo checks what it found, which can take as long again. Shall I start it?'
   const again = `kovo scan --project ${PROJECT_ID} --goal 'the user'\\''s notes' ${at.join(' ')}`
-  assert.deepEqual(
-    commandsOf(env),
-    ['standard', 'quick', 'deep'].map(b => `${again} --budget ${b} --no-wait --json`),
-  )
-  const said = env.remediation.map((r: { message: string }) => r.message)
-  assert.match(said[0], /^If the user says yes \(at most \$25\), with your --token again/)
-  assert.ok(!asked.stdout.includes(TOKEN), 'the token is a secret')
+  // Without an amount the default; an amount the user has named before is in the question and in the command for yes.
+  for (const [named, sum, usd] of [
+    [[], '$25', '25'],
+    [['--budget-usd', '7.5'], '$7.50', '7.5'],
+    [['--budget', 'deep'], '$50', '50'],
+  ] as const) {
+    const asked = await scan([...named, '--json'])
+    assert.deepEqual([asked.code, asked.started], [3, []])
+    const env = JSON.parse(asked.stdout)
+    assert.equal(env.status, 'needs_human')
+    assert.equal(env.data.question, question(sum))
+    assert.match(
+      env.data.message,
+      /^No scan has started\. .*word for word, .*only yes and no.*On a no, run nothing/,
+    )
+    assert.doesNotMatch(asked.stdout, /\bquick\b|\bdeep\b/)
+    assert.deepEqual(
+      commandsOf(env),
+      [usd, "'<amount>'"].map(n => `${again} --budget-usd ${n} --yes --no-wait --json`),
+    )
+    const said = env.remediation.map((r: { message: string }) => r.message)
+    assert.match(said[0], /^If the user says yes, with your --token again/)
+    assert.ok(!asked.stdout.includes(TOKEN), 'the token is a secret')
+  }
 
-  // The answer is in the command; a build and a person in a terminal are not asked, and neither is a later scan.
-  assert.deepEqual((await scan(['--budget', 'quick', '--json'])).started, [10])
-  assert.deepEqual((await scan(['--budget-usd', '7', '--json'])).started, [7])
+  // The yes is in the command, also with an amount named as the answer; a build and a person in a terminal are not asked, and
+  // neither is a later scan.
+  assert.deepEqual((await scan(['--budget-usd', '25', '--yes', '--json'])).started, [25])
+  assert.deepEqual((await scan(['--budget-usd', '40', '--yes', '--json'])).started, [40])
   assert.deepEqual((await scan(['--json'], { CI: 'true' })).started, [25])
   assert.deepEqual((await scan([])).started, [25])
   state.before = [{ id: RUN_ID, status: 'complete' }]
@@ -337,7 +343,7 @@ test('kovo scan ends a budget-paused run with needs_human naming kovo runs budge
     approvals: [],
   })
   const r = await cli(
-    [...SCAN, '--budget', 'standard', '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
+    [...SCAN, '--yes', '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
     repo,
   )
   assert.equal(r.code, 3, r.stderr)
@@ -371,7 +377,7 @@ test('kovo scan answers at its next look about a run that ended or was paused be
       const at = ['--dir', home, '--url', fake.url, '--token', TOKEN, '--json']
       let waits = 0
       const sleep = async () => assert.ok(++waits < 5, 'it goes on waiting')
-      const r = await cli([...SCAN, '--budget', 'standard', ...more, ...at], repo, {}, { sleep })
+      const r = await cli([...SCAN, '--yes', ...more, ...at], repo, {}, { sleep })
       const env = JSON.parse(r.stdout)
       assert.deepEqual([r.code, env.status, waits], [code, answer, 1], r.stdout)
       assert.match(env.data.message, says)
