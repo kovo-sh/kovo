@@ -64,6 +64,7 @@ import {
 } from './helpers/oob-boundary-causal-replay.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const GRACE_MS = 15_000
 const TARGET = 'http://127.0.0.1:4998'
@@ -148,7 +149,7 @@ function storedFlow(flow: StoredFlow) {
     listenerDropsBetween: () => [],
   }
   const facts = log.orderedExchanges()
-  const assembled = assembleOobCustodyFromTrace('ssrf', facts, collector, RUN)
+  const assembled = valueOf(assembleOobCustodyFromTrace('ssrf', facts, collector, RUN))
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
   const created: OobCustodyInput = assembled.request.input
   const bound = bindStoredTriggerLineage({

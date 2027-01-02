@@ -14,6 +14,7 @@
  *
  * Every wait of a round shares one window (`openOobDrainWindow`); no step opens a fresh one.
  */
+import { isErr, ok } from '../../../core/fx/result.ts'
 import { receiptRuleFor } from '../../../proof-receipt.ts'
 import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../../run-safety-budgets.ts'
 import { type CausalKisCore, nextMoveClause } from '../causal/producer-kit.ts'
@@ -60,6 +61,7 @@ import {
   pendingControlWatchMs,
 } from './trigger-lineage.ts'
 import {
+  carrierUnplacedReject,
   NO_OOB_ATTESTATION,
   OOB_CALLBACK_UNATTRIBUTED,
   OOB_EXTERNAL_BLIND_WEBHOOK_ONLY,
@@ -217,8 +219,9 @@ export async function attestRoundOobCustody(args: {
     const assemble = (readbackBodies?: OobReadbackBodies) =>
       assembleOobCustodyFromTrace(vulnClass, facts, custody, args.runId, readbackBodies)
     const plain = assemble()
-    const arms = plain.request.input
-    const { request, inertControl, controlWatchUntilMs } =
+    if (isErr(plain)) return plain
+    const arms = plain.value.request.input
+    const assembled =
       args.readbackRefs.length > 0
         ? assemble(
             afterReadBodies(
@@ -229,12 +232,14 @@ export async function attestRoundOobCustody(args: {
             ),
           )
         : plain
+    if (isErr(assembled)) return assembled
+    const { request, inertControl, controlWatchUntilMs } = assembled.value
     // C94 M3: a stored create -> trigger probe re-anchors to its trigger hop (afterRead, 204s kept) or fails closed.
     const { input, lineage } = bindStoredTriggerLineage({
       ...{ input: request.input, facts, triggerRefs: args.readbackRefs, controlWatchUntilMs },
       graceMs: request.input.graceMs ?? OOB_CUSTODY_GRACE_DEFAULT_MS,
     })
-    return { input, lineage, inertControl }
+    return ok({ input, lineage, inertControl })
   }
   const roundTokens = args.mints.map(m => m.token)
   // A rung is heard on its own carrier alone: an earlier carrier's callback is not the rung's.
@@ -247,13 +252,22 @@ export async function attestRoundOobCustody(args: {
       const callbacks = custody.callbacksOn(awaited.map(m => m.token))
       return { kind: 'captured', watch: { custody, callbacks } }
     },
-    settle: { run: settle, pendingMs: pendingControlWatchMs },
+    settle: {
+      run: settle,
+      pendingMs: settled => (isErr(settled) ? null : pendingControlWatchMs(settled.value)),
+    },
   })
   if (drained.kind !== 'drained') {
     args.onCounter?.(`coding_prove.oob.custody_rejected.${oobRoundDrainReject(drained)[0]}`)
     return { kind: 'drain_rejected', witness: drained }
   }
-  const { callbacks, settled } = drained
+  if (isErr(drained.settled)) {
+    const [reasonCode, hint] = carrierUnplacedReject(drained.settled.error)
+    args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
+    return { kind: 'rejected', reasonCode, hint, witness: HOST_GATE }
+  }
+  const settled = drained.settled.value
+  const { callbacks } = drained
   const { custody } = drained.watch
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   args.onCounter?.(lineageCounter(settled.lineage))

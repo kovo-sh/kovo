@@ -21,6 +21,7 @@ import { assembleOobCustodyFromTrace } from '../src/server/verify/coding-prove/o
 import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -124,20 +125,22 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
       OOB_DIRECT_TARGET,
       hostNow,
     )
-    const assembled = assembleOobCustodyFromTrace(
-      'ssrf',
-      log.orderedExchanges(['ex-control', 'ex-probe']),
-      collector,
-      runId,
-      {
-        probeReadback: {
-          startedAtMs: t1 + 2,
-          endedAtMs: t1 + 4,
-          requestText: 'GET /items/p1',
-          responseText: JSON.stringify({ id: 'p1', data: { kovo_readback: secret } }),
+    const assembled = valueOf(
+      assembleOobCustodyFromTrace(
+        'ssrf',
+        log.orderedExchanges(['ex-control', 'ex-probe']),
+        collector,
+        runId,
+        {
+          probeReadback: {
+            startedAtMs: t1 + 2,
+            endedAtMs: t1 + 4,
+            requestText: 'GET /items/p1',
+            responseText: JSON.stringify({ id: 'p1', data: { kovo_readback: secret } }),
+          },
+          controlReadbackBody: JSON.stringify({ id: 'c1', data: { kovo_readback: secret } }),
         },
-        controlReadbackBody: JSON.stringify({ id: 'c1', data: { kovo_readback: secret } }),
-      },
+      ),
     )
     assert.equal(assembled.request.family, 'oob_custody')
     if (assembled.request.family !== 'oob_custody') return

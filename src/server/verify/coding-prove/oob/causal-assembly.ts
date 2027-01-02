@@ -10,6 +10,7 @@
  */
 import { createHmac } from 'node:crypto'
 import type { CanaryReceiptKind } from '../../../boundary/transport/canary-broker-types.ts'
+import { err, isErr, mapResult, ok, type Result } from '../../../core/fx/result.ts'
 import type { HostExchangeFact, HostFactLog } from '../../../host-fact-log.ts'
 import {
   LISTENER_DROPPED_RECEIPT_KIND,
@@ -21,6 +22,7 @@ import {
   type OobTriggerEvidence,
 } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
+import { type BodyTooDeep, jsonTexts, tryParseJson } from '../support/json-leaves.ts'
 import { factHostPersonaOf } from '../prove-host-persona-attribution.ts'
 import {
   factEndMs,
@@ -32,6 +34,7 @@ import {
   OOB_CONFIRMING_PROTOCOLS,
   pathOnly,
   peerAttestationAdmits,
+  type RequestSlot,
   requestSlots,
 } from './custody-snapshot.ts'
 import { echoedSecret } from './relayed-hex-scrub.ts'
@@ -305,24 +308,57 @@ const receiptFeeds = (kind: string, tier: keyof ReceiptTiers): boolean =>
 
 const KERNEL_TOKEN_SCHEME = 'kovo-oob1'
 
+/** The too deep body of `fact` holds an address of ours, and no one can say in which field. */
+export interface CarrierUnplaced extends BodyTooDeep {
+  readonly fact: Readonly<HostExchangeFact>
+}
+
+/** The body holds an address of ours: in its recorded text, or spelled with JSON escapes that only parsing shows. */
+const bodyHoldsCarrier = (
+  { rawRequestBody }: Readonly<HostExchangeFact>,
+  collector: HostOobCollectorCustody,
+): boolean =>
+  [rawRequestBody ?? '', ...jsonTexts(tryParseJson(rawRequestBody ?? ''))].some(
+    text => collector.carriersIn(text).length > 0,
+  )
+
+/** The slots of `fact` that may carry an address of ours: a too deep body that holds none has no such slot. */
+function carrierSlotsOf(
+  fact: Readonly<HostExchangeFact>,
+  collector: HostOobCollectorCustody,
+): Result<readonly RequestSlot[], CarrierUnplaced> {
+  const slots = requestSlots(fact)
+  if (!isErr(slots)) return slots
+  const { kind, maxDepth, besideBody } = slots.error
+  return bodyHoldsCarrier(fact, collector) ? err({ kind, maxDepth, fact }) : ok(besideBody)
+}
+
 function carriersOf(
   fact: Readonly<HostExchangeFact>,
   collector: HostOobCollectorCustody,
-): Carrier[] {
-  return requestSlots(fact).flatMap(([slot, value]) =>
-    collector.carriersIn(value).flatMap(token => {
-      const read = collector.custodyOf(token)
-      switch (read.kind) {
-        case 'held':
-          return [{ fact, token, slot, role: read.custody.role, custody: read.custody }]
-        case 'absent':
-          return []
-        default:
-          return assertNever(read, 'HostOobCustodyRead')
-      }
-    }),
+): Result<readonly Carrier[], CarrierUnplaced> {
+  return mapResult(carrierSlotsOf(fact, collector), slots =>
+    slots.flatMap(([slot, value]) => carriersInSlot(fact, slot, value, collector)),
   )
 }
+
+const carriersInSlot = (
+  fact: Readonly<HostExchangeFact>,
+  slot: string,
+  value: string,
+  collector: HostOobCollectorCustody,
+): Carrier[] =>
+  collector.carriersIn(value).flatMap(token => {
+    const read = collector.custodyOf(token)
+    switch (read.kind) {
+      case 'held':
+        return [{ fact, token, slot, role: read.custody.role, custody: read.custody }]
+      case 'absent':
+        return []
+      default:
+        return assertNever(read, 'HostOobCustodyRead')
+    }
+  })
 
 const sameShape = (a: Carrier, b: Carrier): boolean =>
   a.fact.origin === b.fact.origin &&
@@ -524,6 +560,7 @@ const combineResponseBodies = (primary: string, readback?: string | null): strin
  */
 function boundaryOf(
   collector: HostOobCollectorCustody,
+  carriers: readonly Carrier[],
   live: ArmCarrier,
   control: ArmCarrier | undefined,
   readbackBodies?: OobReadbackBodies,
@@ -548,7 +585,8 @@ function boundaryOf(
     control?.fact.rawResponseBody ?? '',
     readbackBodies?.controlReadbackBody,
   )
-  const carried = [...new Map(carriersOf(live.fact, collector).map(c => [c.token, c])).values()]
+  const own = carriers.filter(c => c.fact.exchangeId === live.fact.exchangeId)
+  const carried = [...new Map(own.map(c => [c.token, c])).values()]
   // A single-send redirect carrier's host-held sentinel rides beside it (its receipts keep the sentinel token).
   const sources = carried.flatMap(c => {
     const own = { token: c.token, receipts: attributableReceipts(c) }
@@ -625,12 +663,21 @@ function inertEligibility(
     : { kind: 'not_sent' }
 }
 
+export interface OobCustodyAssembly {
+  readonly request: OobCustodyRequest
+  readonly facts: readonly Readonly<HostExchangeFact>[]
+  readonly inertControl: OobInertControlEligibility
+  /** The broker's raw watch close over the control token (never the clipped arm window); null without a control. */
+  readonly controlWatchUntilMs: number | null
+}
+
 /**
  * Assemble the oob_custody request from cited exchanges + host collector custody. Probe = the newest cited live
  * carrier; control = a cited inert carrier of another token in another exchange (the structural twin first, else any,
  * so the kernel names the mismatch). A create -> trigger flow carries each token only in its arm's create exchange, so
  * the creates are the kernel arms and the triggers ride as readbacks. `facts` are the arm exchanges, probe last (the
- * persisted finding target); `inertControl` says why the control arm was (not) assembled.
+ * persisted finding target); `inertControl` says why the control arm was (not) assembled. A request whose carrier field
+ * cannot be named refuses the whole round: it may be the control, or a second send of the probe's address.
  */
 export function assembleOobCustodyFromTrace(
   vulnClass: string,
@@ -638,14 +685,14 @@ export function assembleOobCustodyFromTrace(
   collector: HostOobCollectorCustody | undefined,
   runId = 'verify_finding',
   readbackBodies?: OobReadbackBodies,
-): {
-  readonly request: OobCustodyRequest
-  readonly facts: readonly Readonly<HostExchangeFact>[]
-  readonly inertControl: OobInertControlEligibility
-  /** The broker's raw watch close over the control token (never the clipped arm window); null without a control. */
-  readonly controlWatchUntilMs: number | null
-} {
-  const carriers = collector ? facts.flatMap(f => carriersOf(f, collector)) : []
+): Result<OobCustodyAssembly, CarrierUnplaced> {
+  const carriers: Carrier[] = []
+  if (collector)
+    for (const fact of facts) {
+      const read = carriersOf(fact, collector)
+      if (isErr(read)) return read
+      carriers.push(...read.value)
+    }
   // An IMDS sentinel is a boundary target, not the OOB collector carrier: prefer a live carrier without imds receipts.
   const lives = carriers.filter(isArmOf('live'))
   const live =
@@ -657,13 +704,18 @@ export function assembleOobCustodyFromTrace(
       family: 'oob_custody' as const,
       input: { ...input, probe: uncarriedProbe(facts.at(-1)) },
     }
-    return { request, facts, inertControl: { kind: 'no_live_carrier' }, controlWatchUntilMs: null }
+    return ok({
+      request,
+      facts,
+      inertControl: { kind: 'no_live_carrier' },
+      controlWatchUntilMs: null,
+    })
   }
   const inert = carriers
     .filter(isArmOf('inert'))
     .filter(c => c.token !== live.token && c.fact.exchangeId !== live.fact.exchangeId)
   const control = inert.find(c => sameShape(c, live)) ?? inert[0]
-  const tiers = boundaryOf(collector, live, control, readbackBodies)
+  const tiers = boundaryOf(collector, carriers, live, control, readbackBodies)
   // The co-hosted redirect tier's refused direct-internal twin (kernel-judged; absent = fails closed there).
   const direct = tiers
     ? directInternalControlOf(carriers, live, control?.fact.exchangeId ?? null, {
@@ -677,7 +729,7 @@ export function assembleOobCustodyFromTrace(
     : null
   const boundary = tiers && direct ? { ...tiers, directInternalControl: direct } : tiers
   const probe = armOf(live, collector)
-  return {
+  return ok({
     request: {
       family: 'oob_custody',
       input: {
@@ -694,5 +746,5 @@ export function assembleOobCustodyFromTrace(
     facts: control ? [control.fact, live.fact] : [live.fact],
     inertControl: inertEligibility(carriers, live, control),
     controlWatchUntilMs: control ? control.custody.observedUntilMs : null,
-  }
+  })
 }

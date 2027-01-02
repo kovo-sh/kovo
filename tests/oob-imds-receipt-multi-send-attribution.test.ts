@@ -17,6 +17,7 @@ import {
 import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { causalOobVerdict, settleOobBoundaryPin } from './helpers/oob-boundary-causal-replay.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const RUN = 'imds-multi-send'
@@ -106,7 +107,9 @@ function scenario(sentinelSends: number) {
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
     listenerDropsBetween: () => [],
   }
-  const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
+  const assembled = valueOf(
+    assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN),
+  )
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
   return { input: assembled.request.input, verdict: settle(assembled.request.input) }
 }
