@@ -188,7 +188,8 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
     const exec: DbPlantExecutor = {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
-        if (argv[0] === 'ps') return `${ids.join('\n')}\n`
+        if (argv[0] === 'ps')
+          return ids.map(id => (argv.includes('-q') ? `${id}\n` : `${id} ${id} \n`)).join('')
         if (argv[0] === 'inspect') {
           const id = argv.at(-1)!
           return slow(id, JSON.stringify([`/lab-${id}`, [], '/srv', [], {}]))
