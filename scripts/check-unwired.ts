@@ -675,7 +675,8 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
     + `reachability=[entrypoints=${res.reachability.entrypoints}, reachable=${res.reachability.reachable}, `
     + `testOnly=${res.reachability.testOnly}, unreachable=${res.reachability.unreachable}], `
     + `activeEngine=[modules=${res.activeEngine.activeModules}, reachable=${res.activeEngine.reachable}, `
-    + `unreachable=${res.activeEngine.unreachable.length}, new=${res.activeEngine.newUnreachable.length}], capabilityPorts=${ports.portsChecked}, ${res.durationMs}ms)`,
+    + `unreachable=${res.activeEngine.unreachable.length}, new=${res.activeEngine.newUnreachable.length}], `
+    + `capabilityPorts=${ports.portsChecked}, ${res.durationMs}ms)`,
   )
 
   if (res.proofKernelCyclePresent) {

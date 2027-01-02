@@ -50,17 +50,29 @@ const CAPABILITY_HANDLES: readonly CapabilityHandle[] = [
   {
     typeName: 'LaunchedForkUniverse',
     file: 'src/server/runtime/lab/lab-fork-coordinator.ts',
-    views: [{ typeName: 'ProveForkUniverse', file: 'src/server/verify/coding-prove/prove-host-ports.ts' }],
+    views: [
+      { typeName: 'ProveForkUniverse', file: 'src/server/verify/coding-prove/prove-host-ports.ts' },
+    ],
   },
   { typeName: 'RunSession', file: 'src/server/orchestration/run-session.ts', views: [] },
-  { typeName: 'ProveHostCore', file: 'src/server/verify/coding-prove/prove-host-core.ts', views: [] },
+  {
+    typeName: 'ProveHostCore',
+    file: 'src/server/verify/coding-prove/prove-host-core.ts',
+    views: [],
+  },
 ]
 
 /** Removal-only: an entry whose port gains a production reader (or goes away) fails the check until it is deleted. */
 const WRITE_ONLY_PORT_EXCEPTIONS: readonly WriteOnlyPortException[] = [
   { port: 'LaunchedForkUniverse.backend', reason: 'only tests read which backend built the fork' },
-  { port: 'LaunchedForkUniverse.statementJournal', reason: 'ProveForkUniverse leaves it out, so no proof round reads it yet' },
-  { port: 'LaunchedForkUniverse.witness', reason: 'rounds reach a guest witness through fsSentinel, never through this port' },
+  {
+    port: 'LaunchedForkUniverse.statementJournal',
+    reason: 'ProveForkUniverse leaves it out, so no proof round reads it yet',
+  },
+  {
+    port: 'LaunchedForkUniverse.witness',
+    reason: 'rounds reach a guest witness through fsSentinel, never through this port',
+  },
   { port: 'RunSession.closed', reason: 'only tests read it' },
   { port: 'RunSession.digest', reason: 'only the mode-parity test reads it' },
 ]
@@ -88,17 +100,25 @@ interface PortUses {
 /** `x` of a destructuring assignment `({ a } = x)`: its members are reads of `x`, not members of a new object. */
 function destructuredSource(literal: ts.ObjectLiteralExpression): ts.Expression | null {
   const { parent } = literal
-  const assigned = ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.left === literal
+  const assigned =
+    ts.isBinaryExpression(parent) &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    parent.left === literal
   return assigned ? parent.right : null
 }
 
 function isAssigned(access: ts.Expression): boolean {
   const { parent } = access
-  return ts.isBinaryExpression(parent) && parent.left === access && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  return (
+    ts.isBinaryExpression(parent) &&
+    parent.left === access &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  )
 }
 
 function staticName(name: ts.PropertyName): string | null {
-  if (ts.isComputedPropertyName(name)) return ts.isStringLiteralLike(name.expression) ? name.expression.text : null
+  if (ts.isComputedPropertyName(name))
+    return ts.isStringLiteralLike(name.expression) ? name.expression.text : null
   return name.text
 }
 
@@ -120,63 +140,110 @@ export function checkCapabilityPorts(input: {
   /** Names with a port no production read has reached yet: one read settles a port, so only these are type-checked. */
   const names = new Set<string>()
 
-  const declaredType = ({ typeName, file }: { readonly typeName: string; readonly file: string }): ts.Type | null => {
+  const declaredType = ({
+    typeName,
+    file,
+  }: {
+    readonly typeName: string
+    readonly file: string
+  }): ts.Type | null => {
     const declaration = program
       .getSourceFile(join(rootDir, file))
-      ?.statements.find(s => (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) && s.name.text === typeName)
+      ?.statements.find(
+        s =>
+          (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) &&
+          s.name.text === typeName,
+      )
     if (declaration) return checker.getTypeAtLocation(declaration)
     findings.push({ kind: 'missing_handle', port: typeName, file })
     return null
   }
   const bind = (property: ts.Symbol, uses: PortUses) => {
-    for (const d of property.declarations ?? []) byDeclaration.set(d, [...(byDeclaration.get(d) ?? []), uses])
+    for (const d of property.declarations ?? [])
+      byDeclaration.set(d, [...(byDeclaration.get(d) ?? []), uses])
   }
 
   for (const handle of input.handles) {
     const type = declaredType(handle)
     const views = handle.views.map(declaredType)
     for (const property of type?.getProperties() ?? []) {
-      const uses: PortUses = { port: `${handle.typeName}.${property.name}`, name: property.name, writers: [], readers: [] }
+      const uses: PortUses = {
+        port: `${handle.typeName}.${property.name}`,
+        name: property.name,
+        writers: [],
+        readers: [],
+      }
       ports.push(uses)
       names.add(property.name)
       bind(property, uses)
       for (const view of views) {
         const seen = view?.getProperty(property.name)
-        if (seen && checker.isTypeAssignableTo(checker.getTypeOfSymbol(property), checker.getTypeOfSymbol(seen))) bind(seen, uses)
+        if (
+          seen &&
+          checker.isTypeAssignableTo(
+            checker.getTypeOfSymbol(property),
+            checker.getTypeOfSymbol(seen),
+          )
+        )
+          bind(seen, uses)
       }
     }
   }
 
-  const record = (type: ts.Type | undefined, name: string, node: ts.Node, side: 'writers' | 'readers') => {
+  const record = (
+    type: ts.Type | undefined,
+    name: string,
+    node: ts.Node,
+    side: 'writers' | 'readers',
+  ) => {
     if (!type) return
     const members = type.isUnion() ? type.types : [type]
     const touched = new Set(
       members
-        .flatMap(member => checker.getPropertyOfType(checker.getApparentType(member), name)?.declarations ?? [])
+        .flatMap(
+          member =>
+            checker.getPropertyOfType(checker.getApparentType(member), name)?.declarations ?? [],
+        )
         .flatMap(d => byDeclaration.get(d) ?? []),
     )
     if (touched.size === 0) return
     const sf = node.getSourceFile()
     const at = `${sf.fileName.slice(resolve(rootDir).length + 1)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`
     for (const uses of touched) uses[side].push(at)
-    if (side === 'readers' && ports.every(p => p.name !== name || p.readers.length > 0)) names.delete(name)
+    if (side === 'readers' && ports.every(p => p.name !== name || p.readers.length > 0))
+      names.delete(name)
   }
 
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAccessExpression(node) && names.has(node.name.text)) {
-      record(checker.getTypeAtLocation(node.expression), node.name.text, node, isAssigned(node) ? 'writers' : 'readers')
+      record(
+        checker.getTypeAtLocation(node.expression),
+        node.name.text,
+        node,
+        isAssigned(node) ? 'writers' : 'readers',
+      )
     } else if (
-      ts.isElementAccessExpression(node)
-      && ts.isStringLiteralLike(node.argumentExpression)
-      && names.has(node.argumentExpression.text)
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      names.has(node.argumentExpression.text)
     ) {
       const side = isAssigned(node) ? 'writers' : 'readers'
       record(checker.getTypeAtLocation(node.expression), node.argumentExpression.text, node, side)
-    } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
+    } else if (
+      ts.isBindingElement(node) &&
+      ts.isObjectBindingPattern(node.parent) &&
+      !node.dotDotDotToken
+    ) {
       const key = node.propertyName ?? node.name
-      const name = ts.isObjectBindingPattern(key) || ts.isArrayBindingPattern(key) ? null : staticName(key)
-      if (name !== null && names.has(name)) record(checker.getTypeAtLocation(node.parent), name, node, 'readers')
-    } else if (ts.isObjectLiteralElementLike(node) && node.name && ts.isObjectLiteralExpression(node.parent)) {
+      const name =
+        ts.isObjectBindingPattern(key) || ts.isArrayBindingPattern(key) ? null : staticName(key)
+      if (name !== null && names.has(name))
+        record(checker.getTypeAtLocation(node.parent), name, node, 'readers')
+    } else if (
+      ts.isObjectLiteralElementLike(node) &&
+      node.name &&
+      ts.isObjectLiteralExpression(node.parent)
+    ) {
       const name = staticName(node.name)
       if (name !== null && names.has(name)) {
         const source = destructuredSource(node.parent)
@@ -195,10 +262,15 @@ export function checkCapabilityPorts(input: {
 
   const excepted = new Set(input.exceptions.map(e => e.port))
   const writeOnly = ports.filter(p => p.writers.length > 0 && p.readers.length === 0)
-  for (const { port, writers } of writeOnly) if (!excepted.has(port)) findings.push({ kind: 'write_only', port, writers })
+  for (const { port, writers } of writeOnly)
+    if (!excepted.has(port)) findings.push({ kind: 'write_only', port, writers })
   for (const { port } of input.exceptions) {
     if (writeOnly.some(p => p.port === port)) continue
-    findings.push({ kind: 'stale_exception', port, readers: ports.find(p => p.port === port)?.readers ?? [] })
+    findings.push({
+      kind: 'stale_exception',
+      port,
+      readers: ports.find(p => p.port === port)?.readers ?? [],
+    })
   }
   return { portsChecked: ports.length, findings }
 }
@@ -214,41 +286,57 @@ export function checkRepoCapabilityPorts(input: {
   readonly ctx: StaticCheckContext | undefined
 }): CapabilityPortReport {
   const { rootDir, ctx } = input
-  const present = (file: string) => expandPathAliases(file, input.ledger).find(f => existsSync(join(rootDir, f))) ?? file
+  const present = (file: string) =>
+    expandPathAliases(file, input.ledger).find(f => existsSync(join(rootDir, f))) ?? file
   const handles = CAPABILITY_HANDLES.map(h => ({
     ...h,
     file: present(h.file),
     views: h.views.map(v => ({ ...v, file: present(v.file) })),
   }))
-  if (!input.requireHandles && !handles.some(h => existsSync(join(rootDir, h.file)))) return { portsChecked: 0, findings: [] }
+  if (!input.requireHandles && !handles.some(h => existsSync(join(rootDir, h.file))))
+    return { portsChecked: 0, findings: [] }
   const files = input.files.filter(input.isProduction)
   let program: ts.Program
-  if (ctx && resolve(ctx.tree.root) === resolve(rootDir)) program = ctx.programs.program(ctx.tree, files, TYPED_OPTIONS)
+  if (ctx && resolve(ctx.tree.root) === resolve(rootDir))
+    program = ctx.programs.program(ctx.tree, files, TYPED_OPTIONS)
   else {
     const lockfile = join(rootDir, 'package-lock.json')
     const programs = createPerTreeProgramCache({
       lockfileSha: gitBlobOid(existsSync(lockfile) ? readFileSync(lockfile, 'utf8') : ''),
       maxBytes: STATIC_PROGRAM_CACHE_MAX_BYTES,
-      onEvict: e => process.stderr.write(`check-unwired: static-program-cache evicted ${e.treeOid} (${e.freedBytes}B)\n`),
+      onEvict: e =>
+        process.stderr.write(
+          `check-unwired: static-program-cache evicted ${e.treeOid} (${e.freedBytes}B)\n`,
+        ),
     })
     const checkerTreeOid = gitBlobOid(JSON.stringify(TYPED_OPTIONS))
-    program = programs.program({ root: rootDir, treeOid: `worktree:${gitBlobOid(rootDir)}`, checkerTreeOid }, files, TYPED_OPTIONS)
+    program = programs.program(
+      { root: rootDir, treeOid: `worktree:${gitBlobOid(rootDir)}`, checkerTreeOid },
+      files,
+      TYPED_OPTIONS,
+    )
   }
-  return checkCapabilityPorts({ ...input, files, program, handles, exceptions: WRITE_ONLY_PORT_EXCEPTIONS })
+  return checkCapabilityPorts({
+    ...input,
+    files,
+    program,
+    handles,
+    exceptions: WRITE_ONLY_PORT_EXCEPTIONS,
+  })
 }
 
 export function renderCapabilityPortFinding(finding: CapabilityPortFinding): string {
   switch (finding.kind) {
     case 'write_only':
       return (
-        `FAIL [write-only-capability-port]: ${finding.port} is written (${finding.writers.join(', ')}) but no production `
-        + 'code reads it — wire its consumer or delete the property'
+        `FAIL [write-only-capability-port]: ${finding.port} is written (${finding.writers.join(', ')}) but no production ` +
+        'code reads it — wire its consumer or delete the property'
       )
     case 'stale_exception':
       return (
-        `FAIL [stale-capability-port-exception]: ${finding.port} is no longer write-only (readers: `
-        + `${finding.readers.join(', ') || 'none; the port has no writer either'}) — delete its WRITE_ONLY_PORT_EXCEPTIONS `
-        + 'entry in scripts/lib/check-unwired-capability-ports.ts'
+        `FAIL [stale-capability-port-exception]: ${finding.port} is no longer write-only (readers: ` +
+        `${finding.readers.join(', ') || 'none; the port has no writer either'}) — delete its WRITE_ONLY_PORT_EXCEPTIONS ` +
+        'entry in scripts/lib/check-unwired-capability-ports.ts'
       )
     case 'missing_handle':
       return `FAIL [missing-capability-handle]: ${finding.port} is not declared in ${finding.file} — update CAPABILITY_HANDLES`

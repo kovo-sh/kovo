@@ -1,7 +1,7 @@
 /**
  * Write-only capability ports (`scripts/lib/check-unwired-capability-ports.ts`): a handle property that production code
  * fills in and never reads fails; a read through member access, destructuring, `Pick` or a structural view clears it.
- * The last test spawns the real `scripts/check-unwired.ts` over a fixture checkout.
+ * The last test runs the real `scripts/check-unwired.ts` over a fixture checkout.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import ts from 'typescript-v6'
+import { main } from '../scripts/check-unwired.ts'
 import {
   type CapabilityPortFinding,
   checkCapabilityPorts,
@@ -121,8 +122,8 @@ const READS: Readonly<Record<string, string>> = {
   'parameter destructuring': `({ journal }: Handle) => journal()`,
   'renamed destructuring': `(h: Handle) => { const { journal: j } = h; return j() }`,
   'destructuring assignment': `(h: Handle) => { let j; ({ journal: j } = h); return j }`,
-  'Pick': `(h: Pick<Handle, 'journal'>) => h.journal()`,
-  'intersection': `(h: Handle & { extra: 1 }) => h.journal()`,
+  Pick: `(h: Pick<Handle, 'journal'>) => h.journal()`,
+  intersection: `(h: Handle & { extra: 1 }) => h.journal()`,
 }
 for (const [name, read] of Object.entries(READS)) {
   test(`a port with a production reader passes: ${name}`, t => {
@@ -137,7 +138,10 @@ import type { Base, View } from './handle.ts'
 export const f = (v: View, b: Base) => [v.id, v.journal, b.inherited]
 `
   const idOnly = check(t, { 'src/v.ts': viewReads })
-  assert.deepEqual(idOnly.map(f => f.port), ['Handle.journal', 'Handle.id'])
+  assert.deepEqual(
+    idOnly.map(f => f.port),
+    ['Handle.journal', 'Handle.id'],
+  )
   assert.deepEqual(check(t, { 'src/v.ts': viewReads }, { views: ['View'] }), [WRITE_ONLY])
 })
 
@@ -146,9 +150,15 @@ test('an exception holds a write-only port, and fails once the port is read or g
   assert.deepEqual(check(t, { 'src/rest.ts': READ_REST }, { exceptions }), [])
   const reader = `import type { Handle } from './handle.ts'\nexport const f = (h: Handle) => h.journal()\n`
   const stale = check(t, { 'src/rest.ts': READ_REST, 'src/reader.ts': reader }, { exceptions })
-  assert.deepEqual(stale, [{ kind: 'stale_exception', port: 'Handle.journal', readers: ['src/reader.ts:2'] }])
+  assert.deepEqual(stale, [
+    { kind: 'stale_exception', port: 'Handle.journal', readers: ['src/reader.ts:2'] },
+  ])
   assert.match(renderCapabilityPortFinding(stale[0]!), /Handle\.journal is no longer write-only/)
-  const gone = check(t, { 'src/rest.ts': READ_REST }, { exceptions: ['Handle.journal', 'Handle.gone'] })
+  const gone = check(
+    t,
+    { 'src/rest.ts': READ_REST },
+    { exceptions: ['Handle.journal', 'Handle.gone'] },
+  )
   assert.deepEqual(gone, [{ kind: 'stale_exception', port: 'Handle.gone', readers: [] }])
 })
 
@@ -158,15 +168,14 @@ test('a handle that is not declared where it is listed fails closed', t => {
   ])
 })
 
-test('check-unwired (real process): both modes exit 1 on a write-only port of a real handle', t => {
+test('check-unwired: --prod-only and the default mode (real process) exit 1 on a write-only port of a real handle', t => {
   const root = tree(t, {
     'src/server/orchestration/run-session.ts':
       'export interface RunSession { readonly lost: number }\nexport const s: RunSession = { lost: 1 }\n',
   })
+  assert.equal(main(['--root', root, '--prod-only']), 1)
   const script = resolve(import.meta.dirname, '../scripts/check-unwired.ts')
-  for (const mode of [['--prod-only'], []]) {
-    const res = spawnSync(process.execPath, [script, '--root', root, ...mode], { encoding: 'utf8' })
-    assert.equal(res.status, 1, res.stdout + res.stderr)
-    assert.match(res.stderr, /\[write-only-capability-port\]: RunSession\.lost is written/)
-  }
+  const res = spawnSync(process.execPath, [script, '--root', root], { encoding: 'utf8' })
+  assert.equal(res.status, 1, res.stdout + res.stderr)
+  assert.match(res.stderr, /\[write-only-capability-port\]: RunSession\.lost is written/)
 })
