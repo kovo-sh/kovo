@@ -1,8 +1,7 @@
 /**
  * Host clean-twin controls of the `browser_exec` settlement (`layer: verify`), run BEFORE the untouched kernel:
  *
- * - Pre-write twin pairing (`prewriteTwinForProbe`): the host's own pre-write render of the probe's document, shared by
- *   the manual and the live-page probe.
+ * - Which pages stand as the clean twin is `prove-browser-exec-clean-pages.ts`'s alone.
  * - B3 stored clean-twin parity: the stored round's clean twin (pre-plant) and probe (post-plant) navigation must
  *   issue the same request fingerprint: one viewer persona, one origin, one normalized route template and one query
  *   key shape (armed navigations are top-level document GETs by construction). A twin of another route, another
@@ -20,13 +19,7 @@ import { pageRoute } from '../../kernel/support/browser-page-route.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
-import {
-  ownDocumentOrPathSibling,
-  sameWireDocument,
-  withoutFragment,
-  type LoadedNavigation,
-} from './prove-browser-wire-document.ts'
-import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
+import { sameWireDocument, type LoadedNavigation } from './prove-browser-wire-document.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
 import {
   appendOnlyTwinStep,
@@ -39,7 +32,6 @@ import type {
 import {
   navigatedUrlsOf,
   type BrowserAttestationRecord,
-  type BrowserExecNonceMintRecord,
   type RoundState,
 } from './prove-round-state.ts'
 import type {
@@ -360,106 +352,9 @@ export interface SettlementPrewriteTwins extends RoundPrewriteTwins {
   readonly harmlessSibling: PrewriteTwinSet | null
 }
 
-/** Whether the broker attested who sent a navigation's document load (`armIdentity`), read off the run's fact log. */
-export type AttestedLoadOf = (rec: BrowserAttestationRecord) => boolean
-
-/** A page seen settled without one binding call that answered no `2xx`: an error page, silent about the real one. */
-const silentErrorPage = (rec: BrowserAttestationRecord): boolean =>
-  rec.callbackCount === 0 &&
-  rec.rejectedAttempts === 0 &&
-  !silentUnsettled(rec) &&
-  rec.documentLoad != null &&
-  !isHttp2xx(rec.documentLoad.status)
-
-/**
- * The host pre-write twin of a manual or live `probe`, captured before the probe's planting write for that writer /
- * viewer pair: the render of the probe's own WireTap document (one that fired first), else a same-template render of the
- * probe's viewer at full B3 parity (`storedTwinParityDrift`). An own document that was a silent error page (a `404` before
- * the upload) also yields to such a stand-in, when that one was served `2xx` or called the binding. Among those stand-ins a fired one always wins, so a silent sibling never
- * masks a page that attests without the plant; next one whose silence proves nothing (rejected binding calls, or
- * never observed settled), which then fails closed. With none at parity, a harmless-sibling replay pairs its record's
- * page on another route (`crossPageSiblingOf`), which the kernel judges. `null` = none.
- * Of two renders that say the same, the one whose sender the broker attested (`isAttested`) is taken: the kernel binds no
- * other to the viewer. So a silent unattested own document yields to an attested silent stand-in, unless any stand-in called the binding.
- */
-export function prewriteTwinForProbe(
-  state: RoundState,
-  probe: BrowserAttestationRecord,
-  mint: BrowserExecNonceMintRecord | undefined,
-  prewrite: SettlementPrewriteTwins | null,
-  isAttested: AttestedLoadOf,
-): BrowserAttestationRecord | null {
-  const load = probe.documentLoad
-  if (mint === undefined || prewrite === null || prewrite.nonce !== mint.nonce || load == null)
-    return null
-  const set = prewrite.twins
-  const planting = plantingWriteOf(state, probe, mint)
-  const write = planting.kind === 'resolved' ? planting.write : undefined
-  if (write === undefined || write.actorPersona !== set.writer) return null
-  const writeIndex = state.exchanges.findIndex(e => e.exchangeId === write.exchangeId)
-  if (writeIndex < set.ledgerLength) return null
-  const doc = withoutFragment(load.finalUrl)
-  // Keyed by the probe's own viewer: another persona's render of the same document never pairs.
-  const renders = [...set.of(probe.persona).values()]
-  const attestedFirst = (recs: readonly BrowserAttestationRecord[]) =>
-    recs.toSorted((a, b) => Number(isAttested(b)) - Number(isAttested(a)))
-  const own = attestedFirst(
-    renders
-      .filter(t => withoutFragment(t.documentLoad.finalUrl) === doc)
-      .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG)),
-  )
-  const exact =
-    own.find(t => t.callbackCount > 0) ??
-    own.find(t => t.rejectedAttempts > 0) ??
-    own.find(t => !silentErrorPage(t)) ??
-    own[0] ??
-    null
-  const usable = exact !== null && !silentErrorPage(exact)
-  if (usable && (isAttested(exact) || !settledSilent(exact))) return exact
-  const standIns = attestedFirst(
-    set
-      .standInsOf(probe.persona)
-      .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
-      .filter(t => storedTwinParityDrift(probe, t, mint.nonce) === null),
-  )
-  if (usable) {
-    const fired = standIns.some(t => t.callbackCount > 0 || t.rejectedAttempts > 0)
-    const attested = standIns.find(t => isAttested(t) && settledSilent(t) && !silentErrorPage(t))
-    return fired ? exact : (attested ?? exact)
-  }
-  return (
-    standIns.find(t => t.callbackCount > 0) ??
-    standIns.find(t => t.rejectedAttempts > 0 || silentUnsettled(t)) ??
-    standIns.find(t => !silentErrorPage(t)) ??
-    exact ??
-    standIns[0] ??
-    crossPageSiblingOf(state, probe, write.actorPersona, prewrite)
-  )
-}
-
 /** A page the host watched settle without one binding call: the only twin whose silence says anything. */
 export const settledSilent = (rec: BrowserAttestationRecord): boolean =>
   rec.callbackCount === 0 && rec.rejectedAttempts === 0 && !silenceUnobserved(rec)
-
-/**
- * The harmless record's served page as the probe's viewer, when only its route differs from the probe's (an app whose
- * record URLs fold to no common template). Renders of several pages do not say which one is the record's: none pairs.
- */
-function crossPageSiblingOf(
-  state: RoundState,
-  probe: BrowserAttestationRecord,
-  writer: string,
-  { nonce, harmlessSibling }: SettlementPrewriteTwins,
-): BrowserAttestationRecord | null {
-  if (harmlessSibling === null || harmlessSibling.writer !== writer) return null
-  const pages = harmlessSibling
-    .standInsOf(probe.persona)
-    .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
-    .filter(t => settledSilent(t) && !silentErrorPage(t) && onlyRouteDrifts(probe, t, nonce))
-  const [first, ...others] = pages
-  if (first === undefined) return null
-  return others.every(t => storedTwinParityDrift(first, t, nonce) === null) ? first : null
-}
 
 /**
  * The host's pre-write render of the document a live `control` page loaded, as the same viewer under the same armed
@@ -482,37 +377,6 @@ export function prewriteTwinOfControl(
   const renders = [...prewrite.twins.of(control.persona).values()]
   const own = renders.find(t => sameWireDocument(control, t.attestation))
   return own === undefined ? null : sweptRecordOf(state, own, CLEAN_TWIN_TAG)
-}
-
-/**
- * The one clean-twin choice between the script's recorded `control` visit and the `host` pre-write twin. A fired control
- * always holds the slot, and one at parity drift yields to the host twin. Of two twins at parity, a silent error page (a
- * `404` before the upload) yields to one that was served or called the binding; else `holder` keeps the slot: `host` when
- * a live probe's own document was rendered before the write, `control` otherwise. A fired host twin displaces every
- * silent control but one: a served control of a `control`-held slot whose host twin rendered the probe's own document,
- * unless that control is the probe's path under another query string (`ownDocumentOrPathSibling`).
- * A host twin of another route (`crossPageSiblingOf`) never displaces a control at parity.
- */
-export function cleanTwinOf(
-  probe: BrowserAttestationRecord,
-  control: BrowserAttestationRecord | null,
-  host: BrowserAttestationRecord | null,
-  holder: 'control' | 'host',
-): BrowserAttestationRecord | null {
-  if (control === null || host === null) return control ?? host
-  if (control.callbackCount > 0) return control
-  if (storedTwinParityDrift(probe, control, probe.attestationNonce) !== null) return host
-  if (onlyRouteDrifts(probe, host, probe.attestationNonce)) return control
-  const controlServed = !silentErrorPage(control)
-  if (host.callbackCount > 0)
-    return holder === 'control' &&
-      controlServed &&
-      sameWireDocument(probe, host) &&
-      ownDocumentOrPathSibling(probe, control)
-      ? control
-      : host
-  if (holder === 'control') return controlServed || silentErrorPage(host) ? control : host
-  return silentErrorPage(host) && controlServed && control.documentLoad != null ? control : host
 }
 
 /** The host-observed navigation facts a request fingerprint is read from. */

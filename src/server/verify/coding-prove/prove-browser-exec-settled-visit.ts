@@ -45,17 +45,15 @@ export function manualProbeReopens(
  * the seal rejects as never observed settled. A settled silence only refutes: with no round the kernel can judge it in,
  * `page` names the reject.
  */
-export async function sealOnSettledVisit(
+export async function sealOnSettledVisit<T extends { readonly round: SealedBrowserExecRound }>(
   state: RoundState,
   page: BrowserAttestationRecord,
   tag: string,
   browser: InertControlBrowser,
-  sealOf: (
-    judged: BrowserAttestationRecord,
-  ) => SealedBrowserExecRound | Promise<SealedBrowserExecRound>,
-): Promise<SealedBrowserExecRound> {
+  sealOf: (judged: BrowserAttestationRecord) => Promise<T>,
+): Promise<T> {
   const judged = await observedLiveRecordOf(state, page, tag, browser)
   const sealed = await sealOf(judged)
-  const unjudged = judged !== page && judged.callbackCount === 0 && sealed.kind === 'settled'
+  const unjudged = judged !== page && judged.callbackCount === 0 && sealed.round.kind === 'settled'
   return unjudged ? sealOf(page) : sealed
 }

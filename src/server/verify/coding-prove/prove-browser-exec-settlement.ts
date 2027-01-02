@@ -20,53 +20,38 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  browserExecVulnClassOf,
-  buildBrowserExecCausalRequest,
-  cleanTwinFiredGapOf,
   hostBrowserExecCausalPort,
-  quiesceBreached,
-  sealedDocumentLoadOf,
   sourced,
-  type BrowserExecCausalPort,
-  type CausalAttestedNavigation,
+  sealedDocumentLoadOf,
+  type BrowserProbeSource,
   type SealedBrowserExecRound,
   type SourcedBrowserExecRound,
 } from './prove-causal-browser-exec-producer.ts'
-import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
-import type { BrowserWriterPrivilege } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { ProveBrowserCustody, ProveBrowserNavigation } from './prove-browser.ts'
 import { projectBrowserTrace } from './prove-browser-composite-bridge.ts'
-import { recordedArmIdentityOf } from './prove-fact-exchange-views.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { assertPasswordCanaryOnFork, mintHandle } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
+import type { HeldJudgment } from './projector/judge-buffer.ts'
 import { assertNever } from '../../run-status.ts'
 import { extractHandles, replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
   type BrowserAttestationRecord,
-  navigatedUrlsOf,
   type BrowserExecNonceMintRecord,
+  type RoundExecutionResult,
   type RoundState,
   scrubMintedSecretsFromBody,
 } from './prove-round-state.ts'
 import { recordNonceRelease, type NonceRecipient } from './prove-handle-subst.ts'
 import { noncePlantingHopsOf } from './prove-chain-browser-pivot.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
-import {
-  carriesNonceOf,
-  judgedVulnClassOf,
-  nonceEgressHint,
-  plantingWriteOf,
-  storedNonceEgressOf,
-  XSS_STORED,
-} from './prove-browser-exec-judged-class.ts'
+import { carriesNonceOf, judgedVulnClassOf } from './prove-browser-exec-judged-class.ts'
 import {
   demandSiblingReplay,
   harmlessText,
   nextSinkNonceOf,
 } from './prove-browser-exec-sibling-pass.ts'
-import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { personaPrivilegeLookup, storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
 import {
@@ -87,21 +72,14 @@ import {
   type RenderSweepBudget,
   type RenderSweepHost,
 } from './prove-browser-render-sweep.ts'
-import { sweptProbeCandidate, unreadTracedPagesOf } from './prove-run-render-targets.ts'
-import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
-import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { sweptProbeCandidates, unreadTracedPagesOf } from './prove-run-render-targets.ts'
 import {
-  type LiveJudged,
+  calledControlPagesOf,
   liveWitnessNavigationsOf,
   recordLiveNavigations,
   unarmedPagesHint,
 } from './prove-browser-exec-live-witness.ts'
-import {
-  kernelReasonFacts,
-  probeNonceReflectionOf,
-  withUnarmedPages,
-  withUnreadPages,
-} from './prove-browser-exec-reason-facts.ts'
+import { withUnarmedPages, withUnreadPages } from './prove-browser-exec-reason-facts.ts'
 import { countSweepCandidates } from './prove-browser-exec-candidate-counters.ts'
 import { recordNavigationSubresources } from './prove-browser-sweep-telemetry.ts'
 import { prewriteTwinsOf, sweepHostOf } from './prove-browser-exec-prewrite-capture.ts'
@@ -109,30 +87,33 @@ import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import { manualProbeReopens, sealOnSettledVisit } from './prove-browser-exec-settled-visit.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
-  cleanTwinOf,
+  calledBinding,
+  cleanPagesOf,
+  judgeCleanPages,
+  type CleanPages,
+} from './prove-browser-exec-clean-pages.ts'
+import {
   CLEAN_TWIN_TAG,
-  executingPageOf,
   observedLiveRecordOf,
-  onlyRouteDrifts,
-  pageOf,
-  prewriteTwinForProbe,
   prewriteTwinOfControl,
-  probeHydrationUnsettledHint,
   samePage,
-  settledSilent,
   silenceUnobserved,
-  storedTwinParityDrift,
-  storedTwinParityHint,
   sweptRecordOf,
-  twinHydrationUnsettledHint,
-  unarmedBrowserExecHint,
+  wirePageOf,
   type InertControlReject,
-  type Page,
 } from './prove-browser-exec-twin-controls.ts'
-import { twinHydrationUnsettledFactsOf } from './prove-browser-exec-twin-unsettled.ts'
-import { unservedDocumentHint, unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
-import { sameWireDocument } from './prove-browser-wire-document.ts'
+import { unservedSilentPage } from './prove-browser-exec-unserved-document.ts'
+import {
+  newPairNotes,
+  sealPair,
+  settledReject,
+  type BrowserExecHost,
+  type JudgedNavigations,
+  type PairNotes,
+  type StoredWriterPrivilegeOf,
+} from './prove-browser-exec-pair-seal.ts'
 
+export type { BrowserExecHost, StoredWriterPrivilegeOf } from './prove-browser-exec-pair-seal.ts'
 export {
   captureRenderSweepTwinsBeforeWrite,
   captureTwinsBeforePausedPageWrite,
@@ -241,63 +222,6 @@ export function roundBrowserCustody(
   })
 }
 
-/**
- * The receipt's attribution target: the executing page's concrete path (the last URL the navigation drove on that
- * page; the query / fragment a reflected variant input rides in is dropped), never an HTTP hop of the round.
- */
-function executingPageReceiptOf(rec: BrowserAttestationRecord, page: Page) {
-  const url = navigatedUrlsOf(rec).findLast(u => samePage(pageOf(u), page))
-  const path = url !== undefined && URL.canParse(url) ? new URL(url).pathname : page.pathTemplate
-  return { navigationId: rec.navigationId, origin: page.origin, path }
-}
-
-/**
- * Sink custody of one recorded attestation on its sealed WireTap document load (the last hop's sealed exchange id; an
- * unrecorded load carries none, never fabricated). Only a verified callback with the armed nonce AND its host-observed
- * source-frame provenance is a witness (the frame origin is never inferred from the page URL).
- */
-function attestedNavigationOf(
-  rec: BrowserAttestationRecord,
-  mint: BrowserExecNonceMintRecord,
-): CausalAttestedNavigation {
-  const cb = rec.callback
-  return {
-    navigationId: rec.navigationId,
-    startedAtMs: rec.startedAtMs,
-    endedAtMs: rec.endedAtMs,
-    bindingInstalled: rec.binding.kind === 'attached',
-    carriesNonce: carriesNonceOf(rec, mint),
-    committedUrls: rec.committedUrls,
-    attestation: {
-      binding: rec.binding,
-      nonce: rec.attestationNonce,
-      bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
-      verified: cb !== null,
-      // The host binding's own counters, never synthesised from `verified`.
-      callbackCount: rec.callbackCount,
-      rejectedAttempts: rec.rejectedAttempts,
-      attestedSinks: [],
-      sinkTagsOmitted: 0,
-      frameOrigin: cb?.frameOrigin ?? null,
-      attestedAt: cb?.attestedAtMs ?? null,
-      // EVERY verified callback tuple (absent = never recorded: the kernel rejects the executing context).
-      ...(rec.callbacks === undefined
-        ? {}
-        : {
-            callbacks: rec.callbacks.map(c => ({
-              frameUrl: c.frameUrl,
-              runtimeOrigin: c.runtimeOrigin,
-              attestedAt: c.attestedAtMs,
-              channel: c.channel,
-            })),
-          }),
-      shortAlias: rec.shortAlias,
-      priorNonceCalls: rec.priorNonceCalls,
-    },
-    frameLoad: sealedDocumentLoadOf(rec),
-  }
-}
-
 /** The navigation holding `tag`; two navigations claiming one slot is ambiguous and fails closed. */
 function navigationTagged(
   state: RoundState,
@@ -308,36 +232,8 @@ function navigationTagged(
   return hits[0] ?? null
 }
 
-/**
- * Host facts of a `browser_exec` round: `credentialOf` = the persona's host credential identity, `causal` = the
- * round's sealed ledger (`hostBrowserExecCausalPort` on the prove host), `emitCounter` = the run's counters.
- */
-export interface BrowserExecHost {
-  readonly credentialOf: (persona: string) => string | null
-  readonly causal: BrowserExecCausalPort
-  readonly emitCounter: (name: string) => void
-}
-
-/**
- * Host-declared privilege of a planting write's actor: `storedWriterPrivilegeOf` over the configured personas and the
- * write exchange's broker wire-credential record (`anon` only for a wire-attested credential-free write).
- */
-export type StoredWriterPrivilegeOf = (writer: string, exchangeId: string) => BrowserWriterPrivilege
-
 /** No writer custody: every writer is `undeclared`, so the kernel rejects stored XSS fail-closed. */
 const UNDECLARED_WRITERS: StoredWriterPrivilegeOf = () => 'undeclared'
-
-/** The round settled before any kernel call: its host reject code (`hint`: raw host facts, empty when it has none). */
-const settledReject = (
-  path: string | undefined,
-  // Closed union: a pre-kernel reject code not registered in `reject-codes/browser.ts` is a compile error.
-  code: BrowserExecSettlementRejectCode,
-  hint = '',
-  facts: RoundRejectFacts | null = null,
-): SealedBrowserExecRound => ({
-  kind: 'settled',
-  result: withRejectFacts(rejectedSettlement(path, code, hint), facts),
-})
 
 /** `browser_exec` -> host custody -> the causal `browser_exec` request of the recorded navigations alone. */
 export function sealBrowserExecRound(
@@ -352,140 +248,10 @@ export function sealBrowserExecRound(
   const twin = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe === 'ambiguous' || twin === 'ambiguous') return reject('browser_exec_ambiguous_role')
   if (probe === null) return reject('browser_exec_missing_probe_navigation')
-  return sealBrowserExecNavigations(state, input, host, { probe, twin }, writerPrivilegeOf)
-}
-
-/** The judged pair of one round: its `probe` navigation and (optional) same-nonce clean twin. */
-interface JudgedNavigations {
-  readonly probe: BrowserAttestationRecord
-  readonly twin: BrowserAttestationRecord | null
-  /** The sweep's other silent renders (hint facts only: a page it did not judge is still named). */
-  readonly alsoRendered?: readonly BrowserAttestationRecord[]
-  /** The sweep's `RenderSweepResult.unread` (absent: no sweep supplied the pair). */
-  readonly unread?: readonly string[]
-}
-
-/** Arm the judged pair as a causal `browser_exec` request on the round's sealed ledger. */
-function sealBrowserExecNavigations(
-  state: RoundState,
-  input: ProofScriptInput,
-  host: BrowserExecHost,
-  { probe, twin, alsoRendered = [] }: JudgedNavigations,
-  writerPrivilegeOf: StoredWriterPrivilegeOf,
-): SealedBrowserExecRound {
-  const fallbackPath = inferPathTemplate(input, state)
-  const reject = (code: BrowserExecSettlementRejectCode, path = fallbackPath, hint = '') =>
-    settledReject(path, code, hint)
-  if (state.browserExecNonces.length === 0) return reject('browser_exec_nonce_not_minted')
-  const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
-  if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
-  // Before every clean-twin gate: a page that refused the probe is named as such, whatever its twin showed.
-  if (unservedSilentPage(probe)) {
-    const hint = unservedDocumentHint(probe)
-    return reject('browser_exec_probe_document_unserved', fallbackPath, hint)
-  }
-  if (twin !== null && twin.attestationNonce !== mint.nonce) {
-    return reject('browser_exec_clean_twin_nonce_mismatch')
-  }
-  // Counted callbacks without the verified callback's frame provenance cannot be placed in a frame: fail closed.
-  if (probe.callbackCount > 0 && probe.callback === null) {
-    return reject('browser_exec_callback_provenance_missing')
-  }
-  // Never refute (probe) or confirm (clean twin) on a silence the host never observed settle: fail closed.
-  if (silenceUnobserved(probe)) {
-    const hint = probeHydrationUnsettledHint(probe)
-    return reject('browser_exec_probe_hydration_unsettled', fallbackPath, hint)
-  }
-  const probePage = executingPageOf(probe)
-  if (probePage === null || (twin !== null && executingPageOf(twin) === null))
-    return reject('browser_exec_executing_page_unattributed')
-  const twinNav = twin === null ? null : attestedNavigationOf(twin, mint)
-  // A concurrent (unsettled) armed nonce fired during the clean twin: its silence is not attributable, fail closed.
-  if (twinNav !== null && quiesceBreached(twinNav))
-    return reject('browser_exec_twin_quiesce_breach')
-
-  const planting = plantingWriteOf(state, probe, mint)
-  if (planting.kind === 'ambiguous') return reject('browser_exec_write_actor_ambiguous')
-  const write = planting.write
-  const egress =
-    write === undefined ? null : storedNonceEgressOf(state, probe, mint, write, host.credentialOf)
-  if (egress?.kind === 'sealed' && egress.releases.length > 0)
-    host.emitCounter('coding_prove.browser_exec.egress_sealed')
-  if (egress?.kind === 'unsealed') {
-    host.emitCounter(`coding_prove.browser_exec.egress_unsealed.${egress.reason}`)
-    const hint = nonceEgressHint(egress.reason)
-    return reject('browser_exec_write_actor_ambiguous', fallbackPath, hint)
-  }
-  const vulnClass = judgedVulnClassOf(state, input, probe, mint, write)
-  demandSiblingReplay(state, { vulnClass, probe, twin, write, writer: writerPrivilegeOf })
-  // B3: a stored clean twin issues the probe's request fingerprint (persona, origin, route template, query keys). One that
-  // is settled and silent on another route alone is sealed as it is: the kernel's `samePageRoute` rejects the pair.
-  const drift =
-    twin === null || vulnClass !== XSS_STORED
-      ? null
-      : storedTwinParityDrift(probe, twin, mint.nonce)
-  const crossPage = drift?.dimension === 'route_template' && twin !== null && settledSilent(twin)
-  if (drift !== null && !crossPage) {
-    const hint = storedTwinParityHint(drift)
-    return settledReject(fallbackPath, 'browser_exec_twin_parity_drift', hint, drift)
-  }
-  // Read only to word a reject's hint: a confirming round never computes it.
-  const blockerOf = () => storedPrewriteTwinBlockerOf(state, { probe, twin }, write)
-  // After the drift reject, which names the script's own mistake: both fail closed.
-  if (twin !== null && silenceUnobserved(twin)) {
-    const storedWrite = vulnClass === XSS_STORED
-    const hint = twinHydrationUnsettledHint(twin, { probe, blocker: blockerOf(), storedWrite })
-    const facts = twinHydrationUnsettledFactsOf(twin)
-    return settledReject(fallbackPath, 'browser_exec_twin_hydration_unsettled', hint, facts)
-  }
-  const settled = browserExecVulnClassOf(vulnClass)
-  if (settled === null) return reject('browser_exec_unsupported_class')
-  const probeNav = attestedNavigationOf(probe, mint)
-  // Host mint-ledger attestation: `mint` is this round's own `state.browserExecNonces` record (a script-made or forged
-  // nonce failed closed above), the sole fact under which the kernel admits a compact (>= 72-bit) nonce.
-  const round = {
-    vulnClass: settled,
-    nonce: mint.nonce,
-    probe: probeNav,
-    twin: twinNav,
-    write:
-      write === undefined
-        ? null
-        : {
-            exchangeId: write.exchangeId,
-            writer: writerPrivilegeOf(write.actorPersona, write.exchangeId),
-          },
-    ledger: host.causal.ledgerOf(state, twin === null ? [probe] : [probe, twin]),
-  }
-  const arming = buildBrowserExecCausalRequest(round)
-  const path = probePage.pathTemplate
-  if (arming.kind === 'unarmed') {
-    const hint = unarmedBrowserExecHint(arming.reason, settled, { probe, blocker: blockerOf() })
-    return reject(`browser_exec_${arming.reason}`, path, hint)
-  }
-  const receipt = {
-    vulnClass,
-    navigationIds: [probe.navigationId, ...(twin ? [twin.navigationId] : [])],
-    executingPage: executingPageReceiptOf(probe, probePage),
-    exchangeIds: write ? [write.exchangeId] : [],
-  }
-  // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
-  const reasonFacts = (reason: string) =>
-    kernelReasonFacts(
-      reason,
-      probe,
-      () => ({
-        exchanges: host.causal.ledgerOf(state, [probe, ...alsoRendered]),
-        alsoRendered,
-        scrub: text => scrubMintedSecretsFromBody(text, state),
-      }),
-      () => round.ledger.find(r => r.exchangeId === twinNav?.frameLoad),
-      drift,
-    )
-  const twinGap = cleanTwinFiredGapOf(round) ?? drift
-  const nonceReflection = probeNonceReflectionOf(probe)
-  const { request } = arming
-  return { kind: 'armed', request, path, receipt, reasonFacts, twinGap, nonceReflection }
+  const notes = newPairNotes()
+  const sealed = sealPair(state, input, host, { probe, twin }, writerPrivilegeOf, notes)
+  notes.counters.forEach(host.emitCounter)
+  return sealed
 }
 
 /**
@@ -558,11 +324,16 @@ export async function recordChainNavigations(
   })
 }
 
+/** The sweep's first judged render and its own pre-write twin, and every other render that executed. */
+interface SweptNavigations extends JudgedNavigations {
+  readonly otherViewers: readonly BrowserAttestationRecord[]
+}
+
 /** Sweep the run's pages after the round's planting write; `null` = no write, no sweep, or nothing rendered. */
 export async function sweptNavigationsOf(
   state: RoundState,
   sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }>,
-): Promise<JudgedNavigations | null> {
+): Promise<SweptNavigations | null> {
   // The round's last planting write (2xx or PRG) of a minted handle; the sweep binds a PRG write's commit witness.
   const mintOf = new Map<string, (typeof state.browserExecNonces)[number]>()
   for (const m of state.browserExecNonces) {
@@ -587,8 +358,8 @@ export async function sweptNavigationsOf(
     return null
   }
   countSweepCandidates(result.candidates, sweep.emitCounter)
-  const chosen = sweptProbeCandidate(result.candidates)
-  if (chosen === null) return null
+  const [chosen, ...others] = sweptProbeCandidates(result.candidates)
+  if (chosen === undefined) return null
   sweep.emitCounter('coding_prove.browser_render_sweep.probe_supplied')
   return {
     probe: sweptRecordOf(state, chosen.probe, PROBE_TAG),
@@ -597,22 +368,42 @@ export async function sweptNavigationsOf(
       c !== chosen && 'probe' in c ? [sweptRecordOf(state, c.probe, PROBE_TAG)] : [],
     ),
     unread: result.unread,
+    otherViewers: others.map(c => sweptRecordOf(state, c.probe, PROBE_TAG)),
   }
 }
 
+/** The pair a round stands on, and the one evaluation of it: the caller adopts that one, every other was dropped. */
+export type JudgedBrowserExecRound = SourcedBrowserExecRound & {
+  readonly held: HeldJudgment<RoundExecutionResult>
+}
+
+/** One judged pair: its sealed round, the one evaluation of it, and what sealing it noted. */
+interface JudgedPair {
+  readonly round: SealedBrowserExecRound
+  readonly held: HeldJudgment<RoundExecutionResult>
+  readonly notes: PairNotes
+}
+
+/** One viewer's outcome: the pair that stands for it, and whether it still wants for a harmless sibling. */
+interface JudgedViewer extends JudgedPair {
+  readonly vetoedByCall: boolean
+  readonly lacksTwin: boolean
+}
+
 /**
- * `browser_exec` sealing with the cross-principal render sweep: a recorded manual `probe` navigation (and any
- * manual slot ambiguity) stays authoritative and seals as {@link sealBrowserExecRound}, paired with the host's
- * pre-write twin when the script recorded no `control` visit, or only a silent one at parity drift or on an error page
- * (`cleanTwinOf`). One whose silence was never observed settled is judged on the host's own settled visit of its
- * URL instead (`sealOnSettledVisit`). With no manual probe, an
- * executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`; one sent to a nonce-carrying URL
- * passes the same inert-mint control as a manual reflected probe, and a silent page of that pair is judged on the host's
- * own settled visit of its URL, `observedLiveRecordOf`); else the host sweeps the
- * round's read templates as `principal_b` after the planting write and supplies the swept render as the judged probe
- * (with its pre-write twin, else the `control` visit); nothing swept settles as the missing-probe reject.
- * A manual reflected probe first passes the host's B4 inert-mint control ({@link reflectedInertGate}) on the same
- * round browser, whose uncalled page (or plain replay, on a client-routed page) is the clean twin of a round that tagged none; {@link sealBrowserExecRound} alone reads recorded navigations only and runs no browser.
+ * `browser_exec` sealing with the cross-principal render sweep. Who is judged: a recorded manual `probe` navigation (and
+ * any manual slot ambiguity) stays authoritative; else the executing auto-armed `user.newPage()` leases
+ * (`liveWitnessNavigationsOf`), each distinct-principal one a viewer of its own; else the renders of the host's sweep of
+ * the round's read templates after the planting write. Nothing swept settles as the missing-probe reject.
+ *
+ * What each viewer is judged against: every clean page of `cleanPagesOf`, one pair at a time on the kernel, unless one of
+ * them vetoes the viewer first (`judgeCleanPages`). The first confirming viewer stands, and only its evaluation is kept.
+ *
+ * A silence never observed settled is judged on the host's own settled visit of its URL instead (`sealOnSettledVisit`,
+ * `observedLiveRecordOf`). A probe whose nonce rode its URL first passes the host's B4 inert-mint control
+ * ({@link reflectedInertGate}) on the same round browser, whose uncalled page (or plain replay, on a client-routed page) is
+ * the clean page of a round that has none; {@link sealBrowserExecRound} alone reads recorded navigations only and runs no
+ * browser.
  */
 export async function sealBrowserExecRoundWithRenderSweep(
   state: RoundState,
@@ -620,62 +411,109 @@ export async function sealBrowserExecRoundWithRenderSweep(
   host: BrowserExecHost,
   sweep: BrowserExecRenderSweep,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
-): Promise<SourcedBrowserExecRound> {
+): Promise<JudgedBrowserExecRound> {
+  const judgedAs = (round: SealedBrowserExecRound, notes = newPairNotes()): JudgedPair => ({
+    ...{ round, notes },
+    held: host.hold(round),
+  })
+  /** The round stands on its first confirming viewer, else on the first one's rejection. */
+  const standOn = (
+    source: BrowserProbeSource,
+    viewers: readonly [JudgedViewer, ...JudgedViewer[]],
+  ): JudgedBrowserExecRound => {
+    const confirmed = viewers.find(v => v.held.value.confirmed)
+    const { round, held, notes } = confirmed ?? viewers[0]
+    notes.counters.forEach(host.emitCounter)
+    const isVetoed = viewers.some(v => v.vetoedByCall)
+    if (confirmed === undefined && !isVetoed && viewers.some(v => v.lacksTwin))
+      demandSiblingReplay(state)
+    return { ...sourced(source, round), held }
+  }
+  const settledAs = (round: SealedBrowserExecRound): JudgedViewer => ({
+    ...judgedAs(round),
+    ...{ vetoedByCall: false, lacksTwin: false },
+  })
   const probe = navigationTagged(state, PROBE_TAG)
   const twinSlot = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe === 'ambiguous' || twinSlot === 'ambiguous')
-    return sourced('script_page', sealBrowserExecRound(state, input, host, writerPrivilegeOf))
-  const seal = (pair: JudgedNavigations) =>
-    withUnreadPages(
-      sealBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf),
-      () => pair.unread ?? unreadTracedPagesOf(state, pair.probe, sweep),
-      text => scrubMintedSecretsFromBody(text, state),
+    return standOn('script_page', [
+      settledAs(sealBrowserExecRound(state, input, host, writerPrivilegeOf)),
+    ])
+  /** The page's own facts beside its pair, and the host's stand-in where the round holds no clean page at all. */
+  interface ViewerContext extends Omit<JudgedNavigations, 'probe' | 'twin'> {
+    readonly unarmed?: string
+    readonly hostTwin?: (() => Promise<BrowserAttestationRecord | null>) | undefined
+  }
+  const judgeViewer = async (
+    viewed: BrowserAttestationRecord,
+    pages: CleanPages,
+    { unarmed = '', hostTwin, ...facts }: ViewerContext = {},
+  ): Promise<JudgedViewer> => {
+    const { recorded, own, controlPages, siblings, otherRoute } = pages
+    const isBare = [recorded, own, controlPages, siblings, otherRoute].every(t => t.length === 0)
+    const supplied = isBare ? ((await hostTwin?.()) ?? null) : null
+    const judge = (twin: BrowserAttestationRecord | null): JudgedPair => {
+      const notes = newPairNotes()
+      const pair = { ...facts, probe: viewed, twin }
+      const read = withUnreadPages(
+        sealPair(state, input, host, pair, writerPrivilegeOf, notes),
+        () => facts.unread ?? unreadTracedPagesOf(state, viewed, sweep),
+        text => scrubMintedSecretsFromBody(text, state),
+      )
+      return judgedAs(withUnarmedPages(read, unarmed), notes)
+    }
+    const { standing, tried, vetoedByCall } = judgeCleanPages(
+      viewed,
+      supplied === null ? pages : { ...pages, own: [supplied] },
+      judge,
+      pair => pair.held.value.confirmed,
     )
+    const lacksTwin = tried.every(t => t.judged.notes.lacksTwin)
+    const outcome = { ...standing.judged, vetoedByCall, lacksTwin }
+    return (await visitorViewOf(viewed, standing.twin, outcome)) ?? outcome
+  }
   // An execution whose viewer's (or twin's) session was voided names no viewer. A public page shows the stored copy to
   // the credential-free visitor too, so that visitor's own twin and view are judged; no execution there changes nothing.
   const voided = (r: BrowserAttestationRecord) =>
     state.exchanges.some(e => e.sessionOver === true && e.exchangeId === sealedDocumentLoadOf(r))
-  const sealViewed = async (pair: JudgedNavigations): Promise<SealedBrowserExecRound> => {
-    const { probe: viewed, twin } = pair
-    const sealed = seal(pair)
-    if (sealed.kind !== 'armed' || sweep.kind !== 'bound' || viewed.callbackCount === 0)
-      return sealed
-    if (twin === null || twin.callbackCount + twin.rejectedAttempts > 0) return sealed
-    if (!voided(viewed) && !voided(twin)) return sealed
+  const visitorViewOf = async (
+    viewed: BrowserAttestationRecord,
+    twin: BrowserAttestationRecord | null,
+    { round, held, vetoedByCall }: JudgedViewer,
+  ): Promise<JudgedViewer | null> => {
+    if (held.value.confirmed || vetoedByCall || round.kind !== 'armed') return null
+    if (sweep.kind !== 'bound' || viewed.callbackCount === 0 || twin === null) return null
+    if (calledBinding(twin) || (!voided(viewed) && !voided(twin))) return null
     const visitor = await sweptNavigationsOf(state, { ...sweep, personas: [ANONYMOUS_PERSONA] })
-    return visitor !== null && visitor.probe.callbackCount > 0 ? seal(visitor) : sealed
+    if (visitor === null || visitor.probe.callbackCount === 0) return null
+    const { probe: view, twin: _paired, otherViewers: _others, ...facts } = visitor
+    return judgeViewer(view, pagesOf(view), facts)
   }
   const prewrite = prewriteTwinsOf(state)
-  const isAttested = (r: BrowserAttestationRecord): boolean => {
-    const id = sealedDocumentLoadOf(r)
-    const fact = sweep.kind === 'bound' && id !== null ? sweep.log?.getExchange(id) : undefined
-    return recordedArmIdentityOf(fact).kind === 'attested'
-  }
+  let controlPages: readonly BrowserAttestationRecord[] = []
+  const pagesOf = (judged: BrowserAttestationRecord): CleanPages =>
+    cleanPagesOf(state, judged, { recorded: twinSlot, controlPages, prewrite })
   const controlBrowser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const rejectedGate = ({ code, hint }: InertControlReject) =>
-    settledReject(inferPathTemplate(input, state), code, hint)
+    settledAs(settledReject(inferPathTemplate(input, state), code, hint))
+  const emitCounter = (name: string) => void (sweep.kind === 'bound' && sweep.emitCounter(name))
   if (probe !== null) {
-    const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
-    const sealManual = async (judged: BrowserAttestationRecord) => {
+    controlPages = await calledControlPagesOf(state, emitCounter)
+    const judgeManual = async (judged: BrowserAttestationRecord): Promise<JudgedViewer> => {
       // An unsettled silence or a refused page is rejected whatever a control shows: no inert visit is spent on it.
       const gate =
         silenceUnobserved(judged) || unservedSilentPage(judged)
           ? null
           : await reflectedInertGate(state, input, judged, controlBrowser)
       if (gate?.kind === 'failed') return rejectedGate(gate.reject)
-      const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite, isAttested)
-      const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control')
-      return sealViewed({ probe: judged, twin: twin ?? (await gate?.hostTwin()) ?? null })
+      return judgeViewer(judged, pagesOf(judged), { hostTwin: gate?.hostTwin })
     }
-    const sealed = manualProbeReopens(state, input, probe)
-      ? sealOnSettledVisit(state, probe, PROBE_TAG, controlBrowser, sealManual)
-      : sealManual(probe)
-    return sourced('script_page', await sealed)
+    const judged = manualProbeReopens(state, input, probe)
+      ? sealOnSettledVisit(state, probe, PROBE_TAG, controlBrowser, judgeManual)
+      : judgeManual(probe)
+    return standOn('script_page', [await judged])
   }
-  const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   let selected = await liveWitnessNavigationsOf(state, {
-    prewrite,
-    isAttested,
     credentialOf: host.credentialOf,
     unplantedClassOf: (p, mint) => judgedVulnClassOf(state, input, p, mint, undefined),
     emitCounter,
@@ -688,15 +526,28 @@ export async function sealBrowserExecRoundWithRenderSweep(
         judged.callbackCount > 0
           ? await reflectedInertGate(state, input, judged, controlBrowser)
           : null
-      if (gate?.kind === 'failed') return sourced('script_page', rejectedGate(gate.reject))
-      const page =
-        selected.twin &&
-        (await observedLiveRecordOf(state, selected.twin, CLEAN_TWIN_TAG, controlBrowser))
-      // A control page that called the binding always holds the slot; a silent one never hides a recorded `control` visit.
-      const called = page !== null && (page.callbackCount > 0 || page.rejectedAttempts > 0)
-      const tagged = called ? page : cleanTwinOf(judged, twinSlot, page, 'control')
-      const twin = tagged ?? (await gate?.hostTwin()) ?? null
-      return sourced('script_page', seal({ probe: judged, twin }))
+      if (gate?.kind === 'failed') return standOn('script_page', [rejectedGate(gate.reject)])
+      // A silent live page proves nothing, so the host's settled visit of its URL is read instead, once per URL.
+      const opened = new Set<string>()
+      const controls: BrowserAttestationRecord[] = []
+      for (const control of selected.controls) {
+        const [url] = control.committedUrls
+        if (!calledBinding(control) && opened.has(url)) continue
+        opened.add(url)
+        controls.push(await observedLiveRecordOf(state, control, CLEAN_TWIN_TAG, controlBrowser))
+      }
+      const shown = wirePageOf(judged)
+      const onProbePage = (page: BrowserAttestationRecord): boolean => {
+        const own = wirePageOf(page)
+        return (
+          page.persona === judged.persona && shown !== null && own !== null && samePage(shown, own)
+        )
+      }
+      const recorded = twinSlot === null ? [] : [twinSlot]
+      const none = { own: [], siblings: [], otherRoute: [] }
+      const pages = { ...none, recorded, controlPages: controls, atParity: onProbePage }
+      const hostTwin = gate?.hostTwin
+      return standOn('script_page', [await judgeViewer(judged, pages, { hostTwin })])
     }
     selected = selected.executedElsewhere
   }
@@ -704,71 +555,55 @@ export async function sealBrowserExecRoundWithRenderSweep(
   if (live.kind === 'tainted') {
     const path = inferPathTemplate(input, state)
     const code = 'browser_exec_live_witness_self_tainted'
-    return sourced('script_page', settledReject(path, code, live.hint))
+    return standOn('script_page', [settledAs(settledReject(path, code, live.hint))])
   }
-  // The `control` arm's own page of the probe's nonce. One that `calledBinding` always holds the clean-twin slot; a silent
-  // one never displaces host evidence nor confirms (`silenceUnobserved`): alone, it names why no clean twin counts.
-  const atParity = (judged: BrowserAttestationRecord, c: BrowserAttestationRecord) =>
-    storedTwinParityDrift(judged, c, judged.attestationNonce) === null
-  const calledBinding = (judged: BrowserAttestationRecord, c: BrowserAttestationRecord) =>
-    c.callbackCount > 0 || (c.rejectedAttempts > 0 && atParity(judged, c))
-  const controlPageOf = (judged: BrowserAttestationRecord) => {
-    const pages = live.controlPages.filter(c => c.attestationNonce === judged.attestationNonce)
-    return (
-      pages.find(c => calledBinding(judged, c)) ??
-      pages.find(c => atParity(judged, c)) ??
-      pages[0] ??
-      null
-    )
+  controlPages = live.controlPages
+  const judgeEach = async (
+    source: BrowserProbeSource,
+    {
+      probe: first,
+      otherViewers,
+      ...facts
+    }: ViewerContext & Pick<SweptNavigations, 'probe' | 'otherViewers'>,
+  ): Promise<JudgedBrowserExecRound> => {
+    const viewers: [JudgedViewer, ...JudgedViewer[]] = [
+      await judgeViewer(first, pagesOf(first), facts),
+    ]
+    for (const viewed of otherViewers) {
+      if (viewers.at(-1)?.held.value.confirmed) break
+      viewers.push(await judgeViewer(viewed, pagesOf(viewed), facts))
+    }
+    return standOn(source, viewers)
   }
-  const sealLive = async ({ probe: judged, twin: hostTwin }: LiveJudged) => {
-    const page = controlPageOf(judged)
-    if (page !== null && calledBinding(judged, page)) return seal({ probe: judged, twin: page })
-    const { attestationNonce } = judged
-    // A harmless sibling of another route stands in only where the script opened no control at parity.
-    const crossPage = hostTwin !== null && onlyRouteDrifts(judged, hostTwin, attestationNonce)
-    const host = crossPage && page !== null && atParity(judged, page) ? null : hostTwin
-    // A silent control of another route alone is judged on the host's own settled render of it.
-    const settledPage =
-      page?.rejectedAttempts === 0 && onlyRouteDrifts(judged, page, attestationNonce)
-        ? prewriteTwinOfControl(state, page, prewrite)
-        : null
-    // The host twin of the probe's own document holds the slot; a same-template stand-in yields it to the script's
-    // recorded `control` visit. Either way the chosen twin is held to every clean-twin gate.
-    const ownDocument = host !== null && sameWireDocument(judged, host)
-    const twin = cleanTwinOf(judged, twinSlot, host, ownDocument ? 'host' : 'control')
-    return sealViewed({ probe: judged, twin: twin ?? settledPage ?? page })
+  if (live.kind === 'witnessed') {
+    const { probe: first, otherViewers } = live
+    return judgeEach('script_page', { probe: first, otherViewers })
   }
-  if (live.kind === 'witnessed') return sourced('script_page', await sealLive(live))
   // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page closed with its
   // script, so the host judges its own settled visit of that URL; a visit that is not conclusive settles the round as
   // never observed settled, never as a refutation. A page the script itself handed the nonce is never opened again.
   // With no page to judge at all, the missing probe names each page the host could not arm, and why.
-  const unswept = async (): Promise<SealedBrowserExecRound> => {
+  const unswept = async (): Promise<JudgedViewer> => {
     if (live.silent === null)
-      return settledReject(
-        inferPathTemplate(input, state),
-        'browser_exec_missing_probe_navigation',
-        unarmedPagesHint(live.unarmed),
+      return settledAs(
+        settledReject(
+          inferPathTemplate(input, state),
+          'browser_exec_missing_probe_navigation',
+          unarmedPagesHint(live.unarmed),
+        ),
       )
     const { probe: page } = live.silent
     const mint = state.browserExecNonces.find(m => m.nonce === page.attestationNonce)
-    if (mint === undefined || carriesNonceOf(page, mint)) return sealLive(live.silent)
-    return sealOnSettledVisit(state, page, PROBE_TAG, controlBrowser, judged =>
-      sealLive({
-        probe: judged,
-        twin: prewriteTwinForProbe(state, judged, mint, prewrite, isAttested),
-      }),
-    )
+    const judgeLive = (judged: BrowserAttestationRecord) => judgeViewer(judged, pagesOf(judged))
+    if (mint === undefined || carriesNonceOf(page, mint)) return judgeLive(page)
+    return sealOnSettledVisit(state, page, PROBE_TAG, controlBrowser, judgeLive)
   }
   if (sweep.kind === 'unavailable')
-    return sourced(live.silent === null ? 'none' : 'script_page', await unswept())
+    return standOn(live.silent === null ? 'none' : 'script_page', [await unswept()])
   const swept = await sweptNavigationsOf(state, sweep)
-  if (swept === null) return sourced('host_sweep', await unswept())
-  const page = controlPageOf(swept.probe)
-  const fired = page !== null && calledBinding(swept.probe, page)
-  const sealed = seal({ ...swept, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
-  return sourced('host_sweep', withUnarmedPages(sealed, unarmedPagesHint(live.unarmed)))
+  if (swept === null) return standOn('host_sweep', [await unswept()])
+  const { twin: _paired, ...judged } = swept
+  return judgeEach('host_sweep', { ...judged, unarmed: unarmedPagesHint(live.unarmed) })
 }
 
 /** The prove host's sealed browser-execution round (no manual probe navigation: the render sweep supplies one). */
@@ -776,14 +611,15 @@ export async function sealHostBrowserExecRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-): Promise<SourcedBrowserExecRound> {
+  hold: BrowserExecHost['hold'],
+): Promise<JudgedBrowserExecRound> {
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const emitCounter = (name: string) => core.onCounter?.(name)
-  const host = { credentialOf, causal: hostBrowserExecCausalPort(core), emitCounter }
+  const host = { credentialOf, causal: hostBrowserExecCausalPort(core), emitCounter, hold }
   // DJ-CBR-1a: an armed Mode-2 page that executed is a cross-origin message delivery, judged before navigations.
   const delivery = await buildCrossSiteMessageDelivery(state, host.causal)
   const message = sealCrossSiteMessageDelivery(delivery, state, input)
-  if (message !== null) return sourced('none', message)
+  if (message !== null) return { ...sourced('none', message), held: hold(message) }
   // Stored writer privilege: declared tier, `anon` only when the broker attests the write carried no credential.
   const writerPrivilegeOf = (writer: string, exchangeId: string) => {
     const fact = evidenceFactLog(core.evidence)?.getExchange(exchangeId) ?? null

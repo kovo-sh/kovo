@@ -71,8 +71,6 @@ export async function liveNavigation(
   })
   const selection = await liveWitnessNavigationsOf(state, {
     unplantedClassOf: () => 'xss_stored',
-    prewrite: null,
-    isAttested: () => false,
     credentialOf: p => `fp-${p}`,
     emitCounter: () => undefined,
   })

@@ -1,8 +1,8 @@
 /**
  * Why no pre-write clean twin of a stored `browser_exec` probe's own URL could exist (`layer: verify`), read from the
  * round's recorded exchanges only. It words a rejection's hint and never decides a verdict: an append-only create route
- * has no page to render before the write, so its next step is a harmless sibling (`prewriteTwinForProbe`'s
- * same-template stand-in), never a pre-write read of the created URL.
+ * has no page to render before the write, so its next step is a harmless sibling (`cleanPagesOf`'s
+ * same-template sibling), never a pre-write read of the created URL.
  */
 import { carriesToken } from '../../kernel/support/carries-token.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
