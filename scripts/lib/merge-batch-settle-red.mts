@@ -1,8 +1,8 @@
 /**
  * How merge-batch settles a red group (scripts/merge-batch.mjs): MAIN_RED / FLAKY / infra first, then the culprits a
  * triage model or the failing tests name, else priority split, solo fan-out with rolling groups, or binary split; plus
- * `solve`, the gate -> land / settle step every group goes through. A tip whose landing check gave no pass loses the
- * members whose own change runs container tests first (`settleRefusedTip`).
+ * `solve`, the gate -> land / settle step every group goes through. After a landing check without a pass, the members
+ * whose own change runs container tests settle before the others gate (`settleRefusedTip`).
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { localGateState } from './merge-local-gate-state.mts'
@@ -40,7 +40,6 @@ import {
 } from './merge-batch-smart-triage.mts'
 import {
   type FanoutSlot,
-  type RedAttribution,
   runBinarySplit,
   runBlameEjection,
   runSoloFanout,
@@ -214,28 +213,34 @@ export function createSettleRed(d: {
     return staticBlames(res) ? ejectOrFanout({ ...res, triaged: true }, red, retries) : eject()
   }
   /**
-   * A landing check gave no pass: its container suites run only for the members whose own change asks for them (an
-   * integration promotion's Layer 1 is the other check there; a wrong guess costs one gate). Those leave together, the
-   * rest settles on one gate, then each of them gates alone: the rest never ran the suite, so its green gate proves
-   * nothing against them. A critical lead waits for nobody: it gates at once. Every part is smaller than the group.
+   * A landing check gave no pass. Its container suites run only for the members whose own change asks for them (an
+   * integration promotion's Layer 1 is the other check there; a wrong guess costs one gate). Those gate first, together,
+   * on the main this batch started from, and settle among themselves; only then the rest gates, together. The rest never
+   * runs the suite, so a member of it that breaks the suite would land unseen and its break be blamed on them.
+   *
+   * A critical lead waits for nobody: it gates at once, beside the riders with container tests, and the rest waits for
+   * both. Only such a lead, when it has no container tests itself, can be on main before those riders settle.
+   * A group of which all or none have container tests splits in halves. Every part is smaller than the group.
    */
   async function settleRefusedTip(res: GroupGate, retries: number): Promise<void> {
     const containers = res.group.filter(
       b => branchNeedsDocker(repo, res.baseSha, b.sha) !== false, // null: git gave no answer
     )
-    const apart = (group: readonly Member[]): Promise<void> => {
-      const culprits = group.filter(b => containers.includes(b))
-      const leadsOwn = containers.length > 0 && !culprits.length // the suite is the critical lead's
-      if (leadsOwn || group.length === 1) return solve(group, retries)
-      if (!containers.length || culprits.length === group.length)
-        return fanoutUnblamed(group, retries, bisect)
-      say(`CONTAINER_EJECT batch=${group.length} branches=${culprits.map(b => b.name).join(',')}`)
-      return ejectBlamed({ kind: 'rerun', culprits }, { ...res, group }, [], retries)
-    }
     const mix = splitPiggybacked(res.group, rawOpts)
-    if (mix.kind === 'none' || mix.lane !== 'critical') return apart(res.group)
-    say(formatPiggybackEjectLine(mix))
-    await settleSides([solve(mix.lead, retries, null, bisect), apart(mix.piggybacked)])
+    const critical = mix.kind === 'eject' && mix.lane === 'critical' ? mix : null
+    const others = critical ? critical.piggybacked : res.group
+    const rest = containers.length ? others.filter(b => !containers.includes(b)) : []
+    const first = others.filter(b => !rest.includes(b))
+    if (critical) say(formatPiggybackEjectLine(critical))
+    if (rest.length && first.length)
+      say(`CONTAINER_EJECT batch=${others.length} branches=${first.map(b => b.name).join(',')}`)
+    const lead = critical ? [solve(critical.lead, retries, null, bisect)] : []
+    const beside =
+      rest.length || first.length === 1
+        ? solve(first, retries)
+        : fanoutUnblamed(first, retries, bisect) // the group itself, known red
+    await settleSides([...lead, beside])
+    return solve(rest, retries)
   }
   /** A mixed red group splits by priority: the leads re-gate alone at once, the riders settle apart from them. */
   async function ejectRiders(mix: Riders, retries: number, split: Split) {
@@ -365,15 +370,6 @@ export function createSettleRed(d: {
     const gateLog = gateLogOf(res),
       baseRed = red?.tests ?? []
     const first = await statics.first({ ...res, gateLog }, baseRed, { reach: testReachIn(repo) })
-    return ejectBlamed(first, res, baseRed, retries)
-  }
-  /** The members `first` names leave the red group of `res` and the rest re-gates (runBlameEjection). */
-  function ejectBlamed(
-    first: RedAttribution<Member>,
-    res: GroupGate,
-    baseRed: readonly string[],
-    retries: number,
-  ): Promise<void> {
     return runBlameEjection<Member, GroupGate>(first, res.group, {
       record: o => ledger.blame(o, res.baseSha),
       gated: r => r.group,

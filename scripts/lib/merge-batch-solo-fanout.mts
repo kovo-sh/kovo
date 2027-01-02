@@ -175,10 +175,7 @@ export type StaticEjection<M> =
       readonly own: EjectOwners<M>
       readonly note: (owner: M, files: readonly string[]) => string
     }
-  /**
-   * The failed checks pass on base and fail on base + each of these members alone; or only these members run the
-   * container tests that refused the tip (merge-batch-settle-red.mts `settleRefusedTip`).
-   */
+  /** The failed checks pass on base and fail on base + each of these members alone. */
   | { readonly kind: 'rerun'; readonly culprits: readonly M[] }
 
 /** The attribution of a red batch gate: a static ejection, else the failing-test owner set. */

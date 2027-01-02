@@ -194,8 +194,9 @@ export function createLandGroup(
         assertNever(review)
     }
     // A landing fault takes the gate-failure path (MAIN_RED / transient classification); then the members with container
-    // tests leave first, or all split down to solo runs (merge-batch-settle-red.mts `settleRefusedTip`): every re-landing
-    // group strictly shrinks. Each part runs its own suites, so the split needs no more than the first failed one.
+    // tests settle before the rest gates, or all split down to solo runs (merge-batch-settle-red.mts `settleRefusedTip`):
+    // every re-landing group strictly shrinks. Each part runs its own suites, so the split needs no more than the first
+    // failed one.
     if (!lc.ok) {
       if (lc.fault === 'lane') tipRefused(res.tip)
       return settleFail(

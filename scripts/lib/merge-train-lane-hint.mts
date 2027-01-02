@@ -12,7 +12,7 @@
  * not classify, or unclassifiable) behaves as today: it rides either class and never forces a split.
  *
  * A ticket whose landing runs a live-Docker suite rides with the others: the suite runs in the landing step of its batch,
- * and when it gives no pass merge-batch takes such members out and lands the rest together (merge-batch-settle-red.mts).
+ * and when it gives no pass merge-batch settles such members first, then the rest together (merge-batch-settle-red.mts).
  */
 
 /** A ticket's gate lane hint: `full` = the full fast suite, `scoped` = a scoped (or skipped) fast suite. */
