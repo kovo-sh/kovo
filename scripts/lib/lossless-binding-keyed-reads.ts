@@ -98,9 +98,7 @@ export function scanSingleValueMapReads(
   rootDir: string,
   files: ReadonlyMap<string, readonly KeyedReadSpan[]>,
 ): KeyedReadFinding[] {
-  const flagged = [...files]
-    .map(([rel, spans]) => ({ rel, spans }))
-    .filter(f => f.spans.length > 0)
+  const flagged = [...files].map(([rel, spans]) => ({ rel, spans })).filter(f => f.spans.length > 0)
   if (flagged.length === 0) return []
   const api = new API({ cwd: rootDir })
   try {

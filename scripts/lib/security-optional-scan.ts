@@ -66,7 +66,11 @@ export interface SecurityOptionalHit {
 }
 
 function propNameText(name: ts.PropertyName | ts.BindingName): string | null {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
+  if (
+    ts.isIdentifier(name) ||
+    ts.isStringLiteral(name) ||
+    ts.isNoSubstitutionTemplateLiteral(name)
+  ) {
     return name.text
   }
   return null
@@ -105,7 +109,8 @@ function describeEnclosingContainer(node: ts.Node): string {
 
 function isPermissiveDefaultInitializer(init: ts.Expression | undefined): boolean {
   if (!init) return false
-  if (init.kind === ts.SyntaxKind.UndefinedKeyword || init.kind === ts.SyntaxKind.NullKeyword) return true
+  if (init.kind === ts.SyntaxKind.UndefinedKeyword || init.kind === ts.SyntaxKind.NullKeyword)
+    return true
   if (init.kind === ts.SyntaxKind.FalseKeyword) return true
   if (ts.isIdentifier(init) && init.text === 'undefined') return true
   if (ts.isArrayLiteralExpression(init) && init.elements.length === 0) return true
@@ -119,23 +124,24 @@ function extractNegatedSecurityIdentifier(expr: ts.Expression): string | null {
   if (ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.ExclamationToken) {
     const operand = inner.operand
     if (ts.isIdentifier(operand) && SECURITY_OPTION_REGISTRY.has(operand.text)) return operand.text
-    if (ts.isPropertyAccessExpression(operand) && SECURITY_OPTION_REGISTRY.has(operand.name.text)) return operand.name.text
+    if (ts.isPropertyAccessExpression(operand) && SECURITY_OPTION_REGISTRY.has(operand.name.text))
+      return operand.name.text
     return null
   }
 
   // `x == null` / `x === undefined` / `obj.x == null`
   if (
-    ts.isBinaryExpression(inner)
-    && (inner.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken
-      || inner.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken)
+    ts.isBinaryExpression(inner) &&
+    (inner.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
+      inner.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken)
   ) {
     const checkPair = (lhs: ts.Expression, rhs: ts.Expression): string | null => {
       const rhsIsNullish =
-        rhs.kind === ts.SyntaxKind.NullKeyword
-        || (ts.isIdentifier(rhs) && rhs.text === 'undefined')
+        rhs.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(rhs) && rhs.text === 'undefined')
       if (!rhsIsNullish) return null
       if (ts.isIdentifier(lhs) && SECURITY_OPTION_REGISTRY.has(lhs.text)) return lhs.text
-      if (ts.isPropertyAccessExpression(lhs) && SECURITY_OPTION_REGISTRY.has(lhs.name.text)) return lhs.name.text
+      if (ts.isPropertyAccessExpression(lhs) && SECURITY_OPTION_REGISTRY.has(lhs.name.text))
+        return lhs.name.text
       return null
     }
     return checkPair(inner.left, inner.right) ?? checkPair(inner.right, inner.left)
@@ -158,7 +164,10 @@ function isFailOpenReturnStatement(stmt: ts.Statement): string | null {
     for (const prop of expr.properties) {
       if (!ts.isPropertyAssignment(prop)) continue
       const key = propNameText(prop.name)
-      if ((key === 'allowed' || key === 'ok' || key === 'approved') && prop.initializer.kind === ts.SyntaxKind.TrueKeyword) {
+      if (
+        (key === 'allowed' || key === 'ok' || key === 'approved') &&
+        prop.initializer.kind === ts.SyntaxKind.TrueKeyword
+      ) {
         return `return { ${key}: true }`
       }
     }
@@ -208,7 +217,8 @@ export function scanSecurityInputs(rel: string, text: string): SecurityOptionalH
           })
         } else if (SECURITY_OPTION_REGISTRY.has(name)) {
           const isOptional = Boolean(node.questionToken)
-          const hasPermissiveDefault = ts.isParameter(node) && isPermissiveDefaultInitializer(node.initializer)
+          const hasPermissiveDefault =
+            ts.isParameter(node) && isPermissiveDefaultInitializer(node.initializer)
           if (isOptional || hasPermissiveDefault) {
             hits.push({
               key: makeKey(container, name, 'optional_security_input'),
@@ -252,14 +262,23 @@ export function scanRelativeImports(rel: string, text: string): { spec: string; 
   const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true)
   const out: { spec: string; line: number }[] = []
   const record = (spec: string, node: ts.Node) => {
-    if (spec.startsWith('.')) out.push({ spec, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 })
+    if (spec.startsWith('.'))
+      out.push({ spec, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 })
   }
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       record(node.moduleSpecifier.text, node)
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
       record(node.moduleSpecifier.text, node)
-    } else if (ts.isCallExpression(node) && node.arguments.length > 0 && ts.isStringLiteral(node.arguments[0]!)) {
+    } else if (
+      ts.isCallExpression(node) &&
+      node.arguments.length > 0 &&
+      ts.isStringLiteral(node.arguments[0]!)
+    ) {
       const isDynImport = node.expression.kind === ts.SyntaxKind.ImportKeyword
       const isRequire = ts.isIdentifier(node.expression) && node.expression.text === 'require'
       if (isDynImport || isRequire) record(node.arguments[0]!.text, node)

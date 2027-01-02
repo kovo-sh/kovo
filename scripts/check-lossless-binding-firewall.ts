@@ -299,8 +299,11 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
   const lossyIdentityKeys = [
     ...scans.flatMap(s => s.identityKeys),
     ...identityOnly.flatMap(rel =>
-      fileCache.findings('lossy-identity-keys', rel, readFileSync(join(rootDir, rel), 'utf8'), (r, t) =>
-        scanLossyIdentityKeys(r, parseTs(r, t)),
+      fileCache.findings(
+        'lossy-identity-keys',
+        rel,
+        readFileSync(join(rootDir, rel), 'utf8'),
+        (r, t) => scanLossyIdentityKeys(r, parseTs(r, t)),
       ),
     ),
   ]

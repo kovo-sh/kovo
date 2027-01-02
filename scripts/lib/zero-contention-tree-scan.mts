@@ -292,8 +292,12 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
     const abs = resolve(root, dirname(fromFile), from)
     if (!existsSync(abs)) return { kind: 'opaque' }
     const rel = relative(root, abs).split('\\').join(posix.sep)
-    return fileCache.findings(`const-value\0${name}`, rel, readFileSync(abs, 'utf8'), (file, text) =>
-      constValueOf(factsOf(file, parse(file, text)), name, () => ({ kind: 'opaque' })),
+    return fileCache.findings(
+      `const-value\0${name}`,
+      rel,
+      readFileSync(abs, 'utf8'),
+      (file, text) =>
+        constValueOf(factsOf(file, parse(file, text)), name, () => ({ kind: 'opaque' })),
     )
   }
   return (file, text) => {
@@ -313,7 +317,8 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
     return fileCache.findings(scanId, file, text, (rel, source) =>
       branchSitesOf(rel, source, vocab, families, w => {
         const value = values.get(JSON.stringify([w.from, w.name]))
-        if (value === undefined) throw new Error(`${rel}: unresolved constant ${w.name} of ${w.from}`)
+        if (value === undefined)
+          throw new Error(`${rel}: unresolved constant ${w.name} of ${w.from}`)
         return value
       }),
     )

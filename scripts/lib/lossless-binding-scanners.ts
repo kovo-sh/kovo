@@ -331,7 +331,10 @@ export function scanBindingSource(
     rawJsonParse: scanRawJsonParse(rel, sf),
     sortedQueryPairs: scanSortedQueryPairs(rel, sf),
     foldedResponseJson: scanFoldedResponseJson(rel, sf),
-    jsonFirstBody: scanJsonFirstBody(rel, sf).map(h => ({ ...h, rule: 'json-first-body' as const })),
+    jsonFirstBody: scanJsonFirstBody(rel, sf).map(h => ({
+      ...h,
+      rule: 'json-first-body' as const,
+    })),
     identityKeys: scanLossyIdentityKeys(rel, sf),
   }
 }

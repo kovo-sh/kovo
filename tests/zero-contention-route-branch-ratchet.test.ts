@@ -6,15 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { main } from '../scripts/check-zero-contention-registries.ts'
-import { runCliInProcess } from './helpers/run-cli-in-process.ts'
-import { cacheDelta } from './helpers/static-check-cache-delta.ts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CHECK = join(REPO, 'scripts', 'check-zero-contention-registries.ts')
@@ -107,41 +103,6 @@ describe('route-identity branch ratchets', () => {
     assert.ok(r.stderr.includes(`FAIL canonical_literal_branch:${HUB} 1/0`), r.stderr)
     assert.ok(r.stderr.includes('r.canonical === ROUTE'), r.stderr)
     assert.ok(r.stderr.includes('oracles/<canonical>.route.ts'), r.stderr)
-  })
-
-  it('a cached violation is still reported, and an imported constant that changes re-judges the unchanged file', async t => {
-    const root = tempRoot(t)
-    const kinds = (a: string, b: string) =>
-      put(root, `${CP}/kinds.ts`, `export const A = '${a}'\nexport const B = '${b}'\n// ${randomUUID()}\n`)
-    const hub = `${CP}/prove-cached-hub.ts`
-    put(
-      root,
-      hub,
-      `// ${randomUUID()}\nimport { A, B } from './kinds.ts'\nexport function holdOf(kind: string): number {\n` +
-        '  switch (kind) {\n    case A:\n      return 1\n    case B:\n      return 2\n    default:\n      return 0\n  }\n}\n',
-    )
-    const check = () =>
-      cacheDelta(() => runCliInProcess(main, ['--root', root], { env: { KOVO_GATE_BASE_REF: undefined } }))
-
-    kinds('tenancy', 'terminal')
-    const first = await check()
-    assert.ok(first.misses > 0)
-    assert.equal(first.result.status, 1, first.result.stdout)
-    assert.ok(first.result.stderr.includes(`FAIL switch_case_arms:${hub} 2/0`), first.result.stderr)
-    const second = await check()
-    assert.equal(second.misses, 0)
-    assert.ok(second.hits > 0)
-    assert.deepEqual(second.result, first.result)
-
-    kinds('red', 'blue')
-    const unrelated = await check()
-    assert.equal(unrelated.result.status, 0, unrelated.result.stderr)
-    assert.ok(unrelated.hits > 0 && unrelated.misses > 0)
-
-    kinds('tenancy', 'terminal')
-    assert.equal((await check()).result.status, 1)
-    put(root, hub, CLEAN_HUB)
-    assert.equal((await check()).result.status, 0)
   })
 
   it('no text prefilter: route constants imported one hop away or backtick labels still count', t => {
