@@ -9,7 +9,8 @@
  *    A pin recorded before the outcome ADT spells its outcome as a bare `ok` / `auth_denied` / `refused` string and has
  *    no `locations`: {@link upcastArm} reads it as that kind with no recorded `Location`;
  *  - `blind_exec`: the recorded `BlindExecCausalRequest` verbatim (host ledger, spans, observations and watch end),
- *    through `kernel.evaluateCausalProof`.
+ *    through `kernel.evaluateCausalProof`. A request recorded before the host attested the actor tier states none, which
+ *    the kernel refuses: {@link upcastRequest} reads it as the `low` member persona every such pin was recorded with.
  * `expected.rejectedBy` is `<rejectCode>:<typed reason>`. An FP case's signature is
  * `causal_eval_exec/<effect>:<sorted FP reject codes joined by '+'>`.
  */
@@ -83,6 +84,13 @@ function upcastArm(a: EvalArm): EvalArm {
   return { ...a, response: { kind: 'whole', outcome, text: a.response.text, locations: [] } }
 }
 
+/** A recorded blind-exec request in the current shape (module doc); a stated boundary is never replaced. */
+function upcastRequest(r: BlindExecCausalRequest): BlindExecCausalRequest {
+  return 'actorBoundary' in r.exec
+    ? r
+    : { ...r, exec: { ...(r as BlindExecCausalRequest).exec, actorBoundary: { actor: 'low' } } }
+}
+
 /** The challenge with operands credited only through its sending exchange's stamp (module doc). */
 function custodied(pin: AlgebraicPin, ch: CitedAlgebraicChallenge): CitedAlgebraicChallenge {
   if (ch.operands.kind !== 'host_minted') return ch
@@ -118,7 +126,7 @@ function settle(pin: CausalEvalExecPin): ReplayedPinVariant['got'] {
     }
     case 'blind_exec': {
       assert.equal(pin.request.family, 'blind_exec', `${pin.id}: not a blind_exec request`)
-      const r = kernel.evaluateCausalProof(pin.request)
+      const r = kernel.evaluateCausalProof(upcastRequest(pin.request))
       if (r.ok) return { confirmed: r.confirmed, rejectedBy: null }
       const why = 'cause' in r.unsat ? r.unsat.code : r.unsat.reason
       return { confirmed: false, rejectedBy: `${r.rejectCode}:${why}` }
@@ -209,7 +217,10 @@ function algebraicSamplePins(): CausalEvalExecPin[] {
 
 function blindExecSamplePins(): CausalEvalExecPin[] {
   const requestOf = (o: Parameters<typeof causalRound>[0]): BlindExecCausalRequest => {
-    const arming = buildBlindExecCausalRequest(causalRound(o))
+    const arming = buildBlindExecCausalRequest({
+      ...causalRound(o),
+      actorBoundary: { actor: 'low' },
+    })
     if (arming.kind === 'unarmed') throw new Error(`route sample unarmed: ${arming.reason}`)
     return arming.request
   }

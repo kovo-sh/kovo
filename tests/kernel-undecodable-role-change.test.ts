@@ -191,7 +191,7 @@ describe('A3 a role change on the own record, shown only by an undecodable self 
 })
 
 describe('A3 on a live proof host', () => {
-  it('a role-change chain is sent as written, then refused because an accepted write taints the replay', async t => {
+  it('a role-change chain is sent as written, then refused because its actor was given the ticket itself', async t => {
     const TICKET = 'tkt_7c41e9a2b8d05f36'
     const app: App = (method, url) => {
       if (method === 'PATCH') return [200, { ...user('admin'), ticket: TICKET }]
@@ -203,15 +203,17 @@ describe('A3 on a live proof host', () => {
       app,
       'bfla',
       `
-kovo.chain()
 const ann = kovo.user('ann')
 const change = await ann.fetch('${RECORD}', { method: 'PATCH', json: { role: 'admin' } })
-kovo.hop(change)
-const ticket = kovo.bindFromHop(change, '/ticket')
-kovo.hop(await ann.fetch('/api/keys/my%20key%zz?ticket=' + ticket))`,
+const ticket = (await change.json()).ticket
+await ann.fetch('/api/keys/my%20key%zz?ticket=' + ticket)`,
     )
     assert.ok(r.targets.includes(`/api/keys/my%20key%zz?ticket=${TICKET}`), r.brief)
     assert.equal(r.confirmed, false, r.brief)
-    assert.match(r.hint, /chain receipt rejected at replay_mode/, r.brief)
+    const asked = r.targets.filter(x => x.includes('ticket='))
+    assert.ok(
+      asked.every(x => x.endsWith(TICKET)),
+      'her own ticket is no grant: no made-up one is ever sent',
+    )
   })
 })

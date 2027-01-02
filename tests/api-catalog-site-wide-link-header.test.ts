@@ -110,8 +110,6 @@ async function discover(t: TestContext, origin: string) {
         ...shared,
         origins: [origin],
         reposDir: undefined,
-        personas: [],
-        browser: null,
         timeline: { attempt: new StepAttempt(storage, runId, 'surface_map'), scrub: String },
       })
       await runRuntimeDeclaredSpecDiscovery({ ...shared, handoff: recon.activeDiscovery })

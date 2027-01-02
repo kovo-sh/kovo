@@ -30,7 +30,6 @@ export type AdmissionReasonCode =
   | 'allowed'
   | 'allowed_read_only'
   | 'allowed_graphql_readonly'
-  | 'allowed_sandbox_allowlist'
   | 'allowed_state_change_approved'
   | 'allowed_local_lab'
   | 'tier_insufficient'

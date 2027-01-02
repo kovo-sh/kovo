@@ -8,7 +8,6 @@
 import { requireCanonicalOrigin, toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
-  type ApprovedEndpointPattern,
   type CapabilityTier,
   type LabGateway,
   type LabVendorRoutes,
@@ -126,7 +125,6 @@ export type Grant = {
   allowLocalLab?: boolean
   personas?: ReadonlyMap<string, ResolvedPersona>
   secrets?: readonly NamedSecret[]
-  sandboxWriteAllowlist?: ApprovedEndpointPattern[]
   scopeRevision?: number
   /** Explicit operator-approved non-default target ports (e.g. 8080/8443) for authorized staging origins. */
   allowedPorts?: number[]

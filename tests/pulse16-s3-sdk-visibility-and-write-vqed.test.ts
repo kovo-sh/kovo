@@ -1,7 +1,7 @@
 /**
  * PULSE16 S3: SDK recipe visibility, persona custody-lane tags, self-correcting option refusals.
  *
- *   - The session preamble and `kovo-run --help` both name `kovo.chain`; the retired slot primitives are in neither.
+ *   - The session preamble and `kovo-run --help` both name the leaked-token recipe; the retired slot primitives are in neither.
  *   - Roster labels tag `[explore-only]` (a dedicated recon seat) and `[prove-only]` (outside the explore lane
  *     `exploreReconPersonasOf`: an elevated `shared_any` account and a reserved seat are both prove-only).
  *   - `primitiveOptions` (every `kovo.diff` / `kovo.prove` options object) lists the sorted allowed
@@ -23,15 +23,18 @@ import {
 import { primitiveOptions } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 
 describe('SDK recipes: preamble and kovo-run --help', () => {
-  it('the session preamble names every recipe primitive in one compact line', () => {
+  it('the session preamble names every recipe primitive in one compact bullet', () => {
     const line = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').findIndex(l =>
       l.startsWith('- Recipes:'),
     )
     assert.ok(line >= 0, 'a Recipes bullet')
     const recipe = CODING_SWARM_PROOF_API_PREAMBLE.split('\n')
-      .slice(line, line + 2)
+      .slice(line, line + 7)
       .join('\n')
-    for (const call of ['kovo.chain()', 'kovo.hop(', 'kovo.bindFromHop('])
+    for (const call of [
+      'await kovo.probe(() => alice.fetch(next + token))',
+      "kovo.delivery('smtp'",
+    ])
       assert.ok(recipe.includes(call), call)
   })
 
@@ -45,7 +48,7 @@ describe('SDK recipes: preamble and kovo-run --help', () => {
 
   it('kovo-run --help prints one usage line per recipe primitive', () => {
     const help = renderKovoRunHelp().split('\n')
-    assert.ok(help.some(l => l.includes('kovo.chain()')))
+    assert.ok(help.some(l => l.includes("kovo.delivery('smtp'")))
     assert.doesNotMatch(help.join('\n'), /solveBaseline|proveSlot/)
     for (const recipe of KOVO_SDK_RECIPE_LINES) assert.ok(help.includes(recipe))
   })

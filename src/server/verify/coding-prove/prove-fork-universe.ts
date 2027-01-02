@@ -12,9 +12,9 @@
  *   - A proof round's one probe fork (`prove-auto-fork.ts`): its first hop, or `kovo.fork(fn)`, checks it out. The round
  *     keeps it through its host settlement ({@link enterSettlementFork}: controls and readbacks reach the universe the
  *     probe changed) and disposes it when it ends ({@link releaseRoundFork}). An explore round's `kovo.fork`, which
- *     never settles, disposes its fork with the scope. The decoy-first ablation control of a chain value consumer hop
- *     rides that hop's own dial, as on the live target: it meets the exact state the real hop meets, every id and code
- *     the target drew at random included, so only the ablated chain value can tell their answers apart.
+ *     never settles, disposes its fork with the scope. A chain's ablation control and the terminal asked again after it
+ *     (`prove-wire-chain.ts`) ride that same fork: both meet every id and code the target drew at random, so only the
+ *     ablated value can tell their answers apart.
  *   - `kovo.prove({ twins })` (`prove-twin-race.ts`): each twin runs on its own fresh fork of `S_0`, one after the
  *     other; a twin run wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
  *

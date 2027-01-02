@@ -201,9 +201,6 @@ function hostFor(app: App, sameSite: 'None' | 'Lax' | 'Strict') {
       visitPage: async () => {
         throw new Error('unused in cross-site test')
       },
-      runSession: async () => {
-        throw new Error('unused in cross-site test')
-      },
       openLivePage: async () => {
         throw new Error('unused in cross-site test')
       },

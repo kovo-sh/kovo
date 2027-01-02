@@ -75,21 +75,21 @@ test('a selection estimated inside the budget that really runs far past it stops
 
 test('must-run tests all run when the budget is already spent; a failing one still fails the check', t => {
   const near = names(3, 'near')
-  const [changed, own, others] = [
+  const [changed, own, broken] = [
     'tests/changed.test.ts',
     'tests/own.test.ts',
-    'tests/others.test.ts',
+    'tests/broken.test.ts',
   ]
-  const tests = [...near, changed, own, others]
+  const tests = [...near, changed, own, broken]
   const c = selfCheckCheckout(t, {
     [HUB]: VALUE,
     ...all(tests, suite(50)),
-    [others]: `${suite(50)}test('broken', () => { throw new Error('x') })\n`,
+    [broken]: `${suite(50)}test('broken', () => { throw new Error('x') })\n`,
     [TIMINGS]: JSON.stringify({ files: Object.fromEntries(tests.map(f => [f, 0])) }),
   })
   c.put(HUB, 'export const hub = 2\n')
   c.put(changed, suite(60))
-  const history = { overlap: [own], recent: [others], recentOnce: [], unreadable: 0 }
+  const history = { overlap: [own, broken], recent: [], recentOnce: [], unreadable: 0 }
   const { status, out } = c.selfCheck({
     KOVO_SELF_CHECK_TEST_BUDGET_MS: '1',
     KOVO_WORKER_GATE_FAILURES: JSON.stringify(history),
@@ -97,8 +97,8 @@ test('must-run tests all run when the budget is already spent; a failing one sti
   assert.equal(status, 1, out)
   const { chosen, run, deferred } = cost(out)
   assert.deepEqual([chosen, run, deferred], [6, 3, 3], out)
-  assert.match(out, /FAILED_TEST_FILES=1\n {3}- tests\/others\.test\.ts$/m)
-  const section = out.slice(out.indexOf('DEFERRED 3'), out.indexOf('\n-- tests/others.test.ts'))
+  assert.match(out, /FAILED_TEST_FILES=1\n {3}- tests\/broken\.test\.ts$/m)
+  const section = out.slice(out.indexOf('DEFERRED 3'), out.indexOf('\n-- tests/broken.test.ts'))
   assert.deepEqual(deferredList(section), near)
 })
 

@@ -26,7 +26,7 @@ import {
   storedTwinParityDrift,
   wirePageOf,
 } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import { chainBrowserPivotOf } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { chainBrowserPivotOf } from '../src/server/verify/coding-prove/prove-chain-browser-pivot.ts'
 import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -290,11 +290,8 @@ describe('chain browser pivot: the pre-plant clean twin reads the same wire pari
     // Host clock: the twin closed before the plant was sent; the probe (now) began after it completed.
     const early = { startedAtMs: 10, endedAtMs: 15 }
     const { state, plantId } = storedRound(twin, SPA_PROBE, { ...early, ...over })
-    const hops = [mintExchangeId(plantId)]
-    return chainBrowserPivotOf(
-      { ...state, chain: { kind: 'declared', hops, values: [], edges: [] } },
-      { spanOf: () => hostSpanOf(20, 25) },
-    )
+    const plant = state.exchanges.find(e => e.exchangeId === plantId)!
+    return chainBrowserPivotOf(state, [plant], { spanOf: () => hostSpanOf(20, 25) })
   }
 
   it('binds on a client-routed twin; a /login or stepped multi-page twin controls nothing', () => {

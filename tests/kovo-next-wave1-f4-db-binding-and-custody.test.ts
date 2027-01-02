@@ -97,10 +97,10 @@ describe('lab DB locate: per-database isolation and named failures', () => {
     const lab = [conn(appDb(), 'lab-app'), conn(junk(), 'lab-aux')]
     const p = port(async () => lab)
     const absent = `kovo_tc_${randomBytes(17).toString('hex')}`
-    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: absent }], ctx, signal, 'one'), [
+    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: absent }], ctx, signal), [
       { kind: 'refused', reason: 'row_absent' },
     ])
-    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal, 'one'), [
+    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal), [
       { kind: 'row', table: 'items', pk: '1', plantIndex: 0 },
     ])
   })
@@ -108,7 +108,7 @@ describe('lab DB locate: per-database isolation and named failures', () => {
   test('(b) zero healthy plants (every candidate skipped) still refuses database_unverified', async () => {
     const p = port(async () => [conn(junk(), 'lab-aux'), conn(junk(), 'lab-aux-2')])
     const detail = unverifiedDetail(
-      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal, 'one'),
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
     )
     assert.match(detail, /^sqlite: .+; sqlite: .+/)
   })
@@ -116,7 +116,7 @@ describe('lab DB locate: per-database isolation and named failures', () => {
   test('(b) zero reachable databases refuses database_unverified, never row_absent', async () => {
     const p = port(async () => [])
     const detail = unverifiedDetail(
-      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal, 'one'),
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
     )
     assert.equal(detail, 'lab_db_none_reachable')
   })
@@ -126,7 +126,7 @@ describe('lab DB locate: per-database isolation and named failures', () => {
       throw new Error('compose project unreadable')
     })
     const detail = unverifiedDetail(
-      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal, 'one'),
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
     )
     assert.equal(detail, 'lab_db_discovery_failed: compose project unreadable')
   })
@@ -143,7 +143,7 @@ describe('lab DB locate: per-database isolation and named failures', () => {
     assert.equal(cap.capture.kind, 'complete', JSON.stringify(cap.capture))
     broken.now = true
     const detail = unverifiedDetail(
-      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal, 'one'),
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
     )
     assert.match(detail, /^lab_db_locate_failed: .*engine exec failed: container gone/)
   })

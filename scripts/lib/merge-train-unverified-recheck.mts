@@ -9,9 +9,10 @@
  *   1. every queued `unverified` ticket (but an emergency critical one, claimed alone at once) becomes
  *      `recheck_pending` (owned by this pid) under ONE queue lock: while it is pending no claim takes it, and
  *      the verified tickets behind it are claimed and batched. One whose check never ran for want of a node is claimed
- *      and batched with them: its landing check settles it, and the re-check here settles nothing then
+ *      too, in batches of its like: its landing check settles it, and the re-check here settles nothing then
  *      (merge-train-batch-size.mts `recheckPendingHold`; a dead owner reverts it to `unverified`);
- *   2. its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
+ *   2. one ticket after another, by priority (critical, high, normal, low), then oldest first (`recheckOrder`),
+ *      its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
  *        - a check whose container suites alone gave way to a landing's makes it `containers_left`: it batches too, and no
@@ -43,6 +44,8 @@ import type { MainHealth } from './main-health-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { awaitsRecheck, earlierHeadFailedGate } from './merge-train-batch-size.mts'
+import { queueAgeStart, type QueueAged } from './merge-train-first-enqueue.mts'
+import { entryPriority, TICKET_PRIORITIES } from './merge-train-priority.mts'
 import { markFailed } from './merge-train-settlement.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
@@ -92,29 +95,35 @@ const TAG = 'PRE_ENQUEUE_RECHECK'
 const at = (h: { readonly branch: string; readonly sha: string }) =>
   `branch=${h.branch} sha=${h.sha.slice(0, 12)}`
 
-interface QueueEntry {
+interface QueueEntry extends QueueAged {
   branch: string
   sha: string
   state: string
   stream?: unknown
   preEnqueue?: unknown
   failure?: unknown
-  requeues?: unknown
   priority?: unknown
   laneAdmission?: unknown
 }
 
 /**
+ * Re-checks run one at a time, so their order decides who waits: the ticket's own priority, then its age as the claim
+ * order counts it (`queueAgeStart`). Recorded 2027-01-02: in list order a high ticket waited 34 min behind two low ones.
+ */
+const recheckOrder = (a: QueueEntry, b: QueueEntry): number =>
+  TICKET_PRIORITIES.indexOf(entryPriority(a)) - TICKET_PRIORITIES.indexOf(entryPriority(b)) ||
+  queueAgeStart(a).localeCompare(queueAgeStart(b))
+
+/**
  * Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid` and its boot identity) under one
- * lock. An EMERGENCY critical ticket is left `unverified` (merge-train-batch-size.mts `awaitsRecheck`): the emergency
+ * lock, returned in `recheckOrder`. An EMERGENCY critical ticket is left `unverified` (merge-train-batch-size.mts `awaitsRecheck`): the emergency
  * lane claims it alone at once, so parking it behind sequential re-checks would only delay a red-main fix
  * (pmr-44b737736710).
  */
 function startRechecks(file: string, pid: number, since: string): RecheckHead[] {
   return withQueue(file, q => {
     const heads: RecheckHead[] = []
-    for (const e of q.entries) {
-      if (!awaitsRecheck(e)) continue
+    for (const e of q.entries.filter(awaitsRecheck).sort(recheckOrder)) {
       const diagnostic = String((e.preEnqueue as { diagnostic?: unknown }).diagnostic ?? '')
       const stream = typeof e.stream === 'string' && e.stream ? e.stream : e.branch
       e.preEnqueue = { kind: 'recheck_pending', since, pid, owner: bootIdentity(pid), diagnostic }

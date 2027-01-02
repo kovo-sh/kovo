@@ -24,12 +24,14 @@ import {
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
+import { NON_AUTHZ_PREMISE_MINTS } from '../prove-non-authz-mints.ts'
 import { roundHoldOn } from '../prove-round-origin-lease.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
+import { exclusiveNonAuthzMintOf, roundMintKindsOf } from '../prove-sealed-round-facts.ts'
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { diffArmJarForkRole } from '../prove-diff.ts'
-import { attestedRedirectTarget } from '../prove-request-targets.ts'
+import { attestedRedirectTarget, isHttp2xx } from '../prove-request-targets.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   forkDialWireOf,
@@ -59,7 +61,9 @@ export type CsrfSurfaceOutcome =
  * every settling round (tenancy of any mode, intra-tenant RBAC) warms before an unsafe (`POST` / `PUT` / `PATCH` /
  * `DELETE`) hop its anonymous control may replay. A tenancy `read` round's control replays only its probe, so it warms
  * on an unsafe hop of its `kovo.diff` probe phase (riding the held lease), never on its setup writes; a write / delete /
- * RBAC round warms before any unsafe hop. Non-settling rounds, anonymous hops, safe (`GET` / `HEAD` / `OPTIONS`) hops
+ * RBAC round warms before any unsafe hop. A universal round whose mints so far name a non-AuthZ claim alone demands no
+ * anonymous arm, so it does not warm here ({@link acquireSurfaceCsrfForControl} still does if a control is sent after
+ * all). Non-settling rounds, anonymous hops, safe (`GET` / `HEAD` / `OPTIONS`) hops
  * and already-warmed origins are no-ops.
  */
 export function acquireSurfaceCsrfPreWindow(
@@ -68,7 +72,7 @@ export function acquireSurfaceCsrfPreWindow(
   hop: CsrfSurfaceHop,
 ): Promise<CsrfSurfaceOutcome> | null {
   if (!needsControlPair(core, state, hop)) return null
-  if (readRoundOffProbe(state)) return null
+  if (readRoundOffProbe(state) || claimsNonAuthzAlone(state)) return null
   return warmOnce(core, state, hop)
 }
 
@@ -167,15 +171,22 @@ function readRoundOffProbe(state: RoundState): boolean {
   return intent.kind === 'tenancy' && intent.mode === 'read' && diffArmJarForkRole() !== 'probe'
 }
 
+/** A universal round whose mints name a non-AuthZ claim alone: the rule `prove-universal-intent.ts` arms no control by. */
+const claimsNonAuthzAlone = (state: RoundState): boolean =>
+  state.settlementIntent.kind === 'universal' &&
+  exclusiveNonAuthzMintOf(roundMintKindsOf(state), NON_AUTHZ_PREMISE_MINTS)
+
 function outcomeCounter(outcome: CsrfSurfaceOutcome): string {
   return outcome.kind === 'failed' ? `failed.${outcome.code}` : outcome.kind
 }
 
 /**
  * Warm-up targets: the hop's own same-origin `Referer` (the document that framed the write), then the origin root (the
- * layout most frameworks seed the anti-forgery pair on). Never the write URL itself (a GET there may act).
+ * layout most frameworks seed the anti-forgery pair on), then every page the round already read there whose answer handed
+ * out an anti-forgery pair. Never the write URL itself (a GET there may act), nor a read that redirected or carried a
+ * query or a host mint: it may be a one-time sign-in link, which would sign the anonymous jar in.
  */
-function csrfSurfaceTargets(hop: CsrfSurfaceHop): readonly string[] {
+function csrfSurfaceTargets(state: RoundState, hop: CsrfSurfaceHop): readonly string[] {
   const origin = hop.resolvedUrl.origin
   const out: string[] = []
   const referer = headerCI(hop.resolvedHeaders, 'referer')
@@ -183,9 +194,19 @@ function csrfSurfaceTargets(hop: CsrfSurfaceHop): readonly string[] {
     const ref = new URL(referer)
     if (ref.origin === origin) out.push(`${ref.origin}${ref.pathname}${ref.search}`)
   }
-  const root = `${origin}/`
-  if (!out.includes(root)) out.push(root)
-  return out
+  out.push(`${origin}/`)
+  for (const e of state.exchanges)
+    if (
+      e.method.toUpperCase() === 'GET' &&
+      e.origin === origin &&
+      e.pathAndQuery === e.path &&
+      e.path !== hop.resolvedUrl.pathname &&
+      e.usedHandles.length === 0 &&
+      isHttp2xx(e.status) &&
+      csrfSurfaceStatus({ headers: e.responseHeaders, body: e.responseBody }).kind === 'armed'
+    )
+      out.push(`${origin}${e.path}`)
+  return [...new Set(out)]
 }
 
 /** Same-origin `3xx` hops one warm-up target follows (a registered physical bound; a cut walk is counted). */
@@ -212,7 +233,7 @@ async function warmControlJar(
   const { dial } = hop
   const origin = hop.resolvedUrl.origin
   let fallback: CsrfSurfaceOutcome | null = null
-  for (const target of csrfSurfaceTargets(hop)) {
+  for (const target of csrfSurfaceTargets(state, hop)) {
     const visited = new Set<string>([new URL(target).href])
     let current = target
     for (let hops = 0; ; hops++) {
@@ -283,14 +304,25 @@ async function heldLeaseOf(
   return { leaseToken: await held.pending }
 }
 
+/** What a browser's page visit accepts: the framing a framework renders its anti-forgery pair (or a login page) under. */
+export const PAGE_VISIT_ACCEPT = 'text/html,application/xhtml+xml,*/*;q=0.8'
+
+/** The script's own framing of an API call: on a page visit an app answers it with a JSON refusal and no pair. */
+const framesApiCall = (name: string): boolean => {
+  const lower = name.trim().toLowerCase()
+  return lower === 'accept' || lower === 'x-requested-with'
+}
+
 /**
- * The warm-up's request headers: the hop's own credential-free replay plane (`Accept`, `X-Requested-With`, routing:
- * the framing a framework renders its anti-forgery pair under), minus its body framing (`Content-*`: a `GET` carries no
- * content) and its foreign anti-forgery carriers (the broker's anti-forgery headers, attested custody placeholders).
+ * The warm-up's request headers: the hop's own credential-free replay plane asked as a page visit, so minus the script's
+ * API framing ({@link framesApiCall}), its body framing (`Content-*`: a `GET` carries no content) and its foreign
+ * anti-forgery carriers (the broker's anti-forgery headers, attested custody placeholders). The persona's declared
+ * routing headers always ride, whatever their name: the target rejects every request without them.
  */
 function warmUpHeadersOf(core: ProveHostCore, hop: CsrfSurfaceHop): RawCallerHeaders {
-  const replay = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
-  const kept = Object.entries(replay).filter(([raw, value]) => {
+  const kept = Object.entries(hop.resolvedHeaders ?? {}).filter(([name]) => !framesApiCall(name))
+  const replay = scriptAnonReplayHeaders(core, hop.persona, Object.fromEntries(kept))
+  const page = Object.entries(replay).filter(([raw, value]) => {
     const name = raw.trim().toLowerCase()
     return (
       !name.startsWith('content-') &&
@@ -298,7 +330,6 @@ function warmUpHeadersOf(core: ProveHostCore, hop: CsrfSurfaceHop): RawCallerHea
       attestedCsrfDigestOf(value.trim()) === null
     )
   })
-  return kept.length === Object.keys(replay).length
-    ? replay
-    : asRawCallerHeaders(Object.fromEntries(kept))
+  // A declared `accept` (lowercased by the vault) wins over the page visit's.
+  return asRawCallerHeaders({ accept: PAGE_VISIT_ACCEPT, ...Object.fromEntries(page) })
 }

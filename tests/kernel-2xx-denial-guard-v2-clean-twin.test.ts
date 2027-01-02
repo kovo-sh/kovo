@@ -207,13 +207,13 @@ function squat(o: { m1?: Over; d?: Over; dPersona?: string | null } = {}) {
 }
 
 describe('(b) tenancy_handle_squat: a text-basis 2xx denial with body data is no canonical refusal', () => {
-  it('clean twins: a third-tenant 404 and an anonymous 401 control D confirm', () => {
-    assert.equal(squat().confirmed, true, squat().reason)
+  it('clean twins: a third-tenant 404 and an anonymous 401 control D leave the policy open', () => {
+    assert.equal(squat().rejectedBy, 'effect_policy_open', squat().reason)
     const anon = squat({
       d: { status: 401, responseJson: { error: 'unauthenticated' } },
       dPersona: null,
     })
-    assert.equal(anon.confirmed, true, anon.reason)
+    assert.equal(anon.rejectedBy, 'effect_policy_open', anon.reason)
   })
 
   it('FP pin: control D answered 200 with a prose denial beside data never credits (0.0% FP)', () => {

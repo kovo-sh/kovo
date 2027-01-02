@@ -128,7 +128,19 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
  */
 type AuthorityAnswer = 'served' | 'refused' | 'anonymous_401' | 'missing'
 function authorityAnswerOf({ status, reading, isAnonymous }: AuthorityRow): AuthorityAnswer | null {
-  if (reading === 'refused_document') return 'refused'
+  switch (reading) {
+    case 'refused_document':
+      return 'refused'
+    case 'served':
+    case 'served_unread':
+    case 'unanswered':
+    case 'refused':
+    case 'login':
+    case 'other':
+      break
+    default:
+      return assertNever(reading, 'WireReading')
+  }
   const outcome = foldStatus(status)
   if (outcomeIsOk(outcome)) return 'served'
   if (outcome.kind === 'forbidden') return 'refused'

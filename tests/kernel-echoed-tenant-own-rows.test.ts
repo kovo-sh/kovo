@@ -2,7 +2,7 @@
  * @kernel The answer repeats the tenant name from the request path above the caller's own rows. No other tenant's row is
  * ever served, so nothing was disclosed, whether or not the request also names the caller's own tenant.
  *
- * Ordinary `kovo.chain()` scripts run on a REAL proof host over a 127.0.0.1 app; the response shapes below them are judged
+ * Ordinary multi-step scripts run on a REAL proof host over a 127.0.0.1 app; the response shapes below them are judged
  * by the disclosure invariant itself. Every refused shape sits beside a twin that serves the other tenant's record.
  */
 import assert from 'node:assert/strict'
@@ -69,11 +69,9 @@ describe("the tenant name of the path above the caller's own rows (@kernel)", ()
   const own = app(() => 'org-a')
   const foreign = app(named => named)
   const chain = (query: string) => `
-kovo.chain()
 const start = await kovo.users.anon.fetch('/api/start')
-kovo.hop(start)
-const token = kovo.bindFromHop(start, '/cursor')
-kovo.hop(await kovo.user('ann').fetch('/api/tenants/org-b/invoices?${query}token=' + token))`
+const token = (await start.json()).cursor
+await kovo.user('ann').fetch('/api/tenants/org-b/invoices?${query}token=' + token)`
 
   it("genuine: the other tenant's rows confirm", async t => {
     const r = await prove(t, foreign, 'bola', chain(''))

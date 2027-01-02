@@ -41,7 +41,6 @@
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
@@ -88,7 +87,6 @@
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,
@@ -135,7 +133,6 @@
           "getMaxRpsPerOrigin",
           "isStateChangeApproved",
           "mintCanary",
-          "sandboxWriteAllowlist",
           "scopePolicy"
         ],
         "brokerReauthWired": true,

@@ -357,7 +357,6 @@ test('a race_burst replay spec never retests as fixed, and the broker burst and 
     tier: 2,
     canRead: origin => origin === appOrigin || origin === clerkOrigin || origin === sandpackOrigin,
     personas,
-    sandboxWriteAllowlist: [{ origin: appOrigin, method: 'POST', pathPattern: '/api/coupon/redeem' }],
   })
 
   // --- 3A. race_burst Replay Spec ---

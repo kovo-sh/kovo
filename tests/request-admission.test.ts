@@ -7,7 +7,6 @@ import {
   capabilityTierToAdmissionTier,
   classifyRequestMutation,
   inspectJsonRpcPayload,
-  matchesSandboxWriteAllowlist,
   RequestAdmissionEngine,
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
@@ -225,10 +224,10 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
 })
 
 // ============================================================================
-// 3. Tier (passive/supervised/autonomous) + Policy + Allowlist + Leases + Hooks
+// 3. Tier (passive/supervised/autonomous) + Policy + Hooks
 // ============================================================================
 
-test('RequestAdmissionEngine enforces Tier 1/2/3, sandboxWriteAllowlist, durable leases, and budget/rate hooks', () => {
+test('RequestAdmissionEngine enforces Tier 1/2/3 and budget/rate hooks', () => {
   assert.equal(capabilityTierToAdmissionTier(1), 'passive')
   assert.equal(capabilityTierToAdmissionTier(2), 'supervised')
   assert.equal(capabilityTierToAdmissionTier(3), 'autonomous')
@@ -242,16 +241,12 @@ test('RequestAdmissionEngine enforces Tier 1/2/3, sandboxWriteAllowlist, durable
   assert.equal(engine.admit({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/items', personaHandle: 'user_a' }, t1Grant).reasonCode, 'tier_insufficient')
   assert.equal(engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/items', body: '{}' }, t1Grant).reasonCode, 'tier_insufficient')
 
-  // Tier 2 supervised: sandboxWriteAllowlist permits matching POST, blocks traversal & DELETE
-  const allowlist = [{ origin: APP_ORIGIN, method: 'POST', pathPattern: '/api/safe/*' }]
-  const t2Grant = makeGrant({ tier: 2, sandboxWriteAllowlist: allowlist })
-  assert.equal(matchesSandboxWriteAllowlist(APP_ORIGIN, '/api/safe/item', '/api/safe/item', allowlist), true)
-  assert.equal(matchesSandboxWriteAllowlist(APP_ORIGIN, '/api/safe/item', '/api/safe/%252e%252e/admin', allowlist), false)
-
-  const t2Allowed = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/safe/item', body: '{"a":1}' }, t2Grant)
-  assert.equal(t2Allowed.outcome, 'allow')
-  assert.equal(t2Allowed.effectiveTier, 'supervised')
-  assert.equal(t2Allowed.reasonCode, 'allowed_sandbox_allowlist')
+  // Tier 2 supervised: a write needs a local lab
+  const t2Grant = makeGrant({ tier: 2 })
+  const t2Write = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/safe/item', body: '{"a":1}' }, t2Grant)
+  assert.equal(t2Write.outcome, 'deny')
+  assert.equal(t2Write.effectiveTier, 'supervised')
+  assert.equal(t2Write.reasonCode, 'tier_insufficient')
 
   const t2Blocked = engine.admit({ origin: APP_ORIGIN, method: 'DELETE', pathAndQuery: '/api/safe/item' }, t2Grant)
   assert.equal(t2Blocked.outcome, 'deny')

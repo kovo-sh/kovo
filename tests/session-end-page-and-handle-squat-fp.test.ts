@@ -198,13 +198,13 @@ describe('a handle squat whose prober was signed out, through the real host and 
       `the preview served a signed-out caller: ${why(out)}`,
     )
     assert.equal(out.confirmed, false, why(out))
-    // Untagged, the kernel confirms the first round and only the replay of the round refuses it.
+    // Untagged, the kernel would credit the visitor's preview to the account and leave the policy open.
     assert.match(String(out.reasonCode), /stale_generation_evidence/, why(out))
   })
-  it('TP twin: a living session that reads the predicted id confirms', async t => {
+  it('TP twin: a living session that reads the predicted id leaves the policy open', async t => {
     const { rt } = await rig(t, { ends: null, shared: 'members' }, false)
     const out = await rt.kernel.runProofScript(SQUAT)
-    assert.equal(out.confirmed, true, why(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', why(out))
   })
 })
 

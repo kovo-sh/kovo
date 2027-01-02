@@ -187,7 +187,8 @@
           "requestHeaders": {
             "origin": "https://forger-site.invalid",
             "referer": "https://forger-site.invalid/",
-            "content-type": "application/x-www-form-urlencoded"
+            "content-type": "application/x-www-form-urlencoded",
+            "sec-fetch-site": "cross-site"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -313,7 +314,8 @@
             "requestHeaders": {
               "origin": "https://forger-site.invalid",
               "referer": "https://forger-site.invalid/",
-              "content-type": "application/x-www-form-urlencoded"
+              "content-type": "application/x-www-form-urlencoded",
+              "sec-fetch-site": "cross-site"
             },
             "responseHeaders": {
               "content-type": "application/json"

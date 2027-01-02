@@ -8,6 +8,8 @@
  *   - Hook 2 (`beforeSettle`, {@link prepare}): after the script's last hop, before the builder shapes the round.
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
+import { isPrototypeSegment } from '../../../kernel/oracles/protocol-state-helpers.ts'
+import { decodeOp } from '../../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { ArmPrepare, TranscriptRound } from '../oracle-module-contract.ts'
 import { protocolSubOracleOf } from '../projector/builders/protocol-state.ts'
 import { isUniversalProveOracle } from '../kovo-run-grammar.ts'
@@ -17,7 +19,10 @@ import { causalRoleReceipts } from '../prove-exchange-views.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import {
   contractOf,
+  firstRoleOf,
+  paramsOf,
   pathArg,
+  protocolArmOf,
   ProtocolParamError,
   type ProtocolSubOracle,
   timedArmOf,
@@ -32,6 +37,7 @@ import {
 } from '../prove-protocol-state-diff-synthesis.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
+import { refetchKnownSchema } from '../prove-self-grant-schema-refetch.ts'
 
 /** The host legs of one sub-oracle's `kovo.diff` round, per hook (module doc). */
 interface ProtocolHostLegs {
@@ -49,19 +55,36 @@ const NO_LEGS: ProtocolHostLegs = Object.freeze({
   beforeSettle: async () => {},
 })
 
-/** The script's declared `secretLeafPath` (`[]`: absent; `null`: malformed, and the settlement names the param). */
-function declaredSecretLeafPath(state: RoundState): readonly string[] | null {
+/** The script's declared path param (`[]`: absent; `null`: malformed, and the settlement names the param). */
+function declaredPathOf(state: RoundState, name: string): readonly string[] | null {
   try {
-    return pathArg(state, 'secretLeafPath')
+    return pathArg(state, name)
   } catch (err) {
     if (!(err instanceof ProtocolParamError)) throw err
     return null
   }
 }
 
+/**
+ * The run's known restricting schema, re-fetched for a `mass_assignment` probe whose round carries no premise of its own.
+ * A prototype-pollution round needs no schema premise, and the settlement names a missing or malformed param.
+ */
+async function refetchMassAssignSchema(core: ProveHostCore, state: RoundState): Promise<void> {
+  const probe = firstRoleOf(state, 'authority_twin_mass_assign')('probe')
+  const fieldPath = declaredPathOf(state, 'restrictedWritePath')
+  if (!probe || !fieldPath || fieldPath.length === 0) return
+  const vulnClass = paramsOf(state)['vulnClass']
+  const massAssignment =
+    vulnClass === undefined ? !fieldPath.some(isPrototypeSegment) : vulnClass === 'mass_assignment'
+  if (!massAssignment) return
+  const { opId } = decodeOp(protocolArmOf(core, state, probe))
+  await refetchKnownSchema(core, state, probe, fieldPath, opId)
+}
+
 /** Every sub-oracle's host legs (a sub-oracle without a row is a tsc error). */
 const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
-  authority_twin_mass_assign: NO_LEGS,
+  // Hook 2: a restricting schema the run read before its first write, sent again after every script hop.
+  authority_twin_mass_assign: { ...NO_LEGS, beforeSettle: refetchMassAssignSchema },
   mixed_op_race: NO_LEGS,
   prerequisite_omission: NO_LEGS,
   serial_twin_race: NO_LEGS,
@@ -74,7 +97,7 @@ const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
         state,
         contractOf('credential_redemption'),
         control,
-        declaredSecretLeafPath(state),
+        declaredPathOf(state, 'secretLeafPath'),
         ex => timedArmOf(core, state, ex),
       ),
   },

@@ -86,6 +86,42 @@ describe('worker-memcap host shape + role fail closed', () => {
   })
 })
 
+describe('coding jobs get the cores their node has now', () => {
+  /** What one session start writes to the workers slice when systemd reports `quota` for it. */
+  function sessionStart(
+    quota: string,
+    env: Record<string, string> = { KOVO_POOL_NODE: 'kovo-worker-1' },
+  ) {
+    const { calls, run } = recorder()
+    const config = memcap.resolveMemCapConfig({}, env, { registry: REGISTRY, host: HOST_24 })
+    memcap.probeSystemdScope({
+      config,
+      platform: 'linux',
+      readDelegation: () => memcap.readUserSliceDelegation({ readFile: () => 'cpu memory' }),
+      run: (cmd: string, args: string[]) => {
+        if (!args.includes('show')) return run(cmd, args)
+        return {
+          status: 0,
+          stdout: `MemoryMax=68719476736\nCPUQuotaPerSecUSec=${quota}\n`,
+          stderr: '',
+        }
+      },
+    })
+    const workers = setProps(calls).filter(c => c.includes('kovo-workers.slice'))
+    return workers.flatMap(c => c.filter(a => /^(CPUQuota|MemoryMax)=/.test(a)))
+  }
+
+  it('replaces a quota from an older role or reserve, and one that was never set', () => {
+    for (const quota of ['14.400000s', '1min 4s', '500ms', 'infinity'])
+      assert.deepEqual(sessionStart(quota), ['CPUQuota=2039%'], quota)
+  })
+
+  it('writes nothing when the quota is right, unreadable, or the node is unknown', () => {
+    for (const quota of ['20.390000s', '', 'soon']) assert.deepEqual(sessionStart(quota), [], quota)
+    assert.deepEqual(sessionStart('14.400000s', UNKNOWN_ENV), [])
+  })
+})
+
 /** Real `gate-slice-argv` process with fake `systemctl` / `systemd-run` on PATH logging every argv. */
 function runGateSliceCli(node: string, { pin }: { pin: string | null }) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-memcap-shape-'))

@@ -582,7 +582,7 @@ async function placeHeadlessNodes(
 ): Promise<ShardPlacement> {
   let nodes: PoolNode[]
   try {
-    // Drained hosts (host-specific failures, lib/gate-worker-health.mts) never take a shard.
+    // Quarantined hosts (lib/gate-worker-health.mts) never take a shard.
     nodes = drainUnhealthyGateNodes((await lib.probePool({ nodes: lib.loadPoolConfig() })).nodes)
   } catch (err) {
     say(`merge-batch: sharded gate pool probe failed (${errLine(err)})`)
@@ -632,7 +632,7 @@ async function placeHeadlessNodes(
 }
 
 /**
- * The online headless pool: every reachable, registry-`online` headless remote (drained hosts already dropped), the
+ * The online headless pool: every reachable, registry-`online` headless remote (quarantined hosts already dropped), the
  * nodes that could take a shard over a gate's life. Unlike `gateDemandRemotes` it ignores the transient admission
  * refusals (the disk floor): a node refused at gate start may pass a later attach probe.
  */

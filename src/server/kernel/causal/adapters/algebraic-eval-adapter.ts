@@ -169,27 +169,6 @@ function clockFault(ledger: readonly EvalArm[]): string | null {
   return null
 }
 
-/** The answer the effect computes for a host-minted challenge (`null`: the effect rejects the shape itself). */
-function answerOf(ch: AlgebraicChallenge): string | null {
-  const o = ch.operands
-  if (o.kind !== 'host_minted') return null
-  const op: AlgebraicOp = ch.op
-  switch (op) {
-    case 'mul':
-    case 'add': {
-      if (canonicalNs(o.left) === null || canonicalNs(o.right) === null) return null
-      const [l, r] = [BigInt(o.left), BigInt(o.right)]
-      return String(op === 'mul' ? l * r : l + r)
-    }
-    case 'split_concat':
-      return o.left + o.right
-    case 'reverse_concat':
-      return [...(o.left + o.right)].reverse().join('')
-    default:
-      return null
-  }
-}
-
 /** The decimal digits of `text` in order: one reading of a number under any digit grouping or per-digit markup. */
 function digitsOf(text: string): string {
   let out = ''
@@ -197,22 +176,16 @@ function digitsOf(text: string): string {
   return out
 }
 
-/**
- * The response shows both operands, in any order, spelling or encoding (raw, HTML references, percent, JSON). Hex
- * operands are read outside the answer's own occurrences, since a concatenation answer holds both.
- */
+/** The response shows both operands, in any order, spelling or encoding (raw, HTML references, percent, JSON). */
 function showsBothOperands(
   seen: EvalArm,
-  op: AlgebraicOp,
   operands: Extract<HostOperands, { readonly kind: 'host_minted' }>,
-  answer: string,
 ): boolean {
   const locations = seen.response.kind === 'whole' ? seen.response.locations : []
-  const decimal = op === 'mul' || op === 'add'
   const readings = [...evalEchoPlanes(seen), ...locations]
     .flatMap(p => [...new Set([p, decodeHtmlCharRefs(p, 'text')])])
     .flatMap(echoViews)
-    .map(v => (decimal ? digitsOf(v) : v.toLowerCase().split(answer).join(' ')))
+    .map(digitsOf)
   return [operands.left, operands.right].every(n => readings.some(r => r.includes(n)))
 }
 
@@ -320,10 +293,9 @@ export function settleAlgebraicEvalRound(round: AlgebraicEvalRound): AlgebraicEv
   // The effect confirmed: every challenge is host-minted and solved in its own observed response.
   for (const c of challenges) {
     const o = c.operands
-    const answer = answerOf(c)
-    if (o.kind !== 'host_minted' || answer === null) return spec('operands_not_host_minted')
+    if (o.kind !== 'host_minted') return spec('operands_not_host_minted')
     const seen = c.delivery.kind === 'stored' ? c.delivery.render : c.delivery.arm
-    if (showsBothOperands(seen, c.op, o, answer))
+    if (showsBothOperands(seen, o))
       return fail('causal_effect_unwitnessed', 'raw_expression_echoed', 'redraw_host_entropy')
   }
   return verdict

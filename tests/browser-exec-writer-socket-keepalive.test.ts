@@ -150,7 +150,6 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
   const counters: string[] = []
   const browser: ProveBrowserPort = {
     ...{ openLivePage, visitPage },
-    runSession: async (p, u, _s, o) => visitPage(p, u, o),
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts(run.evidence),

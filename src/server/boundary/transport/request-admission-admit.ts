@@ -596,7 +596,7 @@ function admitClassification(ctx: AdmitPayloadContext): AdmitClassifiedContext {
     ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
   })
 
-  // 9. ScopePolicy + Tier + Approval Policy + Leases + SandboxWriteAllowlist + Exact Grant
+  // 9. ScopePolicy + Tier + Approval Policy + Exact Grant
   const evaluateConsuming = internalOptions.evaluateConsumingHooks !== false
   const multipartKind = detectMultipartRequest({
     headers: decisionHeaders,

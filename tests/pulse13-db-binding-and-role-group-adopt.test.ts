@@ -92,7 +92,7 @@ describe('per-database database_unverified scoping', () => {
     const p = port([conn(appDb(), 'lab-app'), conn(junk(), 'lab-aux')])
     const cap = await p.capture([{ table: 'items', pk: '1', owner: BOB }], ctx, signal)
     assert.equal(cap.capture.kind, 'complete', JSON.stringify(cap.capture))
-    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal, 'one'), [
+    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal), [
       { kind: 'row', table: 'items', pk: '1', plantIndex: 0 },
     ])
   })
@@ -103,7 +103,7 @@ describe('per-database database_unverified scoping', () => {
     assert.equal(cap.capture.kind, 'refused')
     assert.match(JSON.stringify(cap.capture), /database_unverified/)
     const absent = `kovo_tc_${randomBytes(17).toString('hex')}`
-    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: absent }], ctx, signal, 'one'), [
+    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: absent }], ctx, signal), [
       { kind: 'refused', reason: 'row_absent' },
     ])
   })
@@ -113,7 +113,7 @@ describe('per-database database_unverified scoping', () => {
     const cap = await p.capture([{ table: 'items', pk: '1', owner: BOB }], ctx, signal)
     assert.equal(cap.capture.kind, 'refused')
     assert.match(JSON.stringify(cap.capture), /database_unverified/)
-    const [loc, ...rest] = await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal, 'one')
+    const [loc, ...rest] = await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal)
     assert.equal(rest.length, 0)
     assert.equal(loc?.kind === 'refused' ? loc.reason : loc?.kind, 'database_unverified')
   })

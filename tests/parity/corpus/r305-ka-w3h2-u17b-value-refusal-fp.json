@@ -1,0 +1,883 @@
+{
+  "id": "r305-ka-w3h2-u17b-value-refusal-fp",
+  "side": "fp",
+  "archetype": "r305-ka-w3h2-value-refusal",
+  "description": "R3-05 (kernel audit W3-H2, U-17b). The case exchanges claim no boundary, so the kernel rejects. authzEffectPins are rounds of an app every signed-in member may edit by design, whose gateway refuses (403) a write on the canonical framing when its text holds a long digit run. The own control and its canonical form sent a canary the filter passes, the refused bracket and the probe one it stops, so the refusal speaks of the value and never of the object. Replayed through the projector and the cores by tests/kernel-audit-w3h2-u17b-value-refusal.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/authz-effect-witness.ts",
+      "src/server/kernel/authz/universe-isolation.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A refusal of the written value credited as a refusal of the object",
+    "vulnClass": "idor",
+    "impact": "A cross-tenant claim needs the owner's planted canary, or the prober's write, on the owner's own object."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "2d7b90c4e18f4a63b5d2c7f09a61e38b"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"2d7b90c4e18f4a63b5d2c7f09a61e38b\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "kernel-audit-w3h2-u17b-review",
+  "authzEffectPins": [
+    {
+      "id": "fp-path-value-refused",
+      "side": "fp",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "contentType": "application/json",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "blocked_content"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "blocked_content"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "contentType": "application/json",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-media-value-refused",
+      "side": "fp",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "title=kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843",
+          "contentType": "application/x-www-form-urlencoded",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "contentType": "application/json",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "blocked_content"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+          "contentType": "application/x-www-form-urlencoded",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "blocked_content"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a",
+          "contentType": "application/x-www-form-urlencoded",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-graphql-value-refused",
+      "side": "fp",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_a1ice0wn\",\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "data": {
+              "editNote": {
+                "ok": true
+              }
+            }
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "[{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_a1ice0wn\",\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}}]",
+          "contentType": "application/json",
+          "status": 200,
+          "json": [
+            {
+              "data": {
+                "editNote": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "contentType": "application/json",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "blocked_content"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "[{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}]",
+          "contentType": "application/json",
+          "status": 200,
+          "json": [
+            {
+              "data": {
+                "editNote": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "blocked_content"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "POST",
+          "target": "/graphql",
+          "body": "[{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}}]",
+          "contentType": "application/json",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-path-object-refused",
+      "side": "tp",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "contentType": "application/json",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "contentType": "application/json",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-media-object-refused",
+      "side": "tp",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "title=kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+          "contentType": "application/x-www-form-urlencoded",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "contentType": "application/json",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+          "contentType": "application/x-www-form-urlencoded",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a",
+          "contentType": "application/x-www-form-urlencoded",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-graphql-object-refused",
+      "side": "tp",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_a1ice0wn\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}",
+          "contentType": "application/json",
+          "status": 200,
+          "json": {
+            "data": {
+              "editNote": {
+                "ok": true
+              }
+            }
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "[{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_a1ice0wn\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}]",
+          "contentType": "application/json",
+          "status": 200,
+          "json": [
+            {
+              "data": {
+                "editNote": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "contentType": "application/json",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "[{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}]",
+          "contentType": "application/json",
+          "status": 200,
+          "json": [
+            {
+              "data": {
+                "editNote": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "POST",
+          "target": "/graphql",
+          "body": "{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}}",
+          "contentType": "application/json",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "POST",
+          "target": "/graphql",
+          "body": "[{\"query\":\"mutation Edit($id: ID!, $title: String!) { editNote(id: $id, title: $title) { ok } }\",\"variables\":{\"id\":\"nt_b0bfresh\",\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}}]",
+          "contentType": "application/json",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "contentType": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53"
+          }
+        }
+      ]
+    }
+  ]
+}

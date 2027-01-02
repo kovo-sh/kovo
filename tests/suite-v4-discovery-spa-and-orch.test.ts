@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
-import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
+import { declaredBodyFieldPaths } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import {
@@ -89,7 +89,8 @@ components:
       assert.equal(op.method, 'PATCH')
       assert.equal(op.routePath, '/v2/profiles/{profileId}', 'servers base path is prefixed; {param} preserved')
       assert.deepEqual(op.params, [{ name: 'profileId', location: 'path' }])
-      assert.deepEqual([...declaredBodySlots(op.bodies).map(b => b.name)].sort(), ['address', 'displayName'], 'allOf + $ref body keys resolve')
+      const keys = declaredBodyFieldPaths(op.bodies).map(b => b.name).sort()
+      assert.deepEqual(keys, ['address', 'address.city', 'displayName'], 'allOf + $ref body keys resolve')
     })
 
     test('extracts Swagger 2 body and formData parameters through definitions', () => {
@@ -109,7 +110,7 @@ components:
       }
       const [op] = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations
       assert.ok(op)
-      assert.deepEqual([...declaredBodySlots(op.bodies).map(b => b.name)].sort(), ['price', 'title'])
+      assert.deepEqual([...declaredBodyFieldPaths(op.bodies).map(b => b.name)].sort(), ['price', 'title'])
       assert.deepEqual(op.params, [{ name: 'attachment', location: 'form' }], 'Swagger 2 formData maps to form')
     })
 
