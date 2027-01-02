@@ -94,7 +94,6 @@ function openRound() {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: () => {},
     crossSite: { kind: 'none' },
   }
   const page = (who: string) => {

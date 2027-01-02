@@ -54,7 +54,6 @@ function harness() {
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: () => {},
     crossSite: { kind: 'none' },
   }
   const sealed = (label: string): object => {

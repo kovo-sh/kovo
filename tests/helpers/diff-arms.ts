@@ -9,7 +9,10 @@ import {
   type KovoDiffDeps,
 } from '../../src/server/verify/coding-prove/prove-diff.ts'
 import type { ScriptCallback } from '../../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import { newRoundPhaseLedger } from '../../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import {
+  newRoundPhaseLedger,
+  type RoundPhaseLedger,
+} from '../../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import { NO_READBACKS } from '../../src/server/verify/coding-prove/prove-phase-runner.ts'
 
 export interface TestArms {
@@ -19,12 +22,13 @@ export interface TestArms {
   readonly probe: ScriptCallback
 }
 
-/** Run `arms` over `deps` on a phase ledger of their own; every arm is one attributed request. */
+/** Run `arms` over `deps` on `ledger` (default: one of their own); every arm is one attributed request. */
 export const runTestArms = (
   deps: KovoDiffDeps,
   { setup, observe, control, probe }: TestArms,
+  ledger: RoundPhaseLedger = newRoundPhaseLedger(),
 ): Promise<DiffResult> =>
-  runDiffArms(deps, newRoundPhaseLedger(), {
+  runDiffArms(deps, ledger, {
     setup: setup ?? null,
     control: control ?? null,
     readbacks: observe === undefined ? NO_READBACKS : { kind: 'observe', observe },
