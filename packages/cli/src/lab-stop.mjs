@@ -32,8 +32,8 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
  * @typedef {{ kind: 'stopped' } | { kind: 'not_running' } | { kind: 'failed', reason: string }
  *   | { kind: 'failed', reason: string, isUnsure: true }} LabStop `isUnsure`: its job got no signal (`endJob`)
  * @typedef {'ours' | 'uninstalled' | { stopped: string }} LabJob what a stop does with the lab's background job. `ours`: nothing, it is
- *   this process; `stopped`: it ends, and this is what every call is told that waits for it; `uninstalled`: it ends too, and one that gets no signal
- *   holds nothing up: the uninstall has said so, and would fail for good on a computer that never says whose a process is
+ *   this process; `stopped`: it ends, and this is what every call is told that waits for it; `uninstalled`: it ends too, but one that gets
+ *   no signal holds nothing up: the uninstall has said so, and would fail for good on a computer that never says whose a process is
  * @typedef {'dependents_first' | 'all_at_once'} StopOrder `dependents_first`: a service before those it depends on, so that each can
  *   still use them while it ends; when several ignore the stop signal, their grace periods add up. `all_at_once`: the lab runs no
  *   longer than the longest grace period
