@@ -715,38 +715,23 @@ function credentialFree(a: CustodyArm): boolean {
  * P2-2B-Pre-5k / 5k5: the inert control twin's trigger arm, its carrier naming the twin's non-resolvable host-minted
  * host (`https://<token>.invalid`, RFC 6761; `namesInert`), is served when the target tried that upstream fetch and
  * answered its failure in a COMPLETE sealed response envelope: a wire `error` (5xx), a wire validation `refused`
- * (400 / 422), or a sealed 2xx whose decoded payload is empty (the relay the failed fetch left blank). A wire 2xx whose
- * envelope decodes to that `error` or validation `refused` counts only when the trigger repeats its `probe` counterpart on
- * every sealed request plane but one value: a multi-field GraphQL / RPC control may be refused for the other field it
- * changed. Never an auth or route rejection (401 / 403 / 404 / 405), an envelope-decoded denial, a refusal beside a
- * served record (`servedRefusal`), a partial `ok`, an unanswered, cut or body-absent answer, nor any
- * arm whose carrier names a routable URL.
+ * (400 / 422), or a sealed 2xx whose decoded payload is empty (the relay the failed fetch left blank). Never an auth or
+ * route rejection (401 / 403 / 404 / 405), a partial `ok`, an unanswered, cut or body-absent answer, nor any arm whose
+ * carrier names a routable URL. Never a refusal or error decoded from a 2xx envelope either: a rate limiter, a state
+ * conflict, an interstitial page or a partial write answers there too, before or without the fetch, and repeating the
+ * probe but for its URL (`_probe`) does not tell them apart.
  */
 export function inertControlFetchFailed(
   p: FactEvidenceProjection,
-  probe: CustodyArm,
+  _probe: CustodyArm,
   trigger: CustodyArm,
   namesInert: boolean,
 ): boolean {
   if (!namesInert || p.view.envelope(trigger.ref).kind !== 'complete') return false
   const o = foldSealedOutcome(p.view, trigger.ref)
   if (o.kind === 'ok') return o.payload === 'empty' && o.outcome.source === 'wire'
-  if (o.kind !== 'other') return false
-  const t = o.outcome
-  if (
-    !(t.kind === 'error' && t.servedRefusal === 'none') &&
-    !(t.kind === 'refused' && t.refusal === 'validation')
-  )
-    return false
-  return t.source === 'wire' || (isHttp2xx(trigger.fact.status) && oneValueTwin(p, probe, trigger))
-}
-
-/** `ctrl` repeats `probe` on every sealed request plane but at most one decoded value (an unsealed plane never binds). */
-function oneValueTwin(p: FactEvidenceProjection, probe: CustodyArm, ctrl: CustodyArm): boolean {
-  const [a, b] = [sealedPlanesOf(p, probe), sealedPlanesOf(p, ctrl)]
-  return (
-    a !== null && b !== null && sameTargetExceptValue(a.planes, b.planes, { kind: 'one_value' })
-  )
+  const t = o.kind === 'other' && o.outcome.source === 'wire' ? o.outcome : null
+  return t?.kind === 'error' || (t?.kind === 'refused' && t.refusal === 'validation')
 }
 
 /** The control arm repeats its probe counterpart's shape (same origin, operation, principal). */

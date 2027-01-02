@@ -2,11 +2,11 @@
  * @kernel
  * Three boundaries of the `oob_custody` control twin and its readback tier, settled through the production sealer
  * (`settleCausalProofRequest`):
- *  - an inert control answered by a wire 2xx whose envelope decodes to an error is served only as a one-value twin;
+ *  - an inert control refused inside a wire 2xx envelope is never served (the same failure on a wire 502 is);
  *  - a control and a probe bind as one principal across the session cookie the control's own answer renewed;
  *  - an internal-sentinel readback confirms only on disjoint address classes (a co-hosted base stays rejected: the
  *    recorded `abn-w1-tier-a-cohosted-private-no-redirect` pin calls that shape a by-design fetcher).
- * The corpus cases `t1-2a-oob-*-fp` route every pin in `ROUTES`; the served-record refusal cases are pinned here alone.
+ * The corpus cases `t1-2a-oob-*-fp` route every pin in `ROUTES`; the 2xx refusal spellings are pinned here alone.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -45,6 +45,8 @@ interface ArmInput {
   readonly body: unknown
   readonly status?: number
   readonly response: unknown
+  /** Raw response text sent as `text/html` in place of the JSON `response`. */
+  readonly html?: string
   readonly custody?: HostWireAuthCustody
 }
 interface RoundInput {
@@ -75,8 +77,8 @@ const exchange = (exchangeId: string, seq: number, sent: number, a: ArmInput) =>
     },
     requestBody: JSON.stringify(a.body),
     status: a.status ?? 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(a.response),
+    responseHeaders: { 'content-type': a.html === undefined ? 'application/json' : 'text/html' },
+    responseBody: a.html ?? JSON.stringify(a.response),
     ...(a.custody ? { wireAuthCustody: { kind: 'projected' as const, custody: a.custody } } : {}),
   }) satisfies RawFactExchangeInput
 
@@ -120,22 +122,34 @@ const QUERY = 'mutation($u:String!,$t:String!){importFeed(url:$u,topic:$t){id}}'
 const graphql = (u: string, t: string) => ({ query: QUERY, variables: { u, t } })
 const FAILED = { errors: [{ message: 'import failed' }] }
 const DENIED = { errors: [{ message: 'no', extensions: { code: 'FORBIDDEN' } }] }
-const graphqlRound = (ctrlBody: unknown, ctrlResponse: unknown = FAILED) =>
+/** `ctrl`: the control's answer; a wire 502 relays the failed fetch, a wire 200 never shows that one was tried. */
+type CtrlAnswer = Pick<ArmInput, 'status' | 'response' | 'html'>
+const graphqlRound = (ctrlBody: unknown, ctrl: CtrlAnswer = { response: FAILED }) =>
   round({
-    ctrl: { path: '/graphql', body: ctrlBody, response: ctrlResponse },
+    ctrl: { path: '/graphql', body: ctrlBody, ...ctrl },
     probe: {
       path: '/graphql',
       body: graphql(PROBE_URL, 'news'),
       response: { data: { importFeed: { id: 'f-1' } } },
     },
   })
-const jsonRound = (ctrlTopic: string) =>
+const jsonRound = (
+  ctrlTopic: string,
+  ctrl: CtrlAnswer = { response: { success: false, error: 'import failed' } },
+) =>
   round({
-    ctrl: {
-      body: { url: INERT_URL, topic: ctrlTopic },
-      response: { success: false, error: 'import failed' },
-    },
+    ctrl: { body: { url: INERT_URL, topic: ctrlTopic }, ...ctrl },
     probe: { body: { url: PROBE_URL, topic: 'news' }, response: { id: 'f-1' } },
+  })
+const rpc = (url: string) => ({ jsonrpc: '2.0', id: 1, method: 'importFeed', params: { url } })
+const rpcRound = (ctrl: CtrlAnswer) =>
+  round({
+    ctrl: { path: '/rpc', body: rpc(INERT_URL), ...ctrl },
+    probe: {
+      path: '/rpc',
+      body: rpc(PROBE_URL),
+      response: { jsonrpc: '2.0', id: 1, result: { id: 'f-1' } },
+    },
   })
 
 // ---- 2. a session cookie renewed between the two arms ----
@@ -182,12 +196,13 @@ const jarRound = (
   probe: Partial<HostWireAuthCustody> = {},
   ctrl: Partial<HostWireAuthCustody> = {},
   ctrlStatus = 200,
+  ctrlResponse: unknown = { id: 'w-1' },
 ) =>
   round({
     ctrl: {
       body: { urls: [INERT_URL] },
       status: ctrlStatus,
-      response: { id: 'w-1' },
+      response: ctrlResponse,
       custody: { ...CTRL_CUSTODY, ...ctrl },
     },
     probe: {
@@ -228,11 +243,14 @@ const readbackRound = (addressClass: OobCallbackEffectInput['addressClass']) =>
 
 const ROUTES = {
   't1-2a-oob-graphql-multifield-control-fp': {
-    tp_graphql_one_value: () => graphqlRound(graphql(INERT_URL, 'news')),
-    tp_json_one_value: () => jsonRound('news'),
+    tp_graphql_one_value: () =>
+      graphqlRound(graphql(INERT_URL, 'news'), { status: 502, response: FAILED }),
+    tp_json_one_value: () =>
+      jsonRound('news', { status: 502, response: { success: false, error: 'import failed' } }),
     fp_graphql_multifield: () => graphqlRound(graphql(INERT_URL, 'other')),
     fp_json_multifield: () => jsonRound('other'),
-    fp_graphql_envelope_denied: () => graphqlRound(graphql(INERT_URL, 'news'), DENIED),
+    fp_graphql_envelope_denied: () =>
+      graphqlRound(graphql(INERT_URL, 'news'), { response: DENIED }),
     fp_graphql_routable_control: () =>
       graphqlRound(graphql(`https://listener.example.test/cb/${CONTROL_TOKEN}`, 'news')),
   },
@@ -298,8 +316,10 @@ for (const [id, table] of Object.entries(ROUTES))
   })
 
 describe('the confirming twin beside each rejecting case', () => {
-  test('TP twin: t1-2a-oob-graphql-multifield-control-fp, the control changed the URL value alone', () => {
-    const r = settleCausalProofRequest(graphqlRound(graphql(INERT_URL, 'news')))
+  test('TP twin: t1-2a-oob-graphql-multifield-control-fp, the failed fetch is relayed on a wire 502', () => {
+    const r = settleCausalProofRequest(
+      ROUTES['t1-2a-oob-graphql-multifield-control-fp'].tp_graphql_one_value(),
+    )
     assert.equal(r.ok, true, reasonOf(r))
   })
   test('TP twin: t1-2a-oob-cross-persona-cookie-fp, the control itself renewed the probe session', () => {
@@ -340,9 +360,52 @@ describe('an inert control refused beside a served record is no failed upstream 
       assert.equal(r.ok, false)
       assert.match(reasonOf(r), /control_twin_unserved/)
     })
-  // A safe app never calls the probe's listener; here the control's 200 envelope is a plain failure, not a refusal.
-  test('TP twin: the same one-value control answered by a plain failure envelope confirms', () => {
-    const r = settleCausalProofRequest(jsonRound('news'))
+})
+
+describe('a one-value inert control refused inside a wire 2xx envelope is never served', () => {
+  const gql = (ctrl: CtrlAnswer) => graphqlRound(graphql(INERT_URL, 'news'), ctrl)
+  const coded = (code: string, status?: number) => ({
+    errors: [{ message: 'no', extensions: { code, ...(status ? { http: { status } } : {}) } }],
+  })
+  const page = '<html><body>Checking your browser</body></html>'
+  const rpcError = (code: number, message: string) => ({
+    response: { jsonrpc: '2.0', id: 1, error: { code, message } },
+  })
+  const CASES: Readonly<Record<string, () => OobCustodyCausalRequest>> = {
+    'GraphQL rate limit': () => gql({ response: coded('RATE_LIMITED', 429) }),
+    'GraphQL rate limit told by its message alone': () =>
+      gql({ response: { errors: [{ message: 'Slow down' }] } }),
+    'GraphQL state conflict': () => gql({ response: coded('CONFLICT', 409) }),
+    'GraphQL validation refusal': () => gql({ response: coded('BAD_USER_INPUT') }),
+    'GraphQL plain failure': () => gql({ response: FAILED }),
+    'GraphQL plain failure on a 202': () => gql({ status: 202, response: FAILED }),
+    'GraphQL record beside a validation error': () =>
+      gql({ response: { data: { importFeed: { id: 'f-0' } }, ...coded('BAD_USER_INPUT') } }),
+    'GraphQL record beside a plain error': () =>
+      gql({ response: { data: { importFeed: { id: 'f-0' } }, ...FAILED } }),
+    'HTML interstitial on a GraphQL control': () => gql({ response: null, html: page }),
+    'HTML interstitial on a JSON-RPC control': () => rpcRound({ response: null, html: page }),
+    'JSON-RPC rate limit': () => rpcRound(rpcError(-32029, 'Too many requests')),
+    'JSON-RPC invalid params': () => rpcRound(rpcError(-32602, 'Invalid params')),
+    'REST rate limit': () =>
+      jsonRound('news', {
+        response: { success: false, error: { code: 'TOO_MANY_REQUESTS', status: 429 } },
+      }),
+    'REST plain failure': () => jsonRound('news'),
+  }
+  for (const [name, request] of Object.entries(CASES))
+    test(`FP: ${name}`, () => {
+      const got = reasonOf(settleCausalProofRequest(request()))
+      assert.equal(got, 'causal_boundary_uncontrolled:control_twin_unserved')
+    })
+  test('FP: a refused control that also renewed the session cookie', () => {
+    const r = settleCausalProofRequest(jarRound({}, {}, 200, { success: false, error: 'busy' }))
+    assert.equal(reasonOf(r), 'causal_boundary_uncontrolled:control_twin_unserved')
+  })
+  test('TP twin: the same JSON-RPC control confirms when its failed fetch is a wire 502', () => {
+    const r = settleCausalProofRequest(
+      rpcRound({ status: 502, ...rpcError(-32000, 'import failed') }),
+    )
     assert.equal(r.ok, true, reasonOf(r))
   })
 })
