@@ -36,7 +36,7 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool au
 ## Step 3 — Triangulate, dedup & governed auto-fix
 
 1. **Dedup & confirm:** fingerprint (`file:symbol:class`), drop `knownOpenFingerprints` / `knownFixedFingerprints`,
-   verify exact code path (drop P2s & speculative items), have one Gemini Neon High seat (`--model neon --mode research --allow-gemini-research`) check every P0/P1 row against live code ([cross-family check](../room-manager/rules/review-models.md)), record confirmed rows via `shift-left-gate.mts --record-finding`
+   verify exact code path (drop speculative items and all but [serious bugs](../bug-hunt-factory/SKILL.md#step-3b--prosecutor-pass)), have one Gemini Neon High seat (`--model neon --mode research --allow-gemini-research`) check every P0/P1 row against live code ([cross-family check](../room-manager/rules/review-models.md)), record confirmed rows via `shift-left-gate.mts --record-finding`
    ([`reference.md` §3](reference.md#3-ledger-recording--sweep-closing-commands)).
 2. **Active leases & `<5s` Rung-1 guard:** re-run `shift-left-gate.mts --json` right before dispatch if fan-out took
    long; NEVER touch `activeLeaseFiles` (leave `open` for Step 4). Every auto-fix brief requires a `<5s` Rung-1
@@ -44,7 +44,7 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool au
    and `bash scripts/worker-self-check.sh --fix`.
 3. **Hard governance & routing boundaries:**
    - **Standard non-kernel, non-agent-doc fixes (including Law-preserving harness bug fixes):**
-     `node scripts/kovo-dispatch.mjs --stream sl-fix-<slug> --prompt-file <brief> --model opus --priority p3` (use `--priority p0 --critical-reason p0` for a confirmed FP, or `main-red` for red `main`).
+     `node scripts/kovo-dispatch.mjs --stream sl-fix-<slug> --prompt-file <brief> --model opus --priority p2` (priorities as in [bug-hunt Step 4](../bug-hunt-factory/SKILL.md#step-4--triangulate-dedup--auto-fix-guardrails)).
    - **Confirmation kernel (`scripts/kernel-manifest.json` / `src/server/kernel/**`):** NEVER blind-land; route strictly through R3-05 `--allow-kernel --kernel-review` (or stage with `--hold --allow-kernel`) per [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md).
    - Human-only items ([#2–#3](../room-manager/rules/human-only-decisions.md)): record `open`, one card per that rule (no `recommended`; `Lean:` + per-option `lean=`).
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** hand off to `@meta-agent-docs-skills` ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).

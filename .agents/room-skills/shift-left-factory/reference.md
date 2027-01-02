@@ -32,7 +32,7 @@ Batch manifest shape (`node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left
 
 Every lens brief MUST use defensive QA framing, list `knownOpenFingerprints` + `knownFixedFingerprints` ("do not
 re-report"), enforce slice-only reads (`.agents/rules/context-and-slice-hygiene.md`; zero raw logs, bodies, or probe
-strings), and return structured rows only:
+strings), and return structured rows only (P0/P1 only for [serious bugs](../bug-hunt-factory/SKILL.md#step-3b--prosecutor-pass)):
 `{ severity: P0|P1|P2, file, line, symbol, class, summary, failureScenario, rung1Guard, confidence }`.
 
 ## 3. Ledger Recording & Sweep Closing Commands
