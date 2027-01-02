@@ -371,9 +371,9 @@ function frontierStateOf(
   workerId: string,
   item: FrontierItem,
 ): FrontierRowState {
-  const holder = board.leads.frontierHolderOf(claimOf(item), workerId)
-  if (holder === null) return 'open'
-  return holder === workerId ? 'held_by_you' : `held_by:${holder}`
+  const holder = board.leads.frontierHolderOf(claimOf(item))
+  if (holder === null) return { kind: 'open' }
+  return holder === workerId ? { kind: 'held_by_you' } : { kind: 'held_by_other', workerId: holder }
 }
 
 /** `kovo-board open`: one tab-separated `OP` / `GQL` row per piece of open work, held ones included (`frontierItemsOf`). */
@@ -417,7 +417,7 @@ function claimBoardRow(
     out.released === null ? '' : `\nreleased ${out.released}: you hold one row at a time`
   return {
     exitCode: 0,
-    text: `claimed ${claimNameOf(claim)}${observed}\n${renderFrontierItem(target.item, 'held_by_you')}${gaveBack}`,
+    text: `claimed ${claimNameOf(claim)}${observed}\n${renderFrontierItem(target.item, { kind: 'held_by_you' })}${gaveBack}`,
   }
 }
 
@@ -457,11 +457,7 @@ function releaseBoardRow(
   const claim = claimOf(target.item)
   const out = board.leads.releaseFrontier(claim, workerId)
   if (out.kind === 'refused') return refuse(out.reason)
-  // A lead claimed on the same operation still holds it.
-  const holder = board.leads.frontierHolderOf(claim, workerId)
-  const now =
-    holder === null ? 'it is open again' : `a claimed lead on it is still held by ${holder}`
-  return { exitCode: 0, text: `released ${claimNameOf(claim)}: ${now}` }
+  return { exitCode: 0, text: `released ${claimNameOf(claim)}: it is open again` }
 }
 
 /** `kovo-board release <lead#>`: the caller's own claim given back; the Root reads a line that says so. */

@@ -118,7 +118,7 @@ function run(t: TestContext) {
     cells: (path: string): readonly string[] =>
       adapter
         .frontier()
-        .map(item => renderFrontierItem(item, 'open').split('\t'))
+        .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t'))
         .find(cells => cells[1]?.startsWith(`GET ${path} `)) ?? [],
     rootRow: (path: string): string =>
       rootOpenWorkOf(adapter.tally(), []).unproved_served_claims.get(`GET ${path}`) ?? '',

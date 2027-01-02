@@ -58,7 +58,7 @@ function app() {
     board(op: string): string[] {
       const row = adapter
         .frontier()
-        .map(item => renderFrontierItem(item, 'open').split('\t'))
+        .map(item => renderFrontierItem(item, { kind: 'open' }).split('\t'))
         .find(cells => cells[1] === `${op} @${APP}`)
       assert.ok(row !== undefined, op)
       return row.filter(c => /^(?:siblingActedPersonas|handler_file_acted)=/.test(c))
