@@ -40,6 +40,7 @@ import {
   unwrapOrThrow,
 } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
+import { ConfirmedGraphqlEndpoints } from './confirmed-graphql-endpoints.ts'
 import { ForkAdmissionLanes, loadSourceOf } from './broker-fork-admission.ts'
 import {
   breakerScopeOf,
@@ -98,6 +99,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     this.origins.delete(lane)
     resolveRunOriginBudgetBreaker(runKey)?.forgetForkLane(lane)
   })
+
+  /** The paths each run saw answer as GraphQL: written per answered hop, read by {@link toAdmissionRequest} alone. */
+  protected readonly graphqlEndpoints = new ConfirmedGraphqlEndpoints()
 
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
   protected abstract isEphemeralTokenAuthorized(
@@ -500,6 +504,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   override disposeRun(runId: string): void {
     super.disposeRun(runId)
     this.forkAdmission.disposeRun(normalizeRunKey(runId))
+    this.graphqlEndpoints.disposeRun(normalizeRunKey(runId))
   }
 
   override resetCircuit(origin?: string): void {
@@ -559,6 +564,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       runId: req.runId,
       assignmentId: req.assignmentId,
       hopCustody: req.hopCustody,
+      confirmedGraphqlEndpoints: this.graphqlEndpoints.of(runKey),
     }
   }
 

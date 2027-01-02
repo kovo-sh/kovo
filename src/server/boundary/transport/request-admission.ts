@@ -78,8 +78,6 @@ export interface AdmissionGrant {
   tier?: CapabilityTier | AdmissionTier
   allowLocalLab?: boolean
   allowedPorts?: readonly number[]
-  /** H-3: Host-confirmed GraphQL endpoints for read-only GraphQL exceptions. */
-  confirmedGraphqlEndpoints?: readonly string[]
   canRead: (origin: string) => boolean
   scopePolicy?: ScopePolicy
   storage?: unknown
