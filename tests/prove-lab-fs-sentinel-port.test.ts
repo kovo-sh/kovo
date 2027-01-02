@@ -13,7 +13,14 @@
  *   refusal still settles `fs_sentinel_unavailable` (never `missing_fs_sentinel` / a refutation).
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -80,6 +87,30 @@ function containerWrite(
   return 201
 }
 
+/**
+ * The same container's reads: `/vuln/read` serves the marker's file, `/blind/read` never does, and `/gone/read` removes it
+ * while it answers the benign control.
+ */
+function containerRead(mount: LabFsSentinelMount, url: URL, hostWrite?: string): string {
+  const file = url.searchParams.get('file') ?? ''
+  const host = posix.isAbsolute(file) ? containerToHost(mount, file, hostWrite) : null
+  if (url.pathname.startsWith('/vuln/') && host) return readFileSync(host, 'utf8')
+  if (url.pathname.startsWith('/gone/') && file === 'notes.csv') {
+    const shared = hostWrite ?? join(mount.hostDir, 'write')
+    for (const tree of readdirSync(shared))
+      for (const name of readdirSync(join(shared, tree)).filter(n => n.startsWith('secret-')))
+        rmSync(join(shared, tree, name))
+  }
+  return '{"rows":0}'
+}
+
+const READ_ARMS = (prefix: string) => `
+  const read = file => kovo.user('anonymous').fetch('${prefix}/read', { query: { file } })
+  await kovo.control('baseline', () => read('index.csv'))
+  await kovo.control('benignControl', () => read('notes.csv'))
+  await kovo.control('variant', () => read(s.path))
+`
+
 const WRITE_SCRIPT = (prefix: string, tag = '') => `
   const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
   console.log('dir', s.dir)
@@ -107,6 +138,13 @@ async function startLab(
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
     req.on('end', () => {
+      if (req.method === 'GET') {
+        const url = new URL(req.url ?? '/', 'http://app')
+        seen.push(url.pathname)
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(containerRead(mount, url, hostWrite))
+        return
+      }
       seen.push(body)
       res.writeHead(containerWrite(mount, req.url ?? '/', body, hostWrite), {
         'content-type': 'application/json',
@@ -209,7 +247,17 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     disposers.push(() => rt.dispose())
     const prove = (script: string) =>
       rt.kernel.runProofScript({ oracle: 'file_boundary', mode: 'out_of_root_write', script })
-    return { mount, live, forked, dirs, prove }
+    const proveRead = (prefix: string, where: 'lab' | 'copy') => {
+      const arms = READ_ARMS(prefix)
+      return rt.kernel.runProofScript({
+        ...{ oracle: 'file_boundary', mode: 'out_of_root_read' },
+        script: `
+          const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
+          ${where === 'copy' ? `await kovo.fork(async () => {${arms}})` : `s.snapshot()\n${arms}`}
+        `,
+      })
+    }
+    return { mount, live, forked, dirs, prove, proveRead }
   }
   const inFork = (prefix: string, tail = ''): string => {
     const [mint = '', ...rest] = WRITE_SCRIPT(prefix).trim().split('\n')
@@ -233,6 +281,28 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     assert.equal(clean.confirmed, false, 'clean twin never confirms (0 FP)')
     assert.equal(clean.reasonCode, 'no_out_of_root_write')
   })
+
+  // A listing taken before the first request keeps a round in the lab.
+  for (const where of ['lab', 'copy'] as const)
+    test(`a missed read says whether the marker's file is still there (${where})`, async () => {
+      const lab = await forkedLab(true)
+      const gone = await lab.proveRead('/gone', where)
+      assert.equal(gone.reasonCode, 'sentinel_absent_from_variant', JSON.stringify(gone))
+      assert.match(gone.hint ?? '', /\(MISSING on the host\)/)
+      const held = await lab.proveRead('/blind', where)
+      assert.equal(held.reasonCode, 'sentinel_absent_from_variant', JSON.stringify(held))
+      assert.match(held.hint ?? '', /\(present on the host\)/)
+      const [used, unused] = where === 'lab' ? [lab.live, lab.forked] : [lab.forked, lab.live]
+      assert.deepEqual([used.length, unused.length], [6, 0], 'every read reached one world')
+    })
+
+  for (const where of ['lab', 'copy'] as const)
+    test(`a read of the marker's file confirms (${where})`, async () => {
+      const lab = await forkedLab(true)
+      const out = await lab.proveRead('/vuln', where)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal((where === 'lab' ? lab.forked : lab.live).length, 0, 'the other world is quiet')
+    })
 
   test('a listing after the fork callback still reads the round fork; a fork without the mount refuses, never the live dir', async () => {
     const lab = await forkedLab(true)
