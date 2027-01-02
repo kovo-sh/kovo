@@ -16,6 +16,7 @@
  * no module-level mutable state); every helper takes `now` explicitly so `providerPool` and the
  * profile circuit stay deterministic under test.
  */
+import type { ErrorFrame } from './provider-core-errors.ts'
 import type { ProviderFailureCode } from './retry-backoff.ts'
 
 /** Per-kind defaults applied when a producer does not override `retryable` / `hard`. */
@@ -160,12 +161,12 @@ export function isPeakLoadRejection(failure: {
 export function isRetryableErrorFrame(failure: {
   readonly kind: ProviderFailureCode
   readonly hard: boolean
-  readonly fromErrorFrame?: boolean
-  readonly providerErrorStatus?: number
+  readonly errorFrame?: Pick<ErrorFrame, 'status'>
 }): boolean {
-  const { kind, hard, providerErrorStatus: status, fromErrorFrame } = failure
-  if (fromErrorFrame !== true || hard) return false
-  if (status !== undefined && status >= 400 && status < 500 && status !== 429) return false
+  const { kind, hard, errorFrame } = failure
+  if (errorFrame === undefined || hard) return false
+  const { status } = errorFrame
+  if (status !== null && status >= 400 && status < 500 && status !== 429) return false
   return kind === 'rate_limited' || kind === 'server' || kind === 'stream_drop'
 }
 

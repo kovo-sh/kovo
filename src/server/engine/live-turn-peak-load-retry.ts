@@ -44,10 +44,11 @@ export function providerErrorFields(
   readonly providerErrorType?: string
   readonly errorCauseCode?: string
 } {
-  const { providerErrorCode: code, providerErrorType: type, errorCauseCode } = failure ?? {}
+  const { errorFrame, errorCauseCode } = failure ?? {}
+  const { code, type } = errorFrame ?? { code: null, type: null }
   return {
-    ...(code === undefined ? {} : { providerErrorCode: redact(code, secrets) }),
-    ...(type === undefined ? {} : { providerErrorType: redact(type, secrets) }),
+    ...(code === null ? {} : { providerErrorCode: redact(code, secrets) }),
+    ...(type === null ? {} : { providerErrorType: redact(type, secrets) }),
     ...(errorCauseCode === undefined ? {} : { errorCauseCode: redact(errorCauseCode, secrets) }),
   }
 }

@@ -14,13 +14,15 @@
  *   - `transcript`: every exchange of the round, sealed (Trap A2: an uncited write inside a twin window refuses);
  *   - `leafPath`: the ONE numeric body leaf the serial arms moved between the serial twin's `before` readback and its
  *     settled tail re-read, read through the kernel's own wire-leaf extraction; none or several fail closed as
- *     `ambiguous_conservation_leaf` (the host never picks among candidates, and a stale `after` never hides the leaf);
+ *     `ambiguous_conservation_leaf` (the host never picks among candidates, and a stale `after` never hides the leaf), and
+ *     so does a read-back the host did not read whole, whose text names that read-back;
  *   - `zeroInterveningMutations`: the twins' fork custody. Each twin dialed its own host-checked-out fork of `S_0`, so no other client's write
  *     reached either window (live fresh-state twins share the target with every other client: never attested, and the
  *     rejection names the recorded reason the twins had no forks, {@link forkLossOf}).
  * Every field is host custody; only the kernel decides the verdict.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { attestedTwinForkIds } from '../../core/ids/state-plane.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { LiveEconomicConservationInput } from '../../kernel/oracles/conservation.ts'
@@ -36,6 +38,7 @@ import {
 } from '../../kernel/wire-leaves.ts'
 import { ECON_CONTROL_READBACK_ROLES, ECON_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 import { mintEvaluationId, tapsOfEvaluation } from './prove-evaluation-identity.ts'
+import { assertNever } from '../../run-status.ts'
 import { reachedSecondOrigin } from './prove-auto-fork.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -141,11 +144,9 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
       missingSync: false,
       missingObserve: true,
     })
-  const leaves = movedNumericLeavesOf(s.before, s.afterConfirm)
-  if (leaves.length !== 1) {
-    const detail =
-      `the serial twin's before / settled after readbacks moved ${leaves.length} numeric body leaves ` +
-      `(${leaves.join(', ') || 'none'}); read ONE surface whose only moving number is the conserved balance`
+  const moved = conservedLeafOf(movedNumericLeavesOf(s.before, s.afterConfirm))
+  if (moved.kind === 'none') {
+    const { detail } = moved
     return {
       kind: 'ambiguous_conservation_leaf',
       detail,
@@ -158,7 +159,7 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     }
   }
   const input: LiveEconomicConservationInput = {
-    leafPath: leaves[0]!,
+    leafPath: moved.path,
     zeroInterveningMutations: isolationOf(core, state, burst, serial),
     serialTwin: s,
     concurrentBurst: { ...b, concurrency: burst.arms.length },
@@ -250,20 +251,72 @@ function forkLossOf(core: ProveHostCore, state: RoundState, twins: RoundTwins): 
   }
 }
 
+/** The serial twin's two read-backs, as the reject text names them. */
+type ReadbackSide = 'before' | 'settled after'
+
+/** The numbers that moved between two read-backs, or the first read-back the host did not read whole, and why. */
+type MovedLeaves =
+  | { readonly kind: 'read'; readonly paths: readonly string[] }
+  /** The body goes on past what the host read. */
+  | { readonly kind: 'cut_off'; readonly side: ReadbackSide }
+  /** The host has the body, but not every value of it is a leaf (for example a repeated key, or more values than it lists). */
+  | { readonly kind: 'read_in_part'; readonly side: ReadbackSide }
+
+/** The one leaf that moved, or why there is none to judge. */
+function conservedLeafOf(
+  moved: MovedLeaves,
+):
+  | { readonly kind: 'one'; readonly path: string }
+  | { readonly kind: 'none'; readonly detail: string } {
+  switch (moved.kind) {
+    case 'read': {
+      const [path, ...others] = moved.paths
+      if (path !== undefined && others.length === 0) return { kind: 'one', path }
+      const detail =
+        `the serial twin's before / settled after readbacks moved ${moved.paths.length} numeric body leaves ` +
+        `(${moved.paths.join(', ') || 'none'}); read ONE surface whose only moving number is the conserved balance`
+      return { kind: 'none', detail }
+    }
+    case 'cut_off': {
+      const detail =
+        `the serial twin's ${moved.side} readback was cut off, so the balance may stand past the cut; ` +
+        'read ONE smaller surface whose only moving number is the conserved balance'
+      return { kind: 'none', detail }
+    }
+    case 'read_in_part': {
+      const detail =
+        `the serial twin's ${moved.side} readback could be read only in part (for example, it repeats a ` +
+        'key or holds more values than the host lists), so the balance may be among the unread values; read ONE smaller ' +
+        'surface whose only moving number is the conserved balance'
+      return { kind: 'none', detail }
+    }
+    default:
+      return assertNever(moved, 'MovedLeaves')
+  }
+}
+
 /** Canonical paths of the body leaves numeric on both readbacks whose value moved (kernel wire-leaf extraction). */
 function movedNumericLeavesOf(
   before: WitnessedWireExchange,
   after: WitnessedWireExchange,
-): readonly string[] {
+): MovedLeaves {
   const [pre, post] = [responseWireLeaves(before), responseWireLeaves(after)]
-  if (pre.truncated || post.truncated) return []
+  for (const [side, ex, { kind, truncated }] of [
+    ['before', before, pre],
+    ['settled after', after, post],
+  ] as const) {
+    if (!truncated) continue
+    const isCut = kind === 'opaque_cut' || carriesBrokerCutMark(ex.responseHeaders)
+    return { kind: isCut ? 'cut_off' : 'read_in_part', side }
+  }
   const paths = new Set(
     pre.leaves.filter(l => l.format !== 'hdr' && l.format !== 'cookie').map(l => l.path),
   )
-  return [...paths].filter(path => {
+  const moved = [...paths].filter(path => {
     const [x, y] = [wireLeafNumberAt(pre.leaves, path), wireLeafNumberAt(post.leaves, path)]
     return x !== null && y !== null && x !== y
   })
+  return { kind: 'read', paths: moved }
 }
 
 /** Whether `input` settles a round of race twins through the live conservation kernel (else the family's v8 path). */

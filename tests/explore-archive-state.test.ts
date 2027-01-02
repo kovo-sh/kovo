@@ -126,6 +126,7 @@ function openRound() {
       universeOf: () => ({ kind: 'canonical' as const }),
       personaCanaries: () => [],
       sensors: () => UNARMED_SENSORS,
+      logsOf: () => ({ kind: 'unavailable' as const, reason: 'no_lab_target' as const }),
       scrub: (t: string) => t,
     }
   }
