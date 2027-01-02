@@ -10,8 +10,9 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import {
+  emitRequestBinaryCustodyEvent,
   projectRequestBinaryCustody,
   requestCustodyWireFields,
 } from '../src/server/boundary/transport/broker-request-custody.ts'
@@ -29,6 +30,7 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { sanitizeKisRequestCustody } from '../src/server/verify/replay/kis-request-custody.ts'
 import { scanKisBytes } from '../src/server/verify/replay/kis-wire-fidelity.ts'
@@ -40,6 +42,10 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 type Rec = Record<string, unknown>
 type Format = 'zip' | 'tar'
 const FORMATS = ['zip', 'tar'] as const
+
+/** The targets write before they answer: a round without a write waits 200 ms for a late one, not 15 s. */
+const drainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
+after(() => drainWindow[Symbol.dispose]())
 
 describe('live user.fetch archive uploads', () => {
   const WEB_ROOT = '/app/public'
@@ -353,6 +359,22 @@ describe('host custody of upload bytes', () => {
     })
     const cut = project(benignOf('zip').subarray(0, 40))
     assert.deepEqual(cut, { kind: 'withheld', reason: 'archive_unreadable' })
+  })
+  it('reports a withheld upload once, and a whole one not at all', () => {
+    const events: unknown[] = []
+    const sink = { event: (...args: unknown[]) => void events.push(args) }
+    const emit = (file: Buffer) => emitRequestBinaryCustodyEvent(sink, 'run-1', project(file))
+    emit(benignOf('zip'))
+    assert.deepEqual(events, [])
+    emit(benignOf('zip').subarray(0, 40))
+    assert.deepEqual(events, [
+      [
+        'run-1',
+        'broker.request.binary_custody_withheld',
+        'The bytes of a binary multipart upload were not held as evidence.',
+        { runId: 'run-1', reason: 'archive_unreadable' },
+      ],
+    ])
   })
   it('a stored capsule keeps clean bytes and withholds a secret inside a compressed entry', () => {
     const stored = (text: string) => {

@@ -51,23 +51,19 @@ export function projectRequestBinaryCustody(
     : Object.freeze({ kind: 'whole', bodyBase64: masked.bytes.toString('base64') })
 }
 
-/** One storage event per upload custody, so a withheld one is never silent. A failing sink never alters the exchange. */
+/** One storage event per withheld upload, so lost evidence is never silent (a whole one loses none). A failing sink never alters the exchange. */
 export function emitRequestBinaryCustodyEvent(
   store: SecondOrderTelemetryPort | undefined,
   runKey: string,
   custody: RequestBinaryCustody | null,
 ): void {
-  if (custody === null || !store) return
+  if (custody?.kind !== 'withheld' || !store) return
   try {
     store.event(
       runKey === 'default' ? null : runKey,
-      'broker.request.binary_custody',
-      'Binary multipart upload checked for secrets before its bytes were held as evidence.',
-      {
-        runId: runKey,
-        outcome: custody.kind,
-        ...(custody.kind === 'withheld' ? { reason: custody.reason } : {}),
-      },
+      'broker.request.binary_custody_withheld',
+      'The bytes of a binary multipart upload were not held as evidence.',
+      { runId: runKey, reason: custody.reason },
     )
   } catch (err) {
     // A closed event store never fails the already-settled exchange.
