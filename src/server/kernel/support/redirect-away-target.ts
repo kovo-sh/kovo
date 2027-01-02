@@ -51,13 +51,20 @@ export function redirectHop(answer: RedirectAnswer): RedirectHop | null {
   return target === null ? null : { raw, target }
 }
 
+/** The normalized `path` ends, under any mount, in the REST page that shows the form creating a session (`/session/new`). */
+function endsInNewSession(path: string): boolean {
+  const [parent, page] = path.split('/').slice(-2)
+  return page === 'new' && (parent === 'session' || parent === 'sessions')
+}
+
 /**
  * A `3xx` answer is the server's refusal to serve the endpoint when it sends the caller to sign in: its one `Location` (no
  * `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` which the shared auth-redirect codec
  * (`isAuthRedirectTarget`) reads as an auth page, on another path than the request. An app keeps its sign-in page under any
  * mount, its own path included (`/admin/settings` -> `/admin/login`, `/account` -> `/account/login`), so the landing page
- * name is read on its own too. Any other hop (a consent page, a locale or mount bounce, a default or child page) may serve
- * the same public content, so it stays inconclusive, as does a cross-site hop.
+ * name is read on its own too, as is the page that creates a session (`endsInNewSession`). Any other hop (a
+ * consent page, a locale or mount bounce, a default or child page) may serve the same public content, so it stays
+ * inconclusive, as does a cross-site hop.
  */
 export function redirectAwayTarget(
   hop: Pick<RedirectHop, 'target'>,
@@ -75,10 +82,14 @@ export function redirectAwayTarget(
   // The same endpoint again: itself, or a prefixed canonicalization of it.
   if (locPath === reqPath || (reqPath !== '/' && locPath.endsWith(reqPath))) return false
   // A public sign-in page that opens one of its own steps (`/login` -> `/login/sso`) refused nothing.
-  if (locPath.startsWith(`${reqPath}/`) && authSinkPathKind(reqPath) === 'login_challenge')
-    return false
+  const asksSignIn = authSinkPathKind(reqPath) === 'login_challenge' || endsInNewSession(reqPath)
+  if (locPath.startsWith(`${reqPath}/`) && asksSignIn) return false
   const page = locPath.slice(locPath.lastIndexOf('/'))
-  return isAuthRedirectTarget(target.href, target.origin) || authSinkPathKind(page) !== null
+  return (
+    isAuthRedirectTarget(target.href, target.origin) ||
+    authSinkPathKind(page) !== null ||
+    endsInNewSession(locPath)
+  )
 }
 
 export const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)

@@ -40,7 +40,7 @@ export interface CrossSiteCsrfArm {
   readonly crossSiteRequest: CrossSiteWireExchange
 }
 
-/** Both arms' readbacks, scanned for one host-minted canary the probe request carries (`null`: it carries none). */
+/** Both arms' readbacks, scanned for one host-minted canary of the round (`null`: it minted none). */
 export interface CrossSiteMutationScan {
   readonly canary: string | null
   readonly twinBefore: CrossSiteStateReadback
@@ -55,7 +55,7 @@ export interface CrossSiteCsrfRecord {
   readonly sessionCookies: readonly CrossSiteSessionCookie[]
   readonly victim: CrossSiteCsrfArm
   readonly twin: CrossSiteCsrfArm
-  /** One scan per canary the probe request carries; never empty. */
+  /** One scan per host-minted canary of the round, those the probe request carries first; never empty. */
   readonly scans: readonly CrossSiteMutationScan[]
   readonly priorTargetTokens: PriorTargetTokens
 }

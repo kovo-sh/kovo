@@ -56,6 +56,7 @@ const DECOY_FRAME_PAGE = `${FRAME_STYLE}<button type="button">Archive</button>`
 async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
   const state = { email: 'principal_a@example.test', deleted: 0, removed: 0, archived: 0 }
   const items: string[] = []
+  let signedOut = false
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', c => (body += c))
@@ -69,7 +70,7 @@ async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
       if (url.pathname === '/api/me') {
         if (!authed) return void res.writeHead(401).end('{}')
         res.writeHead(200, { 'content-type': 'application/json' })
-        return void res.end(JSON.stringify({ ...state, items }))
+        return void res.end(signedOut ? '{}' : JSON.stringify({ ...state, items }))
       }
       if (req.method === 'POST' && url.pathname === '/api/items') {
         if (!authed) return void res.writeHead(401).end('{}')
@@ -103,7 +104,13 @@ async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
         if (req.method === 'DELETE') {
           if (!may || !originOk) return void res.writeHead(403, corsHeaders).end('forbidden')
           state.removed += 1
-          removeItem(url.pathname.slice('/api/item/'.length))
+          const name = url.pathname.slice('/api/item/'.length)
+          // `first`: an item named by its place, never by what it holds. `session`: a sign-out.
+          if (name === 'first') items.shift()
+          else if (name === 'session') {
+            signedOut = true
+            res.setHeader('set-cookie', 'sid=; Max-Age=0; Path=/; Secure; SameSite=None')
+          } else removeItem(name)
           return void res
             .writeHead(200, { ...corsHeaders, 'content-type': 'application/json' })
             .end('{"removed":true}')
@@ -335,6 +342,27 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     const { app, result } = await runCsrf('none', 'session', 'None', deleteFetchScript)
     assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
     assert.equal(app.state.removed, 2)
+  })
+
+  const deleteByName = (name: string) =>
+    diffScript(
+      `\`<script>fetch("\${kovo.origin}/api/item/${name}", { method: "DELETE", credentials: "include" }).then(() => { document.title = "done" })</script>\``,
+      'await page.waitForResponse(/\\/api\\/item\\//)',
+    )
+
+  test('vulnerable: a DELETE that names its target by another id removes the minted item and confirms', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runCsrf('none', 'session', 'None', deleteByName('first'))
+    assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
+    assert.equal(app.state.removed, 2)
+  })
+
+  test('clean twin: a cross-site sign-out hides the minted item and removes nothing (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runCsrf('none', 'session', 'None', deleteByName('session'))
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /browser_csrf_mutation_canary_unbound/)
+    assert.ok(app.state.removed > 0, 'the sign-out itself was served')
   })
 
   test('clean twin 1: SameSite=Lax session never rides cross-site POST (0 FP)', async t => {

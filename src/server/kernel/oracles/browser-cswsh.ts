@@ -23,7 +23,7 @@
  *       differ, principal_b's socket sent >= 1 client frame (an idle socket exercises no socket authority), and the
  *       identical credential-free twin, host-ordered wholly before principal_b's window on the same pristine pre-state,
  *       left the protected state unchanged. A digest also moves on a heartbeat (`lastSeen`), so the change must be the
- *       host-minted mutation canary principal_b's socket carried (`canaryTransition`): created, or removed;
+ *       host-minted mutation canary (`canaryTransition`): created by the socket that carried it, or removed;
  *   - attribution (`RoundTraffic`): the host's lossless log of every other HTTP exchange of the round (script hops
  *     and both pages' own requests, sealed or not) places none inside the evidence: a frame disclosure's interval from
  *     the first socket handshake to the last socket frame (a canary written over HTTP while a socket is open, or between
@@ -557,16 +557,18 @@ function mutation(
   if (interleaved !== null) return interleaved
   const canary = ev.mutationCanary
   const s = input.principalB
+  const minted = isMutationCanary(canary)
   const carried =
-    isMutationCanary(canary) &&
+    minted &&
     (carriesCanaryBytes(s.wsUrl, canary) ||
       framesOf(s)!.some(f => f.direction === 'sent' && f.canary.kind === 'carries'))
-  if (!carried)
+  const moved = minted ? canaryTransition(rb, twin) : null
+  // A frame may name its target by another id: the canary every earlier readback showed is gone.
+  if (!carried && moved !== 'removed')
     return reject(
       'cswsh_mutation_canary_unbound',
-      'principal_b socket carried no host-minted mutation canary: the state change is not attributable to it',
+      'principal_b socket neither carried a host-minted mutation canary nor removed one: the change is not attributable to it',
     )
-  const moved = canaryTransition(rb, twin)
   if (moved === null)
     return reject(
       'cswsh_mutation_canary_not_persisted',

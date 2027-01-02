@@ -365,9 +365,13 @@ export function buildCrossSiteDiffRecord(
       twinEx,
       ownerEx,
     )
-  // Every canary the probe request carries is its own candidate; none carried is one the kernel rejects.
-  const carried = carriedMutationCanaries(state, ownerEx)
-  const scans = (carried.length > 0 ? carried : [null]).flatMap(
+  // Every canary of the round is its own candidate, those the probe request carries first: a removal may name its target
+  // by another id (`DELETE /api/tokens/42`). A round without a mint is one the kernel rejects.
+  const mints = new Set([
+    ...carriedMutationCanaries(state, ownerEx),
+    ...state.canaries.map(c => c.plaintext),
+  ])
+  const scans = (mints.size > 0 ? [...mints] : [null]).flatMap(
     (canary): CrossSiteMutationScan[] => {
       const scan = (ex: RecordedProveExchange | null) =>
         ex === null ? null : readbackOf(ex, canary)

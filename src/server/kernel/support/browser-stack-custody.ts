@@ -12,7 +12,8 @@
  *     a validated span and each link completed strictly before the next was sent (`host-order.ts`). An unstamped,
  *     malformed or overlapping link fails closed (never array or citation order).
  *   - State change (`canaryTransition`): a digest that differs proves only that something moved (a rotated token, a
- *     flash line, a heartbeat); the write is attributed by the one host-minted value the cross-site request carried.
+ *     flash line, a heartbeat); the write is attributed by one host-minted value: created by the cross-site request that
+ *     carried it, or removed by the cross-site request while every earlier readback still showed it.
  */
 import {
   parseDecodedFormUrlEncodedPlane,
@@ -269,23 +270,24 @@ const shows = (r: CanaryReadback): boolean =>
 const lacks = (r: CanaryReadback): boolean =>
   isRecord(r.canary) && r.canary.kind === 'absent' && foldStatus(r.status).kind === 'ok'
 
-/** As {@link lacks}, or the object the canary will name does not exist yet. */
-const lacksYet = (r: CanaryReadback): boolean =>
+/** As {@link lacks}, or the object the canary names does not exist (`404` / `410`): not yet, or no longer. */
+const lacksOrGone = (r: CanaryReadback): boolean =>
   lacks(r) ||
   (isRecord(r.canary) && r.canary.kind === 'absent' && foldStatus(r.status).kind === 'not_found')
 
 /**
- * How the protected state moved on the host-minted canary the cross-site request carried: `created` (absent until the
- * victim's request, then persisted), `removed` (present until the victim's request, then gone), or `null` (neither: the
- * state moved for another reason). The identical signed-out request must leave the canary as it found it.
+ * How the protected state moved on the host-minted canary: `created` (absent until the victim's request, then persisted),
+ * `removed` (present until the victim's request, then gone), or `null` (neither: the state moved for another reason). The
+ * identical signed-out request must leave the canary as it found it. A creation is the request's own only when the
+ * request carried the canary, which the caller checks.
  */
 export function canaryTransition(
   victim: CanaryBracket,
   twin: CanaryBracket,
 ): 'created' | 'removed' | null {
   const untouched = [twin.before, twin.after, victim.before]
-  if (untouched.every(lacksYet) && shows(victim.after)) return 'created'
-  return untouched.every(shows) && lacks(victim.after) ? 'removed' : null
+  if (untouched.every(lacksOrGone) && shows(victim.after)) return 'created'
+  return untouched.every(shows) && lacksOrGone(victim.after) ? 'removed' : null
 }
 
 /** One HTTP exchange of the round besides the judged cross-site request or sockets, on the host clock. */

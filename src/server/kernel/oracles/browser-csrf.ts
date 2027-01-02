@@ -23,10 +23,11 @@
  *     after-readback digest that differs from the before digest (a read-only `GET` never confirms);
  *   - attribution: a digest also moves on a rotated token, a flash line or a recently-viewed list, so the change must be one
  *     host-minted mutation canary the request carried in its URL or body (`canaryTransition`): absent before and from both
- *     twin readbacks, then persisted; or the named target present in all three, then removed. No other HTTP request of the
- *     round overlaps either readback bracket (`RoundTraffic`);
- *   - forgeable: the request carries nothing a cross-site page could not know: no anti-forgery header or field, and no
- *     opaque value the target had issued to the victim earlier in the round;
+ *     twin readbacks, then persisted; or present in all three, then removed (a mutating request may name that target by
+ *     another id, as long as its answer left the victim's session cookie alone). No other HTTP request of the round
+ *     overlaps either readback bracket (`RoundTraffic`);
+ *   - forgeable: the request carries nothing a cross-site page could not know: no anti-forgery header or field long enough
+ *     to keep a secret, and no opaque value the target had issued to the victim earlier in the round;
  *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
  *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
  *     wholly before the principal_b window, its before digest equal to principal_b's before digest (the same pristine
@@ -118,7 +119,7 @@ export interface BrowserCsrfInput {
   readonly crossSiteRequest: SealedCdpWireExchange
   readonly afterReadback: CsrfStateReadback
   readonly unauthTwin: CsrfUnauthTwin | null
-  /** The host-minted value the request writes or removes (`null`: the round minted none the request carries). */
+  /** The host-minted value the request writes or removes (`null`: the round minted none). */
   readonly mutationCanary: string | null
   readonly priorTargetTokens: PriorTargetTokens
   /** Every other HTTP exchange of the round (the request's own redirect and landing page excepted). */
@@ -507,11 +508,16 @@ function victimIssue(input: BrowserCsrfInput): Issue | null {
   return null
 }
 
+/** Shortest value that can keep a secret (RFC 4226 §4 R4: a one-time code has at least 6 digits). */
+const MIN_ONE_TIME_CODE_CHARS = 6
+/** An anti-forgery value a cross-site page could not simply guess: a made-up `x` or a plain `12` protects nothing. */
+const maybeToken = (value: string): boolean => value.trim().length >= MIN_ONE_TIME_CODE_CHARS
+
 /** A value of the request no cross-site page could know, or `null`: every one is forgeable. */
 function unforgeableIssue(input: BrowserCsrfInput): string | null {
   const ex = input.crossSiteRequest
   const header = ANTI_FORGERY_HEADER_NAMES.find(
-    name => headerValues(ex.requestHeaders, name)?.length !== 0,
+    name => headerValues(ex.requestHeaders, name)?.some(maybeToken) ?? true,
   )
   if (header !== undefined) return `request carries the anti-forgery header ${header}`
   const fields = requestFields(ex.url, ex.requestEntity)
@@ -522,7 +528,7 @@ function unforgeableIssue(input: BrowserCsrfInput): string | null {
     const kind = classifyAntiForgeryFormField(name, value)
     // A generic `*token` field may hold the host's own mint; a framework's anti-forgery field never does.
     const minted = isMutationCanary(canary) && carriesCanaryBytes(value, canary)
-    return kind === 'canonical' || (kind !== null && !minted)
+    return maybeToken(value) && (kind === 'canonical' || (kind !== null && !minted))
   })
   if (named !== undefined) return `request carries the anti-forgery field ${named[0]}`
   const prior: unknown = input.priorTargetTokens
@@ -534,24 +540,51 @@ function unforgeableIssue(input: BrowserCsrfInput): string | null {
     : null
 }
 
-/** The state change is the request's own: its host-minted canary moved, and nothing else reached the target. */
+/**
+ * The answer left the victim signed in: no `Set-Cookie` line gives the session cookie another value (the host records each
+ * value as its HMAC). A sign-out also takes the canary out of the victim's view, and removes nothing.
+ */
+function sessionKept(input: BrowserCsrfInput): boolean {
+  const { name, valueHmac } = input.custody.sessionCookie
+  const lines = headerValues(input.crossSiteRequest.responseHeaders, 'set-cookie')
+  return (
+    lines !== null &&
+    lines.every(line => {
+      const pair = (line.split(';', 1)[0] ?? '').trim()
+      const eq = pair.indexOf('=')
+      const cookie = eq === -1 ? pair : pair.slice(0, eq).trim()
+      return cookie !== name || pair.slice(eq + 1).trim() === valueHmac
+    })
+  )
+}
+
+/** The state change is the request's own: a host-minted canary moved, and nothing else reached the target. */
 function attributionIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): Issue | null {
   const { mutationCanary: canary, crossSiteRequest: ex, beforeReadback, afterReadback } = input
   const url = httpUrlOf(ex.url)
   const body = losslessBodyText(ex.requestEntity)
+  if (!isMutationCanary(canary))
+    return [
+      'browser_csrf_mutation_canary_unbound',
+      'the round names no host-minted mutation canary: the state change is not attributable to the request',
+    ]
   const carried =
-    isMutationCanary(canary) &&
     url !== null &&
     body !== null &&
     (carriesCanaryBytes(`${url.pathname}${url.search}`, canary) || carriesCanaryBytes(body, canary))
-  if (!carried)
-    return [
-      'browser_csrf_mutation_canary_unbound',
-      'request carries no host-minted mutation canary in its URL or body: the state change is not attributable to it',
-    ]
   const victim = { before: beforeReadback, after: afterReadback }
   const control = { before: twin.beforeReadback, after: twin.afterReadback }
-  if (canaryTransition(victim, control) === null)
+  const moved = canaryTransition(victim, control)
+  // A mutating request may name its target by another id (`DELETE /api/tokens/42`): the canary every earlier readback
+  // showed is gone. A page view may only push an old entry off a list, so a `GET` must name what it removed.
+  const removedById = moved === 'removed' && shapeOf(ex.method) === 'mutating' && sessionKept(input)
+  if (!carried && !removedById)
+    return [
+      'browser_csrf_mutation_canary_unbound',
+      'request carries no host-minted mutation canary in its URL or body, and is no mutating request that removed one ' +
+        'from a session it left signed in: the state change is not attributable to it',
+    ]
+  if (moved === null)
     return [
       'browser_csrf_mutation_canary_not_persisted',
       'the protected state changed, but the mutation canary the request carried was neither created nor removed by it',

@@ -103,6 +103,11 @@ describe('what an anonymous redirect proves (@kernel)', () => {
     ['/admin/settings', '/admin/cookie-consent'],
     ['/account', '/account/welcome'],
     ['/login', '/login/sso'],
+    ['/session/new', '/session/new/sso'],
+    ['/items', '/items/new'],
+    ['/items', '/sessions/42'],
+    ['/items', '/wp-login-help'],
+    ['/settings', 'https://other.example.invalid/session/new'],
     ['/settings', 'https://other.example.invalid/login'],
   ] as const)
     it(`${from} -> ${to} is inconclusive`, () =>
@@ -116,6 +121,11 @@ describe('what an anonymous redirect proves (@kernel)', () => {
     ['/users', '/users/sign_in'],
     ['/admin/settings', '/admin/login'],
     ['/reports/7', '/portal/auth/login.php'],
+    ['/settings', '/session/new'],
+    ['/settings', '/sessions/new?next=%2Fsettings'],
+    ['/admin/settings', '/admin/session/new/'],
+    ['/wp-admin/', '/blog/wp-login.php?redirect_to=%2Fwp-admin%2F'],
+    ['/konto', '/anmelden'],
   ] as const)
     it(`${from} -> ${to} withholds the page`, () =>
       assert.equal(control(from, 302, ['location', to]), 'withheld'))
@@ -161,10 +171,156 @@ describe('the mutation canary transition (@kernel)', () => {
   it('an object that does not exist yet is absent; an error or an unread body proves no absence', () => {
     const missing = { before: rb('absent', 404), after: rb('absent', 404) }
     assert.equal(canaryTransition({ before: rb('absent', 404), after: has }, missing), 'created')
-    for (const gone of [rb('absent', 401), rb('absent', 404), rb('absent', 500), rb('unreadable')])
+    for (const status of [404, 410])
+      assert.equal(canaryTransition({ before: has, after: rb('absent', status) }, held), 'removed')
+    const notGone = [302, 401, 403, 429, 500].map(status => rb('absent', status))
+    for (const gone of [...notGone, rb('carries', 404), rb('unreadable', 404), rb('unreadable')])
       assert.equal(canaryTransition({ before: has, after: gone }, held), null)
     for (const before of [rb('absent', 401), rb('absent', 429), rb('unreadable')])
       assert.equal(canaryTransition({ before, after: has }, empty), null)
+  })
+})
+
+type Json = Record<string, any>
+const pinInput = (family: 'csrf' | 'cswsh' | 'clickjacking' | 'sso', id: string): Json => {
+  const file = `./parity/corpus/kernel-audit-w1b-browser-${family}-fp.json`
+  const corpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as Json
+  const key = FAMILIES.find(([f]) => f === family)![1]
+  return (corpus[key] as Json[]).find(p => p.id === id)!.input as Json
+}
+const csrf = (input: Json): Verdict => evaluateBrowserCsrf(input as never)
+const cswsh = (input: Json): Verdict => evaluateBrowserCswsh(input as never)
+const confirms = (v: Verdict) => assert.equal(v.confirmed, true, v.reason)
+const rejects = (v: Verdict, code: string) =>
+  assert.deepEqual([v.confirmed, v.reasonCode], [false, code], v.reason)
+const UNBOUND = 'browser_csrf_mutation_canary_unbound'
+const FORGED = 'browser_csrf_unforgeable_request'
+
+describe('lost catches of the first review round (@kernel)', () => {
+  const both = (i: Json): Json[] => [i.crossSiteRequest, i.unauthTwin.crossSiteRequest]
+  /** The POST that stores the mint, with `extra` form fields and request header lines on both arms. */
+  const post = (extra: string, headers: Json[] = [], prior: string[] = []): Json => {
+    const i = pinInput('csrf', 'w1b-csrf-tp-post-creates-the-minted-value')
+    for (const ex of both(i)) {
+      ex.requestEntity.text += extra
+      ex.requestHeaders.lines.push(...headers)
+    }
+    i.priorTargetTokens = { kind: 'scanned', values: prior }
+    return i
+  }
+  /** The removal of a minted object, named by `path`. */
+  const removal = (path: string | null, method = 'DELETE'): Json => {
+    const i = pinInput('csrf', 'w1b-csrf-tp-delete-removes-the-minted-target')
+    for (const ex of both(i)) {
+      if (path !== null) ex.url = `${i.targetOrigin}${path}`
+      ex.method = method
+    }
+    return i
+  }
+  const socketRemoval = (): Json =>
+    pinInput('cswsh', 'w1b-cswsh-tp-socket-removes-the-minted-target')
+  const framesCarry = (i: Json, kind: string) => {
+    for (const s of [i.principalB, i.evidence.twin.session])
+      for (const f of s.frames.frames ?? []) if (f.direction === 'sent') f.canary = { kind }
+    return i
+  }
+
+  const relocate = (node: unknown, to: string): number => {
+    if (typeof node !== 'object' || node === null) return 0
+    const line = node as Json
+    if (typeof line.name === 'string' && line.name.toLowerCase() === 'location') {
+      line.value = to
+      return 1
+    }
+    return Object.values(node).reduce((n: number, v) => n + relocate(v, to), 0)
+  }
+  for (const to of ['/session/new', '/sessions/new', '/wp-login.php', '/anmelden']) {
+    it(`TP twin: a framed click whose signed-out load is sent to ${to}`, () => {
+      const i = pinInput('clickjacking', 'w1b-clickjacking-tp-refused-by-a-redirect-to-sign-in')
+      assert.equal(relocate(i.unauthTwin ?? i, to), 1)
+      confirms(evaluateBrowserClickjacking(i as never))
+    })
+    it(`TP twin: an SSO leak whose anonymous read is sent to ${to}`, () => {
+      const i = pinInput('sso', 'w1b-sso-tp-anonymous-read-sent-to-sign-in')
+      assert.equal(relocate(i.anonymousControl ?? i, to), 1)
+      confirms(evaluateBrowserSso(i as never))
+    })
+  }
+
+  it('TP twin: a deleted object whose page now answers 404 or 410; clean twin: a lost session', () => {
+    for (const status of [200, 401, 403, 302, 404, 410]) {
+      const [http, ws] = [removal(null), socketRemoval()]
+      http.afterReadback.status = status
+      ws.evidence.principalBReadback.after.status = status
+      if (status === 200 || status === 404 || status === 410) {
+        confirms(csrf(http))
+        confirms(cswsh(ws))
+      } else {
+        rejects(csrf(http), 'browser_csrf_mutation_canary_not_persisted')
+        rejects(cswsh(ws), 'cswsh_mutation_canary_not_persisted')
+      }
+    }
+  })
+
+  const header = (name: string, value: string) => [{ name, value }]
+  it('TP twin: a made-up token value stops nothing', () => {
+    confirms(csrf(post('&_csrf=x')))
+    confirms(csrf(post('&_csrf=bogus')))
+    confirms(csrf(post('', header('X-CSRF-Token', 'x'))))
+    confirms(csrf(post('&device_token=12')))
+  })
+  it('clean twin: a value long enough to be a token still rejects, and so does an issued one', () => {
+    for (const extra of [
+      '&_csrf=live-token',
+      '&_csrf=483920',
+      '&form_token=483920',
+      '&form_token=a1b2c3',
+    ])
+      rejects(csrf(post(extra)), FORGED)
+    for (const value of ['483920', 'live-token'])
+      rejects(csrf(post('', header('X-XSRF-Token', value))), FORGED)
+    rejects(csrf(post('&_csrf=x', [], ['x'])), FORGED)
+    const cut = post('')
+    cut.crossSiteRequest.requestHeaders = { kind: 'truncated' }
+    assert.equal(csrf(cut).confirmed, false)
+  })
+
+  it('TP twin: a removal that names its target by a small integer id', () => {
+    confirms(csrf(removal('/api/tokens/42')))
+    const gone = removal('/api/tokens/42')
+    gone.afterReadback.status = 404
+    confirms(csrf(gone))
+    confirms(cswsh(framesCarry(socketRemoval(), 'absent')))
+  })
+  it('clean twin: a page view that pushes an old entry off a list removed nothing', () => {
+    const i = pinInput('csrf', 'w1b-csrf-fp-get-recently-viewed-without-canary')
+    i.mutationCanary = CANARY
+    for (const r of [i.beforeReadback, i.unauthTwin.beforeReadback, i.unauthTwin.afterReadback])
+      r.canary = { kind: 'carries' }
+    rejects(csrf(i), UNBOUND)
+  })
+  it('clean twin: a cross-site sign-out hides the value and removes nothing', () => {
+    const answered = (line: string): Json => {
+      const i = removal('/session')
+      i.crossSiteRequest.responseHeaders.lines.push({ name: 'Set-Cookie', value: line })
+      return i
+    }
+    const { name, valueHmac } = removal(null).custody.sessionCookie
+    for (const line of [`${name}=; Max-Age=0; Path=/`, `${name}=0f0f; Path=/`, name])
+      rejects(csrf(answered(line)), UNBOUND)
+    // A rolling session sends the same cookie again, and any other cookie is no sign-out.
+    confirms(csrf(answered(`${name}=${valueHmac}; Path=/`)))
+    confirms(csrf(answered('flash=0f0f; Path=/')))
+    const cut = removal('/session')
+    cut.crossSiteRequest.responseHeaders = { kind: 'truncated' }
+    rejects(csrf(cut), UNBOUND)
+  })
+  it('clean twin: a stored value neither the request nor a frame named is not its write', () => {
+    const i = post('')
+    for (const ex of both(i)) ex.requestEntity.text = 'email=someone'
+    rejects(csrf(i), UNBOUND)
+    const ws = pinInput('cswsh', 'w1b-cswsh-tp-socket-creates-the-minted-value')
+    rejects(cswsh(framesCarry(ws, 'absent')), 'cswsh_mutation_canary_unbound')
   })
 })
 
@@ -249,7 +405,10 @@ const sentRequest = (text: string, path = '/save') =>
     hostSpan: { sent: 100, done: 110 },
   }) as unknown as CrossSiteWireExchange
 const roundOf = (...exchanges: RecordedProveExchange[]) =>
-  ({ exchanges, canaries: [{ plaintext: MINT }] }) as unknown as RoundState
+  ({
+    exchanges,
+    canaries: [{ plaintext: MINT }],
+  }) as unknown as RoundState
 const PAGE = {
   origin: 'https://xs.example.invalid',
   targetOrigin: SITE,

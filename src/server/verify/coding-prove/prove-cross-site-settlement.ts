@@ -118,7 +118,7 @@ export type CrossSiteJudgement = KernelWitnessRelay & {
 
 /**
  * Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order, over each
- * host-minted canary the probe request carries).
+ * host-minted canary of the round).
  */
 function judgeCrossSiteCsrf(
   record: CrossSiteCsrfRecord,

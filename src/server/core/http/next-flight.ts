@@ -83,7 +83,7 @@ const FLIGHT_AUTH_FALLBACK_DIGEST_RE = /^NEXT_HTTP_ERROR_FALLBACK;(401|403)(?:;|
 const FLIGHT_NOT_FOUND_DIGEST_RE = /^(?:NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK;404)(?:;|$)/
 // Positional auth-page segments: group 1 = login challenge; ungrouped = denial / step-up / non-challenge auth sink.
 const AUTH_LOGIN_SEG_RE =
-  /^(?:(login|log-in|log_in|signin|sign-in|sign_in|sso|oauth|oauth2|oidc|saml|unauthorized|unauthenticated|session-expired|authenticate|authentication)|forbidden|reauth|reauthenticate)$/
+  /^(?:(login|log-in|log_in|signin|sign-in|sign_in|wp-login|anmelden|sso|oauth|oauth2|oidc|saml|unauthorized|unauthenticated|session-expired|authenticate|authentication)|forbidden|reauth|reauthenticate)$/
 const AUTH_SUB_SEG_RE =
   /^(?:(login|log-in|log_in|signin|sign-in|sign_in|sso|oauth|oauth2|oidc|saml|authorize|unauthorized|unauthenticated)|callback|error|session|forbidden)$/
 const AUTH_PREFIX_SEG_RE = /^(?:users?|accounts?|sessions?)$/
