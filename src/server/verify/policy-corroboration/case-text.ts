@@ -17,7 +17,7 @@
  *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
- *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had;
+ *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), the idempotency and cache-status headers it had, and a `3xx` answer's `Location`;
  *     beside a stored browser execution, each response also states its recorded `Content-Type`
  *   Parent collection listing GET <template> was not fetched by the host (omitted when the host skipped none)
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded the
@@ -31,6 +31,8 @@
  *   owner identity reads (host-shuffled order; omitted when none): the same for another recorded persona whose own account
  *     record states an id the probed record held (before the write, for a write probe), with the references that state it.
  *     Raw facts alone: that a record has such an owner, or no group, restricts nothing by itself
+ *   counterparty identity reads (host-shuffled order; omitted when none): the same for the party the capsule itself attests
+ *     on the other side of the probed object, when no reference names it (`probed-object-owner.ts`)
  *   committed source locations (sorted; a second review's alone): what every first review of the resource cited, whatever
  *     it concluded (`sibling-policy-reopen.ts`)
  */
@@ -87,7 +89,7 @@ function bodyLine(side: string, b: CaseBody): string {
   }
 }
 
-/** The recorded idempotency and cache-status headers of one side; nothing when it had none. */
+/** The recorded idempotency and cache-status headers of one side, and a redirect's `Location`; nothing when it had none. */
 const replayHeaderLines = (
   side: 'request' | 'response',
   headers: readonly RecordedHeader[],
@@ -169,8 +171,22 @@ const identityLines = (reads: readonly CaseIdentityRead[]): readonly string[] =>
 const referenceText = (references: readonly OwnerReference[]): string =>
   references.map(({ name, value }) => `${name}=${JSON.stringify(value)}`).join(' ')
 
+/** What it answered the party the host attests on the other side of the probed object, when no reference names it. */
+const counterpartyIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
+  reads.length === 0
+    ? []
+    : [
+        '',
+        'counterparty identity reads (host-recorded wire, same origin; raw application responses, on reads that name no object or',
+        'their own account, to the party the host recorded setting up or creating the probed object, or whose planted value it',
+        'holds; host-shuffled order):',
+        'a role or group stated here is a recorded fact, never a restriction: only production code restricts a record.',
+        ...identityFilesGuideOf(reads),
+        ...reads.flatMap(r => [`  counterparty: ${partyLine(r.party)}`, ...identityRowLines(r)]),
+      ]
+
 /** What it answered another persona the probed record's references name: recorded facts, with no rule attached to them. */
-const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
+const referencedIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] =>
   reads.length === 0
     ? []
     : [
@@ -185,6 +201,11 @@ const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly s
           ...identityRowLines(r),
         ]),
       ]
+
+const ownerIdentityLines = (reads: readonly CaseOwnerIdentityRead[]): readonly string[] => [
+  ...referencedIdentityLines(reads.filter(r => r.references.length > 0)),
+  ...counterpartyIdentityLines(reads.filter(r => r.references.length === 0)),
+]
 
 /** Whose record a write changed: the ids it held before, apart from whoever the write or its answer names. */
 const preWriteLines = (owner: DefenseCaseDoc['preWriteOwner']): readonly string[] =>
