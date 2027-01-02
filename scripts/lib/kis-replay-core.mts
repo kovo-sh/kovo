@@ -239,6 +239,7 @@ const UNCAPTURED_REASONS: Readonly<Record<KisUncapturedReason, true>> = {
   no_snapshot_for_probe: true,
   storage_ceiling_clipped: true,
   snapshot_verdict_mismatch: true,
+  kernel_without_codec: true,
 }
 
 const isLinkage = (l: unknown): l is VerifyResultLinkage =>

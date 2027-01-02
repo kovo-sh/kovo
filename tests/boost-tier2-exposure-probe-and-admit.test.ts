@@ -146,7 +146,7 @@ async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCa
   const [snapshot] = kept
   assert.ok(snapshot && kept.length === 1)
   assert.equal(
-    kis.linkage.linkOf(probeExchangeId, false).kind,
+    kis.linkage.linkOf(probeExchangeId, false, []).kind,
     'linked',
     'the verdict links its capsule',
   )

@@ -291,7 +291,7 @@ describe('the run port stores every open AuthZ claim of a round once', () => {
         return { id: row.id, snapshot: read.snapshot }
       })
       reader.dispose()
-      const linked = kis.linkage.linkOf(claims.probe, false)
+      const linked = kis.linkage.linkOf(claims.probe, false, [])
       await kis.close()
       return { rows, linked, probe: claims.probe, folded: counts.get(CROSS_ORACLE) ?? 0 }
     } finally {

@@ -215,6 +215,11 @@ function allRoundIds(outcome: ProofScriptOutcome, key: 'exchangeIds' | 'oobEvent
   return [...new Set(ids)]
 }
 
+/** The exchanges the deciding round of a confirmation cites (`[]`: a rejection, or a receipt that cites none). */
+const citedExchangesOf = (outcome: ProofScriptOutcome): readonly string[] => [
+  ...receiptExchangeIdsOf(confirmingRound(outcome)),
+]
+
 /** The run FindingSink's answer to one host-confirmed receipt: its finding id, or the structured refusal code. */
 type HostReceiptPersistence =
   | { readonly kind: 'persisted'; readonly ref: HostReceiptRef }
@@ -449,7 +454,13 @@ export function createSeamKernelPort(
         },
         unroutable
           ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-          : { kind: 'kernel', probeExchangeId },
+          : {
+              kind: 'kernel',
+              probeExchangeId,
+              proofExchanges: settled.confirmed
+                ? citedExchangesOf(head!.outcome)
+                : (decisive.hostGap?.claims.transcript ?? citedExchangesOf(outcome)),
+            },
         route,
       )
     for (const c of additional) reportAdditionalClaim(c)
@@ -508,7 +519,7 @@ export function createSeamKernelPort(
         ...{ confirmed, oracle, reasonCode: reasonCode ?? null },
         ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null, witnessKind: null },
       },
-      { kind: 'kernel', probeExchangeId },
+      { kind: 'kernel', probeExchangeId, proofExchanges: citedExchangesOf(outcome) },
       outcomeTargetRouteOf(factLog, outcome, probeExchangeId),
     )
   }

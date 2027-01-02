@@ -123,7 +123,12 @@ export function createForkRoleWitnessPort(
 
 /** The run's emit-time verdict -> KIS linkage (read once per final verdict). */
 export interface SeamKisLinkage {
-  linkOf(probeExchangeId: string | null, confirmed: boolean): KernelVerdictLinkage
+  /** `proofExchanges`: the verdict's own exchanges, read where no kernel judged the probe itself. */
+  linkOf(
+    probeExchangeId: string | null,
+    confirmed: boolean,
+    proofExchanges: readonly string[],
+  ): KernelVerdictLinkage
 }
 
 /** The prove host's KIS tap, the verdict linkage it feeds, and the round-close capture of a host-rejected round. */
@@ -209,12 +214,14 @@ export function seamKernelSnapshotPort(
   let persistedBytes = 0
   let clipped = 0
   const linkage: SeamKisLinkage = {
-    linkOf: (probe, confirmed) => {
+    linkOf: (probe, confirmed, proofExchanges) => {
       if (probe === null) return { kind: 'uncaptured', reason: 'no_decisive_probe' }
-      const snapshot = evaluations.snapshotOf(probe, confirmed)
+      const snapshot = evaluations.snapshotOf(probe, confirmed, proofExchanges)
       if (snapshot.kind === 'bound') return { kind: 'linked', kisId: snapshot.snapshotId }
       if (snapshot.kind === 'verdict_mismatch')
         return { kind: 'uncaptured', reason: 'snapshot_verdict_mismatch' }
+      if (snapshot.kind === 'without_codec')
+        return { kind: 'uncaptured', reason: 'kernel_without_codec' }
       // Once the ceiling clipped a capsule, an unlinked probe is never claimed as a plain capture gap.
       return {
         kind: 'uncaptured',
@@ -398,7 +405,12 @@ export function seamKernelSnapshotPort(
 
 /** How a final verdict reached settlement: through a kernel evaluation, or refused before any oracle ran. */
 export type SeamVerdictPath =
-  | { readonly kind: 'kernel'; readonly probeExchangeId: string | null }
+  | {
+      readonly kind: 'kernel'
+      readonly probeExchangeId: string | null
+      /** The exchanges the verdict rests on: a confirmation's cited ones, a rejected round's own. */
+      readonly proofExchanges: readonly string[]
+    }
   | { readonly kind: 'pre_kernel'; readonly stage: PreKernelStage }
 
 const PRE_KERNEL_NEVER_CONFIRMED = defineContract(
@@ -418,7 +430,7 @@ export function verifyResultLinkageOf(
 ): VerifyResultLinkage {
   switch (path.kind) {
     case 'kernel':
-      return kis.linkOf(path.probeExchangeId, confirmed)
+      return kis.linkOf(path.probeExchangeId, confirmed, path.proofExchanges)
     case 'pre_kernel':
       invariant(PRE_KERNEL_NEVER_CONFIRMED, !confirmed, {
         stage: tokenFact(PRE_KERNEL_STAGES, path.stage),
