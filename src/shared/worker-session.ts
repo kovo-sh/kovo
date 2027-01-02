@@ -33,7 +33,8 @@ export interface WorkerShellArtifact {
   exitStatus?: number
   stdout?: string
   stderr?: string
-  preview?: string
+  /** `null`: the saved file could not be read. Absent: the file is a shell run, shown by its `command`. */
+  preview?: string | null
 }
 
 export interface WorkerSessionData {

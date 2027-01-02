@@ -215,13 +215,7 @@ export async function listAccessibleGithubRepos(
 ): Promise<ListAccessibleGithubReposResult> {
   options.signal?.throwIfAborted()
   const effectivePath = resolveActiveGithubCredentialPathWith(githubAuthHost, options)
-  const cred = await resolveFreshGithubCredential({
-    dataDir: options.dataDir,
-    patPath: options.patPath,
-    githubBaseUrl: options.githubBaseUrl,
-    fetchImpl: options.fetchImpl,
-    signal: options.signal,
-  })
+  const cred = await resolveFreshGithubCredential(options)
   const pat = cred.accessToken
   const tokenKind = classifyGithubPatKind(pat)
   const isGithubAppToken = cred.authKind === 'github_app_device' || tokenKind === 'github_app'

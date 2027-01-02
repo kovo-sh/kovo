@@ -340,10 +340,11 @@ export function bindPinnedRepoReviewer(
   // fresh run circuit that the attorneys share among themselves.
   if (providerHealth === 'fresh') releaseRunProviderCircuit(run.id)
   const [lead] = pool
+  const poolMinContextWindow = resolvePoolMinContextWindow(pool)
   const runtime = resolveProviderRuntimePolicy(lead, {
     role: 'tactical',
     purpose: 'worker',
-    poolMinContextWindow: resolvePoolMinContextWindow(pool),
+    ...(poolMinContextWindow !== undefined ? { poolMinContextWindow } : {}),
   })
   // `/repos` is the pinned intake commit itself, never the live checkout: what is read is what a citation resolves to.
   const mounted = exportPinnedTree(input.repo)

@@ -195,7 +195,9 @@ function setUpPatchRetest(
               pathAndQuery: controlStep.request.pathAndQuery,
               hopCustody: 'host_choreography',
               egress: { plane: 'retest_replay', roundId: null },
-              persona: controlStep.request.persona,
+              ...(controlStep.request.persona !== undefined
+                ? { persona: controlStep.request.persona }
+                : {}),
               ...(controlStep.request.headers ? { headers: controlStep.request.headers } : {}),
             },
             baselineExpectStatus: [200, 201, 204],
@@ -239,8 +241,10 @@ async function runPatchWorkflowOnce(
 
   const hydratedFinding: Finding = {
     ...findingRow.finding,
-    verificationTier: findingRow.verificationTier ?? findingRow.finding.verificationTier,
-    codeLocations: findingRow.codeLocations ?? findingRow.finding.codeLocations,
+    ...(findingRow.verificationTier !== null
+      ? { verificationTier: findingRow.verificationTier }
+      : {}),
+    ...(findingRow.codeLocations !== null ? { codeLocations: findingRow.codeLocations } : {}),
   }
   if (hydratedFinding.status !== 'confirmed' && hydratedFinding.status !== 'static_verified') {
     throw new Error('Verified patch generation requires a confirmed or static_verified finding.')
@@ -293,7 +297,7 @@ async function runPatchWorkflowOnce(
       reposDir,
       backend: host.backend,
       modelProfiles: profiles,
-      signal,
+      ...(signal !== undefined ? { signal } : {}),
       secrets,
       ...(retest.kind === 'ready' ? { labRetest: retest.input } : {}),
       // Stored per-project `kovo.repoExec` Tier-2 opt-out → required policy, converted once here (absent = allowed).
@@ -382,10 +386,10 @@ export async function autoCertifyGate6Patch(
   const { cvssScore, operatorTriage } = row.finding as TriagedFinding // BH24-01: operator triage gates the band too
   const gate = {
     status: row.status,
-    cvssScore,
+    cvssScore: cvssScore ?? null, // no score: never in the band
     supersededByFindingId: row.supersededByFindingId,
     verificationStatus: row.verificationClass,
-    operatorTriage,
+    operatorTriage: operatorTriage ?? null,
   }
   if (!isGate6AdvisoryEligible(gate)) return null
   const patch = await host.runPatchWorkflow(runId, findingId, undefined, signal)

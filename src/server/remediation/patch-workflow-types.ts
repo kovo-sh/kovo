@@ -5,7 +5,7 @@
  */
 import type { RegistryPolicy, RepoExecResult } from './repo-exec.ts'
 import { z } from 'zod'
-import type { Finding } from '../../domain.ts'
+import type { CodeLocation, Finding } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { BrokerHttpRequest, Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { LabRunner } from '../lab-runner.ts'
@@ -67,14 +67,7 @@ export type PatchStatus = 'draft' | 'approved' | 'rejected' | 'withheld' | 'expo
 export type CallerCompatibility = 'attacker_only' | 'needs_operator_step' | 'breaks_callers'
 export type DynamicRetestVerdict = 'fixed' | 'reproduced' | 'inconclusive' | 'skipped'
 
-export interface PatchCodeLocation {
-  repo: string
-  file: string
-  startLine: number
-  endLine: number
-  snippet?: string
-  label?: string
-}
+export type PatchCodeLocation = CodeLocation
 export interface CoverageInventoryEntry {
   file: string
   line?: number
@@ -178,7 +171,7 @@ export interface PatchLabRetestContext {
 }
 export interface PatchWorkflowParams {
   runId: string
-  finding: Finding & { codeLocations?: PatchCodeLocation[] }
+  finding: Finding
   repo: string
   reposDir: string
   backend?: WorkerBackend

@@ -339,7 +339,6 @@ export function recordVerificationOrRetestFailure(
           verificationTier: null,
           finding: {
             status: 'inconclusive',
-            verificationTier: undefined,
             reason: `Verification failed after ${nextAttempt} attempts: ${msg}`,
             confidence: 'low',
           },
