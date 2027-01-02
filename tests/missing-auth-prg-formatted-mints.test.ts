@@ -9,19 +9,18 @@
  * A bare `slug` / `uuid` mint carries no reserved marker, so only the host canary ledger (`hostMints`, the prove-host
  * `state.canaries` plaintexts) attests it: the vulnerable twin judged with that ledger confirms.
  *
- * Clean twins fail closed, each on its exact kernel reason: a bare `slug` / `uuid` shape replayed from a receipt (no
- * ledger) or with a ledger that does not hold it, a weak or malformed ledger string, a low-entropy or off-domain value,
+ * Clean twins fail closed, each on its exact kernel reason: a bare `slug` / `uuid` shape with no
+ * ledger or with a ledger that does not hold it, a weak or malformed ledger string, a low-entropy or off-domain value,
  * a planted or pre-existing value, and a readback of the bare hex body without the formatted value.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import {
   shapeCanaryFormat,
   type ProveCanaryFormat,
 } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ORIGIN = 'https://crm.example.invalid'
@@ -104,47 +103,16 @@ const BEFORE = '<ul><li>Grace owner-note</li></ul>'
 const after = (shown: string): string =>
   `<ul><li>Grace owner-note</li><li>Ada <a href="${shown}">${shown}</a></li></ul>`
 
-function build(exchanges: Ex[]) {
-  const built = buildAgentScriptReceipt({
-    origin: ORIGIN,
-    title: 'Unauthenticated contact create (CWE-306)',
-    exchanges,
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return built
-}
-
 interface Verdict {
   readonly confirmed: boolean
   readonly reason: string
   readonly evidence?: Record<string, unknown>
 }
-/** Receipt replay: the receipt transcript carries no host canary ledger. */
-const verdict = (exchanges: Ex[]): Verdict => {
-  const built = build(exchanges)
-  return verifyReceipt(built.receipt, built.transcript)
-}
-/** Prove-host settlement shape: the same recorded transcript judged with the round's host canary ledger. */
-const ledgerVerdict = (exchanges: Ex[], hostMints: readonly string[]): Verdict => {
-  const { receipt, transcript } = build(exchanges)
-  return assessMissingAuthenticationDifferential({
-    entries: transcript.entries ?? [],
-    controlId: 'ex-ctl',
-    probeId: 'ex-prb',
-    target: receipt.target,
-    hostMints,
-  })
-}
+/** No host canary ledger: the round minted none of its values. */
+const verdict = (exchanges: Ex[]): Verdict => anonymousCreateVerdict(exchanges)
+/** The same round judged with its host canary ledger. */
+const ledgerVerdict = (exchanges: Ex[], hostMints: readonly string[]): Verdict =>
+  anonymousCreateVerdict(exchanges, { hostMints })
 
 /** The vulnerable PRG shape: the anonymous `value` is sent and a later owner read of the list echoes `shown`. */
 const prgExchanges = (

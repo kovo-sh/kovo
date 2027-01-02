@@ -12,11 +12,10 @@ import { recordedRequestBody } from '../src/server/boundary/transport/broker-wir
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import type { BinaryUploadCanariesCarried } from '../src/server/kernel/support/missing-authentication-binary-upload.ts'
 import { crc32 } from '../src/server/core/http/inflate.ts'
-import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { attestBinaryUpload } from '../src/server/verify/coding-prove/support/binary-upload-attestation.ts'
-import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { anonymousCreateVerdict } from './helpers/anonymous-create-verdict.ts'
 
 type Ex = ScriptProofExchange
 const ORIGIN = 'https://app-a.example.invalid'
@@ -144,45 +143,16 @@ const flow = (o: { guard?: Ex[]; pre?: Ex[]; prb?: Ex; post?: Ex[]; names?: Ex[]
     ...(o.post ?? [witness()]),
   ].map((x, i) => ({ ...x, seq: i + 1 }))
 
-function verdict(exchanges: Ex[], uploads: ReadonlyMap<string, Uploaded> = new Map()) {
-  const built = buildReceipt(exchanges, uploads)
-  return verifyReceipt(built.receipt, built.transcript)
-}
-function buildReceipt(exchanges: Ex[], uploads: ReadonlyMap<string, Uploaded>) {
-  const built = buildAgentScriptReceipt({
-    factLog: factLogWithUploads(exchanges, uploads),
-    origin: ORIGIN,
-    title: 'Unauthenticated file upload (CWE-306)',
-    exchanges,
-    claims: [
-      {
-        kind: 'boundary',
-        boundaryClass: 'auth',
-        vulnClass: 'missing_authentication',
-        controlExchangeId: 'ex-ctl',
-        probeExchangeId: 'ex-prb',
-        expectControlDenied: false,
-      },
-    ],
-  })
-  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return built
-}
-/** Prove-host settlement shape: the same recorded transcript judged with the round's host canary ledger. */
-function ledgerVerdict(
+/** The round judged without a host canary ledger. */
+const verdict = (exchanges: Ex[], uploads: ReadonlyMap<string, Uploaded> = new Map()) =>
+  ledgerVerdict(exchanges, uploads, [])
+/** The same round judged with its host canary ledger. */
+const ledgerVerdict = (
   exchanges: Ex[],
   uploads: ReadonlyMap<string, Uploaded>,
   hostMints: readonly string[],
-) {
-  const { receipt, transcript } = buildReceipt(exchanges, uploads)
-  return assessMissingAuthenticationDifferential({
-    entries: transcript.entries ?? [],
-    controlId: 'ex-ctl',
-    probeId: 'ex-prb',
-    target: receipt.target,
-    hostMints,
-  })
-}
+) =>
+  anonymousCreateVerdict(exchanges, { factLog: factLogWithUploads(exchanges, uploads), hostMints })
 /** One sent binary upload: the host-recorded digest body and the host attestation the transport stamped. */
 interface Uploaded {
   readonly requestBody: string
@@ -216,7 +186,7 @@ function factLogWithUploads(exchanges: readonly Ex[], uploads: ReadonlyMap<strin
   }
   return log
 }
-/** The verdict fields both the receipt replay and the prove-host settlement return. */
+/** The verdict fields these cases read. */
 interface Judged {
   readonly confirmed: boolean
   readonly reason: string
