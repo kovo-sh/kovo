@@ -69,10 +69,10 @@ import {
 import {
   armPlace,
   before,
-  cleanlyRefused,
   isDecodedRead,
   probeRequestValues,
   quiescedOver,
+  refusedUnchanged,
   runQuietVeto,
   snapPlace,
   type DbRowFrame,
@@ -208,7 +208,7 @@ function wireVeto(
       if (beforeBracket && actor && exact(x) && byteReplay(p, x, probe)) continue
       return 'db_row_diff_probe_echoes_canary'
     }
-    if (cleanlyRefused(p, x) || !isValidBaselineObjectId(pk)) continue
+    if (refusedUnchanged(p, x, input.controls) || !isValidBaselineObjectId(pk)) continue
     const w = wholeWire(x)
     if (w === null || [...w.request, ...w.response].some(v => carriesToken(v.value, pk)))
       return 'db_row_diff_public_or_shared'

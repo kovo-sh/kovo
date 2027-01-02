@@ -13,7 +13,11 @@ import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
 import { resolveProfilePricing } from '../src/server/provider-runtime-policy.ts'
-import { privateModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import {
+  privateModelProfiles,
+  saveModelProfile,
+  type ResolvedModelProfile,
+} from '../src/server/runtime/llm/model-settings.ts'
 import { maxCallCostUsd } from '../src/server/runtime/llm/provider-core-options.ts'
 import { Store } from '../src/server/store.ts'
 import { finishReply } from './helpers/engine-chaos-harness.ts'
@@ -265,71 +269,63 @@ test('hard gate: a scan that never called the model fails, and each thing it lac
   assert.deepEqual(await failedRows({ costUsd: 0.5, phase0Completed: false }), [])
 })
 
-test('the seeded profile carries the prices and limits of the host profile, so one call fits the smoke budget', async t => {
+type HostProfile = Pick<
+  ResolvedModelProfile,
+  | 'name'
+  | 'endpoint'
+  | 'model'
+  | 'priority'
+  | 'contextWindow'
+  | 'maxTokens'
+  | 'thinkingLevel'
+  | 'inputCostPerMtok'
+  | 'cachedInputCostPerMtok'
+  | 'outputCostPerMtok'
+>
+
+const keyOf = (name: string) => `synth-${name}-0123456789`
+
+/**
+ * Put `hosts` in a real host store, run the script's own discovery and VM hand-off, then its own seeder on the bytes it
+ * sent. Only `ssh` is faked. The seeder's live connection check reaches a loopback model instead of each endpoint.
+ */
+async function seedFromHost(t: TestContext, hosts: HostProfile[], keyFile = '') {
   const dir = scratch(t)
   const host = join(dir, 'host-data')
   mkdirSync(host, { mode: 0o700 })
-  const limits = { contextWindow: 1_048_576, maxTokens: 8192, thinkingLevel: 'medium' } as const
-  const prices = { inputCostPerMtok: 0.25, cachedInputCostPerMtok: 0.004, outputCostPerMtok: 0.75 }
-  const priced = { ...limits, ...prices }
-  // No list price is known for this deployment name, as for a custom one on Azure.
-  const model = 'team-deployment-7'
-  const save = async (store: Store, name: string, priority: number, rates: typeof prices) =>
-    saveModelProfile(
-      {
-        ...{ name, endpoint: `https://${name}.example.test/v1`, model, protocol: 'responses' },
-        ...{ key: `sk-synth-${name}-0123456789`, priority, enabled: true, ...priced, ...rates },
-      },
+  const store = new Store(host)
+  for (const profile of hosts)
+    await saveModelProfile(
+      { ...profile, protocol: 'responses', key: keyOf(profile.name), enabled: true },
       store,
       { skipConnectionCheck: true },
     )
-  const store = new Store(host)
-  await save(store, 'custom', 100, prices)
-  // Its scan would report no cost, which the gate rejects.
-  const free = { inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 }
-  await save(store, 'free', 200, free)
   store.close()
 
-  // `ssh` runs the last command (the driver's start) here; `sudo env K=V... bash driver.sh` only records its variables.
   const bin = join(dir, 'bin')
   mkdirSync(bin)
-  const shims = {
-    ssh: 'last="${!#}"\nif [[ "$last" == "sudo env "* ]]; then exec bash -c "$last"; fi\ncat >/dev/null',
-    sudo: 'shift\nwhile [[ "$1" == *=* ]]; do printf "%s\\n" "$1"; shift; done > "$SEED_ENV"\necho "KOVO_SMOKE_SUMMARY={}"',
-  }
-  for (const [name, body] of Object.entries(shims))
-    writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 })
-  const seedEnvPath = join(dir, 'seed.env')
-  const started = await bash(
-    t,
-    [
-      '-c',
-      `source "$1"; discover_key_file; SSH_OPTS=(-p 1); SSH_PORT=1
-       KOVO_IMAGE=server WORKER_IMAGE=worker COMPOSE_BASE_URL=https://compose.example.test
-       run_vm_smoke`,
-      'bash',
-      SCRIPT,
-    ],
-    {
-      KOVO_DATA_DIR: host,
-      SEED_ENV: seedEnvPath,
-      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
-    },
-  )
+  const ssh = `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SSH_ARGV"
+case "\${!#}" in
+  *'cat > /tmp/kovo-smoke/profiles.tsv'*) cat > "$SEED_ROWS" ;;
+  'sudo bash /tmp/kovo-smoke/driver.sh '*) echo 'KOVO_SMOKE_SUMMARY={}' ;;
+  *) cat >/dev/null ;;
+esac
+`
+  writeFileSync(join(bin, 'ssh'), ssh, { mode: 0o755 })
+  const rowsPath = join(dir, 'profiles.tsv')
+  const argvPath = join(dir, 'ssh.argv')
+  const program = `source "$1"; KEY_FILE="$2"; discover_key_file; SSH_OPTS=(-p 1); SSH_PORT=1
+    KOVO_IMAGE=server WORKER_IMAGE=worker COMPOSE_BASE_URL=https://compose.example.test
+    run_vm_smoke`
+  const started = await bash(t, ['-c', program, 'bash', SCRIPT, keyFile], {
+    KOVO_DATA_DIR: host,
+    SEED_ROWS: rowsPath,
+    SSH_ARGV: argvPath,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+  })
   assert.equal(started.status, 0, started.stderr)
-  assert.match(started.stderr, /skipping model profile 'free': it is priced at 0/)
-  const sent = new Map(
-    readFileSync(seedEnvPath, 'utf8')
-      .trim()
-      .split('\n')
-      .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
-  )
-  assert.equal(sent.get('SMOKE_MODEL_NAME'), 'custom')
-
-  // Only the variables the driver names reach the container.
-  const { text } = await shippedDriver(t, dir)
-  const named = [...text.matchAll(/-e (SMOKE_MODEL_\w+)/g)].map(m => m[1]!)
-  assert.deepEqual(named.sort(), [...sent.keys()].sort())
+  const rows = readFileSync(rowsPath, 'utf8')
 
   const llm = await createSynthLlmServer({
     policy: { id: 'scripted', plan: () => finishReply('done') },
@@ -345,29 +341,116 @@ test('the seeded profile carries the prices and limits of the host profile, so o
     {
       cwd: REPO_ROOT,
       env: hermeticHostEnv(join(dir, 'sandbox'), {
-        ...Object.fromEntries(named.map(name => [name, sent.get(name)!])),
-        SMOKE_MODEL_ENDPOINT: llm.baseUrlFor('default'),
         SMOKE_DATA_DIR: seeded,
         KOVO_ALLOW_LOCAL_MODEL: '1',
       }),
-      input: 'sk-synth-0123456789',
+      input: rows.replace(/https:\/\/[^\t]+/g, llm.baseUrlFor('default')),
       signal: t.signal,
     },
   )
   assert.equal(seed.status, 0, seed.stdout + seed.stderr)
 
+  // Keys travel on stdin only.
+  const visible = [
+    started.stdout,
+    started.stderr,
+    readFileSync(argvPath, 'utf8'),
+    seed.stdout,
+    seed.stderr,
+  ]
+  for (const { name } of hosts) assert.ok(!visible.join('\n').includes(keyOf(name)), name)
+
   const result = new Store(seeded)
   t.after(() => result.close())
-  const [profile] = privateModelProfiles(result)
-  assert.ok(profile)
-  const { contextWindow, maxTokens, thinkingLevel } = profile
-  const { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = profile
-  const rates = { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok }
-  assert.deepEqual({ contextWindow, maxTokens, thinkingLevel, ...rates }, priced)
+  const profiles = privateModelProfiles(result).sort((a, b) => b.priority - a.priority)
+  const endpoints = rows
+    .trim()
+    .split('\n')
+    .map(row => row.split('\t')[1])
+  return { profiles, endpoints, log: started.stderr, report: JSON.parse(seed.stdout) as unknown }
+}
+
+/** Everything a seeded profile must keep from the host, in the shape of its `HostProfile` minus the endpoint. */
+const keptOf = (p: HostProfile) => ({
+  ...{ name: p.name, model: p.model, priority: p.priority },
+  ...{ contextWindow: p.contextWindow, maxTokens: p.maxTokens, thinkingLevel: p.thinkingLevel },
+  inputCostPerMtok: p.inputCostPerMtok,
+  cachedInputCostPerMtok: p.cachedInputCostPerMtok,
+  outputCostPerMtok: p.outputCostPerMtok,
+})
+
+// No list price is known for this deployment name, as for a custom one on Azure.
+const customHost: HostProfile = {
+  ...{ name: 'custom', endpoint: 'https://custom.example.test/v1', model: 'team-deployment-7' },
+  ...{ priority: 100, contextWindow: 1_048_576, maxTokens: 8192, thinkingLevel: 'medium' },
+  ...{ inputCostPerMtok: 0.25, cachedInputCostPerMtok: 0.004, outputCostPerMtok: 0.75 },
+}
+const azureHost: HostProfile = {
+  ...customHost,
+  ...{ name: 'azure', endpoint: 'https://azure.example.test/openai/v1', priority: 450 },
+}
+const openRouterHost: HostProfile = {
+  ...{ name: 'openrouter', endpoint: 'https://openrouter.ai/api/v1', priority: 400 },
+  ...{ model: 'deepseek/deepseek-v4.1-flash-1017', thinkingLevel: 'high' },
+  ...{ contextWindow: 1_048_576, maxTokens: 16_384 },
+  ...{ inputCostPerMtok: 0.15, cachedInputCostPerMtok: 0.003, outputCostPerMtok: 0.6 },
+}
+
+test('the seeded profile carries the prices and limits of the host profile, so one call fits the smoke budget', async t => {
+  // Its scan would report no cost, which the gate rejects.
+  const free = { inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 }
+  const freeHost: HostProfile = { ...customHost, name: 'free', priority: 200, ...free }
+  const { profiles, log } = await seedFromHost(t, [customHost, freeHost])
+  assert.match(log, /skipping model profile 'free': it is priced at 0/)
+  assert.equal(profiles.length, 1)
+  const profile = profiles[0]!
+  const { contextWindow, maxTokens, model } = profile
+  assert.deepEqual(keptOf(profile), keptOf(customHost))
   const dearest = (p: typeof profile) => maxCallCostUsd(p, contextWindow, maxTokens, null)
   assert.ok(dearest(profile) < 0.5, `a full window is set aside at $${dearest(profile)}`)
   // What the seeder left out before: the same call at the prices of a model Kovo knows nothing about.
   assert.ok(dearest({ ...profile, ...resolveProfilePricing({ model }) }) > 0.5)
+})
+
+test('an Azure primary is seeded with its OpenRouter Flash fallback; an OpenRouter primary is seeded alone', async t => {
+  const other: HostProfile = { ...customHost, name: 'other', priority: 425 }
+  const pair = await seedFromHost(t, [openRouterHost, other, azureHost])
+  const kept = pair.profiles.map(p => keptOf(p))
+  assert.deepEqual(kept, [keptOf(azureHost), keptOf(openRouterHost)])
+  assert.deepEqual(pair.endpoints, [azureHost.endpoint, openRouterHost.endpoint])
+  assert.deepEqual(
+    pair.profiles.map(p => p.key),
+    [keyOf('azure'), keyOf('openrouter')],
+  )
+  assert.deepEqual(pair.report, {
+    ok: true,
+    model: azureHost.model,
+    profiles: [azureHost, openRouterHost].map(({ model, priority }) => ({
+      model,
+      protocol: 'responses',
+      priority,
+    })),
+  })
+
+  const spare: HostProfile = { ...openRouterHost, name: 'spare', priority: 300 }
+  const alone = await seedFromHost(t, [openRouterHost, spare])
+  assert.deepEqual(
+    alone.profiles.map(p => keptOf(p)),
+    [keptOf(openRouterHost)],
+  )
+  assert.doesNotMatch(alone.log, /fallback model profile/)
+})
+
+test('--key-file seeds only the default profile, whatever the host store holds', async t => {
+  const keyFile = join(scratch(t), 'given.key')
+  writeFileSync(keyFile, 'synth-given-0123456789\n', { mode: 0o600 })
+  const { profiles, endpoints } = await seedFromHost(t, [azureHost, openRouterHost], keyFile)
+  assert.deepEqual(
+    profiles.map(p => keptOf(p)),
+    [{ ...keptOf(openRouterHost), name: 'OpenRouter DeepSeek V4.1 Flash', priority: 100 }],
+  )
+  assert.deepEqual(endpoints, [openRouterHost.endpoint])
+  assert.equal(profiles[0]!.key, 'synth-given-0123456789')
 })
 
 test('the login fixture: Kovo finds its routes in the source, and the server answers every one', async t => {

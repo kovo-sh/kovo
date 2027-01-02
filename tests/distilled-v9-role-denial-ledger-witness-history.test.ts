@@ -18,6 +18,7 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 const TENANT = 'org-a'
@@ -38,7 +39,7 @@ const hop = (
   status,
   credKey: who,
   tenant: TENANT,
-  requestHeaders: { accept: 'application/json', cookie: COOKIE[who] },
+  requestHeaders: sentHeadersOf({ accept: 'application/json', cookie: COOKIE[who] }),
   responseHeaders: JSON_HDR,
   responseBody: JSON.stringify(status === 200 ? { name: 'settings', plan: 'pro' } : { error: 'x' }),
   factLogSeq: seq,
@@ -82,11 +83,11 @@ test('refutation: an owner denied under the member carriage refutes the carriage
     hop(who, status, seq, {
       method: 'POST',
       pathAndQuery: '/api/orgs/org-a/invite',
-      requestHeaders: {
+      requestHeaders: sentHeadersOf({
         accept: 'application/json',
         cookie: COOKIE[who],
         ...(token ? { 'x-csrf-token': `t-${who}` } : {}),
-      },
+      }),
       requestBody: '{}',
       responseBody: JSON.stringify(status === 200 ? { invited: [{ id: 'i1' }] } : { error: 'x' }),
     })

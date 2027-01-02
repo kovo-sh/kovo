@@ -4,7 +4,7 @@
  * string leaving a page is masked back (mint plaintexts to handles, substituted vault secrets to their labels).
  *
  * `user.secret(slot)` placeholders (`prove-secret-placeholders.ts`, the same resolver `user.loginAs` sends use) resolve
- * ONLY in a `locator.fill` value, and only when the filled document is the page's own top-level document whose current
+ * ONLY in a `locator.fill` value (`page.fill` is that same call), and only when the filled document is the page's own top-level document whose current
  * origin is a registered vault login origin of the secret's persona. A placeholder anywhere else (a url, selector,
  * route pattern, `selectOption` / `setInputFiles` / dialog value), a fill inside a `frameLocator` (its document origin
  * is not host-attested here) or a fill on a foreign-origin page fails closed (`secret_foreign_origin`) with no secret
@@ -13,8 +13,7 @@
  * url and from the fill's own error, and the round's `dispose` releases it (R7).
  */
 import { randomUUID } from 'node:crypto'
-import { isUtf8 } from 'node:buffer'
-import { isRegExp, isUint8Array } from 'node:util/types'
+import { isRegExp } from 'node:util/types'
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
 import {
@@ -36,8 +35,8 @@ import {
 } from './prove-secret-placeholders.ts'
 
 export const PAGE_USAGE =
-  'const page = await user.newPage(); await page.goto(url); await page.getByRole(role, { name }).click(); ' +
-  'page.locator(css).fill(value) / textContent() / ...; user.pages(); await user.waitForEvent("page")'
+  'const page = await user.newPage(); await page.goto(url); await page.fill(css, value); ' +
+  'await page.click(css); await page.getByRole(role, { name }).click(); page.locator(css).count() / ...; user.pages(); await user.waitForEvent("page")'
 const SECRET_USAGE =
   "await page.getByLabel('Password').fill(owner.secret('password')) (top-level page on the persona's login origin)"
 
@@ -49,21 +48,6 @@ const SECRET_REFUSED_COUNTER = 'coding_prove.live_page.secret_refused'
 export const stringArg = (v: unknown, what: string): string => {
   if (typeof v === 'string') return v
   throw new ProveSandboxApiMisuseError(`live page: ${what} must be a string`, PAGE_USAGE)
-}
-
-/**
- * A `setInputFiles` file in the host's own record shape. Playwright's `buffer` of UTF-8 text is a text file, so a mint
- * handle in it resolves like a `fill` value; any other bytes cross unchanged. An older `{ content, encoding }` record
- * passes through.
- */
-export function playwrightFilePayload(file: unknown): unknown {
-  const buffer = (file as { readonly buffer?: unknown } | null | undefined)?.buffer
-  if (!isUint8Array(buffer)) return file
-  const { name, mimeType } = file as { readonly name?: unknown; readonly mimeType?: unknown }
-  const bytes = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength)
-  return isUtf8(bytes)
-    ? { name, mimeType, content: bytes.toString('utf8'), encoding: 'utf8' }
-    : { name, mimeType, content: bytes.toString('base64'), encoding: 'base64' }
 }
 
 /** The round deps the page text projections read (`RoundUserPagesDeps` extends it). */

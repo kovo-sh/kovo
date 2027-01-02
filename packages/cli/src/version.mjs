@@ -193,6 +193,15 @@ export function installSource(dir = INSTALL_DIR) {
   return parseInstallMetadata({ json: readBeside(dir, 'install.json'), ref: readBeside(dir, '.install-ref') })
 }
 
+const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+/**
+ * The release tag whose own commit is installed, else null. A release whose images were late got an older commit, which is not that release.
+ * @param {InstallSource} source @returns {string | null}
+ */
+export const installedRelease = source =>
+  source.kind === 'installed' && source.behind === null && RELEASE_REF_RE.test(source.ref) ? source.ref : null
+
 /** Which Kovo a CLI is: two git installs can have the same package version, so their commit counts too. */
 function ownVersion() {
   try {
@@ -223,7 +232,8 @@ export function docsAddress(page, source = installSource()) {
 
 /**
  * What `kovo --version` prints: the package version, plus the installed git ref and commit when the installer put
- * this CLI in place from a branch or tag that is not exactly this release.
+ * this CLI in place from a branch or tag that is not exactly this release. A release commit still has the package version of the release
+ * before (only the npm package is stamped), so an installed release tag gives the number.
  * @param {InstallSource} source
  */
 export function versionLabel(source) {
@@ -233,7 +243,7 @@ export function versionLabel(source) {
     case 'installed': {
       const commit = source.commit ? ` @ ${source.commit.slice(0, 12)}` : ''
       if (source.ref === DEFAULT_IMAGE_TAG && !commit) return CLI_VERSION
-      return `${CLI_VERSION} (installed from ${source.ref}${commit})`
+      return `${installedRelease(source)?.slice(1) ?? CLI_VERSION} (installed from ${source.ref}${commit})`
     }
     default:
       throw new Error(`unhandled install source: ${JSON.stringify(source)}`)

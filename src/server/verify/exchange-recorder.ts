@@ -22,6 +22,7 @@ import {
 import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { assertNever } from '../../shared/run-status.ts'
+import { sentHeaderFields } from '../core/http/header-planes.ts'
 import type { CapturedResponseExtent } from '../core/http/sealed-stored-body.ts'
 import type { Run, Store, StorePart } from '../store.ts'
 
@@ -122,7 +123,7 @@ export function recordWireExchange(
     personaHandle: ex.personaHandle ?? input.requestedPersona ?? null,
     status,
     mediaType: ex.mediaType ?? '',
-    reqHeaders: { ...ex.reqHeaders },
+    reqHeaders: ex.reqHeaders ? sentHeaderFields(ex.reqHeaders) : {},
     respHeaders: { ...ex.respHeaders },
     body,
     extent,

@@ -128,7 +128,8 @@ describe('a prove on an origin that drops connections and recovers', () => {
       )
     }
     const thrown = await prove(host, `throw new Error('my bug')`)
-    assert.deepEqual(gapSlotsOf(thrown), ['script_error'])
+    assert.deepEqual(thrown.rejectionFacts?.witness, { kind: 'round_fault', line: 1 })
+    assert.deepEqual(gapSlotsOf(thrown), [])
   })
 })
 

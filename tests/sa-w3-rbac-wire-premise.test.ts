@@ -21,6 +21,7 @@ import {
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const FRAMING = { accept: 'application/json', 'x-requested-with': 'XMLHttpRequest' }
@@ -41,7 +42,7 @@ describe('ledger parity', () => {
         credKey,
         tenant: 'tenant-a',
         status: 200,
-        requestHeaders: FRAMING,
+        requestHeaders: sentHeadersOf(FRAMING),
         responseHeaders: { 'content-type': 'application/json' },
         responseBody: '{"id":"aud-1"}',
         dispatchedAfter: n - 1,
@@ -52,12 +53,13 @@ describe('ledger parity', () => {
     read(2, 'member', { status: 403, responseBody: '{"error":"forbidden"}', ...member })
     return ledger.witnesses().length
   }
-  const noise = (n: number) => ({
-    ...FRAMING,
-    'X-Request-Id': `req-${n}`,
-    date: `Thu, 24 Dec 2026 00:00:0${n} GMT`,
-    traceparent: `00-${String(n).repeat(32)}-${String(n).repeat(16)}-01`,
-  })
+  const noise = (n: number) =>
+    sentHeadersOf({
+      ...FRAMING,
+      'X-Request-Id': `req-${n}`,
+      date: `Thu, 24 Dec 2026 00:00:0${n} GMT`,
+      traceparent: `00-${String(n).repeat(32)}-${String(n).repeat(16)}-01`,
+    })
 
   it('volatile transport headers never break a pair', () => {
     assert.equal(paired({ requestHeaders: noise(1) }, { requestHeaders: noise(2) }), 1)
@@ -65,7 +67,7 @@ describe('ledger parity', () => {
   })
 
   it('clean twins: another framing, or an owner refused too, is no pair', () => {
-    assert.equal(paired({ requestHeaders: { accept: 'application/json' } }, {}), 0)
+    assert.equal(paired({ requestHeaders: sentHeadersOf({ accept: 'application/json' }) }, {}), 0)
     const denied = { status: 403, responseBody: '{"error":"forbidden"}' }
     assert.equal(paired({ ...denied, requestHeaders: noise(1) }, { requestHeaders: noise(2) }), 0)
   })

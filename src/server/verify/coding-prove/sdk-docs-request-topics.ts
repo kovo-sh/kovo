@@ -3,11 +3,7 @@
  * `sdk-docs-pages.ts` lists them in file order.
  */
 import { fence, memberOf, mintEntry, modeOf, paramLines, prose } from './sdk-docs-page-kit.ts'
-import {
-  CROSS_USER_STORED_BROWSER_RECIPE,
-  LIST_ROLE_PROBE_RECIPE,
-  QUEUED_JOB_RECIPE,
-} from './sdk-docs-recipes.ts'
+import { LIST_ROLE_PROBE_RECIPE, QUEUED_JOB_RECIPE } from './sdk-docs-recipes.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
 export const quickstart = (): readonly string[] =>
@@ -98,14 +94,18 @@ export const usersAndFetch = (): readonly string[] =>
     'steps })` sends script-built SSO steps, with `user.secret(slot)` standing in for a vault value the script never sees.',
     '`owner.freshSession()` repeats the own login of `owner` once and never again: read as that user around a probe that may',
     "end its session, and a killed session answers with the target's own 401.",
+    'A step `request` takes `query` and one of `json` / `form` / `body` as `user.fetch` does: `json` and `form` set their',
+    'own `Content-Type`, a string `body` needs the header written out. A sign-in step answered 4xx / 5xx rejects with',
+    '`login_rejected`, whatever cookie it sets.',
     '',
     ...fence(
       'const fresh = await anon.loginAs(owner)',
       "const password = owner.secret('password')",
-      'const body = JSON.stringify({ user: owner.id, password })',
+      "const json = { email: owner.secret('email'), password }",
       "const sso = await anon.loginAs({ label: 'sso', steps: [",
-      "  { request: { method: 'POST', url: '/login', body }, capture: { kind: 'set_cookie' } },",
+      "  { request: { method: 'POST', url: '/login', json }, capture: { kind: 'set_cookie' } },",
       '] })',
+      '// An HTML form login posts the same fields as `form: { email, password }` in place of `json`.',
       "console.log(fresh.id, sso.tenant, (await sso.fetch('/api/me')).status)",
     ),
     '',
@@ -318,13 +318,6 @@ export const mintAndHandles = (): readonly string[] =>
     '`kovo.probe(() => extract(bad.id))`, snapshot. Never put both uploads in `kovo.setup`. Send the archive as',
     'text (base64 in JSON): raw archive bytes in a multipart upload reject with `request_unrecorded`. Worked script:',
     '`/kovo-sdk/oracles/file_boundary.md` (`archive_slip`).',
-    '',
-    '## Stored payload, another user views it (`xss_stored`)',
-    '',
-    'Both users read the clean page before the write, so the host can render the clean twin itself. Never send',
-    '`browserExecNonce` in `kovo.setup`:',
-    '',
-    ...fence(...CROSS_USER_STORED_BROWSER_RECIPE),
     '',
     '## Stored `compute_expr` order',
     '',

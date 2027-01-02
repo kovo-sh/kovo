@@ -33,6 +33,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { sentHeaderFields, type SentRequestHeaders } from '../src/server/core/http/header-planes.ts'
 
 const ANY_MEDIA = '*/*'
 const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
@@ -278,19 +279,25 @@ describe('broker wire Accept parity (c60-54db0bb06b)', () => {
     const wildcard = await send({ 'x-org-id': 'org-a', Accept: ANY_MEDIA })
     const omittedAgain = await send({ 'x-org-id': 'org-a' })
     assert.deepEqual(seen, [undefined, ANY_MEDIA, undefined])
-    const recordedAccept = (h: Record<string, string>) =>
-      Object.entries(h)
+    const recordedAccept = (h: SentRequestHeaders) =>
+      Object.entries(sentHeaderFields(h))
         .filter(([n]) => n.toLowerCase() === 'accept')
         .map(([, v]) => v)
     assert.deepEqual(recordedAccept(omitted.reqHeaders), [])
     assert.deepEqual(recordedAccept(wildcard.reqHeaders), [ANY_MEDIA])
     // The recorded planes bind exactly as the wire did: omitted vs `*/*` never, omitted vs omitted always.
     assert.deepEqual(
-      negotiationPlanesBind(lines(omitted.reqHeaders), lines(wildcard.reqHeaders)),
+      negotiationPlanesBind(
+        lines(sentHeaderFields(omitted.reqHeaders)),
+        lines(sentHeaderFields(wildcard.reqHeaders)),
+      ),
       DIFFERS,
     )
     assert.deepEqual(
-      negotiationPlanesBind(lines(omitted.reqHeaders), lines(omittedAgain.reqHeaders)),
+      negotiationPlanesBind(
+        lines(sentHeaderFields(omitted.reqHeaders)),
+        lines(sentHeaderFields(omittedAgain.reqHeaders)),
+      ),
       { ok: true },
     )
   })

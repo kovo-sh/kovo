@@ -118,6 +118,9 @@ export interface DbSnapshotReadOutcome {
   readonly unresolvedParties: readonly string[]
 }
 
+/** `database_unverified` detail of a lab that holds no database at all: nothing failed, there is no plane to read. */
+export const LAB_DB_NONE_REACHABLE = 'lab_db_none_reachable'
+
 /** Where one host canary sits: the ONE keyed row holding it and its lab database, or why no single row can be named. */
 export type CanaryLocation =
   | {

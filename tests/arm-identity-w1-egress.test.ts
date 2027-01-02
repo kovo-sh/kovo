@@ -66,6 +66,7 @@ import {
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -233,7 +234,7 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
   const fact = factLog.recordBrokerExchange(
     'ex-owner',
     { origin, method: 'GET', pathAndQuery: '/api/me', persona: 'owner_a' },
-    { ...ownerRes, bodyTruncated: false },
+    kernelExchangeOf({ ...ownerRes, bodyTruncated: false }),
     {
       actorTenant: 'tenant-a',
       ...(ownerRes.armIdentity ? { armIdentity: ownerRes.armIdentity } : {}),

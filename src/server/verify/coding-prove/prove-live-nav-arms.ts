@@ -25,6 +25,7 @@
  * control are the round's ONLY root script pages that ever navigated (`redirect_live_script_side_page`).
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { sentHeaderFields } from '../../core/http/header-planes.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
   BrokeredLiveEntry,
@@ -155,7 +156,7 @@ function sealEntry(
     principal: committed.actorPersona,
     credentialFingerprint: committed.credentialFingerprint,
     wireAuthCustody: custodyOf(page.entry.exchangeRef),
-    requestHeaders: { ...ex.reqHeaders },
+    requestHeaders: sentHeaderFields(ex.reqHeaders),
     requestBody: '',
     responseHeaders: { ...committed.responseHeaders },
     responseBody: committed.responseBody,

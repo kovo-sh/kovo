@@ -14,7 +14,8 @@
  * The wrapper ({@link pageOf}) is shared with `kovo.crossSite().newPage()`. The method table `KOVO_PAGE_POLICY`
  * (`prove-page-policy.ts`) drives it: an allowed method decodes its arguments (`DECODE`), records its action, calls the
  * live page and projects the result; a denied one refuses with its runnable replacement; anything else does not exist.
- * Only methods with their own choreography (entry `goto`, secret `fill`, event listeners, predicates) are written out.
+ * Only methods with their own choreography (entry `goto`, secret `fill`, selector shorthands, event listeners,
+ * predicates) are written out.
  */
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { NO_LIVE_LEASE } from '../../boundary/browser/scoped-browser-live-attest.ts'
@@ -165,6 +166,16 @@ export interface KovoPage extends KovoLocatorFactory {
   readonly waitForResponse: (matcher: unknown, options?: unknown) => Promise<KovoPageResponse>
   readonly waitForRequest: (matcher: unknown, options?: unknown) => Promise<KovoPageRequest>
   readonly waitForEvent: (event: unknown, options?: unknown) => Promise<KovoPage>
+  readonly fill: (selector: unknown, value: unknown, options?: unknown) => Promise<void>
+  readonly click: (selector: unknown, options?: unknown) => Promise<void>
+  readonly textContent: (selector: unknown, options?: unknown) => Promise<string | null>
+  readonly innerText: (selector: unknown, options?: unknown) => Promise<string>
+  readonly getAttribute: (
+    selector: unknown,
+    name: unknown,
+    options?: unknown,
+  ) => Promise<string | null>
+  readonly waitForSelector: (selector: unknown, options?: unknown) => Promise<KovoLocator>
   readonly keyboard: { readonly press: (key: unknown) => Promise<void> }
   readonly on: (event: unknown, listener: unknown) => void
   readonly route: (pattern: unknown, handler: unknown) => Promise<void>
@@ -344,6 +355,43 @@ function locatorOf(live: ScopedLiveLocator, io: PageIo, site: ActionSite): KovoL
   return locator
 }
 
+type SelectorShorthand =
+  | 'fill'
+  | 'click'
+  | 'textContent'
+  | 'innerText'
+  | 'getAttribute'
+  | 'waitForSelector'
+
+/**
+ * Playwright's page-level selector shorthands: each is the wrapped locator's own method on the selector's first match
+ * (what Playwright's page methods act on), so secret custody, masking and the arm transcript are the locator's. One call
+ * is one gated host operation: the locator inside it runs ungated.
+ */
+function selectorShorthands(
+  live: ScopedLivePage,
+  io: PageIo,
+  site: ActionSite,
+): Pick<KovoPage, SelectorShorthand> {
+  const firstOf = (selector: unknown, on: PageIo): KovoLocator =>
+    frameOf(live, on, site).locator(selector).first()
+  const inside: PageIo = { ...io, gate: op => op() }
+  const act = <T>(selector: unknown, run: (first: KovoLocator) => Promise<T>): Promise<T> =>
+    io.gate(async () => run(firstOf(selector, inside)))
+  return {
+    fill: (selector, value, o) => act(selector, l => l.fill(value, o)),
+    click: (selector, o) => act(selector, l => l.click(o)),
+    textContent: (selector, o) => act(selector, l => l.textContent(o)),
+    innerText: (selector, o) => act(selector, l => l.innerText(o)),
+    getAttribute: (selector, name, o) => act(selector, l => l.getAttribute(name, o)),
+    waitForSelector: (selector, o) =>
+      act(selector, async l => {
+        await l.waitFor(o)
+        return firstOf(selector, io)
+      }),
+  }
+}
+
 /** `page.on(event, listener)`: the listener hears a masked view of each event. */
 function listen(live: ScopedLivePage, io: PageIo, site: ActionSite, raw: readonly unknown[]): void {
   const [event, listener] = raw
@@ -379,6 +427,7 @@ export function pageOf(
   const page: KovoPage = surfaceOf<PageSurface>(
     { name: '', live, io, site },
     {
+      ...selectorShorthands(live, io, site),
       goto: (url: unknown, o?: unknown) =>
         io.gate(async () => {
           const href = io.url(url, PAGE_USAGE)
