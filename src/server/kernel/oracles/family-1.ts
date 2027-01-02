@@ -1,6 +1,14 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { isReadMethod, routeFamily } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
+import {
+  clockArmOf,
+  hostInstantOf,
+  hostSpanOf,
+  legacyClockBefore,
+  strictlyBeforeByHostOrder,
+  type ClockArm,
+} from '../support/host-order.ts'
 import { SENSITIVE_DATA_KEY_RE, SESSION_TOK_RE } from './effect-typing.ts'
 import { evaluateOriginParity, type OriginBearing } from '../support/v8-family-evidence.ts'
 import {
@@ -85,6 +93,9 @@ export interface HostSignedRecord {
    */
   startedAt?: number
   endedAt?: number
+  /** The exchange's raw run-wide host order (`HydratableEntry.runSentOrder`); absent when its writer stamped none. */
+  runSentOrder?: number
+  runDoneOrder?: number
   status?: number | null
   method?: string
   route?: string
@@ -102,6 +113,33 @@ export interface HostSignedRecord {
   artifactDigest?: string | null
   derivedFromCapabilityId?: string | null
   origin?: string
+}
+
+/**
+ * `x` provably completed before `y` was sent: host order (`host-order.ts`), never a raw stamp comparison.
+ * - Both carry a run-wide order: `x` landed on an earlier step than `y` was sent on, and the host clock agrees up to a
+ *   shared millisecond (a loopback hop that took 0 ms). A straddle on either axis orders nothing.
+ * - Otherwise the host clock alone decides, strictly: spanned records by `x.done < y.sent`, a wholly untimed pair by its
+ *   distinct host instants.
+ * A malformed stamp on either axis, or a spanned record against an untimed one, fails closed.
+ */
+export function recordPrecedes(x: HostSignedRecord, y: HostSignedRecord): boolean {
+  const clockOf = (r: HostSignedRecord): ClockArm =>
+    clockArmOf({ ...r, exchangeId: r.id, step: { method: '' } })
+  const runOf = (r: HostSignedRecord) => hostSpanOf(r.runSentOrder, r.runDoneOrder)
+  const [cx, cy, rx, ry] = [clockOf(x), clockOf(y), runOf(x), runOf(y)]
+  if (rx === 'malformed' || ry === 'malformed') return false
+  const isUntimed = cx.span === 'unstamped' && cy.span === 'unstamped'
+  if (rx === 'unstamped' || ry === 'unstamped') {
+    const at = (r: HostSignedRecord, c: ClockArm): ClockArm =>
+      isUntimed ? { ...c, span: hostInstantOf(r.timestampMs) } : c
+    return strictlyBeforeByHostOrder(at(x, cx), at(y, cy), legacyClockBefore)
+  }
+  if (cx.span === 'malformed' || cy.span === 'malformed') return false
+  if (!isUntimed && (cx.span === 'unstamped' || cy.span === 'unstamped')) return false
+  const landed: ClockArm = { span: rx, timestampMs: x.endedAt ?? x.timestampMs },
+    sent: ClockArm = { span: ry, timestampMs: y.startedAt ?? y.timestampMs }
+  return strictlyBeforeByHostOrder(landed, sent, legacyClockBefore)
 }
 
 export interface WithVerifier {
