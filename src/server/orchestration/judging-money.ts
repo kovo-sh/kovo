@@ -30,8 +30,8 @@ import { attorneyPoolOf, type ReviewerSession } from './pinned-repo-reviewer.ts'
 
 /**
  * The CVSS score the sealed effect would have as a confirmed access-control finding: a changed state, then a read of what is
- * known to be another principal's, then any other read; a stored script that ran scores as stored XSS. Every other judged
- * case claims access control, and its lead names no finer class. The reviewer never sees it.
+ * known to be another principal's, then any other read; a stored script that ran scores as stored XSS, and
+ * an open cross-site redirect as a forged request. Every other judged case claims access control, and its lead names no finer class. The reviewer never sees it.
  */
 export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
   const scoreOf = (method: 'GET' | 'POST', isAnothers: boolean): number =>
@@ -57,6 +57,13 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
       return (
         deriveVerifiedCvss31({
           ...{ vulnClass: 'xss', method: 'POST', actorTier: 'low_privilege', crossTenant: false },
+        })?.score ?? 0
+      )
+    case 'cross_site_redirect_open':
+      // Another site's page drove the victim's browser: what a forged cross-site request of it scores.
+      return (
+        deriveVerifiedCvss31({
+          ...{ vulnClass: 'csrf', method: 'POST', actorTier: 'low_privilege', crossTenant: false },
         })?.score ?? 0
       )
     default:

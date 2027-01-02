@@ -1,0 +1,6 @@
+{
+  "schema": "kovo.private-sources/v1",
+  "keys": [{ "label": "service key file", "files": ["keys/*.key"] }],
+  "names": "names.txt",
+  "reports": { "dirs": ["reports"] }
+}

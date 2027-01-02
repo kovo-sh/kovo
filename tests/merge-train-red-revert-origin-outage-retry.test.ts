@@ -20,12 +20,14 @@ import {
   defaultRedRevertDeps,
   type RedRevertDeps,
 } from '../scripts/lib/merge-train-red-revert.mts'
+import { PRIVATE_SOURCES } from './helpers/private-sources.ts'
 
 const TEST_FILE = 'tests/x.test.ts'
 
 // This file's own process: no inherited git / train settings, a fixed identity for the revert's own git calls.
 for (const k of Object.keys(process.env)) if (/^(GIT|KOVO)_/.test(k)) delete process.env[k]
 Object.assign(process.env, {
+  KOVO_PRIVATE_SOURCES: PRIVATE_SOURCES,
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@example.invalid',
   GIT_COMMITTER_NAME: 't',

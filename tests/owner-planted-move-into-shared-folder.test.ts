@@ -45,7 +45,8 @@ function chainWith(path: string, body: unknown): CorpusCase {
       if (e.id === 'hop1_ex')
         return [{ ...e, pathAndQuery: '/api/folders', requestJson: SENT, body: RECORD }]
       if (e.id === 'hop2_prb') return [write, { ...e, pathAndQuery: OWN, body: RECORD }]
-      return [{ ...e, pathAndQuery: OWN }]
+      // The prober is refused a sibling folder, so a write that names only siblings explains nothing.
+      return [{ ...e, pathAndQuery: '/api/folders/fld_4Hd8Ws3n' }]
     }),
     composite: {
       ...READ.composite!,

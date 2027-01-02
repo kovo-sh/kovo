@@ -14,17 +14,15 @@ import { fileURLToPath } from 'node:url'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import type { FormattedHead } from './pre-gate-oxfmt-sha.mts'
 import {
-  exitStatus,
   foldInfraVerdict,
   INFRA_FAULT_EXIT,
   type InfraFault,
   type InfraVerdict,
-  spawnSyncExit,
 } from './merge-infra-verdict.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
 import { shellQuote } from './shell-quote.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
-import { forkDiff } from './fork-diff.mts'
+import { defaultGit, forkDiff } from './fork-diff.mts'
 import { LOCAL_BUILDINFO } from './incremental-tsc.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
@@ -95,6 +93,7 @@ import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
 import { type SlowTest, slowTestLines, slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { JUDGE_CPU_FLAG, noCpuLimit, runnerCpuLimit } from './pre-enqueue-test-cpu.mts'
 import type { SuiteCases } from './tests-only-failures.mts'
 import { thenDockerSuites } from './pre-enqueue-docker-suites.mts'
 
@@ -152,8 +151,9 @@ export interface PreEnqueueStats {
    * was resolved (a skip, or a deferral raised before the check reached the refs).
    */
   testedMain?: string
-  /** Files whose run used more than half of its limit (pre-enqueue-slow-tests.mts). A settled check keeps only the
-   *  test files the branch changes. A warning: no verdict, exit code or ticket reads it. */
+  /** Files whose run took more than half of its limit in wall time, or whose processor time could not be judged
+   *  (pre-enqueue-slow-tests.mts). A settled check keeps only the test files the branch changes. No verdict, exit code or
+   *  ticket reads it. */
   slowTests?: SlowTest[]
   /** Case counts per finished test file: what the fan-out reads of a tests-only machine (tests-only-failures.mts).
    *  Dropped from a settled check. */
@@ -174,6 +174,14 @@ export interface PreEnqueueStats {
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
   | ({ ok: true; skipped?: string; tsc: string; ran?: string[] } & PreEnqueueStats)
+  /** A pass whose container suites were never asked (a pinned test list, a run without tests): not a whole check. */
+  | ({
+      ok: true
+      skipped?: string
+      tsc: string
+      ran?: string[]
+      containersNotRun: true
+    } & PreEnqueueStats)
   /** A deferral of the container suites only: all else passed (pre-enqueue-deferral.mts `containersLeftResult`). */
   | ({
       ok: true
@@ -255,18 +263,6 @@ const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, NoPhaseReason>, string> 
 const hasGatePhase = (r: PreEnqueueFailReason): r is Exclude<PreEnqueueFailReason, NoPhaseReason> =>
   Object.hasOwn(PHASE_LABEL, r)
 
-const defaultGit: Git = (cwd, args, timeout) => {
-  const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
-    encoding: 'utf8',
-    timeout,
-    killSignal: 'SIGKILL',
-    maxBuffer: 32 << 20,
-  })
-  const stderr = (r.stderr ?? '').trim() || (r.error ? `git: ${r.error.message}` : '')
-  // No exit status (spawn error, ENOBUFS, timeout, kill) is its shell status (127 / 124 / 128+n), never git's exit 1.
-  return { code: exitStatus(spawnSyncExit(r)), stdout: (r.stdout ?? '').trim(), stderr }
-}
-
 const deferToMergeGate = (fault: InfraFault, detail: string, stats: Stats): PreEnqueueResult =>
   deferredResult(fault, detail, stats(0, 0, '').elapsedMs)
 
@@ -341,7 +337,7 @@ function runPrepared(
     } as const
     return { ok: false, ...fail, ...stats(0, 0, 'stale-revert') }
   }
-  // The gate's provider secret-shape check over the branch's own added lines (push protection would reject them).
+  // The gate's provider secret-shape check over every commit of the branch (push protection would reject them).
   const secrets = providerSecretFindings({ cwd: repoRoot, base: main.stdout, head: tip.stdout })
   if (secrets.length) {
     const rows = secrets.map(formatProviderSecretFinding)
@@ -350,7 +346,7 @@ function runPrepared(
       detail: rows.join('\n'),
       firstError: rows[0]!,
     } as const
-    const failedFiles = [...new Set(secrets.map(f => f.file))]
+    const failedFiles = [...new Set(secrets.map(f => f.file).filter(f => !f.startsWith('(')))]
     return { ok: false, ...fail, failedFiles, ...stats(0, 0, 'provider-secrets') }
   }
   // The gate's commit-message guards on the same merged commit (cheap git + manifest reads, this host).
@@ -403,7 +399,10 @@ function checkInScratch(
           return treeScope().mergedTreeTestScope(runsTests(env), env, deps.tests, stats, tree)
         },
         scope =>
-          memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
+          memoCheckMergedTree(wt, prep, scope.stats, {
+            ...{ ...deps, ...scope, git, env: runEnv },
+            cpuLimitOf: runnerCpuLimit,
+          }),
       )
       setup.mark()
       return checked
@@ -440,6 +439,9 @@ export interface PreEnqueuePlace {
   say: (line: string) => void
 }
 
+const withoutContainers = (r: PreEnqueueResult): PreEnqueueResult =>
+  r.ok && !r.skipped ? { ...r, containersNotRun: true } : r
+
 /**
  * Pool-placed entry point: falls back only on a transport failure (`local` disabled: unplaced, inconclusive). A pinned
  * test list runs here while `local` is enabled; on a host whose registry parks `local` it ships to the placed node
@@ -453,7 +455,7 @@ export function runPlacedPreEnqueueCheck(
   const pinned = input.tests
   const env = deps.env ?? process.env
   const localDisabled = () => isLocalNodeDisabled(undefined, env)
-  if (pinned && !localDisabled()) return runPreEnqueueCheck(input, deps)
+  if (pinned && !localDisabled()) return withoutContainers(runPreEnqueueCheck(input, deps))
   const spawn = deps.spawnSync ?? (nodeSpawnSync as SpawnText)
   const post: PostJobDeps = {
     repoRoot: input.repoRoot,
@@ -581,7 +583,7 @@ export function runPlacedPreEnqueueCheck(
     const { main, merged } = prep
     const whole =
       pinned || !runsTests(env)
-        ? checked
+        ? withoutContainers(checked)
         : thenDockerSuites(checked, { repoRoot: input.repoRoot, main, merged, env }, place.say)
     if (!unplacedFanout && ownLeaseMs === null) return whole
     const { macWaitMs, linuxLeaseMs = 0 } = checked
@@ -657,6 +659,8 @@ export function runPreEnqueueTreeCli(
         env: io.env,
         tests: scope.tests,
         shard,
+        // A landing and a coding session run `--test-only` shards too: theirs refuse no slow file.
+        cpuLimitOf: testOnly && !argv.includes(JUDGE_CPU_FLAG) ? noCpuLimit : runnerCpuLimit,
       }),
   )
   return foldInfraVerdict(r, {
@@ -876,7 +880,7 @@ export function preEnqueueCheckCli(
   )
   const ledger = resolveMergeTrainQueueDir(process.env)
   if (refail) {
-    recordPreEnqueueVerdict(ledger, { branch, sha, result: refail.result })
+    recordPreEnqueueVerdict(ledger, { branch, sha, result: refail.result, askedAt })
     say(refail.line)
     slowTestLines(at(sha), refail.result.slowTests).forEach(say)
     say(failureBody(refail.result))

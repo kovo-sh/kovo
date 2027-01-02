@@ -486,14 +486,16 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
   replay.buffer.commit()
   const { path, vulnClass } = replay
   const relayed = (
-    { exchangeIds, verdict }: JudgedQueryDiffRound,
+    judged: JudgedQueryDiffRound,
     evidence: ProveArtifactQueryEvidence,
     note: string,
   ) => {
+    const { exchangeIds, verdict } = judged
     const out = queryDifferentialOutcomeOf(verdict)
     const { entropyBits } = verdict
     const receipt = {
       ...{ vulnClass, witnessId: out.witnessId, exchangeIds, entropyBits },
+      decidingExchangeId: probeIdOf(judged),
       ...queryEvidence(evidence),
     }
     return relayCustodyOutcome(out, path, receipt, `${out.reason}${note}`)

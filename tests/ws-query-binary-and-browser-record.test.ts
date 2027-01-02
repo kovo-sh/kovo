@@ -225,7 +225,8 @@ test('kovo.ws without the connect token (or a wrong one) is refused at the upgra
 
 test('malformed query / binary frames fail closed before planning; connect-query secrets are redacted in the record', async () => {
   for (const bad of [
-    { url: '/s', query: { n: 1 } },
+    { url: '/s', query: { n: [1] } },
+    { url: '/s', query: { n: null } },
     { url: '/s', query: ['token=valid'] },
     { url: '/s', messages: [{ binaryBase64: 'not base64!' }] },
     { url: '/s', messages: [{ binaryBase64: 'AAE=', extra: 1 }] },

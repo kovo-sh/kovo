@@ -1,6 +1,7 @@
 /**
- * The sensor lines of one explore round's output: what the host saw out of band, in a browser, on the planted file and
- * in the lab database. They state observations only; a proof takes a `kovo.probe` script. An unarmed sensor has no line.
+ * The sensor lines of one explore round's output: what the host saw out of band, in a browser, and on the planted
+ * file. They state observations only; a proof takes a `kovo.probe` script. An unarmed sensor has no line, and neither has
+ * the database: an explore round brackets no write.
  */
 import type {
   ExploreOobCredit,
@@ -60,6 +61,10 @@ function browserExecLinesOf(sensor: HostSensorDigest['browserExec']): string[] {
   switch (sensor.kind) {
     case 'none':
       return []
+    case 'unobserved':
+      return [
+        'browser_exec: the host read no page armed with the minted nonce (not evidence of silence)',
+      ]
     case 'minted_silent':
       return ['browser_exec: no page executed the minted nonce']
     case 'fired':
@@ -75,27 +80,16 @@ function fsSentinelLinesOf(sensor: HostSensorDigest['fsSentinel'], label: Exchan
       return []
     case 'planted':
       return ['fs_sentinel: planted; no response disclosed its secret']
+    case 'landed':
+      return [`fs_sentinel: ${sensor.entries} dropped entry(s) carry the write nonce`]
+    case 'unexpected_entry':
+      return [
+        `fs_sentinel: ${sensor.entries} entry(s) in the drop directory, none carrying the write nonce`,
+      ]
     case 'disclosed':
       return [`fs_sentinel: secret disclosed by ${sensor.exchangeIds.map(label).join(', ')}`]
     default:
       return assertNever(sensor, 'HostSensorDigest.fsSentinel')
-  }
-}
-
-function dbDiffLinesOf(sensor: HostSensorDigest['dbDiff'], label: ExchangeLabel): string[] {
-  switch (sensor.kind) {
-    case 'unavailable':
-      return []
-    case 'no_mutation':
-      return ['db_diff: no row changed']
-    case 'mutated':
-      return [
-        `db_diff: another principal's row changed after ${sensor.foreignActorExchangeIds.map(label).join(', ')}`,
-      ]
-    case 'mutated_unattributed':
-      return ["db_diff: rows changed, none attested as another principal's"]
-    default:
-      return assertNever(sensor, 'HostSensorDigest.dbDiff')
   }
 }
 
@@ -110,7 +104,6 @@ export function renderExploreSensors(
     ...oobLinesOf(sensors, label),
     ...browserExecLinesOf(digest.browserExec),
     ...fsSentinelLinesOf(digest.fsSentinel, label),
-    ...dbDiffLinesOf(digest.dbDiff, label),
   ]
   return lines.length > 0 ? [HEAD, ...lines.map(l => `  ${l}`)] : []
 }

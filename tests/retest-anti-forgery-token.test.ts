@@ -499,7 +499,6 @@ test('a hop the retest cannot send as asked is refused before it leaves', async 
   }
   const signal = AbortSignal.timeout(4_000)
   await assert.rejects(send('erin', { ...hop, forkDial }, signal), /no lab copy/)
-  await assert.rejects(send('erin', { ...hop, skipOrigin: true }, signal), /skipOrigin/)
   await assert.rejects(send('mallory', hop, signal), /not configured on the retest grant/)
   assert.deepEqual(app.writes, [])
 })

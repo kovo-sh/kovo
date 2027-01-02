@@ -100,8 +100,11 @@ export const navigatedTargetOf = (outcome: ProofScriptOutcome): ProofNavigatedTa
   navigatedTargetIn(navigatedStampOf(outcome))
 
 /** The raw stamp {@link navigatedTargetOf} validates (`undefined`: the settlement stamped none). */
-const navigatedStampOf = (outcome: ProofScriptOutcome): unknown =>
-  outcome.confirmed ? confirmingRound(outcome)?.['navigatedTarget'] : outcome.navigatedTarget
+const navigatedStampOf = (outcome: ProofScriptOutcome): unknown => {
+  if (!outcome.confirmed) return outcome.navigatedTarget
+  const round = confirmingRound(outcome)
+  return round?.['navigatedTarget'] ?? round?.['framedDocument']
+}
 
 /**
  * The target route of one prove verdict: the navigated request it stamped (`browser_csrf`, or `browser_sso` on a

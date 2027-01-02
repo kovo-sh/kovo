@@ -212,12 +212,12 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
       reasonCode: 'kernel_confirmed',
       exchangeIds: [...ROUND_IDS],
       oobEventIds: [],
-      target: { kind: 'last_cited_exchange' },
+      target: { kind: 'probe_exchange', exchangeId: ROUND_IDS.at(-1)! },
       settlement: 'two_round',
     })
     assert.ok(ref)
     assert.equal(nosqli.confirms[0]!.vulnClass, 'nosqli')
-    assert.equal(nosqli.confirms[0]!.path, '/items?q=probe', 'last cited exchange target')
+    assert.equal(nosqli.confirms[0]!.path, '/items?q=probe', 'deciding exchange target')
   })
 
   it('fails closed (null, 0 rows) on forged / missing exchange ids, a non-canonical route, or no verdict', () => {

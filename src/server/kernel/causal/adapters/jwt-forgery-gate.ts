@@ -14,8 +14,8 @@
  *    behind it, withheld from a private-leaf read, and auth-denied on the wire. A denial that is not `401` / `403` (an
  *    auth-sink redirect) counts only when `unauthControlDenied` proves it parity-bound and leak-free against the
  *    accepted probe: an encoded `Location` leak, a relative sub-resource `login`, or a cross-origin non-OAuth sink
- *    never vouches for the route. C-44: a query / body slot control is byte-identical outside the slot, carries no
- *    credential header, and its denial is a wire `401` / `403`.
+ *    never vouches for the route. C-44: a query / body slot control is byte-identical outside the slot and carries no
+ *    credential header; U-20a: its redirect is judged by the same proof, with the probe's own value in the slot.
  * CC0405-D3: every round cites a genuine baseline ({@link baselineGenuine}), and the credential-free control may be a
  * served guest view only when it withholds the registered canary the effect witnesses (`guestWithheld`).
  * No cookie rides beside the forged token: a server may fall back to any cookie once a
@@ -331,24 +331,39 @@ function recordedLabelGap(forgery: HostForgery): string | null {
 /**
  * An arm's sealed planes as an `unauthControlDenied` exchange (`null`: a lossy, truncated or unobserved body). `rank`
  * is its position in that two-arm re-seal (the control is cited before the probe), never the raw exchange `seq`.
+ *
+ * U-20a: `sentAs` is the arm whose target and body the exchange states. For a slot control it is the probe, so the
+ * exact-target parity compares everything but the slot ({@link slotInvalidControlGap} proved the rest byte-identical).
+ * A `Content-Length` is restated with the body, and only when it states the arm's own: any other one is a framing fault
+ * (`null`), also when it happens to state the probe's body.
  */
 function sealExchangeOf(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   rank: number,
+  sentAs: CustodyArm,
 ): ProtocolStateSealExchange | null {
-  const requestBody = sealedBodyText(p.view, arm.ref, 'request')
+  const ownBody = sealedBodyText(p.view, arm.ref, 'request')
+  const requestBody = sealedBodyText(p.view, sentAs.ref, 'request')
   const responseBody = sealedBodyText(p.view, arm.ref, 'response')
-  if (requestBody === null || responseBody === null) return null
+  if (ownBody === null || requestBody === null || responseBody === null) return null
   const f = arm.fact
+  const byteLength = (text: string) => String(new TextEncoder().encode(text).length)
+  const isLength = (name: string) => name.toLowerCase() === 'content-length'
+  const headers = Object.entries(f.requestHeaders)
+  const isRestated = ownBody !== requestBody
+  if (isRestated && headers.some(([n, v]) => isLength(n) && v !== byteLength(ownBody))) return null
+  const requestHeaders = Object.fromEntries(
+    headers.map(([n, v]) => [n, isRestated && isLength(n) ? byteLength(requestBody) : v]),
+  )
   return {
     exchangeId: f.exchangeId,
     seq: rank,
     origin: f.origin,
     method: f.method,
-    pathAndQuery: f.pathAndQuery,
+    pathAndQuery: sentAs.fact.pathAndQuery,
     status: f.status,
-    requestHeaders: f.requestHeaders,
+    requestHeaders,
     requestBody,
     responseHeaders: f.responseHeaders,
     responseBody,
@@ -359,11 +374,20 @@ function sealExchangeOf(
 const deniedStatusOnWire = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   deniedOnWire(p, arm) && outcomeIsAuthDenial(foldStatus(arm.fact.status))
 
-/** Wire auth denial; a non-`401`/`403` one only when parity-bound and leak-free against the accepted probe. */
-function deniedLeakFree(p: FactEvidenceProjection, ctl: CustodyArm, probe: CustodyArm): boolean {
+/**
+ * Wire auth denial of an invalid control already bound to the probe's request; a non-`401`/`403` one only when
+ * parity-bound and leak-free against the accepted probe.
+ */
+function deniedLeakFree(
+  p: FactEvidenceProjection,
+  carrier: JwtWireCarrier,
+  ctl: CustodyArm,
+  probe: CustodyArm,
+): boolean {
   if (!deniedOnWire(p, ctl)) return false
   if (outcomeIsAuthDenial(foldStatus(ctl.fact.status))) return true
-  const [c, r] = [sealExchangeOf(p, ctl, 0), sealExchangeOf(p, probe, 1)]
+  const c = sealExchangeOf(p, ctl, 0, isRequestSlot(carrier) ? probe : ctl)
+  const r = sealExchangeOf(p, probe, 1, probe)
   return c !== null && r !== null && unauthControlDenied(c, r, null, 'invalid_credential')
 }
 
@@ -495,8 +519,10 @@ function forgeryControlGap(
   if (labelGap !== null) return miss(labelGap)
   // An uncited baseline is refused last, so every other custody gap keeps its own reason.
   if (typeof forged === 'string' && forged !== BASELINE_UNCITED) return miss(forged)
-  const { anon } = g
-  if (anon === null || !(deniedStatusOnWire(p, anon) || guestWithheld(p, anon, probe, g.canary)))
+  const { anon, canary } = g
+  // A served anonymous control is a guest view only against a registered canary; without one it must be denied.
+  const isGuestView = (a: CustodyArm) => canary !== null && guestWithheld(p, a, probe, canary)
+  if (anon === null || !(deniedStatusOnWire(p, anon) || isGuestView(anon)))
     return miss('anon_control_not_auth_denied')
   const ctl =
     typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
@@ -514,7 +540,5 @@ function forgeryControlGap(
   // 2B-Pre-2k2: a private leaf is one the invalid credential was never served either.
   if (g.withheld !== null && !g.withheld.some(w => w.fact.exchangeId === ctl.fact.exchangeId))
     return miss('invalid_control_not_withheld')
-  // C-44: a slot control's denial is a wire `401` / `403` only (the redirect parity below reads one exact target).
-  const denied = isRequestSlot(carrier) ? deniedStatusOnWire(p, ctl) : deniedLeakFree(p, ctl, probe)
-  return denied ? null : miss('invalid_control_not_auth_denied')
+  return deniedLeakFree(p, carrier, ctl, probe) ? null : miss('invalid_control_not_auth_denied')
 }

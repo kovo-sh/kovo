@@ -83,14 +83,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/invoices/inv_7Kq2Lm5x",
-      "persona": null,
-      "status": 401,
+      "pathAndQuery": "/api/invoices/inv_4Hd8Ws3n",
+      "persona": "user_b",
+      "status": 403,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"unauthorized\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_prb",
@@ -119,7 +119,7 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and an anonymous read was refused.",
+    "claimedDelta": "user_a created invoice inv_7Kq2Lm5x, user_b of another tenant read its terms, and user_b was refused another invoice.",
     "causalEdges": [
       {
         "kind": "value_binding",

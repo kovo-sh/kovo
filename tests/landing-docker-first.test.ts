@@ -4,7 +4,7 @@
  * merge-stream.sh in processes of their own, the check through `thenDockerSuites`, over one pool state with the real suite
  * runners and scheduler. Stand-ins: `ssh`, `scp`, `docker`, the probes, the pause between two picks, a suite's command.
  * The second group of cases takes what such a check gave through the real ledger, enqueue and claim: a branch with a failure
- * on record shares no batch until its container suites have passed once.
+ * on record shares a batch only on a whole check of its own head.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -94,6 +95,12 @@ function rig(t: TestContext, count: number, nodes: readonly string[], probes = I
   const toHost = 'while [ "$1" != -- ]; do shift; done\n'
   fakeTool(join(bin, 'docker'), 'exit 1\n')
   fakeTool(join(bin, 'ssh'), `${toHost}shift 2\nexec sh -c "$*"\n`)
+  // `paste` ends the lane's look at which suites still run: the lane named in `freeze` stops right after that look.
+  const freeze = join(dir, 'freeze')
+  fakeTool(
+    join(bin, 'paste'),
+    `/usr/bin/paste "$@"\n[ -e '${freeze}' ] || exit 0\nmv '${freeze}' '${freeze}.taken' && kill -s STOP "$(cat '${freeze}.taken')"\n`,
+  )
   fakeTool(join(bin, 'scp'), `${toHost}shift\nexec cp "\${1#*:}" "\${2#*:}"\n`)
   const base: NodeJS.ProcessEnv = {
     ...process.env,
@@ -125,6 +132,11 @@ function rig(t: TestContext, count: number, nodes: readonly string[], probes = I
   }
   return {
     dir,
+    /** Stops the lane `shell` between its look at the suites and what it does next. */
+    freezeAfterLook: (shell: number) => {
+      writeFileSync(`${freeze}.new`, String(shell))
+      renameSync(`${freeze}.new`, freeze)
+    },
     state,
     main,
     merged,
@@ -246,9 +258,9 @@ describe('a landing and the checks in front of the queue', { concurrency: 3 }, (
       const pool = rig(t, 2, [A])
       const check = pool.check(ONE_ENDS(code))
       await until(t, () => check.suites().length === 2)
-      // Frozen, the check finds both at once: the suite that ended and the landing.
+      // Frozen right after it saw both suites run, the check finds both at once: the suite that ended and the landing.
       const shell = check.shell()
-      process.kill(shell, 'SIGSTOP')
+      pool.freezeAfterLook(shell)
       await until(t, () => /\) T /.test(readFileSync(`/proc/${shell}/stat`, 'utf8')))
       const jobs = suiteJobs(shell)
       assert.equal(jobs.length, 2)
@@ -350,7 +362,7 @@ function queue(t: TestContext) {
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   const at = { file, env }
   const record = (branch: string, s: string, result: PreEnqueueResult) =>
-    recordPreEnqueueVerdict(dir, { branch, sha: s, result })
+    recordPreEnqueueVerdict(dir, { branch, sha: s, result, askedAt: new Date().toISOString() })
   const enqueue = (branch: string, s: string) =>
     q.enqueueBranch({ branch, sha: s, nonKernel: true }, at)
   const claim = () => q.dequeueReadyBatch({ ...at, soloSlots: 4 })

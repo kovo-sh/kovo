@@ -10,11 +10,29 @@ import {
   type ThreatModelSummary,
   type WorkerPhase,
 } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { workerSubjectOf, type WorkerSubject } from '../../../shared/worker-subject.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { type Assignment, type Run, type ThreatModel } from '../store-session.ts'
 import { RunsApprovalPolicyRepository } from './runs-approval-policy.ts'
 import type { RunsRepository } from './runs.ts'
+
+/** The line of the handed-over file that says what the worker works on. */
+function subjectLines(subject: WorkerSubject): string[] {
+  switch (subject.kind) {
+    case 'plan_step':
+      return ['Chain step: ' + subject.stepId]
+    case 'finding':
+      return ['Finding: ' + subject.findingId]
+    case 'stored_proof':
+      return ['Stored proof: ' + subject.replaySpecId]
+    case 'none':
+      return []
+    default:
+      return assertNever(subject, 'Unhandled WorkerSubject')
+  }
+}
 
 export abstract class RunsArtifactsRepository extends RunsApprovalPolicyRepository {
   abstract writeReport(run: Run, partial: boolean): ReturnType<RunsRepository['writeReport']>
@@ -178,7 +196,7 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
         '',
         'Phase: ' + phase,
         'Target: ' + target,
-        ...(opts.stepId ? ['Chain step: ' + opts.stepId] : []),
+        ...subjectLines(workerSubjectOf(assignment)),
         ...(opts.input ? ['Input assignment: ' + opts.input.id] : []),
         'Goal: ' + run.goal,
         'Goal revision: ' + run.goalRevision,

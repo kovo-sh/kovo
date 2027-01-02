@@ -25,7 +25,6 @@ Precompute + pool split: [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence
 node scripts/pool-scheduler.mjs status
 
 # One single-job manifest per reader: bh-remote-*.json for Lens A (sets "attach"), bh-auto-*.json for all other lenses.
-# At most 8 wait or run; the next starts when one ends.
 for pool in remote auto; do printf "$pool %s\n" "$SCRATCH"/bh-$pool-*.json; done |
   xargs -P 8 -L 1 sh -c 'node scripts/kovo-dispatch.mjs --dag "$1" --pool "$0"'
 ```

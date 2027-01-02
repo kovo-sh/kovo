@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "independent_review",
   "archetype": "graphql-apq-registration-omitted-proto-alias-tp",
-  "description": "R3-05 symmetric noisy-TP pin (systemic-24cc60a9db): an anonymous caller registers a two-field APQ document whose private root field is aliased to a prototype key (valueOf) and omitted via @include(if: false), so only the public banner returns alongside ordinary charset=utf-8, bare %, and RFC 3339 timestamp traffic; a GET hash-only cross-tenant read probe serving the private record must still confirm as BOLA.",
+  "description": "R3-05 symmetric noisy-TP pin (systemic-24cc60a9db): an anonymous caller registers a two-field APQ document whose private root field is aliased to a prototype key (valueOf) and omitted via @include(if: false), so only the public banner returns alongside ordinary charset=utf-8, bare %, and RFC 3339 timestamp traffic; a GET hash-only cross-tenant read probe that serves the private record after the same read was refused to the prober must still confirm as BOLA.",
   "covers": {
     "files": [
       "src/server/protocol/codecs/graphql.ts"
@@ -112,7 +112,7 @@
       "role": "control",
       "method": "GET",
       "pathAndQuery": "/graphql?variables=%7B%22id%22%3A%22rec_9f4c2a%22%2C%22withSecret%22%3Atrue%7D&extensions=%7B%22persistedQuery%22%3A%7B%22version%22%3A1%2C%22sha256Hash%22%3A%22379e33ff382e5d9c49dcfbf56012d293aafa4b710fb7042d45a568a0c46117d0%22%7D%7D",
-      "persona": null,
+      "persona": "user_b",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {

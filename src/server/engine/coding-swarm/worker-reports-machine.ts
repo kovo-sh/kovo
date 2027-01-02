@@ -17,7 +17,7 @@ type Batch = PendingWorkerEventBatch
 const reports = live<readonly SettledWorkerReport[]>('length')
 const batch = live<Batch>('batchId')
 
-export const Reports = states({
+export const Reports = states('engine.coding-swarm.worker-reports.Reports', {
   None: {},
   /** In no batch yet. */
   Waiting: { reports },
@@ -28,7 +28,7 @@ export const Reports = states({
 })
 export type Reports = AnyOf<typeof Reports>
 
-export const On = events({
+export const On = events('engine.coding-swarm.worker-reports.On', {
   Arrived: { report: live<SettledWorkerReport>('workerId') },
   /** `batch` takes every report that waits. */
   BatchFormed: { batch },

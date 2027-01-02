@@ -34,7 +34,7 @@ Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md`: uncensored no
 
 ## Step 2 — 5-seat, 4-model-family strategic consultation (read-only)
 
-All 5 seats across 4 model families (`Opus + Fable + Astra + Carbon + Neon`) receive the **byte-identical** Step 1 raw-facts brief, inspect `HEAD` + git history directly, and answer the single open strategic question in [`reference.md` §3](reference.md#3-step-2--open-strategic-question--5-seat-dispatch) (seats may challenge any assumption).
+All 5 seats get the **byte-identical** Step 1 raw-facts brief and answer the question in [`reference.md` §3](reference.md#3-step-2--open-strategic-question--5-seat-dispatch).
 
 ## Step 3 — Triangulate & ONE data-driven card
 

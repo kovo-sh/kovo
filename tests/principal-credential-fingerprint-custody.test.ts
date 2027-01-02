@@ -11,7 +11,7 @@ import {
   buildWireCredentialProvenance,
   computeWireCredentialFingerprint,
 } from '../src/server/boundary/transport/broker-types.ts'
-import { computeCredentialFingerprint } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { computeCredentialFingerprint } from '../src/server/boundary/transport/credential-fingerprint.ts'
 import {
   isPrincipalCredentialHeader,
   isRedactionCandidateHeader,

@@ -7,7 +7,9 @@ import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
+import { err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { assertNever } from '../../run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostSecretMint } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import { RUN_FS_BUDGETS } from '../../core/budgets/run-safety-budgets-run-fs.ts'
@@ -19,10 +21,16 @@ import {
 } from '../../runtime/lab/fs-sentinel-snapshot.ts'
 import { walkInRootlessUserns } from '../../runtime/lab/fs-sentinel-userns.ts'
 import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
-import { evidenceFactLog, FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
+import {
+  evidenceFactLog,
+  FS_SENTINEL_READ_ONLY,
+  FS_SENTINEL_UNAVAILABLE,
+} from './prove-host-ports.ts'
 import { handshakeActorOf } from './prove-handshake-ledger.ts'
 import type { HostPersonaSession } from './prove-host-persona-sessions.ts'
 import {
+  noDropDirMisuse,
+  type NoSentinelDropDir,
   sentinelDropDirOf,
   trackPlantedSentinel,
   writeSentinelTree,
@@ -91,6 +99,15 @@ export interface FsDropListing {
   readonly atMs: number
   readonly entries: FsDirEntry[]
 }
+/** Why a sentinel's drop tree could not be listed (nothing was recorded). */
+export type FsNotListed =
+  /** The app left more in the drop dir than one listing may hold. */
+  | { readonly kind: 'too_many_entries' }
+  | { readonly kind: 'too_deep' }
+  /** A read-only lab's pre-planted read sentinel has no drop dir. */
+  | { readonly kind: 'read_only' }
+  | NoSentinelDropDir
+
 /** One `timingDose` mint: the dose-0 carrier handle and the host-chosen interleaved per-trial dose schedule. */
 export interface TimingDoseMintRecord {
   readonly handle: string
@@ -101,6 +118,8 @@ export interface TimingDoseMintRecord {
 /** Round-scoped non-authz custody mints (`fsSentinel` / `fsSnapshot` / canary origins / `timingDose`). */
 export interface NonAuthzMintLedger {
   readonly fsSentinels: FsSentinelRecord[]
+  /** Why the host could not list the drop dir while it held a control: such a control shows nothing. */
+  readonly unlistedControlHolds: FsNotListed[]
   readonly corsCanaryOrigins: string[]
   readonly redirectCanaries: string[]
   readonly timingDoses: TimingDoseMintRecord[]
@@ -131,6 +150,7 @@ const NONAUTHZ_SLOTS = new WeakMap<
 >()
 const freshLedger = (): NonAuthzMintLedger => ({
   fsSentinels: [],
+  unlistedControlHolds: [],
   corsCanaryOrigins: [],
   redirectCanaries: [],
   timingDoses: [],
@@ -299,36 +319,72 @@ export function latestFsSentinel(state: RoundState): FsSentinelRecord {
   )
 }
 
-/**
- * Attest the sentinel's write-drop directory listing (name + content SHA-256) at the next host seq. The sentinel's first
- * listing enters `state.mints` under a handle the script never sees, so the round's `mintKinds` carry the kind.
- */
+/** What a proof script sees of a listing that failed; its message is also the text of the host's own refusals. */
+export function fsNotListedMisuse(failure: FsNotListed): ProveSandboxApiMisuseError {
+  const inconclusive = (reason: string) =>
+    new ProveSandboxApiMisuseError(
+      `kovo.mint("fsSnapshot"): drop tree inconclusive (${reason}); no snapshot recorded`,
+      FS_SENTINEL_USAGE,
+      FS_SENTINEL_UNAVAILABLE,
+    )
+  switch (failure.kind) {
+    case 'too_many_entries':
+      return inconclusive('entry_ceiling_exceeded')
+    case 'too_deep':
+      return inconclusive('depth_ceiling_exceeded')
+    case 'read_only':
+      return new ProveSandboxApiMisuseError(
+        'kovo.mint("fsSnapshot"): the read-only lab sentinel has no write-drop dir to snapshot (out_of_root_read only)',
+        FS_SENTINEL_USAGE,
+        FS_SENTINEL_READ_ONLY,
+      )
+    case 'copy_released':
+    case 'copy_without_dir':
+      return noDropDirMisuse(failure)
+    default:
+      return assertNever(failure, 'FsNotListed')
+  }
+}
+
+/** The script's own listing (`s.snapshot()`, `kovo.mint('fsSnapshot')`): a failure is thrown at the script. */
 export function snapshotFsSentinel(
   state: RoundState,
   rec: FsSentinelRecord,
 ): { readonly seq: number; readonly entries: number } {
-  if (rec.access === 'pre_planted_read_only') {
-    throw new ProveSandboxApiMisuseError(
-      'kovo.mint("fsSnapshot"): the read-only lab sentinel has no write-drop dir to snapshot (out_of_root_read only)',
-      FS_SENTINEL_USAGE,
-      FS_SENTINEL_READ_ONLY,
-    )
-  }
+  const { seq, entries } = unwrapOrThrow(listFsSentinel(state, rec), fsNotListedMisuse)
+  return Object.freeze({ seq, entries: entries.length })
+}
+
+/**
+ * Attest the sentinel's write-drop directory listing (name + content SHA-256) at the next host seq. The sentinel's first
+ * listing enters `state.mints` under a handle the script never sees, so the round's `mintKinds` carry the kind.
+ */
+export function listFsSentinel(
+  state: RoundState,
+  rec: FsSentinelRecord,
+): Result<FsDropListing, FsNotListed> {
+  if (rec.access === 'pre_planted_read_only') return err({ kind: 'read_only' })
   // Descriptor-pinned O_NOFOLLOW walk. A file past the registered slice bound is scanned for the nonce, its bytes never
   // retained.
   const dropDir =
     rec.mountedName === null
-      ? rec.hostDropDir
+      ? ok(rec.hostDropDir)
       : sentinelDropDirOf(state.fork.sentinels, rec.mountedName, rec.hostDropDir)
-  const tree = snapshotFsSentinelTree(dropDir, {
+  if (isErr(dropDir)) return dropDir
+  const tree = snapshotFsSentinelTree(dropDir.value, {
     maxCanonicalExpectedBytes: RUN_FS_BUDGETS.defaultSliceBytes,
     nonce: rec.nonce,
     inUserns: walkInRootlessUserns,
   })
-  if (tree.kind === 'inconclusive') {
-    const why = `kovo.mint("fsSnapshot"): drop tree inconclusive (${tree.reason}); no snapshot recorded`
-    throw new ProveSandboxApiMisuseError(why, FS_SENTINEL_USAGE, 'fs_sentinel_unavailable')
-  }
+  if (tree.kind === 'inconclusive')
+    switch (tree.reason) {
+      case 'entry_ceiling_exceeded':
+        return err({ kind: 'too_many_entries' })
+      case 'depth_ceiling_exceeded':
+        return err({ kind: 'too_deep' })
+      default:
+        return assertNever(tree, 'FsSentinelTreeSnapshot')
+    }
   // The host lists one dir many times a round: an entry that did not change shares the bytes already retained for it.
   const held = new Map(rec.snapshots.at(-1)?.entries.map(e => [e.name, e]))
   const entries = tree.entries.map(e => {
@@ -341,7 +397,7 @@ export function snapshotFsSentinel(
     state.mints.set(handle, { handle, kind: 'fsSnapshot', plaintext: handle })
   }
   rec.snapshots.push(snap)
-  return Object.freeze({ seq: snap.seq, entries: entries.length })
+  return ok(snap)
 }
 
 /**

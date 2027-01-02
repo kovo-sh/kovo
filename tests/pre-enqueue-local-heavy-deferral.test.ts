@@ -17,6 +17,7 @@ import {
   localHeavyDeferral,
   runKernelFastGuard,
 } from '../scripts/lib/pre-enqueue-static-ratchets.mts'
+import { noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
 import { memoCheckMergedTree } from '../scripts/lib/pre-enqueue-tree-memo.mts'
 
 const PARKED_POOL = JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 'kovo-worker-1'] })
@@ -71,7 +72,12 @@ test('memoCheckMergedTree on a parked host: no tree check, no static ratchets, i
     deferredBuild,
     selection,
   })
-  const deps = { git: () => ({ code: 0, stdout: '' }), env: hostEnv(), tests: [] }
+  const deps = {
+    git: () => ({ code: 0, stdout: '' }),
+    env: hostEnv(),
+    tests: [],
+    cpuLimitOf: noCpuLimit,
+  }
   const r = memoCheckMergedTree(
     '/wt',
     { main: 'a'.repeat(40), changedFiles: [] },

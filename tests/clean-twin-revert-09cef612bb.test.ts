@@ -12,14 +12,17 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_REVERT_09CEF612BB_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-revert-09cef612bb.mts'
 import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { refusedProber } from './helpers/composite-owner-planted.ts'
 
 const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
 const byId = (id: string): CorpusCase => corpus.find(c => c.id === id)!
 const TP_ID = 'r305-nonsql-s2c-envelope-leaf-r2-b75169ae5831-tp'
-const pin = byId('r305-revert-09cef612bb-ok-false-named-record-anon-served-fp')
+const recorded = byId('r305-revert-09cef612bb-ok-false-named-record-anon-served-fp')
+/** The pin with the prober refused a sibling, so nothing but the anonymous answer keeps it from confirming. */
+const pin = refusedProber(recorded)
 
 test('FP pin: a record beside ok:false in an anonymous 200 rejects; without the record it confirms', () => {
-  assert.equal(replayCase(pin).confirmed, false)
+  for (const c of [recorded, pin]) assert.equal(replayCase(c).confirmed, false)
   const refused = {
     ...pin,
     exchanges: pin.exchanges.map(x =>

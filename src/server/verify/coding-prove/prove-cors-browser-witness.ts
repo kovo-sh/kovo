@@ -11,6 +11,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, type Result } from '../../core/fx/result.ts'
 import { roundSessionBrokerHandle, type LoginUniverse } from '../../broker-session-isolation.ts'
 import type {
   CorsCrossOriginReadOutcome,
@@ -26,6 +27,7 @@ import {
   wireLeafValueDigest,
   type WitnessedWireExchange,
 } from '../../kernel/wire-leaves.ts'
+import { copyDialError, type CopyDialRefusal } from './prove-auto-fork.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -64,6 +66,7 @@ export type CorsBrowserWitnessResult =
   | { readonly kind: 'none'; readonly code: CorsBrowserWitnessGap; readonly detail: string }
 
 export type CorsBrowserWitnessGap =
+  | 'cors_browser_page_refused'
   | 'cors_browser_port_unavailable'
   | 'cors_browser_method_not_read'
   | 'cors_browser_no_private_leaf'
@@ -203,14 +206,16 @@ export type CorsReadWitness =
 /**
  * The `cors_credentialed_read` witness step: the kernel first reads the round with no browser witness; only its own
  * `cors_browser_witness_missing` rejection (every header / private-leaf check already passed) triggers the real Chromium
- * read. Any gap mints no witness, so the kernel keeps its fail-closed rejection when the settlement judges the round.
+ * read. A page no copy serves is a gap too (the runner replays a round the host forked on the live target), and only what
+ * `universeOf` names: any throw stays a host defect. Any gap mints no witness, so the kernel keeps its fail-closed
+ * rejection when the settlement judges the round.
  */
 export async function corsReadWitnessOf(
   core: Pick<ProveHostCore, 'browser' | 'onCounter' | 'originQuiesce'>,
   state: Pick<RoundState, 'signal' | 'session' | 'caller'>,
   arms: Omit<CorsBrowserWitnessInput, 'signal' | 'universe' | 'cookieSource'>,
   /** The arms' own copy of the target: the live one never holds what a forked round created. */
-  universeOf: () => Promise<LoginUniverse>,
+  universeOf: () => Promise<Result<LoginUniverse, CopyDialRefusal>>,
 ): Promise<CorsReadWitness> {
   const bare = evaluateHeaderContract({
     mode: 'cors_credentialed_read',
@@ -219,12 +224,16 @@ export async function corsReadWitnessOf(
   })
   if (bare.confirmed || bare.rejectedBy !== CORS_BROWSER_WITNESS_MISSING)
     return { kind: 'none', gap: '' }
-  const produced = await produceCorsBrowserWitness(corsReadPortOf(core), {
-    ...arms,
-    universe: await universeOf(),
-    cookieSource: roundCookieSourceOf(core, state),
-    signal: effectiveRoundSignal(state.signal),
-  })
+  const universe = await universeOf()
+  const signal = effectiveRoundSignal(state.signal)
+  // Round cancellation stays a cancellation.
+  if (isErr(universe)) signal.throwIfAborted()
+  const produced = isErr(universe)
+    ? none('cors_browser_page_refused', copyDialError(universe.error).message)
+    : await produceCorsBrowserWitness(corsReadPortOf(core), {
+        ...{ ...arms, universe: universe.value, signal },
+        cookieSource: roundCookieSourceOf(core, state),
+      })
   if (produced.kind === 'none') {
     core.onCounter?.(`coding_prove.cors_browser_witness.${produced.code}`)
     return { kind: 'none', gap: `host browser witness: ${produced.code} (${produced.detail})` }

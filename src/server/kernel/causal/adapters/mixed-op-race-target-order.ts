@@ -70,6 +70,8 @@ interface SlotAtom {
   readonly at: string
   readonly value: string
   readonly names: boolean
+  /** It sits in the request target (path or query), not in the body. */
+  readonly inTarget: boolean
 }
 interface SentCookie {
   readonly name: string
@@ -175,11 +177,13 @@ function raceOperation(
           at: JSON.stringify([carrier, valueType]),
           value: fold(exact),
           names: valueType !== 'json_literal' && valueType !== 'graphql_document',
+          inTarget: carrier.plane === 'path' || carrier.plane === 'query',
         }))
       : [fact.pathAndQuery, body ?? ''].map((t, i) => ({
           at: `raw:${i}`,
           value: fold(t),
           names: false,
+          inTarget: i === 0,
         }))
   atoms.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
   const headers = shapingHeaders(arm, fold)
@@ -973,6 +977,26 @@ function slotNeverFirst(burst: readonly RaceOperation[], relations: readonly Ren
 }
 
 /**
+ * The twin hands one burst slot's own target to another slot: `buy(0), transfer(1)` is no `transfer(0), buy(1)`, so that
+ * twin never shows `transfer(1)` going first. An object every burst slot targets tells none of them apart (a fresh team
+ * may take the id of the burst's shift). Only the path and query count: a client may number its bodies in send order.
+ * Read only when no setup served a value the runs send: else every renamed value is proven fresh ({@link freshSlot}), and
+ * order 6 of a twin is not booking 6 of the burst, though two tables count alike.
+ */
+function tradesTargets(burst: readonly RaceOperation[], { ops }: Renaming): boolean {
+  const targets = burst.map(
+    o => new Set(o.atoms.flatMap(a => (a.inTarget && a.names ? [a.value] : []))),
+  )
+  const isOneSlots = (v: string) => targets.some(t => t.has(v)) && !targets.every(t => t.has(v))
+  return ops.some(([b, t]) =>
+    b.atoms.some((x, i) => {
+      const y = t.atoms[i]!
+      return x.inTarget && x.value !== y.value && isOneSlots(y.value)
+    }),
+  )
+}
+
+/**
  * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets (path,
  * query or body values), those are distinct operations too: every twin must send the burst's own targets, and each
  * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A twin on its own
@@ -1021,6 +1045,7 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
       const sent = new Set([...burst, ...twins[i]!].flatMap(o => o.atoms.map(a => a.value)))
       return values.some(([, v]) => sent.has(v))
     }
+    if (relations.some((known, i) => !served(i) && tradesTargets(burst, known))) return true
     if (relations.some(({ to }, i) => served(i) && ![...to].every(([x, y]) => isFresh(i, x, y))))
       return true
     return diverge(relations, served) || slotNeverFirst(burst, relations)

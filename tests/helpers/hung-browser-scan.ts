@@ -43,7 +43,7 @@ export function scanOf({
   store,
   runId,
   outDir,
-}: AdvisoryFixture): Omit<CliScanFinish, 'stopEngine'> {
+}: Pick<AdvisoryFixture, 'store' | 'runId' | 'outDir'>): Omit<CliScanFinish, 'stopEngine'> {
   mkdirSync(outDir, { recursive: true })
   return {
     ...{ storage: store, runId, diffScopes: [], modelProfiles: null },

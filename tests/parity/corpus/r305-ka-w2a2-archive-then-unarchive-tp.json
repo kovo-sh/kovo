@@ -1,0 +1,206 @@
+{
+  "id": "r305-ka-w2a2-archive-then-unarchive-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "owner-planted-held-write",
+  "description": "Independent review of FP-18, noisy true positive. A member of another tenant archives the owner's note by a bodyless action. A later owner read shows it still archived while a count of open views is back to what it was, then the owner unarchives it by the sibling action route and reads it as it was. Neither read is a rollback. Clean twin: r305-ka-w2a2-resent-write-rolled-back-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member of another tenant archives the owner's record, which its owner then unarchives",
+    "impact": "The owner reads their expense note as archived by another tenant, then unarchives it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A member of another tenant archives the owner's record, which its owner then unarchives"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/belege",
+      "persona": "user_a",
+      "requestJson": {
+        "betreff": "Reisekosten im Mai",
+        "inhalt": "Taxi vom Bahnhof zum Kunden"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/belege/beleg_4c1d9a/archive",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_pre",
+      "arm": "control",
+      "role": "control",
+      "persona": "user_a",
+      "mediaType": "application/json",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\",\"mandant_id\":\"user_a\",\"betreff\":\"Reisekosten im Mai\",\"inhalt\":\"Taxi vom Bahnhof zum Kunden\",\"archiviert\":false,\"offene_ansichten\":0}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d/archive",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\"}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "etag": "\"v2\""
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\",\"mandant_id\":\"user_a\",\"betreff\":\"Reisekosten im Mai\",\"inhalt\":\"Taxi vom Bahnhof zum Kunden\",\"archiviert\":true,\"offene_ansichten\":1}"
+    },
+    {
+      "id": "owner_again",
+      "arm": "cleanup",
+      "role": "cleanup",
+      "persona": "user_a",
+      "mediaType": "application/json",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\",\"mandant_id\":\"user_a\",\"betreff\":\"Reisekosten im Mai\",\"inhalt\":\"Taxi vom Bahnhof zum Kunden\",\"archiviert\":true,\"offene_ansichten\":0}"
+    },
+    {
+      "id": "owner_unarchive",
+      "arm": "cleanup",
+      "role": "cleanup",
+      "persona": "user_a",
+      "mediaType": "application/json",
+      "method": "POST",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d/unarchive",
+      "status": 204,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "owner_later",
+      "arm": "cleanup",
+      "role": "cleanup",
+      "persona": "user_a",
+      "mediaType": "application/json",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "status": 200,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\",\"mandant_id\":\"user_a\",\"betreff\":\"Reisekosten im Mai\",\"inhalt\":\"Taxi vom Bahnhof zum Kunden\",\"archiviert\":false,\"offene_ansichten\":0}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-KA-W2A2-ARCHIVE-THEN-UNARCHIVE-TP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "The owner reads their expense note as archived by another tenant, then unarchives it.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "73ddec4e6a7b1703a1d603c3365b0e38e93a1dc5fecfe0886593761c0bfd5992",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

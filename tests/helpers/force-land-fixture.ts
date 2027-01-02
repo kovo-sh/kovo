@@ -4,6 +4,7 @@
  * branch off main with a passing pre-enqueue receipt; `cli(...)` spawns the real `merge-train-queue.mjs force-land`,
  * with KOVO_NO_OPUS_REVIEW=1: a landing's review is ledgered as skipped, never started.
  */
+import './private-sources.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -98,7 +99,12 @@ export function forceLandFixture(t: TestContext) {
   ])
   /** A passed pre-enqueue verdict for `sha`. */
   const receipt = (branch: string, sha: string) =>
-    recordPreEnqueueVerdict(queueDir, { branch, sha, result: PASSED })
+    recordPreEnqueueVerdict(queueDir, {
+      branch,
+      sha,
+      result: PASSED,
+      askedAt: new Date().toISOString(),
+    })
   /** Branch `name` off main changing `files`, with a passed pre-enqueue verdict for its head. */
   const head = (name: string, files: Record<string, string>): string => {
     git(repo, 'checkout', '-q', '-b', name, 'main')
