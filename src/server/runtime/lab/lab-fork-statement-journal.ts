@@ -11,6 +11,8 @@
  *     journaled only on its `ERROR` / `FATAL` / `PANIC` row, in the `query` column (the client's top-level statement;
  *     a nested query rides `internal_query`, never read) -> `failed`. A prepared execute's bound values ride `detail`
  *     (`parameters: $1 = '...'`) and never join its `sql`: a bound value is data the server never parsed as SQL.
+ *     Severities and message prefixes are read in the server's untranslated words (the clone's argv pins
+ *     `lc_messages=C`); a row in any other language makes the whole read `unattested`, never a read without it.
  *     A superuser session may `SET log_statement = 'none'` (the role fence, `lab-fork-pg-flags.ts`, binds every other
  *     role to the clone's argv), so ANY record a superuser role wrote makes the read `unattested`: the caller keeps the
  *     wire tap for that server.
@@ -94,6 +96,13 @@ const PG_STATEMENT_LOCATIONS: readonly (readonly [string, ForkStatementKind, str
 // @syntactic-regex: wire-grammar PostgreSQL csvlog `error_severity` column values — never a semantic classification
 const PG_ERROR_SEVERITIES = new Set(['ERROR', 'FATAL', 'PANIC'])
 
+/** Every other untranslated severity a row may carry; only a `LOG` row is ever a statement. */
+// @syntactic-regex: wire-grammar PostgreSQL csvlog `error_severity` column values — never a semantic classification
+const PG_NOTICE_SEVERITIES = new Set(['DEBUG', 'INFO', 'NOTICE', 'WARNING'])
+
+/** The one other row the statement loggers' functions write (`log_duration`, `log_min_duration_statement`). */
+const PG_DURATION_PREFIX = 'duration: '
+
 /** RFC 4180 records of a `csvlog` file; `rest` is an unterminated last record (`''` when the file ends cleanly). */
 function csvRecords(text: string): { readonly records: string[][]; readonly rest: string } {
   const records: string[][] = []
@@ -122,7 +131,7 @@ function csvRecords(text: string): { readonly records: string[][]; readonly rest
   return { records, rest: text.slice(start) }
 }
 
-/** The statement a `csvlog` row attests, `null` for any other row, or `unattested` for a location-less statement. */
+/** The statement a `csvlog` row attests, `null` for any other row, or `unattested` for one that may hide a statement. */
 function pgStatementOf(
   row: readonly string[],
   record: number,
@@ -139,7 +148,8 @@ function pgStatementOf(
     if (location === '') return { unattested: 'csvlog_location_absent' }
     return { record, session, at, kind: 'failed', sql }
   }
-  if (severity !== 'LOG') return null
+  if (PG_NOTICE_SEVERITIES.has(severity)) return null
+  if (severity !== 'LOG') return { unattested: 'csvlog_severity_unreadable' }
   for (const [where, kind, prefix] of PG_STATEMENT_LOCATIONS) {
     if (!message.startsWith(prefix)) continue
     if (location === '') return { unattested: 'csvlog_location_absent' }
@@ -149,6 +159,12 @@ function pgStatementOf(
     if (sql === null) return { unattested: 'csvlog_execute_unreadable' }
     return { record, session, at, kind, sql }
   }
+  // The statement logger wrote this row, in words the reader does not know (a translated `statement: `).
+  if (
+    PG_STATEMENT_LOCATIONS.some(([where]) => location.startsWith(where)) &&
+    !message.startsWith(PG_DURATION_PREFIX)
+  )
+    return { unattested: 'csvlog_message_unreadable' }
   return null
 }
 

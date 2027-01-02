@@ -71,6 +71,7 @@ export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRo
   return {
     kind: 'bound',
     witnesses: filter => ledger.witnesses(filter),
+    vetoWitnesses: () => [],
     dispatchOrderOf: ex => ledger.dispatchOrderOf(ex),
     sameOriginExchanges: origin => ledger.sameOriginExchanges(origin),
   }
@@ -91,7 +92,8 @@ function withCanonicalVetoes(
 
 /**
  * The role witnesses of one proof round's own fork: every credited denial was refused on that fork
- * (`LiveRoleDenialLedger.forks`). The live target still vetoes ({@link withCanonicalVetoes}).
+ * (`LiveRoleDenialLedger.forks`). The live target still vetoes, by its denials (`vetoWitnesses`) and its transcript
+ * ({@link withCanonicalVetoes}).
  */
 export function createForkRoleWitnessPort(
   ledger: LiveRoleDenialLedger | null,
@@ -102,15 +104,17 @@ export function createForkRoleWitnessPort(
     open: forkId => {
       const fork = ledger.forks.open(forkId)
       return {
-        witnesses: createRoleWitnessPort({
+        witnesses: {
+          kind: 'bound',
           witnesses: filter => fork.witnesses(filter),
+          vetoWitnesses: filter => ledger.witnesses(filter),
           dispatchOrderOf: ex => fork.dispatchOrderOf(ex),
           sameOriginExchanges: origin =>
             withCanonicalVetoes(
               fork.sameOriginExchanges(origin),
               ledger.sameOriginExchanges(origin),
             ),
-        }),
+        },
         close: () => ledger.forks.close(forkId),
       }
     },

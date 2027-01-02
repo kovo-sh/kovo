@@ -22,7 +22,7 @@ import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracl
 export const SESSION_PROMPT_TOKEN_CEILINGS: Readonly<Record<SwarmSessionKind, number>> = {
   root: 3638,
   child_auditor: 564,
-  child_prover: 2255,
+  child_prover: 2267,
 }
 
 /** Any runtime renders the same run-invariant head: one synthetic origin, persona and the full oracle registry. */

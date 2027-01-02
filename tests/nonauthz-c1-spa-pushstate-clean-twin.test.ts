@@ -229,11 +229,23 @@ describe('plain replay of a client-routed probe (page model)', () => {
     assert.deepEqual(replays, [])
   })
 
-  it('an input in the path: even a silent recorded control of the plain path is another page to the kernel', async () => {
+  it('an input in one path segment: a silent recorded control of the plain path is the same page', async () => {
     const shape = { path: (p: string) => `/app/view/${p}`, routed: same }
-    const { verdict } = await round({ ...shape, control: '/app/view/plain' })
-    assert.deepEqual(verdict, [false, 'clean_twin_not_same_page'])
+    const { out } = await round({ ...shape, control: '/app/view/plain' })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
+
+  for (const [label, path, control] of [
+    ['another route prefix', (p: string) => `/app/admin/${p}`, '/app/public/plain'],
+    ['another segment count', (p: string) => `/app/view/${p}/extra`, '/app/view/plain'],
+    ['another segment changed too', (p: string) => `/app/view/${p}/edit`, '/app/view/plain/show'],
+    ['another query', (p: string) => `/app/view/${p}?tab=all`, '/app/view/plain?tab=one'],
+  ] as const) {
+    it(`an input in the path: a control on ${label} is another page to the kernel (0 FP)`, async () => {
+      const { verdict } = await round({ path, routed: same, control })
+      assert.deepEqual(verdict, [false, 'clean_twin_not_same_page'])
+    })
+  }
 
   it('a control the script recorded keeps the slot, and no replay is opened', async () => {
     const { out, visits } = await round({ ...byHistory, control: '/app/old?tab=all&q=mine' })

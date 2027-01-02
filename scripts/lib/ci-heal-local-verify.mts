@@ -230,8 +230,14 @@ function runHeadReady(
 export const CI_ONLY_RERUNS = 3
 /** Wall budget of one merge-gate re-run of <= MAX_LOCAL_VERIFY_FILES files (run-fast-tests caps each file itself). */
 export const CI_ONLY_RERUN_TIMEOUT_MS = 15 * 60_000
-/** The merge gate's own fast-test runner invocation (worker-gate.sh FAST_CMD), scoped to the failing files. */
+/**
+ * The merge gate's own fast-test runner invocation (worker-gate.sh FAST_CMD), scoped to the failing files. As in CI, a case
+ * that skips for want of a browser fails: its skip on a worker without one must not count as a pass of what CI ran.
+ */
 export const GATE_RUNNER = [
+  'env',
+  'KOVO_REQUIRE_BROWSER_TESTS=1',
+  'bash',
   'scripts/run-fast-tests.sh',
   '--suites-only',
   '--quarantine',
@@ -553,7 +559,7 @@ function rerunAtRunHead<R>(
   nodeSelector: string,
 ): R {
   const argv = onPinnedNode(
-    ['bash', ...GATE_RUNNER, '--json', ...files.flatMap(f => ['--file', f])],
+    [...GATE_RUNNER, '--json', ...files.flatMap(f => ['--file', f])],
     nodeSelector,
   )
   const reruns = []

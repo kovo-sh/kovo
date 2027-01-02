@@ -207,17 +207,20 @@ export class SignedInSession {
   readonly #keptAt = new Map<string, string>()
   /** The origins that a sign-in's one bearer is for, although the page did not send it there. */
   readonly #bearerIsFor: readonly string[]
+  /** The sign-in left no cookie: its bearer is the session, whatever cookies the open page gets later. */
+  readonly #bearerAlone: boolean
 
   constructor(from: SignedInBrowser, held: HeldSession) {
     this.#from = from
-    const { bearers, exchanges } = held
+    const { bearers, cookies, exchanges } = held
     const { primary } = bearers
+    this.#bearerAlone = cookies.length === 0
     this.#bearerIsFor =
       primary === null ? [] : originsOfBearer(primary, from.allowlist, exchanges, from.gateway)
     this.#issued = new OpenPageIssuedCookies(exchanges)
     // From here on the answers of the sign-in are not needed any more.
     this.#held = { ...held, exchanges: [] }
-    this.#noteWhereKept(bearers.byOrigin, this.#places(held.cookies, held.stored.tokens))
+    this.#noteWhereKept(bearers.byOrigin, this.#places(cookies, held.stored.tokens))
   }
 
   /** The tokens of the session as it was read last. */
@@ -248,7 +251,7 @@ export class SignedInSession {
     const picked = selectLoginWireTruthBearers(targetOrigin, sent, stored.tokens)
     const { primary } = picked
     const byOrigin = new Map(picked.byOrigin)
-    if (primary !== null && cookies.length === 0)
+    if (primary !== null && (this.#bearerAlone || cookies.length === 0))
       for (const origin of this.#bearerIsFor)
         if (!byOrigin.has(origin)) byOrigin.set(origin, primary)
     const bearers = withGatewayBearer(this.#from, { primary, byOrigin }, stored)

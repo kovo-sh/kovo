@@ -15,6 +15,7 @@ import type {
   ProveHostCore,
 } from './prove-host-core.ts'
 import type { MintedBearerProvenance } from './prove-auth-jar-bearer.ts'
+import { isJarAccountPersona } from './persona-aliases.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
 import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
@@ -342,13 +343,17 @@ export function hostPersonaSessionSend(
       new URL(req.url, session.headerOrigin).origin === session.headerOrigin
     const isolated = session.rides.kind === 'carrier_isolated'
     // Named as host-sent: a proof round admits a run-observed bearer only when the host put it there.
-    const signedIn = session.headers.get('authorization')
+    // A jar holds one credential header, whatever its name (`JarBearerHeaderSpec`).
+    const sent = isJarAccountPersona(persona)
+      ? [...session.headers.values()]
+      : [session.headers.get('authorization')]
+    const signedIn = onOrigin ? sent.filter(value => value !== undefined) : []
     const carry = isolated || (onOrigin && session.headers.size > 0)
     const hop = {
       ...req,
       ...(carry ? { headers: carriedHeaders(req, session, onOrigin) } : {}),
-      ...(signedIn !== undefined && onOrigin
-        ? { hostVaultSecrets: [...(req.hostVaultSecrets ?? []), signedIn] }
+      ...(signedIn.length > 0
+        ? { hostVaultSecrets: [...(req.hostVaultSecrets ?? []), ...signedIn] }
         : {}),
       ...(isolated ? { disableAutoReauth: true } : {}),
       session: session.jarKey,

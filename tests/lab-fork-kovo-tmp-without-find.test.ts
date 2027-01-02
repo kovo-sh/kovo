@@ -9,12 +9,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { sqliteFiles } from './helpers/sqlite-archives.ts'
+import { searchExited, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 const APP = 'kovo-lab-app-0011aabbcc'
 const DB = 'kovo-lab-db-0011aabbcc'
@@ -50,14 +49,17 @@ async function forkDiscovery(t: TestContext, app: AppService) {
     [DB]: ['POSTGRES_USER=app', 'POSTGRES_PASSWORD=lab-app-pw', 'POSTGRES_DB=appdb'],
   }
   const tmpfs = { [APP]: bootedTmpfs('app', writableTmpfs), [DB]: bootedTmpfs('db', []) }
-  const admitted = (argv: readonly string[]): void => {
+  /** The program of the app's image that `argv` is to run: it ships none. */
+  const missing = (argv: readonly string[]): string | null => {
     assertSandboxRuleArgv(argv, 'lab')
-    if (argv[0] === 'exec' && argv.includes(APP))
-      throw new EngineArgvExitError(`exec: "${argv[2]}": not found in $PATH`, 127, '')
+    return argv[0] === 'exec' && argv.includes(APP)
+      ? `exec: "${argv[2]}": not found in $PATH`
+      : null
   }
   const exec: DbPlantExecutor = {
     run: async argv => {
-      admitted(argv)
+      const gone = missing(argv)
+      if (gone !== null) throw new Error(gone)
       if (argv[0] === 'ps') return `${APP} \n${DB} \n`
       const id = argv.at(-1) === APP ? APP : DB
       if (argv[0] === 'inspect')
@@ -67,8 +69,8 @@ async function forkDiscovery(t: TestContext, app: AppService) {
     },
     // No container of this lab holds a SQLite file.
     listSqliteFiles: async (query, signal) => {
-      admitted(query.argv)
-      return sqliteFiles([])(query, signal)
+      const gone = missing(query.argv)
+      return gone === null ? sqliteFiles([])(query, signal) : searchExited(127, gone)
     },
     readSession: HERMETIC_READS,
   }

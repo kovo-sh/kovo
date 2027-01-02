@@ -186,9 +186,9 @@ export interface CrawlerReport {
   }
   fixture: {
     projectId: string
-    subdomainsTotal: number
-    subdomainsApproved: number
-    subdomainsUnapproved: number
+    hostsTotal: number
+    hostsApproved: number
+    hostsUnapproved: number
     reposCount: number
     personasCount: number
     runs: Record<string, string>

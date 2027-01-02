@@ -7,11 +7,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { candidateConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { realPath, sqliteFiles } from './helpers/sqlite-archives.ts'
+import { realPath, searchExited, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 interface App {
   readonly env?: Readonly<Record<string, string>>
@@ -28,19 +27,22 @@ interface App {
 async function discovered(t: TestContext, app: App) {
   const { env = {}, files, tmpfs = [], image, workdir = '/srv', kovoTmpfs } = app
   t.mock.method(console, 'warn', () => undefined)
-  const admitted = (argv: readonly string[]): void => {
+  /** The program that `argv` is to run, when the image ships none. */
+  const missing = (argv: readonly string[]): string | null => {
     assertSandboxRuleArgv(argv, 'lab')
-    if (argv[0] === 'exec' && image === 'without_find')
-      throw new EngineArgvExitError(`exec: "${argv[2]}": not found in $PATH`, 127, '')
+    return argv[0] === 'exec' && image === 'without_find'
+      ? `exec: "${argv[2]}": not found in $PATH`
+      : null
   }
   const exec: DbPlantExecutor = {
     run: async argv => {
-      admitted(argv)
+      const gone = missing(argv)
+      if (gone !== null) throw new Error(gone)
       return realPath(argv) ?? assert.fail(argv.join(' '))
     },
     listSqliteFiles: async (query, on) => {
-      admitted(query.argv)
-      return sqliteFiles(files)(query, on)
+      const gone = missing(query.argv)
+      return gone === null ? sqliteFiles(files)(query, on) : searchExited(127, gone)
     },
     readSession: HERMETIC_READS,
   }

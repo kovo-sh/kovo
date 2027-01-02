@@ -33,6 +33,7 @@
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { pageOfHttpUrl } from '../../support/browser-page-route.ts'
+import { isPathInputTwin } from '../../support/browser-path-input-twin.ts'
 import { bindEvidence } from '../../support/evidence-binding.ts'
 import { sealedPersonaSession, sharesSealedLineage } from '../../support/evidence-binding-types.ts'
 import {
@@ -118,8 +119,14 @@ const pageOf = (arm: CustodyArm) =>
  * The clean twin renders the probe's page: one origin (bound, `bindEvidence`), one HTTP method and one `pageRoute`
  * (the `:id` fold extended to an id segment with a literal extension: `/f/<uuidA>.svg` and `/f/<uuidB>.svg` are one
  * page; `.svg` vs `.png`, or another directory, are not). An unparseable or non-origin-form target fails closed.
+ * An input in the path itself is one page too when the server sent one document for both values (`isPathInputTwin`).
  */
-function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
+function samePageRoute(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm,
+  nonce: string,
+): boolean {
   const a = pageOf(probe)
   const b = pageOf(twin)
   if (a === null || b === null) return false
@@ -132,7 +139,7 @@ function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
     bindEvidence([origin]).bound &&
     probe.fact.method === twin.fact.method &&
     a.origin === b.origin &&
-    a.pathTemplate === b.pathTemplate
+    (a.pathTemplate === b.pathTemplate || isPathInputTwin(p.view, probe, twin, nonce))
   )
 }
 
@@ -679,7 +686,7 @@ function evaluateBrowserSinkEffect(
   const delivery = deliveryGate(p, probe, twin, write, c)
   if (delivery !== null) return delivery
   // Judged last, so this reason names a round whose every other seal held: only the twin's page is unproven.
-  if (!samePageRoute(probe, twin))
+  if (!samePageRoute(p, probe, twin, nonce))
     return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
   return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
 }

@@ -19,6 +19,7 @@ import {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import type { ReadbackReplay } from '../src/server/verify/coding-prove/prove-anti-abuse-readback-control.ts'
 import {
   prepareAntiAbuseParity,
@@ -217,7 +218,7 @@ function recordingReplay(
     const recorded = { ...src, exchangeId, seq: i + 1, requestHeaders, status: answer.status }
     r.exchanges.push({ ...r.exchanges[i - 1]!, ...recorded, roleTag: undefined } as never)
     recordHostOrder(r.state, exchangeId, 2 * i + 1, 2 * i + 2)
-    return recorded
+    return ok(recorded)
   }
 }
 

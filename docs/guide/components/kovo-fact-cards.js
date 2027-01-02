@@ -219,10 +219,10 @@ const pair   = kovo.mint('booleanPair', { baseValue: 'active' })`,
       'Records whether each test ran on its own private copy of the app or on a shared one, plus whether sensors stayed complete.',
     pills: ['Private copy', 'Shared app', 'Complete sensors'],
     detailLead:
-      'Every recorded snapshot carries an environment stamp so the kernel knows whether a single round is sufficient (private copy) or whether a second independent round is required (shared or live app).',
+      'Every recorded snapshot carries an environment stamp so the kernel knows whether a single round is sufficient (private copy) or whether a second independent round is required (shared app).',
     bullets: [
       '<strong>Private copy:</strong> The app and its data, copied for this test alone in Docker or from a VM snapshot; usually confirms Tier 1 in one round.',
-      '<strong>Shared app:</strong> The lab of an install with <code>kovo setup</code>, a live app, or one Kovo cannot copy; enforces a second independent confirmation round and strict tainted-state checks.',
+      '<strong>Shared app:</strong> The lab of an install with <code>kovo setup</code>, or a local app that Kovo cannot copy; enforces a second independent confirmation round and strict tainted-state checks.',
       '<strong>Sensor completeness:</strong> If any database or callback sensor dropped mid-round, the stamp marks it incomplete and fails closed.',
     ],
     exampleTitle: 'Example: Environment isolation stamp',

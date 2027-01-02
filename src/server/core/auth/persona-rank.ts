@@ -110,6 +110,9 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
  *      was denied on a route A never visited) never demotes A — only a direct A-denied / B-allowed pair (2) does;
  *   4. an undeclared side (never vetoes nor promotes by name): every operation B was witnessed exclusively allowed on,
  *      A was witnessed allowed on too (an unprobed horizontal capability of B never lets A dominate it).
+ * `vetoWitnesses` were seen in another universe than the one being judged (the live target's, for a round on its own fork).
+ * They only subtract: they count as reverse witnesses (2) and as operations to cover (4), never as the forward evidence of
+ * (1) or the `403` backing of (2), and an allow of A seen there never covers a credited one of B.
  * Only REAL denial witnesses order ({@link isDenialWitness}): a pair whose member side is a 2xx observed no denial, so it
  * can never cancel a real asymmetric denial pair via the (2) veto.
  */
@@ -118,6 +121,8 @@ export function createPersonaRankPort(input: {
   /** The persona's configured role label as written (`null`: none); only splits a flat elevated ladder tier. */
   readonly rawRoleOf: (persona: string) => string | null
   readonly witnesses: readonly PersonaDenialWitness[]
+  /** Denials of another universe, which may only veto (`[]`: none). */
+  readonly vetoWitnesses: readonly PersonaDenialWitness[]
 }): PersonaRankPort {
   const pairKey = (tenant: string | null, a: string, b: string): string =>
     JSON.stringify([norm(tenant), norm(a), norm(b)])
@@ -125,22 +130,28 @@ export function createPersonaRankPort(input: {
     JSON.stringify([norm(w.origin), w.method.trim().toUpperCase(), w.pathAndQuery])
   const holderKey = (tenant: string | null, persona: string): string =>
     JSON.stringify([norm(tenant), norm(persona)])
-  const witnessed = new Set<string>(),
-    hard = new Set<string>(),
-    forbidden = new Set<string>()
-  /** Operations a persona was witnessed allowed on (as the 2xx side), keyed by tenant + persona. */
-  const allowedOps = new Map<string, Set<string>>()
-  for (const w of input.witnesses.filter(isDenialWitness)) {
-    const owner = w.ownerExchange.persona,
-      member = w.memberExchange.persona
-    if (!owner || !member) continue
-    const key = pairKey(w.tenant, owner, member)
-    witnessed.add(key)
-    if (!isRedirectOnly(w)) hard.add(key)
-    if (w.memberExchange.status === 403) forbidden.add(key)
-    const k = holderKey(w.tenant, owner)
-    ;(allowedOps.get(k) ?? allowedOps.set(k, new Set()).get(k)!).add(opKey(w))
+  /** The pairs `witnesses` show, and the operations each persona was allowed on (2xx side) by tenant + persona. */
+  const indexOf = (witnesses: readonly PersonaDenialWitness[]) => {
+    const witnessed = new Set<string>(),
+      hard = new Set<string>(),
+      forbidden = new Set<string>()
+    const allowedOps = new Map<string, Set<string>>()
+    for (const w of witnesses.filter(isDenialWitness)) {
+      const owner = w.ownerExchange.persona,
+        member = w.memberExchange.persona
+      if (!owner || !member) continue
+      const key = pairKey(w.tenant, owner, member)
+      witnessed.add(key)
+      if (!isRedirectOnly(w)) hard.add(key)
+      if (w.memberExchange.status === 403) forbidden.add(key)
+      const k = holderKey(w.tenant, owner)
+      ;(allowedOps.get(k) ?? allowedOps.set(k, new Set()).get(k)!).add(opKey(w))
+    }
+    return { witnessed, hard, forbidden, allowedOps }
   }
+  const credited = indexOf(input.witnesses)
+  /** What may veto: the credited witnesses and the veto-only ones. */
+  const seen = indexOf([...input.witnesses, ...input.vetoWitnesses])
   /** Two configured role labels that are both present and distinct (case / whitespace folded). */
   const distinctLabels = (a: string, b: string): boolean => {
     const la = norm(input.rawRoleOf(a)),
@@ -160,23 +171,29 @@ export function createPersonaRankPort(input: {
     if (ra === rb && ra >= ADMIN_RANK && distinctLabels(a, b)) return null
     return ra > rb
   }
-  /** Rule 4: A covers B iff B has no witnessed exclusive allow A lacks (WF-11: unprobed never orders). */
-  const covers = (tenant: string | null, a: string, b: string): boolean => {
-    const mine = allowedOps.get(holderKey(tenant, a)) ?? new Set<string>()
-    return [...(allowedOps.get(holderKey(tenant, b)) ?? [])].every(op => mine.has(op))
-  }
+  /**
+   * Rule 4: A covers B iff B has no witnessed exclusive allow A lacks (WF-11: unprobed never orders). Judged on the
+   * credited witnesses alone too, so a veto-only allow of A never covers a credited one of B.
+   */
+  const covers = (tenant: string | null, a: string, b: string): boolean =>
+    [credited, seen].every(({ allowedOps }) => {
+      const mine = allowedOps.get(holderKey(tenant, a)) ?? new Set<string>()
+      return [...(allowedOps.get(holderKey(tenant, b)) ?? [])].every(op => mine.has(op))
+    })
   /** Rule 2: a reverse witness vetoes unless it is redirect-only against a declared, `403`-backed strict order. */
   const vetoed = (tenant: string | null, a: string, b: string): boolean => {
     const reverse = pairKey(tenant, b, a)
-    if (!witnessed.has(reverse)) return false
+    if (!seen.witnessed.has(reverse)) return false
     return (
-      hard.has(reverse) || declaredAbove(a, b) !== true || !forbidden.has(pairKey(tenant, a, b))
+      seen.hard.has(reverse) ||
+      declaredAbove(a, b) !== true ||
+      !credited.forbidden.has(pairKey(tenant, a, b))
     )
   }
   return {
     outranks: (persona, than, tenant) =>
       norm(persona) !== norm(than) &&
-      witnessed.has(pairKey(tenant, persona, than)) &&
+      credited.witnessed.has(pairKey(tenant, persona, than)) &&
       !vetoed(tenant, persona, than) &&
       (declaredAbove(persona, than) ?? covers(tenant, persona, than)),
   }

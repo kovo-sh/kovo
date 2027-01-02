@@ -1,8 +1,9 @@
 /**
  * Cloned working-tree walk (split from `github-repo-sync.ts`): strips symlinks, normalizes uid-10001
- * readable permissions, and indexes API schemas with redacted bounded previews.
+ * readable permissions, and indexes API schemas with their whole redacted text.
  * Every API schema is indexed (no count cap): the walk is bounded by the registered repo admission ceilings
- * (`DEFAULT_MAX_REPO_FILES` / `DEFAULT_MAX_REPO_DISK_BYTES`) and each preview by `maxFileBytes`.
+ * (`DEFAULT_MAX_REPO_FILES` / `DEFAULT_MAX_REPO_DISK_BYTES`) and each document by `maxFileBytes`.
+ * A document over that limit is reported as unreadable, never stored as a cut prefix that no longer parses.
  */
 import { chmodSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -84,6 +85,7 @@ export function walkClonedRepo(
       const isGraphql = /\.(?:graphql|gql)$/i.test(lowerBase)
 
       if (isSpecCandidate || isGraphql) {
+        // `maxFileBytes` bounds the redacted text in characters, so this byte check only avoids reading huge files.
         if (lstat.size > maxFileBytes * 2) {
           const kind = isGraphql
             ? 'schema'
@@ -101,11 +103,16 @@ export function walkClonedRepo(
             if (!isOpenApiDocument(doc)) continue
           }
           const { content, truncated } = redactThenTruncate(raw, secrets, maxFileBytes)
+          if (truncated) {
+            const kind = isGraphql ? 'schema' : 'OpenAPI document'
+            warnings.push(`Skipped oversized ${kind} ${relPath} (${lstat.size} bytes).`)
+            unreadableFiles.push({ path: relPath, reason: 'oversized' })
+            continue
+          }
           schemaFiles.push({
             path: relPath,
             category: isGraphql ? 'graphql' : 'openapi',
             size: lstat.size,
-            truncated,
             content,
           })
         } catch (err) {

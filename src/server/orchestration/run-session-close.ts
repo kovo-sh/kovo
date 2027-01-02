@@ -28,7 +28,7 @@ import {
 import { settleRunSessionLeads, type ReviewLeadSet } from './run-session-leads.ts'
 import {
   sessionOwnsRun,
-  stoppedAtSessionDeadline,
+  stoppedFromSession,
   supersededRevisionDetail,
 } from './run-revision-ownership.ts'
 import { isSqliteBusyError } from '../core/result/stage-result.ts'
@@ -280,20 +280,19 @@ const releasedOrAborted = (released: Promise<void>, signal: AbortSignal): Promis
   })
 
 /**
- * How the session stands to the run row it closes (`null`: it lost the run to an operator or a successor). The ONE
- * mandate of the close's lead settlement and its Phase 2: only a session standing here may retract or argue the run's
- * leads.
+ * How the session stands to the run row it closes (`null`: a resumable pause, another end, or a successor took the run).
+ * Only a session standing here may settle the run's leads. `stopped_early`, a stop before the deadline, settles them
+ * (no later session will) but argues none (`postLoopReviewMandateOf`).
  */
-type CloseStanding = 'owns_run' | 'stopped_at_deadline' | null
+type CloseStanding = 'owns_run' | 'stopped_at_deadline' | 'stopped_early' | null
 
 function closeStandingOf(
   { run, deadlineMs, graph }: Pick<RunSession, 'run' | 'deadlineMs' | 'graph'>,
   fresh: Pick<Run, 'status' | 'sessionEpoch'>,
 ): CloseStanding {
   if (sessionOwnsRun(run, fresh)) return 'owns_run'
-  return stoppedAtSessionDeadline(run, fresh, deadlineMs, graph.runtime.wallNow())
-    ? 'stopped_at_deadline'
-    : null
+  if (!stoppedFromSession(run, fresh)) return null
+  return graph.runtime.wallNow() >= deadlineMs ? 'stopped_at_deadline' : 'stopped_early'
 }
 
 /**
@@ -307,7 +306,8 @@ function closeStandingOf(
  *     not a turn source settled the run, so Phase 2 owns a fresh signal: the pass answers to its own registered wall
  *     (`resolveTier2JudgedWallMs`, at most `TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs`) and, once the run is being
  *     disposed, to the end of that drain window (`openDeadlineReviewSignal`).
- * An operator cancel before the deadline (the run row left `running`, or the run signal is already aborted), a pause, a revise or a scope edit has no mandate: the review stays skipped.
+ * An operator cancel before the deadline (the run row left `running`, or the run signal is already aborted), a pause, a revise or a scope edit has no mandate: the review stays skipped
+ * (a run stopped early still has its leads settled, `stopped_early`).
  * Neither has a budget pause: the resumed session reviews the leads once the run is really over.
  */
 export type PostLoopReviewMandate =
@@ -324,7 +324,8 @@ function postLoopReviewMandateOf(
   runStatus: LiveRunSessionClose['runStatus'],
   standing: CloseStanding,
 ): PostLoopReviewMandate | null {
-  if (standing === null || runStatus === 'budget_paused') return null
+  if (standing === null || standing === 'stopped_early' || runStatus === 'budget_paused')
+    return null
   const { signal, runtime } = session.graph
   // Past the deadline the outer stop is due at any moment, also for a run its turn source settled: never the raw signal.
   if (runtime.wallNow() >= session.deadlineMs)
@@ -658,10 +659,12 @@ export function closeRunSession(
   if (standing === null) return reviewAndFinalize(null)
   const history = session.tier2Stream.handOverHistory()
   const reading = history instanceof Promise ? history.then(takeOver) : takeOver(history)
-  // The run may have changed hands while the event loop turned.
-  return reading instanceof Promise
-    ? reading.then(async () => void (await reviewAndFinalize(standingNow())))
-    : reviewAndFinalize(standing)
+  if (!(reading instanceof Promise)) return reviewAndFinalize(standing)
+  return reading.then(async () => {
+    // The run may have changed hands while the event loop turned; an early stop stays one when the deadline passes.
+    const now = standingNow()
+    await reviewAndFinalize(now !== null && standing === 'stopped_early' ? standing : now)
+  })
 }
 
 /** Ends the session's worker. One that had already ended keeps its end and only gains the turn count. */

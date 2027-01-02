@@ -97,7 +97,6 @@ COPY --from=builder /app/packages/cli/src/runtime/qmp.mjs ./packages/cli/src/run
 COPY --from=builder /app/packages/cli/src/runtime/vm-artifacts.mjs /app/packages/cli/src/runtime/vm-manifests.mjs \
   /app/packages/cli/src/runtime/vm-download.mjs /app/packages/cli/src/runtime/vm-archive.mjs ./packages/cli/src/runtime/
 COPY --from=builder /app/packages/cli/assets/lab-ext ./packages/cli/assets/lab-ext
-COPY --from=builder /app/drizzle ./drizzle
 # Runtime asset resolved via src/server/runtime/app-paths.ts (KOVO_APP_ROOT): the worker wire protocol the
 # host worker backend references.
 COPY --from=builder /app/worker/protocol.ts ./worker/protocol.ts

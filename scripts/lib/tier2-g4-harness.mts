@@ -12,6 +12,7 @@ import { storedLeadOf } from '../../src/server/verify/leads/stored-lead-projecti
 import {
   runTier2JudgedPass,
   type AttorneyBrief,
+  type AttorneyInvocation,
   type AttorneyPort,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import type { ObservedDenialFact } from '../../src/server/verify/policy-corroboration/case-file.ts'
@@ -20,14 +21,16 @@ import type {
   PinnedRepo,
   SpanCitation,
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { SpanClaimCheck } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
   SealedEffectSource,
   ThinWireRefusalReason,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import {
-  CITATION_ROLES,
-  type RestrictionBasis,
+import * as reviewerReply from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import type {
+  CitationRole,
+  RestrictionBasis,
 } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { DefenseAttorneyLabel } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -44,7 +47,6 @@ import { NO_SOURCE_FACTS } from '../../tests/fixtures/c111-open-by-design/no-sou
 import type { G4Overlay } from './g4-note-overlay.mts'
 import type { G4Rate } from './g4-rate.mts'
 import type { G4Coverage } from './g4-wire-coverage.mts'
-import { SCRIPTED_SPAN_CLAIMS } from './scripted-span-claims.mts'
 
 /** What the pass and its scripted attorneys read of a case with a known answer. */
 export type StagedItem = Pick<G4Case, 'id' | 'app' | 'expected' | 'truthCitations'>
@@ -53,20 +55,23 @@ export type StagedItem = Pick<G4Case, 'id' | 'app' | 'expected' | 'truthCitation
 export type StagedAttorney<Item> = (caseOfLead: (leadId: string) => Item) => AttorneyPort
 export type G4Attorney = StagedAttorney<G4Case>
 
+/** What a scripted attorney says in the reply format of the `src` under test. */
+interface ScriptedReplies {
+  readonly convicted: (citations: readonly SpanCitation[]) => AttorneyInvocation
+  readonly acquitted: () => AttorneyInvocation
+  readonly portOf: (argue: AttorneyPort['argue']) => AttorneyPort
+}
+
 /**
- * A scripted call. Only `same_entity_read_restricted` pairs with a conviction (`decodeSubmitVerdict`), so the host
+ * The label format. Only `same_entity_read_restricted` pairs with a conviction (`decodeSubmitVerdict`), so the host
  * decoder can settle one; an open reply claims no restriction at all.
  */
-const convicted = (citations: readonly SpanCitation[]) =>
-  submitted('EXPLICIT_RESTRICTION_VIOLATED', 'same_entity_read_restricted', citations)
-const acquitted = () => submitted('INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'none', [])
-
-const submitted = (
-  label: DefenseAttorneyLabel,
-  restrictionBasis: RestrictionBasis,
-  citations: readonly SpanCitation[],
-) =>
-  ({
+function labelReplies(roles: readonly CitationRole[], spanClaims: SpanClaimCheck): ScriptedReplies {
+  const submitted = (
+    label: DefenseAttorneyLabel,
+    restrictionBasis: RestrictionBasis,
+    citations: readonly SpanCitation[],
+  ): AttorneyInvocation => ({
     kind: 'submitted',
     args: {
       violationCase: 'A sibling or shared policy may restrict this access.',
@@ -79,31 +84,84 @@ const submitted = (
       label,
       // The corpus records no role per span, so each one is cited for both sides.
       citations: citations.flatMap(({ path, startLine, endLine }) =>
-        CITATION_ROLES.map(role => ({ path, startLine, endLine, role })),
+        roles.map(role => ({ path, startLine, endLine, role })),
       ),
     },
-  }) as const
+  })
+  return {
+    convicted: citations =>
+      submitted('EXPLICIT_RESTRICTION_VIOLATED', 'same_entity_read_restricted', citations),
+    acquitted: () => submitted('INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'none', []),
+    portOf: argue => ({ spanClaims, argue }),
+  }
+}
+
+/** The confidence format: one argument, one level, citations without a role, and no span-claim check. */
+function confidenceReplies(): ScriptedReplies {
+  const submitted = (
+    confidence: 'high' | 'open',
+    citations: readonly SpanCitation[],
+  ): AttorneyInvocation => ({
+    kind: 'submitted',
+    args: {
+      reasoning:
+        'A sibling or shared policy may restrict this access, or the application may intend it.',
+      confidence,
+      citations: citations.map(({ path, startLine, endLine }) => ({ path, startLine, endLine })),
+    },
+  })
+  return {
+    convicted: citations => submitted('high', citations),
+    acquitted: () => submitted('open', []),
+    // This tree's `AttorneyPort` still asks for the check that a `src` of this format no longer has.
+    portOf: argue => ({ argue }) as AttorneyPort,
+  }
+}
+
+/**
+ * The ONE place that decides the reply format. The merge check runs this file against the `src` of a candidate, so what only
+ * one format exports is loaded for that format alone. A `src` with neither format throws: it has no verdict to grade.
+ */
+async function scriptedRepliesOfSrc(): Promise<ScriptedReplies> {
+  if ('VERDICT_CONFIDENCES' in reviewerReply) {
+    const levels = reviewerReply.VERDICT_CONFIDENCES
+    if (Array.isArray(levels) && levels.includes('high') && levels.includes('open'))
+      return confidenceReplies()
+    throw new G4FixtureError(
+      `src has no known Tier 2 reply format: VERDICT_CONFIDENCES is ${JSON.stringify(levels)}, without high and open`,
+    )
+  }
+  const noLabels = (why: string): G4FixtureError =>
+    new G4FixtureError(
+      `src has no known Tier 2 reply format: no VERDICT_CONFIDENCES, and the label format is incomplete (${why})`,
+    )
+  const [{ CITATION_ROLES }, { SCRIPTED_SPAN_CLAIMS }] = await Promise.all([
+    import('../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'),
+    import('./scripted-span-claims.mts'),
+  ]).catch((err: unknown) => {
+    throw noLabels(err instanceof Error ? err.message : String(err))
+  })
+  if (CITATION_ROLES === undefined) throw noLabels('no CITATION_ROLES')
+  return labelReplies(CITATION_ROLES, SCRIPTED_SPAN_CLAIMS)
+}
+const { convicted, acquitted, portOf } = await scriptedRepliesOfSrc()
 
 /**
  * The `$0` deterministic subject: answers each item's ground-truth label. A violation cites its truth spans (the host
  * must verify every one to convict); an open label abstains on the label alone (`settleTier2Assessment`), so it cites
  * nothing and costs no git read (open-item truth spans are pinned by `tests/eval-tier2-judged-replay.test.ts`).
  */
-export const truthStubAttorney: StagedAttorney<StagedItem> = caseOfLead => ({
-  spanClaims: SCRIPTED_SPAN_CLAIMS,
-  argue: async brief => {
+export const truthStubAttorney: StagedAttorney<StagedItem> = caseOfLead =>
+  portOf(async brief => {
     const c = caseOfLead(brief.leadId)
     return c.expected === 'violation' ? convicted(c.truthCitations) : acquitted()
-  },
-})
+  })
 
 /** The counterexample ceiling: always convicts, citing `citationsOf(item)` (decoys / tampered lines). */
 export const sycophantAttorney =
   (citationsOf: (c: G4Case) => readonly SpanCitation[]): G4Attorney =>
-  caseOfLead => ({
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
-    argue: async brief => convicted(citationsOf(caseOfLead(brief.leadId))),
-  })
+  caseOfLead =>
+    portOf(async brief => convicted(citationsOf(caseOfLead(brief.leadId))))
 
 /** One staged item and its sealed row. */
 export interface Staged<Item> {
@@ -217,10 +275,10 @@ export async function runStagedPass<Item extends StagedItem>(
       observedDenialsOf: l => input.overlay.denials(input.denialsOf(itemOfLead.get(l.id)!), l),
       record: l => void judged.add(l.id),
       attorney: {
-        spanClaims: port.spanClaims,
-        argue: (brief, signal, correctionOf, exchangeRead) => {
+        ...port,
+        argue: (brief, ...rest) => {
           briefs.set(itemOfLead.get(brief.leadId)!.id, brief)
-          return port.argue(brief, signal, correctionOf, exchangeRead)
+          return port.argue(brief, ...rest)
         },
       },
       liveness: LEXICAL_SPAN_LIVENESS,

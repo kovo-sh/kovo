@@ -9,7 +9,7 @@
 #             1. `npm run build` (the Workflow UI leg boots the production server bundle; --skip-build reuses it);
 #                runs ONCE as a shared prebuild before either layer forks
 #             2. hermetic unit suites: tests/v9-phase0-and-multi-origin.test.ts, tests/v9-durable-transcript.test.ts
-#             3. tests/ui/e2e-v9-realistic-blackbox.test.ts (4 loopback origins incl. a tarpit, $0 mock model,
+#             3. tests/ui/e2e-v9-realistic-local-lab.test.ts (4 loopback origins incl. a tarpit, $0 mock model,
 #                real Execution -> SQLite -> serve.ts -> Chromium Workflow UI)
 #             => { layer1: { passed, durableTranscriptOk, phase0CompletedOk, multiOriginOk, tarpitQuarantineOk, ... } }
 #             A missing Chromium (the E2E silently skips its UI leg) fails durableTranscriptOk closed.
@@ -77,7 +77,7 @@ readonly ROOT
 # OSS_FEATURE_FLAG_ALLOWLIST; update both when a flag is added or retired.
 readonly V10_FLAGS=(KOVO_V10_LEAD_MARKET KOVO_V10_MATRIX_SWEEP KOVO_V9_BROWSER_DISCOVERY)
 readonly L1_UNIT_SUITES=(tests/v9-phase0-and-multi-origin.test.ts tests/v9-durable-transcript.test.ts)
-readonly L1_E2E_SUITE="tests/ui/e2e-v9-realistic-blackbox.test.ts"
+readonly L1_E2E_SUITE="tests/ui/e2e-v9-realistic-local-lab.test.ts"
 readonly L1_E2E_TIMEOUT_MS=150000
 readonly README_COMPOSE="docker-compose.yml"
 readonly ORG_SIM_RUNNER="scripts/org-in-a-box/run-org-in-a-box.sh"
@@ -518,7 +518,7 @@ function tap(p) {
   const errors = [...t.matchAll(/^\s*error: (?:\|-?\n\s*)?['"]?(.+?)['"]?$/gm)].map(m => short(m[1]))
   const diags = [...t.matchAll(/^\s*# (.+)$/gm)].map(m => m[1])
   // First stack frame inside the suite file itself (the `location:` line is the test declaration, not a frame).
-  const frame = /^\s*stack: [\s\S]*?e2e-v9-realistic-blackbox\.test\.ts:(\d+):\d+/m.exec(t)
+  const frame = /^\s*stack: [\s\S]*?e2e-v9-realistic-local-lab\.test\.ts:(\d+):\d+/m.exec(t)
   return { ran: true, pass: num('pass'), fail: num('fail') + num('cancelled'), diags, errors, failLine: frame ? Number(frame[1]) : null }
 }
 // E2E assertion order: run setup -> phase0 -> multi-origin -> tarpit -> broker -> durable transcript -> UI.

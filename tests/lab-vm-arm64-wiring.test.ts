@@ -14,6 +14,7 @@ import { restoreClone } from '../src/server/runtime/lab/vm/vm-clone-materializer
 import { imagesForGuest } from '../src/server/runtime/lab/vm/vm-image-stage.ts'
 import { captureTemplate } from '../src/server/runtime/lab/vm/vm-template-builder.ts'
 import { VM_RAM_STAGE } from '../src/server/runtime/lab/vm/vm-template-store.ts'
+import { readProcStartTicks } from '../src/server/runtime/sandbox/worker-backend-owner.ts'
 import { HEALTHY, scratch, scripted } from './helpers/scripted-qemu.ts'
 import type { Machine } from './helpers/scripted-qemu.ts'
 import { published } from './helpers/vm-host-artifacts.ts'
@@ -105,13 +106,14 @@ console.log(images[image])
   return { env, calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean) }
 }
 
-/** Capture a template on the scripted QEMU; the stack is only noted. */
+/** Capture a template on the scripted QEMU; the stack, and the RAM dirs of the host while it comes up, are only noted. */
 async function capture(
   { input, signal, log }: Scripted,
   env: NodeJS.ProcessEnv,
   images: readonly string[],
 ) {
   const upAfter: string[][] = []
+  const ramDirs: string[] = []
   const { ports, template, binding, target } = input
   // `qemu-img create ... <overlay>`
   const createDisk = "require('fs').writeFileSync(process.argv.at(-1), 'disk')"
@@ -119,12 +121,25 @@ async function capture(
   const captured = await captureTemplate({
     ...{ ports: { ...ports, env, host: { ...ports.host, qemuImg } }, guest: template.guest },
     ...{ binding, target, images, cachedImages: [], signal },
-    bringUpS0: async () => void upAfter.push(log()),
+    bringUpS0: async () => {
+      upAfter.push(log())
+      ramDirs.push(...readdirSync(VM_RAM_STAGE).filter(name => name.startsWith('kovo-lab-vm-')))
+    },
   })
-  return { captured, upAfter }
+  return { captured, upAfter, ramDirs }
 }
 
 describe('an aarch64 capture', () => {
+  it('names this process as owner of its RAM dir, so a sweep removes it after a kill', async t => {
+    const qemu = await armed(t)
+    const { captured, ramDirs } = await capture(qemu, { PATH: process.env.PATH }, [])
+    assert.ok(captured.kind === 'captured', JSON.stringify(captured))
+    // The shape `scripts/lib/dead-shm-dirs.mts` reads an owner from.
+    const owners = ramDirs.map(name => /-(\d+-\d+)-[A-Za-z0-9]{6}$/.exec(name)?.[1])
+    assert.ok(owners.includes(`${process.pid}-${readProcStartTicks()}`), ramDirs.join())
+    await captured.dispose()
+  })
+
   it('boots the kernel, and reseeds the guest before its stack starts', async t => {
     const qemu = await armed(t)
     const { captured, upAfter } = await capture(qemu, { PATH: process.env.PATH }, [])

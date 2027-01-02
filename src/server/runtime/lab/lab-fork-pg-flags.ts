@@ -59,6 +59,7 @@ const CLONE_OWNED_SETTINGS = new Set([
   'log_parameter_max_length_on_error',
   'log_connections',
   'log_disconnections',
+  'lc_messages',
 ])
 
 /** The clone's journal directory, inside its data directory. */
@@ -91,6 +92,9 @@ const STATEMENT_JOURNAL_SETTINGS = [
   'log_connections=on',
   // And one when it ends, so a superuser session that is over no longer weakens what a later window proves.
   'log_disconnections=on',
+  // The server translates a row's severity and its `statement: ` prefix into this language; the journal reader knows the
+  // untranslated ones. `C` is a locale every server has. The clone's errors reach the app untranslated too.
+  'lc_messages=C',
 ] as const
 
 /**
@@ -125,6 +129,7 @@ const JOURNAL_SESSION_SETTINGS = [
   'log_error_verbosity',
   'log_min_messages',
   'log_min_error_statement',
+  'lc_messages',
   ...PARAMETER_JOURNAL_SETTINGS,
 ] as const
 
