@@ -218,18 +218,20 @@ export class LabIdp {
   }
 
   /**
-   * What a lab clone's app asks: this same provider with a copy of the users, roles and organizations, so that its changes end with the
-   * clone. Without such users there is nothing to change, and the clone asks this one. `sendMail`: to the clone's own mail catcher.
+   * What a lab clone's app asks: a copy of every provider and of the users, roles and organizations, so that what the app does there
+   * ends with the clone. `primary`: the clone's copy of the lab's own provider, whose ledger the others record into. `sendMail`: to
+   * the clone's own mail catcher.
    */
-  forClone(sendMail: Auth0MailSender): LabIdp {
-    if (this.#directory === null) return this
-    const directory = this.#directory.copy()
+  forClone(primary: MockOidcProvider, sendMail: Auth0MailSender): LabIdp {
+    const directory = this.#directory?.copy() ?? null
     const vendors = this.#vendors.map(vendor => {
-      if (vendor.config.kind !== 'auth0') return vendor
-      const rules = auth0Rules(vendor.config, directory, this.#nowMs)
-      return { ...vendor, provider: vendor.provider.withRules(rules) }
+      const provider = vendor.provider.clone(primary)
+      if (vendor.config.kind === 'auth0' && directory !== null)
+        provider.serveRules(auth0Rules(vendor.config, directory, this.#nowMs))
+      return { ...vendor, provider }
     })
-    return new LabIdp({ ...this.#parts, vendors, directory, sendMail })
+    const own = { ...this.#primary, provider: primary }
+    return new LabIdp({ ...this.#parts, primary: own, vendors, directory, sendMail })
   }
 
   static restore(raw: unknown, options: LabIdpOptions): LabIdp {

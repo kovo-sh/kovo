@@ -318,14 +318,13 @@ export class MockOidcProvider {
   }
 
   /**
-   * Host-only: this same provider, with its keys, clients, codes, renewal tokens and ledger, under other rules: a lab clone's, whose
-   * accounts are its own. What either gives out the other takes, as far as its rules have the account.
+   * Host-only: a lab clone's copy, with the keys, clients, codes, renewal tokens and ledger as they are now. From then on neither
+   * sees what the other gives out, redeems or ends. `beside`: the clone's copy of the provider that holds the ledger; null for that one.
    */
-  withRules(rules: OidcRules): MockOidcProvider {
-    const view = new MockOidcProvider(this.#state, this.#nowMs, this.#ledgerOwner)
-    view.#state = this.#state
-    view.#rules = rules
-    return view
+  clone(beside: MockOidcProvider | null): MockOidcProvider {
+    const copy = new MockOidcProvider(this.snapshot(), this.#nowMs, beside)
+    copy.#rules = this.#rules
+    return copy
   }
 
   /** Whether it answers a sign-in in a form that posts itself (`response_mode=form_post`). */
