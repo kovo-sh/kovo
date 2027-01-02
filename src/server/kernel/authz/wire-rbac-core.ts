@@ -109,10 +109,13 @@ export function isAnon({ principal, request }: SightingExchange): boolean {
   return credentialHeaderEntries({ requestHeaders, attestedAuthHeaders }).length === 0
 }
 
-/** Whether the refusal `x` may be a throttle, not an access decision: it names a `Retry-After`, or its headers are unread. */
+/**
+ * Whether the refusal `x` may be a throttle, not an access decision: its recorded response headers name a `Retry-After`. A
+ * view without a response-header plane names none; the fact graph every live round is sealed from always records one.
+ */
 export function mayBeThrottle(view: EvidenceView, { ref }: SightingExchange): boolean {
   const lines = view.wireHeaders(ref, 'response', 'retry-after')
-  return 'kind' in lines || lines.length > 0
+  return !('kind' in lines) && lines.length > 0
 }
 
 /** The wire readings the claim is judged on. */
