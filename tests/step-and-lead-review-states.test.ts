@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import { NoReview } from '../src/server/storage/lead-review-machine.ts'
 import { NoStep, OnStep, UNANSWERED_BECAUSE } from '../src/server/storage/step-machine.ts'
 import { Store } from '../src/server/store.ts'
@@ -138,7 +139,13 @@ test('the review of a lead: open, decided, replaced by a finding, and then close
     return [operatorDisposition, operatorNote, supersededByFindingId]
   }
   const replace = (path: string, by: string) =>
-    store.supersedeVerificationLeadByOperation(runId, ORIGIN, `GET ${path}`, by, () => true)
+    store.supersedeVerificationLeadByOperation(
+      runId,
+      ORIGIN,
+      `GET ${path}`,
+      storedFindingIdOf({ id: by }),
+      () => true,
+    )
   assert.deepEqual(now(a), ['open', null, null])
   store.setVerificationLeadDisposition(runId, a, 'reverify_requested', 'look again')
   assert.deepEqual(now(a), ['reverify_requested', 'look again', null])

@@ -13,6 +13,7 @@ import {
   storedWitnessSnapshotIds,
   WITNESS_REFS_EVIDENCE_KEY,
 } from '../src/lead.ts'
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   ACQUITS,
@@ -191,7 +192,7 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
   })
   const { runId, operationKey } = superseded
   const settled = s.storage.supersedeVerificationLeadByOperation(
-    ...([runId, ORIGIN, operationKey, 'finding-1', () => true] as const),
+    ...([runId, ORIGIN, operationKey, storedFindingIdOf({ id: 'finding-1' }), () => true] as const),
   )
   assert.equal(settled, 1)
   const session = s.open()
