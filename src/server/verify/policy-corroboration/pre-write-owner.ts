@@ -153,8 +153,8 @@ export function createsObject(f: KisFact, object: TargetObject): boolean {
   switch (object.kind) {
     case 'rest_path':
       return (
-        f.method.toUpperCase() === 'POST' &&
         segmentsOf(f).at(-1) === object.collection &&
+        !mayName(f, object.id) &&
         recordIn(f, object) !== null
       )
     case 'protocol_arg':

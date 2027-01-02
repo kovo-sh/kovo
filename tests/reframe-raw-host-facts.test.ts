@@ -164,6 +164,22 @@ describe('1. the self-reads of an attested counterparty', () => {
     assert.deepEqual(ownersOf({ steps: [CREATE, me(OWNER), probe], anchor: 0 }), [])
   })
 
+  test('a collection write is the create unless it names the object, whatever its method', () => {
+    const body = { title: 'Plan' }
+    for (const method of ['POST', 'PUT']) {
+      const ownersAfter = (over: Partial<Step>): readonly string[] =>
+        ownersOf({ steps: [{ ...CREATE, method, ...over }, me(OWNER), PROBE] })
+      assert.equal(ownersAfter({ requestBody: body }).length, 1, `${method} issues the id`)
+      const naming: readonly Partial<Step>[] = [
+        { requestBody: { ...body, id: 5 } },
+        { path: '/records?id=5' },
+        { path: '/records/5', status: 200 },
+      ]
+      for (const over of naming)
+        assert.deepEqual(ownersAfter(over), [], `${method} ${JSON.stringify(over)}`)
+    }
+  })
+
   test('CLEAN: a write that proves no creation names nobody', () => {
     const update = { ...CREATE, method: 'PATCH', path: '/records/5', status: 200 }
     // Another kind of record whose answer nests this serial id.
