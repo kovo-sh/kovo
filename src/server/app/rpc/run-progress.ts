@@ -5,6 +5,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { Phase, RunStatus } from '../../../domain.ts'
 import { assertNever, isTerminalRunStatus } from '../../../shared/run-status.ts'
+import type { SwarmStopReason } from '../../engine/coding-swarm/types.ts'
 import { TIER2_JUDGED_EVENT } from '../../orchestration/run-session-judged.ts'
 import * as tables from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
@@ -61,6 +62,9 @@ interface ProgressEvent {
   readonly createdAt: number
 }
 
+/** The `stopReason` of an engine whose run was aborted under it: its main part did not end, whoever aborted it. */
+const CUT_OFF: SwarmStopReason = 'upstream_aborted'
+
 const numberOf = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
 
@@ -73,6 +77,7 @@ class PartClock {
   /** The time of each part that has begun; null: a pause of unknown length lies in it. */
   readonly took: Partial<Record<RunPart, number | null>> = {}
   mainFailed = false
+  mainCutOff = false
   judgingSkipped = false
   reported = false
   mainLimitMs: number | null = null
@@ -101,6 +106,7 @@ class PartClock {
   private beginMain(now: number): void {
     this.begin('main', now)
     this.mainFailed = false
+    this.mainCutOff = false
     this.creditedMs = 0
     this.judging = null
   }
@@ -137,7 +143,7 @@ class PartClock {
           this.beginMain(now)
         return
       case 'run.session.superseded':
-        if (at !== undefined) this.beginMain(now)
+        if (at !== undefined || this.mainCutOff) this.beginMain(now)
         return
       case 'run.wall_clock_budget':
         this.mainLimitMs = numberOf(detail['maxDurationMs'])
@@ -149,6 +155,10 @@ class PartClock {
       case 'v9.option7.failed':
         // A session that unwinds after a pause ends nothing.
         if (at !== 'main') return
+        if (detail['stopReason'] === CUT_OFF) {
+          this.mainCutOff = true
+          return this.halt(now)
+        }
         this.mainFailed = kind === 'v9.option7.failed'
         this.begin('judging', now)
         return
@@ -218,6 +228,8 @@ function partProgress(
   if (part === 'judging' && clock.judgingSkipped && clock.standing === 'report')
     return { kind: 'skipped' }
   if (part === 'main' && clock.mainFailed && status === 'failed') return { kind: 'halted', tookMs }
+  // Also for the runs an earlier version stored as `complete` when its server stopped.
+  if (part === 'main' && clock.mainCutOff && isOver) return { kind: 'halted', tookMs }
   if (part === 'report' && isOver && clock.reported) return { kind: 'ended', tookMs }
   if (status === 'complete')
     return took === undefined ? { kind: 'skipped' } : { kind: 'ended', tookMs }
