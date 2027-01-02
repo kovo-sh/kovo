@@ -96,7 +96,10 @@ describe('1. a record read only by an earlier round still says whose it was', ()
 
   test('CLEAN: a read on another fork, of another record or not surely before the write names nobody and stays left out', () => {
     for (const [name, read] of [
-      ['another fork', before({ userId: 2 }, { stateUniverse: { kind: 'fork', forkId: 'fork-a' } })],
+      [
+        'another fork',
+        before({ userId: 2 }, { stateUniverse: { kind: 'fork', forkId: 'fork-a' } }),
+      ],
       ['another record', before({ userId: 2 }, { path: '/items/8' })],
       ['after the write', before({ userId: 2 }, { seq: 9, sentOrder: 18, doneOrder: 19 })],
       ['no order against the write', before({ userId: 2 }, { sentOrder: null, doneOrder: null })],
