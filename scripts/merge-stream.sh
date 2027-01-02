@@ -1359,7 +1359,7 @@ run_docker_fidelity() {
   DOCKER_GAVE_WAY=0
   # shellcheck disable=SC2034 # read by lib/merge-batch-landing.mts
   DOCKER_LANE_WHOLE=0
-  if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
+  if ! files="$(git -C "$dir" diff --no-renames --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
   fi

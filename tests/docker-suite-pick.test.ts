@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { landingNeedsDocker } from '../scripts/lib/docker-landing-lane.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PICKER = join(ROOT, 'scripts/lib/docker-suite-pick.mts')
@@ -268,6 +269,24 @@ describe('a suite that GitHub does not run keeps its rule', () => {
     const tip = commit({ [KVM]: header('docker-images x:1') })
     assert.ok(suitesFor([FORK_FILE], tip).includes(KVM))
   })
+})
+
+describe('a landing that moves a file away is asked about its old name too', () => {
+  for (const [from, to] of [
+    ['packages/app/src/copy.mjs', 'packages/app/src/moved.mjs'],
+    ['worker/Dockerfile', 'docker/worker.Dockerfile'],
+  ] as const)
+    test(from, () => {
+      const before = commit()
+      const tip = commit({ [from]: null, [to]: FILES[from]! })
+      // What git says by itself: one file, under its new name.
+      assert.equal(git('diff', '--name-only', before, tip), to)
+      assert.deepEqual(landingNeedsDocker(repo, before, tip, process.env), {
+        kind: 'conclusive',
+        value: 'needs_docker',
+      })
+      git('rm', '-q', to)
+    })
 })
 
 test('a lab fork diff with no tagged suite is refused, and an unknown commit gets no answer', () => {
