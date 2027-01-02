@@ -353,7 +353,10 @@ test('a page that refreshes signed-out visitors away is a witness; a public page
     const captured = (text: string) => ({ kind: 'complete', text }) as const
     const host = createCustodyHost({
       ...{ personaHandle: 'ada', persona: undefined },
-      request: { hopCustody: 'host_choreography', origin: 'https://app-a.test' },
+      request: {
+        ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+        ...{ origin: 'https://app-a.test', method: 'GET', pathAndQuery: '/' },
+      },
       send: async probe => ({
         ...{ status: 200, respHeaders: HTML },
         captured: captured('personaHandle' in probe ? asPersona : signedOut),
