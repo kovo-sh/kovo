@@ -207,7 +207,8 @@ export type CorsReadWitness =
  * The `cors_credentialed_read` witness step: the kernel first reads the round with no browser witness; only its own
  * `cors_browser_witness_missing` rejection (every header / private-leaf check already passed) triggers the real Chromium
  * read. A page no copy serves is a gap too (the runner replays a round the host forked on the live target), and only what
- * `universeOf` names: any throw stays a host defect. Any gap mints no witness, so the kernel keeps its fail-closed rejection when the settlement judges the round.
+ * `universeOf` names: any throw stays a host defect. Any gap mints no witness, so the kernel keeps its fail-closed
+ * rejection when the settlement judges the round.
  */
 export async function corsReadWitnessOf(
   core: Pick<ProveHostCore, 'browser' | 'onCounter' | 'originQuiesce'>,
