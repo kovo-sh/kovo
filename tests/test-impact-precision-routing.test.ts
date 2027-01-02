@@ -377,7 +377,6 @@ describe('what runs every test', () => {
       'package-lock.json',
       'mise.toml',
       'tsconfig.json',
-      'tsconfig.strict.json',
       'scripts/run-fast-tests.sh',
       'scripts/run-fast-tests.mjs',
       'scripts/runtime-profile.ts',
@@ -387,6 +386,24 @@ describe('what runs every test', () => {
       assert.ok(r.reason.startsWith('touches ') && r.reason.endsWith(`: ${file}`), r.reason)
     }
   })
+
+  for (const config of ['tsconfig.strict.json', 'tsconfig.scripts.json'])
+    test(`a type-check list that a check names runs the tests near it, not all: ${config}`, t => {
+      const root = repo(t, {
+        [config]: '{"extends":"./tsconfig.json","include":["src/a/**/*.ts","src/b/**/*.ts"]}\n',
+        'tsconfig.json': '{}\n',
+        'scripts/check-scope.ts': `export const lane = '${config}'\n`,
+        'tests/check-scope.test.ts': USES('../scripts/check-scope.ts'),
+        'tests/reads-list.test.ts': NAMES(config),
+      })
+      const readers = ['tests/check-scope.test.ts', 'tests/reads-list.test.ts']
+      assertPicks(root, [config], readers)
+      const graphs = importGraphSession()
+      assert.deepEqual(reachedTests(root, [config], graphs).closureTests, readers)
+      // Tools find `tsconfig.json` by its place, and nobody is known to read a list that no file names.
+      for (const file of ['tsconfig.json', 'tsconfig.unnamed.json'])
+        assert.equal(reachedTests(root, [file], graphs).mode, 'full', file)
+    })
 
   test('no other file does: each of these ran every test before', t => {
     const files = [
