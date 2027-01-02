@@ -163,7 +163,11 @@ describe('TP: the write crossed a boundary', { concurrency: true }, () => {
 
   test('no credential at all', t => reviewed(t, { writers: 'anyone', sender: 'anon' }))
 
-  const VISITOR = { writers: 'anyone', sender: 'jar', setup: "await jar.fetch('/welcome')" } as const
+  const VISITOR = {
+    writers: 'anyone',
+    sender: 'jar',
+    setup: "await jar.fetch('/welcome')",
+  } as const
 
   test("a visitor's own cookie is no session, but the kernel's refusal drops that one attempt", async t => {
     const visitor = await surfaces(t, VISITOR)

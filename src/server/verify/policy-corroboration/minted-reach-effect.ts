@@ -42,12 +42,7 @@ import { custodyOf, isCredentialFree } from './credential-free.ts'
 import { servedLeavesOf } from './credential-takeover-effect.ts'
 import { changedRecordOf, isSameWrite } from './minted-write-reach.ts'
 import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
-import {
-  cookieJarOf,
-  isSignedOutOrJar,
-  sentCredentialsOf,
-  setCookiesOf,
-} from './issued-session.ts'
+import { cookieJarOf, isSignedOutOrJar, sentCredentialsOf, setCookiesOf } from './issued-session.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
 import { windowOf, type RoundWindow } from './recorded-window.ts'
 import {

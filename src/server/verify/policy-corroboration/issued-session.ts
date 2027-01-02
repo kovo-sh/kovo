@@ -94,8 +94,7 @@ export function ridesIssuedSession(snapshot: KernelInputSnapshotV1, probe: KisFa
   const issued = custody.wireCredentialAtoms
     .map(a => a.valueHmac)
     .filter(
-      v =>
-        !guest.has(v) && (fromJar.has(v) || bearers.has(v) || isKnownCredential(snapshot, v)),
+      v => !guest.has(v) && (fromJar.has(v) || bearers.has(v) || isKnownCredential(snapshot, v)),
     )
   if (issued.length === 0) return false
   // Only a cookie that an answer on record gave a signed-out caller can be a visitor's.
