@@ -48,7 +48,11 @@ export type PreparedDisclosure =
 
 /** Relay a prepared disclosure round: its claim gap, its typed unarmed reason, or the kernel's verdict. */
 export function settlePreparedDisclosure(
-  { core, state, envelope }: Pick<PreparedSettlementContext<unknown>, 'core' | 'state' | 'envelope'>,
+  {
+    core,
+    state,
+    envelope,
+  }: Pick<PreparedSettlementContext<unknown>, 'core' | 'state' | 'envelope'>,
   prepared: PreparedDisclosure,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result

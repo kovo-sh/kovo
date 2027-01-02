@@ -105,7 +105,8 @@ describe('a rejected round keys on the operation its untagged decisive arm names
   for (const contained of [false, true])
     test(`file_boundary: a later write changes no verdict (${contained ? 'clean twin' : 'vulnerable'})`, async t => {
       const { app, script } = filesApp(t, contained)
-      const late = "await kovo.user('member').fetch('/files', { method: 'POST', json: { name: 'a.txt' } })"
+      const late =
+        "await kovo.user('member').fetch('/files', { method: 'POST', json: { name: 'a.txt' } })"
       const input = (after: string) => ({ oracle: 'file_boundary', script: script(after) })
       const plain = await proveAndRecord(t, app, input(''))
       const trailed = await proveAndRecord(t, app, input(late))
