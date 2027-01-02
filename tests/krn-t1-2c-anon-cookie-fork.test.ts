@@ -157,6 +157,20 @@ describe('fork round: a cookie set beside a refusal', () => {
     assert.equal(settlesTwin(credentialed), MUTATION, 'credentialed')
   })
 
+  it('TP twin: a noisy signed-out visit beside the header check still confirms', () => {
+    const visitor = { ...VISITOR, target: '/api/notes/nt_b0bfresh' }
+    const noisy: Partial<Hop> = {
+      answered: { 'content-type': 'application/json; charset=utf-8', 'set-cookie': COOKIE },
+      text: '{"error":"sign in","_id":7,"at":"2026-12-25T10:15:30Z","left":"100%"}',
+    }
+    for (const status of [401, 403, 404])
+      assert.equal(settlesTwin({ ...visitor, ...noisy, status }), 'confirmed', String(status))
+    const again = { ...visitor, ...noisy, id: 'visitor_again' }
+    assert.equal(settlesTwin(visitor, again), 'confirmed', 'two visits')
+    const named = { ...visitor, sent: { 'x-app-session': 'member-b-in-run' } }
+    assert.equal(settlesTwin(named), MUTATION, "the same round with an app's session header")
+  })
+
   const hops: Readonly<Record<string, Partial<Hop>>> = {
     'a credentialed request': {
       ...{ who: 'member_b', status: 403, custody: projected(MEMBER) },
