@@ -7,8 +7,8 @@
  * current facts and witnesses, bumps `attemptCount` when it carries a new exchange or witness, and keeps the id and
  * operator disposition; one that states another sealed effect leaves an event (`LEAD_EFFECT_REPLACED_EVENT`); an
  * unchanged lead writes nothing. The run close reconciles all its leads in one IMMEDIATE transaction
- * (`reconcileRunLeads`). A confirmed finding on the same `(runId, origin, operationKey)` supersedes every open lead
- * there (`FindingSink.confirm`).
+ * (`reconcileRunLeads`). A confirmed finding supersedes every open lead of its run and origin that it settles and whose
+ * operation it covers (`confirmedOperationKeyCovers`, asked by `FindingSink.confirm`).
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -18,8 +18,8 @@ import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredFindingId } from '../../core/ids/finding-id.ts'
 import {
-  canonicalizeLeadOperationKey,
-  withoutObjectSelector,
+  confirmedOperationKeyCovers,
+  type LeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { storedWitnessSnapshotIds } from '../../../lead.ts'
 import { unwrapOrThrow } from '../../core/fx/result.ts'
@@ -451,17 +451,15 @@ export class VerificationLeadsRepository {
   }
 
   /**
-   * Mark every not-yet-superseded lead on `(runId, origin, operationKey)` that the finding settles superseded by
-   * `findingId`; returns the count. `settles` decides per lead: one that claims anything else stays open.
-   * BH16-04: matches the key as given AND its canonical lead form (`{orgId}` / `:orgId` -> `:id`, protocol `#<opId>`
-   * kept), so a minted finding key supersedes leads saved by the rejection tap. A multiplexed key never matches an
-   * opId-less or different-opId row on the same transport. A finding's key names no object selector, so it settles the
-   * leads of every selector on its operation.
+   * Mark every not-yet-superseded lead of `(runId, origin)` that the finding covers and settles superseded by
+   * `findingId`; returns the count. `operationKey` is the operation the finding proved (`provedOperationOf`), never an
+   * inventory template, and `confirmedOperationKeyCovers` compares it with the lead's, as the lead selection does.
+   * `settles` decides per lead: one that claims anything else stays open.
    */
   supersedeVerificationLeadByOperation(
     runId: string,
     origin: string,
-    operationKey: string,
+    operationKey: LeadOperationKey,
     findingId: StoredFindingId,
     settles: (lead: LeadToSettle) => boolean,
   ): number {
@@ -472,7 +470,6 @@ export class VerificationLeadsRepository {
       )
     }
     const t = verificationLeads
-    const named = new Set([operationKey, canonicalizeLeadOperationKey(operationKey)])
     return this.source.transaction(
       () => {
         const settled = this.db
@@ -491,7 +488,7 @@ export class VerificationLeadsRepository {
           .all()
           .filter(
             l =>
-              (named.has(l.operationKey) || named.has(withoutObjectSelector(l.operationKey))) &&
+              confirmedOperationKeyCovers(operationKey, l.operationKey) &&
               settles(leadToSettleOf(l)),
           )
         for (const { id } of settled) {

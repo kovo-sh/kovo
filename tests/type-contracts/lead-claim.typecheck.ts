@@ -2,8 +2,12 @@
  * The two keys of the lead selector cannot be swapped, and a claim is no plain text (type-only; never executed, never a
  * `node --test` file). Every `@ts-expect-error` pins one hole; each sits beside a positive control.
  */
+import type { StoredFindingId } from '../../src/server/core/ids/finding-id.ts'
+import type { CanonicalOperationKey } from '../../src/server/protocol/operation-key-serializer.ts'
+import type { Store } from '../../src/server/store.ts'
 import type {
   confirmationCovers,
+  provedOperationOf,
   settlesClaim,
 } from '../../src/server/verify/leads/confirmed-operation.ts'
 import type { LedgerOperation } from '../../src/server/verify/leads/lead-admission.ts'
@@ -57,6 +61,21 @@ export const textCovers = covers(proved, proved, 'browser_exec')
 export const okSettles: boolean = settles('xss_dom', stored)
 // @ts-expect-error a finding settles a claim, never a name
 export const textSettles = settles('xss_dom', 'browser_exec')
+
+// --- The store closes leads with the operation a finding proved, never with an inventory template or plain text ---
+declare const store: Store
+declare const provedOf: typeof provedOperationOf
+declare const byFinding: StoredFindingId
+declare const template: CanonicalOperationKey
+declare const plain: string
+const target = { origin: 'origin', method: 'POST', pathAndQuery: '/index.php?action=edit' }
+const { operationKey: provedKey } = provedOf(target, undefined, 'bola')
+const all = (): boolean => true
+store.supersedeVerificationLeadByOperation('run', 'origin', provedKey, byFinding, all)
+// @ts-expect-error a key made from an inventory template may name no action, or another spelling
+store.supersedeVerificationLeadByOperation('run', 'origin', template, byFinding, all)
+// @ts-expect-error plain text does not say what a finding proved
+store.supersedeVerificationLeadByOperation('run', 'origin', plain, byFinding, all)
 
 declare const overState: typeof claimsAccessOverState
 declare const scope: typeof claimScopeOf

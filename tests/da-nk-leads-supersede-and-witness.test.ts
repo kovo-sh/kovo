@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { alternateWitnessRefsOf, WITNESS_REFS_EVIDENCE_KEY } from '../src/lead.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import { canonicalizeLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
+import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
@@ -79,7 +79,7 @@ describe('1b. a proof settles its own probe exchange for every oracle of its con
     ),
     claims: { ...role.claims, probe: 'other-probe' },
   }
-  const at = { origin: ORIGIN, operationKey: canonicalizeLeadOperationKey(`POST ${ROTATE}`) }
+  const at = { origin: ORIGIN, operationKey: canonicalLeadOperationKey('POST', ROTATE) }
   const probesOf = (rejected: typeof role, ...classes: string[]) => {
     const rows = [tenancy, rejected].map((snapshot, i) => ({ id: `kis-${i}`, snapshot }))
     const confirmed = classes.map(vulnClass => ({ ...at, vulnClass }))

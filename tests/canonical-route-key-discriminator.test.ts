@@ -5,10 +5,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  canonicalizeLeadOperationKey,
   canonicalLeadOperationKey,
   canonicalRouteKeyOf,
   leadOperationKeyCovers,
+  splitLeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { resolveUniqueRouteTemplate } from '../src/server/core/url/route-shape.ts'
 
@@ -49,7 +49,8 @@ test('route key: an undecoded operation neither covers nor is covered, and survi
     assert.equal(leadOperationKeyCovers(other, undecoded), false)
   }
   assert.equal(leadOperationKeyCovers(named, named), true)
-  assert.equal(canonicalizeLeadOperationKey(undecoded), undecoded)
+  const { method, path } = splitLeadOperationKey(undecoded)
+  assert.equal(canonicalRouteKeyOf(method, path, UNDECODED), undecoded)
   assert.equal(
     canonicalRouteKeyOf('POST', '/graphql', { kind: 'multiplexed', opId: 'createWidget' }),
     undecoded,

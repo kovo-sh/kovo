@@ -13,6 +13,7 @@ import {
   storedWitnessSnapshotIds,
   WITNESS_REFS_EVIDENCE_KEY,
 } from '../src/lead.ts'
+import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -190,9 +191,10 @@ test('a resumed session hydrates committed findings: their capsules lend the opI
     ...{ runId: s.runId, origin: ORIGIN, method: 'GET', pathTemplate: '/api/files/:id' },
     ...{ operationKey: 'GET /api/files/:id', vulnClass: 'bola', oracle: 'bola' },
   })
-  const { runId, operationKey } = superseded
+  const { runId, method, pathTemplate } = superseded
+  const proved = canonicalLeadOperationKey(method, pathTemplate)
   const settled = s.storage.supersedeVerificationLeadByOperation(
-    ...([runId, ORIGIN, operationKey, storedFindingIdOf({ id: 'finding-1' }), () => true] as const),
+    ...([runId, ORIGIN, proved, storedFindingIdOf({ id: 'finding-1' }), () => true] as const),
   )
   assert.equal(settled, 1)
   const session = s.open()

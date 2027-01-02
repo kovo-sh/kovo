@@ -14,6 +14,7 @@ import type { StoredVerificationLead } from '../src/server/storage/repos/verific
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
+  splitLeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 
 import { verificationLeads } from '../src/server/storage/schema.ts'
@@ -86,7 +87,8 @@ test('stored lead export: no severity, superseded and dismissed leads are no lon
     if (supersededByFindingId === null) continue
     const { id } = row
     const by = storedFindingIdOf({ id: supersededByFindingId })
-    const at = [row.origin, row.operationKey, by] as const
+    const { method, path } = splitLeadOperationKey(row.operationKey)
+    const at = [row.origin, canonicalLeadOperationKey(method, path), by] as const
     store.supersedeVerificationLeadByOperation('run-1', ...at, () => true)
     assert.ok(!store.listVerificationLeadsForRun('run-1').some(l => l.id === id))
   }

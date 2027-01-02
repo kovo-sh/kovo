@@ -11,11 +11,13 @@ import {
   type NewFindingId,
   type StoredFindingId,
 } from '../../src/server/core/ids/finding-id.ts'
+import type { LeadOperationKey } from '../../src/server/core/url/lead-operation-key.ts'
 import type { Store } from '../../src/server/store.ts'
 import type { FindingSinkObservers } from '../../src/server/verify/finding-sink.ts'
 
 declare const store: Store
 declare const text: string
+declare const proved: LeadOperationKey
 declare const args: Parameters<Store['upsertChainFinding']>
 declare const entry: Parameters<FindingSinkObservers['coverage']['report']>[0]
 const settles = (): boolean => true
@@ -38,11 +40,11 @@ export const textAsStored: StoredFindingId = text
 export const textAsNew: NewFindingId = text
 
 // --- Settling a review lead names the stored finding ---
-store.supersedeVerificationLeadByOperation('run', 'origin', 'GET /a', stored.id, settles)
+store.supersedeVerificationLeadByOperation('run', 'origin', proved, stored.id, settles)
 // @ts-expect-error a new id settles no lead
-store.supersedeVerificationLeadByOperation('run', 'origin', 'GET /a', made, settles)
+store.supersedeVerificationLeadByOperation('run', 'origin', proved, made, settles)
 // @ts-expect-error plain text settles no lead
-store.supersedeVerificationLeadByOperation('run', 'origin', 'GET /a', text, settles)
+store.supersedeVerificationLeadByOperation('run', 'origin', proved, text, settles)
 
 // --- So does the coverage entry of a confirm ---
 export const okEntry: typeof entry = { ...entry, linkedFindingId: stored.id }

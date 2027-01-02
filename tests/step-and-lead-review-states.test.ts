@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
+import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { NoReview } from '../src/server/storage/lead-review-machine.ts'
 import { NoStep, OnStep, UNANSWERED_BECAUSE } from '../src/server/storage/step-machine.ts'
 import { Store } from '../src/server/store.ts'
@@ -142,7 +143,7 @@ test('the review of a lead: open, decided, replaced by a finding, and then close
     store.supersedeVerificationLeadByOperation(
       runId,
       ORIGIN,
-      `GET ${path}`,
+      canonicalLeadOperationKey('GET', path),
       storedFindingIdOf({ id: by }),
       () => true,
     )

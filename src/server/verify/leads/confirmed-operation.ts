@@ -1,11 +1,12 @@
 /**
- * Which operation a committed finding proved, and what it leaves to argue there: one identity for the live ledger, a
- * resumed run's read-back and the lead selector. Pure, synchronous, zero I/O (it takes only types from the selector: no
- * runtime cycle).
+ * Which operation a committed finding proved, and what it leaves to argue there: one identity for the finding sink, the
+ * live ledger, a resumed run's read-back and the lead selector. Pure, synchronous, zero I/O (it takes only types from the
+ * selector: no runtime cycle).
  */
 import {
   canonicalLeadOperationKey,
   confirmedOperationKeyCovers,
+  type LeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -27,12 +28,17 @@ interface ProvedTarget {
   readonly pathAndQuery: string
 }
 
-/** THE ledger entry of a receipt target, for the live ledger and for a resumed run's read-back alike. */
+/** A ledger entry read from a receipt target: its key is the one the store asks the run's leads with. */
+interface ProvedOperation extends LedgerOperation {
+  readonly operationKey: LeadOperationKey
+}
+
+/** THE ledger entry of a receipt target, for the finding sink, the live ledger and a resumed run's read-back alike. */
 export const provedOperationOf = (
   { origin, method, pathAndQuery }: ProvedTarget,
   opId: string | undefined,
   vulnClass: string,
-): LedgerOperation => ({
+): ProvedOperation => ({
   origin: leadOrigin(origin),
   operationKey: canonicalLeadOperationKey(method, pathAndQuery, opId),
   vulnClass,
