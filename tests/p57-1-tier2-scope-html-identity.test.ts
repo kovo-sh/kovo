@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0, no network): what a Tier 2 reviewer is shown, and what an excluded lead keeps.
- *   1. a server-rendered page can show who the actor is, a page everyone gets and a JSON listing cannot;
+ *   1. a server-rendered page can show who the actor is, a page everyone gets and a shared JSON listing cannot;
  *   2. a lead excluded for state pollution keeps the code and the raw events behind it, up to the run timeline.
  */
 import assert from 'node:assert/strict'
@@ -122,9 +122,19 @@ describe('1. a server-rendered page can show who the actor is', () => {
     assert.deepEqual(picked([page('own', ACTOR, shared), page('other', OWNER, shared)]), [])
   })
 
-  test('CLEAN: a JSON listing or scalar, an empty body, binary bytes, an object read and a refusal', () => {
+  test('a JSON listing of its own records shows the actor, a directory everyone gets does not', () => {
+    const own = (who: string): string => JSON.stringify([{ login: who }])
+    const mine = page('own', ACTOR, own(ACTOR))
+    assert.deepEqual(picked([mine]), ['own'])
+    assert.deepEqual(picked([mine, page('other', OWNER, own(OWNER))]), ['own'])
+    const directory = JSON.stringify([{ login: ACTOR }, { login: OWNER }])
+    const shared = page('own', ACTOR, directory)
+    assert.deepEqual(picked([shared]), [])
+    assert.deepEqual(picked([shared, page('other', OWNER, directory)]), [])
+  })
+
+  test('CLEAN: a JSON scalar, an empty body, binary bytes, an object read and a refusal', () => {
     const cases: readonly (readonly [string, (who: string) => string, Partial<KisFact>?])[] = [
-      ['listing', who => JSON.stringify([{ login: who }])],
       ['scalar', who => JSON.stringify(who)],
       ['number', who => String(who.length + who.charCodeAt(who.length - 1))],
       ['empty', () => ' \n'],
