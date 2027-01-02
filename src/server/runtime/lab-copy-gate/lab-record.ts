@@ -7,7 +7,10 @@ import { readFileSync } from 'node:fs'
 import { isLabName } from '../../../domain/lab-copies.ts'
 import type { LabName } from '../../../domain/lab-copies.ts'
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
-import { Refused } from './refusal.ts'
+import { ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
+import { refused } from './refusal.ts'
+import type { Refused } from './refusal.ts'
 
 /** One lab in the file `{ "version": 1, "labs": [...] }`. Every container by its full id. */
 export interface RecordedLab {
@@ -72,12 +75,12 @@ export const containersOf = ({ app, services, kovo }: RecordedLab): readonly str
 export const recordedLabs = (file: string): readonly RecordedLab[] | null => labsIn(file)
 
 /** The record of `name`; any other lab, or a file not wholly in its form, is refused. */
-export function recordedLab(file: string, name: LabName): RecordedLab {
+export function recordedLab(file: string, name: LabName): Result<RecordedLab, Refused> {
   const labs = labsIn(file)
   if (labs === null)
-    throw new Refused('record_unreadable', 'The record of the labs Kovo booted cannot be read.')
+    return refused('record_unreadable', 'The record of the labs Kovo booted cannot be read.')
   const [lab, ...more] = labs.filter(one => one.lab === name)
   if (lab === undefined || more.length > 0)
-    throw new Refused('lab_not_recorded', 'Kovo has no record of having booted this lab.')
-  return lab
+    return refused('lab_not_recorded', 'Kovo has no record of having booted this lab.')
+  return ok(lab)
 }
