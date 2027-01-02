@@ -13,6 +13,8 @@
  *   2. its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
+ *        - a check whose container suites alone gave way to a landing's makes it `containers_left`: it batches too, and no
+ *          pass re-checks it again (nor one enqueued with that fact), because a pending ticket cannot be claimed;
  *        - no verdict again (no host) leaves it `unverified`: it gates alone when it leads, as before;
  *        - a host fault (`host-deps`, `node-runtime`) is no verdict on the branch either: it stays `unverified`, so the
  *          orphan repair sweep never spends the ticket's repair on a clean head;
@@ -28,7 +30,7 @@
  *          on the `--status` dispatch-rejection ledger. No dispatcher waits on such a ticket, so it settles under a
  *          status the orphan repair sweep owns (`refusedStatus`).
  * No timer and no cap: the re-check's own outcome decides; the next landing (or a new unverified head) re-runs it.
- * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
+ * One `PRE_ENQUEUE_RECHECK start|verified|containers_left|refused|still_unverified branch=… sha=…` line per transition.
  */
 import { dirname } from 'node:path'
 import { bootIdentity } from './boot-safe-lock.mts'
@@ -69,6 +71,7 @@ export type RecheckFlake = (head: RecheckHead, failed: PreEnqueueResult) => Flak
 export interface RecheckTally {
   readonly started: number
   readonly verified: number
+  readonly containersLeft: number
   readonly refused: number
   readonly stillUnverified: number
   /** Settled nowhere: the ticket was claimed, dropped or re-enqueued at a new head meanwhile. */
@@ -186,7 +189,8 @@ export async function recheckUnverifiedTickets(o: {
   const now = o.now ?? (() => new Date())
   const queueDir = dirname(o.file)
   const heads = startRechecks(o.file, o.pid ?? process.pid, now().toISOString())
-  const tally = { started: heads.length, verified: 0, refused: 0, stillUnverified: 0, skipped: 0 }
+  const ended = { verified: 0, containersLeft: 0, refused: 0, stillUnverified: 0, skipped: 0 }
+  const tally = { started: heads.length, ...ended }
   for (const head of heads) o.say(`${TAG} start ${at(head)} was=${JSON.stringify(head.diagnostic)}`)
   for (const head of heads) {
     const result = await runCheck(o.check, o.mainHealth, head)
@@ -215,10 +219,12 @@ export async function recheckUnverifiedTickets(o: {
         break
       }
       case 'verified':
+      case 'containers_left':
       case 'still_unverified': {
         const settled = settleFact(o.file, head, outcome.fact)
         if (!settled) tally.skipped++
         else if (outcome.kind === 'verified') tally.verified++
+        else if (outcome.kind === 'containers_left') tally.containersLeft++
         else tally.stillUnverified++
         const tail = settled ? '' : ' settled=skipped (claimed or re-enqueued meanwhile)'
         o.say(`${TAG} ${outcome.kind} ${at(head)}${tail}`)

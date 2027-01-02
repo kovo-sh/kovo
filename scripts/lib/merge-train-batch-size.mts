@@ -30,7 +30,9 @@
  * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is not grouped:
  * `isolateUnverified` claims it alone when it leads, else leaves it queued. The exception is a check that never ran for
  * want of a node (`checkNeverRan`): ONE such ticket may share a batch, as a rider that leaves first if the gate is red
- * (15 of 16 landed without a gate failure while a full pool made each gate alone, 2026-12-29). It never holds the train: while it gates,
+ * (15 of 16 landed without a gate failure while a full pool made each gate alone, 2026-12-29). A `containers_left` ticket
+ * (every part of its check passed but the container suites, which gave way to a landing's) is not `unverified`: any number
+ * of them group like `verified` ones, since the landing check runs the group's container suites. An unverified one never holds the train: while it gates,
  * a speculative batch or a critical ticket stacks on its candidate like on any head (merge-train-speculative.mts),
  * discarded if it fails. A ticket whose
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its

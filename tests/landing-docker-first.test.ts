@@ -24,6 +24,7 @@ import { pathToFileURL } from 'node:url'
 import { fileBoard } from '../scripts/lib/pool-scheduler-priority.mts'
 import { POOL_REPO_GENESIS } from '../scripts/lib/post-job-placement.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import { preEnqueueVerdictOf } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { fakeTool } from './helpers/fake-tool.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 import { processAlive } from './helpers/process-alive.ts'
@@ -179,10 +180,25 @@ const HANGS = `trap 'kill "$!"; echo yes >>"$at/ended"; exit 143' TERM; echo $$ 
 /** One that runs until the test lets it end. */
 const HELD = `echo $$ >>"$at/pids"; until [ -e "$at/go" ]; do sleep 0.05; done`
 
-/** No verdict, for the landing check to settle: neither a pass nor a failure of the branch. */
+/** Run by two suites: the first to start ends with `code` once the test lets it, the other one hangs. */
+const ONE_ENDS = (code: number) =>
+  `if mkdir "$at/first" 2>/dev/null; then ${HELD}; exit ${code}; fi; ${HANGS}`
+const children = (pid: string) =>
+  readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').split(' ').filter(Boolean)
+/** The jobs of the frozen lane `shell` that wait for a suite's runner: an ended one stays a zombie until the lane goes on. */
+const suiteJobs = (shell: number) =>
+  children(String(shell)).filter(job =>
+    children(job).some(pid =>
+      readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('merge-docker-suite.mts'),
+    ),
+  )
+const isZombie = (pid: string) => /\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'))
+
+/** Only its container suites are left, for the landing check to settle: neither a pass nor a failure of the branch. */
 function assertDeferred({ got, log }: { got: PreEnqueueResult; log: string }) {
   assert.ok(got.ok && got.skipped, `${JSON.stringify(got)}\n${log}`)
   assert.match(JSON.stringify(got), /a landing's Docker suites go first; no verdict/)
+  assert.equal(preEnqueueVerdictOf(got)?.kind, 'containers_left')
 }
 function assertEnded(check: { suites: () => number[]; read: (f: string) => string[] }, n: number) {
   assert.equal(check.suites().length, n)
@@ -214,6 +230,34 @@ describe('a landing and the checks in front of the queue', { concurrency: 3 }, (
       const landed = await landing.end
       assert.equal(landed.status, 0, landed.stderr)
       assert.equal(landing.suites().length, count)
+    })
+
+  for (const [what, code, kind] of [
+    ['failed', 1, 'failed'],
+    ['ended without a verdict', 75, 'inconclusive'],
+  ] as const)
+    test(`a check with a suite that ${what} before a landing came did not only give way`, async t => {
+      const pool = rig(t, 2, [A])
+      const check = pool.check(ONE_ENDS(code))
+      await until(t, () => check.suites().length === 2)
+      // Frozen, the check finds both at once: the suite that ended and the landing.
+      const shell = check.shell()
+      process.kill(shell, 'SIGSTOP')
+      await until(t, () => /\) T /.test(readFileSync(`/proc/${shell}/stat`, 'utf8')))
+      const jobs = suiteJobs(shell)
+      assert.equal(jobs.length, 2)
+      writeFileSync(join(check.at, 'go'), '')
+      await until(t, () => jobs.some(isZombie))
+      const landing = pool.land(HELD)
+      const board = join(pool.state, 'pool-docker-landings')
+      await until(t, () => existsSync(board) && readdirSync(board).length > 0)
+      process.kill(shell, 'SIGCONT')
+      const { got, log } = await check.end
+      assert.equal(preEnqueueVerdictOf(got)?.kind, kind, `${JSON.stringify(got)}\n${log}`)
+      assert.equal(check.read('ended').length, 1, 'the other one was stopped')
+      if (code === 75) assert.match(log, /stopped \S+: a landing's Docker suites go first/)
+      writeFileSync(join(landing.at, 'go'), '')
+      assert.equal((await landing.end).status, 0)
     })
 
   test('a running suite gives way to a landing that finds a worker at once', async t => {

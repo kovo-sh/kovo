@@ -13,7 +13,9 @@
  *   - otherwise the ticket carries the typed `PreEnqueueFact` of its head's latest check (`preEnqueue` on the queue
  *     entry, shown by `--status`): an `unverified` ticket (the check reached no verdict) gates solo unless its check
  *     never ran for want of a node (`checkNeverRan`: one such ticket may share a batch), and a
- *     speculative candidate stacks on it like on any head (merge-train-speculative.mts);
+ *     speculative candidate stacks on it like on any head (merge-train-speculative.mts). A `containers_left` ticket (only
+ *     its container suites gave way to a landing's, all else passed) groups like a `verified` one and is not re-checked:
+ *     the landing check of any group runs the group's container suites. It is no pass: it stands in for no gate;
  *   - a torn / malformed row (read, then failed to parse) is logged once (`PRE_ENQUEUE_VERDICT_UNREADABLE`, ledgered
  *     for `--status`) and replaced by an `inconclusive` row: that key re-checks (gates solo), never a pass, and no
  *     other key is blocked;
@@ -63,6 +65,23 @@ export function deferredResult(
 }
 
 /**
+ * A check whose every part passed but the container suites, which gave way to a landing's (pre-enqueue-docker-suites.mts).
+ * It is a deferral to every reader of one; only its verdict row and ticket fact tell it apart, by `left`.
+ */
+export function containersLeftResult(
+  detail: string,
+  elapsedMs: number,
+  testedMain: string | undefined,
+): PreEnqueueResult {
+  const why = `${INCONCLUSIVE_SKIP}containers_left ${detail.replace(/\s+/g, ' ').trim()}`
+  return {
+    ...{ ok: true, skipped: why, tsc: 'skipped', left: 'containers' },
+    ...{ elapsedMs, selected: 0, deferredBuild: 0, selection: why },
+    ...(testedMain === undefined ? {} : { testedMain }),
+  }
+}
+
+/**
  * The `<fault> <detail>` of a check that reached no verdict (deferred to the merge gate), else null. A head-bound
  * R3-05 overlap folds it into a typed merge-train deferral that keeps the review attestation, never a throw.
  */
@@ -88,6 +107,8 @@ export type PreEnqueueVerdict =
       readonly detail?: string
     }
   | { readonly kind: 'inconclusive'; readonly diagnostic: string }
+  /** Every part passed but the container suites, which gave way to a landing's. */
+  | { readonly kind: 'containers_left'; readonly diagnostic: string }
 
 /** A failed check's facts, as the repair brief of a refused head lists them (merge-train-orphan-brief.mts). */
 export type PreEnqueueFailedVerdict = Extract<PreEnqueueVerdict, { kind: 'failed' }>
@@ -98,6 +119,11 @@ export type PreEnqueueFact =
   | { readonly kind: 'verified' }
   /** The check reached no verdict (deferred to the merge gate): the ticket gates solo. */
   | { readonly kind: 'unverified'; readonly diagnostic: string }
+  /**
+   * Only the check's container suites are missing: they gave way to a landing's, and every other part passed. The ticket
+   * groups, leads and rides like a `verified` one, and is not re-checked; it never stands in for a gate or a passed check.
+   */
+  | { readonly kind: 'containers_left'; readonly diagnostic: string }
   /** No check recorded for this head (`--skip-check`, a disabled check, discovery, a ticket written before). */
   | { readonly kind: 'unchecked' }
   /**
@@ -172,7 +198,8 @@ export function preEnqueueVerdictOf(r: PreEnqueueResult): PreEnqueueVerdict | nu
     }
   }
   const diagnostic = preEnqueueDeferral(r)
-  if (diagnostic !== null) return { kind: 'inconclusive', diagnostic }
+  if (diagnostic !== null)
+    return { kind: 'left' in r ? 'containers_left' : 'inconclusive', diagnostic }
   return r.skipped ? null : { kind: 'passed' }
 }
 
@@ -246,8 +273,11 @@ function parseVerdict(v: unknown): PreEnqueueVerdict {
       ...(typeof o.firstError === 'string' ? { firstError: o.firstError } : {}),
       ...(typeof o.detail === 'string' ? { detail: o.detail } : {}),
     }
-  if (o.kind === 'inconclusive' && typeof o.diagnostic === 'string')
-    return { kind: 'inconclusive', diagnostic: o.diagnostic }
+  if (
+    (o.kind === 'inconclusive' || o.kind === 'containers_left') &&
+    typeof o.diagnostic === 'string'
+  )
+    return { kind: o.kind, diagnostic: o.diagnostic }
   throw new Error(`malformed verdict ${JSON.stringify(v)}`)
 }
 
@@ -318,8 +348,8 @@ function verdictAnchor(queueDir: string, r: PreEnqueueResult): MainAnchor {
 }
 
 /**
- * Ledger `verdict` on `branch` @ `sha` against `main` (the main the check tested). An inconclusive re-check never
- * clears a FAIL computed against the SAME main (the FAIL stands); any other verdict replaces the key's row.
+ * Ledger `verdict` on `branch` @ `sha` against `main` (the main the check tested). A re-check without a whole
+ * verdict (`inconclusive`, `containers_left`) never clears a FAIL computed against the SAME main (the FAIL stands); any other verdict replaces the key's row.
  */
 function ledgerVerdict(
   queueDir: string,
@@ -332,7 +362,7 @@ function ledgerVerdict(
   const { branch, sha } = head
   if (sha === null || !SHA_RE.test(sha))
     throw new Error(`pre-enqueue verdict: ${branch} needs a 40-hex sha, got ${sha}`)
-  if (verdict.kind === 'inconclusive') {
+  if (verdict.kind === 'inconclusive' || verdict.kind === 'containers_left') {
     const cur = readRow(queueDir, branch, sha)
     if (cur.kind === 'read-error') {
       // The standing row is unknown (it may be a FAIL): an inconclusive check never overwrites it blind.
@@ -360,6 +390,7 @@ function settleOpenFailure(
     case 'passed':
       return clearOpenCheckFailure(queueDir, head.branch)
     case 'inconclusive':
+    case 'containers_left': // the failure may be a container suite's
       return
     case 'failed': {
       const failedTests = ownFailedTests(queueDir, verdict)
@@ -604,6 +635,8 @@ function factOf(latest: PreEnqueueVerdict): PreEnqueueFact {
       return { kind: 'verified' }
     case 'inconclusive':
       return { kind: 'unverified', diagnostic: latest.diagnostic }
+    case 'containers_left':
+      return { kind: 'containers_left', diagnostic: latest.diagnostic }
     case 'failed': // a failed head is refused before any fact is read
       throw new Error('pre-enqueue fact: a failed head has no admission fact')
     default:
@@ -660,7 +693,7 @@ export function recheckPendingFact(entry: {
 
 /**
  * The fact a finished re-check leaves on its ticket, from the head's admission after the re-check's verdict was
- * ledgered: `verified` on a pass; any no-verdict outcome stays `unverified` (it gates solo, fail closed: an
+ * ledgered: `verified` on a pass; `containers_left` when only the container suites gave way; any other no-verdict outcome stays `unverified` (it gates solo, fail closed: an
  * `unchecked` admission never promotes a ticket the check could not verify). A standing FAIL is `refused`; an
  * unreadable verdict row is no verdict (an I/O fault): the ticket stays `unverified`, never ejected.
  */
@@ -669,6 +702,7 @@ export function recheckOutcome(
   prior: { readonly diagnostic: string },
 ):
   | { readonly kind: 'verified'; readonly fact: PreEnqueueFact }
+  | { readonly kind: 'containers_left'; readonly fact: PreEnqueueFact }
   | { readonly kind: 'still_unverified'; readonly fact: PreEnqueueFact }
   | { readonly kind: 'refused'; readonly line: string } {
   if (standing.kind === 'refused') {
@@ -685,6 +719,8 @@ export function recheckOutcome(
   switch (fact.kind) {
     case 'verified':
       return { kind: 'verified', fact }
+    case 'containers_left':
+      return { kind: 'containers_left', fact }
     case 'unverified':
       return { kind: 'still_unverified', fact }
     case 'unchecked':

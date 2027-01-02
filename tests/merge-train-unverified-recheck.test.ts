@@ -8,7 +8,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -18,7 +18,9 @@ import { ORPHAN_REPAIR_STATUSES } from '../scripts/lib/merge-train-orphan-sweep.
 import type { FlakeRecheckVerdict } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import {
+  containersLeftResult,
   deferredResult,
+  preEnqueueStanding,
   recordFlakeRecheckOutcome,
   recordPreEnqueueVerdict,
 } from '../scripts/lib/pre-enqueue-deferral.mts'
@@ -47,6 +49,7 @@ const PASS: PreEnqueueResult = {
   selection: 'test',
 }
 const NO_HOST = deferredResult('setup', 'pre-enqueue unplaced: local_disabled', 0)
+const CONTAINERS_LEFT = containersLeftResult('docker suites: a landing goes first', 0, MAIN)
 const FAIL: PreEnqueueResult = {
   ok: false,
   reason: 'fast-test',
@@ -157,6 +160,37 @@ test('(c) a re-check that finds no host leaves it unverified: it gates alone, th
     branches.slice(1),
     'the verified tickets claim beside the unverified gate',
   )
+})
+
+test('a ticket whose container suites alone gave way is never re-checked, and a re-check may end so', async t => {
+  const { dir, file, branches } = queueOf(t, [CONTAINERS_LEFT, NO_HOST, PASS])
+  assert.equal(factOf(file, branches[0]!), 'containers_left')
+  const pass = async () => {
+    const checked: string[] = []
+    const check = ({ branch }: { readonly branch: string }) => (
+      checked.push(branch), CONTAINERS_LEFT
+    )
+    const at = { file, mainHealth: GREEN_MAIN, mainSha: MAIN, say: () => {}, flake: NO_FLAKE }
+    return { tally: await recheckUnverifiedTickets({ ...at, check }), checked }
+  }
+  const first = await pass()
+  assert.deepEqual(first.checked, [branches[1]])
+  assert.deepEqual([first.tally.containersLeft, first.tally.stillUnverified], [1, 0])
+  assert.equal(factOf(file, branches[1]!), 'containers_left')
+  assert.deepEqual((await pass()).checked, [], 'nor by the next pass')
+  assert.deepEqual(claim(file), branches, 'they batch with the verified ticket')
+
+  // It clears no failure of the same head against the same main, and a row it cannot be read from re-checks.
+  const sha = shaOf(9)
+  const branch = 'agents/red'
+  for (const result of [{ ...FAIL, testedMain: MAIN }, CONTAINERS_LEFT])
+    recordPreEnqueueVerdict(dir, { branch, sha, result })
+  const row = join(dir, 'pre-enqueue-verdicts', `${encodeURIComponent(branch)}@${sha}.json`)
+  const { verdict, ...rest } = JSON.parse(readFileSync(row, 'utf8'))
+  assert.equal(verdict.kind, 'failed')
+  writeFileSync(row, JSON.stringify({ ...rest, verdict: { kind: 'containers_left' } }))
+  const standing = preEnqueueStanding(dir, branch, sha)
+  assert.equal(standing.kind === 'admitted' && standing.fact.kind, 'unverified')
 })
 
 test('(d) a re-check FAIL refuses the ticket with a --status ledger row', async t => {

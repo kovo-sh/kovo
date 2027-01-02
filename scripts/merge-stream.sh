@@ -1332,6 +1332,7 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # A pre-queue check gives way to a landing for the whole check: while a landing's suite runs or waits on the pool
 # (lib/docker-landing-stand.mts) it starts none and stops those that run, and is no verdict (75), since the landing check
 # of its own branch runs them all. A suite that failed before that keeps its failure. Landing suites never stop each other.
+# DOCKER_GAVE_WAY is 1 when that is the only reason for the 75: no suite failed, and none ended without a verdict of its own.
 # A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran);
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
@@ -1340,6 +1341,8 @@ run_docker_fidelity() {
   # Shared by the pool picks of all suites of this check (lib/pool-events.mjs `jobId`).
   local lane_job="j-$$-${RANDOM}${RANDOM}"
   DOCKER_FAILED_SUITES=()
+  # shellcheck disable=SC2034 # read by lib/pre-enqueue-docker-suites.mts
+  DOCKER_GAVE_WAY=0
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
@@ -1518,7 +1521,7 @@ run_docker_fidelity() {
     local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=()
     local -A running=()
     shift
-    ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+    ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
     if (( has_docker == 0 )) && [[ -f "${SCRIPT_DIR:-}/lib/mac-docker-group.mts" ]] && mac_dir="$(mktemp -d)"; then
       node "${SCRIPT_DIR}/lib/mac-docker-group.mts" --lane "$lane" --repo "$dir" --base "$base_sha" --tip "$tip_sha" \
         --answers "$mac_dir" "$@" >&2 &
@@ -1540,7 +1543,14 @@ run_docker_fidelity() {
         names="$(printf '%s\n' "${running[@]}" | sort | paste -sd, -)"
         stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         echo "merge-stream: stopped ${names}: ${gives_way}" >&2
-        (( rc != 0 )) || rc=75
+        (( rc == 0 )) || break
+        rc=75 DOCKER_GAVE_WAY=1
+        # One that ended by itself just before the stop has an exit code of its own, not that of a stop (TERM, KILL).
+        for i in "${!running[@]}"; do
+          suite_rc=0
+          wait "$i" || suite_rc=$?
+          [[ " 0 143 137 " == *" ${suite_rc} "* ]] || DOCKER_GAVE_WAY=0
+        done
         break
       fi
       suite_rc=0
@@ -1581,7 +1591,7 @@ run_docker_fidelity() {
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
   pool_touched="$(printf '%s\n' "$files" | grep -E "$CONTAINER_POOL_PATHS_RE" | paste -sd, - || true)"
   [[ -n "$wf_touched$pool_touched$touched" ]] || return 0
-  ! landing_stands || { echo "merge-stream: ${gives_way}" >&2; return 75; }
+  ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
   # A caller with no worktree of the tip defines this hook to make one and point `dir` at it, now that a suite needs it.
   ! declare -F docker_lane_checkout >/dev/null || docker_lane_checkout || return 75
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
