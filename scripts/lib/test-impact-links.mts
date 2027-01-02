@@ -6,6 +6,7 @@
  *   - the shell scripts that run or source it;
  *   - what names its exact path. Code that names a file and does not import it starts or reads it, itself or through a
  *     helper it hands the path to, so the name counts. A name that is only compared counts for the changed file itself;
+ *   - the tests that name it, a program, without its path (`test-impact-named-programs.mts`);
  *   - the tests for which the repo rule scan (`test-impact-repo-guards.mts`) bounded a path to it;
  *   - and, from the changed file itself, the tests that name a folder above it, or that list one by that scan. A file nobody
  *     can import (shell, YAML, JSON, a Dockerfile, text, a deleted file) may be found through its folder alone, so there any

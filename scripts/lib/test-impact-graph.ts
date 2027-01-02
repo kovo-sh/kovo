@@ -132,7 +132,8 @@ export function listCodeFiles(root: string, dir: string, out: string[] = []): st
  * ratchets run as gate static checks on every run regardless of scope); they land in `runtimeDirRefs`,
  * consulted for a changed data file, and by the search for the change that broke a test. Template-import heads
  * (`` import(`../src/x/${n}.ts`) ``) are code dependencies and count for every file. `ghosts` (deleted changed files) resolve as files, and their
- * ancestors as directories, so every referrer still naming one gains an edge (never scanned themselves).
+ * ancestors as directories, so every referrer still naming one gains an edge (never scanned themselves). A program that a
+ * test-side file names without its path (`test-impact-named-programs.mts`) is a path dependency like any other.
  */
 export function buildImportGraph(
   root: string,

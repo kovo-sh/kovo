@@ -272,9 +272,7 @@ test('t2-ui-tier: runner selects backend by default, tests/ui with --ui-only, bo
 test('t2-ui-tier: a test of another tier runs where the picker says it does', () => {
   const verify = readFileSync(VERIFY_YML, 'utf8')
   const jobs = new Map(
-    verify
-      .split(/^  (?=[\w-]+:$)/m)
-      .map(text => [text.slice(0, text.indexOf(':')), text] as const),
+    verify.split(/^  (?=[\w-]+:$)/m).map(text => [text.slice(0, text.indexOf(':')), text] as const),
   )
   const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>

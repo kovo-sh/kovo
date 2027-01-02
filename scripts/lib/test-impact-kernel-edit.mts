@@ -10,7 +10,7 @@ import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import { inBaseTree, type ChangeBase } from './test-impact-parity-routes.ts'
 
 const KERNEL_NAME_RE = /(?:^|[/-])kernel(?:[./-]|$)/
-export const TEST_FILE_RE = /^tests\/.+\.test\.ts$/
+const TEST_FILE_RE = /^tests\/.+\.test\.ts$/
 
 /** A changed test's text in the working tree, the base, HEAD and the index (where it exists). */
 function testVersions(root: string, file: string, baseRef: string): string[] {
