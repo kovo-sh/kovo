@@ -4,6 +4,7 @@
  * the log-only sanitizer, and the round's minted-value scrub runs on top). Recon only:
  *   - a `--prove` round answers `{ available: false, reason: 'proof_round' }` without touching the reader, so a log
  *     line can never feed a settled round (the kernel reads wire facts alone);
+ *   - a round that ran on a copy of the lab answers `lab_copy_round`: the reader knows only the original's log;
  *   - an explore round resolves `since` on the host clock: `'round'` (default) is the round's open, a response /
  *     exchangeId of this round is its `kovo.http` send minus `TARGET_LOG_EXCHANGE_LEAD_MS` (the read waits out
  *     `TARGET_LOG_EXCHANGE_FLUSH_GRACE_MS` past the response so the request's own lines are flushed), and any other
@@ -23,6 +24,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import { assertNever } from '../../run-status.ts'
 import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
+import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
@@ -30,6 +32,28 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 export type ProveLogsPort =
   | { readonly kind: 'bound'; readonly reader: TargetLogReaderPort }
   | { readonly kind: 'unavailable'; readonly reason: 'no_lab_target' }
+
+/** The logs one round may read: the run's, or none once the round ran on a copy of the lab. */
+export type RoundLogsPort =
+  | ProveLogsPort
+  | { readonly kind: 'unavailable'; readonly reason: 'lab_copy_round' }
+
+const LAB_COPY_LOGS: RoundLogsPort = Object.freeze({
+  kind: 'unavailable',
+  reason: 'lab_copy_round',
+})
+
+/**
+ * The logs of the place the round runs on now. `original` holds only the original lab's lines. A round that left its copy
+ * stays refused: it sends nothing more, so every window it can name still covers its time on the copy.
+ */
+export function logsOfRound(
+  { universe }: Pick<RoundForkLedger, 'universe'>,
+  original: ProveLogsPort,
+): RoundLogsPort {
+  // `peers` is set as a copy is dialed and outlives it.
+  return universe.peers.kind === 'none' ? original : LAB_COPY_LOGS
+}
 
 /** Host-clock lead before an exchange's send its log window opens at (request lines stamped just before the send). */
 const TARGET_LOG_EXCHANGE_LEAD_MS = 100
@@ -51,7 +75,8 @@ export type ProveLogsRoundPhase =
 export type ProveLogsExchangeSpan = CrossSiteHostSpan | 'unstamped' | 'unknown'
 
 export interface ProveLogsRoundContext {
-  readonly port: ProveLogsPort
+  /** The logs of the place the round runs on at the moment of the call ({@link logsOfRound}). */
+  readonly logsOf: () => RoundLogsPort
   readonly phase: ProveLogsRoundPhase
   readonly exchangeSpanOf: (exchangeId: string) => ProveLogsExchangeSpan
   /** The round's minted-value scrub (runs on every line). */
@@ -213,7 +238,7 @@ export function createProveLogsApi(
   }
   return async raw => {
     const opts = parseOptions(raw)
-    const { phase, port } = ctx
+    const { phase } = ctx
     switch (phase.kind) {
       case 'proof':
         return unavailable(opts.source, { reason: 'proof_round' })
@@ -222,14 +247,8 @@ export function createProveLogsApi(
       default:
         return assertNever(phase, 'ProveLogsRoundPhase')
     }
-    switch (port.kind) {
-      case 'unavailable':
-        return unavailable(opts.source, { reason: port.reason })
-      case 'bound':
-        break
-      default:
-        return assertNever(port, 'ProveLogsPort')
-    }
+    const port = ctx.logsOf()
+    if (port.kind === 'unavailable') return unavailable(opts.source, { reason: port.reason })
     const window = await sinceWindow(opts.since, phase.startedAtMs, ctx)
     const query: TargetLogQuery = {
       source: opts.source,
@@ -238,6 +257,11 @@ export function createProveLogsApi(
       ...(opts.grep === undefined ? {} : { grep: opts.grep }),
     }
     const { reader } = port
-    return project(await heldForDbSnapshot(ctx, ctx.clock, () => reader.read(query, ctx.signal)))
+    const read = await heldForDbSnapshot(ctx, ctx.clock, () => reader.read(query, ctx.signal))
+    // The round may have moved to a copy meanwhile: the window then covers both places.
+    const now = ctx.logsOf()
+    return now.kind === 'unavailable'
+      ? unavailable(opts.source, { reason: now.reason })
+      : project(read)
   }
 }

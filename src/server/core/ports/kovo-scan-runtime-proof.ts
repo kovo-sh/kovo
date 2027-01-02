@@ -518,7 +518,7 @@ interface ExploreScriptRoundFacts {
   readonly prior?: readonly ExplorePriorRow[]
   /** The round's `afterEach` cleanup failures (absent: none). */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
-  /** The round's `kovo.targetLogs` was bound (absent: unavailable); the opaque 5xx / 422 explore hint reads it. */
+  /** `kovo.targetLogs` could read the round's log (absent: unavailable, or it ran on a lab copy); the 5xx / 422 hint reads it. */
   readonly targetLogs?: 'bound'
 }
 
