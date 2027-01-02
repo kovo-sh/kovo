@@ -32,6 +32,7 @@ import type {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const RP = 'http://127.0.0.1:4100'
 const RECEIVER = 'https://receiver.example.invalid'
@@ -188,7 +189,7 @@ const attest = (
     { accept: 'application/json' },
     { csrfBind: true },
     {
-      reqHeaders: { accept: 'application/json', ...sent },
+      reqHeaders: sentHeadersOf({ accept: 'application/json', ...sent }),
       csrfWireCarriers: [],
       ...extra,
     },
@@ -484,7 +485,7 @@ describe('browser_sso 3A callback sender provenance', () => {
     const { wireRequest } = responseWireRequestAttestationOf(
       { Origin: RP },
       {},
-      { reqHeaders: { origin: RP } },
+      { reqHeaders: sentHeadersOf({ origin: RP }) },
     )
     assert.deepEqual(
       [wireRequest.hostAddedHeaders, wireRequest.hostAddedOriginLines],

@@ -38,6 +38,7 @@ import { evidenceOf, leadWitness, leadWitnessesOf } from './helpers/lead-witness
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const TEAM = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
@@ -123,7 +124,7 @@ async function decide(
       ...{ run, assignmentId: worker.id, secrets: [] },
       exchange: {
         ...{ origin: ORIGIN, method, pathAndQuery, personaHandle: who, status },
-        reqHeaders: brokerHeaderFields(JSON_TYPE),
+        reqHeaders: sentHeadersOf(JSON_TYPE),
         respHeaders: brokerHeaderFields(answered),
         ...{ mediaType: 'application/json', body, bodyTruncated: false },
         reqBody:

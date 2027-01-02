@@ -28,6 +28,7 @@ import {
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import { deniedControl, refusedAct } from '../src/server/kernel/oracles/family-2.ts'
+import { sentHeaderFields } from '../src/server/core/http/header-planes.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 
@@ -275,7 +276,7 @@ test('BH4-07: GraphQL 200 + UNAUTHENTICATED and 302 -> /login are denied auth-by
     actorId: ex.personaHandle,
     body: ex.body,
     json: ex.body ? JSON.parse(ex.body) : undefined,
-    requestHeaders: ex.reqHeaders,
+    requestHeaders: sentHeaderFields(ex.reqHeaders),
     responseHeaders: ex.respHeaders,
     ...(requestBody ? { requestBody } : {}),
   })

@@ -35,6 +35,7 @@ import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { kernelExchangeOf } from './helpers/kernel-exchange.ts'
 
 const TENANTS: Readonly<Record<string, string | null>> = {
   org_a: 'tenant-a',
@@ -717,7 +718,7 @@ function brokeredNotesProveHost(origin: string) {
       const ex = { ...sent, durationMs: 5 }
       const exchangeId = `first-sight-twin:x${++seq}`
       // The host seals the persona's attested tenant beside the exchange (A2 reads it back).
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, {
+      factLog.recordBrokerExchange(exchangeId, brokerReq, kernelExchangeOf(ex), {
         actorTenant: TENANTS[actor] ?? null,
         startedAt,
       })

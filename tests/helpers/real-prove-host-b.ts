@@ -13,6 +13,7 @@ import type {
   ProveRoleWitnessPort,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { recordSequential } from './live-denial-sequential.ts'
+import { sentHeadersOf } from '../../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 /** The fact log of a run that sent `facts` in this order. Unlike `sealedRoundEvidence` a fact may carry its wire custody. */
 export function recordedFacts(
@@ -40,6 +41,7 @@ export function feedDenials(
   denials.forEach(({ tenant, origin, path, served, refused }, i) => {
     const hop = {
       ...{ tenant, origin, method: 'GET', pathAndQuery: path },
+      requestHeaders: sentHeadersOf({}),
       responseHeaders: { 'content-type': 'application/json' },
     }
     recordSequential(ledger, {

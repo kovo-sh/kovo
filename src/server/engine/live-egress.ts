@@ -18,7 +18,6 @@ import {
   type BrokerWebsocketResult,
   type Grant,
 } from '../boundary/transport/broker.ts'
-import { brokerHeaderFields } from '../boundary/transport/broker-types.ts'
 import {
   HostQuarantinedError,
   sendThroughHostBreaker,
@@ -42,7 +41,11 @@ import {
 import { personaRoutingHeaders } from '../boundary/custody/vault-secret-needles.ts'
 import { egressUniverseOf, exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
-import { asRawCallerHeaders, asScrubbedOutboundHeaders } from '../core/http/header-planes.ts'
+import {
+  asRawCallerHeaders,
+  asScrubbedOutboundHeaders,
+  sentHeaderFields,
+} from '../core/http/header-planes.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
@@ -522,13 +525,13 @@ function recordV9Exchange(
   const { credentialFingerprint: _unvalidated, ...wireRest } = wire
   const res: BrokerExchangeResult = {
     ...wireRest,
-    reqHeaders: brokerHeaderFields(plane.headers),
+    reqHeaders: plane.headers,
     ...(plane.credentialFingerprint !== null
       ? { credentialFingerprint: plane.credentialFingerprint }
       : {}),
   }
   const callerHeaders = asRawCallerHeaders(sent.headers ?? {})
-  const sentBody = recordedRequestBody(req, plane.headers)
+  const sentBody = recordedRequestBody(req, sentHeaderFields(plane.headers))
   // The fact keeps a binary wire body as a digest only: attest its carried canaries while the sent bytes are in hand.
   const binaryUploadCanariesCarried = attestBinaryUpload(
     requestBinaryPayloads(req),
@@ -578,7 +581,7 @@ function recordV9Exchange(
     usePersona,
     principalId: req.principalId ?? null,
     principalTier,
-    sentRequestHeaders: callerHeaders,
+    callerRequestHeaders: callerHeaders,
     sentPathAndQuery: sent.pathAndQuery,
     secrets,
     requestBody: sentBody,
@@ -599,7 +602,7 @@ function recordV9Exchange(
     method: res.method,
     pathAndQuery: sent.pathAndQuery,
     requestBody: sentBody ?? null,
-    requestHeaders: { ...callerHeaders },
+    requestHeaders: { ...callerHeaders }, // the body's framing, as the fact below records it
   })
   const fact = e.factLog?.recordExchange({
     ...custody,
@@ -665,7 +668,7 @@ function recordV9Exchange(
       origin: res.origin,
       method: res.method,
       path: res.pathAndQuery,
-      requestHeaders: sent.headers ?? {},
+      requestHeaders: callerHeaders, // a template to send again: the broker adds its own each time
       ...(req.body !== undefined ? { requestBody: req.body } : {}),
       responseStatus: res.status,
       responseHeaders: res.respHeaders,
@@ -680,7 +683,7 @@ function recordV9Exchange(
       method: res.method,
       status: res.status,
       pathAndQuery: res.pathAndQuery,
-      requestHeaders: sent.headers,
+      requestHeaders: callerHeaders, // what the caller asked to read or write
       requestBody: req.body,
       responseJson: respJson,
       actorPersona: ownerPersona,

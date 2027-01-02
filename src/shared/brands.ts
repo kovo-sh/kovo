@@ -35,6 +35,7 @@ declare const observedUnchangedWitnessTag: unique symbol
 declare const exhaustiveHeaderProofTag: unique symbol
 declare const obligationProofTag: unique symbol
 declare const rawCallerHeadersTag: unique symbol
+declare const sentHeadersTag: unique symbol
 declare const scrubbedOutboundHeadersTag: unique symbol
 declare const losslessHeaderListTag: unique symbol
 declare const attestedTenantIdTag: unique symbol
@@ -144,6 +145,17 @@ export type RawCallerHeaders = Readonly<Record<string, string>> & {
   readonly [rawCallerHeadersTag]: true
 }
 
+/**
+ * The request headers the broker sent, after its last change to them, with secrets redacted. After a followed redirect
+ * they are those of the last request. It is no plain record: read it with `sentHeaderFields` (`header-planes.ts`).
+ * Only `src/server/boundary/transport/broker-outbound-request-plane.ts` mints it.
+ */
+export type SentRequestHeaders = OpaqueSentRequestHeaders
+/** An interface: unlike an object type alias, TypeScript never takes it for a plain record. */
+interface OpaqueSentRequestHeaders {
+  readonly [sentHeadersTag]: true
+}
+
 /** Every header line in wire order, names case-preserved and never folded (duplicates stay visible). */
 export type LosslessHeaderList = readonly (readonly [string, string])[] & {
   readonly [losslessHeaderListTag]: true
@@ -156,7 +168,7 @@ export type LosslessHeaderList = readonly (readonly [string, string])[] & {
  */
 export type ScrubbedOutboundHeaders<R = unknown> = {
   readonly [scrubbedOutboundHeadersTag]: true
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: SentRequestHeaders
   readonly routingHeaders: Readonly<Record<string, R>>
   readonly credentialFingerprint: string | null
 }

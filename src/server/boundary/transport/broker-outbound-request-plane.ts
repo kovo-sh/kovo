@@ -1,6 +1,7 @@
 import {
   asScrubbedOutboundHeaders,
   type ScrubbedOutboundHeaders,
+  type SentRequestHeaders,
   singleHeaderValue,
   toLosslessHeaderList,
 } from '../../core/http/header-planes.ts'
@@ -12,6 +13,22 @@ import {
   type WireCredentialProvenance,
 } from './broker-types.ts'
 import { fingerprintLabelOf } from './broker-wire-credential-provenance.ts'
+
+/** The one minter of {@link SentRequestHeaders}: `redacted` is what the broker sent, secrets already redacted. */
+export function sentHeadersOf(redacted: Readonly<Record<string, string>>): SentRequestHeaders {
+  return Object.freeze<object>({ ...redacted }) as SentRequestHeaders
+}
+
+/** What a WebSocket conversation records as its request headers: its origin and the number of frames it sent. */
+export function webSocketSentHeaders(
+  originHeader: string,
+  sentFrames: number | null,
+): SentRequestHeaders {
+  return sentHeadersOf({
+    origin: originHeader,
+    ...(sentFrames === null ? {} : { 'x-kovo-ws-sent-frames': String(sentFrames) }),
+  })
+}
 
 /**
  * The scrubbed outbound request plane of one exchange. The principal fingerprint is hashed from the PRE-redaction wire
@@ -39,5 +56,9 @@ export function scrubOutboundRequestPlane(input: {
       )
   const headers = redactHeaders(normalizeHeaders(wire), input.effectiveSecrets)
   if (csrf && csrf in headers) headers[csrf] = '[redacted]'
-  return asScrubbedOutboundHeaders({ headers, routingHeaders: {}, credentialFingerprint })
+  return asScrubbedOutboundHeaders({
+    headers: sentHeadersOf(headers),
+    routingHeaders: {},
+    credentialFingerprint,
+  })
 }
