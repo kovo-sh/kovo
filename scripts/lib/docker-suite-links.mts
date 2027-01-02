@@ -6,41 +6,13 @@
  * an `import(expr)` loads (test-impact-url-barrel.mts), and its reviewed table for what the folder cannot tell. A type-only
  * import is no link: nothing of it is left at run time.
  */
-import { spawnSync } from 'node:child_process'
 import { posix } from 'node:path'
+import { git, readBlobs } from './commit-blobs.mts'
 import { isCodeFile } from './test-impact-code-file.mts'
 import { dynamicImportResolution } from './test-impact-opaque.mts'
 import { scanSource } from './test-impact-scan.mts'
 import { analyzeFile } from './test-impact-url-barrel.mts'
 import { SpecifierFolder } from './test-impact-url-fold.mts'
-
-export function git(
-  repo: string,
-  args: readonly string[],
-  okExits: readonly number[],
-  input = '',
-): Buffer {
-  const r = spawnSync('git', ['-C', repo, ...args], { input, maxBuffer: Number.POSITIVE_INFINITY })
-  if (r.status === null || !okExits.includes(r.status))
-    throw new Error(`git ${args[0]}: ${r.stderr?.toString() || String(r.error ?? r.signal)}`)
-  return r.stdout
-}
-
-/** The text of each `<rev>:<path>` that exists. */
-export function readBlobs(repo: string, names: readonly string[]): ReadonlyMap<string, string> {
-  const out = git(repo, ['cat-file', '--batch'], [0], names.map(n => `${n}\n`).join(''))
-  const texts = new Map<string, string>()
-  let at = 0
-  for (const name of names) {
-    const end = out.indexOf(10, at)
-    const size = / blob (\d+)$/.exec(out.toString('utf8', at, end))?.[1]
-    at = end + 1
-    if (size === undefined) continue
-    texts.set(name, out.toString('utf8', at, at + Number(size)))
-    at += Number(size) + 1
-  }
-  return texts
-}
 
 /** No path literal: only imports are asked for. */
 const NO_PATHS = /(?!)/

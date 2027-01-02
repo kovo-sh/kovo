@@ -20,187 +20,49 @@
  * worker container's boundary and that of container reuse. Both run on the worker image of the tree under test.
  * Prints `<group><tab><suite><tab><image> ...<tab><path>,...` per suite to run, the paths being why. `--list` prints
  * `<github|before_landing><tab><suite>` for every suite. Exit: 0, NO_TAGGED_SUITE_EXIT, anything else no answer.
+ *
+ * The pick needs the TypeScript parser (docker-suite-pick-op.mts): the merge host, which has no npm packages, asks a pool
+ * node for it. No node or no answer there is no answer here.
  */
 import { readFileSync } from 'node:fs'
-import { posix } from 'node:path'
+import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
-import { CommitImports, git, readBlobs } from './docker-suite-links.mts'
-import { plainDockerSuites, SUITE_FILES } from './mac-docker-suites.mts'
-import { KERNEL_DIRS } from './test-impact.ts'
+import type { Picked, PickedSuite, PickRequest } from './docker-suite-pick-op.mts'
+import { type Group, surveySuites } from './docker-suite-survey.mts'
+import { type PoolOpAnswer, runPoolOp } from './pool-op.mts'
 
-const WORKFLOW = '.github/workflows/verify.yml'
-const TREE_IMAGE = 'kovo-worker:tree'
-const WORKER_DOCKERFILE = 'worker/Dockerfile'
-const IMAGES_TAG_RE = /^ \* @landing-docker-images (.+)$/m
-const NEEDS_TAG_RE = /^ \* @landing-requires-(?:kvm|podman)$/m
-
-/** A lab fork or VM snapshot file: every tagged suite that GitHub does not run. */
-const WARM_FORK_PATHS = new RegExp(
-  `^(?:${[
-    String.raw`src/server/lab-runner\.ts`,
-    String.raw`src/server/runtime/lab/(?:vm/.+|sandbox-rule-(?:vm|image-stage)|lab-fork-(?:shared-mounts|launch-pipeline|cloned-server[^/]*|pg-server|mysql-server|coordinator|snapshot[^/]*))\.ts`,
-    String.raw`packages/cli/src/runtime/(?:qmp|vm-(?:artifacts|manifests|download|archive))\.mjs`,
-    String.raw`tests/helpers/(?:fork-real-db-lab|vm-host-artifacts)\.ts`,
-  ].join('|')})$`,
-)
-/** Container reuse: a wipe that refuses every container only shows up in a real one. */
-const CONTAINER_POOL_PATHS: ReadonlySet<string> = new Set([
-  'src/server/orchestration/judged-attorney-sandbox.ts',
-  'src/server/engine/worker-shell-pool.ts',
-  'src/server/engine/coding-swarm/seam-workspace.ts',
-])
-/** The boundary suite also compares the shipped image, compose and seccomp files. */
-const SHIPPED_DOCKER_FILES: ReadonlySet<string> = new Set([
-  'Dockerfile',
-  'docker-compose.yml',
-  'docker/chromium-seccomp.json',
-  'packages/cli/assets/chromium-seccomp.json',
-  'packages/cli/assets/docker-compose.yml',
-])
+const require = createRequire(import.meta.url)
 
 /** A lab fork file changed and no suite carries the tag at either end. merge-stream.sh knows it by number. */
 const NO_TAGGED_SUITE_EXIT = 3
 
-/** The order in which merge-stream.sh runs them. */
-type Group = 'tagged' | 'pool' | 'boundary'
-interface Suite {
-  readonly group: Group
-  readonly file: string
-  readonly images: string
-}
-/** The suites that carry no images tag. */
-interface Untagged {
-  readonly boundary: string
-  readonly pool: string
-}
-interface PickedSuite extends Suite {
-  /** The changed paths that start it. */
-  readonly touched: readonly string[]
+const GROUPS: readonly unknown[] = ['tagged', 'pool', 'boundary'] satisfies readonly Group[]
+const isPicked = (v: unknown): v is PickedSuite => {
+  const { group, file, images, touched } = (v ?? {}) as Record<keyof PickedSuite, unknown>
+  return (
+    GROUPS.includes(group) &&
+    [file, images].every(s => typeof s === 'string' && s !== '') &&
+    Array.isArray(touched) &&
+    touched.length > 0 &&
+    touched.every(path => typeof path === 'string')
+  )
 }
 
-/** Every suite of these commits. A tag at any of them counts, so a diff that untags or deletes a suite answers for it. */
-function readSuites(repo: string, revs: readonly string[], { boundary, pool }: Untagged) {
-  const args = ['grep', '-l', '-G', '-e', '^ [*] @landing-docker-images ', ...revs]
-  const tagged = git(repo, [...args, '--', ...SUITE_FILES], [0, 1]).toString('utf8')
-  const files = new Set(
-    tagged
-      .split('\n')
-      .filter(Boolean)
-      .map(hit => hit.slice(hit.indexOf(':') + 1)),
-  )
-  const all = [...files, pool, boundary, WORKFLOW, WORKER_DOCKERFILE]
-  const blobs = readBlobs(
+const askPick = (repo: string, request: PickRequest): PoolOpAnswer<Picked> =>
+  runPoolOp<Picked>({
+    label: 'docker-suite-pick',
+    script: 'scripts/lib/docker-suite-pick-op.mts',
+    input: request,
     repo,
-    revs.flatMap(rev => all.map(file => `${rev}:${file}`)),
-  )
-  const textsOf = (file: string): readonly string[] => [
-    ...new Set(revs.flatMap(rev => blobs.get(`${rev}:${file}`) ?? [])),
-  ]
-  const suites: Suite[] = [...files].map(file => ({
-    ...{ group: 'tagged', file },
-    images: textsOf(file)
-      .flatMap(text => IMAGES_TAG_RE.exec(text)?.[1] ?? [])
-      .at(-1)!,
-  }))
-  suites.push({ group: 'pool', file: pool, images: TREE_IMAGE })
-  suites.push({ group: 'boundary', file: boundary, images: TREE_IMAGE })
-  return { suites, textsOf, workflow: blobs.get(`${revs.at(-1)}:${WORKFLOW}`) ?? '' }
-}
-
-/** The suites that a step of the workflow runs with the switch that turns a skip into a failure. */
-function suitesOnGitHub(workflow: string, plain: Iterable<string>): ReadonlySet<string> {
-  const found = new Set<string>()
-  for (const step of workflow.replace(/^\s*#.*$/gm, '').split(/^ +- (?=\w+:)/m)) {
-    if (!/^ +KOVO_REQUIRE_DOCKER_TESTS: '1'$/m.test(step)) continue
-    if (step.includes('$(node scripts/lib/mac-docker-suites.mts)'))
-      for (const s of plain) found.add(s)
-    for (const [, suite] of step.matchAll(/\bnode --test (tests\/\S+)/g)) found.add(suite!)
-  }
-  return found
-}
-
-/** What the worker image is built from: its Dockerfile, the ignore file and each source of a COPY. */
-function isWorkerImageFile(dockerfiles: readonly string[]): (path: string) => boolean {
-  const sources = dockerfiles.flatMap(text =>
-    [...text.replace(/\\\n/g, ' ').matchAll(/^(?:COPY|ADD)\s+(.+)$/gim)].flatMap(([, rest]) =>
-      /(?:^|\s)--from=/.test(rest!)
-        ? []
-        : rest!
-            .split(/\s+/)
-            .filter(word => word && !word.startsWith('--'))
-            .slice(0, -1),
-    ),
-  )
-  // Of a pattern, the folder it is in.
-  const paths = sources.map(s => posix.join('worker', /[*?[]/.test(s) ? posix.dirname(s) : s))
-  return path =>
-    path === WORKER_DOCKERFILE ||
-    path === 'worker/.dockerignore' ||
-    paths.some(p => path === p || path.startsWith(`${p.replace(/\/$/, '')}/`))
-}
-
-/** The suites of both commits, and those of them that GitHub runs. */
-function surveySuites(repo: string, revs: readonly string[], untagged: Untagged) {
-  const read = readSuites(repo, revs, untagged)
-  let onGitHub: ReadonlySet<string> | undefined // read when a suite first needs it: most diffs are about none
-  const gitHubRuns = ({ file }: Suite): boolean => {
-    onGitHub ??= suitesOnGitHub(read.workflow, plainDockerSuites(repo, revs).keys())
-    return onGitHub.has(file) && !read.textsOf(file).some(text => NEEDS_TAG_RE.test(text))
-  }
-  return { ...read, gitHubRuns }
-}
-
-/** `no_tagged_suite`: a lab fork file changed, and nothing is there to check it. */
-function pickDockerSuites(
-  repo: string,
-  [base, tip]: readonly [string, string],
-  untagged: Untagged,
-  changed: readonly string[],
-): readonly PickedSuite[] | 'no_tagged_suite' {
-  const { suites, textsOf, gitHubRuns } = surveySuites(repo, [base, tip], untagged)
-  const inImage = isWorkerImageFile(textsOf(WORKER_DOCKERFILE))
-  const tagged = new Set(suites.filter(s => s.group === 'tagged').map(s => s.file))
-  if (tagged.size === 0 && changed.some(path => WARM_FORK_PATHS.test(path)))
-    return 'no_tagged_suite'
-
-  const suiteFiles = suites.map(suite => suite.file)
-  const commits = [...new Set([base, tip])].map(rev => new CommitImports(repo, rev, suiteFiles))
-  const about = (suite: Suite): readonly string[] => {
-    const own = commits.map(commit => commit.of(suite.file))
-    const imports = new Set(own.flatMap(({ files }) => files))
-    const unknown = own.some(found => found.unknown)
-    const treeImage = suite.images.split(' ').includes(TREE_IMAGE)
-    return changed.filter(
-      path =>
-        path === suite.file ||
-        unknown ||
-        imports.has(path) ||
-        (treeImage && inImage(path)) ||
-        (suite.group === 'boundary' && SHIPPED_DOCKER_FILES.has(path)),
-    )
-  }
-  const wide = (suite: Suite): readonly string[] =>
-    suite.group === 'pool'
-      ? changed.filter(path => path === suite.file || CONTAINER_POOL_PATHS.has(path))
-      : changed.filter(path => WARM_FORK_PATHS.test(path) || tagged.has(path))
-  const kernel = changed.filter(path => KERNEL_DIRS.some(dir => path.startsWith(`${dir}/`)))
-  const kernelOf = (suite: Suite): readonly string[] => {
-    if (kernel.length === 0) return []
-    const led = commits.map(commit => commit.reach(suite.file))
-    return kernel.filter(path => led.some(({ files, unknown }) => unknown || files.has(path)))
-  }
-  const touchedBy = (suite: Suite): readonly string[] => {
-    const narrow = about(suite)
-    if (suite.group === 'boundary') return narrow
-    if (gitHubRuns(suite)) return narrow
-    const kept = [...wide(suite), ...kernelOf(suite)]
-    return changed.filter(path => narrow.includes(path) || kept.includes(path))
-  }
-  return suites.flatMap(suite => {
-    const touched = touchedBy(suite)
-    return touched.length > 0 ? [{ ...suite, touched }] : []
+    tree: 'none',
+    refs: [request.base, request.tip],
+    waitForCapacity: true,
+    here: () =>
+      (
+        require('./docker-suite-pick-op.mts') as typeof import('./docker-suite-pick-op.mts')
+      ).pickDockerSuites(repo, request),
+    decode: v => (v === 'no_tagged_suite' || (Array.isArray(v) && v.every(isPicked)) ? v : null),
   })
-}
 
 function main(): number {
   const { values: o } = parseArgs({
@@ -224,7 +86,12 @@ function main(): number {
     return 0
   }
   const changed = readFileSync(0, 'utf8').split('\n').filter(Boolean)
-  const picked = pickDockerSuites(repo, [base!, tip!], untagged, changed)
+  const answer = askPick(repo, { base: base!, tip: tip!, untagged, changed })
+  if (answer.kind === 'no_verdict') {
+    process.stderr.write(`docker-suite-pick: ${answer.reason}\n`)
+    return 1
+  }
+  const picked = answer.value
   if (picked === 'no_tagged_suite') {
     process.stderr.write(
       "merge-stream: no test carries '@landing-docker-images '; failing closed\n",
