@@ -14,21 +14,13 @@
  */
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { roundExternalSignInsOf, slotAfterRelease } from './prove-host-persona-sessions.ts'
+import { isScriptCleanup } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /** Live counter: one external sign-in was dropped so the next race twin signs in on its own state. */
 const SIGN_IN_REWOUND_COUNTER = 'coding_prove.race_twin.sign_in_rewound'
 
 type SignInCore = Pick<ProveHostCore, 'hostPersonaSessions' | 'personaMap' | 'onCounter'>
-
-/** A script's `afterEach` cleanup in `RoundState.deferred`; every untagged entry there is the host's own teardown. */
-type ScriptCleanup = (() => unknown) & { readonly scriptCleanup: true }
-
-/** Tag `run` as a script cleanup, so a race twin's re-run can tell it from host teardown. */
-export const scriptCleanupOf = (run: () => unknown): ScriptCleanup =>
-  Object.assign(run, { scriptCleanup: true as const })
-
-const isScriptCleanup = (fn: () => unknown): fn is ScriptCleanup => 'scriptCleanup' in fn
 
 /** The external sign-ins, settlement params and script cleanups of a round at one point of its script. */
 export interface ScriptRunMark {

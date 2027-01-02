@@ -21,9 +21,9 @@ import {
 import { mintBrowserExecNonce } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import {
   rewindScriptRun,
-  scriptCleanupOf,
   scriptRunMarkOf,
 } from '../src/server/verify/coding-prove/prove-race-pass-sign-ins.ts'
+import { scriptCleanupOf } from '../src/server/verify/coding-prove/prove-round-lifecycle.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   boundForkUniverse,
@@ -322,7 +322,16 @@ describe('rewindScriptRun', () => {
       personaMap: new Map(),
       onCounter: () => undefined,
     }
-    const [earlier, added] = [scriptCleanupOf(() => 'earlier'), scriptCleanupOf(() => 'added')]
+    const [earlier, added] = [
+      scriptCleanupOf(
+        () => 'earlier',
+        () => undefined,
+      ),
+      scriptCleanupOf(
+        () => 'added',
+        () => undefined,
+      ),
+    ]
     const [jars, mints, shield] = [() => 'jars', () => 'mints', () => 'shield']
     state.deferred.push(jars, earlier)
     const mark = scriptRunMarkOf(core, state)
