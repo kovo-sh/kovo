@@ -326,7 +326,11 @@ describe('the first new request after a 401 suspends the account of a minted tok
     await r.send('/public')
     assert.ok(isAnonymous(await r.send('/public')))
     const proof = await r.send(ITEM)
-    assert.equal(proof.actorPersona, r.first.actorPersona, 'the proving read is the account already')
+    assert.equal(
+      proof.actorPersona,
+      r.first.actorPersona,
+      'the proving read is the account already',
+    )
     const resumed = await r.send('/public')
     assert.equal(resumed.actorPersona, r.first.actorPersona)
     const minted = r.mintOf(resumed)
@@ -708,7 +712,13 @@ describe('5. a minted token’s refusals', () => {
         runGrantCustody: { mintedBearers: [{ persona, provenance: { tokenHmac } }] },
       } as unknown as KernelInputSnapshotV1
       const row = {
-        ...{ id: 'd', origin: 'http://app-a.test', method: 'GET', pathAndQuery: '/items/42', opId: '' },
+        ...{
+          id: 'd',
+          origin: 'http://app-a.test',
+          method: 'GET',
+          pathAndQuery: '/items/42',
+          opId: '',
+        },
         ...{ status, reading, personaHandle: null, requestBodyKey: { kind: 'none' } },
         target: { objectKey: '/items/42', document: null },
       } as unknown as ObservedWireRow
