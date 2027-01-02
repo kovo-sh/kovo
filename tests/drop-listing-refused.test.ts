@@ -38,7 +38,7 @@ import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.t
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { failureOf } from './helpers/result-arms.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const disposers: Array<() => unknown> = []
@@ -270,7 +270,7 @@ describe('blind_exec_sentinel: the closing listing of the host watch', () => {
     })
     const member = { tenant: 't1', role: 'member', headers: { authorization: 'Bearer fixture' } }
     const admin = { tenant: 't1', role: 'admin', headers: { authorization: 'Bearer admin' } }
-    const personas = actor === 'admin' ? { admin, member } : { member }
+    const personas: Record<string, SeamScanPersonaWire> = actor === 'admin' ? { admin, member } : { member }
     const rt = await createSeamScanRuntime({ target, personas })
     disposers.push(() => rt.dispose())
     const out = await rt.kernel.runProofScript({
