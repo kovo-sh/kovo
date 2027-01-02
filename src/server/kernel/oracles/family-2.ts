@@ -496,7 +496,7 @@ export const UNIVERSAL_EVIDENCE_PRIMITIVES = [
 ] as const
 export type UniversalEvidencePrimitive = (typeof UNIVERSAL_EVIDENCE_PRIMITIVES)[number]
 type UPrim = UniversalEvidencePrimitive
-export const [, P_ACCESS, P_STATE, P_WIRE] = UNIVERSAL_EVIDENCE_PRIMITIVES
+export const [, P_ACCESS, , P_WIRE] = UNIVERSAL_EVIDENCE_PRIMITIVES
 export interface UniversalPrimitiveDecision extends ImpactAssessment {
   primitive: UniversalEvidencePrimitive
   subRule?: string | undefined
@@ -680,43 +680,12 @@ export const opMismatch = (c: HRec, v: HRec, a = reqOf(c), b = reqOf(v)): boolea
   !(sameRecordOperation(c, v) && (isDenied(c.status) || a.opId === b.opId)) // BH87: one observed operation
 
 /* P3: state_delta_and_conservation */
-export interface StateDeltaConservationInput extends WithVerifier {
+export interface ConservationWindowInput extends WithVerifier {
   baselineReadback: HRec
   actions: readonly HRec[]
   finalReadback: HRec
   tolerance?: number
-  quantitySelector?: string
-  quantityBefore?: number
-  quantityAfter?: number
-  authorizedDelta?: number
-  controlDelta?: number
-  controlSuccessCount?: number
-  structuralOnly?: boolean
 }
-const JSONPATH_TOKEN_RE = /\.([A-Za-z_$][\w$-]*)|\[(\d+)\]|\[['"]([^'"\]]+)['"]\]/g
-export function evaluateJsonPathNumber(
-  root: unknown,
-  selector: string | null | undefined,
-): number | undefined {
-  const sel = normStr(selector)
-  if (!sel.startsWith('$') || sel.length > 256) return undefined
-  let cur: unknown = root,
-    pos = 1
-  for (const m of sel.slice(1).matchAll(JSONPATH_TOKEN_RE)) {
-    if (m.index !== pos - 1) return undefined
-    pos += m[0].length
-    const k = m[1] ?? m[3]
-    if (k !== undefined) {
-      if (!isObj(cur) || !hasOwnSafe(cur, k)) return undefined
-      cur = cur[k]
-    } else {
-      if (!Array.isArray(cur)) return undefined
-      cur = cur[Number(m[2])]
-    }
-  }
-  return pos === sel.length && typeof cur === 'number' && Number.isFinite(cur) ? cur : undefined
-}
-
 export function evaluateQuantityInvariant(
   before: number,
   after: number,

@@ -239,8 +239,9 @@ describe(
       const { out, count, forks } = await prove({ ...QUIET, variantLateMs: 600 }, 'forkable')
       assert.equal(out.confirmed, true, JSON.stringify(out))
       assert.ok(count('probe_wait.sentinel_landed') > 0)
-      assert.equal(count('control_hold.replay'), 1, 'round 2 opens with the hold round 1 needed')
-      assert.equal(forks(), 2, 'both judged rounds ran on their own fork')
+      assert.equal(count('control_hold.replay'), 1)
+      assert.equal(out.round, 1, 'an anonymous round on one clean fork decides the proof')
+      assert.equal(forks(), 1, 'the replay, the one judged round, ran on its own fork')
     })
 
     test('TP twin: a write the script lists itself confirms and is never waited for or replayed', async () => {

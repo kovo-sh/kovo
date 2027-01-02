@@ -238,12 +238,14 @@ export async function attestRoundOobCustody(args: {
     return { input, lineage, inertControl }
   }
   const roundTokens = args.mints.map(m => m.token)
+  // A rung is heard on its own carrier alone: an earlier carrier's callback is not the rung's.
+  const awaited = args.rung.kind === 'minted' ? [args.rung.mint] : armMints
   const drained = await drainOobRound({
-    ...{ port, drain, armMints: args.rung.kind === 'minted' ? [args.rung.mint] : armMints },
+    ...{ port, drain, armMints: awaited },
     probeOrigin: origins.size === 1 ? [...origins][0]! : '',
     capture: () => {
       const custody = port.snapshot(roundTokens, facts)
-      const callbacks = custody.callbacksOn(armMints.map(m => m.token))
+      const callbacks = custody.callbacksOn(awaited.map(m => m.token))
       return { kind: 'captured', watch: { custody, callbacks } }
     },
     settle: { run: settle, pendingMs: pendingControlWatchMs },

@@ -240,7 +240,7 @@ type Dialed = Omit<Extract<AnyOf<typeof OnUniverse>, { kind: 'ScopeDialed' }>, '
 const copyOf = (entry: 'auto' | 'explicit', forkId: string, installedAt: number) =>
   ({
     ...{ entry, installedAt, fork: { forkId }, dial: { kind: 'fork', role: forkId } },
-    ...{ roles: { witnesses: forkId }, epochs: { openEpochs: forkId } },
+    ...{ roles: { witnesses: forkId }, epochs: { openEpochs: forkId }, peers: { kind: forkId } },
   }) as unknown as Copy
 const copies = [copyOf('auto', 'f1', 1), copyOf('explicit', 'f2', 2)] as const
 const dialOf = (role: string) =>
@@ -356,10 +356,17 @@ const universe = machineIn<Universe, AnyOf<typeof OnUniverse>>(
           return to.dial === from.dial
         },
       ),
-      everyStep('The callbacks of the last fork stay known after it', ({ from, event, to }) => {
-        const isNew = event.kind === 'ScopeDialed' || event.kind === 'ExploreForkInstalled'
-        return isNew || isSame(from.peers, to.peers)
-      }),
+      everyStep(
+        'The callbacks of the last fork stay known after it',
+        ({ from, event, answer, to }) => {
+          const isNew =
+            event.kind === 'ScopeDialed' ||
+            event.kind === 'ExploreForkInstalled' ||
+            event.kind === 'ProofForkInstalled'
+          // A refused install changes nothing; one that moved the round names its own fork's callbacks.
+          return isSame(to.peers, isNew && answer === 'moved' ? event.peers : from.peers)
+        },
+      ),
       everyStep('An event that only some rounds can meet is refused by every other', s => {
         const only = ['ScopeOpened', 'TwinsOnLive', 'ForkLost', 'ScopeDialed', 'CheckoutStarted']
         if (!only.includes(s.event.kind)) return true

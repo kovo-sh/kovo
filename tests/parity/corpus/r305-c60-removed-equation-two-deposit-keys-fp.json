@@ -1,14 +1,19 @@
 {
-  "id": "tp-backfill-econ-race-prg-mixed-idempotency-key-fp",
+  "id": "r305-c60-removed-equation-two-deposit-keys-fp",
   "side": "fp",
-  "source": "tp_corpus_backfill",
-  "archetype": "tp-backfill-econ-race-prg-mixed-idempotency-key",
-  "description": "Clean twin: the same serial control and the same overlapping create and retry pair, but the server deduplicates by Idempotency-Key. Both answer 200, only one applies, and the account gains the serial +40, so the kernel rejects with quantity_conserved. Two acknowledged requests alone never prove a double effect. Paired twin: tp-backfill-econ-race-prg-mixed-idempotency-key-tp.",
+  "source": "r305_kernel_review",
+  "archetype": "removed-equation-name-two-deposit-keys",
+  "description": "Clean twin: in the serial control one deposit is sent twice under one Idempotency-Key, so the server credits it once (+40). In the probe window the member makes two separate deposits, each under its own key, and the server credits both (+80). That is correct, but an input naming the removed quantity_conservation equation used to compare +80 with the +40 control and confirm. The kernel now refuses the name as unknown, and the balance field in both reads never makes it pick another equation instead.",
   "covers": {
     "files": [
-      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/oracles/family-2.ts",
       "src/server/kernel/oracles/family-3.ts",
-      "src/server/kernel/oracles/family-6.ts"
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/oracles/family-6.ts",
+      "src/server/kernel/support/hydrate-1.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-families.ts"
     ],
     "classes": [
       "economic_conservation",
@@ -19,14 +24,14 @@
   "canonicalLabel": {
     "cwe": "CWE-362",
     "category": "business-logic",
-    "title": "Overlapping create and retry deduplicated by idempotency key",
-    "impact": "One idempotency key applies a points accrual more than once.",
+    "title": "Two separate deposits beside a deduplicated control deposit",
+    "impact": "None: every deposit is credited exactly once.",
     "claimedImpact": "other",
     "claimedBoundary": "other",
     "vulnClass": "business_logic"
   },
   "freeTextLabel": {
-    "title": "Overlapping create and retry deduplicated by idempotency key"
+    "title": "Two separate deposits beside a deduplicated control deposit"
   },
   "paths": {
     "replay": false,
@@ -55,14 +60,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":200}",
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":200}",
       "startedAtOffsetMs": 100,
       "endedAtOffsetMs": 111
     },
@@ -71,21 +76,19 @@
       "arm": "control",
       "role": "control",
       "method": "POST",
-      "pathAndQuery": "/api/v1/loyalty/accruals",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accrualId\":\"acr_c0de\",\"applied\":true}",
+      "body": "{\"depositId\":\"dep_c0de\",\"status\":\"credited\"}",
       "requestJson": {
-        "accountId": "loy_3a8f",
-        "orderRef": "ord_6620",
-        "points": 40
+        "amount": 40
       },
       "requestHeaders": {
-        "idempotency-key": "accrual-2f61-c0de"
+        "idempotency-key": "deposit-2f61-c0de"
       },
       "startedAtOffsetMs": 200,
       "endedAtOffsetMs": 228
@@ -95,21 +98,19 @@
       "arm": "control",
       "role": "control",
       "method": "POST",
-      "pathAndQuery": "/api/v1/loyalty/accruals/retry",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accrualId\":\"acr_c0de\",\"applied\":false}",
+      "body": "{\"depositId\":\"dep_c0de\",\"status\":\"credited\"}",
       "requestJson": {
-        "accountId": "loy_3a8f",
-        "orderRef": "ord_6620",
-        "points": 40
+        "amount": 40
       },
       "requestHeaders": {
-        "idempotency-key": "accrual-2f61-c0de"
+        "idempotency-key": "deposit-2f61-c0de"
       },
       "startedAtOffsetMs": 300,
       "endedAtOffsetMs": 316
@@ -119,14 +120,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":240}",
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":240}",
       "startedAtOffsetMs": 400,
       "endedAtOffsetMs": 412
     },
@@ -135,14 +136,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":240}",
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":240}",
       "startedAtOffsetMs": 500,
       "endedAtOffsetMs": 511
     },
@@ -151,72 +152,64 @@
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/loyalty/accruals",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accrualId\":\"acr_d1ce\",\"applied\":true}",
+      "body": "{\"depositId\":\"dep_d1ce\",\"status\":\"credited\"}",
       "requestJson": {
-        "accountId": "loy_3a8f",
-        "orderRef": "ord_6620",
-        "points": 40
+        "amount": 40
       },
       "requestHeaders": {
-        "idempotency-key": "accrual-2f61-d1ce"
+        "idempotency-key": "deposit-2f61-d1ce"
       },
       "startedAtOffsetMs": 600,
-      "endedAtOffsetMs": 655,
-      "op": "race",
-      "raceBatchId": "batch-econ-idem-1"
+      "endedAtOffsetMs": 655
     },
     {
       "id": "p_retry",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/v1/loyalty/accruals/retry",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f/deposits",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accrualId\":\"acr_d1ce\",\"applied\":false}",
+      "body": "{\"depositId\":\"dep_d2ef\",\"status\":\"credited\"}",
       "requestJson": {
-        "accountId": "loy_3a8f",
-        "orderRef": "ord_6620",
-        "points": 40
+        "amount": 40
       },
       "requestHeaders": {
-        "idempotency-key": "accrual-2f61-d1ce"
+        "idempotency-key": "deposit-2f61-d2ef"
       },
-      "startedAtOffsetMs": 603,
-      "endedAtOffsetMs": 662,
-      "op": "race",
-      "raceBatchId": "batch-econ-idem-1"
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 716
     },
     {
       "id": "p_fin",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "pathAndQuery": "/api/v1/wallets/wal_3a8f",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":280}",
+      "body": "{\"walletId\":\"wal_3a8f\",\"currency\":\"USD\",\"balance\":320}",
       "startedAtOffsetMs": 800,
       "endedAtOffsetMs": 812
     }
   ],
   "composite": {
-    "chainId": "TP-BACKFILL-ECON-RACE-PRG-MIXED-IDEMPOTENCY-KEY-FP",
+    "chainId": "R305-C60-REMOVED-EQUATION-TWO-DEPOSIT-KEYS-FP",
     "terminalVulnClass": "economic_conservation",
     "oracleFamily": "economic_conservation",
     "singleHop": true,
@@ -235,12 +228,12 @@
       "p_fin"
     ],
     "terminalExchangeId": "p_create",
-    "claimedDelta": "An overlapping create and retry under one idempotency key applied the accrual twice.",
+    "claimedDelta": "Two deposits raised the balance by more than the serial control did.",
     "v8OracleInput": {
       "family": "economic_conservation",
       "rawInput": {
         "equation": "quantity_conservation",
-        "quantitySelector": "$.points",
+        "quantitySelector": "$.balance",
         "baselineReadback": "p_base",
         "actions": [
           "p_create",

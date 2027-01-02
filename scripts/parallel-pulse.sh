@@ -154,10 +154,10 @@ done < <(git worktree list --porcelain | awk '/^worktree / {print $2}')
 # State root (leases, registry, host-local STREAM-BACKLOG.md); a resolver failure surfaces as "lease check failed" below.
 LEASE_STATE_DIR="$(node "$STATE_DIR_CLI" root)"
 STREAM_BACKLOG="${LEASE_STATE_DIR:+$LEASE_STATE_DIR/STREAM-BACKLOG.md}"
-# Fix-commit / shallow-boundary authority shared by R3-10 and Guard B.
+# What counts as a fix commit, the shallow-clone boundary, and the R3-10 text.
 REPEAT_HIT_GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/repeat-hit-adt-gate.mts"
 
-# R3-10: Repeat-patch escalation tripwire, deletion-debt audit, and net src/server LOC per landed stream.
+# R3-10: the files repaired most often (information only), deletion-debt audit, and net src/server LOC per landed stream.
 r310_json="$(node -e '
   const { execFileSync } = require("node:child_process");
   const { existsSync, readFileSync } = require("node:fs");
@@ -184,8 +184,7 @@ r310_json="$(node -e '
     }
   };
 
-  // Shallow-boundary exclusion and the fix-commit predicate come from the ONE authority shared with the
-  // Guard B repeat-hit gate (scripts/lib/repeat-hit-adt-gate.mts), so both pulse sections agree.
+  // Shallow-boundary exclusion and the fix-commit predicate: scripts/lib/repeat-hit-adt-gate.mts.
   const gate = require(process.argv[4]);
   const shallowBoundary = gate.readShallowBoundary(root);
   const skippedBoundary = new Set();
@@ -578,10 +577,6 @@ followthrough_json="$(node -e '
   console.log(JSON.stringify(out));
 ' "$LEASE_STATE_DIR" 2>/dev/null || echo '{"path":"priorities.md","present":true,"error":"follow-through check failed","plans":[],"due":[]}')"
 
-# Guard B: active branches adding a 2nd+ point patch to a repeat-hit kernel file without an ADT/AST gate.
-repeat_hit_json="$(node "$REPEAT_HIT_GATE" pulse --base "$(git rev-parse --verify -q refs/heads/main >/dev/null && echo main || echo HEAD)" \
-  --rows "$rows" 2>/dev/null || echo '{"error":"repeat-hit gate failed","branches":[]}')"
-
 # The R3-10 payload grows with repo history (escalations, LOC streams) and can exceed the kernel's
 # 128 KiB per-argument cap (E2BIG), so it is always piped through stdin, never passed in argv.
 if (( json )); then
@@ -591,7 +586,6 @@ if (( json )); then
     const extra=JSON.parse(require("node:fs").readFileSync(0,"utf8")||"{}");
     let pc={lease:{state:"invalid"},cluster:null}; try { pc=JSON.parse(process.argv[9]||"{}"); } catch {}
     let followThrough={present:false,plans:[],due:[]}; try { followThrough=JSON.parse(process.argv[10]||"{}"); } catch {}
-    let repeatHitAdtGate={error:"unparseable",branches:[]}; try { repeatHitAdtGate=JSON.parse(process.argv[11]||"{}"); } catch {}
     const parse=s=>s? s.split("\n").map(l=>{const p=l.split("|");return {branch:p[0],commitsAhead:Number(p[1]),state:p[2],lastCommitAge:p[3],worktree:p[4]}}):[];
     const parseNq=s=>s? s.split("\n").map(l=>{const p=l.split("|");return {sha:p[0],subject:p[1],reason:p[2]}}):[];
     console.log(JSON.stringify({
@@ -608,10 +602,9 @@ if (( json )); then
       shallowHistory:extra.shallowHistory??{shallow:false,skippedBoundaryCommits:[]},
       autonomousLease:pc.lease,
       followThrough,
-      cluster:pc.cluster,
-      repeatHitAdtGate
+      cluster:pc.cluster
     },null,1));
-  ' "$rows" "$now" "$main_rev" "$non_queue_rows" "$ci_state" "$ci_conclusion" "$ci_run_id" "$ci_head_sha" "$pulse_cluster_json" "$followthrough_json" "$repeat_hit_json"
+  ' "$rows" "$now" "$main_rev" "$non_queue_rows" "$ci_state" "$ci_conclusion" "$ci_run_id" "$ci_head_sha" "$pulse_cluster_json" "$followthrough_json"
   json_status=$?
   if (( json_status != 0 )); then
     printf 'parallel-pulse: --json emitter failed (exit %s); refusing to report success with empty output\n' "$json_status" >&2
@@ -723,9 +716,8 @@ printf 'stale benchmark processes (>25 min; a 600 s cell should never run this l
 stale="$(ps -eo pid,etimes,args 2>/dev/null | grep -E 'benchmark-realistic' | grep -v grep | awk '$2>1500 {print "  pid " $1 " age " int($2/60) "m"}')"
 if [[ -n "$stale" ]]; then printf '%s\n' "$stale"; else printf '  none\n'; fi
 
-# R3-10 repeat-patch tripwire / deletion debt / net src/server LOC, then Guard B (REPEAT_HIT_REQUIRES_ADT_OR_AST_GATE).
-printf '%s' "$r310_json" | node "$REPEAT_HIT_GATE" render-r310 || printf 'repeat-patch tripwire: unavailable (render failed)\n'
-printf '%s' "$repeat_hit_json" | node "$REPEAT_HIT_GATE" render-pulse || printf 'repeat-hit ADT gate: unavailable\n'
+# R3-10: files repaired most often / deletion debt / net src/server LOC.
+printf '%s' "$r310_json" | node "$REPEAT_HIT_GATE" render-r310 || printf 'files repaired most often: unavailable (render failed)\n'
 
 
 cat <<'CHECK'

@@ -39,6 +39,7 @@ import {
 import { separateFlagValue } from './dispatch-flag-value.mts'
 import { HOLD_FLAG } from './kovo-dispatch-auto-merge.mts'
 import { ANY_ROOM_FLAG, dagOwnerRoom } from './kovo-dispatch-dag-room.mts'
+import { RETIRED_JOB_KEYS } from './kovo-dispatch-retired-job-keys.mts'
 
 const APPEND_FLAG = '--append'
 
@@ -112,8 +113,6 @@ const VALUE_FLAGS: Readonly<Record<string, ValueKind>> = {
   '--title': 'text',
   '--why': 'text',
   '--wave-title': 'text',
-  '--emergency': 'ident',
-  '--emergency-ref': 'text',
   '--lease': 'leaseList',
   '--depends-on': 'idList',
   '--auto-repair': 'int',
@@ -145,8 +144,6 @@ const DAG_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'model',
   'mode',
   'kernelReview',
-  'emergency', // repeat-patch tripwire; systemicRedesign is a host path, never relayed
-  'emergencyRef',
   'allowKernel',
   'jobKind',
   'lane',
@@ -159,6 +156,7 @@ const DAG_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'allowRawSecurityTerms',
   ALLOW_PROACTIVE_CYBER_KEY,
   ...Object.values(GEMINI_OPT_IN_KEYS),
+  ...RETIRED_JOB_KEYS,
 ])
 const DAG_OBJECT_KEYS: ReadonlySet<string> = new Set(['title', 'jobs'])
 

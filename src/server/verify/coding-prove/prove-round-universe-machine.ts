@@ -59,7 +59,7 @@ export const plansFork = ({ kind }: RoundForkPlan): boolean =>
   kind === 'fork_on_first_hop' || kind === 'fork_checkout'
 const FORK_RELEASED: RoundForkPlan = Object.freeze({ kind: 'fork_released' })
 
-/** Whose callbacks are those of the fork an explore round dialed last. It outlives that fork: its sensors are read later. */
+/** Whose callbacks are those of the fork the round dialed last. It outlives that fork: its sensors are read later. */
 type DialedPeers = { readonly kind: 'none' } | ForkOobPeers
 
 const ForkEntry = words({
@@ -129,7 +129,7 @@ export const On = events({
     plan: live<CanonicalForkPlan>('unforkable'),
   },
   CheckoutStarted: { checkout: live<Promise<ForkCheckout>>('then') },
-  ProofForkInstalled: copy,
+  ProofForkInstalled: { ...copy, peers: live<ForkOobPeers>('kind') },
   ExploreForkInstalled: { dial: live<ForkHopDial>('role'), peers: live<ForkOobPeers>('kind') },
   /** `kovo.fork` joined the round's fork: the script asked for the isolation itself. */
   JoinedByScript: {},
@@ -172,10 +172,10 @@ const checkingOut =
       : again({ ...s, plan: { kind: 'fork_checkout', checkout } })
 
 type Copy = Extract<On, { kind: 'ProofForkInstalled' }>
-const onProofFork = (s: Unforked, { entry, fork, dial, roles, epochs, installedAt }: Copy) =>
+const onProofFork = (s: Unforked, { entry, fork, dial, roles, epochs, installedAt, peers }: Copy) =>
   s.plan.kind === 'fork_checkout'
     ? Universe.prove_auto_fork({
-        ...{ plan: s.plan, asks: s.asks, peers: s.peers },
+        ...{ plan: s.plan, asks: s.asks, peers },
         ...{ entry, fork, dial, roles, epochs, installedAt },
       })
     : NOT_NOW
