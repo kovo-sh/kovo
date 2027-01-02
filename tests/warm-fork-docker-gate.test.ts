@@ -375,6 +375,20 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     })
   }
 
+  test('a landing that moves a file away runs the suite that needs its old name', async t => {
+    const { repo, git, gate } = newCase(t)
+    const text = 'export const backend = 1\n'
+    put(join(repo, BOUNDARY_FILE), text)
+    await git('add', '-A')
+    await git('commit', '-qm', 'the file is there')
+    const from = await git('rev-parse', 'HEAD')
+    const to = 'src/server/runtime/moved.ts'
+    const got = await gate([], { image: 'fresh' }, [BOUNDARY_FILE], { [to]: text }, from)
+    // What git says by itself: one file, under its new name.
+    assert.equal(await git('diff', '--name-only', from, 'HEAD'), to)
+    assert.deepEqual([got.rc, got.suites], [0, [FIDELITY_RUN]], got.err)
+  })
+
   test('one suite failing outranks the other giving no verdict; no verdict alone is 75', async t => {
     const { gate } = newCase(t)
     for (const [warmRc, mysqlRc, rc, failed] of [
