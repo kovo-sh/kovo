@@ -158,8 +158,9 @@ export function buildVelocityPreamble({
     ...VALIDATION_DISCIPLINE_LINES,
     ...(has(SESSION_TESTS_SCRIPT)
       ? [
-          `  - More than a handful of test files: run them with \`node ${SESSION_TESTS_SCRIPT} <files>\`, not \`node --test\`; ` +
-            'it uses a free Mac when there is one, else it runs them here. In the shell of a Claude session a plain ' +
+          `  - More than a handful of test files: run them with \`node ${SESSION_TESTS_SCRIPT} <files>\`, not \`node --test\` ` +
+            'and not `scripts/run-fast-tests.sh`, which never leaves this machine. It uses a free Mac when there is one ' +
+            "(with the merge gate's own test runner), else it runs them here. In the shell of a Claude session a plain " +
             '`node --test <files>` does the same; `KOVO_SESSION_TESTS=off` in front of it keeps that run here.',
         ]
       : []),
