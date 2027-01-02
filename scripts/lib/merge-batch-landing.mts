@@ -37,6 +37,8 @@ import {
   type LaneSuites,
   openSuiteRecords,
   RECORDS_ENV,
+  type SuiteRecord,
+  WHOLE_MARK,
 } from './merge-batch-known-red-container.mts'
 import {
   type LandingPriority,
@@ -307,7 +309,8 @@ WORKTREE_DIR="$wt"
 trap early_layer1_abort EXIT
 for ref in "$@"; do early_layer1_start "$base" "$tip" "$ref"; done
 df_rc=0; run_docker_fidelity "$wt" "$base" "$tip" landing || df_rc=$?
-# A Docker lane without a pass settles the check: the trap ends Layer 1.
+# A Docker lane without a pass settles the check: the trap ends Layer 1, which then has no result on this tip.
+(( df_rc == 0 || DOCKER_LANE_WHOLE == 0 )) || [[ -n "$EARLY_L1_PID" ]] || : >"$${RECORDS_ENV}/${WHOLE_MARK}"
 l1_rc=0; (( df_rc != 0 )) || early_layer1_collect || l1_rc=$?
 (( df_rc != 75 )) || { echo "UNAVAILABLE docker boundary fidelity host fault (no verdict)"; exit 75; }
 (( df_rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do say "FAIL $suite"; echo "$suite" >>"$${RECORDS_ENV}/${FAILED_LIST}"; done
@@ -323,11 +326,13 @@ echo OK`
  * the early Layer-1 flip gate. Resolves `{ ok, reason }`; any lane failure or a broken lane loader is `ok: false`.
  * An aborted `stop` ends every process of the lanes, on the pool nodes too (`runTrainChild`), and rejects: a stopped lane
  * is no verdict, so nothing about it is logged or kept.
- * `settled`: container suites that already have a result on this tip; they do not run again.
+ * `settled`: container suites that already have a result on this tip; they do not run again. `heard` gets the record of each
+ * suite that ended, while the others still run.
  */
 export async function runLandingChecks(
   req: LandingCheckRequest,
   settled: readonly string[] = [],
+  heard: (r: SuiteRecord) => void = () => {},
 ): Promise<LandingCheckResult> {
   const { repo, baseSha, tipSha, refs, integration, stateDir, stop } = req
   stop?.throwIfAborted()
@@ -371,6 +376,7 @@ export async function runLandingChecks(
       say: line => {
         process.stderr.write(`${line}\n`)
         log += `${line}\n`
+        records.news().forEach(heard) // a suite runner prints a line after it left its record
       },
       stop,
     })

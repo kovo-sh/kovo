@@ -1340,6 +1340,9 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own
 # included) settles them all: the others are stopped, on their nodes too, and none starts again on a second node. A suite
 # without a verdict (75: no node, daemon or image, a lost transport) stops nothing.
+# Not so in a landing check that keeps records (KOVO_DOCKER_SUITE_RECORDS): a suite whose failure names its cases stops nothing
+# either, here and in the lanes below, since main may have broken it (lib/merge-batch-known-red-container.mts asks beside them).
+# DOCKER_LANE_WHOLE is 1 when every suite of the diff then ran to its end, and each that did not pass failed so.
 # On a host without a Docker daemon the plain ones (lib/mac-docker-suites.mts) run side by side on one free Mac that the compute
 # pool names for it, and its pass counts; whatever it does not pass goes to a pool node (lib/mac-docker-group.mts).
 # The last argument is who asks, stated by the caller: on the pool a landing's suite is placed before a pre-queue one
@@ -1353,12 +1356,14 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
-  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 files touched wf_touched pool_touched
+  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 only_named=1 files touched wf_touched pool_touched
   # Shared by the pool picks of all suites of this check (lib/pool-events.mjs `jobId`).
   local lane_job="j-$$-${RANDOM}${RANDOM}"
   DOCKER_FAILED_SUITES=()
   # shellcheck disable=SC2034 # read by lib/pre-enqueue-docker-suites.mts
   DOCKER_GAVE_WAY=0
+  # shellcheck disable=SC2034 # read by lib/merge-batch-landing.mts
+  DOCKER_LANE_WHOLE=0
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
@@ -1529,8 +1534,13 @@ run_docker_fidelity() {
     (( rc == 0 )) || { landings=""; echo "merge-stream: cannot tell whether a landing's suites run; this check goes on" >&2; }
     return 1
   }
+  # names_its_cases <suite>: whether its runner left a failure with named cases in the records of this check.
+  names_its_cases() {
+    [[ -n "${KOVO_DOCKER_SUITE_RECORDS:-}" ]] && grep -qsxF -e "$1" "${KOVO_DOCKER_SUITE_RECORDS}/named-suites"
+  }
   # run_docker_suites <what they check> <suite...>: run these (images: suite_images) side by side. 0, or the exit code that
-  # stands. The caller waits for the slowest suite, not for their sum, and for none once one of them failed.
+  # stands. The caller waits for the slowest suite, not for their sum, and for none once one of them failed
+  # without named cases (only_named=0, as after any other end that is no pass).
   # One process beside them runs the plain ones on a free Mac (lib/mac-docker-group.mts); each suite's runner waits for its
   # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
   local -A suite_images=()
@@ -1585,11 +1595,14 @@ run_docker_fidelity() {
       if (( suite_rc == 1 )); then
         rc=1
         DOCKER_FAILED_SUITES=("$suite" "${DOCKER_FAILED_SUITES[@]}")
+        ! names_its_cases "$suite" || continue
+        only_named=0
         (( ${#running[@]} > 0 )) || break
         echo "merge-stream: ${suite} failed; stopping $(printf '%s\n' "${running[@]}" | sort | paste -sd, -)" >&2
         stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         break
       fi
+      only_named=0
       (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("$suite")
       # A suite's own failure outranks another's missing verdict (75).
       (( rc != 0 && rc != 75 )) || rc="$suite_rc"
@@ -1598,6 +1611,13 @@ run_docker_fidelity() {
     [[ -z "$mac_dir" ]] || rm -rf "$mac_dir"
     [[ -z "$second_dir" ]] || rm -rf "$second_dir"
     return "$rc"
+  }
+  # run_lane <what they check> <suite...>: run these into `rc`, where an earlier failure stays; 0 when the next lane runs too.
+  run_lane() {
+    local lane_rc=0
+    run_docker_suites "$@" || lane_rc=$?
+    (( rc != 0 )) || rc="$lane_rc"
+    (( lane_rc == 0 || (lane_rc == 1 && only_named == 1) ))
   }
   # A diff to a tagged suite runs it as well, whatever else it touches.
   local tests="" test_files=() tagged="" tag_rc=0
@@ -1644,21 +1664,22 @@ run_docker_fidelity() {
       echo "merge-stream: no test carries '${WARM_FORK_SUITE_TAG# \* }'; failing closed" >&2
       return 1
     fi
-    run_docker_suites "warm-fork docker resets" "${suites[@]}" || rc=$?
-    (( rc == 0 )) || return "$rc"
+    run_lane "warm-fork docker resets" "${suites[@]}" || return "$rc"
   fi
   if [[ -n "$pool_touched" ]]; then
     echo "== merge-stream: container pool reuse (${pool_touched})" >&2
     suite_images["$CONTAINER_POOL_TEST"]=kovo-worker:tree
-    run_docker_suites "container pool reuse" "$CONTAINER_POOL_TEST" || return
+    run_lane "container pool reuse" "$CONTAINER_POOL_TEST" || return "$rc"
   fi
-  [[ -n "$touched" ]] || return 0
+  [[ -n "$touched" ]] || { DOCKER_LANE_WHOLE=1; return "$rc"; }
   if (( has_docker == 0 )); then
     echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
     suite_images["$DOCKER_FIDELITY_TEST"]=kovo-worker:tree
-    run_docker_suites "docker boundary fidelity" "$DOCKER_FIDELITY_TEST"
-    return
+    run_lane "docker boundary fidelity" "$DOCKER_FIDELITY_TEST" || return "$rc"
+    DOCKER_LANE_WHOLE=1
+    return "$rc"
   fi
+  (( rc == 0 )) || return "$rc" # what runs on this host itself leaves no record
   DOCKER_FAILED_SUITES=("$DOCKER_FIDELITY_TEST") # read only when what follows fails
   local gap
   gap="$(worker_image_gap)"
