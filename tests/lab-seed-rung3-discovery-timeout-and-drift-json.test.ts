@@ -11,7 +11,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { ok } from '../src/server/core/fx/result.ts'
 import { runSeedCli, type SeedCliDeps, type SeedLabStack } from '../src/server/app/cli/seed-cli.ts'
 import { parseAndSanitizeComposeYaml } from '../src/server/lab-proxy.ts'
 import {
@@ -26,6 +25,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import type { SeedSynthToolCall } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 /** Mirrors the module-private `LAB_EXIT_DIAGNOSTIC_BYTES` byte bound in `lab-runner-base.ts`. */
 const LAB_EXIT_DIAGNOSTIC_BYTES = 4_096
@@ -316,7 +316,7 @@ async function synthesizeJson(t: TestContext, turns: SeedSynthToolCall[][]) {
       driver: async req => {
         const calls = turns[req.turn - 1]
         if (calls === undefined) throw new Error(`script exhausted at turn ${req.turn}`)
-        return { text: '', calls, spendUsd: 0.01 }
+        return ok({ text: '', calls, spendUsd: 0.01 })
       },
       explore: () => ({
         runStep: async () => {

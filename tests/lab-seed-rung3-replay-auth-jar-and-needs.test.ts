@@ -25,6 +25,7 @@ import {
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { verifySeededState } from '../src/server/runtime/lab/seed-verify.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
@@ -244,7 +245,7 @@ describe('C57 rung-3 synthesis exit classification', () => {
     await writeFile(join(root, 'src-tree', 'mailer.ts'), 'export const x = 1\nrequireSmtpRelay()\n')
     const input: SeedSynthesizeInput = {
       branchId: 'seed-rung3-needs',
-      driver: async req => ({ text: '', calls: turns[req.turn - 1] ?? [], spendUsd: 0.01 }),
+      driver: async req => ok({ text: '', calls: turns[req.turn - 1] ?? [], spendUsd: 0.01 }),
       explore: {
         runStep: async () => {
           throw new Error('explore is not part of this script')

@@ -34,6 +34,7 @@ import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 const LOST = /(\d+) write\(s\) of a run event failed, so gaps may be missing/
@@ -321,7 +322,7 @@ test('a profile health the store refused is counted, and the turn is still serve
       }),
       ...{ checkRunLimit: () => null, assertRunLimit: () => undefined },
     })
-    await runtime.run(() =>
+    const turn = runtime.run(() =>
       driver({
         asset: { assetId: 'asset' } as never,
         ...{ branchId: 'lead', turn: 1, toolNames: ['bash'] },
@@ -331,6 +332,7 @@ test('a profile health the store refused is counted, and the turn is still serve
         ],
       }),
     )
+    await servedBy(turn)
     assert.equal(provider.requests.length, 2)
     const { traceCounters } = metrics as { traceCounters?: Record<string, number> }
     return traceCounters?.['llm.profile_health.not_stored'] ?? 0

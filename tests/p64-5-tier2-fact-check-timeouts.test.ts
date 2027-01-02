@@ -43,6 +43,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { providerFailureOf, servedBy } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -138,7 +139,7 @@ describe('the declared purpose decides the windows', () => {
       ...{ tools: [SPAN_CLAIM_TOOL], purpose: 'dedupe-judge', maxTransportRetries: 0 },
     })
     const from = r.runtime.monotonicNow()
-    await assert.rejects(
+    await providerFailureOf(
       r.runtime.run(() => driver(r.requestOf('check', 'Case.', SPAN_CLAIM_TOOL_NAME))),
     )
     const tookMs = r.runtime.monotonicNow() - from
@@ -153,10 +154,8 @@ describe('a lone profile that keeps stalling', () => {
       ...r.shared,
       maxTransportRetries: defaultMaxTransportRetries,
     })
-    await assert.rejects(
-      r.runtime.run(() => driver(r.requestOf('lead'))),
-      (err: unknown) => err instanceof ProviderFailureError && err.kind === 'stall',
-    )
+    const failure = await providerFailureOf(r.runtime.run(() => driver(r.requestOf('lead'))))
+    assert.equal(failure.kind, 'stall')
     assert.equal(r.provider.requests.length, defaultMaxTransportRetries + 1)
     assert.ok(r.shared.horizon.remainingMs() > HOUR_MS / 2, 'most of the wall is left')
   })
@@ -169,11 +168,11 @@ describe('a lone profile that keeps stalling', () => {
       ...within.shared,
       maxTransportRetries: defaultMaxTransportRetries,
     })
-    assert.ok((await within.runtime.run(() => bounded(within.requestOf('lead')))).length > 0)
+    await servedBy(within.runtime.run(() => bounded(within.requestOf('lead'))))
 
     const past = await rig(t, { only: n => (n <= 4 ? STALL : undefined) })
     const unbounded = createV9TurnDriver(past.shared)
-    assert.ok((await past.runtime.run(() => unbounded(past.requestOf('lead')))).length > 0)
+    await servedBy(past.runtime.run(() => unbounded(past.requestOf('lead'))))
     assert.equal(past.provider.requests.length, 5)
   })
 })
@@ -195,7 +194,7 @@ test('drivers of one pass share a substrate, so one stall preempts the silent si
     const { stallTimeoutMs } = RUN_SHARED_COOLDOWN_POLICY
     const [slow, quick] = [driverOf(stallTimeoutMs * 2), driverOf(stallTimeoutMs + 1_000)]
     await r.runtime.run(async () => {
-      for (let i = 0; i < SERVED; i += 1) await quick(r.requestOf(`served${i}`))
+      for (let i = 0; i < SERVED; i += 1) await servedBy(quick(r.requestOf(`served${i}`)))
       const waiting = slow(r.requestOf('waiting'))
       await r.runtime.sleep(1_000, NEVER)
       await Promise.all([waiting, quick(r.requestOf('stalls-first'))])

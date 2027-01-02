@@ -147,10 +147,11 @@ describe('a stopped run is not a drift of the seed', () => {
     }
     const result = await synthesizeSeedRecipe({
       branchId: 'stopped',
-      driver: async () => ({
-        ...{ text: '', spendUsd: 0.01 },
-        calls: [call('set_draft', DRAFT), call('propose_recipe', { stepIds: [] })],
-      }),
+      driver: async () =>
+        ok({
+          ...{ text: '', spendUsd: 0.01 },
+          calls: [call('set_draft', DRAFT), call('propose_recipe', { stepIds: [] })],
+        }),
       explore: { runStep: async () => assert.fail('no step is explored') },
       cleanRoom: { bootFresh: async () => ok(stack) },
       dossier: { pin: PIN, originNames: [], brief: 'stopped' },
@@ -262,7 +263,7 @@ it('a malformed `$ref` in a JSON key is a drift the model reads, and the synthes
     driver: async ({ turn, messages }) => {
       turns.push(messages.filter(m => m.role === 'tool').map(m => m.content))
       const calls = turn === 1 ? [call('set_draft', DRAFT), call('run_step', { step: bad })] : []
-      return { text: '', spendUsd: 0.01, calls }
+      return ok({ text: '', spendUsd: 0.01, calls })
     },
     explore: createSeedExploreSession({ ...NO_LAB_EXT, observedPin: PIN, baseOrigin }),
     cleanRoom: { bootFresh: async () => assert.fail('nothing is proposed') },

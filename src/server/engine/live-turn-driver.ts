@@ -14,7 +14,6 @@ import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy }
 import { redact } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
-import { modelCallErrorOf } from '../runtime/llm/provider-core-errors.ts'
 import { createTelemetryEmitter, type LlmPermitGrant, noProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
 import { buildProviderModel, openProfileStream, type OpenProfileStream, pricesRoseSince } from '../runtime/llm/provider-core-stream.ts'
 import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
@@ -28,7 +27,7 @@ import type { ContextTurnUsage } from './swarm-worker.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
 import { attachTurnUsage } from './swarm-worker.ts'
 import { attachTurnStopReason, turnStopReasonOf } from './turn-stop-reason.ts'
-import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './engine-contracts.ts'
+import type { ContextMessage, Option7TurnDriver, Option7TurnRequest, TurnResult } from './engine-contracts.ts'
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
 import { llmConcurrencyGovernorFor } from '../runtime/llm/llm-concurrency-governor.ts'
@@ -47,7 +46,7 @@ import {
 } from './live-turn-failback-telemetry.ts'
 import { resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
-import { err, isErr, ok, type Result, unwrapOrThrow } from '../core/fx/result.ts'
+import { err, isErr, ok, type Result } from '../core/fx/result.ts'
 import { tryStore } from '../core/fx/try-store.ts'
 import type { LlmCallOverBudget, LlmSpendMeter } from '../core/ports/llm-spend.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
@@ -370,10 +369,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       })
     } catch { /* telemetry is additive */ }
   }
-  /** An unserved turn: no actions; `checkRunLimit` latches the run's stop reason on `metrics`. */
-  const terminated = (): readonly InvestigatorAction[] => {
+  /** An unserved turn; `checkRunLimit` latches the run's stop reason on `metrics`. */
+  const terminated = (): TurnResult => {
     deps.checkRunLimit()
-    return Object.freeze([])
+    return err({ kind: 'stopped' })
   }
   // Multi-turn branches send a byte-frozen messages[0..1]; upstream prefix rewrites ride in an append-only tail delta.
   const guardKvPrefix = (req: Option7TurnRequest): Option7TurnRequest => {
@@ -408,7 +407,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       } catch { /* telemetry is additive; the ledger's effective deadline stays authoritative */ }
     }
   }
-  const serveTurn = async (req: Option7TurnRequest, tally: LlmTurnTally): Promise<readonly InvestigatorAction[]> => {
+  const serveTurn = async (req: Option7TurnRequest, tally: LlmTurnTally): Promise<TurnResult> => {
     if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
     const oneShotPlanner = isOneShotPlannerRequest(req)
     noteToolSurface(deps, req.toolNames)
@@ -493,15 +492,17 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens,
             rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
           }
-          const send = async (): Promise<CandidateAttemptOutcome> => unwrapOrThrow(await runCandidateAttempt(
+          const send = () => runCandidateAttempt(
             deps, candidate, sendReq, sessionKey, parentSessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally,
             spend, callOrigins, lastPermitWaitMs,
-          ), modelCallErrorOf)
-          outcome = await send()
-          if (outcome.hasPriceRisen) {
+          )
+          let sent = await send()
+          if (!isErr(sent) && sent.value.hasPriceRisen) {
             attempt.permitAtMs = null // a request of its own: it queues, and its guard arms, anew
-            outcome = await send()
+            sent = await send()
           }
+          if (isErr(sent)) return sent // no other profile is asked: the money is the run's, not the profile's
+          outcome = sent.value
         } finally {
           siblings.delete(attempt)
           if (siblings.size === 0 && inFlight.get(candidate.id) === siblings) inFlight.delete(candidate.id)
@@ -535,7 +536,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             })
           }
         }
-        return outcome.actions
+        return ok(outcome.actions)
       }
       exhaustion.note(outcome)
       hardFailed.note(candidate.id, outcome.hard === true)
@@ -644,19 +645,25 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
           recoveryWindow: overflowHalveWindow(contextWindow),
         })
       } catch { /* telemetry is additive */ }
-      throw new ProviderFailureError(failure, { kind: 'context_overflow', emitted: false, retryable: false, hard: false })
+      return err({
+        kind: 'provider_failed',
+        failure: new ProviderFailureError(failure, { kind: 'context_overflow', emitted: false, retryable: false, hard: false }),
+      })
     }
     // Every profile failed: the latest recoverable typed failure (stall / failover status) outranks a later untyped one
     // or a partial overflow; it carries the pool's earliest circuit recovery so the caller waits exactly that long.
-    throw exhaustedTurnError(failure, exhaustion.surfaced, earliestPoolRecovery(deps.pool, circuitRouter, hardFailed, tried))
+    const { surfaced } = exhaustion
+    if (surfaced === null) throw new Error(failure)
+    const recovery = earliestPoolRecovery(deps.pool, circuitRouter, hardFailed, tried)
+    return err({ kind: 'provider_failed', failure: exhaustedTurnError(failure, surfaced, recovery) })
   }
-  // Every exit (served, refused, or thrown) carries the turn's canonical LLM counters to its turn source.
-  return async (req: Option7TurnRequest): Promise<readonly InvestigatorAction[]> => {
+  // Every exit (the result, or what was thrown) carries the turn's canonical LLM counters to its turn source.
+  return async (req: Option7TurnRequest): Promise<TurnResult> => {
     const tally = createLlmTurnTally()
     try {
-      const actions = await serveTurn(req, tally)
-      tally.seal(actions)
-      return actions
+      const turn = await serveTurn(req, tally)
+      tally.seal(turn)
+      return turn
     } catch (err) {
       tally.seal(err)
       throw err

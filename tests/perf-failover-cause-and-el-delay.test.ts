@@ -26,6 +26,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -245,7 +246,7 @@ test('the v9 failover event carries the cause code and the event-loop delay', as
       { role: 'user', content: 'Dossier.' },
     ],
   }
-  await driver(request)
+  await servedBy(driver(request))
   const failovers = storage
     .eventsAfter(runId, 0)
     .filter(e => e.kind === 'v9.option7.provider_failover')

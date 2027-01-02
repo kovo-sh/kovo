@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { parseSeedRecipe, type SeedRecipeStep } from '../src/domain/seed-recipe.ts'
-import { ok } from '../src/server/core/fx/result.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import {
   createSeedSymbolicRecorder,
@@ -264,7 +264,7 @@ function cassette(turns: readonly Turn[]): {
       seen.push(req)
       const turn = turns[req.turn - 1]
       if (!turn) throw new Error(`cassette exhausted at turn ${req.turn}`)
-      return turn(req)
+      return ok(turn(req))
     },
   }
 }
@@ -475,5 +475,18 @@ describe('c57 seed synthesizer cassette', () => {
     assert.equal(seen.length, 3)
     assert.equal(result.spendUsd, 6)
     assert.match(seen[0]!.messages.at(-1)?.content ?? '', /"budgetUsd":5/)
+  })
+
+  it('reports what a turn cost that the budget then refused', async t => {
+    const root = await scratch(t)
+    const cleanRoom = await cleanRoomPort(t, root)
+    const call1 = call('propose_recipe', { stepIds: [] })
+    const driver: SeedSynthTurnDriver = async ({ turn }) =>
+      turn === 1
+        ? ok({ text: '', calls: [call1], spendUsd: 0.4 })
+        : err({ kind: 'over_budget', spendUsd: 0.05 })
+    const result = await synthesizeSeedRecipe(baseInput(root, driver, cleanRoom))
+    assert.deepEqual(result.outcome, { kind: 'budget_exhausted' })
+    assert.equal(result.spendUsd.toFixed(4), '0.4500')
   })
 })
