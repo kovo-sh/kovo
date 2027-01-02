@@ -682,11 +682,11 @@ function selectFromSummaries(
         !b.anonScopedOut.includes(serve.exchangeId) &&
         !(b.target.object.kind === 'args' && serve.withheld === b.target.object.key),
     )
+  const isCovered = (b: BoundRowSummary): boolean =>
+    confirmed.some(c => confirmationCovers(c, b, b.leadClaim))
   // A proof evaluates its probe under sibling oracles too (a cross-tenant one under the role oracle), and their rejected
   // capsules re-read an exchange a committed finding proved. Same exchange and contract: no second violation. The finding
   // must cover the confirmed capsule: one confirmed round of an unfinished proof proves nothing.
-  const isCovered = (b: BoundRowSummary): boolean =>
-    confirmed.some(c => confirmationCovers(c, b, b.leadClaim))
   const provedProbes = new Set(
     live
       .filter(({ r, b }) => r.outcome === 'confirmed' && isCovered(b))

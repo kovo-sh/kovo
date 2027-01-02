@@ -30,7 +30,7 @@ import type { NamedSecret } from '../../redact.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { claimScopeOf, leadClaimOf, questionOfClaim, type LeadClaim } from '../leads/lead-claim.ts'
-import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
 import { isWitnessedEffect } from './accepted-write.ts'
@@ -79,7 +79,7 @@ import {
   type ThinWireSettlement,
   type WitnessSettlement,
 } from './thin-wire-effect.ts'
-import { type ReviewPremise, type ReviewQuestion } from './verdict-facts-shared.ts'
+import type { ReviewPremise, ReviewQuestion } from './verdict-facts-shared.ts'
 import { dominatesOnWire, reviewedOperationOf } from './wire-facts.ts'
 
 /** A lead whose live effect the host sealed: the ONLY case a Tier 2 reviewer is shown. */

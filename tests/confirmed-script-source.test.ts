@@ -128,7 +128,7 @@ const ledgersOf = (s: Scan, session: ReturnType<Scan['open']>) => [
 ]
 
 describe('the stored row', () => {
-  test('a script in the address leaves the stored lead open: it is argued at the close', async t => {
+  test('TP twin: a script in the address leaves the stored lead open: it is argued at the close', async t => {
     for (const proved of ['xss_reflected', 'xss_dom']) {
       const capsule = await rejected('stored')
       const { s, session, replaced } = await savedLeads(t, capsule)
@@ -157,7 +157,7 @@ describe('the stored row', () => {
     }
   })
 
-  test('a row that names rounds of two sources is replaced by a finding on neither alone', async t => {
+  test('TP twin: a row that names rounds of two sources is replaced by a finding on neither alone', async t => {
     const both = [await rejected('stored'), await rejected('dom', { openedBy: 'writer' })]
     for (const proved of ['xss_dom', 'xss_stored']) {
       const { s, session, replaced } = await savedLeads(t, ...both)
@@ -230,7 +230,7 @@ describe('the early review', () => {
     return { s, seen, confirm }
   }
 
-  test('a script in the address cuts no review of the stored one; a stored one does', async t => {
+  test('TP twin: a script in the address cuts no review of the stored one; a stored one does', async t => {
     const { s, seen, confirm } = await streaming(t)
     s.seal(await rejected('stored'))
     await until('the review starts', () => seen.asked === 1)
@@ -241,7 +241,7 @@ describe('the early review', () => {
     assert.equal(seen.cut, 1)
   })
 
-  test('a stored round sealed after the finding on the address is still reviewed', async t => {
+  test('TP twin: a stored round sealed after the finding on the address is still reviewed', async t => {
     const { s, seen, confirm } = await streaming(t)
     confirm('xss_reflected')
     s.seal(await rejected('stored'))

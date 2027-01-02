@@ -20,7 +20,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { archiveFormat, archiveMembers } from '../../kernel/wire-archive-leaves.ts'
 import { foldStatus, isPlainOkStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
-import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { mintsOf } from './wire-prior-run.ts'
 import { decodedRequestOf, requestTextOf } from './wire-request.ts'
 

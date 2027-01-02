@@ -27,7 +27,7 @@ import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-
 import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
-import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'

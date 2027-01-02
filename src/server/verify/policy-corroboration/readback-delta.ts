@@ -39,7 +39,7 @@ import {
 import { wireBodyOf } from '../../protocol/wire-payload.ts'
 import type { ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import { claimScopeOf, leadClaimOf } from '../leads/lead-claim.ts'
-import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   attestsPostRead,
   type KisZeroMutationPostPlane,

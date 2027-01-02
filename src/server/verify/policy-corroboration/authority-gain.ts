@@ -21,7 +21,7 @@ import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
-import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import {
   askedKeyOf,

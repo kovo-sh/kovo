@@ -16,7 +16,7 @@ import type { SealedEffectWitness } from '../../core/ports/sealed-effect-witness
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { wireAuthDenialOf } from '../coding-prove/support/wire-reading.ts'
 import { claimsAccessOverState, leadClaimOf } from '../leads/lead-claim.ts'
-import { type KernelInputSnapshotV1, type KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { collectionChangeOf, emptiesList, vanishedEntryOf } from './collection-delta.ts'
 import { dbRowDeletionOf } from './db-row-effect.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
