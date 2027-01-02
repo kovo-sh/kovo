@@ -6,7 +6,9 @@
  *   - FP-38: a latency step on the host's own `0 / u / 2u` schedule is no linear sleep; a noisy real sleep still is.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import { settleCausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import {
   targetOrderUncovered,
   type MixedOpRaceEvidence,
@@ -290,6 +292,57 @@ describe('FP-37 race twins send the burst slot for slot (@kernel)', () => {
       )
     }
   })
+})
+
+type RaceRequest = Extract<
+  Parameters<typeof settleCausalProofRequest>[0],
+  { readonly family: 'mixed_op_race' }
+>
+const RACE_PINS = (
+  JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/r305-race-sender-state-review-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { causalSealerPins: readonly { readonly id: string; readonly request: RaceRequest }[] }
+).causalSealerPins
+
+/** Settles a recorded race whose sender signed in again on each fork: one fresh token per run, on all its requests. */
+function settleRenewed(pinId: string, carrier: string, tokens: readonly [string, string, string]) {
+  const pin = RACE_PINS.find(p => p.id === pinId)
+  assert.ok(pin, pinId)
+  const { request } = pin
+  // The recorded rounds send five requests per run: create, read, two assignments, read.
+  assert.equal(request.ledger.length, 15)
+  const ledger = request.ledger.map((x, i) => ({
+    ...x,
+    requestHeaders: { ...x.requestHeaders, [carrier]: tokens[Math.floor(i / 5)]! },
+  }))
+  return settleCausalProofRequest({ ...request, ledger })
+}
+
+describe('FP-37 a recorded race whose sender renews its token per run (@kernel)', () => {
+  const HEX = [
+    '3f9a1c7e5b2d4860a1c3e5f708192a3b',
+    'c4d5e6f708192a3b4c5d6e7f8091a2b3',
+    '7081a2b3c4d5e6f70918273645546372',
+  ] as const
+  const [a, b, c] = HEX
+  const renewals = [
+    ['authorization', [`Bearer ${a}`, `Bearer ${b}`, `Bearer ${c}`]],
+    ['x-access-token', HEX],
+  ] as const
+  for (const [carrier, tokens] of renewals) {
+    it(`TP: one attested actor with a fresh ${carrier} on each equal fork`, () => {
+      const settled = settleRenewed('race-equal-senders-tp', carrier, tokens)
+      assert.equal(settled.ok, true, JSON.stringify(settled))
+    })
+    it(`FP: another actor sent the burst, each run with its own ${carrier}`, () => {
+      const settled = settleRenewed('race-burst-sent-by-another-actor-fp', carrier, tokens)
+      if (settled.ok) assert.fail('confirmed')
+      assert.match(JSON.stringify(settled.unsat), /sequential_order_uncovered/)
+    })
+  }
 })
 
 // --- FP-38: timing_dose -----------------------------------------------------------------------------------------
