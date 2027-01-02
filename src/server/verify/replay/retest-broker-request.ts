@@ -118,22 +118,6 @@ const DOUBT_TEXT = {
   retest_limit_used_up_before:
     'The app answered 429 from the first request on, so the limit was used up before this retest. That does not show a fix. ' +
     'Wait until the limit is over, then retest.',
-  retest_limit_no_second_account:
-    'The app stopped the password guesses with a 429. To see whether that limit belongs to the guessed account, Kovo needs ' +
-    'a second account of the same sign-in in the project. Add one, then retest.',
-  retest_limit_guessed_name_unknown:
-    'The app stopped the password guesses with a 429. The guesses were for a name that is no account of the project, so Kovo ' +
-    'cannot see whose limit it is, and this does not show a fix. Adding another account does not help. Run a new scan that ' +
-    'guesses for an account of the project.',
-  retest_limit_shared:
-    'The app stopped the password guesses with a 429, but it also refused a guess for another account. So the limit ' +
-    'may count all sign-ins together, as a gateway does, and this does not show a fix.',
-  retest_limit_ends_with_session:
-    'The app stopped the password guesses with a 429, but it took the next guess for the same account from a new session. ' +
-    'Somebody who drops the cookies can go on guessing, so this does not show a fix.',
-  retest_limit_unclear:
-    'The app stopped the password guesses with a 429, and it is not clear whether that limit belongs to the guessed ' +
-    'account. So this does not show a fix. Retest later.',
   retest_sent_code_undecided:
     'The app did not show the result of the code that Kovo sent, but its answers do not show that the code no longer runs: ' +
     'it may run later, or the app failed or did not show what it was sent. So this does not show a fix.',

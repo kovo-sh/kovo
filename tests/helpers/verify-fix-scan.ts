@@ -17,7 +17,12 @@ import { buildV9LiveSeam } from '../../src/server/engine/live-adapters.ts'
 import { openRunSession } from '../../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../../src/server/remediation/github-connector.ts'
 import { gate6ProveRetestDeps } from '../../src/server/remediation/patch-workflow-gate6-prove.ts'
-import type { PersistedProveArtifact } from '../../src/server/verify/coding-prove/prove-artifact.ts'
+import {
+  buildPersistedProveArtifact,
+  type PersistedProveArtifact,
+  proveArtifactStorageRow,
+} from '../../src/server/verify/coding-prove/prove-artifact.ts'
+import { provePersonasOfGrant } from '../../src/server/verify/replay/replay-prove-retest.ts'
 import { retestReplaySpec } from '../../src/server/verify/replay/replay-verifier.ts'
 import { listenDisposable } from './disposable.ts'
 import { withEnv } from './with-env.ts'
@@ -27,7 +32,6 @@ import { mountSourceRepo, SOURCE_REPO_DIR, sourceDirOf } from './source-repo.ts'
 
 const MIA = 'tok-mia-5c1e93b07a'
 export const EMAIL = 'member@app-a.example'
-const OTHER_EMAIL = 'other@app-a.example'
 /** Of the guessed account: the scan's own password is another one, and is never saved in a proof. */
 export const PASSWORD = 'correct-horse-battery-7'
 const LIMIT = 2
@@ -41,20 +45,6 @@ interface Hit {
   readonly line: string
   readonly cookie: string | undefined
 }
-
-/**
- * What the sign-in limit counts wrong passwords by. `address`: a gateway that counts every account together.
- * `address_until_next_account`: the same, and its hour is over when another account comes.
- * `address_frees_one_place`: the same, and it frees one place when another account comes.
- * `account_others_broken`: an account, and the sign-in of every other account fails.
- */
-type SignInLimit =
-  | 'account'
-  | 'cookie'
-  | 'address'
-  | 'address_until_next_account'
-  | 'address_frees_one_place'
-  | 'account_others_broken'
 
 /** What the app answers the `nth` upload (from 1) since the last confirmed proof. */
 type UploadAnswer = (
@@ -74,8 +64,8 @@ export const keepFile: UploadAnswer = file => ({ status: 200, body: file })
 
 /**
  * `isRepaired`: no header lifts the request limit any more, and an account is locked after five wrong passwords.
- * `isSignInLimited`: the sign-in answers 429 after five wrong passwords, counted by `signInLimit`. `isProfileLimited`:
- * another page answers 429. `isReportShut`: a gateway's limit for the report was used up before. `storeStatus`: the answer
+ * `isSignInLimited`: the sign-in answers 429 after five wrong passwords of an account. `isProfileLimited`: another page
+ * answers 429. `isReportShut`: a gateway's limit for the report was used up before. `storeStatus`: the answer
  * to a file that is stored. `isWorkerSlow`: the page of a stored file still shows the file as it was sent.
  * `queuedReads`: so do the first pages after each store.
  */
@@ -87,13 +77,11 @@ async function startApp(t: TestContext) {
       storeStatus: 201,
       isWorkerSlow: false,
       queuedReads: 0,
-      signInLimit: 'account' as SignInLimit,
     },
     upload: runFile,
   }
   let stored = ''
   let readsOfStored = 0
-  let lastEmail = ''
   const hits: Hit[] = []
   const reads = new Map<string, number>()
   const sessions = new Set<string>()
@@ -141,22 +129,14 @@ async function startApp(t: TestContext) {
         return reply(status, body, { 'x-state': isQueued ? 'queued' : 'done' })
       }
       case 'GET /login':
-        return reply(200, FORM, { 'set-cookie': `visit=${randomBytes(8).toString('hex')}; Path=/` })
+        return reply(200, FORM)
       case 'POST /login': {
         await delay(HASH_MS)
         const form = new URLSearchParams(raw)
         const email = form.get('email') ?? ''
         const isRight = email === EMAIL && form.get('password') === PASSWORD
-        const { signInLimit: by } = state
-        if (by === 'account_others_broken' && email !== EMAIL) return reply(503, {})
-        if (by === 'address_until_next_account' && email !== EMAIL) wrong.clear()
-        if (by === 'address_frees_one_place' && email !== EMAIL && lastEmail === EMAIL)
-          wrong.set('', LOCKED_AFTER - 1)
-        lastEmail = email
-        const visit = /visit=([0-9a-f]+)/.exec(req.headers.cookie ?? '')?.[1] ?? ''
-        const counted = by === 'cookie' ? visit : by.startsWith('address') ? '' : email
-        const count = (wrong.get(counted) ?? 0) + (isRight ? 0 : 1)
-        wrong.set(counted, count)
+        const count = (wrong.get(email) ?? 0) + (isRight ? 0 : 1)
+        wrong.set(email, count)
         if (state.isSignInLimited && count > LOCKED_AFTER)
           return reply(429, { error: 'too_many_requests' }, { 'retry-after': '30' })
         if (!isRight || (state.isRepaired && count >= LOCKED_AFTER)) return reply(200, FORM)
@@ -248,10 +228,9 @@ export const passwordGuessing = (origin: string): ProofScriptInput => ({
 })
 
 /**
- * A scan of the app. Its member account signed in through the app's login, which set the cookie `sid`. `hasOneSignIn`: the
- * project holds no second account of that login. `memberEmail`: the name the project holds for the member account.
+ * A scan of the app. Its member account signed in through the app's login, which set the cookie `sid`.
  */
-export async function scanOf(t: TestContext, { hasOneSignIn = false, memberEmail = EMAIL } = {}) {
+export async function scanOf(t: TestContext) {
   const env = withEnv({
     KOVO_ALLOW_LOCAL_LAB: '1',
     DOCKER_HOST: 'unix:///nonexistent/kovo-test-docker.sock',
@@ -273,16 +252,8 @@ export async function scanOf(t: TestContext, { hasOneSignIn = false, memberEmail
         { handle: 'mia', tenantRef: 'org-a', authKind: 'bearer', secret: MIA },
         {
           ...{ handle: 'member', tenantRef: 'org-a', authKind: 'login' },
-          ...{ signedIn: { cookies: [saved] }, jsonLogin: { email: memberEmail } },
+          ...{ signedIn: { cookies: [saved] }, jsonLogin: { email: EMAIL } },
         },
-        ...(hasOneSignIn
-          ? []
-          : [
-              {
-                ...{ handle: 'other', tenantRef: 'org-a', authKind: 'login' as const },
-                ...{ signedIn: { cookies: [] }, jsonLogin: { email: OTHER_EMAIL } },
-              },
-            ]),
       ],
     },
   )
@@ -320,6 +291,16 @@ export async function scanOf(t: TestContext, { hasOneSignIn = false, memberEmail
     return out.receiptId
   }
   const { grant, run } = session
+  /** A finding whose `proof` an earlier version confirmed and saved: this version's kernel does not confirm it. */
+  const saveOld = (proof: ProofScriptInput): string => {
+    const findingId = 'finding-of-an-earlier-version'
+    const personas = provePersonasOfGrant(grant)
+    const artifact = buildPersistedProveArtifact({
+      ...{ proof, personas, targetOrigin: app.origin, createdAt: 1 },
+    })
+    store.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact))
+    return findingId
+  }
   // As in the product, a retest is a job of its own.
   const jobOf = (findingId: string): string =>
     store.makeWorker(run, 'retest', run.candidates[0], 'Verify Fix', 'Verify Fix', {
@@ -353,5 +334,5 @@ export async function scanOf(t: TestContext, { hasOneSignIn = false, memberEmail
       retest: { send, personas, endSession, factLog: retest.evidence.factLog },
     }
   }
-  return { app, confirm, verifyFix, sendersOf }
+  return { app, confirm, saveOld, verifyFix, sendersOf }
 }

@@ -13,14 +13,8 @@ export const RATE_LIMITED_STATUS = 429
 
 /** The kernel held the limit before and after the varied request, and that request did not pass it. */
 const LIMIT_NOT_LIFTED = 'stated_limit_varied_not_allowed' satisfies AppStatedLimitsRejectCode
-/** The app answered one of the password guesses `429`. */
-const GUESS_THROTTLED = 'anti_abuse_throttled_429'
-/** The guesses passed, and the valid sign-in right after them did not. */
+/** A deleted evaluator's code (586ccd4850): the valid sign-in right after the password guesses failed. Nothing emits it. */
 const SIGN_IN_AFTER_GUESSES_FAILED = 'anti_abuse_valid_control_failed'
-
-/** `code` is a password-guessing proof's rejection that a `429` may have caused. */
-export const isGuessLimitCode = (code: string): boolean =>
-  code === GUESS_THROTTLED || code === SIGN_IN_AFTER_GUESSES_FAILED
 
 /**
  * The limited request got a `2xx` in this round before its first `429`, for the same account. Without that, somebody else
@@ -49,8 +43,6 @@ export function isLimitRefusal(
     case LIMIT_NOT_LIFTED:
       // The same proof also lifts a `401` / `403`: there, a `429` on the varied request alone decides nothing.
       return at > 0 && [at - 1, at, at + 1].every(isThrottled)
-    case GUESS_THROTTLED:
-      return true
     case SIGN_IN_AFTER_GUESSES_FAILED:
       return at >= 0 && isThrottled(at)
     default:

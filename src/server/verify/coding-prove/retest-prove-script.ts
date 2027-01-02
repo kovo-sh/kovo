@@ -10,8 +10,7 @@
  * The refutation also needs same-persona liveness: every credentialed persona the target answered `401`, or redirected
  * to its login page, also got a `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
  * / `retest_rate_limited` (a dead session or a rate limiter is never a fix, but for a request-limit proof: `isLimitRefusal`).
- * There, the limit must have answered this retest before it refused it, and a sign-in limit must belong to the guessed account
- * (`limitDoubtOf`).
+ * There, the limited operation must have answered this retest before the limit refused it (`isRequestLimitReachedHere`).
  * Uploaded code the app kept and did not run (`uploadedInputOf`) is `fixed` only after a second round shows the same.
  * A universal proof's finding is judged on the claims it holds (`settledClaims`): a sibling claim's confirmation never
  * reproduces it, and a finding that holds several is `fixed` only when the round refuted every one of them.
@@ -66,12 +65,7 @@ import {
   type RetestDoubt,
   type RetestHop,
 } from '../replay/retest-broker-request.ts'
-import {
-  isGuessLimitCode,
-  isLimitRefusal,
-  isRequestLimitReachedHere,
-} from './retest-limit-refusal.ts'
-import { signInLimitDoubtOf, type SentRequest } from './retest-sign-in-limit.ts'
+import { isLimitRefusal, isRequestLimitReachedHere } from './retest-limit-refusal.ts'
 import {
   hopAnswerOf,
   operationOf,
@@ -131,6 +125,14 @@ export interface RetestProveScriptDeps {
 export type RetestPositiveControl =
   | { readonly kind: 'unpatched_reproduced'; readonly reasonCode: string }
   | { readonly kind: 'none'; readonly reason: string }
+
+/** One HTTP request of the retest, and the status the app answered it with. */
+interface SentRequest {
+  readonly exchangeId: string
+  readonly operation: string
+  readonly persona: string
+  readonly status: number
+}
 
 type CutExtent = Extract<StreamCaptureExtent, { readonly kind: 'cut' }>
 const COMPLETE: StreamCaptureExtent = Object.freeze({ kind: 'complete_eof' })
@@ -197,7 +199,7 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     const { status } = res
     const exchangeId = headerCI(res.headers, EXCHANGE_ID_HEADER)
     const target = { origin, method, path: `${pathname}${search}` }
-    sent.push({ exchangeId, operation: operationOf(target), persona, req, status })
+    sent.push({ exchangeId, operation: operationOf(target), persona, status })
     hops.push(
       hopAnswerOf(
         exchangeId,
@@ -290,26 +292,6 @@ function admitLiveRefutation(
     default:
       return assertNever(liveness, 'RetestPersonaLiveness')
   }
-}
-
-/**
- * Why the limit that refused a request-limit proof is no repair (`null`: it is one). `limited`: the round's requests of the
- * limited operation. The sibling claims of a finding count too: one `429` may have refused several.
- */
-async function limitDoubtOf(
-  { reasonCode = '', candidateRejects = [] }: ProofScriptOutcome,
-  limited: readonly SentRequest[],
-  deps: RetestProveScriptDeps,
-): Promise<RetestDoubt | null> {
-  const codes = [reasonCode, ...candidateRejects.map(r => r.reasonCode)]
-  if (!codes.some(isGuessLimitCode))
-    return isRequestLimitReachedHere(limited) ? null : 'retest_limit_used_up_before'
-  const { send, endSession, personas, onCounter, timeoutMs } = deps
-  const doubt = await signInLimitDoubtOf({
-    ...{ signIns: limited, send, endSession, personas, timeoutMs },
-    ...(onCounter ? { onCounter } : {}),
-  })
-  return doubt === null ? null : `retest_limit_${doubt}`
 }
 
 /**
@@ -760,9 +742,11 @@ export async function retestProveScript(
     horizon.liveness(limitedId),
     deps.onCounter,
   )
-  const doubt =
-    isLimited && live.verdict === 'fixed'
-      ? await limitDoubtOf(outcome, horizon.sameOperation(outcome, limitedId), deps)
+  const doubt: RetestDoubt | null =
+    isLimited &&
+    live.verdict === 'fixed' &&
+    !isRequestLimitReachedHere(horizon.sameOperation(outcome, limitedId))
+      ? 'retest_limit_used_up_before'
       : null
   if (doubt !== null) {
     deps.onCounter?.(`retest.prove_script.${doubt}`)
