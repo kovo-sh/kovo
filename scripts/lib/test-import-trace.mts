@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Runtime module-load tracer per test file (c89 W0-S6): shadow coverage for the static test-impact graph
- * (`scripts/lib/test-impact.ts` + `scripts/lib/test-impact-url-barrel.mts`) and its zero-escape audit.
+ * (`scripts/lib/test-impact-graph.ts` + `scripts/lib/test-impact-url-barrel.mts`) and its zero-escape audit.
  *
  * Preloaded with `--import`, it installs an in-thread `module.registerHooks` resolve hook that records every
  * resolved ESM `import` / dynamic `import()` / CJS `require` edge `(parent → module)` between repo files, and

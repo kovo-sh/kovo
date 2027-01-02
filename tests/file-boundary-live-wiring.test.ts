@@ -114,7 +114,7 @@ function fakeComposeDocker(): {
     if (args[0] === 'inspect') {
       const name = args[args.length - 1] ?? ''
       if (!live.has(name)) throw new Error(`No such container: ${name}`)
-      if (args[2] === '{{.Id}}') return 'c0123456789ab'
+      if (args[2] === '{{.ID}}') return 'c0123456789ab'
       return (args[2] ?? '').includes('NetworkSettings') ? '172.18.0.10' : ''
     }
     if (args[0] === 'container' && args[1] === 'rm') for (const n of args.slice(3)) live.delete(n)

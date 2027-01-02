@@ -28,7 +28,7 @@ interface RestartSite {
 }
 
 const BOOT_FORMAT =
-  '[{{json .Id}},{{json .State.StartedAt}},{{json .State.Pid}},{{json .State.Running}},{{json .NetworkSettings.Networks}}]'
+  '[{{json .ID}},{{json .State.StartedAt}},{{json .State.Pid}},{{json .State.Running}},{{json .NetworkSettings.Networks}}]'
 
 const runningBoot = z.tuple([
   z.string(),

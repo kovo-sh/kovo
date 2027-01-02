@@ -6,6 +6,7 @@ import { mjsSuitesOfShard } from './mjs-suite-shards.mts'
 import type { RepoGuardScan } from './test-impact-repo-guards.mts'
 import { PathLiteralSites } from './test-impact-literal-use.mts'
 import { addRef, takeRuleDirRefs } from './test-impact-named-edges.mts'
+import { filesByName, programsNamed, templateEnds } from './test-impact-named-programs.mts'
 import { dynamicImportResolution, registryScripts } from './test-impact-opaque.mts'
 import { codeMask, type DepKind, type FileScan, scanSource } from './test-impact-scan.mts'
 
@@ -66,6 +67,11 @@ export function toPosixRel(p: string): string {
 export interface ImportGraph {
   /** file → (target → edge kind); `import` wins when a target is both imported and path-referenced. */
   readonly forward: Map<string, Map<string, DepKind>>
+  /**
+   * The code files that the roots lead to by imports and paths, themselves included. Any other one in `forward` is there
+   * only because a test says the name of a program, maybe of a file of its own, so its folder still counts.
+   */
+  readonly byPath: ReadonlySet<string>
   readonly preciseDirRefs: ReadonlyMap<string, ReadonlySet<string>>
   readonly dirRefs: Map<string, Set<string>>
   /** Non-test files naming a repo directory (runtime loaders): observers of a changed data file below it. */
@@ -73,10 +79,6 @@ export interface ImportGraph {
   readonly opaque: Set<string>
   /** Files with a non-literal dynamic import (resolved via DYNAMIC_IMPORT_RESOLUTIONS, the URL/barrel folder, or opaque). */
   readonly dynamicFiles: Set<string>
-  /** file → `import` targets reached only by call-site loads (never a top-level static import/export-from). */
-  readonly lazyImports: Map<string, Set<string>>
-  /** Edges added from folded URL / `pathToFileURL` / const dynamic-import specifiers (telemetry). */
-  readonly urlResolvedEdges: number
   /**
    * file → code targets of its `path` edges whose every literal is name-only (`nameOnlyLiterals`): observers of the
    * target's own change (hop 0), never of what reaches the target (hop > 0).
@@ -133,14 +135,14 @@ export function listCodeFiles(root: string, dir: string, out: string[] = []): st
  * is test-side (`tests/**`: suites that walk/read a tree). Runtime path helpers (`app-paths.ts`) and
  * `scripts/check-*` ratchets name directories without a content dependency a suite could observe (the
  * ratchets run as gate static checks on every run regardless of scope); they land in `runtimeDirRefs`,
- * consulted only for changed data files. Template-import heads (`` import(`../src/x/${n}.ts`) ``) are code
- * dependencies and count for every file. `ghosts` (deleted changed files) resolve as files, and their
- * ancestors as directories, so every referrer still naming one gains an edge (never scanned themselves).
+ * consulted for a changed data file, and by the search for the change that broke a test. Template-import heads
+ * (`` import(`../src/x/${n}.ts`) ``) are code dependencies and count for every file. `ghosts` (deleted changed files) resolve as files, and their
+ * ancestors as directories, so every referrer still naming one gains an edge (never scanned themselves). A program that a
+ * test-side file names without its path (`test-impact-named-programs.mts`) is a path dependency like any other.
  */
 export function buildImportGraph(
   root: string,
   roots: readonly string[],
-  concreteOnly = false,
   ghosts: ReadonlySet<string> = new Set(),
   /** Fold non-literal dynamic imports via the URL/barrel folder; `false` keeps them opaque (its audit's baseline). */
   foldDynamic = false,
@@ -156,7 +158,6 @@ export function buildImportGraph(
       ghostDirs.add(g.slice(0, i))
   const opaque = new Set<string>()
   const dynamicFiles = new Set<string>()
-  const lazyImports = new Map<string, Set<string>>()
   const nameOnly = new Map<string, Set<string>>()
   const named = new Map<string, Set<string>>()
   const namedDirRefs = new Map<string, Set<string>>()
@@ -259,11 +260,31 @@ export function buildImportGraph(
     if (!files) scopeFiles.set(dir, (files = listCodeFiles(root, dir)))
     return files
   }
-  let urlResolvedEdges = 0
+  const { byName } = filesByName(root, IGNORED_TOP_DIRS, ghosts)
   const queue = [...roots]
   const seen = new Set<string>(roots)
-  while (queue.length > 0) {
-    const file = queue.pop() as string
+  const sayNames: (readonly [test: string, programs: readonly string[]])[] = []
+  let byPath: ReadonlySet<string> | undefined
+  const follow = (targets: Iterable<string>): void => {
+    for (const t of targets)
+      if (!seen.has(t) && isCodeFile(t) && !ghosts.has(t)) {
+        seen.add(t)
+        queue.push(t)
+      }
+  }
+  for (;;) {
+    const file = queue.pop()
+    if (file === undefined) {
+      // Names come last: they add links and say nothing about how else a file is found.
+      byPath ??= new Set(seen)
+      const last = sayNames.pop()
+      if (!last) break
+      const [test, programs] = last
+      const out = forward.get(test)!
+      for (const f of programs) if (f !== test && !out.has(f)) out.set(f, 'path')
+      follow(programs)
+      continue
+    }
     let src: string
     try {
       // latin1: no UTF-8 decode/validation; every pattern here is ASCII, so offsets stay self-consistent.
@@ -277,21 +298,19 @@ export function buildImportGraph(
     const scan = scanSource(src, testSide, pathHint)
     if (scan.opaque) opaque.add(file)
     const out = new Map<string, DepKind>()
-    const eager = new Set<string>()
     const sites = new PathLiteralSites()
-    const addEdge = (to: string, kind: DepKind, lazy: boolean): void => {
+    const addEdge = (to: string, kind: DepKind): void => {
       if (out.get(to) !== 'import') out.set(to, kind)
-      if (kind === 'import' && !lazy) eager.add(to)
     }
     for (const [target, kind] of guardEdges.get(file) ?? []) {
       if (kind === 'directory') addDir(target, file, preciseDirRefs)
       else if (!isCodeFile(target) || kindOf(target) === 'file') {
-        addEdge(target, kind, false)
+        addEdge(target, kind)
         sites.add(target, 'file', []) // a repo-guard read / spawn: a real sink
       }
     }
     // A shard runs these files in child processes it names at run time: their dependencies are its own.
-    for (const suite of mjsSuitesOfShard(root, file)) addEdge(suite, 'import', false)
+    for (const suite of mjsSuitesOfShard(root, file)) addEdge(suite, 'import')
     let mask: Uint8Array | null = null
     let maskUpTo = -1
     const isCode = (index: number): boolean => {
@@ -302,6 +321,10 @@ export function buildImportGraph(
       return (mask as Uint8Array)[index] === 1
     }
     let dynamicOpaque = false
+    // A test's literals that name no file by its exact path, and where the others stand.
+    const loose: (typeof scan.deps)[number][] = []
+    const exact = new Set<number>()
+    const programs: string[] = []
     for (const dep of scan.deps) {
       if (dep.kind === 'import') {
         const target = resolveImport(file, dep.spec)
@@ -319,20 +342,34 @@ export function buildImportGraph(
           if (isCode(dep.index)) opaque.add(file)
           continue
         }
-        if (inRepo(target)) addEdge(target, 'import', dep.lazy)
+        if (inRepo(target)) addEdge(target, 'import')
         continue
       }
-      for (const p of resolvePathLiteral(file, dep.spec)) {
+      const hits = resolvePathLiteral(file, dep.spec)
+      if (hits.some(p => p.kind === 'file')) for (const at of dep.at) exact.add(at)
+      else if (testSide) loose.push(dep)
+      for (const p of hits) {
         if (p.kind === 'file') {
-          addEdge(p.rel, 'path', false)
+          addEdge(p.rel, 'path')
           sites.add(p.rel, 'file', dep.at)
         } else sites.add(p.rel, 'dir', dep.at)
       }
     }
+    // Longest first: of `join(dir, 'lib', 'x.mts')` the joined path counts, not every `x.mts`.
+    for (const { spec, at } of loose.sort((a, b) => b.at.length - a.at.length)) {
+      if (at.some(i => exact.has(i))) continue
+      const named = programsNamed(byName, spec)
+      programs.push(...named)
+      if (named.length > 0) for (const i of at) exact.add(i)
+    }
+    if (testSide) for (const end of templateEnds(src)) programs.push(...programsNamed(byName, end))
+    if (programs.length > 0) sayNames.push([file, programs])
     for (const { prefix, index } of scan.dirPrefixes) {
       const dir = posix.normalize(posix.join(posix.dirname(file), prefix))
-      if (inRepo(dir) && kindOf(dir) === 'dir') addDir(dir, file)
-      else if (isCode(index)) dynamicOpaque = true // template import rooted at repo root
+      if (inRepo(dir) && kindOf(dir) === 'dir') {
+        addDir(dir, file)
+        for (const f of scopeOf(dir, file)) addEdge(f, 'import') // any of them, chosen at run time
+      } else if (isCode(index)) dynamicOpaque = true // template import rooted at repo root
     }
     for (const call of scan.unknownCalls) {
       if (call.literals.some(l => resolvePathLiteral(file, l).length > 0)) continue
@@ -341,21 +378,19 @@ export function buildImportGraph(
     if (dynamicOpaque) {
       dynamicFiles.add(file)
       const resolution = dynamicImportResolution(file)
-      if (resolution?.kind === 'scope' && !concreteOnly) {
+      if (resolution?.kind === 'scope') {
         for (const dir of resolution.dirs)
-          for (const f of scopeOf(dir, file))
-            if (resolution.files.test(f)) addEdge(f, 'import', true)
+          for (const f of scopeOf(dir, file)) if (resolution.files.test(f)) addEdge(f, 'import')
       } else if (resolution?.kind === 'registry') {
         const reg = registryScripts(root, resolution)
         for (const f of reg.scripts) registryChecks.add(f)
-        for (const f of reg.sources) addEdge(f, 'path', false)
-        for (const f of reg.scripts)
-          if (isCodeFile(f) && kindOf(f) === 'file') addEdge(f, 'import', true)
+        for (const f of reg.sources) addEdge(f, 'path')
+        for (const f of reg.scripts) if (isCodeFile(f) && kindOf(f) === 'file') addEdge(f, 'import')
       } else if (resolution?.kind === 'modules') {
         for (const name of resolution.entries) {
           const f = resolveImport(file, `/${resolution.dir}/${name}`)
           if (!f) throw new GraphError(`bundle entry '${name}' for ${file} is missing`)
-          addEdge(f, 'import', true)
+          addEdge(f, 'import')
         }
       } else if (!resolution && !foldDynamic) opaque.add(file)
       else if (!resolution) {
@@ -371,13 +406,8 @@ export function buildImportGraph(
             for (const r of site.resolutions) {
               if (r.kind === 'scope') loadedDirs.set(file, [...(loadedDirs.get(file) ?? []), r.dir])
               const targets =
-                r.kind === 'module'
-                  ? [r.target]
-                  : r.kind === 'scope' && !concreteOnly
-                    ? scopeOf(r.dir, file)
-                    : []
-              for (const f of targets) addEdge(f, 'import', true)
-              urlResolvedEdges += targets.length
+                r.kind === 'module' ? [r.target] : r.kind === 'scope' ? scopeOf(r.dir, file) : []
+              for (const f of targets) addEdge(f, 'import')
             }
       }
     }
@@ -400,24 +430,16 @@ export function buildImportGraph(
     }
     if (names.compared.size > 0) nameOnly.set(file, names.compared)
     forward.set(file, out)
-    const lazy = [...out].filter(([t, kind]) => kind === 'import' && !eager.has(t)).map(([t]) => t)
-    if (lazy.length > 0) lazyImports.set(file, new Set(lazy))
-    for (const t of [...out.keys(), ...(named.get(file) ?? [])]) {
-      if (!seen.has(t) && isCodeFile(t) && !ghosts.has(t)) {
-        seen.add(t)
-        queue.push(t)
-      }
-    }
+    follow([...out.keys(), ...(named.get(file) ?? [])])
   }
   return {
     forward,
+    byPath,
     dirRefs,
     preciseDirRefs,
     runtimeDirRefs,
     opaque,
     dynamicFiles,
-    lazyImports,
-    urlResolvedEdges,
     nameOnly,
     named,
     namedDirRefs,

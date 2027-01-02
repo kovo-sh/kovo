@@ -241,7 +241,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
         answer => (over = JSON.stringify(answer)),
         err => (over = String(err)),
       )
-      const app = await inspect(shop.app, '{{.Id}}')
+      const app = await inspect(shop.app, '{{.ID}}')
       while ((await stateNow(app)) !== 'paused') {
         assert.equal(over, '', 'the freeze ended before the lab stood still')
         await delay(20)
@@ -294,12 +294,12 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     for (const file of ['compose', 'pin', 'copies', 'seccomp'] as const)
       copyFileSync(mine[file], theirs[file])
     writeState(other, { project: tag, kovoImage: image })
-    const id = await inspect(gate, '{{.Id}}')
+    const id = await inspect(gate, '{{.ID}}')
     const ctx = context({ KOVO_PORT: port }, other)
     for (const words of [['stop'], ['down', '--volumes']])
       assert.equal((await compose(ctx, resolveStackConfig(ctx, other), words)).code, 0)
     assert.match(said.join(''), /left the private copies of labs in this Docker alone/)
-    assert.equal(await inspect(gate, '{{.Id}} {{.State.Status}}'), `${id} running`)
+    assert.equal(await inspect(gate, '{{.ID}} {{.State.Status}}'), `${id} running`)
     assert.equal(await inspect(server, '{{.State.Status}}'), 'running')
     assert.match(
       await docker('exec', gate, 'cat', '/given/labs.json'),

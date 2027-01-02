@@ -765,7 +765,7 @@ describe('ContainerEngineRunner spawn choke point', () => {
   })
 
   test('the production runner forwards admitted argv and counts it', async () => {
-    const argv = ['inspect', '-f', '{{.Id}}', 'kovo-lab-app-abc']
+    const argv = ['inspect', '-f', '{{.ID}}', 'kovo-lab-app-abc']
     assert.equal(await runDocker(argv, AbortSignal.timeout(4_000)), `${argv.join('|')}|`)
     assert.deepEqual(counts.splice(0), [{ by: 1, verb: 'inspect' }])
     assert.equal(existsSync(marker), true)

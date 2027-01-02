@@ -68,7 +68,7 @@ export async function attachedSqliteLab(
     const answered = volumes.answer(argv) ?? engine.answer(argv)
     if (answered !== undefined) return answered
     if (verb === 'ps') return `${PRIMARY.id}\n`
-    if (verb === 'inspect' && argv[4]?.startsWith('[{{json .Id}}'))
+    if (verb === 'inspect' && argv[4]?.startsWith('[{{json .ID}}'))
       return JSON.stringify([PRIMARY.id, ports, { 'com.docker.compose.project': 'app-a' }])
     if (verb === 'inspect' && argv[4] === '{{json .}}')
       return JSON.stringify({

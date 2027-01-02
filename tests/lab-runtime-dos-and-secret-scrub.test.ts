@@ -431,6 +431,7 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
       addedMounts: [],
       droppedMounts: [],
       owner: { 'dev.kovo.owner-pid': '1' },
+      engineCpus: { kind: 'reported', count: 8 },
       env,
     })
   const flag = (argv: readonly string[], name: string) => argv[argv.indexOf(name) + 1]

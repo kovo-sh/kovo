@@ -116,7 +116,7 @@ async function machine(project: string, device?: string) {
 }
 
 const bridgeOf = async (network: string) =>
-  `br-${(await docker('network', 'inspect', '-f', '{{.Id}}', network)).slice(0, 12)}`
+  `br-${(await docker('network', 'inspect', '-f', '{{.ID}}', network)).slice(0, 12)}`
 
 test(
   'nothing on the computer answers a lab container or an image build, and the lab still works',
