@@ -55,8 +55,9 @@ function packageVersion(cliDir) {
   const text = readFileSync(join(cliDir, 'package.json'), 'utf8')
   try {
     return String(JSON.parse(text).version)
-  } catch {
-    return null
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
   }
 }
 
