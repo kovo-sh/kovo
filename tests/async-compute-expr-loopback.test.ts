@@ -251,7 +251,9 @@ describe('a replayed job that never lands', () => {
 
   it('ends at the first read that got no answer', async () => {
     const answers = [ok(read('queued', null)), err(noAnswer('the app hung up', 'connection_lost'))]
-    const out = await replayStoredRender(state, step, { remainingMs: 5000 }, async () => answers.shift()!)
+    const out = await replayStoredRender(state, step, { remainingMs: 5000 }, async () =>
+      answers.shift()!,
+    )
     assert.ok(!out.ok)
     assert.equal(out.error.reasonCode, 'connection_lost')
     assert.equal(answers.length, 0)
