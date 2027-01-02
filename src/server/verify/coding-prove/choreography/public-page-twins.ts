@@ -24,7 +24,6 @@ import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-re
 import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import { responseShows } from '../prove-tenancy-standing.ts'
 import { type NoAnswer, proveSendFailureOf } from '../prove-transport-error.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import type { AnonControlLane, AnonControlSend } from './anon-control.ts'
@@ -37,6 +36,7 @@ import {
   noteUnobservedTwin,
   SESSION_ENDED,
 } from './made-up-twin-lane.ts'
+import { ownerPlantedOf, showsOwnerPlanted } from './owner-planted.ts'
 import type { UnusableTwinAnswer } from './round-choreography-state.ts'
 import { sendWithOriginDownResend } from './spine.ts'
 
@@ -166,11 +166,8 @@ export async function sendPageTwins(
   // A declared tenancy round (`after_probe`) is not covered: a page any cookie opens still reads as an open policy there.
   if (plan.placement === 'after_probe' && state.settlementIntent.kind !== 'universal')
     return 'unopened'
-  // Beside the round's own mints, a universal claim may stand on an id the round adopted, which its plan names.
-  const minted = state.canaries.flatMap(c => (c.kind === 'victimCanary' ? [c.plaintext] : []))
-  const planted = [...minted, ...plan.keepSecrets]
-  const isShown = (e: RecordedRoundExchange): boolean =>
-    is2xx(e) && planted.some(value => responseShows(e, value))
+  const planted = ownerPlantedOf(state, plan)
+  const isShown = (e: RecordedRoundExchange): boolean => showsOwnerPlanted(e, planted)
   if (!isShown(probe)) return 'unopened'
   const calls = anonCallsOf(state, probe, plan).filter(e => e.origin === probe.origin)
   const answers = (e: RecordedRoundExchange): boolean =>
