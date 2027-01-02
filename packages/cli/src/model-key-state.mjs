@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { keyLine } from './key-line.mjs'
 import { keyName, wantedPlace } from './model-providers.mjs'
 import { listenerFailure, pendingKeyFile, pendingKeyPlace, signInNow, signInStatePath } from './openrouter-signin.mjs'
+import { sessionPath } from './rpc.mjs'
 import { activeSetupRun, mtimeOrNull } from './setup-lock.mjs'
 import { isPassed, loadSetupState, setupStatePath } from './setup-state.mjs'
 import { settleSkippedSignIn, signInFailureMessage } from './signin-failure.mjs'
@@ -17,7 +18,7 @@ import { assertNever, CliError } from './util.mjs'
  * @typedef {{ kind: 'missing' } | { kind: 'waiting' } | { kind: 'received' } | { kind: 'saved' } | { kind: 'skipped' }
  *   | { kind: 'earlier_install' } | { kind: 'refused', failure: SignInFailure } | { kind: 'unknown' }} ModelKeyState
  *   `waiting`: a sign-in link is open; `received`: the provider accepted the key, and Kovo keeps it until its server can save it;
- *   `earlier_install`: the kept data of an earlier install has one, which setup looks for once Kovo runs; `refused`: the last key
+ *   `earlier_install`: a server of before setup can have one, which setup looks for once Kovo runs; `refused`: the last key
  *   given did not get into Kovo, and `failure` says where and why; `unknown`: the setup state cannot be read
  * @typedef {{ kind: 'waiting' } | { kind: 'received' | 'saved', end: End } | { kind: 'failed', failure: SignInFailure, end: End }
  *   | { kind: 'nothing' }} KeyTurn whose turn it is with the key. `waiting`: the user's (a link is open, or they were given the line for
@@ -70,8 +71,14 @@ export function modelKeyState(ctx, home) {
   if (failure !== undefined && KEY_STAGES.includes(failure.stage)) return { kind: 'refused', failure }
   if (listener?.kind === 'waiting') return { kind: 'waiting' }
   if (step.status === 'skipped' || state.modelKeyChoice === 'skip') return { kind: 'skipped' }
-  return { kind: state.keptKey === undefined ? 'missing' : 'earlier_install' }
+  return { kind: state.keptKey !== undefined || serverMayHaveKey(home, state) ? 'earlier_install' : 'missing' }
 }
+
+/**
+ * This Kovo has a server, maybe from before setup, and the user has said nothing about a key: only then one that is there counts. A key
+ * that was refused while another setup was at work is on record only as the line. @param {string} home @param {SetupState} state
+ */
+export const serverMayHaveKey = (home, state) => state.keyUnsaid === true && keyLine(home) === null && existsSync(sessionPath(home))
 
 /** @param {string} kind @param {string | number | null} at when @returns {End} */
 const keyEnd = (kind, at) => ({ thing: MODEL_KEY, mark: `${kind} ${at}` })

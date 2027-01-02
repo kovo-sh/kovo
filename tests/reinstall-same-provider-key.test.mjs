@@ -3,10 +3,12 @@
 // Docker Compose, `kovo up`) the server says which model it has. Hermetic: the setup harness with temp homes, and a stand-in for the
 // providers; the server is a stand-in too, or its real model functions (`cli-model-server.ts`). Every key is made up.
 import assert from 'node:assert/strict'
-import { rmSync } from 'node:fs'
+import fs, { existsSync, readFileSync, rmSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import { MODEL_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
 import { prepareOpenRouter } from '../packages/cli/src/openrouter-auth.mjs'
+import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { loadSetupState, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { limitsOf, withModelServer } from './helpers/cli-model-server.ts'
@@ -118,6 +120,12 @@ async function withoutRecord(t, first = []) {
   const asked = name => h.events.filter(event => event === name).length
   return { ...h, ids, asked }
 }
+/** A plain uninstall, which keeps the data. */
+async function uninstall(h) {
+  const runner = async () => ({ code: 1, stdout: '', stderr: '' })
+  const out = await h.cli(['uninstall', '--json'], { runner })
+  assert.equal(out.envelope.status, 'ok', out.stdout)
+}
 /** Setup went on without a question about a key. */
 const goesOn = out => assert.equal(out.data.next.step, 'app', out.stdout)
 const asksForKey = out => {
@@ -142,12 +150,105 @@ test('without a record of setup, the model the server has already is used as it 
   goesOn(await h.run([]))
 })
 
-test('a model of another provider, and a "later" for the key, count the same way', async t => {
+test('a model of another provider counts the same way', async t => {
   const h = await withoutRecord(t, ['--model-provider', 'fireworks'])
-  const out = await h.run(['--skip-model-key'])
+  const out = await h.run([])
   goesOn(out)
   assert.match(out.data.message, /^Kovo uses the Fireworks key of the AI model "Fireworks /)
   assert.equal(h.state().steps.model_key.details.provider, 'fireworks')
+})
+
+const REFUSED = async () => ({
+  ...{ kind: 'needs_human', stage: 'key_check', action: 'Retry.', url: null },
+  reason: 'OpenRouter rejected that key; sign in again or paste a different key.',
+})
+/** All that says something about a key without giving Kovo one that works. */
+const WORDS = {
+  'a sign-in link that was asked for': h => h.run(['--model-key']),
+  'a way to sign in': h => h.run(['--browser-signin']),
+  'a no': h => h.run(['--found-key', 'no']),
+  'a yes, with no key there': h => h.run(['--found-key', 'yes']),
+  'another provider': h => h.run(['--model-provider', 'fireworks']),
+  'a reset': h => h.run(['--reset']),
+  'a piped key that is refused': h =>
+    h.run(['--key-stdin'], { setup: { prepareOpenRouter: REFUSED } }),
+  'a key in the environment that is refused': h =>
+    h.run([], { env: { OPENROUTER_API_KEY: SECOND }, setup: { prepareOpenRouter: REFUSED } }),
+  'a piped key that is refused while another setup is at work': async h => {
+    const lock = acquireSetupLock(h.home, Date.now(), process.ppid)
+    await h.run(['--key-stdin'], { setup: { prepareOpenRouter: REFUSED } })
+    lock.release()
+    return h.run([])
+  },
+}
+
+test('after any word about a key setup asks for one, also in the next call and after an uninstall that keeps the data', async t => {
+  const h = await withoutRecord(t)
+  for (const [word, say] of Object.entries(WORDS)) {
+    t.diagnostic(word)
+    assert.equal((await say(h)).envelope.status, 'needs_human')
+    asksForKey(await h.run([]))
+    await uninstall(h)
+    asksForKey(await h.run([]))
+    assert.deepEqual(h.ids(), [h.own], 'it is used until there is another')
+    rmSync(h.stateFile)
+  }
+  resetKeepingAnswers(h.home, 0, false)
+  assert.ok(!existsSync(h.stateFile), 'an uninstall without a setup on record makes none')
+  goesOn(await h.run([]))
+})
+
+test('a no to the key that an uninstall had kept holds after the next uninstall', async t => {
+  const h = await withModelServer(t)
+  await uninstall(h)
+  asksForKey(await h.run(['--found-key', 'no']))
+  await uninstall(h)
+  asksForKey(await h.run([]))
+})
+
+test('a "later" is heard: the provider the user named stays the wanted one, and the model of the server stays on', async t => {
+  const h = await withoutRecord(t)
+  asksForKey(await h.run(['--model-provider', 'fireworks']))
+  goesOn(await h.run(['--skip-model-key']))
+  assert.equal(h.state().steps.model_key.status, 'skipped')
+  assert.equal(h.state().modelProvider.provider, 'fireworks')
+  assert.deepEqual(h.ids(), [h.own])
+})
+
+test('a key from the environment comes before the one of the server, and a model of the user stays on', async t => {
+  const env = { OPENROUTER_API_KEY: SECOND }
+  const h = await withoutRecord(t)
+  const mine = await h.add(h.own, { name: 'Mine', model: 'moonshotai/kimi-k2', priority: 200 })
+  const other = await withoutRecord(t, ['--model-provider', 'fireworks'])
+  for (const server of [h, other]) {
+    const out = await server.run([], { env })
+    goesOn(out)
+    assert.match(out.data.message, /Kovo uses the OpenRouter key from OPENROUTER_API_KEY/)
+  }
+  assert.ok(h.ids().includes(mine))
+})
+
+test('a reset that cannot write its new state leaves the old one as it was', async t => {
+  const h = await withoutRecord(t)
+  goesOn(await h.run([]))
+  const before = readFileSync(h.stateFile, 'utf8')
+  const { openSync } = fs
+  let failed = 0
+  fs.openSync = (path, ...rest) => {
+    if (!String(path).startsWith(`${h.stateFile}.`)) return openSync(path, ...rest)
+    failed++
+    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+  }
+  syncBuiltinESMExports()
+  try {
+    assert.equal((await h.run(['--reset'])).envelope.status, 'error')
+  } finally {
+    fs.openSync = openSync
+    syncBuiltinESMExports()
+  }
+  assert.equal(failed, 1)
+  assert.equal(readFileSync(h.stateFile, 'utf8'), before)
+  asksForKey(await h.run(['--reset']))
 })
 
 test('of several models that are switched on, the first in use decides, and all stay on', async t => {
@@ -182,7 +283,6 @@ test('after --reset setup asks for a key, in every call until there is one', asy
   asksForKey(await h.run(['--reset']))
   asksForKey(await h.run([]))
   goesOn(await h.pipe(SECOND))
-  assert.equal(h.state().begunAnew, undefined)
 })
 
 test('a key given in this call, or a no, comes before the model the server has', async t => {

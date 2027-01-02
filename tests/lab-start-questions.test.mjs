@@ -47,7 +47,11 @@ import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
 import { ownDockerOff } from '../packages/cli/src/sandbox-stop.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
-import { loadSetupState, reset, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import {
+  initialSetupState,
+  loadSetupState,
+  saveSetupState,
+} from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
 import {
   checkChromiumSandbox,
@@ -151,7 +155,7 @@ test(
 /** Kovo forgets which Docker it ran in, as a reset does, and setup goes on with a state of its own. */
 function forget(pc) {
   const { runtime } = loadSetupState(pc.home, 0)
-  const fresh = reset(pc.home, 0)
+  const fresh = initialSetupState(0)
   recordStartedStack(pc.home, null)
   saveSetupState(pc.home, runtime === undefined ? fresh : { ...fresh, runtime })
 }

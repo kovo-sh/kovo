@@ -19,13 +19,13 @@ import {
   advance,
   agentDriven,
   applyOutcome,
+  endKeyUnsaid,
   initialSetupState,
   isPassed,
   loadSetupState,
   modelKeyChoice,
   nextStep,
   recordDriver,
-  reset,
   saveSetupState,
   SETUP_STEPS,
   statusData,
@@ -139,6 +139,8 @@ import { explicitApp, setupDeps } from './setup-deps.mjs'
 /** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
+/** The options that say something about a key. */
+const KEY_WORDS = ['key-stdin', 'model-key', 'found-key', 'skip-model-key', 'model-provider', 'browser-signin']
 /** @typedef {import('./agent-envelope.mjs').AgentStatus} Status */
 
 /** @param {object} overrides setup port overrides for hermetic flow tests */
@@ -407,7 +409,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     // What jobs have reported is about the setup before.
-    saveSetupState(home, withNewId({ ...reset(home, ctx.now()), begunAnew: true }))
+    saveSetupState(home, withNewId(initialSetupState(ctx.now())))
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
     if (left !== null) hasLeft(home)
@@ -415,6 +417,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     rmSync(pendingKeyFile(home), { force: true })
   }
 
+  if (KEY_WORDS.some(flag => flags[flag] !== undefined)) endKeyUnsaid(home, ctx.now())
   let state = loadSetupState(home, ctx.now())
   // An agent's call marks setup agent-driven: a `--key-prompt` in the user's terminal then saves the key and stops.
   const driven = recordDriver(state, surface, ctx.now())

@@ -237,12 +237,6 @@ for (const [what, mark, hasKey] of [
       ['stop:vm'],
     )
     assert.equal(h.calls.filter(call => call === 'start').length, 2, 'a new server runs')
-    if (hasKey) {
-      // The new server has a model of its own: that one is used, not what the sign-in left.
-      assert.match(out.data.message, /which its server has already/)
-      assert.equal(loadSetupState(h.home, 0).steps.model_key.details.source, 'kept')
-      return
-    }
     assert.equal(out.data.next.step, 'model_key', out.stdout)
     assert.equal(out.data.modelKey.kind, 'missing', out.stdout)
   })
