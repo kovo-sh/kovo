@@ -21,11 +21,16 @@ import { listProjectPersonas } from '../../boundary/custody/vault.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../../core/budgets/run-safety-budgets-patch-author.ts'
 import type { TriagedFinding } from '../../core/dedup/finding-codec.ts'
 import { gate6AdvisoryBand } from '../../core/dedup/gate6-advisory-band.ts'
+import { mapResult, type Result } from '../../core/fx/result.ts'
 import { brandPhase2AbortSignal } from '../../core/lifecycle/phase-signals.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { runSpendMeter } from '../../engine/llm-spend-ledger.ts'
 import { approvedOriginsSet, projectReposMount } from '../../orchestration/execution-grants.ts'
-import { resolveRuntimeModelProfiles } from '../../orchestration/resolve-runtime-profiles.ts'
+import {
+  noUsableModelText,
+  resolveRuntimeModelProfiles,
+  type NoUsableModel,
+} from '../../orchestration/resolve-runtime-profiles.ts'
 import { redactExportText, redactForExport, type RedactionPolicy } from '../../redact.ts'
 import { makeFreshProviderCall } from '../../remediation/patch-workflow-generate.ts'
 import type { PatchLlmCall } from '../../remediation/patch-workflow-types.ts'
@@ -580,6 +585,8 @@ function savedFrom(
 
 export type AdvisoryClusteringMode =
   | { readonly kind: 'model'; readonly ask: PatchLlmCall }
+  /** The saved groups stand, and `degraded` says why. */
+  | { readonly kind: 'no_usable_model'; readonly failure: NoUsableModel }
   | { readonly kind: 'replay_saved_or_singleton' }
 
 export interface AdvisoryClustering {
@@ -588,16 +595,17 @@ export interface AdvisoryClustering {
   readonly degraded: readonly string[]
 }
 
-/** The run's own scan model, charged to the run. Throws when the store has no usable profile. */
+/** The run's own scan model, charged to the run. */
 export function advisoryModelCall(
   { storage, runId, policy }: AdvisoryRun,
   signal: AbortSignal,
-): PatchLlmCall {
-  const { profiles } = resolveRuntimeModelProfiles(storage)
-  return makeFreshProviderCall(profiles, `advisory-cluster:${runId}`, {
-    ...{ runId, signal, secrets: policy.secrets },
-    spend: runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 }),
-  })
+): Result<PatchLlmCall, NoUsableModel> {
+  return mapResult(resolveRuntimeModelProfiles(storage), ({ profiles }) =>
+    makeFreshProviderCall(profiles, `advisory-cluster:${runId}`, {
+      ...{ runId, signal, secrets: policy.secrets },
+      spend: runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 }),
+    }),
+  )
 }
 
 export async function clusterAdvisories(
@@ -611,6 +619,7 @@ export async function clusterAdvisories(
   switch (mode.kind) {
     case 'replay_saved_or_singleton':
       return { clusters: clustersFrom(members, saved), degraded: [] }
+    case 'no_usable_model':
     case 'model': {
       const settled: SavedCluster[] = []
       const degraded: string[] = []
@@ -618,6 +627,7 @@ export async function clusterAdvisories(
         const pin = pins(name)
         try {
           if (pin.kind === 'unpinned') throw new Error(pin.reason)
+          if (mode.kind === 'no_usable_model') throw new Error(noUsableModelText(mode.failure))
           settled.push(...(await settleRepo(run, pin.repo, group, mode.ask, signal)))
         } catch (err) {
           const why = redactForExport(err instanceof Error ? err.message : String(err))
