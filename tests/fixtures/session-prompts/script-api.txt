@@ -120,7 +120,13 @@ contradicting ones reject premise_conflict.
 the attacker claimed a handle first: \
 control attackerClaim | commit
   - 'identity_binding': \
-a link / invite binds the signed-in caller to another
+a link / invite / SSO (OIDC) callback binds the signed-in caller to another; \
+the SSO
+    sign-in carries a fresh sub, \
+the other's email and email_verified: \
+false (a lab seed step mints one on the mock
+    IdP); \
+a verified email is refused
   - 'self_grant': \
 the probe raises its own role: \
 params restrictedWritePath, \
