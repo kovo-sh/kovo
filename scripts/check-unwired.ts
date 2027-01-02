@@ -538,12 +538,13 @@ export function runProdOnlyReport(options: { rootDir: string }): ProdOnlyReport 
 }
 
 /** The live-part check over the checkout's production files. */
-function liveParts(rootDir: string, ctx: StaticCheckContext | undefined): LivePartReport {
+function liveParts(rootDir: string, ctx: StaticCheckContext | undefined, followExcused: boolean): LivePartReport {
   return checkRepoLiveParts({
     rootDir,
     files: collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tools']),
     isProduction: rel => !TEST_FILE_RE.test(rel),
     isOwnCheckout: isKovoRepoRoot(rootDir),
+    followExcused,
     ctx,
   })
 }
@@ -614,7 +615,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
       console.error('check-unwired: --prod-only is report-only and cannot be combined with --write-baseline')
       return 2
     }
-    const parts = liveParts(rootDir, ctx)
+    const parts = liveParts(rootDir, ctx, true)
     printLiveParts(parts)
     return mainProdOnly(rootDir, json, failOnTestOnly, parts)
   }
@@ -662,7 +663,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
   for (const m of gate.messages) console.error(`check-unwired: ${m}`)
   if (gate.exitCode !== 0) return gate.exitCode
   // Before the import scan, so the typed program and the parsed files are never both in memory.
-  const parts = liveParts(rootDir, ctx)
+  const parts = liveParts(rootDir, ctx, false)
   const res = runUnwiredCheck({ rootDir, baselinePath: resolvedBaselinePath, now: nowDate, moveLedger: ledger })
   printLiveParts(parts)
   const ok = res.ok && parts.findings.length === 0

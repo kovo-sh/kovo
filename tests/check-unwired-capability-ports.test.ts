@@ -38,6 +38,7 @@ function reportOf(
   t: TestContext,
   files: Files,
   exceptions: LivePartExceptions = { unread: [], unfilled: [] },
+  followExcused = true,
 ): LivePartReport {
   const rootDir = tree(t, files)
   const product = Object.keys(files).filter(f => !f.startsWith('tests/') && !f.endsWith('.d.ts'))
@@ -60,7 +61,7 @@ function reportOf(
       strict: true,
     },
   )
-  return checkLiveParts({ program, rootDir, files: product, exceptions })
+  return checkLiveParts({ program, rootDir, files: product, exceptions, followExcused })
 }
 const check = (...args: Parameters<typeof reportOf>) => reportOf(...args).findings
 
@@ -189,6 +190,9 @@ const HANDED_ON: Readonly<Record<string, string>> = {
   'an async return': `const view = async (): Promise<View> => launch('a')\nexport const f = async () => use(await view())`,
   'a callback parameter': `const each = (cb: (h: Fork) => void) => cb(launch('a'))\nexport const f = () => each((v: View) => use(v))`,
   'a type parameter': `const g = <T extends View>(v: T) => v.journal\nexport const f = () => g(launch('a'))`,
+  'an argument of super': `class Base { constructor(readonly v: View) { use(v) } }
+export class Own extends Base { constructor() { super(launch('a')) } }`,
+  'an annotated callback': `export const f = () => ['a'].flatMap((id): View[] => [launch(id)]).length`,
   'one of two returns': `const pick = (n: number) => { if (n > 1) return launch('a'); return null as View | null }
 export const f = () => { const v = pick(1); return v && use(v) }`,
 }
@@ -206,6 +210,59 @@ export const f = () => hold(launch('a'))`
   // The cast may name another layer's type of the same object.
   const other = `interface View { readonly id: string; readonly journal: Journal }${hold(`(x as View).journal`)}`
   assert.deepEqual(check(t, reader(other)), [])
+})
+
+test('a cast finds again what a wider type hid one level down', t => {
+  const body = (keep: string) => `
+import { launch } from './fork.ts'
+interface View { readonly id: string; readonly journal: Journal }
+interface Held { readonly inner: { readonly id: string } }
+const hold = (held: Held) => ${keep}
+export const f = () => hold({ inner: launch('a') })`
+  assert.deepEqual(check(t, reader(body(`(held.inner as View).journal`))), [])
+  assert.deepEqual(named(check(t, reader(body(`held.inner.id`)))), ['unread Fork.journal'])
+})
+
+/** `low.ts` declares its own type for what it is handed, and imports nothing: only `mid.ts` knows both. */
+const HANDED_DOWN: Files = {
+  'src/server/fork.ts': FORK,
+  'src/server/open.ts': OPEN_ALL,
+  'src/server/low.ts': `
+export const pace = (input: { readonly journal: { readonly open: () => string } }) => input.journal.open()
+`,
+  'src/server/mid.ts': `
+import { launch } from './fork.ts'
+import { pace } from './low.ts'
+export const f = () => pace(launch('a'))
+`,
+}
+test('a part handed down to a module that does not know its file is read there, whatever else is open', t => {
+  assert.deepEqual(check(t, HANDED_DOWN), [])
+  const { 'src/server/low.ts': text, 'src/server/mid.ts': mid, ...known } = HANDED_DOWN
+  const shared = {
+    'src/shared/low.ts': text!,
+    'src/server/mid.ts': mid!.replace('./low', '../shared/low'),
+  }
+  assert.deepEqual(check(t, { ...known, ...shared }), [])
+  const other = `export interface Other { readonly lost: () => void }
+export const other: Other = { lost: () => {} }\n`
+  const low = HANDED_DOWN['src/server/low.ts']!
+  const files = { ...HANDED_DOWN, 'src/server/low.ts': `${low}${other}` }
+  const exceptions = { unread: ['Other.lost'], unfilled: [] }
+  for (const followExcused of [true, false])
+    assert.deepEqual(reportOf(t, files, exceptions, followExcused).findings, [])
+})
+
+test('two parts of one name need two exceptions, followed or not', t => {
+  const files: Files = { ...BASE, 'src/server/second.ts': FORK }
+  for (const followExcused of [true, false]) {
+    const left = (unread: readonly string[]) =>
+      named(reportOf(t, files, { unread, unfilled: [] }, followExcused).findings).filter(
+        f => f === 'unread Fork.journal',
+      ).length
+    assert.equal(left(['Fork.journal']), 1)
+    assert.equal(left(['Fork.journal', 'Fork.journal']), 0)
+  }
 })
 
 test('handing a part on is no read: a chain that nobody reads at its end fails on every link', t => {

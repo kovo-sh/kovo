@@ -11,7 +11,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import ts from 'typescript-v6'
-import { followValues } from './live-part-flow.ts'
+import { followValues, type Part } from './live-part-flow.ts'
 import {
   createPerTreeProgramCache,
   gitBlobOid,
@@ -173,6 +173,14 @@ const TYPED_OPTIONS: ts.CompilerOptions = {
 const declaresLiveParts = (relPath: string): boolean =>
   relPath.startsWith('src/server/') && !relPath.startsWith('src/server/kernel/')
 
+/**
+ * Outside `src/server/**` a part is used in a file that imports from there, not just from the kernel, and in what such a
+ * file imports: so the program starts from these. One that adds to the types of others stays in too: without it some of
+ * them would be unknown.
+ */
+const CAN_USE_PARTS_RE =
+  /\b(?:from|import)\s*\(?\s*['"][^'"\n]*\/server(?!\/kernel\/)\b|\bdeclare\s+(?:global|module)\b/
+
 interface LivePart {
   readonly name: string
   /** One per member of a union that declares the field. */
@@ -185,6 +193,8 @@ export function checkLiveParts(input: {
   readonly rootDir: string
   readonly files: readonly string[]
   readonly exceptions: LivePartExceptions
+  /** Also follows the parts whose verdict the exceptions decide: it can only find that an entry is outdated. */
+  readonly followExcused: boolean
 }): LivePartReport {
   const { program, files } = input
   const root = `${resolve(input.rootDir)}/`
@@ -241,10 +251,24 @@ export function checkLiveParts(input: {
     parts.push(...ofFile.values())
   }
 
+  const nameOf = new Map(parts.map(p => [p.declarations as Part, p.name]))
+  /** One missing half with an entry for every open part of the name: the other half can only settle it. */
+  const undecided: Parameters<typeof followValues>[0]['undecided'] = (open, missing) => {
+    if (input.followExcused) return open
+    const openOfName = Map.groupBy(open, part => nameOf.get(part))
+    return open.filter(part => {
+      const { unread, unfilled } = missing(part)
+      if (unread && unfilled) return true
+      const name = nameOf.get(part)
+      const entries = input.exceptions[unread ? 'unread' : 'unfilled'].filter(e => e === name)
+      return entries.length < (openOfName.get(name)?.length ?? 0)
+    })
+  }
   const flow = followValues({
     program,
     files: sources.map(s => s.file),
     parts: parts.map(p => p.declarations),
+    undecided,
     isOurs,
     isHome: file => declaresLiveParts(file.fileName.slice(root.length)),
   })
@@ -289,10 +313,16 @@ export function checkRepoLiveParts(input: {
   readonly isProduction: (relPath: string) => boolean
   /** False in a fixture tree: the exceptions name parts of this checkout only. */
   readonly isOwnCheckout: boolean
+  readonly followExcused: boolean
   readonly ctx: StaticCheckContext | undefined
 }): LivePartReport {
   const { rootDir, ctx } = input
-  const files = input.files.filter(input.isProduction)
+  const product = input.files.filter(input.isProduction)
+  const files = product.filter(
+    rel =>
+      rel.startsWith('src/server/') ||
+      CAN_USE_PARTS_RE.test(readFileSync(join(rootDir, rel), 'utf8')),
+  )
   const exceptions = input.isOwnCheckout
     ? { unread: UNREAD_LIVE_PARTS, unfilled: UNFILLED_LIVE_PARTS }
     : { unread: [], unfilled: [] }
@@ -317,7 +347,14 @@ export function checkRepoLiveParts(input: {
       TYPED_OPTIONS,
     )
   }
-  return checkLiveParts({ program, rootDir, files, exceptions })
+  return checkLiveParts({
+    program,
+    rootDir,
+    // A file that none of them imports is handed nothing.
+    files: product.filter(rel => program.getSourceFile(join(resolve(rootDir), rel))),
+    exceptions,
+    followExcused: input.followExcused,
+  })
 }
 
 export function renderLivePartFinding(finding: LivePartFinding): string {
