@@ -3,10 +3,21 @@
  * parser (every malformed spec throws `ProveSandboxApiMisuseError`).
  */
 import type { RoundlessHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  encodeRequestBody,
+  RequestCarrierError,
+  searchParamsOf,
+  withQueryParams,
+} from '../../protocol/request-body-encoder.ts'
+import { normalizeFetchInit } from './prove-fetch-init.ts'
+import { carrierSearchParamsOf, realmBodyCarrierOf } from './prove-form-carriers.ts'
+import { ProveHttpBodyError } from './prove-http-body.ts'
+import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 const USAGE =
-  'await anon.loginAs(owner) | anon.loginAs({ label, steps: [{ request, capture? }] }); ' +
+  'await anon.loginAs(owner) | anon.loginAs({ label, steps: [{ request, capture? }] }), ' +
+  'request = { method, url, headers?, query?, json? | form? | body? }; ' +
   'user.secret(slot) -> placeholder (header / body only, persona login origins only)'
 
 export const misuse = (problem: string): ProveSandboxApiMisuseError =>
@@ -30,7 +41,7 @@ export interface HandshakeStep {
 }
 
 export type AuthHandshakeSpec =
-  | { readonly mode: 'persona_login'; readonly persona: string; readonly repeat: number }
+  | { readonly mode: 'persona_login'; readonly persona: string }
   | {
       readonly mode: 'external_flow'
       readonly label: string
@@ -89,36 +100,64 @@ function parseCapture(raw: unknown): CredentialCapture {
   throw misuse("capture.kind must be 'set_cookie', 'json_leaf' or 'id_token'")
 }
 
+/** The header record of a step (`undefined`: none written), from a plain record, pairs or a realm `Headers`. */
+function requestHeadersOf(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined) return undefined
+  const realm = realmHeadersJoinedPairsOf(raw)
+  if (realm === undefined && !isRecord(raw))
+    throw misuse('step.request.headers must map names to strings')
+  const out = new Map<string, string>()
+  for (const [name, value] of realm ?? Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'string') throw misuse('step.request.headers must map names to strings')
+    out.set(name, value)
+  }
+  return Object.fromEntries(out)
+}
+
+/** A shared-codec refusal as `loginAs` misuse (raised while the spec is read, so nothing was sent). */
+function codecMisuse<T>(encode: () => T): T {
+  try {
+    return encode()
+  } catch (err) {
+    if (err instanceof RequestCarrierError) throw misuse(`step.request: ${err.problem}`)
+    if (err instanceof ProveHttpBodyError) throw misuse(`step.request: ${err.message}`)
+    throw err
+  }
+}
+
+/** One step request through the codec of `user.fetch`: text carriers only (placeholders resolve in text bodies). */
 function parseRequest(raw: unknown): RoundlessHttpRequest {
   if (!isRecord(raw)) throw misuse('step.request must be an object')
-  onlyKeys(raw, 'step.request', ['method', 'url', 'headers', 'body'])
-  const headers = raw['headers']
-  if (headers !== undefined) {
-    if (!isRecord(headers) || !Object.values(headers).every(v => typeof v === 'string')) {
-      throw misuse('step.request.headers must map names to strings')
+  onlyKeys(raw, 'step.request', ['method', 'url', 'headers', 'query', 'json', 'form', 'body'])
+  const init = normalizeFetchInit(raw, misuse)
+  const written = requestHeadersOf(init['headers'])
+  const headers = written ?? {}
+  const url = str(init, 'url')
+  const query = init['query'] ?? undefined
+  return codecMisuse(() => {
+    const { body } = encodeRequestBody<never>(realmBodyCarrierOf(init).raw, headers, {
+      binary: () => undefined,
+      searchParams: carrierSearchParamsOf,
+      serializeJson: true,
+    })
+    return {
+      method: str(init, 'method').toUpperCase(),
+      url:
+        query === undefined
+          ? url
+          : withQueryParams(url, searchParamsOf('query', query, carrierSearchParamsOf)),
+      ...(written === undefined && Object.keys(headers).length === 0 ? {} : { headers }),
+      ...(body === undefined ? {} : { body }),
     }
-  }
-  const body = raw['body']
-  if (body !== undefined && typeof body !== 'string')
-    throw misuse('step.request.body must be a string')
-  return {
-    method: str(raw, 'method').toUpperCase(),
-    url: str(raw, 'url'),
-    ...(headers === undefined ? {} : { headers: { ...(headers as Record<string, string>) } }),
-    ...(body === undefined ? {} : { body }),
-  }
+  })
 }
 
 export function parseAuthHandshakeSpec(raw: unknown): AuthHandshakeSpec {
   if (!isRecord(raw)) throw misuse('spec must be a plain object')
   const mode = raw['mode']
   if (mode === 'persona_login') {
-    onlyKeys(raw, 'persona_login', ['mode', 'persona', 'repeat'])
-    const repeat = raw['repeat'] ?? 1
-    if (typeof repeat !== 'number' || !Number.isSafeInteger(repeat) || repeat < 1) {
-      throw misuse('repeat must be a positive integer')
-    }
-    return { mode, persona: str(raw, 'persona'), repeat }
+    onlyKeys(raw, 'persona_login', ['mode', 'persona'])
+    return { mode, persona: str(raw, 'persona') }
   }
   if (mode === 'external_flow') {
     onlyKeys(raw, 'external_flow', ['mode', 'label', 'steps'])

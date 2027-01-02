@@ -20,6 +20,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_7c1e9a4b2d8f3e6a0b5c9d1f4e7a2b38'
@@ -58,7 +59,7 @@ function visit(body: string, declaredBytes: number): BrokerExchangeResult {
     pathAndQuery: '/',
     personaHandle: 'principal_b',
     status: 200,
-    reqHeaders: brokerHeaderFields({ accept: 'text/html' }),
+    reqHeaders: sentHeadersOf({ accept: 'text/html' }),
     reqBody: null,
     respHeaders: brokerHeaderFields({
       'content-type': 'text/html; charset=utf-8',

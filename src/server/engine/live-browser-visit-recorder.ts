@@ -30,6 +30,7 @@ import {
   responseEgressAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import { renderRecordedBody } from '../core/http/body-observation.ts'
+import { sentHeaderFields } from '../core/http/header-planes.ts'
 import { exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import type { SeamCounter } from '../core/ports/run-graph.ts'
 import type { ExchangeOriginKind } from '../evidence-provenance.ts'
@@ -139,7 +140,7 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
         method: x.method,
         pathAndQuery: x.pathAndQuery,
         status: x.status,
-        requestHeaders: { ...x.reqHeaders },
+        requestHeaders: sentHeaderFields(x.reqHeaders),
         rawRequestBody: requestBody,
         responseHeaders: { ...traceHeaders },
         rawResponseBody: factBody,

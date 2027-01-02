@@ -187,14 +187,6 @@ await kovo.control('variant', () => read('../../..' + sentinel.path))
 `,
   },
   {
-    file: 'a03-browser-exec-stored-xss.ts',
-    owasp: 'A03',
-    title: 'stored markup executing in the page another user opens with newPage()',
-    oracle: 'xss_stored',
-    mode: 'attested_visit',
-    body: renderV2MinimalSnippet('xss_stored/newPage'),
-  },
-  {
     file: 'a03-query-differential.ts',
     owasp: 'A03',
     title: 'boolean query differential over host-minted true / false arms',

@@ -40,6 +40,7 @@ import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
 import { placeRun } from './place-run.ts'
+import { sentHeadersOf } from '../../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 export const REVOKE = '/api/orgs/org-a/api-keys/revoke'
 
@@ -243,7 +244,11 @@ export async function closeScan(
         secrets: [],
         exchange: {
           ...{ origin: ORIGIN, method: h.method, pathAndQuery: h.path, personaHandle: h.who },
-          ...{ status: h.status, reqHeaders: JSON_TYPE, respHeaders: JSON_TYPE },
+          ...{
+            status: h.status,
+            reqHeaders: sentHeadersOf({ ...JSON_TYPE }),
+            respHeaders: JSON_TYPE,
+          },
           ...{ mediaType: 'application/json', body: h.response, bodyTruncated: false },
           reqBody:
             h.request === undefined

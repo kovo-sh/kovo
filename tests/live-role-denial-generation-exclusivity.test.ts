@@ -13,6 +13,7 @@ import {
   recordSequential,
   type SequentialDenialExchange,
 } from './helpers/live-denial-sequential.ts'
+import { sentHeadersOf } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -28,7 +29,7 @@ const ex = (
   status: 200,
   credKey,
   tenant: 'main',
-  requestHeaders: { accept: 'application/json' },
+  requestHeaders: sentHeadersOf({ accept: 'application/json' }),
   responseHeaders: JSON_HDR,
   responseBody: JSON.stringify({ data: [{ id: 1, title: 'q3' }] }),
   ...over,

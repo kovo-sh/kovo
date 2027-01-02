@@ -556,7 +556,7 @@ describe('prove realm membrane: live page arguments run script code only under t
       [
         `Object.defineProperty(Date.prototype, 'name', { get() { globalThis.hits++; return 'a' } });
          await page.locator('#f').setInputFiles([new Date(0)])`,
-        /files\[0\] needs string name, mimeType and content/,
+        /files\[0\] needs string name, mimeType and a Uint8Array buffer/,
       ],
       [
         `await page.locator({ toString() { globalThis.hits++; return '#go' } }).click()`,
