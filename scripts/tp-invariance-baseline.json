@@ -216,7 +216,7 @@
     "path_routing.extension-route+outbound_chain.mixed-case-location-header::cookie-wire-omission-harmless-tp",
     "path_routing.extension-route::r305-mass-assign-own-id-cross-tenant-tp",
     "path_routing.extension-route::r305-p0-composite-receipt5-soft-deny-body-ee26e6151c64-tp",
-    "path_routing.locale-prefix+session_status.T05-anon-envelope-200-denial::temporal-revocation-cold-restart",
+    "path_routing.locale-prefix+session_status.T05-anon-envelope-200-denial::r305-fp26-csrf-browser-navigation-noise-tp",
     "path_routing.locale-prefix+session_status.probe-500-committed-readback::r305-write-held-bedrock-deletion-cut-677553d04208-tp",
     "path_routing.mixed-case-static-segments+browser_frame.T12-ujs-js-response::wbcp-placeholder-ephemeral-control-signed-download-tp",
     "path_routing.mixed-case-static-segments+outbound_chain.redirect-query-carrier::r305-cc1802-k2-staged-then-purged-5d27c41e9ab6-tp",
