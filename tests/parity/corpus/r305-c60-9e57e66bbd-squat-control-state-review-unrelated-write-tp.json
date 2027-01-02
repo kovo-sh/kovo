@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "tenancy-handle-squat-control-after-unrelated-owner-write",
-  "description": "R3-05 review of c60-9e57e66bbd: noisy confirming twin of r305-c60-9e57e66bbd-squat-control-state-review-bulk-body-fp. Between the probe and the anonymous 401 the owner saves an unrelated note (303 PRG, bare percent sign in the body) that never names the item, so tenancy_handle_squat still confirms. handleSquat.exchanges settle on evaluateTenancyHandleSquat (tests/c60-9e57e66bbd-squat-control-state.test.ts). The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
+  "description": "R3-05 review of c60-9e57e66bbd: noisy twin of r305-c60-9e57e66bbd-squat-control-state-review-bulk-body-fp. Between the probe and the anonymous 401 the owner saves an unrelated note (303 PRG, bare percent sign in the body) that never names the item, so the control stands and tenancy_handle_squat leaves the policy open (FP-07: effect_policy_open). handleSquat.exchanges settle on evaluateTenancyHandleSquat (tests/c60-9e57e66bbd-squat-control-state.test.ts). The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-squat.ts",

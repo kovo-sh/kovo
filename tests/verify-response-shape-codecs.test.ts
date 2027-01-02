@@ -44,7 +44,7 @@ function visitResult(url: string, domHtml: string): RuntimeBrowserVisitResult {
 /** The live-markup fact of one render, read off a script's live page and off the host's isolated visit alike. */
 async function liveMarkupFact(domHtml: string): Promise<boolean> {
   const render = async (_persona: string, url: string) => visitResult(url, domHtml)
-  const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+  const runtime = withRenderedLivePages({ visitPage: render })
   const nav = { persona: 'alice', url: `${ORIGIN}/page`, nonce: NONCE, role: 'probe' } as const
   const live = await liveNavigation(runtime, nav)
   const swept = await sweptNavigation(runtime, nav)

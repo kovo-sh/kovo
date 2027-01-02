@@ -42,6 +42,7 @@ import {
 } from './auth-lifecycle-causal-adapter.ts'
 import {
   mapCredentialAblation,
+  observesOnly,
   type TemporalCredentialAblation,
 } from './temporal-revocation-adapter.ts'
 import { mapRestartBoundary, type TemporalRestartBoundary } from './temporal-revocation-restart.ts'
@@ -504,7 +505,15 @@ function settleSealed(
       return tag(adaptMixedOpRace({ ...e, ledgerWrites: ledgerPoisonArms(p, ledger, named) }, p))
     }
     case 'missing_authentication': {
-      const resolve = { ...cite, delta: (d: CitedTypedStateDelta) => typedStateDelta(d, cite) }
+      const { cite: c, named } = namingCitation(cite)
+      const resolve = {
+        ...c,
+        delta: (d: CitedTypedStateDelta) => typedStateDelta(d, c),
+        floor: (cited: readonly string[]) => {
+          const reads = ledger.filter(a => observesOnly(p, a)).map(a => a.fact.exchangeId)
+          return ledgerWriteFloor(p, ledger, named)(cited, reads)
+        },
+      }
       return tag(adaptMissingAuthn(req, p, resolve, ledger, handoffs))
     }
     case 'exported_artifact_read': {

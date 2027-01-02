@@ -17,7 +17,8 @@ import { inspect } from 'node:util'
 import { IsolatedSessionCache } from '../src/server/broker-session-isolation.ts'
 import { CANONICAL_LOGIN, loginIn } from '../src/server/broker-session-isolation.ts'
 import type { PersonaSessionClone } from '../src/server/boundary/auth/persona-auth.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
+import type { MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   PrincipalCustodyStore,
   disposePrincipalCustodyStore,
@@ -217,4 +218,26 @@ test('C1: lowercase passphrase persona credentials and long word-chain session v
   store.recordRotatedCloneCookies({ assignmentId: 'a1', personaHandle: 'member_words', setCookieLines: ['state=in_progress'] })
   assert.equal(new Set(store.scrubDescriptors().map(d => d.value)).has('in_progress'), false)
   store.dispose()
+})
+
+test('a worker copy of a renewed login whose end is not known never names the end of the login before it', t => {
+  const runId = 'run-c1-renewed'
+  t.after(() => disposePrincipalCustodyStore(runId))
+  const store = getOrCreatePrincipalCustodyStore(runId)
+  const first: MintedPersonaSession = { headerType: 'bearer', value: 'tok_first_login', adapterUsed: 'json', expiresAt: 1_700_000_000_000 }
+  const persona = makePersona({ handle: 'renewed', authKind: 'login', session: first })
+  const pool = new PersonaSessionPool()
+  pool.register('renewed', { session: first, allowlist: persona.originAllowlist }, runId)
+  const copyFor = (worker: string) =>
+    cloneWorkerPersona(persona, worker, (h, id) => pool.clone(h, id, runId), h => pool.session(h, runId), runId)
+
+  const before = copyFor('before')
+  assert.equal(before?.persona.session?.expiresAt, 1_700_000_000_000)
+
+  pool.rotate('renewed', { headerType: 'bearer', value: 'tok_renewed_login', adapterUsed: 'json' }, runId)
+  assert.equal(before?.persona.session?.value, 'tok_renewed_login')
+  assert.equal(before?.persona.session?.expiresAt, undefined)
+
+  assert.ok(copyFor('after'))
+  assert.equal(store.getPrincipal('clone:after:renewed')?.expiresAtMs, null)
 })

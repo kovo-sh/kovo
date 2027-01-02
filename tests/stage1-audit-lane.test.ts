@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,
@@ -65,7 +64,6 @@ describe('stage-1 declared routes', () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       timeline: UNRECORDED_TURN0,
-      runtime: liveHostRuntime,
       repoRoot: writeRepo(),
       origins: ['http://127.0.0.1:9'],
       externalReport: null,

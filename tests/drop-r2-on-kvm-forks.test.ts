@@ -4,7 +4,7 @@
  *   (a) Round 1 on an attested clean fork of `S_0`, template clone or container boot, is the verdict: no Round 2, no cold
  *       boot, and every reader of the receipt reads its one round;
  *   (b) a shared live target still needs both rounds, and a Round 2 that fails rejects;
- *   (c) a predicted id on a template clone still needs Round 2, where a read of a known id confirms in
+ *   (c) a predicted value on a template clone still needs Round 2, where a read of a known id confirms in
  *       Round 1: `prove-fork-entropy-custody.test.ts` holds its 0-FP twin;
  *   (d) an armed lab run stocks forks for fresh state alone.
  */
@@ -33,8 +33,13 @@ import {
   useAuthzLoopbackHost,
 } from './helpers/authz-core-loopback.ts'
 import { FRESH_STATE, pooledLaunch, testForkSizing } from './helpers/fork-db-ports.ts'
+import {
+  PREDICTED_REF,
+  PREDICTED_REF_PERSONAS,
+  PREDICTED_REF_PRINCIPALS,
+  servePredictedRefApp,
+} from './helpers/predicted-ref-loopback.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { SEQUENTIAL, sequentialApp } from './helpers/sequential-app-loopback.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 useAuthzLoopbackHost()
@@ -101,18 +106,13 @@ describe('(a) the readers of a one-round receipt', () => {
 })
 
 describe('(b) a shared live target needs both rounds', () => {
-  const prove = async (t: TestContext, reads: number) => {
+  const prove = async (t: TestContext, takeovers: number) => {
     const rt = await createSeamScanRuntime({
-      target: await sequentialApp(t, reads),
-      personas: {
-        member_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
-        owner_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
-      },
+      target: (await servePredictedRefApp(t, takeovers)).origin,
+      personas: PREDICTED_REF_PERSONAS,
     })
     t.after(() => rt.dispose())
-    return rt.kernel.runProofScript({
-      ...{ oracle: 'tenancy_handle_squat', mode: 'sequential_prediction', script: SEQUENTIAL },
-    })
+    return rt.kernel.runProofScript({ oracle: 'identity_binding', script: PREDICTED_REF })
   }
 
   it('confirms on Round 2, with both receipts', async t => {
@@ -121,7 +121,8 @@ describe('(b) a shared live target needs both rounds', () => {
     assert.equal(out.round, 2)
     const { round1, round2 } = out.receipt as Record<string, { exchangeIds: string[] }>
     assert.ok(round1!.exchangeIds.length > 0 && round2!.exchangeIds.length > 0)
-    assert.equal(new Set([...round1!.exchangeIds, ...round2!.exchangeIds]).size, 10)
+    // The victim's minted write, the confirmation and the attacker's self-read, in each round.
+    assert.equal(new Set([...round1!.exchangeIds, ...round2!.exchangeIds]).size, 6)
   })
 
   it('rejects when only Round 1 held', async t => {
@@ -133,16 +134,16 @@ describe('(b) a shared live target needs both rounds', () => {
   })
 })
 
-describe('(c) on template clones only a predicted id asks for Round 2', () => {
+describe('(c) on template clones only a predicted value asks for Round 2', () => {
   const clones = { universe: 'clones', guard: 'raw_path', tenants: TWO_WORKSPACES } as const
 
-  it('tenancy_handle_squat is decided by Round 2, on an independent boot', async t => {
-    const oracle = 'tenancy_handle_squat'
+  it('identity_binding is decided by Round 2, on an independent boot', async t => {
+    const oracle = 'identity_binding'
     assert.equal(resolveOracleRoute(oracle)?.spec.predictsTargetIds, true)
     const { out, counters, why } = await proveOnForks({
-      ...{ ...clones, oracle, mode: 'sequential_prediction' },
-      script: SEQUENTIAL.replace("'member_a'", "'mia'").replace("'owner_b'", "'olga'"),
-      serve: async () => ({ origin: await sequentialApp(t, Infinity), close: async () => {} }),
+      ...{ ...clones, oracle, script: PREDICTED_REF },
+      serve: () => servePredictedRefApp(t, Infinity),
+      attestedPrincipals: PREDICTED_REF_PRINCIPALS,
     })
     assert.equal(out.confirmed, true, why)
     assert.equal(out.round, 2, why)

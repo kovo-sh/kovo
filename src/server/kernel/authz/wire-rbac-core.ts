@@ -104,6 +104,9 @@ export function mayBeThrottle(view: EvidenceView, { ref }: SightingExchange): bo
   return !('kind' in lines) && lines.length > 0
 }
 
+/** The body `x` sent; none and an empty one are one request on the wire (a body custody lost stays no text). */
+const sentBody = ({ request: { body } }: SightingExchange) => body ?? ''
+
 /** The wire readings the claim is judged on. */
 function readerOf({ view, ledger }: WireRbacInput) {
   const headersOf = ({ request: { headers } }: SightingExchange) =>
@@ -124,8 +127,8 @@ function readerOf({ view, ledger }: WireRbacInput) {
   /** Equal method, body and non-credential headers on one origin. */
   const samePlane = (a: SightingExchange, b: SightingExchange): boolean =>
     a.request.method === b.request.method &&
-    (a.request.body === null || typeof a.request.body === 'string') &&
-    a.request.body === b.request.body &&
+    typeof sentBody(a) === 'string' &&
+    sentBody(a) === sentBody(b) &&
     !('kind' in view.bind(a.ref, b.ref, ['origin', 'requestPlane'], { baseline: null }))
   return {
     text,
@@ -185,7 +188,7 @@ function judgeRefusal(
   const probed = canonicalTarget(probe)
   // A bodyless request whose target and headers lack the marker cannot have been echoed back.
   const sent = JSON.stringify([probed, r.headersOf(probe)])
-  const typed = probe.request.body !== null || sent.includes(marker)
+  const typed = sentBody(probe) !== '' || sent.includes(marker)
   if (!a || !r.ordered(a.deniedBefore, probe, a.deniedAfter) || !r.reads(probe) || typed)
     return refuse('wire_rbac_arms_unbound')
   if (!r.principals(probe, [a.deniedBefore, a.deniedAfter], [a.superior]))

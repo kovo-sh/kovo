@@ -31,6 +31,7 @@ import {
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { withRefusedVisitorReads } from './helpers/refused-visitor-reads.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Part 1: the host binder stamp.
@@ -888,7 +889,7 @@ const jsonWitness = (cookie: string): Ex =>
     requestHeaders: { 'content-type': MP, cookie: `sessionid=${cookie}` },
   })
 function jsonVerdict(f: { readonly minted: Ex; readonly prb: Ex; readonly w: Ex | null }) {
-  const exchanges = [
+  const exchanges = withRefusedVisitorReads([
     jsonAnon('ex-guard', 401, {
       pathAndQuery: SIBLING,
       body: 'Unauthorized',
@@ -909,7 +910,7 @@ function jsonVerdict(f: { readonly minted: Ex; readonly prb: Ex; readonly w: Ex 
     }),
     f.prb,
     ...(f.w ? [f.w] : []),
-  ].map((x, i) => ({ ...liveSeam(x), seq: i + 1 }))
+  ]).map((x, i) => ({ ...liveSeam(x), seq: i + 1 }))
   const built = buildAgentScriptReceipt({
     origin: HOST,
     title: 'Unauthenticated JSON note create (CWE-306)',

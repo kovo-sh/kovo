@@ -118,7 +118,6 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
       'testPersonaAuthAction',
       'removeRun',
       'updateProjectLabConfigAction',
-      'updateProjectSandboxAllowlistAction',
     ],
   },
   'src/actions-run-controls.ts': {

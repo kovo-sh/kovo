@@ -132,6 +132,17 @@ describe('3. persona ids are bound per run', () => {
     assert.equal(refused(script, UNBOUND_PERSONAS), false)
   })
 
+  it('a persona mint takes a user without a warning, and warns on an id outside the roster', () => {
+    for (const kind of ['passwordCanary', 'stepUpFactor']) {
+      const user = `kovo.mint('${kind}', { persona: kovo.user('alice') })`
+      const out = checkProofTypeScript(user, 'body', ROSTER, proveTypeSurface())
+      assert.deepEqual([out.hardErrors, out.warnings], [[], []], user)
+      const typo = `kovo.mint('${kind}', { persona: 'allice' })`
+      const warned = checkProofTypeScript(typo, 'body', ROSTER, proveTypeSurface()).warnings
+      assert.match(JSON.stringify(warned), /allice/)
+    }
+  })
+
   it('only the run declaration names a roster id', () => {
     const ids = ['roster-id-one', 'roster-id-two']
     const run = renderRunKovoSdkDts(ids)
@@ -163,6 +174,9 @@ describe('4. what the runtime accepts is never refused', () => {
       `if (typeof kovo.future === 'function') kovo.future?.()`,
       `const body = await (await kovo.user('alice').fetch('/x')).json(); console.log(body.data.items)`,
       `const init = { method: 'POST', redirect: 'follow' }; await kovo.user('alice').fetch('/x', init)`,
+      `for (const persona of [kovo.user('alice'), kovo.user('alice').id]) kovo.mint('stepUpFactor', { persona })`,
+      `kovo.mint('passwordCanary', { persona: 'auth-handshake:signup' }); kovo.mint('passwordCanary', { persona: 'alice#g2' })`,
+      `await kovo.settle(() => kovo.user('alice').fetch('/x'), { until: async r => (await r.json()).state })`,
     ]) {
       const out = checkProofTypeScript(script, 'body', ROSTER, proveTypeSurface())
       assert.deepEqual(out.hardErrors, [], script)

@@ -28,6 +28,7 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'evidence.restricted': 'Evidence restricted',
   'approval.auto_approved': 'Auto-approved by policy',
   'approval.auto_denied': 'Auto-denied by policy',
+  'approval.retired': 'Approval request closed',
   'run.created': 'Run created',
   'run.paused': 'Run paused',
   'run.resumed': 'Run resumed',

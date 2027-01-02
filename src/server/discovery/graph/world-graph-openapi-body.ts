@@ -228,42 +228,14 @@ export function declaredOperationBodies(
 const isShapeWhole = (shape: DeclaredBodyShape): boolean =>
   shape.kind !== 'opaque' && !bodyMayMissKeys(shape)
 
-function shapeKeys(shape: DeclaredBodyShape): readonly string[] {
-  switch (shape.kind) {
-    case 'object':
-      return shape.keys
-    case 'array_of_objects':
-      return shape.itemKeys
-    case 'opaque':
-      return []
-    default:
-      return assertNever(shape, 'DeclaredBodyShape.kind')
-  }
-}
-
-function distinctSlots(
-  bodies: readonly DeclaredOperationBodyMedia[],
-  namesOf: (body: DeclaredOperationBodyMedia) => readonly string[],
-): readonly DeclaredBodySlot[] {
-  const slots = new Map<string, DeclaredBodySlot>()
-  for (const body of bodies)
-    for (const name of namesOf(body))
-      slots.set(`${body.location}:${name}`, { name, location: body.location })
-  return [...slots.values()]
-}
-
-/** Every distinct top-level key and location the declared bodies carry, in declared order. */
-export function declaredBodySlots(
-  bodies: readonly DeclaredOperationBodyMedia[],
-): readonly DeclaredBodySlot[] {
-  return distinctSlots(bodies, body => shapeKeys(body.shape))
-}
-
-/** `declaredBodySlots` with the nested keys too, each as its dotted path (`profile.tier`). */
+/** Every distinct key and location the declared bodies carry, nested ones as their dotted path (`profile.tier`). */
 export function declaredBodyFieldPaths(
   bodies: readonly DeclaredOperationBodyMedia[],
 ): readonly DeclaredBodySlot[] {
-  return distinctSlots(bodies, body => body.fieldPaths)
+  const slots = new Map<string, DeclaredBodySlot>()
+  for (const { location, fieldPaths } of bodies)
+    for (const name of fieldPaths) slots.set(`${location}:${name}`, { name, location })
+  return [...slots.values()]
 }
 
 /** Whether the schema may declare keys that were not read. */
