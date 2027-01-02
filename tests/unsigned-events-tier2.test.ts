@@ -488,13 +488,9 @@ describe('what the span-claim check is shown', { concurrency: true }, () => {
 
   const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
-  test('both readers are told what it is, and the reviewer which basis it states', () => {
+  test('the check is told what it is', () => {
     assert.ok(
       flat(POLICY_DISCLAIMER_SYSTEM_PROMPT).includes('anonymousWrite (none when the host recorded'),
     )
-    const standard = /UNAUTHENTICATED WRITE\.([^]*?)STORED SCRIPT\./.exec(
-      flat(defenseAttorneySystemPromptOf()),
-    )?.[1]
-    assert.ok(standard?.includes('(restrictionBasis same_entity_same_operation_restricted, '))
   })
 })

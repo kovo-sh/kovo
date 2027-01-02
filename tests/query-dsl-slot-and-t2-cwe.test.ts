@@ -154,10 +154,10 @@ describe('the words of a Tier 2 write-up', () => {
   }
   /** The taxonomy has no entry for this kernel family. */
   const PLAIN = {
-    title: 'The app lets a request do what its own code restricts (GET /api/notes/{id})',
+    title: 'The app lets a request cross a boundary between its users (GET /api/notes/{id})',
     className: null,
     cwe: 'CWE-639',
-    fix: 'Enforce the restriction that the source lines above state on every request to this route.',
+    fix: 'Check, on every request to this route, that the caller may read or change the record it names.',
   }
   for (const [lead, cited, words] of [
     ['tenancy_canary', 'sqli', SQLI],

@@ -600,8 +600,7 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     base.reasonCode!,
   ])
     assert.ok(!text.includes(leak), `case file leaks ${leak}`)
-  for (const label of VERDICT_CONFIDENCES)
-    assert.ok(!text.includes(label), `case file leaks ${label}`)
+  assert.doesNotMatch(text, /confidence|verdict|violation/i, 'the case file names no outcome')
   assert.ok(
     !projectDefenseCaseFile(docOf(base, [])).includes('observed denials'),
     'no denials: no section',
@@ -663,31 +662,6 @@ test('6b. a denial party is a handle and a tenant: no privilege tier and no role
   )
   assert.deepEqual(fact?.refused.persona, { handle: 'member_a', tenantRef: 'tenant-a' })
   assert.deepEqual(fact?.served.persona, { handle: 'owner_a', tenantRef: null }, 'unprovisioned')
-})
-
-test('7. the two-pillar standard names its clean-twin acquittals in the attorney system prompt', () => {
-  for (const surface of [defenseAttorneySystemPromptOf()].map(s => s.replace(/\s+/g, ' '))) {
-    for (const acquittal of [
-      'public resources',
-      'read-open / write-restricted',
-      'capability/share token',
-      'isPublic/visibility',
-      "self-scoping to the caller's own records",
-    ])
-      assert.ok(surface.includes(acquittal), `acquits ${acquittal}`)
-    assert.match(surface, /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*same entity/)
-    assert.match(
-      surface,
-      /BOTH the unguarded handler AND the guarding\/filtering sibling or shared policy/,
-    )
-    assert.match(surface, /violationCase[^]*steelmanDefense/)
-  }
-  assert.match(defenseAttorneySystemPromptOf(), /never\s+tests, comments, docs, or OpenAPI text/)
-  assert.match(
-    defenseAttorneySystemPromptOf(),
-    /POLICY TEXT below is the one exception, and it never supports a violation/,
-    'document text can only ever back an acquittal',
-  )
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

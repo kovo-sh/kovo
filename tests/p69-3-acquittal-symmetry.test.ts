@@ -2,9 +2,6 @@
  * Rung-1 (<5s, $0, no network): an acquittal rests on evidence, as a conviction does. Runs close for real through the
  * production binder against a loopback model.
  *   - a uniformly open endpoint, its permitting line cited and no refusal of this actor recorded, acquits at once (0 FP);
- *   - an acquittal that ignores a recorded refusal of this actor on the same entity is asked once, then abstains
- *     `acquittal_conflict_unaddressed`: it is neither cached nor convicted;
- *   - one that says why the executed branch permits the exchange all the same acquits, and so does one that says it when asked;
  *   - an acquittal citing no executable line abstains `acquittal_uncited`.
  */
 import assert from 'node:assert/strict'
@@ -83,7 +80,7 @@ describe('an acquittal, closed for real', () => {
     for (const citations of [[], [cite(40)]]) {
       const uncited = submits(verdict({ citations }))
       const r = await reviewed(t, UNIFORM, [uncited, uncited])
-      assert.ok(r.bodies[1]!.includes('held (acquittal_uncited)'))
+      assert.ok(r.bodies[1]!.includes('rejected (acquittal_uncited)'))
       assert.deepEqual([r.bodies.length, r.reason], [2, 'acquittal_uncited'])
       assert.deepEqual([r.cached, r.persisted], [false, 0])
     }

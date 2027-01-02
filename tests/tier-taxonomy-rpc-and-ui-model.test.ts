@@ -97,7 +97,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
     outcome: {
       kind: 'replied',
       reply: {
-        reasoning: 'The member reads another tenant record.',
+        reasoning: `The member reads another tenant record; bearer ${SECRET} is unrelated.`,
         effectDataClass: 'metadata',
         confidence: 'high',
         citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],

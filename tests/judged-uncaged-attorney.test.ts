@@ -516,11 +516,10 @@ describe('4. Judged persists only advisory corroboration', () => {
       cvssVector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N',
       calibratedSeverity: 'medium',
     })
-    // One line cited for both roles: each citation is resolved and stored.
     const span = ['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]
     assert.deepEqual(
       stored!.citedSpans.map(s => [s.path, s.startLine, s.commitSha]),
-      [span, span],
+      [span],
     )
     assert.equal(countFindings(storage, runId), findingsBefore)
   })

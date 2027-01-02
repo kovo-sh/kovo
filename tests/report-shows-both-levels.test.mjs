@@ -129,7 +129,7 @@ async function scanned(t) {
       lead,
       {
         ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-        steelmanDefense: `Notes may be shared by design (cookie: sid=${SESSIONS.other}).`,
+        reasoning: `Notes may be shared by design (cookie: sid=${SESSIONS.other}).`,
         citedSpans: [
           {
             ...{ spanId: 's1', path: 'src/notes.js', startLine: 12, endLine: 14 },
@@ -142,7 +142,8 @@ async function scanned(t) {
     )
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
       ...{ leadId: lead.id, packetSha256: digest },
-      violationCase: 'The list shows a user only their own notes, but this route reads any note.',
+      confidence: 'high',
+      reasoning: 'The list shows a user only their own notes, but this route reads any note.',
       effect: {
         probeExchangeId: sent[0],
         ...(changed ? { kind: 'state_delta', changed } : { kind: 'disclosure' }),
@@ -477,10 +478,10 @@ test('a write, an unknown class and a request that is gone: the report says what
   const { report } = await kovoOf(t, s).scan()
   assert.match(
     report,
-    /^### 1\. The app lets a request do what its own code restricts \(PUT \/notes\/:id\)$/m,
+    /^### 1\. The app lets a request cross a boundary between its users \(PUT \/notes\/:id\)$/m,
   )
   assert.match(report, /Kovo saw a change in `text`, `owner`\./)
-  assert.match(report, /#### Fix\n\nEnforce the restriction that the source lines above state/)
+  assert.match(report, /#### Fix\n\nCheck, on every request to this route, that the caller may read or change/)
   assert.match(
     report,
     /^### 2\. [\s\S]*A request this finding rests on is no longer on record in full\. See the run/m,

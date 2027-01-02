@@ -66,5 +66,5 @@ export const namesOwnRecordDefect = (defectClass: string | undefined): boolean =
 export const OWN_RECORD_DEFECT_TEXT =
   "the host recorded that this write changed the actor's own record, so it crossed no boundary between users. At high or " +
   'medium, state in citedDefectClass the defect your cited executable lines show, even when it is the class under review ' +
-  '(e.g. mass_assignment for a request value that reaches a restricted field, or bfla for an operation withheld from the ' +
-  "owner's role), and never a cross-user class. When the lines show no such defect, neither level fits."
+  '(e.g. mass assignment for a request value that reaches a restricted field, or broken function-level authorization for an ' +
+  "operation withheld from the owner's role), and never a cross-user class. When the lines show no such defect, neither level fits."

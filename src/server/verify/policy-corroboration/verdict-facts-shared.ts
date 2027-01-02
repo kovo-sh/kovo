@@ -213,7 +213,7 @@ const settledScopeOf = ({ kind }: SettledQuestion): FactScope => {
 /**
  * The question of a class the HOST settled something under: a sealed capsule's oracle, a finding, a reviewed case. Never
  * `unspecified`: a sealed label no registry names keeps the access-control reading (a session, the anonymous veto and
- * the full fact set are asked of it), as does the access-control review of an untyped claim, stored under its own label.
+ * the record's owner are asked of it), as does the access-control review of an untyped claim, stored under its own label.
  */
 export function settledQuestionOf(vulnClass: string): SettledQuestion {
   const question = reviewedQuestionOf(vulnClass)

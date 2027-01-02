@@ -606,7 +606,7 @@ describe('Wave-0 falsification cases through the production close', () => {
       })
       assert.deepEqual(run.judged, [])
       assert.equal(run.tier2.length, 2, 'exactly one span resubmission is offered')
-      assert.match(run.tier2[1]!.lastToolOutput, /1 of 2 cited spans did not resolve/)
+      assert.match(run.tier2[1]!.lastToolOutput, /1 of 3 cited spans did not resolve/)
       const [abstained] = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
       assert.equal(abstained!['reason'], 'span_unverified')
       assert.equal(run.spanChecks.length, 0)

@@ -67,7 +67,7 @@ export interface JudgedAssessmentFacts {
   readonly effectDataClass: EffectDataClass
   /** The defect class proposed beside a verified citation (absent: none, and the lead's own class stands). */
   readonly verifiedCitedDefectClass?: string
-  /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */
+  /** SHA-256 of the exact brief the attorney saw (system prompt + case file + confidence order). */
   readonly packetSha256: string
 }
 

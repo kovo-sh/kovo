@@ -1,10 +1,9 @@
 /**
- * Rung 1 (hermetic, `$0`, < 5s): three ways the post-loop review lost or blurred a real finding.
+ * Rung 1 (hermetic, `$0`, < 5s): ways the post-loop review lost or blurred a real finding.
  *
- *   1. A restriction counts only on the entity the probe touched. How a live model applies the rule is not measured here: the
- *      loopback model's reports are scripted, and the tests pin what both reviewers are told and what the host does with it.
+ *   1. A conviction that rests on a scope of another read of the same entity is judged. The loopback model is scripted.
  *   2. The review wall grows with the cases up to its registered ceiling, whatever the run wall was.
- *   3. An acquittal is asked once more when a sibling convicted the handler it cleared, whatever else either cited.
+ *   3. An acquittal is asked once more when a sibling convicted the resource it cleared, even one it read in full.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -32,15 +31,7 @@ import {
   type Cite,
 } from './helpers/sibling-review-pass.ts'
 
-const flat = (text: string): string => text.replaceAll('\\n', ' ').replace(/\s+/g, ' ')
-
-describe('1. a restriction binds the entity the probe touched', () => {
-  const ATTORNEY_RULES = [
-    'the restriction must bind the entity this operation itself reads or changes, or a sub-resource of it that a recorded ' +
-      'refusal denied this actor.',
-    'One on that entity counts wherever production code enforces it.',
-    'or on an unrelated child record embedded in the response, does not.',
-  ]
+describe('1. a scope on a sibling read', () => {
   const VIEW = 'export const view = (req, res) => res.json(find(req.params.id))'
   const SAME_ENTITY =
     'export const list = (req, res) => res.json(keys.filter(k => k.team === req.user.team))'
@@ -68,9 +59,6 @@ describe('1. a restriction binds the entity the probe touched', () => {
     const events = s.storage.eventsAfter(s.runId, 0)
     const settled = events.find(e => e.kind === TIER2_JUDGED_EVENT.settled)
     const persisted = s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length
-    const [attorney] = bodies
-    assert.ok(attorney !== undefined)
-    for (const rule of ATTORNEY_RULES) assert.ok(flat(attorney).includes(rule), rule)
     return { outcomes: settled?.detail['outcomes'], persisted, requests: bodies.length }
   }
 
@@ -104,7 +92,7 @@ describe('3. an acquittal of a handler its sibling convicted is asked once more'
     assert.deepEqual(run.judged.toSorted(), ['cleared', 'convicted'])
   })
 
-  test('partly overlapping lines share the handler, under whichever role the acquittal cites them', async t => {
+  test('partly overlapping lines share the handler, wherever the acquittal cites them', async t => {
     const wide: Cite = ['src/docs.js', 8, 16]
     const run = await passOf(t, DOC, {
       cleared: { route, review: () => acquits(wide, AUTHZ) },
@@ -116,14 +104,12 @@ describe('3. an acquittal of a handler its sibling convicted is asked once more'
     assert.equal(typeof run.endOf('cleared')?.acquittalKey, 'string')
   })
 
-  test('CLEAN: a shared restriction alone, or a sibling that did not convict, reopens nothing', async t => {
-    for (const sibling of [convictsOn(SCOPED_LIST), acquits(READ, SCOPED_LIST)]) {
-      const run = await passOf(t, DOC, {
-        cleared: { route, review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
-        other: { route: HISTORY, review: () => sibling },
-      })
-      assert.equal(run.reviews['cleared'], 1)
-      assert.equal(run.endOf('cleared')?.assessment.reason, 'label_intentionally_open')
-    }
+  test('CLEAN: a sibling that did not convict reopens nothing', async t => {
+    const run = await passOf(t, DOC, {
+      cleared: { route, review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
+      other: { route: HISTORY, review: () => acquits(READ, SCOPED_LIST) },
+    })
+    assert.equal(run.reviews['cleared'], 1)
+    assert.equal(run.endOf('cleared')?.assessment.reason, 'label_intentionally_open')
   })
 })

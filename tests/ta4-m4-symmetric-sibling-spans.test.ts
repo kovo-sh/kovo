@@ -6,8 +6,6 @@
  * what the host shows, asks, records and seals, never how a live model would answer.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { leadRows } from '../src/server/observability/post-loop-passes.ts'
@@ -406,28 +404,10 @@ describe('3. open decoys stay acquitted beside the restrictions of their sibling
       )
       const [, second] = run.briefs['decoy']!
       assert.ok(second?.caseFile.includes(`"${guard[0]}" lines ${guard[1]}-${guard[2]}`))
-      // The rules that acquit all three are still what the second reviewer reads.
-      for (const rule of [
-        /consistent read-open \/ write-restricted split/,
-        /CREATES\. A create operation/,
-        /a dedicated route\s+that writes a narrower field set/,
-      ])
-        assert.match(second.system, rule)
       assert.deepEqual(run.judged, [])
       const end = run.endOf('decoy')
       assert.equal(end?.assessment.reason, 'label_intentionally_open')
       assert.equal(typeof end?.acquittalKey, 'string')
     })
   }
-})
-
-test('4. the source-only reviews are gone from the claim check and its scripted stand-in', () => {
-  for (const file of [
-    'src/server/verify/policy-corroboration/span-claim-check.ts',
-    'scripts/lib/scripted-span-claims.mts',
-  ])
-    assert.doesNotMatch(
-      readFileSync(join(import.meta.dirname, '..', file), 'utf8'),
-      /source_claim|recorded_wire_unproved/,
-    )
 })

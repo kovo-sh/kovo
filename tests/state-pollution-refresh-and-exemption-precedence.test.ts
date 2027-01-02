@@ -35,7 +35,6 @@ import type {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { preRunVaultCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { withoutUnusedRenewals } from '../src/server/verify/policy-corroboration/principal-renewal.ts'
 import {
   NO_RUN_AUTHORITY,
@@ -532,20 +531,7 @@ describe('a server that renews the session on every answer', () => {
   })
 })
 
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
-
 describe('an explicit exemption before the cited restriction', () => {
-  test('the reviewer prompt states it, and what is no exemption', () => {
-    const standard = flat(defenseAttorneySystemPromptOf())
-    assert.equal(standard.split(' EXEMPTION FIRST. ').length, 2, 'stated once')
-    for (const rule of [
-      'the label is INTENTIONALLY_OPEN_OR_UNSPECIFIED, never EXPLICIT_RESTRICTION_VIOLATED, under UNAUTHENTICATED WRITE too',
-      'unless the exemption covers another configuration or path, is a missing scope (NOT GRANTS), or is met merely ' +
-        'because the caller left out or chose the value the restriction checks',
-    ])
-      assert.ok(standard.includes(rule), rule)
-  })
-
   const handler = (exemption: readonly string[]): string =>
     [
       'export const identify = (req, res) => {',
@@ -631,9 +617,6 @@ describe('an explicit exemption before the cited restriction', () => {
         'app-no-exemption': 'judged',
         'app-caller-chosen': 'judged',
       })
-      const admitsOpen = { ...CONVICTION }
-      const admitted = await pass(() => admitsOpen)
-      assert.equal(admitted['app-open'], 'unanswered', 'a conviction that admits the open branch')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

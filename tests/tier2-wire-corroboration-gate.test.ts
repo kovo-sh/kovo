@@ -253,16 +253,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     })
     return settled.tier === 'abstain' ? settled.reason : settled.tier
   }
-  const writeBasis = {} as const
-  const unguardedOnly = reply.citations.map(c => ({ ...c, role: 'unguarded_path' as const }))
-  assert.equal(
-    reasonOf({ reply: {} }),
-    'fact_rejected',
-  )
-  assert.equal(reasonOf({ reply: writeBasis }), 'fact_rejected')
-  assert.equal(reasonOf({ reply: writeBasis, effect: 'write' }), 'judged')
   assert.equal(reasonOf({ reply: { reasoning: ' ' } }), 'blank_argument')
-  assert.equal(reasonOf({ reply: { citations: unguardedOnly } }), 'no_restriction_span')
   assert.equal(reasonOf({ intakeCommitSha: 'elsewhere' }), 'span_unverified')
   // A conviction owes no second-model check, so what such a check says decides nothing about it.
   assert.equal(reasonOf({}), 'judged')

@@ -121,11 +121,11 @@ const post = (id: string, oracle: string | null): BoardLeadPost => ({
   ...{ id, area: 'src', route: null, origin: null, routePath: null, oracle, text: `claim ${id}` },
 })
 
-/** How the sealed review of each label settles, and its conversations: a cited `UNSETTLED` alone earns a second. */
+/** How the sealed review of each label settles in its one conversation. */
 const SETTLED = [
   [VIOLATED, 'judged', ['sealed']],
   [OPEN, 'abstain.label_intentionally_open', ['sealed']],
-  [UNSETTLED, 'abstain.label_insufficient_evidence', ['sealed', 'sealed']],
+  [UNSETTLED, 'abstain.label_insufficient_evidence', ['sealed']],
 ] as const
 
 test('a served-only sibling is never argued, whatever its class and whatever the live effect settled', async t => {

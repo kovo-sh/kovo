@@ -1,5 +1,5 @@
 /**
- * Host randomness for the Tier 2 Judged brief: the per-call label permutation, the persona / tenant token assignment,
+ * Host randomness for the Tier 2 Judged brief: the per-call confidence permutation, the persona / tenant token assignment,
  * and the case-file exchange order are each drawn by the host (OS entropy live, a recorded seed for exact replay).
  */
 import { randomInt } from 'node:crypto'

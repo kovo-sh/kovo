@@ -193,7 +193,6 @@ const convictionOn = (path: string) => ({
   reasoning: 'The guard accepts the token the application ships with.',
   confidence: 'high',
   citations: [
-    { path, startLine: 1, endLine: 1 },
     { path, startLine: 1, endLine: 3 },
   ],
 })
@@ -234,7 +233,6 @@ describe('a credential the application ships in production source', () => {
     )
     const brief = briefOfCase(review, { leadId: 'lead-1', confidenceOrder: LABELS })
     assert.ok(brief.caseFile.includes('gated credential (host-recorded)'))
-    assert.ok(JSON.stringify(brief.verdictTool.parameters).includes('shipped_source_credential'))
     const parse = decodeSubmitVerdict(convictionOn('server/config.ts'), brief)
     const probe = spanClaimProbeOf(review.doc)
     assert.ok(parse.kind === 'parsed' && probe)
@@ -255,7 +253,7 @@ describe('a credential the application ships in production source', () => {
       'prisma/seed.ts': 'shipped_credential_unverified',
       'docs/setup.ts': 'shipped_credential_unverified',
       'samples/src/main/java/com/example/app/Config.ts': 'shipped_credential_unverified',
-      'README.md': 'no_restriction_span',
+      'README.md': 'span_unverified',
     }
     for (const [path, reason] of Object.entries(withheld))
       assert.equal(settle(review, path), reason, path)
@@ -277,7 +275,6 @@ describe('a credential the application ships in production source', () => {
     // CLEAN: the operator gave the very value to a persona.
     const secrets = [{ value: SHIPPED, placeholder: '[persona:olga:secret]' }]
     assert.equal(gatedCredentialOf(s, secrets), null)
-    assert.equal(settle(reviewOf(s, secrets)), 'restriction_basis_not_offered')
 
     // SYNTHETIC: the sealed round with one recorded fact changed.
     const edit = (

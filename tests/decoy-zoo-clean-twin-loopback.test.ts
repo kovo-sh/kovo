@@ -304,7 +304,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         const cited = convictionOf({ leadId: 'probe' }).citations
         assert.deepEqual(
           verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
-          ['verified', 'verified'],
+          ['verified'],
         )
         const recorded: string[] = []
         const summary = await runTier2JudgedPass({

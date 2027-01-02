@@ -367,8 +367,8 @@ describe('3. the close reopens an early acquittal only for what it never saw', (
     const [first, second, ...more] = run.askedOf('/rotate')
     assert.ok(first && second)
     assert.equal(more.length, 0)
-    assert.ok(!first.brief.caseFile.includes('denial=D1'))
-    assert.ok(second.brief.caseFile.includes('denial=D1'))
+    assert.ok(!first.brief.caseFile.includes('refused_party=self'))
+    assert.ok(second.brief.caseFile.includes('refused_party=self'))
     assert.deepEqual([first.duringScan, second.duringScan], [true, false])
     assert.equal(rows(run.s).length, 1)
     assert.equal(counted(run.session, 'policy.review.sibling_spans.reopened'), 1)
@@ -404,7 +404,7 @@ describe('3. the close reopens an early acquittal only for what it never saw', (
     assert.deepEqual([first.brief.leadId, second.brief.leadId], [lead.id, lead.id])
     assert.deepEqual([first.duringScan, second.duringScan], [true, false])
     // Neither a new denial nor a sibling reopened it: the other probe alone did.
-    assert.ok(!second.brief.caseFile.includes('denial=D1'))
+    assert.ok(!second.brief.caseFile.includes('refused_party=self'))
     assert.equal(counted(run.session, 'policy.review.sibling_spans.reopened'), 0)
     assert.deepEqual(
       rows(run.s).map(r => r.standing.kind),

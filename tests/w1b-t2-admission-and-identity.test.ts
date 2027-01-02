@@ -206,22 +206,20 @@ describe('2. a stored script in the browser of a principal its writer does not o
     assert.equal(selectOne({ ...snapshot, facts }).leads.length, 0)
   })
 
-  test('clean twin: a rich-text editor between equals reaches the reviewer, whose standard acquits it', async () => {
+  test('clean twin: a rich-text editor between equals reaches the reviewer, who alone settles it', async () => {
     const { snapshot } = await round(PEERS)
     const intake = intakeOf(snapshot)
     assert.ok(intake.kind === 'review')
     const span = { path: 'src/editor.js', startLine: 1, endLine: 4 }
     const EDITOR = {
       reasoning: 'The page renders the stored markup as it was sent.',
-      ...{},
-      ...{ citations: [span] },
-      ...{},
+      citations: [span],
       confidence: 'open',
     }
     const offer = offerOf(VERDICT_CONFIDENCES as ConfidenceOrder, intake.case.premise)
     assert.equal(decodeSubmitVerdict(EDITOR, offer).kind, 'parsed')
     const convicted = { ...EDITOR, confidence: 'high' }
-    assert.equal(decodeSubmitVerdict(convicted, offer).kind, 'fact_rejected')
+    assert.equal(decodeSubmitVerdict(convicted, offer).kind, 'parsed')
   })
 })
 

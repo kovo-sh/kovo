@@ -1,11 +1,8 @@
 /**
- * Rung 1 (<5s, `$0`, no network): the Tier 2 basis `cross_principal_auth_material`. An operation no sibling guards still
- * convicts when a sealed effect exposes or changes what production code accepts as another principal's live authority.
+ * Rung 1 (<5s, `$0`, no network): an operation no sibling guards still convicts when a sealed effect exposes or changes another
+ * principal's live authority, and never on the actor's own record while the reviewer names no defect but cross-user access.
  *   1. the decoder and the mint, on the credential kinds and their clean twins;
- *   2. one run closed for real over a changed API key, and over the actor's own key;
- *   3. every text a reviewer reads names the same convicting bases, read from the one table.
- * Whether the live model tells a masked value or a managed account apart is a live property, not measured here: the clean
- * twins below assert what the host does once the reviewer states it.
+ *   2. one run closed for real over a changed API key, and over the actor's own key.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -102,7 +99,7 @@ describe('1. the decoder and the mint', () => {
     for (const owner of ['is_owner', 'is_owner_refused_read', 'is_owner_moving_record'] as const)
       assert.equal(
         settledOf({ premise: WRITE_PREMISE, thinWire: CHANGED, owner }),
-        'actor_owns_record',
+        'own_record_defect_unverified',
         owner,
       )
   })
@@ -116,35 +113,6 @@ describe('1. the decoder and the mint', () => {
       bearing: 'wire_only',
     }
     assert.equal(settledOf({ thinWire: unwitnessed }), 'effect_served_only')
-  })
-
-  test('CLEAN: an administrator whose role check the branch runs', () => {
-    assert.equal(
-      settledOf({
-        args: {},
-        premise: WRITE_PREMISE,
-      }),
-      'restriction_contradicts_role_or_scope_grant',
-    )
-    assert.equal(
-      settledOf({ args: {}, premise: WRITE_PREMISE }),
-      'restriction_contradicts_platform_global_authority',
-    )
-  })
-
-  test('CLEAN: an ordinary record with no guarded sibling, and authority no executable code establishes', () => {
-    for (const restrictionBasis of ['none', 'different_entity_only'])
-      assert.equal(
-        settledOf({ args: {} }),
-        'restriction_contradicts_restriction_basis',
-      )
-    for (const requirementBasis of ['non_executable_text_only', 'none_found'])
-      assert.equal(
-        settledOf({ args: {} }),
-        'restriction_contradicts_requirement_basis',
-      )
-    const [unguarded] = CONVICTION.citations
-    assert.equal(settledOf({ args: { citations: [unguarded] } }), 'missing_citation_role')
   })
 })
 
@@ -211,7 +179,7 @@ describe('2. the real run close', () => {
   test("TP: another principal's key is judged", async t => {
     assert.deepEqual(await closedOver(t, MANAGER), { judged: 1 })
   })
-  test("CLEAN: the actor's own key abstains", async t => {
-    assert.deepEqual(await closedOver(t, MEMBER), { 'abstain.actor_owns_record': 1 })
+  test("CLEAN: the actor's own key, with no defect named, abstains", async t => {
+    assert.deepEqual(await closedOver(t, MEMBER), { 'abstain.malformed_reply': 1 })
   })
 })

@@ -4,13 +4,13 @@
  *
  *   - The pool is verdict-blind by construction. It is built from the verified citations of EVERY answered first review on
  *     the resource, the held one's own included, so convictions, acquittals and undecided answers count alike and it is never
- *     the lines of convictions alone. It keeps a path and a line range, no label, role, basis, author or count, and is sorted
+ *     the lines of convictions alone. It keeps a path and a line range, no confidence, author or count, and is sorted
  *     by those three fields.
  *   - A conviction or an acquittal that cited every pooled line settles as it is. One that did not earns ONE fresh review,
  *     which is shown the pool, whatever it or its siblings concluded. What that review answers settles the case; there is no
  *     third. An undecided answer (confidence `low`) settles at once.
- *   - An acquittal that cited lines its sibling's conviction also rests on contradicts it, whatever else either cited. The acquittal earns that same one second review, shown the same pool and not told that a
- *     sibling disagreed. The conviction stands: only lines it never read reopen one.
+ *   - An acquittal beside a sibling's conviction earns that same one second review too, even when it read every pooled line. It
+ *     is shown the same pool and not told that a sibling disagreed. The conviction stands: only lines it never read reopen one.
  *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
  *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
  *   - A second review that answered nothing leaves the first answer standing, an acquittal unsealed: a resumed run asks again.
@@ -115,19 +115,11 @@ export type SiblingEnd = { readonly inspected: readonly CommittedSpanCoord[] } &
   | { readonly kind: 'settled' }
 )
 
-const overlaps = (a: CommittedSpanCoord, b: CommittedSpanCoord): boolean =>
-  a.path === b.path && a.startLine <= b.endLine && b.startLine <= a.endLine
-
-/**
- * An acquittal beside a conviction that rest on shared lines: two reviewers read the same code and disagree.
- */
-function isContradicted(first: WaveOneReviewOutcome, sibling: SiblingEnd): boolean {
-  if (!isAcquittal(first) || sibling.kind === 'settled') return false
-  const { verdict, reply } = sibling.first.review
-  if (verdict.tier !== 'judged' || reply === null) return false
-  // Every citation of a conviction is verified (`reviewer-reply.ts`), so these are committed lines.
-  return reply.citations.some(c => first.review.inspected.some(span => overlaps(c, span)))
-}
+/** An acquittal beside a conviction that still stands: two reviewers of one resource disagree. */
+const isContradicted = (first: WaveOneReviewOutcome, sibling: SiblingEnd): boolean =>
+  isAcquittal(first) &&
+  sibling.kind === 'held' &&
+  sibling.first.review.verdict.tier === 'judged'
 
 /**
  * Settle a first review beside what its siblings' first reviews read, or name the pool its one second review is shown.
@@ -274,7 +266,7 @@ export const siblingSpanLines = (pool: SymmetricSiblingSpanPool): readonly strin
     : [
         '',
         'committed source locations for this resource (sorted by path and line; places to read, never evidence for or against',
-        'any label; read each before you decide, and judge it as you judge any other source):',
+        'any outcome; read each before you decide, and judge it as you judge any other source):',
         ...pool.map(
           ({ path, startLine, endLine }) =>
             `  ${JSON.stringify(path)} lines ${startLine}-${endLine}`,

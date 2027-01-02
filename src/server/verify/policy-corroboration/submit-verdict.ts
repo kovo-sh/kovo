@@ -61,7 +61,7 @@ export const submitVerdictTool = ({
   description:
     'Submit your final verdict (ends the review). Write the reasoning first, then choose the confidence it supports. Each ' +
     'citation is a path relative to /repos and a 1-based inclusive line range of executable production source at the ' +
-    'committed revision.',
+    'committed revision, the handler first.',
   parameters: {
     type: 'object',
     properties: {

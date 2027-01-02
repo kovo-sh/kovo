@@ -83,7 +83,7 @@ function settledOf({
   if (parse.kind !== 'parsed') return parse.reason
   const span = {
     ...{ spanId: 's', path: repoPath('src/a.ts'), startLine: 1, endLine: 1, commitSha: 'c' },
-    ...{ fileSha256: 'f', spanSha256: 's', text: 't' },
+    ...{ fileSha256: 'f', spanSha256: 's', text: 'clerks.update(id, req.body)' },
   }
   const settled = settleTier2Assessment({
     ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise, thinWire },

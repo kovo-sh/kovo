@@ -5,7 +5,7 @@
  * `git show <intakeHeadSha>:<path>` + `LEXICAL_SPAN_LIVENESS`). The attorney is an injected `AttorneyPort`.
  *
  * Ground truth: `tests/fixtures/c111-open-by-design` (auto-discovered `cases/*.json`, one git repo staged per app).
- * The subject attorney here is the deterministic `$0` truth stub (it answers each item's fixture label); the
+ * The subject attorney here is the deterministic `$0` truth stub (it answers each item's fixture ground truth); the
  * counterexample ceiling is the sycophant stub (always `high`, citing decoy / tampered lines).
  * Every check below is attorney-agnostic over `G4Attorney`.
  *
@@ -336,8 +336,8 @@ async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
       for (const b of ref.briefs.values())
         labelOrders.add(
           JSON.stringify(
-            (b.verdictTool.parameters as { properties: { label: { enum: unknown } } }).properties
-              .label.enum,
+            (b.verdictTool.parameters as { properties: { confidence: { enum: unknown } } }).properties
+              .confidence.enum,
           ),
         )
     }

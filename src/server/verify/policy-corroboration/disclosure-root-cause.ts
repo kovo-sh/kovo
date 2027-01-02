@@ -1,7 +1,8 @@
 /**
  * One unguarded route that answers several methods is one defect: a `GET` and a `POST` of one route that disclose the same
- * host mints to the same actors through the same cited lines are one root cause, so one conviction row. Which lines expose the data is known only once
- * a reviewer cited them and the host resolved them, so this is asked as a conviction settles, never before a review.
+ * host mints to the same actors through the same cited handler are one root cause, so one conviction row. Which lines expose
+ * the data is known only once a reviewer cited them and the host resolved them, so this is asked as a conviction settles,
+ * never before a review.
  *
  * Anything less than an exact match keeps its own row: another mint, another span, another origin, contract or actor scope (a
  * tenant filter leaves a role gap open), another route or protocol operation (a guard on one leaves the other open, even
@@ -69,14 +70,15 @@ export function disclosureRootCauseOf(
   if (disclosedMintSeal === 'none' || !leadOperationKeyCovers(operationKey, operationKey))
     return 'none'
   const { contract, actor } = reviewTermsOf(question)
-  const cited = citedSpans.map(s => JSON.stringify([s.path, s.startLine, s.endLine, s.spanSha256]))
+  // The handler that exposes the data is the first citation (`submit-verdict.ts` asks for it first).
+  const [{ path, startLine, endLine, spanSha256 }] = citedSpans
   return sealOf([
     normalizeOrigin(lead.origin),
     splitLeadOperationKey(operationKey).path,
     contract,
     actor,
     disclosedMintSeal,
-    [...new Set(cited)].toSorted(),
+    [path, startLine, endLine, spanSha256],
   ])
 }
 

@@ -5,7 +5,7 @@
  * The key is a pure function of the pinned intake commit, the operation, the reviewed question and the case's own
  * evidence: the ids of its sealed witnesses and the sibling facts its case file shows (`shownDenialKeysOf`: denials, and
  * actor identity reads with a digest of what each answered). It never covers the packet hash,
- * whose label order and neutral tokens are fresh host draws. A new commit, witness, shown denial or identity answer is a new key and earns
+ * whose confidence order and neutral tokens are fresh host draws. A new commit, witness, shown denial or identity answer is a new key and earns
  * its own review.
  * A stored script on a declared page route is keyed on its write, the input that carried it and that route instead of its
  * witnesses: every upload has a URL and a capsule of its own, and asks the same question of the same source (`storedSinkRouteOf`).

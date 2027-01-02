@@ -372,8 +372,8 @@ describe('CLEAN: no takeover', () => {
 describe('the verdict', () => {
   const settledOf = (
     effect: Extract<SettleInput['thinWire'], { kind: 'live_effect' }>['effect'],
+    actor: 'is_owner' | 'is_owner_moving_record' = 'is_owner_moving_record',
   ): string => {
-    const restrictionBasis = 'cross_principal_auth_material'
     const span = {
       ...{ spanId: 's', path: repoPath('src/a.ts'), startLine: 1, endLine: 1, commitSha: 'c' },
       ...{ fileSha256: 'f', spanSha256: 's', text: 't' },
@@ -387,7 +387,7 @@ describe('the verdict', () => {
     const settled = settleTier2Assessment({
       ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
       thinWire: { kind: 'live_effect', effect, bearing: 'wire_only' },
-      preWriteOwner: { exchangeId: 'x1', references: [], actor: 'is_owner' },
+      preWriteOwner: { exchangeId: 'x1', references: [], actor },
       probeResponse: { kind: 'none' },
       outcome: {
         ...{ kind: 'replied', reply },
@@ -399,15 +399,17 @@ describe('the verdict', () => {
 
   test('owning the written record never explains a sign-in to another account, and still explains a change', () => {
     assert.equal(settledOf(WITNESS), 'judged')
+    // A record that named the actor alone owes its defect class whatever the wire shows.
+    assert.equal(settledOf(WITNESS, 'is_owner'), 'own_record_defect_unverified')
     const bare = { probeExchangeId: 'write' }
     const delta = { ...bare, kind: 'state_delta', plane: 'http_readback', changed: ['x'] } as const
-    assert.equal(settledOf(delta), 'actor_owns_record')
+    assert.equal(settledOf(delta), 'own_record_defect_unverified')
     const read = {
       ...{ ...bare, kind: 'disclosure' as const },
       bearing: { kind: 'principal', mint: 'counterparty' },
       carrier: { kind: 'decoded_leaves', leafCount: 1 },
     } as const
-    assert.equal(settledOf(read), 'actor_owns_record')
+    assert.equal(settledOf(read), 'own_record_defect_unverified')
     const gain = {
       ...{ ...bare, kind: 'authority_gain' as const, causeExchangeId: 'write' },
       grantee: { kind: 'actor' },
@@ -424,6 +426,6 @@ describe('the verdict', () => {
       ...{ change: 'read_withdrawn' as const, beforeServedExchangeId: 'b' },
       ...{ afterRefusedExchangeId: 'a', superiorServedExchangeId: 's', victimSessionAliveId: 'v' },
     } as const
-    assert.equal(settledOf(loss), 'actor_owns_record', 'an owner may close its record to others')
+    assert.equal(settledOf(loss), 'own_record_defect_unverified', 'an owner may close its record to others')
   })
 })

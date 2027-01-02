@@ -371,16 +371,6 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
       reason(replied({}, [verified(span('src/routes/hook.ts')), rejected])),
       'span_unverified',
     )
-    const unguarded = { path: 'src/routes/hook.ts', startLine: 42, endLine: 68 } as const
-    assert.equal(
-      reason(
-        replied({ citations: [{ ...unguarded }] }, [
-          verified(span('src/routes/hook.ts')),
-        ]),
-      ),
-      'span_unverified',
-    )
-    // The gate re-checks the facts itself: a defect outside the convicting tuple never mints.
     // A span resolved at any other commit than the review's pinned intake commit never verifies.
     assert.equal(
       reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40))), restriction])),
