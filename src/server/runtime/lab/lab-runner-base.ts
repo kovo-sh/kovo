@@ -1,3 +1,4 @@
+import { registerLabAdoptionSource } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { resolveSafetyConfig } from '../../core/config/index.ts'
 import {
   ContainerSupervisor,
@@ -297,6 +298,12 @@ export abstract class LabRunnerBase {
 
   /** Scan run id -> the lab run (a CLI boot id) whose target it adopted; dropped when either run's lab stops. */
   protected readonly adoptedLabTargets = new Map<string, LabRunId>()
+
+  /** How the callback checks and sensors ask which lab backs a scan: they read these adoptions, never a copy. */
+  protected readonly adoptionSource = registerLabAdoptionSource({
+    labOf: runId => this.labOf(runId),
+    adoptersOf: lab => this.adoptersOf(lab).filter(runId => this.labOf(runId) === lab),
+  })
 
   /** Bind the lab booted under `bootRunId` to `runId`: its logs, topology, sensors, forks and patch trials; never its stop. */
   adoptLabTarget(runId: string, bootRunId: string): void {
