@@ -47,12 +47,7 @@ import type {
 import { seriousnessOf } from '../src/server/orchestration/judging-money.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import {
-  NO_SOURCE_FACTS,
-  offerOf,
-  SENSOR_SAW_MUTATION,
-  WIRE_ONLY,
-} from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const ITEM = '/api/items/7'
 const fact = (
@@ -232,9 +227,15 @@ describe('what the lead and the reviewer are told', () => {
 
   test('the case file says no change was observed, and only on such a write', () => {
     const text = projectDefenseCaseFile(reviewOf(capsuleOf([write()])).doc)
-    assert.match(text, /^accepted write \(host-recorded\): x1 \(probe\), sent with a write method, was answered 200;/m)
+    assert.match(
+      text,
+      /^accepted write \(host-recorded\): x1 \(probe\), sent with a write method, was answered 200;/m,
+    )
     assert.match(text, /no recorded exchange shows that server state changed\./)
-    assert.match(text, /For high, verify in the handler it called, and cite, the executable code that changes that state/)
+    assert.match(
+      text,
+      /For high, verify in the handler it called, and cite, the executable code that changes that state/,
+    )
     assert.match(text, /a guarded sibling handler shows nothing about this one/)
     const { effect, doc } = reviewOf(WITNESSED)
     assert.equal(effect.kind, 'state_delta')
@@ -368,7 +369,11 @@ describe('what an accepted write may convict on', () => {
     const response = { kind: 'full', text: ANSWER } as const
     for (const checks of [[], [cited(BARE)]]) {
       assert.match(readImpactGapOf(impact, checks, response)!, /only accepted/)
-      assert.equal(readImpactGapOf('evidence_owed', checks, response), null, 'a read may rest on it')
+      assert.equal(
+        readImpactGapOf('evidence_owed', checks, response),
+        null,
+        'a read may rest on it',
+      )
     }
     assert.equal(reasonOf(settle(search, BARE)), 'read_impact_unquoted')
   })
