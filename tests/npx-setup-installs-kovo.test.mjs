@@ -44,7 +44,10 @@ import { promisify } from 'node:util'
 import { addToPath, windowsLauncher } from '../packages/cli/src/install-layout.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { compareReleaseTags } from '../packages/cli/src/stack-release.mjs'
+import { writeSession } from '../packages/cli/src/rpc.mjs'
+import { materializeStack, writeState } from '../packages/cli/src/stack-files.mjs'
 import { fullPathKovo } from '../packages/cli/src/user-command.mjs'
+import { encodePayload } from '../packages/cli/src/wire.mjs'
 import { cliRunner } from './helpers/cheap-starts-cli.mjs'
 import { addGuide, GUIDE_SOURCE } from './helpers/cli-guide.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -190,6 +193,7 @@ async function warmCache(versions) {
   Object.assign(warm, { home, folder, env: JSON.parse(stdout) })
   assert.ok(warm.env.PATH.startsWith(join(cache, folder, 'node_modules', '.bin') + delimiter))
   assert.ok(warm.env.PATH.endsWith(delimiter + env(home).PATH))
+  assert.ok(existsSync(warm.env.npm_config_global_prefix), 'npm says where its global packages are')
   for (const version of versions) {
     const to = npxFolder(home, version)
     cpSync(join(cache, folder), to, { recursive: true, verbatimSymlinks: true })
@@ -219,6 +223,7 @@ function npxOptions(home, version, extra) {
     env: {
       ...mine,
       ...Object.fromEntries(added.map(([name, value]) => [name, here(value)])),
+      ...extra,
       PATH: npxPath + mine.PATH,
     },
   }
@@ -825,6 +830,151 @@ esac
       warnings[0].message,
     )
     assert.equal((await kovo(t, home, ['--version'])).stdout, `${RELEASE}\n`)
+  })
+
+  /**
+   * The server of Kovo `version`, set up in `home`, with a stand-in for Docker: `serverVersion` is the one whose image the last
+   * `docker compose up` named, and `scans` are at work in it.
+   */
+  async function serverIn(t, home, version) {
+    const kovoHome = join(home, '.kovo')
+    const bin = join(home, 'docker-bin')
+    mkdirSync(bin, { recursive: true })
+    const running = join(bin, 'running')
+    writeFileSync(running, `ghcr.io/kovo-sh/kovo:v${version}`)
+    writeFileSync(
+      join(bin, 'docker'),
+      `#!/bin/sh
+case " $* " in
+  *' up -d '*) printf %s "$KOVO_IMAGE" > ${sh(running)} ;;
+  *' compose version '*) echo v2.40.0 ;;
+  ' version '*) echo '{"Server":{"Version":"29.0.0","ApiVersion":"1.52"}}' ;;
+  *' ps -q kovo '*) echo kovoid ;;
+  *'.Config.Labels'*)
+    for image in "$@"; do :; done
+    [ "$image" = kovoid ] && image=$(cat ${sh(running)})
+    echo "{\\"org.opencontainers.image.version\\":\\"\${image##*:}\\"}" ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    const kovoServer = { scans: [] }
+    const http = createServer((req, res) => {
+      if (req.url === '/health') return res.end('ok')
+      const workspace = { projects: [], recentRuns: [], openRuns: kovoServer.scans }
+      return res.end(JSON.stringify(encodePayload({ result: workspace }).t))
+    })
+    await new Promise(ok => http.listen(0, '127.0.0.1', () => ok(undefined)))
+    t.after(() => (http.closeAllConnections(), http.close()))
+    const { port } = http.address()
+    const url = `http://127.0.0.1:${port}`
+    materializeStack(kovoHome)
+    writeSession(kovoHome, { url, origin: url, token: 'a'.repeat(64) })
+    const tag = `v${version}`
+    const pin = { kind: 'release', tag }
+    writeState(kovoHome, {
+      ...{ tag, port, kovoImage: `ghcr.io/kovo-sh/kovo:${tag}` },
+      workerImage: `ghcr.io/kovo-sh/kovo-worker:${tag}`,
+      server: { pinned: pin, running: { kind: 'labeled', revision: null, version: tag } },
+    })
+    return Object.assign(kovoServer, {
+      env: {
+        ...{ PATH: `${bin}${delimiter}${env(home).PATH}`, KOVO_DOCKER_SOCK: '/run/d.sock' },
+        ...{ KOVO_DISABLE_UPDATE_CHECK: '1', npm_config_global_prefix: join(home, 'npm') },
+      },
+      serverVersion: () => readFileSync(running, 'utf8').split(':v')[1],
+    })
+  }
+  const UPGRADE = ['upgrade', '--json']
+
+  test('npx upgrade updates the installed Kovo together with the server', async t => {
+    const home = homeWith(RELEASE)
+    const server = await serverIn(t, home, RELEASE)
+    const { data } = envelope(await npx(t, home, NEWER, UPGRADE, server.env))
+    assert.deepEqual([installedVersion(home), server.serverVersion()], [NEWER, NEWER], data.message)
+    assert.deepEqual([data.kind, data.cli.kind, data.cli.from], ['upgraded', 'updated', RELEASE])
+  })
+
+  test('npx upgrade during a scan updates the installed Kovo only, and both the same line and the installed one go on', async t => {
+    for (const isForced of [true, false]) {
+      const home = homeWith(RELEASE)
+      const server = await serverIn(t, home, RELEASE)
+      server.scans = [{ id: 'run-7', status: 'running' }]
+      const refusal = envelope(await npxAgain(t, home, NEWER, UPGRADE, server.env))
+      assert.match(refusal.data.message, /^Active scan\(s\) in progress .* re-run with --force/)
+      assert.match(refusal.warnings[0].message, /went from 0\.0\.7 to 0\.0\.9\./)
+      assert.deepEqual([installedVersion(home), server.serverVersion()], [NEWER, RELEASE])
+      if (!isForced) server.scans = []
+      const goesOn = isForced
+        ? npxAgain(t, home, NEWER, [...UPGRADE, '--force'], server.env)
+        : kovo(t, home, UPGRADE, server.env)
+      const done = envelope(await goesOn)
+      assert.equal(done.status, 'ok', done.data.message)
+      assert.deepEqual([installedVersion(home), server.serverVersion()], [NEWER, NEWER])
+    }
+  })
+
+  test('npx upgrade keeps a newer Kovo, whose version the server gets, and one from git, which moves no server so', async t => {
+    const newer = homeWith(NEWER)
+    const server = await serverIn(t, newer, RELEASE)
+    const kept = envelope(await npxAgain(t, newer, RELEASE, UPGRADE, server.env))
+    assert.deepEqual([kept.status, kept.data.cli.kind], ['ok', 'kept_newer'], kept.data.message)
+    assert.deepEqual([installedVersion(newer), server.serverVersion()], [NEWER, NEWER])
+
+    const git = homeWith(RELEASE)
+    const gitServer = await serverIn(t, git, RELEASE)
+    const pin = { kind: 'exact', imageTag: `sha-${COMMIT}` }
+    const record = JSON.stringify({ ref: 'some-branch', commit: COMMIT, server: pin })
+    writeFileSync(join(git, '.kovo', 'cli', 'install.json'), record)
+    const { data, remediation } = envelope(await npxAgain(t, git, NEWER, UPGRADE, gitServer.env))
+    assert.equal(data.cli.kind, 'kept_git')
+    assert.match(data.message, new RegExp(`this CLI pins .*sha-${COMMIT}`))
+    assert.equal(remediation[0].command, `${FULL} up --pull --json`)
+    assert.deepEqual([installedVersion(git), gitServer.serverVersion()], [RELEASE, RELEASE])
+  })
+
+  test('npx up and npx lab boot update the installed Kovo too, and the address of a lab can be asked without that', async t => {
+    const home = homeWith(RELEASE)
+    const server = await serverIn(t, home, RELEASE)
+    const planned = ['lab', 'boot', '--plan', '--service', 'web', '--port', '3000', '--json']
+    assert.equal(envelope(await npxAgain(t, home, NEWER, planned, server.env)).data.cli, undefined)
+    assert.equal(installedVersion(home), RELEASE)
+    const up = ['up', '--pull', '--no-wait', '--json']
+    const { status, data } = envelope(await npxAgain(t, home, NEWER, up, server.env))
+    assert.deepEqual([status, data.cli.kind], ['ok', 'updated'], data.message)
+    assert.deepEqual([installedVersion(home), server.serverVersion()], [NEWER, NEWER])
+
+    const other = homeWith(RELEASE)
+    const boot = envelope(await npxAgain(t, other, NEWER, ['lab', 'boot', '--json'], server.env))
+    assert.deepEqual([boot.command, boot.data.cli.kind], ['lab boot', 'updated'])
+    assert.equal(installedVersion(other), NEWER)
+  })
+
+  test('without a Kovo in ~/.kovo, npx upgrade moves the server itself, but not behind the back of one from npm install -g', async t => {
+    const home = newHome()
+    const server = await serverIn(t, home, RELEASE)
+    const global = join(home, 'npm', 'lib', 'node_modules', '@kovo-sh', 'cli')
+    for (const [version, command] of [
+      [RC2, 'npm install -g @kovo-sh/cli@0.0.9'],
+      ['0.1.0', 'kovo upgrade --json'],
+    ]) {
+      cpSync(cachedCli(warm.home, NEWER), global, { recursive: true })
+      stamp(global, version)
+      const before = snapshot(home)
+      const refusal = envelope(await npxAgain(t, home, NEWER, UPGRADE, server.env))
+      assert.equal(refusal.status, 'error')
+      assert.match(refusal.data.message, new RegExp(`^Kovo ${version} is installed with npm`))
+      assert.deepEqual(
+        refusal.remediation.map(fix => fix.command),
+        [command],
+      )
+      assert.deepEqual(snapshot(home), before)
+    }
+    stamp(global, NEWER)
+    const { status, data } = envelope(await npxAgain(t, home, NEWER, UPGRADE, server.env))
+    assert.deepEqual([status, data.kind, data.cli], ['ok', 'upgraded', undefined], data.message)
+    assert.equal(server.serverVersion(), NEWER)
+    assert.ok(!existsSync(join(home, '.kovo', 'cli')))
   })
 
   test('every other command works as before and installs nothing', async t => {
