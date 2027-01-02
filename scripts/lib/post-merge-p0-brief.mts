@@ -21,6 +21,7 @@ import {
   p0MutatorFamilyPattern,
   p0MutatorTestPattern,
   p0PinSignaturePattern,
+  p0TypeTestPattern,
 } from './post-merge-review-p0.mts'
 import { generatedRawFactsLine, withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import {
@@ -267,6 +268,12 @@ export function buildP0Brief(
     '   named in prose, tables or option lists are ignored, and a message without them is never retried. The',
     `   dispatcher then re-dispatches this P0 once on stream \`${p0WidenedStream(f.id)}\` with those files added`,
     '   (agent docs and paths outside the repo are never admitted).',
+    '8. If the bug came from two values that could be swapped, or from a second derivation of a fact, do not only correct',
+    '   this call. Give the fact its own type in the one file that makes it, move the readers of this path to it, delete',
+    '   the second derivation, and add a line with `@ts-expect-error` for the swap that caused the bug, in',
+    `   \`${p0TypeTestPattern(f.id)}\`. Ids: \`{ readonly [tag]: true }\` without \`string &\`. If that touches`,
+    '   more than about 10 product files, correct the call and name the type and its proof in your final message:',
+    '   it goes to `@typescript-guru`.',
     ...(kernel
       ? [
           '',

@@ -80,6 +80,11 @@ test('a regression of a head that is not on main is proven, and its test is hand
   assert.deepEqual([asked[0]?.base, asked[0]?.head], [f.base, f.head], 'from where it left main')
   const brief = reviewBrief(asked[0]!)
   assert.ok(brief.includes(`git diff ${f.base} ${f.head}`))
+  // Swapped values and a second derivation of a fact are looked for too (FACT-REVIEW a).
+  assert.match(
+    brief,
+    /SWAPPED: a value from the wrong step, run, account or lab copy that the types accept/,
+  )
   assert.equal(redact(brief), brief, 'the writer of briefs leaves its commits as they are')
   assert.deepEqual([result.base, result.head, result.dropped], [f.base, f.head, 0])
   const [bug] = result.bugs
