@@ -723,7 +723,7 @@ export function openRoundSandbox(
     mint,
     ws: (...args: unknown[]) => callGate(() => ws(args)),
     delivery: (kind: ChainPlane, opts: { readonly to: KovoMintHandle }) =>
-      readHostPlaneDelivery(core, state, kind, opts),
+      callGate(() => readHostPlaneDelivery(core, state, kind, opts)),
     // P5C: `kovo.fork` runs the callback's hops on a lab fork of the booted target (a proof round's own auto-fork).
     fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
     coldRestart: () => {

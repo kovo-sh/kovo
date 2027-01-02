@@ -53,7 +53,7 @@ const mintKinds = (optsRequired: boolean): string =>
 export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
   'leaked token (multi-step): const { token } = await (await anon.fetch(url)).json(); await kovo.probe(() => ' +
     'alice.fetch(next + token)) — plain fetch, nothing to declare: after the script the host asks the read again with a ' +
-    "made-up token, and its refusal is the control; a mailed token: kovo.delivery('smtp', { to: inbox }).links; a leaked " +
+    "made-up token, and its refusal is the control; a mailed token: (await kovo.delivery('smtp', { to: inbox })).links; a leaked " +
     'signing key: kovo.probe(() => kovo.forgeSession({ ... }).fetch(url))',
 ]
 
@@ -75,8 +75,8 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Recipes: a probe may carry a token another answer leaked, by plain fetch:
   const { token } = await (await kovo.users.anon.fetch(url)).json()
   await kovo.probe(() => alice.fetch(next + token))
-  The host then asks that read again with a made-up one; its refusal is the control.
-  Mailed to inbox = kovo.mint('mutationCanary', { format: 'email' }): kovo.delivery('smtp', { to: inbox }).links
+  The host asks that read again with a fake one; its refusal is the control.
+  Mailed to inbox = kovo.mint('mutationCanary', { format: 'email' }): (await kovo.delivery('smtp', { to: inbox })).links
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
 Proofs: mark the ONE probe once, in awaited blocks that run in this order, no oracle or slot names:

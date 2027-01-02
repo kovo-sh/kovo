@@ -417,13 +417,14 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   ),
   ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
   delivery: member(
-    "(kind: 'smtp' | 'webhook', opts: { readonly to: KovoMintHandle }) => { readonly kind: 'smtp' | 'webhook'; " +
+    "(kind: 'smtp' | 'webhook', opts: { readonly to: KovoMintHandle }) => Promise<{ readonly kind: 'smtp' | 'webhook'; " +
       'readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly json: any; ' +
-      'readonly links: readonly string[] }',
+      'readonly links: readonly string[] }>',
     "The one mail or webhook request this round caused to your own `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`",
-    "address (`slug`: send a URL ending in `'/sink/' + slug`). `links`: a mail's URLs in order; `json`: the parsed body of a",
-    'JSON delivery, else `null`; header names are lower-case. Throws until one landed (retry after a short wait), when two',
-    'landed for one request, and for an address anyone else also sent.',
+    "address (`slug`: send a URL ending in `'/sink/' + slug`), or to your `kovo.users.disposable().email`. `links`: a mail's",
+    'URLs in order; `json`: the parsed body of a JSON delivery, else `null`; header names are lower-case. Waits for an app',
+    `that sends it after answering (at most ${OOB_CUSTODY_GRACE_DEFAULT_MS}ms). Throws when none landed, when two landed for`,
+    'one request, and for an address anyone else also sent.',
   ),
   fork: FORK_MEMBER,
   coldRestart: COLD_RESTART_MEMBER,
