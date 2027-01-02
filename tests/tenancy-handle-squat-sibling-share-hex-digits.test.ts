@@ -104,7 +104,7 @@ const share = (o: Over = {}, persona: keyof typeof PERSONAS = 'owner_b') =>
 const etag = (tag: string): Over => ({ responseHeaders: { ...JSON_HDR, etag: tag } })
 
 describe('tenancy_handle_squat pre-anchor sibling share vs a short decimal handle', () => {
-  it('TP: a sibling share holding 42 only inside a hex or longer digit run confirms', () => {
+  it('TP: a sibling share holding 42 only inside a hex or longer digit run stays open', () => {
     for (const [label, o] of [
       ['no 42 at all', etag('"5dbd17b7ed"')],
       ['hex ETag', etag('"5dbd42b7ed"')],
@@ -112,7 +112,7 @@ describe('tenancy_handle_squat pre-anchor sibling share vs a short decimal handl
       ['longer number', { responseJson: { ok: true, total: 91420 } }],
     ] as const) {
       const v = run([share(o)])
-      assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
       assert.equal(v.evidence.interveningShareFree, true, label)
     }
   })

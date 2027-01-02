@@ -88,7 +88,7 @@ function exploreLab(forkable: boolean) {
       forRound: (quiesceOf, universe) => {
         const open = (plane: string) => () =>
           openedOn(`${plane}@${universeOf(universe)}`, quiesceOf)
-        return { visitPage: open('visit'), runSession: open('visit'), openLivePage: open('page') }
+        return { visitPage: open('visit'), openLivePage: open('page') }
       },
       crossOriginRead: { kind: 'unavailable', reason: 'test' } as never,
       crossSite: {

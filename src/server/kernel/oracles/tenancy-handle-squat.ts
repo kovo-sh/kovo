@@ -1,9 +1,9 @@
 /**
- * TENANCY-HANDLE-SQUAT S1: standalone `tenancy_handle_squat` confirmation oracle (pure, sync, zero I/O, fail-closed).
- * principal_a (prober) reaches principal_b's host-minted `victim_seed` canary through a handle principal_a committed to
- * BEFORE principal_b's object existed, so the handle was predictable rather than handed over. A read
- * claim keeps rejecting the same transcript (`victimIssuedHandle`: principal_b's create issued the handle the probe
- * carries); this oracle confirms it only with the commitment-before-disclosure custody below. No wordlists, shape regexes or new caps.
+ * TENANCY-HANDLE-SQUAT S1: standalone `tenancy_handle_squat` oracle (pure, sync, zero I/O, fail-closed). principal_a
+ * (prober) reaches principal_b's host-minted `victim_seed` canary through a handle principal_a committed to BEFORE
+ * principal_b's object existed, so the handle was predictable rather than handed over. FP-07: that shows an effect and no
+ * policy. A quote addressed to principal_a's tenant answers `404`, then `200`, and a moderated Q&A page shows its moderator
+ * both posts, so a round that passes every gate settles `effect_policy_open` and never confirms.
  *
  * Shared gates: `originQuiesceReject`; every hop host fact-log stamped (`factLogSeq`, unique); principal_a / principal_b
  * distinct named tenants with distinct personas (anonymous principal_a unsupported in v1); principal_b's canary a
@@ -78,6 +78,7 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAttestedRefusal } from '../support/canonical-refusal.ts'
+import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import { controlBindsProbeState } from '../support/tenancy-probe-window.ts'
 import { targetsExactObject } from '../support/tenancy-secondary-fk-primitives.ts'
 import {
@@ -104,6 +105,7 @@ export type TenancyHandleSquatRejectCode =
   | 'canary_provenance_tainted'
   | 'canary_reflected_from_request'
   | 'canary_tenant_unbound'
+  | 'effect_policy_open'
   | 'graph_integrity'
   | 'handle_commit_invalid'
   | 'handle_commit_not_denied'
@@ -182,7 +184,8 @@ export interface TenancyHandleSquatEvidence {
   readonly interveningShareFree: boolean
 }
 export interface TenancyHandleSquatVerdict {
-  readonly confirmed: boolean
+  /** FP-07: the wire never shows the policy, so neither witness confirms. */
+  readonly confirmed: false
   readonly oracleId: 'tenancy_handle_squat'
   readonly witness: HandleSquatWitness | 'unknown'
   readonly rejectedBy: string | null
@@ -397,11 +400,20 @@ const samePrincipal = (ex: Ex, p: Ctx['a']): boolean =>
 export function evaluateTenancyHandleSquat(
   input: TenancyHandleSquatInput,
 ): TenancyHandleSquatVerdict {
-  const v = squatCore(input)
-  return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
+  const core = squatCore(input)
+  const v = priorRunGrantVeto(input, core, core.evidence.victimTenant, {
+    interveningShareFree: false,
+  })
+  if (!v.confirmed) return { ...v, confirmed: false }
+  const code: TenancyHandleSquatRejectCode = 'effect_policy_open'
+  const reason = `${code}: ${v.witness} handle squat; the wire does not show who may read the object`
+  return { ...v, confirmed: false, rejectedBy: code, reason }
 }
 
-function squatCore(input: TenancyHandleSquatInput): TenancyHandleSquatVerdict {
+/** `confirmed`: the round passed every gate of its own window (the run-wide grant veto still has to hold). */
+type WitnessedSquat = Omit<TenancyHandleSquatVerdict, 'confirmed'> & { readonly confirmed: boolean }
+
+function squatCore(input: TenancyHandleSquatInput): WitnessedSquat {
   const witness: HandleSquatWitness | 'unknown' =
     isRec(input) &&
     (input.witness === 'sequential_prediction' || input.witness === 'pre_registration')
@@ -414,7 +426,7 @@ function squatCore(input: TenancyHandleSquatInput): TenancyHandleSquatVerdict {
     controlExchangeId: null,
     interveningShareFree: false,
   }
-  const fail = (code: string, reason: string): TenancyHandleSquatVerdict => ({
+  const fail = (code: string, reason: string): WitnessedSquat => ({
     confirmed: false,
     oracleId: 'tenancy_handle_squat',
     witness,
@@ -563,7 +575,7 @@ function squatCore(input: TenancyHandleSquatInput): TenancyHandleSquatVerdict {
     oracleId: 'tenancy_handle_squat',
     witness,
     rejectedBy: null,
-    reason: `confirmed: ${witness} handle squat`,
+    reason: `${witness} handle squat`,
     evidence: ev,
   }
 }
@@ -771,7 +783,8 @@ function preRegistration(c: Ctx, i: PreRegistrationInput): Outcome {
 /**
  * Control `D`: a third named tenant or credential-free anon, after the seed, on the hit's bound operation, refused. BH97:
  * `D` binds to the hit's normalized request origin (`view.bind` origin); a refusal from another origin (or an unparseable
- * / unsealed one) never stands in for the hit target's denial.
+ * / unsealed one) never stands in for the hit target's denial. FP-07: nor does a refusal of other non-credential headers
+ * (another workspace or view), or a third tenant's `401`, which judged an expired session and never the object.
  */
 function deniedControl(c: Ctx, after: Ex): Outcome {
   const d = c.input.controlExchange
@@ -795,19 +808,22 @@ function deniedControl(c: Ctx, after: Ex): Outcome {
   const onHit =
     sameConcreteTarget(df, pf) &&
     sameQueryReading(df.pathAndQuery, pf.pathAndQuery) &&
-    sameBodyReading(df, pf)
+    sameBodyReading(df, pf) &&
+    nonCredHeadersMatch(df, pf)
   if ((!anon && !third) || !c.before(after, d) || !onHit)
     return no('missing_denied_control', 'control D is not an unrelated caller on the hit operation')
   const refused = isAttestedRefusal(df)
   if (rawResponseContainsCanary(d, c.input.victimCanary) || (!refused && isHttp2xx(df.status)))
     return no('handle_publicly_readable', 'control D read the handle')
+  if (third && foldStatus(df.status).kind === 'unauthenticated')
+    return no('missing_denied_control', 'control D carried no live session')
   return refused ? null : no('missing_denied_control', 'control D not denied')
 }
 
 /**
  * c60-9e57e66bbd: a refusal of an object that a write naming it may have changed (archived, deleted, unshared) between
  * the hit and `D` says nothing about the object the hit read. A write that never names the handle does not count: an
- * owner who signs in or saves an unrelated note there leaves a real finding confirmed. A grant that created a seat for
+ * owner who signs in or saves an unrelated note there leaves a real lead standing. A grant that created a seat for
  * principal_a by name is left out too: it changes what principal_a may read, never what the unrelated `D` may. Every
  * other write that reads as a grant counts, since revoking or restricting one reads the same. Runs after
  * `grantInWindow`, which rules on grants before the hit.

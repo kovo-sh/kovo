@@ -70,7 +70,7 @@ async function armedVisit(
   const state = armedState(NONCE)
   const url = `${ORIGIN}/notes/7`
   const render = async () => visitResult(url, executed)
-  const runtime = withRenderedLivePages({ visitPage: render, runSession: render })
+  const runtime = withRenderedLivePages({ visitPage: render })
   const nav = await liveNavigation(runtime, { persona: 'admin', url, nonce: NONCE, role }, state)
   const custody = roundBrowserCustody(state, ORIGIN, traces, openTestWriteSeal)
   custody.recordNavigation({ ...nav, subresources: null })

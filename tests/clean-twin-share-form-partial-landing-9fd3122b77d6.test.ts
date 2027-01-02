@@ -182,5 +182,5 @@ test('the reported round: a grant to the prober beside a refused recipient vetoe
   const refused = evaluateTenancyHandleSquat(
     squat(`<input type="text" name="viewer" value="member_a" aria-invalid="true">${REFUSED}`),
   )
-  assert.equal(refused.confirmed, true, refused.reason)
+  assert.equal(refused.rejectedBy, 'effect_policy_open', refused.reason)
 })

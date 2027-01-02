@@ -356,7 +356,7 @@ function blindExec(observed = true) {
     probe: id(2),
     literalControl: id(1),
     exec: {
-      channel: { kind: 'oob_listener' },
+      channel: { kind: 'fs_sentinel_drop', mount: { kind: 'writable' } },
       challenge: {
         kind: 'host_minted',
         fragments: [FRAG_A, FRAG_B],
@@ -377,6 +377,7 @@ function blindExec(observed = true) {
         ? [{ kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: 205 }]
         : [],
       observedUntilMs: 400,
+      actorBoundary: { actor: 'low' },
     },
     premises: [],
   } satisfies CausalProofRequest

@@ -21,6 +21,8 @@ const copiesFrozen = channel('lab.fork.copies_frozen')
 const opaqueFrozen = channel('lab.fork.opaque_s0_frozen')
 const siblingReady = channel('lab.fork.opaque_sibling_ready')
 const captured = channel('lab.fork.vm_template_captured')
+const layerRefused = channel('lab.fork.vm_image_layer_refused')
+const layerBuild = channel('lab.fork.vm_image_layer_build')
 const served = channel('lab.fork.vm_clone_served')
 const cloneFailed = channel('lab.fork.vm_clone_failed')
 const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
@@ -35,6 +37,7 @@ const TEMPLATE = {
     ...{ prepare: 50, boot: 250, images: 300, bringUp: 400 },
     ...{ state: 100, keepRam: 60, seal: 40 },
   },
+  imageSource: { kind: 'loaded' },
   imageStages: [{ saveMs: 120, loadMs: 170, archiveBytes: 2_048 }],
 }
 const CLONE = {
@@ -45,6 +48,8 @@ const CLONE = {
   },
 }
 const FAILED = { forkId: 'fork-2', templateId: 'tpl-1', reason: 'VM clone restore: timeout' }
+const LAYER_REFUSED = { reason: 'seal' }
+const LAYER_BUILD = { outcome: 'built', buildMs: 900 }
 const COLD = 'kvm_absent: /dev/kvm'
 
 function publishAll(runId: string): void {
@@ -52,6 +57,8 @@ function publishAll(runId: string): void {
   opaqueFrozen.publish({ by: 1, runId, ...FROZEN })
   siblingReady.publish({ by: 1, runId, ...READY })
   captured.publish({ by: 1, runId, ...TEMPLATE })
+  layerRefused.publish({ by: 1, runId, ...LAYER_REFUSED })
+  layerBuild.publish({ by: 1, runId, ...LAYER_BUILD })
   served.publish({ by: 1, runId, ...CLONE })
   cloneFailed.publish({ by: 1, runId, ...FAILED })
   coldDockerOnly.publish({ by: 1, runId, detail: COLD })
@@ -74,6 +81,12 @@ test('the freeze and VM snapshot steps of a run are recorded until it stops, and
     ['lab.fork.opaque_s0_frozen', 'Live siblings and app mounts frozen.', FROZEN],
     ['lab.fork.opaque_sibling_ready', 'Sibling clone serves its fork.', READY],
     ['lab.fork.vm_template_captured', 'VM template captured.', TEMPLATE],
+    [
+      'lab.fork.vm_image_layer_refused',
+      'VM image layer unusable; the images are loaded instead.',
+      LAYER_REFUSED,
+    ],
+    ['lab.fork.vm_image_layer_build', 'Background build of a VM image layer ended.', LAYER_BUILD],
     ['lab.fork.vm_clone_served', 'VM clone served.', CLONE],
     ['lab.fork.vm_clone_failed', 'VM clone failed; its fork boots cold.', FAILED],
     [
@@ -103,6 +116,8 @@ test('a store that refuses an event costs a warning, never the publisher', t => 
       'lab.fork.opaque_s0_frozen',
       'lab.fork.opaque_sibling_ready',
       'lab.fork.vm_template_captured',
+      'lab.fork.vm_image_layer_refused',
+      'lab.fork.vm_image_layer_build',
       'lab.fork.vm_clone_served',
       'lab.fork.vm_clone_failed',
       'lab.fork.snapshot_cold_docker_only',

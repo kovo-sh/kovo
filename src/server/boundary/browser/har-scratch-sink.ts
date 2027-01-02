@@ -150,8 +150,6 @@ export interface BrowserScratchVisit {
   readonly visitId: string
   /** WireTap capture sink (`onCapturedFrame`): appends one redacted JSONL record. Never throws into the page. */
   readonly onFrame: (frame: WireTapCapturedFrame) => void
-  /** Persist one scrubbed DOM snapshot; returns its container-visible path. */
-  writeDomSnapshot(stepIndex: number, html: string): string
   /**
    * The scrubbed request template of the next not-yet-taken captured frame with this method + scrubbed url (FIFO, so
    * repeated multiplexed calls on one URL pair in capture order); `undefined` when no frame was captured for it.
@@ -414,16 +412,6 @@ export function openBrowserScratchVisit(
     },
     takeRequestTemplate(method: string, scrubbedUrl: string): WireRequestTemplate | undefined {
       return templates.get(`${method} ${scrubbedUrl}`)?.shift()
-    },
-    writeDomSnapshot(stepIndex: number, html: string): string {
-      const name = `${visitId}.dom-${stepIndex}.html`
-      const snapshotFd = createExclusive(join(target.dir, name))
-      try {
-        writeSync(snapshotFd, options.scrub(html))
-      } finally {
-        closeSync(snapshotFd)
-      }
-      return posix.join(target.containerDir, name)
     },
     close(exchangeIds: readonly string[]): HarScratchSummary {
       const errors = closeAll()

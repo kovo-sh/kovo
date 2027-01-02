@@ -14,17 +14,15 @@ import { fileURLToPath } from 'node:url'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import type { FormattedHead } from './pre-gate-oxfmt-sha.mts'
 import {
-  exitStatus,
   foldInfraVerdict,
   INFRA_FAULT_EXIT,
   type InfraFault,
   type InfraVerdict,
-  spawnSyncExit,
 } from './merge-infra-verdict.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
 import { shellQuote } from './shell-quote.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
-import { forkDiff } from './fork-diff.mts'
+import { defaultGit, forkDiff } from './fork-diff.mts'
 import { LOCAL_BUILDINFO } from './incremental-tsc.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
@@ -95,6 +93,7 @@ import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
 import { type SlowTest, slowTestLines, slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { JUDGE_CPU_FLAG, noCpuLimit, runnerCpuLimit } from './pre-enqueue-test-cpu.mts'
 import type { SuiteCases } from './tests-only-failures.mts'
 import { thenDockerSuites } from './pre-enqueue-docker-suites.mts'
 
@@ -152,8 +151,9 @@ export interface PreEnqueueStats {
    * was resolved (a skip, or a deferral raised before the check reached the refs).
    */
   testedMain?: string
-  /** Files whose run used more than half of its limit (pre-enqueue-slow-tests.mts). A settled check keeps only the
-   *  test files the branch changes. A warning: no verdict, exit code or ticket reads it. */
+  /** Files whose run took more than half of its limit in wall time, or whose processor time could not be judged
+   *  (pre-enqueue-slow-tests.mts). A settled check keeps only the test files the branch changes. No verdict, exit code or
+   *  ticket reads it. */
   slowTests?: SlowTest[]
   /** Case counts per finished test file: what the fan-out reads of a tests-only machine (tests-only-failures.mts).
    *  Dropped from a settled check. */
@@ -255,18 +255,6 @@ const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, NoPhaseReason>, string> 
 const hasGatePhase = (r: PreEnqueueFailReason): r is Exclude<PreEnqueueFailReason, NoPhaseReason> =>
   Object.hasOwn(PHASE_LABEL, r)
 
-const defaultGit: Git = (cwd, args, timeout) => {
-  const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
-    encoding: 'utf8',
-    timeout,
-    killSignal: 'SIGKILL',
-    maxBuffer: 32 << 20,
-  })
-  const stderr = (r.stderr ?? '').trim() || (r.error ? `git: ${r.error.message}` : '')
-  // No exit status (spawn error, ENOBUFS, timeout, kill) is its shell status (127 / 124 / 128+n), never git's exit 1.
-  return { code: exitStatus(spawnSyncExit(r)), stdout: (r.stdout ?? '').trim(), stderr }
-}
-
 const deferToMergeGate = (fault: InfraFault, detail: string, stats: Stats): PreEnqueueResult =>
   deferredResult(fault, detail, stats(0, 0, '').elapsedMs)
 
@@ -312,7 +300,10 @@ function runPrepared(
   if (main.code !== 0 || tip.code !== 0)
     throw new Error(`pre-enqueue: cannot resolve ${MAIN_REF} or ${sha || branch} in ${repoRoot}`)
   tested = { testedMain: main.stdout }
-  const fork = forkDiff(git, repoRoot, main.stdout, tip.stdout)
+  const forked = forkDiff(git, repoRoot, main.stdout, tip.stdout)
+  if (forked.kind === 'no-common-history')
+    throw new Error(`pre-enqueue: ${branch} shares no history with main ${main.stdout}`)
+  const fork = forked.diff
   const changedFiles = fork.changed
   if (changedFiles.length === 0) return skipped('no-changes')
   // A generated-JSON-only conflict resolves exactly as the merge batch resolves it (pre-enqueue-merged-commit.mts).
@@ -400,7 +391,10 @@ function checkInScratch(
           return treeScope().mergedTreeTestScope(runsTests(env), env, deps.tests, stats, tree)
         },
         scope =>
-          memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
+          memoCheckMergedTree(wt, prep, scope.stats, {
+            ...{ ...deps, ...scope, git, env: runEnv },
+            cpuLimitOf: runnerCpuLimit,
+          }),
       )
       setup.mark()
       return checked
@@ -632,7 +626,10 @@ export function runPreEnqueueTreeCli(
   // Every merged-tree role but the test-only shard needs the real changed files: the kernel-lane gates (Proof-GT
   // replay, clean-twin fuzz, parity pins) key on them, a checks-only or pinned run included; only the test scope
   // ignores the diff when a list is given.
-  const diff = testOnly ? null : forkDiff(defaultGit, io.cwd, main, tip)
+  const fork = testOnly ? null : forkDiff(defaultGit, io.cwd, main, tip)
+  if (fork?.kind === 'no-common-history')
+    throw new Error(`pre-enqueue: ${tip} shares no history with main ${main}`)
+  const diff = fork?.diff ?? null
   const changedFiles = diff?.changed ?? []
   const checksPassed = (tsc: string) => io.out(CHECKS_PASSED_MARKER + tsc)
   const shard = testOnly
@@ -651,6 +648,8 @@ export function runPreEnqueueTreeCli(
         env: io.env,
         tests: scope.tests,
         shard,
+        // A landing and a coding session run `--test-only` shards too: theirs refuse no slow file.
+        cpuLimitOf: testOnly && !argv.includes(JUDGE_CPU_FLAG) ? noCpuLimit : runnerCpuLimit,
       }),
   )
   return foldInfraVerdict(r, {

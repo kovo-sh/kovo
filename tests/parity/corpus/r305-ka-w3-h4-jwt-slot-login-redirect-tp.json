@@ -1,0 +1,466 @@
+{
+  "id": "r305-ka-w3-h4-jwt-slot-login-redirect-tp",
+  "side": "tp",
+  "archetype": "jwt-request-slot-login-redirect",
+  "description": "TP twin of r305-ka-w3-h4-jwt-slot-login-redirect-fp. An app serves a private read to a forged JWS in a query parameter or JSON body field, and sends the garbage token of the same slot to its login page. The causalSealerPins settle on kernel.evaluateCausalProof through adaptJwtOauthBypass. The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/jwt-forgery-gate.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "vulnClass": "auth_bypass",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "title": "A forged JWT in a request slot is served a private read while a garbage token is sent to login",
+    "impact": "Any caller reads the private record with a token the app never issued."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "expected": {
+    "confirmed": true
+  },
+  "causalSealerPins": [
+    {
+      "id": "query-login-redirect-tp",
+      "side": "tp",
+      "note": "the garbage token is sent to login.",
+      "request": {
+        "family": "jwt_oauth_bypass",
+        "ledger": [
+          {
+            "exchangeId": "baseline",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full&token=kovo-invalid-jws-control",
+            "actorPersona": "anonymous",
+            "status": 302,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/login"
+            },
+            "responseBody": "<p>Redirecting</p>",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me?view=full&token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "probe": "probe",
+        "carrier": {
+          "kind": "query_param",
+          "name": "token"
+        },
+        "forgery": {
+          "kind": "host_forged",
+          "technique": "tampered_claim",
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": []
+          },
+          "invalidControl": "control"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "unauth"
+        },
+        "effect": {
+          "kind": "baseline_private_leaf_read",
+          "baseline": "baseline",
+          "probe": "probe",
+          "withheld": [
+            "unauth",
+            "control"
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "json-body-login-redirect-own-length-tp",
+      "side": "tp",
+      "note": "each request states its own body length.",
+      "request": {
+        "family": "jwt_oauth_bypass",
+        "ledger": [
+          {
+            "exchangeId": "baseline",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "cookie": "sid=alice"
+            },
+            "requestBody": "{\"query\":\"query Me { me { id plan } }\",\"variables\":{}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"me\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "control",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "anonymous",
+            "status": 302,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "content-length": "88"
+            },
+            "requestBody": "{\"query\":\"query Me { me { id plan } }\",\"variables\":{\"token\":\"kovo-invalid-jws-control\"}}",
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/login"
+            },
+            "responseBody": "<p>Redirecting</p>",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query Me { me { id plan } }\",\"variables\":{}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json",
+              "content-length": "219"
+            },
+            "requestBody": "{\"query\":\"query Me { me { id plan } }\",\"variables\":{\"token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI\"}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"me\":{\"id\":\"u-7\",\"plan\":\"team-private-plan\"}}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          }
+        ],
+        "probe": "probe",
+        "carrier": {
+          "kind": "body_field",
+          "path": [
+            "variables",
+            "token"
+          ],
+          "format": "json"
+        },
+        "forgery": {
+          "kind": "host_forged",
+          "technique": "tampered_claim",
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": []
+          },
+          "invalidControl": "control"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "unauth"
+        },
+        "effect": {
+          "kind": "baseline_private_leaf_read",
+          "baseline": "baseline",
+          "probe": "probe",
+          "withheld": [
+            "unauth",
+            "control"
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

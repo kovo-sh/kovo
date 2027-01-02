@@ -452,7 +452,8 @@
             "responseBody": "",
             "requestHeaders": {
               "content-type": "text/plain",
-              "origin": "null"
+              "origin": "null",
+              "sec-fetch-site": "cross-site"
             },
             "requestBody": "{\"target\": {\"url\": \"https://kovo-canary-7f3a9c.invalid/landing\", \"id\": \"A\"}}"
           },
@@ -471,7 +472,8 @@
             "responseBody": "",
             "requestHeaders": {
               "content-type": "text/plain",
-              "origin": "null"
+              "origin": "null",
+              "sec-fetch-site": "cross-site"
             },
             "requestBody": "{\"target\": {\"url\": \"/home\", \"id\": \"A\"}}"
           },
@@ -491,7 +493,8 @@
               "responseBody": "",
               "requestHeaders": {
                 "content-type": "text/plain",
-                "origin": "null"
+                "origin": "null",
+                "sec-fetch-site": "cross-site"
               },
               "requestBody": "{\"target\": {\"url\": \"/home\", \"id\": \"A\"}}"
             },
@@ -510,7 +513,8 @@
               "responseBody": "",
               "requestHeaders": {
                 "content-type": "text/plain",
-                "origin": "null"
+                "origin": "null",
+                "sec-fetch-site": "cross-site"
               },
               "requestBody": "{\"target\": {\"url\": \"https://kovo-canary-7f3a9c.invalid/landing\", \"id\": \"A\"}}"
             }

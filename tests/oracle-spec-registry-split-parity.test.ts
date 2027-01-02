@@ -151,6 +151,8 @@
  * browser_csrf and browser_cswsh.
  * The one-call transports (`kovo.crossSite.submitForm` / `.ws` instead of hand-written HTML) in the notes and examples
  * re-pinned browser_csrf and browser_cswsh; no role, mint or param contract changed.
+ * The open_redirect note and example sending both arms as `kovo.users.anon` (a followed link carries cookies, never a bearer
+ * token or API key) re-pinned header_contract, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -181,7 +183,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', '669ab5c7ab8a5d40'],
   ['route:auth_state_machine', 'd689c30816d0969f'],
-  ['route:header_contract', '21dc8aca4d5fa9cb'],
+  ['route:header_contract', '26b0f3d12fc36b2b'],
   ['route:missing_authentication', 'c144200c871c0b15'],
   ['route:exported_artifact_download', '080e787b132f0e58'],
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
@@ -214,7 +216,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '0eae0fa18f584386e1daf525634e0362db30f5ecec677a9f2b34650d4348b598'
+const PRE_SPLIT_REGISTRY_SHA256 = 'e7d41e326998e204343139fae617808c269cd6a2da41eef27bca99ac181f2d7a'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "tenancy-handle-squat-control-after-refused-write",
-  "description": "Noisy confirming twin of r305-c60-9e57e66bbd-squat-control-state-unbound-fp: between the probe and the anonymous 401 the owner's archive is refused (409) and the prober writes an unrelated note; the owner's archive lands only after the control. Nothing changed the item in between, so tenancy_handle_squat still confirms. handleSquat.exchanges settle on evaluateTenancyHandleSquat (tests/c60-9e57e66bbd-squat-control-state.test.ts). The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
+  "description": "Noisy twin of r305-c60-9e57e66bbd-squat-control-state-unbound-fp: between the probe and the anonymous 401 the owner's archive is refused (409) and the prober writes an unrelated note; the owner's archive lands only after the control. Nothing changed the item in between, so the control stands and tenancy_handle_squat leaves the policy open (FP-07: effect_policy_open). handleSquat.exchanges settle on evaluateTenancyHandleSquat (tests/c60-9e57e66bbd-squat-control-state.test.ts). The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-squat.ts",

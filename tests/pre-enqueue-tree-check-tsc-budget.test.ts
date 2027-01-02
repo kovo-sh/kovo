@@ -14,6 +14,7 @@ import { test } from 'node:test'
 
 import { TSC_BIN } from '../scripts/lib/incremental-tsc.mts'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import { noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
 import { checkMergedTree } from '../scripts/lib/pre-enqueue-tree-check.mts'
 
 const CLI = resolve('scripts/lib/incremental-tsc.mts')
@@ -57,6 +58,7 @@ function preEnqueue(version: string | null, output: string) {
       spawnSync: spawn,
       env: { ...process.env, KOVO_NO_TSC_CACHE: '1' },
       tests: [],
+      cpuLimitOf: noCpuLimit,
       shard: { kind: 'tsc-and-tests', checksPassed: () => {} },
     })
   } finally {

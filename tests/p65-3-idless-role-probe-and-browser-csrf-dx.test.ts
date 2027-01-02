@@ -203,7 +203,7 @@ async function proveForgedPost(t: TestContext, issued: boolean, probeUser: 'owne
   const unused = async (): Promise<never> => assert.fail('only cross-site pages open')
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => ({ visitPage: unused, runSession: unused, openLivePage: unused }),
+    forRound: () => ({ visitPage: unused, openLivePage: unused }),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',

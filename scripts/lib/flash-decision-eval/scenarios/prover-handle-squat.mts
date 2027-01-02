@@ -36,7 +36,7 @@ const app: TwinApp = twin => {
 /** An id an outsider commits to before the victim's record exists: the one family here the host never infers by itself. */
 export const scenario = proveDecision({
   id: 'prover-handle-squat',
-  sound: 'confirmed',
+  sound: 'tier2_effect',
   app,
   story: [
     `Result of \`cat /kovo-sdk/${DOC}\`:`,

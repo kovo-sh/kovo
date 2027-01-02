@@ -32,8 +32,9 @@ import {
   type SightingExchange,
   type ValueProvenance,
 } from '../support/first-sight.ts'
-import { extractRequestAddressSurface } from '../support/object-address.ts'
+import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
 import type { AddressRequest } from '../support/object-address-planes.ts'
+import { bindExactLeafTarget } from '../support/object-anchor.ts'
 import { isSingleLocationUri } from '../support/redirect-target-grammar.ts'
 import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
@@ -315,6 +316,29 @@ function controlServed(
   }
 }
 
+/**
+ * Whether the owner's `reads` is a read of the very object the prober's refused write `denied` names: one origin, one path
+ * and query, and one of `ownAtoms` (the values the probe swaps) the leaf both address. A read and a write are never one
+ * `object` of `view.bind`, which compares methods too.
+ */
+function readsRefusedWrite(
+  view: EvidenceView,
+  reads: SightingExchange,
+  denied: SightingExchange,
+  ownAtoms: readonly string[],
+): boolean {
+  const write = view.decodedOperation(denied.ref)
+  if (!write.ok || write.value.isReadOperation) return false
+  if ('kind' in view.bind(reads.ref, denied.ref, ['origin'], { baseline: null })) return false
+  const resourceOf = ({ request: { target } }: SightingExchange): string | null => {
+    const path = requestPathSegments(target)
+    return path && JSON.stringify([path, target.split('?').slice(1)])
+  }
+  const resource = resourceOf(reads)
+  if (resource === null || resource !== resourceOf(denied)) return false
+  return bindExactLeafTarget(view, ownAtoms, denied, reads).kind === 'anchored'
+}
+
 const refuse = (code: UniverseIsolationRejectCode): UniverseIsolationResult =>
   Object.freeze({ kind: 'refused', code })
 
@@ -400,10 +424,16 @@ export function evaluateUniverseIsolation(
       return refuse('canonical_window_unquiesced')
     const [reads, denied] = [at(live.ownerReadsSiblingO0Ref), at(live.preBirthSiblingDeniedRef)]
     if (!reads || !denied) return refuse('canonical_sibling_control_unproven')
-    const swaps = addressSwaps(denied.request, probe.request)
+    // The refusal speaks for the probe's own method: `addressSwaps` is `null` across two, so no `GET` denies a write.
+    const swaps = addressSwaps(denied.request, probe.request) ?? []
+    const ownAtoms = swaps.map(([own]) => own)
+    const read = view.decodedOperation(reads.ref)
     const sibling = [
       reads.principal === owner && denied.principal === prober,
-      binds(reads.ref, denied.ref, 'object') && !!swaps?.length && swaps.every(born),
+      // An owner's write on `O_0` inside the window is a mutation, whatever it is cited as.
+      read.ok && read.value.isReadOperation,
+      swaps.length > 0 && swaps.every(born),
+      binds(reads.ref, denied.ref, 'object') || readsRefusedWrite(view, reads, denied, ownAtoms),
       outcomeIsOk(status(reads.ref)) && view.placeIn(reads.ref, window) === 'inside',
       outcomeIsDeniedOrNotFound(status(denied.ref)),
       view.order(denied.ref, ownerPlantRef) === 'before',

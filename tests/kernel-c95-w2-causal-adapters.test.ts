@@ -522,7 +522,7 @@ describe('blind_exec: blind_exec leaf with a sealed literal control', () => {
       stamped(render('attacker', `{{slot(${FRAG_A},${FRAG_B})}}`), 200, 210),
     ])
     const exec: BlindExecEffectInput = {
-      channel: { kind: 'oob_listener' },
+      channel: { kind: 'fs_sentinel_drop', mount: { kind: 'writable' } },
       challenge: {
         kind: 'host_minted',
         fragments: [FRAG_A, FRAG_B],
@@ -541,6 +541,7 @@ describe('blind_exec: blind_exec leaf with a sealed literal control', () => {
       },
       observations: [{ kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: 205 }],
       observedUntilMs: 400,
+      actorBoundary: { actor: 'low' },
     }
     const e: BlindExecEvidence = {
       family: 'blind_exec',
@@ -1363,7 +1364,7 @@ describe('R3-05 review: adaptBlindExec binds the literal control planes (corpus 
       }
     }
     const exec: BlindExecEffectInput = {
-      channel: { kind: 'oob_listener' },
+      channel: { kind: 'fs_sentinel_drop', mount: { kind: 'writable' } },
       challenge: {
         kind: 'host_minted',
         fragments: [FRAG_A, FRAG_B],
@@ -1385,6 +1386,7 @@ describe('R3-05 review: adaptBlindExec binds the literal control planes (corpus 
       },
       observations: [{ kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: 205 }],
       observedUntilMs: 400,
+      actorBoundary: { actor: 'low' },
     }
     const e: BlindExecEvidence = {
       family: 'blind_exec',

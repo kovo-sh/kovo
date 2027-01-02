@@ -1,8 +1,5 @@
 import { closeSync, constants as fsConstants, lstatSync, openSync, readFileSync } from 'node:fs'
-import {
-  listMountedRepos,
-  type StaticWorkspaceSnapshot,
-} from '../../../static-workspace-snapshot.ts'
+import { listMountedRepos } from '../../mounted-repos.ts'
 
 const NO_FOLLOW = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0
 
@@ -30,13 +27,6 @@ export function readRepoRegularFile(path: string, maxBytes: number): string | nu
   }
 }
 
-/** Mounted repos as `owner/repo` (snapshot list when present, else the repos-dir listing without the `/repos/` mount root). */
-export function phase0MountedRepos(
-  reposDir: string | undefined,
-  snapshot: StaticWorkspaceSnapshot | undefined,
-): readonly string[] {
-  return (
-    snapshot?.mountedRepos ??
-    (reposDir ? listMountedRepos(reposDir).map(mounted => mounted.replace(/^\/repos\//, '')) : [])
-  ) // `owner/repo`
-}
+/** Mounted repos as `owner/repo`: the repos-dir listing without the `/repos/` mount root. */
+export const phase0MountedRepos = (reposDir: string): readonly string[] =>
+  listMountedRepos(reposDir).map(mounted => mounted.replace(/^\/repos\//, ''))

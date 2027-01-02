@@ -18,10 +18,9 @@
  * A tests-only machine's share of a gate (tests-only-gate.mts) is no run here: a file that fails there and passes on a pool
  * node is expected, so the gate log holds none of its output and gives it no section.
  * A file that only timed out on a host is no machine fault: `flush()` leaves it out of that host's `hostSpecific` files
- * (`timedOutFiles`, the runner's typed cause) and appends one `gate_run` row per per-host gate run that has any left.
+ * (`timedOutFiles`, the retry's own rule) and appends one `gate_run` row per per-host gate run that has any left.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { namesFailCauses, timeoutCausedFiles } from './flake-ledger-sink.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import {
   type GateNodeLike,
@@ -29,7 +28,7 @@ import {
   appendHealthRows,
   matchesNode,
 } from './gate-worker-health.mts'
-import { manifestTimeouts } from './kovo-dispatch-unrelated-flake.mts'
+import { manifestTimeouts, typedTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { type BaseRerun, failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 
 type Say = (line: string) => void
@@ -50,12 +49,10 @@ export interface HostRun {
 const SHARD_HEAD_RE = /^==== shard \S+ @ (\S+) \(exit /m
 const PLACEMENT_RE = /^GATE_PLACEMENT node=(\S+)/m
 
-/** The files `text` types as timed out: its `GATE_FILE_FAIL_CAUSE` lines, which cover every run of a file, else (a log
- *  that names no cause) the last `GATE_FILE_VERDICT` of each file; none when that manifest is corrupt. */
+/** The files `text` shows as timed out, as the cross-host retry reads them (`typedTimeoutFiles`), else (a log that names
+ *  no cause) the last `GATE_FILE_VERDICT` of each file; none when that manifest is corrupt. */
 const timedOutFiles = (text: string): ReadonlySet<string> =>
-  namesFailCauses(text)
-    ? timeoutCausedFiles(text)
-    : new Set(manifestTimeouts(text.split('\n')) ?? [])
+  typedTimeoutFiles(text) ?? new Set(manifestTimeouts(text.split('\n')) ?? [])
 
 const runOf = (node: string, sha: string, text: string): HostRun => {
   const ms = harvestGateFileMs(text)

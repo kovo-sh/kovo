@@ -84,6 +84,15 @@ describe('a group on a Mac', { concurrency: 6 }, () => {
     )
   })
 
+  test('rule 1: a tagged `.test.mjs` suite runs there too', async t => {
+    const suiteMjs = 'tests/c.test.mjs'
+    const r = macRig(t, { [suiteMjs]: PASSES })
+    assert.deepEqual([...plainDockerSuites(r.local, [r.tip()])], [[suiteMjs, ['x:1']]])
+    const end = await r.lane('landing').end
+    assert.deepEqual([end.status, end.onLinux], [0, 0], end.stderr)
+    assert.match(end.group[0]!, / suites=1 .* passed=1 /)
+  })
+
   for (const who of ['landing', 'pre-queue'] as const)
     test(`rule 2: a pass there is the pass of a ${who} check, and the log says so in one line`, async t => {
       const r = macRig(t, { [A]: PASSES, [B]: PASSES })

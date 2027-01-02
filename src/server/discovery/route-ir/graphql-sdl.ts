@@ -25,7 +25,7 @@ const SDL_EXTS: Readonly<Record<string, true>> = {
   '.graphqls': true,
   '.gql': true,
 }
-/** GraphQL SDL document path (the topology walk, the static snapshot and the SDL readers share this one predicate). */
+/** GraphQL SDL document path (the topology walk and the SDL readers share this one predicate). */
 export const isSdlSourcePath = (path: string): boolean =>
   Object.hasOwn(SDL_EXTS, extname(path).toLowerCase())
 

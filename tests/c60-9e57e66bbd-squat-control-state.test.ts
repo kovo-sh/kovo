@@ -134,7 +134,7 @@ function sequential(hops: readonly PinEx[]) {
   return evaluateTenancyHandleSquat(input)
 }
 type Verdict = ReturnType<typeof evaluateTenancyHandleSquat>
-const confirms = (v: Verdict): void => assert.equal(v.confirmed, true, v.reason)
+const staysOpen = (v: Verdict): void => assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 const unbound = (v: Verdict): void => {
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.rejectedBy, 'missing_denied_control', v.reason)
@@ -148,7 +148,7 @@ describe('tenancy_handle_squat: the denied control binds the state the probe rea
   })
   it('TP pin: a refused archive, an unrelated write and a later archive change nothing in between', () => {
     assert.equal(TP.expected.confirmed, true)
-    confirms(sequential(hopsOf(TP)))
+    staysOpen(sequential(hopsOf(TP)))
   })
   const archive = { method: 'POST', pathAndQuery: `${ITEM}/archive`, requestJson: {} }
   // The probe answers at 312 and the control is sent at 600.
@@ -185,9 +185,9 @@ describe('tenancy_handle_squat: the denied control binds the state the probe rea
   for (const [name, change] of changes)
     it(`FP: the owner ${name}`, () => unbound(sequential([...QUIET, change])))
   it('TP: the owner only reads the item in between', () => {
-    confirms(sequential([...QUIET, extra(400, { body: `{"id":773000002,"note":"${CANARY}"}` })]))
+    staysOpen(sequential([...QUIET, extra(400, { body: `{"id":773000002,"note":"${CANARY}"}` })]))
   })
-  // R3-05 review: owner traffic that never names the item leaves a real finding confirmed.
+  // R3-05 review: owner traffic that never names the item leaves the round a lead.
   const note = { method: 'POST', pathAndQuery: '/api/notes', requestJson: { memo: '50% done' } }
   const unrelated: readonly (readonly [string, Partial<PinEx>])[] = [
     ['saves a note (303)', { ...note, status: 303, body: '' }],
@@ -196,15 +196,15 @@ describe('tenancy_handle_squat: the denied control binds the state the probe rea
     ['signs out', { ...note, pathAndQuery: '/api/logout', status: 204, body: '' }],
   ]
   for (const [name, e] of unrelated)
-    it(`TP: the owner ${name} in between`, () => confirms(sequential([...QUIET, extra(400, e)])))
-  it('review pins: a bulk archive by body id rejects, an unrelated 303 write confirms', () => {
+    it(`TP: the owner ${name} in between`, () => staysOpen(sequential([...QUIET, extra(400, e)])))
+  it('review pins: a bulk archive by body id rejects, an unrelated 303 write stays open', () => {
     unbound(sequential(hopsOf(pinOf('review-bulk-body-fp'))))
-    confirms(sequential(hopsOf(pinOf('review-unrelated-write-tp'))))
+    staysOpen(sequential(hopsOf(pinOf('review-unrelated-write-tp'))))
   })
   it('TP: the owner shares the item with the prober in between, which the outsider never sees', () => {
     const requestJson = { grantee: 'member_a', role: 'viewer' }
     const share = { method: 'POST', pathAndQuery: `${ITEM}/shares`, status: 201, requestJson }
-    confirms(sequential([...QUIET, extra(400, share)]))
+    staysOpen(sequential([...QUIET, extra(400, share)]))
   })
   it('FP: the owner publishes the item between an earlier control and the probe', () => {
     const early = QUIET.map(e =>
@@ -212,7 +212,7 @@ describe('tenancy_handle_squat: the denied control binds the state the probe rea
     ).map(e => ({ ...e, hostSeq: e.hostSeq * 10 }))
     const publish = { ...archive, pathAndQuery: `${ITEM}/release`, hostSeq: 25 }
     unbound(sequential([...early, extra(250, publish)]))
-    confirms(sequential(early))
+    staysOpen(sequential(early))
   })
   it('FP: the owner deletes a pre-registered page between the probe and the control', () => {
     const page = '/api/pages/launch-page'
@@ -263,7 +263,7 @@ describe('tenancy_handle_squat: the denied control binds the state the probe rea
       }
       return evaluateTenancyHandleSquat(input)
     }
-    confirms(verdict(hops))
+    staysOpen(verdict(hops))
     unbound(verdict([...hops, extra(800, { method: 'DELETE', pathAndQuery: page })]))
   })
 })
@@ -346,8 +346,8 @@ describe('tenancy_handle_squat: the same rule through the real prove host', () =
   it('clean twin: the public item left alone stays publicly readable', async t => {
     assert.equal((await prove(t, 'public', SCRIPT)).reasonCode, 'handle_publicly_readable')
   })
-  it('TP: an item any signed-in account reads still confirms', async t => {
+  it('TP: an item any signed-in account reads still stays open', async t => {
     const out = await prove(t, 'members', SCRIPT)
-    assert.equal(out.confirmed, true, out.reasonCode ?? 'no reason')
+    assert.equal(out.reasonCode, 'effect_policy_open')
   })
 })

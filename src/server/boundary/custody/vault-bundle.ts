@@ -138,14 +138,18 @@ export interface MintedPersonaSession {
   bundle?: PersonaCredentialBundle
   /** Host credential-login capture custody (`signInCustodyManifest`): minter tuples only, never a value. */
   custodyManifest?: ObservedCustodyManifest
-  /** The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only. */
-  headerCustody?: SignInHeaderCustody
+  /**
+   * The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only.
+   * `undefined` = the sign-in qualified none.
+   */
+  headerCustody?: SignInHeaderCustody | undefined
   /**
    * Who the sign-in named, for a lab whose gateway takes the tokens of one user alone (`lab-gateway.ts`). Absent: nobody, or it
    * cannot be told, and then no token goes there.
    */
   signedInAs?: TokenHolder | undefined
-  updatedAt?: number
+  /** When the session file was written; `undefined` = not known. */
+  updatedAt?: number | undefined
   /** Live pool generation last served to a cloned worker session (runtime-only, not persisted). */
   generation?: number
 }
