@@ -533,7 +533,7 @@ class FrozenLab {
       oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
       fsSentinel: { kind: 'not_armed' },
       statementJournal: { kind: 'unavailable', reason: 'gate_copy_has_no_engine' },
-      witness: { kind: 'unavailable', reason: 'no_lab' },
+      sensorWatch: () => 'refused',
       sql: {
         kind: 'copy_rows',
         read: signal => this.#read(copy, lifetime, AbortSignal.any([signal, lifetime.signal])),
@@ -687,7 +687,7 @@ class RunLabCopies implements RunCopies {
   async fork<N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>> {
     if (need.kind === 'cold_restart_container')
       return forkRefusal(
-        'fork_engine_locality_unattested',
+        'cold_restart_unsupported',
         'The installed-copy gate owns the app container lifecycle.',
       )
     const at = this.#current()

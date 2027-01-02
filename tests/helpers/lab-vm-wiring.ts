@@ -327,17 +327,7 @@ export function registerVmWiringSuite(engine: keyof typeof LABS): void {
       const clone = await open(FRESH_STATE)
       assert.equal(clone.entropy.kind, 'template_clone', JSON.stringify(cold))
       assert.equal((await fetch(clone.origin)).status, 200, 'the app reaches its own database')
-      const { fsSentinel } = clone
-      assert.ok(fsSentinel.kind === 'guest_witness', JSON.stringify(fsSentinel))
-      const { witness } = fsSentinel
-      await witness.arm('w1', t.signal)
-      const drop = `echo benign > ${witness.witnessDir}/w1/drop`
-      const dropping = ['exec', clone.containerName, 'sh', '-c', drop]
-      await databasesOf(clone).dbExecutor.run(dropping, t.signal)
-      assert.deepEqual((await witness.fence('w1', 0, t.signal)).capture, {
-        ...{ kind: 'complete', loopbackRequests: [] },
-        dropEntries: [{ name: 'drop', bytesUtf8: 'benign\n' }],
-      })
+      assert.deepEqual(clone.fsSentinel, { kind: 'template_clone' })
       const inspect = ['inspect', '--format', '{{json .Mounts}}', clone.containerName]
       const mounts = await databasesOf(clone).dbExecutor.run(inspect, t.signal)
       for (const path of [sentinel.hostDir, sentinel.readPath, sentinel.writeDir])

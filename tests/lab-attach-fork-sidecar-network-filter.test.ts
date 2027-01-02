@@ -20,6 +20,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { freezableEngine } from './helpers/whole-inspect.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const RUN_ID = 'run-sidecar-net'
@@ -73,7 +74,7 @@ async function forkReason(
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const { docker } = engine(topology)
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

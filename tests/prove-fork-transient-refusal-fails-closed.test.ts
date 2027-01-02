@@ -89,12 +89,14 @@ const TRANSIENT = [
   'fork_mounts_unattested',
   'fork_primary_drifted',
   'template_retargeting',
+  'cold_restart_unsupported',
 ] as const
-/** The host could not attest the target's topology: no hop of a refused proof round ever runs live. */
+/** The host could not attest the target's topology, or its lab serves no such fork: no hop of a refused proof round ever runs live. */
 const UNATTESTED: ReadonlySet<ProveForkRefusal> = new Set([
   'fork_peers_unattested',
   'fork_engine_locality_unattested',
   'fork_mounts_unattested',
+  'cold_restart_unsupported',
 ])
 
 /** The live target: it logs every write; `/login` is a 2xx HTML page, `/moved/<3xx>` redirects to bob. */

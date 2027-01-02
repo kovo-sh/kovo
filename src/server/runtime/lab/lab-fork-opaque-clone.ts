@@ -34,7 +34,6 @@ import type {
   SourceKey,
 } from './lab-fork-stack-closure.ts'
 import { stackMountValue } from './lab-fork-stack-mounts.ts'
-import { witnessMountsOn } from './lab-fork-witness-mount.ts'
 import type { StackMountSource } from './lab-fork-stack-mounts.ts'
 import {
   LAB_MOUNT_CLONE_ROOT,
@@ -223,9 +222,8 @@ function cloneRunArgs(input: {
   /** The `--label` argv that names the run and its owner. */
   readonly labels: readonly string[]
   readonly env: NodeJS.ProcessEnv
-  readonly endpoint: ForkIo['pod']['endpoint']
 }): string[] {
-  const { sibling, endpoint } = input
+  const { sibling } = input
   const { launch, user, image, inheritedLabels } = sibling
   const sources = sourcesFor(input.sources, user)
   const limits = mirrorContainerQuotas(launch.quotas, input.env)
@@ -242,7 +240,6 @@ function cloneRunArgs(input: {
     ...inheritedLabels.flatMap(key => ['--label', `${key}=`]),
     ...input.labels,
     ...sibling.mounts.flatMap(mount => ['--mount', forkMountValue(sources, mount)]),
-    ...witnessMountsOn(endpoint, sibling.mounts).flatMap(value => ['--mount', value]),
     ...launch.tmpfs.flatMap(({ target, options }) => ['--tmpfs', `${target}:${options.join(',')}`]),
     ...Object.entries(launch.env).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
     ...(launch.workdir === '' ? [] : ['--workdir', launch.workdir]),
@@ -274,7 +271,7 @@ export async function startOpaqueSiblingClones(
 ): Promise<StartedSiblingClones> {
   const { siblings, bridges, sources, helperImage: probeImage, env, signal } = input
   const { groups, ofPrimary } = byNetns(siblings)
-  const { docker, endpoint } = io.pod
+  const { docker } = io.pod
   const { runId } = ledger
   const labels = labVolumeCloneLabels(runId, {
     [LAB_LABELS.role]: 'fork',
@@ -288,7 +285,7 @@ export async function startOpaqueSiblingClones(
     further: readonly BridgeEndpoint[],
   ): Promise<string> => {
     const name = `kovo-lab-opaque-${randomBytes(6).toString('hex')}`
-    const argv = cloneRunArgs({ name, netns, sibling, sources, labels, env, endpoint })
+    const argv = cloneRunArgs({ name, netns, sibling, sources, labels, env })
     io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
     ledger.created.push({ kind: 'container', name })
     await runOnBridges(docker, argv, { name, further }, signal)

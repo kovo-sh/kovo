@@ -69,6 +69,7 @@ import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 import { readLabRunRecord } from './helpers/lab-run-record.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -311,7 +312,7 @@ async function routerHarness(
     healthTimeoutMs: 3_000,
   }
   const router = hostBootedForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker,
     exec: {

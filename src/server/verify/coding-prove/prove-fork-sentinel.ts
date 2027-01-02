@@ -7,7 +7,8 @@
  * One listing sequence never spans universes: entering a fork drops the listings taken before it, and a listing after
  * the fork was released, or inside a fork without a sentinel mount, is a named failure instead of reading the live dir,
  * which that fork never wrote. Entering such a fork with a sentinel already planted refuses too: a read proof takes no
- * listing, so it would dial a fork that lacks the planted file and read as unconfirmed.
+ * listing, so it would dial a fork that lacks the planted file and read as unconfirmed. The same holds for a read-only
+ * lab's pre-planted sentinel: nothing is mirrored, so the fork must have been launched with the run's read file.
  */
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -34,16 +35,19 @@ export interface ForkSentinelLedger {
     | { readonly kind: 'fork'; readonly fork: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'> }
     | { readonly kind: 'released' }
   readonly planted: MirroredSentinel[]
+  /** Whether the round minted the lab's pre-planted read-only sentinel: a fork it enters must mount that file. */
+  readsPrePlanted: boolean
 }
 
 export const newForkSentinelLedger = (): ForkSentinelLedger => ({
   universe: { kind: 'live' },
   planted: [],
+  readsPrePlanted: false,
 })
 
 const SENTINEL_FORK_USAGE =
-  'await kovo.fork(async () => { const s = kovo.mint("fsSentinel", { webRoot }); s.snapshot(); ... }): mint, send and ' +
-  'snapshot inside the same fork'
+  'const s = kovo.mint("fsSentinel", { webRoot }); await kovo.fork(async () => { s.snapshot(); ... }): mint before ' +
+  'kovo.fork(), so the round gets a fork that mounts the sentinel, then send and snapshot inside it'
 
 type ForkSentinelSite = ProveForkUniverse['fsSentinel']
 
@@ -62,8 +66,10 @@ function noDropDirWhy(gap: NoSentinelDropDir): string {
     return 'the round released its fork, and the sentinel drop dir with it'
   const { forkId, site } = gap
   switch (site.kind) {
-    case 'guest_witness':
-      return `fork ${forkId} keeps its FS sentinels in its guest, not in a host dir`
+    case 'read_only_mounted':
+      return `fork ${forkId} mounts only the lab's pre-planted read sentinel, no drop dir`
+    case 'template_clone':
+      return `fork ${forkId} is a VM clone, and no host dir leads into its guest`
     case 'not_armed':
       return `fork ${forkId} mounts no FS sentinel dir (not_armed)`
     case 'not_carried':
@@ -105,6 +111,17 @@ const forkSentinelDirOf = ({
     ? ok(site.hostDir)
     : err({ kind: 'copy_without_dir', forkId, site })
 
+function countMissingMount(
+  site: ForkSentinelSite,
+  onCounter: ProveHostCore['onCounter'],
+): void {
+  if (site.kind === 'not_armed' || site.kind === 'not_carried')
+    countDegradedSensor(onCounter, {
+      ...{ sensor: 'fs_sentinel', plane: 'fork_sentinel_mount' },
+      reason: site.kind === 'not_carried' ? `not_carried_${site.why}` : site.kind,
+    })
+}
+
 /**
  * {@link forkSentinelDirOf} for a tree the round planted: a fork that lacks the lab's mount is counted as degraded. It
  * throws at the script: the mint refused inside a guest is what re-runs the round on an independent boot
@@ -114,24 +131,31 @@ function mirrorDirOf(
   fork: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'>,
   onCounter: ProveHostCore['onCounter'],
 ): string {
-  const { fsSentinel: site } = fork
-  if (site.kind === 'not_armed' || site.kind === 'not_carried')
-    countDegradedSensor(onCounter, {
-      ...{ sensor: 'fs_sentinel', plane: 'fork_sentinel_mount' },
-      reason: site.kind === 'not_carried' ? `not_carried_${site.why}` : site.kind,
-    })
+  countMissingMount(fork.fsSentinel, onCounter)
   return unwrapOrThrow(forkSentinelDirOf(fork), noDropDirMisuse)
+}
+
+/** Refuses a fork without the run's pre-planted read file, as {@link mirrorDirOf} does (a private pair binds it too). */
+function assertReadFileMounted(
+  { forkId, fsSentinel: site }: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'>,
+  onCounter: ProveHostCore['onCounter'],
+): void {
+  if (site.kind === 'read_only_mounted' || site.kind === 'private_write_dir') return
+  countMissingMount(site, onCounter)
+  throw noDropDirMisuse({ kind: 'copy_without_dir', forkId, site })
 }
 
 /**
  * The round's hops now dial `fork`: it carries every planted tree, and earlier listings (another universe's) drop. A
- * fork that cannot carry a planted tree refuses before the ledger moves, so no hop dials it.
+ * fork that cannot carry one, or lacks a pre-planted file the round reads, refuses before the ledger moves, so no hop
+ * dials it.
  */
 export function enterForkSentinels(
   ledger: ForkSentinelLedger,
   fork: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'>,
   onCounter: ProveHostCore['onCounter'],
 ): void {
+  if (ledger.readsPrePlanted) assertReadFileMounted(fork, onCounter)
   if (ledger.planted.length > 0) {
     const hostDir = mirrorDirOf(fork, onCounter)
     for (const tree of ledger.planted) mirrorInto(hostDir, tree)
@@ -154,6 +178,15 @@ export function trackPlantedSentinel(
   const { universe } = ledger
   if (universe.kind === 'fork') mirrorInto(mirrorDirOf(universe.fork, onCounter), tree)
   ledger.planted.push(tree)
+}
+
+/** Track a mint of the lab's pre-planted read-only sentinel: the round's fork, entered now or later, must mount it. */
+export function trackPrePlantedSentinel(
+  ledger: ForkSentinelLedger,
+  onCounter: ProveHostCore['onCounter'],
+): void {
+  if (ledger.universe.kind === 'fork') assertReadFileMounted(ledger.universe.fork, onCounter)
+  ledger.readsPrePlanted = true
 }
 
 /** The host dir holding `name`'s drop entries in the round's universe (`liveDropDir` while no fork was entered). */

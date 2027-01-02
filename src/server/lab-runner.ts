@@ -266,7 +266,8 @@ export class LabRunner extends LabRunnerBase {
     ...hostForkIo({ docker: this.docker, exec: this.forkExec, supervisor: this.supervisor }), s0: this.s0,
     snapshots: HOST_FORK_SNAPSHOTS({ sinkholeIpFor: id => this.wireSensors.sinkholeIpFor(this.labOf(id)), extServices: this.extServices }),
     relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
-    watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
+    watchForkSensors: (runId, containers, signal) =>
+      this.extServices.watchFork(runId, containers, signal),
   }
   private readonly forks: BootedLabForks = bootedLabForks({
     ...this.forkDeps,

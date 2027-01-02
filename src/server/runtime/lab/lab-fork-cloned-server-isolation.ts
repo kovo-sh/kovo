@@ -51,7 +51,6 @@ import {
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
-import { witnessMountsOn } from './lab-fork-witness-mount.ts'
 import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
@@ -150,7 +149,6 @@ function clonedServerRunArgs(
     ...['--read-only', ...tmpfs, ...labelArgs(io, input.runId, adapter.names.cloneRole)],
     ...LOGGED,
     ...['--mount', dataCloneMount(input.volume, spec.dataMount, layout)],
-    ...witnessMountsOn(io.pod.endpoint, [{ target: spec.dataMount }]).flatMap(v => ['--mount', v]),
     ...['--entrypoint', entrypoint, '--', spec.image, ...args],
   ]
 }

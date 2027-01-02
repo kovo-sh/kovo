@@ -38,6 +38,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostVolumes } from './helpers/host-volumes.ts'
 import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { unwatchedForks } from './helpers/fork-sensor-watch.ts'
 
 const RUN = 'run-fork-a'
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
@@ -236,13 +237,14 @@ async function bootedHarness(
   /** Every fork app container the router joined to the run's sensors, and whether its release ran (`E5`). */
   const watches: { container: string; reapedFirst: boolean | null }[] = []
   const router = hostBootedForks({
-    watchForkSensors: async (runId, container) => {
+    watchForkSensors: async (runId, [container]) => {
       assert.equal(runId, RUN)
       const watch = { container, reapedFirst: null as boolean | null }
       watches.push(watch)
-      return async () => {
+      const release = async () => {
         watch.reapedFirst = reaped(container)
       }
+      return { kind: 'watched', release }
     },
     s0: new S0Ledger(),
     docker,
@@ -626,7 +628,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     ownerPid: process.pid,
   })
   const router = hostAttachForks({
-    watchForkSensors: async () => async () => undefined,
+    watchForkSensors: unwatchedForks,
     s0: new S0Ledger(),
     docker: engine.docker,
     exec: engine.exec,

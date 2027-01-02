@@ -22,10 +22,6 @@ import {
   VM_GUEST_IO_TIMEOUT_MS,
 } from '../../../core/budgets/run-safety-budgets-lab.ts'
 import type { TeardownHost } from '../../../core/fx/run-scope.ts'
-import type {
-  RawWitnessCapture,
-  VmGuestWitnessOp,
-} from '../../../core/ports/guest-witness-ports.ts'
 import { listenDisposableStream } from '../../disposable-handles.ts'
 import { ENGINE_ENDPOINT } from '../lab-cgroup-resolver.ts'
 import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'
@@ -62,7 +58,6 @@ type VmGuestOperation =
   | ({ readonly op: 'app_route' } & VmGuestAppRoute)
   | ({ readonly op: 'peer_route' } & VmGuestPeerRoute)
   | { readonly op: 'docker_forward' }
-  | (VmGuestWitnessOp & { readonly generationId: string })
 
 const helloSchema = z.strictObject({ v: z.literal(2), challenge: z.hex().min(32) })
 const MAC_BYTES = 32
@@ -70,21 +65,6 @@ const nanoseconds = z.coerce.bigint().positive()
 const clockReply = z.strictObject({ ok: z.literal(true), realtimeNs: nanoseconds })
 const generationReply = z.strictObject({ ok: z.literal(true), generationId: z.guid() })
 const acceptedReply = z.strictObject({ ok: z.literal(true) })
-const fenceReply = z.strictObject({
-  ok: z.literal(true),
-  nextSeq: z.number().int().nonnegative(),
-  capture: z.discriminatedUnion('kind', [
-    z.strictObject({
-      kind: z.literal('complete'),
-      dropEntries: z.array(z.strictObject({ name: z.string(), bytesUtf8: z.string() })),
-      loopbackRequests: z.array(z.strictObject({ target: z.string(), bodyUtf8: z.string() })),
-    }),
-    z.strictObject({
-      kind: z.literal('truncated'),
-      reason: z.enum(['entry_ceiling', 'oversized', 'non_regular', 'non_utf8', 'fence_failed']),
-    }),
-  ]),
-})
 
 /** The MAC both sides compute: JSON framing keeps the parts unambiguous. */
 export function vmGuestMac(
@@ -246,31 +226,6 @@ export async function routeVmGuestPeer(
 ): Promise<void> {
   const operation = { op: 'peer_route', pid, port, relayIp, relayPort } as const
   await ask(target, operation, acceptedReply, signal)
-}
-
-/** A clone's agent, and the generation id its guest reported after the restore: it refuses a witness operation of another. */
-export interface VmGuestWitnessTarget {
-  readonly agent: VmGuestAgentTarget
-  readonly generationId: string
-}
-
-/** Arm a witness directory, or plant a sentinel; rejects when the guest did not do all of it. */
-export async function prepareVmGuestWitness(
-  { agent, generationId }: VmGuestWitnessTarget,
-  operation: Extract<VmGuestWitnessOp, { readonly op: 'witness_arm' | 'sentinel_plant' }>,
-  signal: AbortSignal,
-): Promise<void> {
-  await ask(agent, { ...operation, generationId }, acceptedReply, signal)
-}
-
-/** What one armed directory holds after `sinceSeq`. */
-export async function fenceVmGuestWitness(
-  { agent, generationId }: VmGuestWitnessTarget,
-  operation: Extract<VmGuestWitnessOp, { readonly op: 'witness_fence' }>,
-  signal: AbortSignal,
-): Promise<{ readonly nextSeq: number; readonly capture: RawWitnessCapture }> {
-  const { nextSeq, capture } = await ask(agent, { ...operation, generationId }, fenceReply, signal)
-  return { nextSeq, capture }
 }
 
 /**

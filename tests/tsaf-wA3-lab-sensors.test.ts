@@ -150,7 +150,7 @@ describe('fork cgroup watch', () => {
           attachDbWireJournal: () => () => {},
         },
       )
-      await assert.rejects(sensors.watchFork('fork-app', launch.signal), /launch aborted/)
+      await assert.rejects(sensors.watchFork(['fork-app'], launch.signal), /launch aborted/)
       await until(() => daemon.requests.some(r => r.op === 'watch_remove'))
       // The fence answers after the `watch_remove` ack, so the release has settled.
       assert.deepEqual(await sensors.fence(t.signal), { kind: 'drained' })

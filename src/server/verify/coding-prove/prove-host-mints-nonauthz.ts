@@ -33,6 +33,7 @@ import {
   type NoSentinelDropDir,
   sentinelDropDirOf,
   trackPlantedSentinel,
+  trackPrePlantedSentinel,
   writeSentinelTree,
 } from './prove-fork-sentinel.ts'
 import type { JarTakeoverOutcome } from './prove-auth-jar-takeover.ts'
@@ -284,6 +285,7 @@ function readOnlyFsSentinel(
   const handle = mintHandle(mount.readSecret)
   state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: mount.readSecret })
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: mount.readSecret })
+  trackPrePlantedSentinel(state.fork.sentinels, core.onCounter)
   const rec: FsSentinelRecord = {
     ...{ access: 'pre_planted_read_only', hostSecretPath: join(mount.hostDir, 'read') },
     ...{ secret: mount.readSecret, nonce: '', webRoot, hostDropDir: '', mountedName: null },
