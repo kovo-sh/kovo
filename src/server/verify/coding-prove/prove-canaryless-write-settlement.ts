@@ -339,9 +339,9 @@ function unarmedWrite(
 ): RoundExecutionResult {
   core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
   const hint =
-    `Host structural_block, not a verdict on the target: host custody could not arm the canary-less causal write: ${reason}. ` +
-    'Retrying the same script shape will not arm the DB/entity bracket: supply the arm this reason names, or pivot to ' +
-    'another route or oracle.'
+    'Host structural_block, not a verdict on the target. Retrying the same script shape will not arm the DB/entity ' +
+    'bracket: supply the arm the reason below names, or pivot to another route or oracle. ' +
+    `Host custody could not arm the canary-less causal write: ${reason}.`
   const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
   const facts = causalTransitionGapOf(state.exchanges, probe, reason)
   return withRejectFacts(rejected, facts)
