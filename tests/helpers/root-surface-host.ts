@@ -45,6 +45,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
     unprovedHeaderContractCount: 0,
     unprovedCrossSiteCount: 0,
     unprovedProtocolStateCount: 0,
+    unprovedDisclosureCount: 0,
     untriedInputExecutionWritesCount: 0,
     untriedHeaderContractWritesCount: 0,
     unplacedGraphqlCount: 0,

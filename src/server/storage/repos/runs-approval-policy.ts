@@ -4,6 +4,7 @@
  */
 import { eq } from 'drizzle-orm'
 import { assetOriginForProject, isLabProject, type Candidate } from '../../../domain.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
@@ -37,7 +38,7 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
         this.session.event(
           currentRun.id,
           'asset.candidate',
-          `Worker suggested candidate host ${origin} (unapproved until scope approval).`,
+          hiddenText`Worker suggested candidate host ${hideSecrets(origin, [])} (unapproved until scope approval).`,
           {
             id: asset.id,
             origin: asset.origin,
@@ -162,7 +163,7 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
         this.session.event(
           withCand.id,
           'asset.auto_admitted',
-          `Auto-admitted host ${cand.origin} at scope revision ${nextScopeRevision}.`,
+          hiddenText`Auto-admitted host ${hideSecrets(cand.origin, [])} at scope revision ${nextScopeRevision}.`,
           {
             id: cand.id,
             origin: cand.origin,

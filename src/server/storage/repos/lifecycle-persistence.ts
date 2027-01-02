@@ -14,8 +14,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { RunStatus } from '../../../domain.ts'
 import { assertNever, isCanonicalRunStatus, isTerminalRunStatus } from '../../run-status.ts'
 import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { OnWorker } from '../assignment-machine.ts'
-import type { Run } from '../store-session.ts'
+import type { DbSession, Run } from '../store-session.ts'
 
 // ============================================================================
 // Co-Transitions on Persisted Run Status Changes
@@ -38,7 +39,7 @@ export interface RunCoTransitionContext {
   client: DatabaseSync
   /** Tells every worker of the run that is not over; one that ends by it gets `outcome`. */
   sendWorkers: (runId: string, event: OnWorker, outcome: string) => WorkerChanges
-  event: (runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) => void
+  event: DbSession['event']
   /** Ends every step of the run that still waits for the model. Returns how many there were. */
   endSteps: (runId: string) => number
 }
@@ -82,7 +83,9 @@ export function applyRunStatusCoTransitions(
     runId: run.id,
     entityId: run.id,
     onWarning: w => {
-      ctx.event(run.id, 'lifecycle.transition_warning', `Illegal run transition ${w.from} -> ${w.to}.`, {
+      const from = hideSecrets(w.from, [])
+      const to = hideSecrets(w.to, [])
+      ctx.event(run.id, 'lifecycle.transition_warning', hiddenText`Illegal run transition ${from} -> ${to}.`, {
         entity: w.entity,
         from: w.from,
         to: w.to,

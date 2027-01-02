@@ -386,6 +386,7 @@ describe('source-declared query-parameter branches', () => {
 
 describe('a verdict retires its own proof family only', () => {
   const OP = 'GET /items/:id'
+  const EVERY = ['authz', 'input_execution', 'header_contract', 'disclosure']
 
   it('a rejected header / redirect proof leaves access control and input execution open', t => {
     const s = surface(t)
@@ -394,7 +395,7 @@ describe('a verdict retires its own proof family only', () => {
     s.reject('/items/7', 'header_contract')
     assert.deepEqual(s.openSource(), [OP])
     assert.deepEqual(s.openServed(), [OP])
-    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'input_execution']]])
+    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'input_execution', 'disclosure']]])
   })
 
   it('access control and input execution each retire on their own verdict', t => {
@@ -402,23 +403,21 @@ describe('a verdict retires its own proof family only', () => {
     s.register(OP)
     s.send('/items/7')
     declareClosedSchema(s.ledger, A, 'GET /items/7')
-    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'input_execution', 'header_contract']]])
+    assert.deepEqual(s.outstanding(), [[OP, EVERY]])
     s.reject('/items/7', 'xss_stored')
-    assert.deepEqual(
-      s.outstanding(),
-      [[OP, ['authz', 'input_execution', 'header_contract']]],
-      'another input sink is still untried',
-    )
+    assert.deepEqual(s.outstanding(), [[OP, EVERY]], 'another input sink is still untried')
     const confirmed = s.ledger.recordProve({
       ...{ origin: A, method: 'GET', path: '/items/7', oracle: 'xss_stored', persona: 'anonymous' },
       ...{ attestedOwners: [], wireObservedServedIdParams: [], ...closingVerdictOf('xss_stored') },
     })
     assert.equal(confirmed.kind, 'recorded')
     assert.deepEqual(s.openSource(), [OP], 'a script-execution verdict says nothing about access')
-    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'header_contract']]])
+    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'header_contract', 'disclosure']]])
     s.reject('/items/7')
     assert.deepEqual([s.openSource(), s.openServed()], [[], []])
     s.reject('/items/7', 'header_contract')
+    assert.deepEqual(s.outstanding(), [[OP, ['disclosure']]])
+    s.reject('/items/7', 'sensitive_disclosure')
     assert.deepEqual(s.outstanding(), [])
   })
 
@@ -428,6 +427,6 @@ describe('a verdict retires its own proof family only', () => {
     s.send('/items/7')
     s.reject('/items/7')
     assert.deepEqual([s.openSource(), s.openServed()], [[], []])
-    assert.deepEqual(s.outstanding(), [[OP, ['input_execution', 'header_contract']]])
+    assert.deepEqual(s.outstanding(), [[OP, ['input_execution', 'header_contract', 'disclosure']]])
   })
 })

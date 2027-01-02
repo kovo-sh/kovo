@@ -153,7 +153,8 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     const second = renderRootFooterDelta(h.segments(), first.state)
     const third = renderRootFooterDelta(h.segments(), second.state)
     const left = 'left=$1.00 (100%) / none active_children=0'
-    const proofs = 'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1'
+    const proofs =
+      'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 unproved_disclosure=1'
     const standing =
       `${left} unsent_mutating_ops=1 idle_worker_slots=0 probed_unserved_ops=1 ` +
       `open_work(unsent_mutating_ops=1 ${proofs})`

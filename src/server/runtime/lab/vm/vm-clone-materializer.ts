@@ -263,7 +263,7 @@ async function restore(
 ): Promise<PausedClone> {
   const templateCheck = timing.lap()
   const { ports, template, forkId, target, signal } = input
-  const vmId = textOf(forkId) // what names its VM in the lab's record, to its relays and to its engine
+  const vmId = textOf(forkId) // what names its VM in the lab's record and to its engine
   const { host } = ports
   const { guest, identity } = template
   const files = templateFiles(template.dir)
@@ -273,7 +273,8 @@ async function restore(
   const overlayDisk = join(overlayDir, 'disk.qcow2')
   await createOverlayDisk(host.qemuImg, { path: overlayDisk, backing: files.disk }, signal)
   const overlay = timing.lap()
-  const relays = await ports.openRelays({ vmId, socketBaseDir, overlayDir })
+  const asked = { vm: { kind: 'copy', forkId }, socketBaseDir, overlayDir } as const
+  const relays = await ports.openRelays(asked)
   // `launchVm` registers the end of the VM's processes after this, so they are gone before their sockets are.
   scope.defer(() => relays.close())
   const relaysMs = timing.lap()

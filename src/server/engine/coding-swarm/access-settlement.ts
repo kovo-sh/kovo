@@ -50,16 +50,25 @@ export const answeredFamiliesOf = ({ oracle, verdict }: SurfaceProof): readonly 
 }
 
 /**
- * Whether a `policy_sealed` round settles access control for its subject: the host sealed an effect of it on any
- * access-control claim, or named no claim (an older row), and the review has not dropped it. The policy review decides that
- * effect, whatever claim names it.
+ * Whether a `policy_sealed` round settles who may reach the operation (`authz`) for its subject: the host sealed an effect of
+ * it on any such claim, or named no claim (an older row), and the review has not dropped it. The policy review decides that
+ * effect, whatever claim names it. It says nothing of `disclosure` ({@link sealsDisclosure}).
  */
 export function sealsAccess(sealed: SealedClaims): boolean {
+  return sealsFamily(sealed, 'authz')
+}
+
+/** Whether the host sealed a disclosure claim of the round by name. An older row that names none leaves it owed. */
+export function sealsDisclosure(sealed: SealedClaims): boolean {
+  return sealsFamily(sealed, 'disclosure')
+}
+
+function sealsFamily(sealed: SealedClaims, family: 'authz' | 'disclosure'): boolean {
   switch (sealed.kind) {
     case 'named':
-      return sealed.claims.flatMap(proofFamiliesOf).includes('authz')
+      return sealed.claims.flatMap(proofFamiliesOf).includes(family)
     case 'unnamed':
-      return true
+      return family === 'authz'
     case 'dropped':
       return false
     default:

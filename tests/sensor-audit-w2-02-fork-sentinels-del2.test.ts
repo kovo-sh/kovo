@@ -27,7 +27,7 @@ import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
-import { flagValues } from './helpers/pg-fork-server-engine.ts'
+import { flagValues, idOf } from './helpers/pg-fork-server-engine.ts'
 
 const linux = process.platform === 'linux'
 const BOOT = { kind: 'independent_boot', why: 'host_bound_sensor_or_fs_sentinel' } as const
@@ -45,9 +45,9 @@ async function collector(t: TestContext, unmapped: (container: string) => boolea
   t.after(() => sensors.close())
   const watched: string[][] = []
   const lab: LabSensors = {
-    watchForkSensors: (_runId, containers, signal) => {
-      watched.push([...containers])
-      return sensors.watchFork(containers, signal)
+    watchForkSensors: (copy, signal) => {
+      watched.push([...copy.containers])
+      return sensors.watchFork(copy.containers, signal)
     },
     ...{ journal, execObserver: sensors },
   }
@@ -68,7 +68,7 @@ describe(
         assert.ok(out.kind === 'forked', JSON.stringify(out))
         const [containers = []] = watched
         assert.equal(containers.length, 2, 'the app and the clone of the worker')
-        assert.equal(containers[0], out.fork.containerName)
+        assert.equal(containers[0], idOf(out.fork.containerName), 'the app by its full id, first')
         assert.notEqual(containers[1], containers[0])
         assert.equal(out.fork.sensorWatch(), sibling === 'mapped' ? 'watched' : 'refused')
         await out.fork.dispose()

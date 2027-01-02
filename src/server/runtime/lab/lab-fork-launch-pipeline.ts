@@ -19,13 +19,11 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { isErr, ok } from '../../core/fx/result.ts'
 import type { Result } from '../../core/fx/result.ts'
-import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
-import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
 import { createLabDbExecutor } from './db-plant-read-session.ts'
 import { waitForForkHealthOrExit, type AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
 import { quotasOnEngine } from './lab-engine-cpus.ts'
-import { bindForkColdRestart } from './lab-fork-cold-restart.ts'
+import { CopyWatch, bindForkColdRestart } from './lab-fork-cold-restart.ts'
 import { checkUniverseTupleAligned } from './lab-fork-contracts.ts'
 import {
   forkVolumeIo,
@@ -33,7 +31,7 @@ import {
   startForkIsolation,
   stopForkIsolation,
 } from './lab-fork-cloned-server.ts'
-import type { ForkIo, ForkIsolation, ForkLedger } from './lab-fork-cloned-server.ts'
+import type { ForkIsolation, ForkLedger } from './lab-fork-cloned-server.ts'
 import type {
   BoundForkSql,
   ForkDbExecutor,
@@ -68,6 +66,7 @@ import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { backendOf } from './lab-fork-run-s0.ts'
 import type { RunS0 } from './lab-fork-run-s0.ts'
 import type { LiveContainerId } from './lab-fork-stack-closure.ts'
+import { LaunchedCopy } from './lab-launched-copy.ts'
 import type { ForkSqlState, LabForkBackend } from './lab-s0-universe.ts'
 import { checkoutFaultOf, forkRefusal } from './lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -264,23 +263,20 @@ async function runLaunchStages(
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
   const own = [containerName, ...clonesIn(whole)]
   const { entropy, oobPeers, coldRestart, sensorWatch } = await timed('attest', async () => {
-    const { entropy, containerId } = await readLaunchedForkBoot(pod, containerName, signal)
-    const senders = { mode, peers, containerName, siblings: whole.siblings }
+    const siblings = whole.siblings.map(({ container }) => container)
+    const started = { runId, forkId, containerName, siblings }
+    const { copy, entropy } = await LaunchedCopy.read(pod, started, signal)
+    const senders = { mode, peers, containerName: copy.app.name, siblings: whole.siblings }
     const oobPeers = await attestForkOobPeers(pod, senders, signal)
     launch.sampleRss(own)
-    const siblingNames = whole.siblings.map(({ container }) => container)
-    let watch = await deps.watchForkSensors(runId, [containerName, ...siblingNames], signal)
+    const watch = await CopyWatch.start(deps.watchForkSensors, copy, signal)
     const coldRestart = bindForkColdRestart(
       {
-        ...{ docker, containerId, forkId, isolation, siblings: s0.siblings },
+        ...{ docker, containerId: copy.app.id, forkId, isolation, siblings: s0.siblings },
         ...{ proxyDir: binding.proxyDir, port, health },
       },
       lifetime,
-      async signal => {
-        watch = await deps.watchForkSensors(runId, [containerId, ...siblingNames], signal)
-        return watch.release
-      },
-      watch.release,
+      watch,
     )
     return { entropy, oobPeers, coldRestart, sensorWatch: () => watch.kind }
   })
@@ -300,30 +296,6 @@ async function runLaunchStages(
   const vitality = (s: AbortSignal) => readForkVitality(docker, [...own, binding.proxyContainer], s)
   return ok({ kind: 'launched', lease: { universe, readmit, vitality, lifetime } })
 }
-
-/** The boot of a launched fork's app container, as the host's engine reports it. */
-async function readLaunchedForkBoot(
-  { endpoint, docker }: ForkIo['pod'],
-  container: string,
-  signal: AbortSignal,
-) {
-  if (endpoint.kind !== 'host')
-    throw new Error(
-      `lab fork: ${container} runs on a guest's engine, so its boot is no independent one`,
-    )
-  const argv = ['inspect', '--type', 'container', '--format', LAUNCHED_FORK_FORMAT, container]
-  assertSandboxRuleArgv(argv, 'lab')
-  const [containerId, startedAt] = JSON.parse(await docker(argv, signal)) as unknown[]
-  if (!isFullContainerId(containerId))
-    throw new Error(`lab fork: the engine named no full container ID for ${container}`)
-  const entropy = independentBootOf(
-    { engine: endpoint, containerId, startedAt },
-    'restartable_container',
-  )
-  return { containerId, entropy }
-}
-
-export const LAUNCHED_FORK_FORMAT = '[{{json .ID}},{{json .State.StartedAt}}]'
 
 /** The databases of a fork all of whose containers run, each in the one that stands in for its live container. */
 export function forkSqlOf(

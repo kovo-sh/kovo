@@ -80,7 +80,7 @@ test('one engine run delivers the live route count and the file holding the path
   const served = ['/openapi.json', '/ctx/api/items', '/ctx/api/items/:id', '/ctx/api/users']
     .map(
       path =>
-        `GET ${path} (authz,input_execution,header_contract) ` +
+        `GET ${path} (authz,input_execution,header_contract,disclosure) ` +
         'coverage=single_persona_2xx served=bob untested=anonymous proves=0',
     )
     .join('; ')

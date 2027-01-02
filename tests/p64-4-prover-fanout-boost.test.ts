@@ -196,7 +196,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       servedOwners: [{ prober: 'ada', owner: { kind: 'unattested' } }],
       outstandingProofFamilies: ['authz'],
       untriedProofFamilies: ['authz'],
-      params: { kind: 'undeclared' },
+      params: { kind: 'undeclared', sentCount: 0, unreadRequests: 0 },
       ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },
       untestedPersonas: [],
     }
@@ -205,7 +205,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       ...{ unsentForms: [], wireAnomalies: [], getOnlyPaths: [], unplacedGraphql: [] },
       ...{ dirs: null, tracedSinks: [] },
       rankOf: () => null,
-      paramsOf: () => ({ kind: 'undeclared' }),
+      paramsOf: () => ({ kind: 'undeclared', sentCount: 0, unreadRequests: 0 }),
     })
     assert.equal(
       renderFrontierItem(item!, { kind: 'open' }),
