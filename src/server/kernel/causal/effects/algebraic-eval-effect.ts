@@ -19,9 +19,9 @@
  *  - the ported compute-expr guards: added code syntax, operands outside the expression, bare operands in other
  *    requests, stale cross-talk, a render request carrying the expression, an answer in the baseline, and the
  *    privileged-only witness ({@link privilegedOnlyWitness}: a privileged actor's arithmetic counts only when the
- *    declared lower tier's later verbatim replay solved the challenge on the challenge's own outcome plane, or its store
- *    of a fresh challenge was evaluated ({@link lowerStoreEvaluates}); any other answer (a `200` that only echoes or
- *    stores the text included), or a failed replay, leaves authoring as the privileged feature);
+ *    declared lower tier's later verbatim replay solved the challenge in a served body or on the challenge's own outcome
+ *    plane, or its store of a fresh challenge was evaluated ({@link lowerStoreEvaluates}); any other answer (a `200`
+ *    that only echoes or stores the text included), or a failed replay, leaves authoring as the privileged feature);
  *  - C-30: a decimal answer is read plain or in one closed digit grouping ({@link NumericMatch}: `1,234,567`), and
  *    SYMMETRICALLY: every veto (a request or control echo, a twin, a baseline, cross-talk) reads the same spellings the
  *    credit does, so a pre-formatted answer the request already carried never confirms;
@@ -439,10 +439,11 @@ function samePlane(a: EvalArm, b: EvalArm): boolean {
     x.kind === y.kind && ('status' in x ? x.status : null) === ('status' in y ? y.status : null)
   )
 }
+const servedOk = (a: EvalArm): boolean =>
+  a.response.kind === 'whole' && a.response.outcome.kind === 'ok'
 /** A non-2xx plane shows the inert slot value verbatim (a `2xx` body needs no echo). */
 const inertlyShown = (a: EvalArm, value: string): boolean =>
-  (a.response.kind === 'whole' && a.response.outcome.kind === 'ok') ||
-  creditPlanes(a).some(p => p.includes(value))
+  servedOk(a) || creditPlanes(a).some(p => p.includes(value))
 const carries = (a: EvalArm, needle: string): boolean => planes(a).some(p => p.includes(needle))
 /** The request's route + non-slot leaves (canonical) and its single slot leaf value, or `null` (not one slot leaf). */
 function slotted(
@@ -638,9 +639,10 @@ const lowerStoreEvaluates = (
 
 /**
  * A privileged actor's arithmetic that no lower tier is shown to reach. Reachability is positive: the lower tier's later
- * verbatim replay of a challenge request must solve that challenge on the challenge's own outcome plane (a shared `302` /
- * `404` route evaluates for it too). A store of its `own` challenge that is only accepted or redirected says nothing by
- * itself ({@link lowerStoreEvaluates}). Any other answer, and a replay that is not later or not verbatim, rejects.
+ * verbatim replay of a challenge request must solve that challenge in a served (`2xx`) body or on the challenge's own
+ * outcome plane (a shared `302` / `404` route evaluates for it too). A store of its `own` challenge that is only accepted
+ * or redirected says nothing by itself ({@link lowerStoreEvaluates}). Any other answer, and a replay that is not later or
+ * not verbatim, rejects.
  */
 function privilegedOnlyWitness(
   b: EvalActorBoundary,
@@ -667,7 +669,7 @@ function privilegedOnlyWitness(
           r.rest === c.rest &&
           r.value === c.value &&
           nsBefore(obsArm(j.ch.delivery), lower.arm) &&
-          samePlane(obsArm(j.ch.delivery), lower.arm) &&
+          (servedOk(lower.arm) || samePlane(obsArm(j.ch.delivery), lower.arm)) &&
           solves(lower.arm, j)
         )
       })

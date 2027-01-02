@@ -29,8 +29,9 @@
  *      keeps it whole, yet lets no predicate, `UNION` or subquery through;
  *  U3. the application's own token before `S` opens a scalar-VALUE position (`=`, `LIMIT`, `IN (`, `ORDER BY`, ...), never
  *      a predicate, projection or statement position an intended filter DSL or SQL console hands the client. A
- *      statement that also runs `V` as a projected expression (`SELECT S ... GROUP BY S`, an expression console) is
- *      that hand-over, whatever its scalar positions show;
+ *      statement that projects `V` and repeats it in a `SELECT`, `GROUP BY` or `ORDER BY` list (`SELECT S ... GROUP BY
+ *      S`, an expression console) is that hand-over; a projected value the same statement also compares or pages by
+ *      (`SELECT S, sku ... WHERE cart_id = S`) is not;
  *  U4. no client text outside `S`, on any plane of rule 4, carries the SQL that leads into `S` or opens the statement: that
  *      context is the application's, never a second console field's. A client text with no certain SQL reading (a
  *      statement template's `$x` variables) is searched all the same, as is one inside a JSON document a leaf holds; a
@@ -38,10 +39,11 @@
  *      that value counts too, even when a list variable's value holds the slot and the comma before it.
  * Attribution: the canary is minted on the shared host order counter strictly before the probe was sent, no other
  * host exchange overlaps `[mint, probe done]`, every credited statement lies strictly inside the probe's span, and no
- * statement carries `V` before the probe was sent. The whole journal is read before any breakout is credited. Fail
- * closed: a truncated journal, any truncated statement text in it (another engine's unread journal included), an
- * unreadable statement, an unstamped exchange or an epoch mismatch never confirms. Every failure is a typed miss in the
- * evaluator's `CausalRejectCode`.
+ * statement carries `V` before the probe was sent. Every whole entry is read before any breakout is credited.
+ * Fail closed: a truncated journal, a truncated statement text the probe's span holds before any whole breakout, an
+ * unreadable statement, an unstamped exchange or an epoch mismatch never confirms. An entry nobody read after a whole
+ * breakout (another engine's unread journal) or outside the span takes nothing back from it. Every failure is a typed
+ * miss in the evaluator's `CausalRejectCode`.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import {
@@ -456,35 +458,39 @@ function sortListAt(tokens: readonly SqlToken[], end: number): number {
   }
   return -1
 }
+/** Which clause of its nearest enclosing query a slot sits in (`other`: a row filter, a page bound or no query). */
+type SlotClause = 'projection' | 'sort' | 'other'
 /**
- * Whether the slot after `before` sits in a `SELECT` list, at any call depth: the nearest clause keyword of the nearest
- * enclosing query is its `SELECT`. A parenthesis that opens no query is a call or a group (`EXTRACT(YEAR FROM S)`).
+ * The clause of the slot after `before`, at any call depth: the nearest clause keyword of the nearest enclosing query.
+ * A parenthesis that opens no query is a call or a group (`EXTRACT(YEAR FROM S)`).
  */
-function inProjection(before: readonly SqlToken[]): boolean {
+function slotClause(before: readonly SqlToken[]): SlotClause {
   let closed = 0
-  let clause: 'none' | 'later' = 'none'
+  let clause: SlotClause | null = null
   for (let k = before.length - 1; k >= 0; k--) {
     const op = operatorAt(before, k)
     if (op === ')') closed += 1
     else if (op === '(' && closed > 0) closed -= 1
-    else if (op === '(') clause = 'none'
+    else if (op === '(') clause = null
     if (closed > 0) continue
-    if (op === ';') return false
+    if (op === ';') break
     switch (wordAt(before, k)) {
       case 'select':
-        return clause === 'none'
+        return clause ?? 'projection'
+      case 'by':
+        clause ??= 'sort'
+        break
       case 'from':
       case 'where':
       case 'having':
-      case 'by':
       case 'limit':
       case 'offset':
-        clause = 'later'
+        clause ??= 'other'
         break
       default:
     }
   }
-  return false
+  return 'other'
 }
 /** Index of the innermost parenthesis still open after `tokens`, else `-1`. */
 function openParenAt(tokens: readonly SqlToken[]): number {
@@ -695,8 +701,12 @@ function isLastOperator(c: LexedText, before: LexedText): boolean {
   )
 }
 
-/** What one occurrence of `V` in a client statement shows (`projected`: `V` runs as a `SELECT` list's own expression). */
-type Occurrence = 'breakout' | 'client_context' | 'projected' | 'contained'
+/**
+ * What one occurrence of `V` in a client statement shows. `projected`: `V` runs as a `SELECT` list's own expression.
+ * `expression_breakout`: a breakout in a `SELECT`, `GROUP BY` or `ORDER BY` list, where an expression console repeats
+ * the expression it projects; beside a `projected` one it proves nothing.
+ */
+type Occurrence = 'breakout' | 'expression_breakout' | 'client_context' | 'projected' | 'contained'
 
 /** Rule U2: whether `V` = `[vAt, vEnd)` lexes as `(select(N) operator N)`, after one joining operator when `joined`. */
 function isSubqueryCanary(
@@ -751,13 +761,16 @@ function unquotedAt(
   if (tokens.some(t => t.start === vEnd && (t.kind === 'numeric_literal' || t.kind === 'word')))
     return 'contained'
   const before = { text: sql, tokens: withoutComments(tokens.filter(t => t.end <= sAt)) }
+  const clause = slotClause(before.tokens)
   if (!opensScalarValue(before.tokens, dialect))
-    return inProjection(before.tokens) ? 'projected' : 'contained'
+    return clause === 'projection' ? 'projected' : 'contained'
   const pairs = contextPairs(before)
-  return texts.some(c => carriesPair(c, before, pairs)) ||
+  if (
+    texts.some(c => carriesPair(c, before, pairs)) ||
     readings(dialect).some(r => isLastOperator(r, before))
-    ? 'client_context'
-    : 'breakout'
+  )
+    return 'client_context'
+  return clause === 'other' ? 'breakout' : 'expression_breakout'
 }
 
 type JudgeOccurrence = (
@@ -860,17 +873,22 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
   let prev = -1
   let first: Fail | null = null
   let brokeOut = false
-  // Every entry is read before a breakout counts: a later one may be cut, out of order or show the client's own SQL.
+  // Every whole entry is read before a breakout counts: a later one may be out of order or show the client's own SQL.
   for (const e of j.entries) {
     if (e.orderEpochId !== epoch) return unwitnessed('sensor_epoch_mismatch')
     if (!isOrder(e.hostOrder) || !(e.hostOrder > prev))
       return unwitnessed('sensor_order_not_monotonic')
     prev = e.hostOrder
-    if (e.text.kind !== 'whole') return unwitnessed('sensor_record_unread')
+    const inWindow = e.hostOrder > span.startOrder && e.hostOrder < span.endOrder
+    if (e.text.kind !== 'whole') {
+      // An unread entry (another engine's journal) never erases a breakout already read whole.
+      if (inWindow && !brokeOut) return unwitnessed('sensor_record_unread')
+      continue
+    }
     const at = occurrences(e.text.sql, c.value)
     if (at.length === 0) continue
     if (e.hostOrder <= span.startOrder) return uncontrolled('canary_cross_talk')
-    if (e.hostOrder >= span.endOrder) continue
+    if (!inWindow) continue
     if (e.source.location !== 'client_statement') {
       first ??= unwitnessed('statement_site_unattested')
       continue
@@ -885,10 +903,10 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
     const seen = at.map(vAt => judge(sql, dialect, lexed.tokens, vAt))
     if (
       seen.includes('client_context') ||
-      (seen.includes('projected') && seen.includes('breakout'))
+      (seen.includes('projected') && seen.includes('expression_breakout'))
     )
       return uncontrolled('operand_not_host_fresh')
-    if (seen.includes('breakout')) brokeOut = true
+    if (seen.includes('breakout') || seen.includes('expression_breakout')) brokeOut = true
     else first ??= unwitnessed('baseline_is_bound_param')
   }
   if (brokeOut) return Object.freeze({ ok: true, entropyBits: c.entropyBits })

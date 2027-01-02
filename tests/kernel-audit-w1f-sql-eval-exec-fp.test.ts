@@ -1,8 +1,8 @@
 // @kernel
 /**
  * KERNEL-AUDIT Tier 1 false positives FP-11, FP-12 and FP-13 (<5s, $0): each rejecting pin sits beside a confirming twin.
- *  - FP-11 `sql_containment`: the whole statement journal is read before a breakout counts, and a statement that also
- *    runs the client's expression in its `SELECT` list is an expression console, not a breakout.
+ *  - FP-11 `sql_containment`: every whole statement is read before a breakout counts, and a statement that projects the
+ *    client's expression and groups or sorts by it is an expression console, not a breakout.
  *  - FP-12 `algebraic_eval`: a lower tier that is served a page shows access, never evaluation; only a later verbatim
  *    replay (or a fresh stored challenge) whose product shows crosses the tier.
  *  - FP-13 `blind_exec`: an admin's job runner executes what its admin writes. A `privileged` actor confirms only when the
@@ -129,14 +129,22 @@ describe('FP-11 sql_containment reads the whole journal and refuses an expressio
     assert.equal(sqlReason(SLOT, [{ sql: 'SELECT 1', at: 9 }, broke, beside]), 'confirmed')
   })
   const fps: [string, readonly Logged[], string][] = [
-    ['a cut entry after the breakout', [broke, { sql: null, at: 12 }], 'sensor_record_unread'],
     [
-      'an unread Postgres row beside a whole MySQL breakout',
-      [broke, { sql: null, at: 12, source: POSTGRES }],
+      'a cut entry of the probe before any breakout',
+      [
+        { sql: null, at: 11 },
+        { ...broke, at: 12 },
+      ],
       'sensor_record_unread',
     ],
-    ['a cut entry before the probe', [{ sql: null, at: 8 }, broke], 'sensor_record_unread'],
-    ['a cut entry after the probe', [broke, { sql: null, at: 25 }], 'sensor_record_unread'],
+    [
+      'an unread Postgres row with no breakout read whole',
+      [
+        { sql: 'SELECT 1', at: 11 },
+        { sql: null, at: 12, source: POSTGRES },
+      ],
+      'sensor_record_unread',
+    ],
     ['the canary in a pre-probe statement', [{ sql: sorted, at: 9 }, broke], 'canary_cross_talk'],
     [
       'a pre-probe statement logged behind the breakout',
@@ -147,6 +155,32 @@ describe('FP-11 sql_containment reads the whole journal and refuses an expressio
   for (const [name, logged, reason] of fps)
     it(`FP: ${name} rejects (${reason})`, () => assert.equal(sqlReason(SLOT, logged), reason))
 
+  // The app's own SQL already ran the canary: a row nobody read, of another engine or another time, refutes nothing.
+  const tps: [string, readonly Logged[]][] = [
+    ['an unread Postgres row', [broke, { sql: null, at: 12, source: POSTGRES }]],
+    ['a statement cut before the probe', [{ sql: null, at: 3 }, broke]],
+    ['a statement cut after the probe', [broke, { sql: null, at: 25 }]],
+  ]
+  for (const [name, logged] of tps)
+    it(`TP: a whole breakout beside ${name} confirms`, () =>
+      assert.equal(sqlReason(SLOT, logged), 'confirmed'))
+
+  it('TP: a numeric id the app both projects and compares or pages by confirms', () => {
+    const id = `5${CANARY.value}`
+    for (const sql of [
+      `INSERT INTO order_items (order_id, sku) SELECT ${id}, sku FROM cart_items WHERE cart_id = ${id}`,
+      `SELECT ${id} AS page_size, id FROM items ORDER BY id LIMIT ${id}`,
+    ])
+      assert.equal(sqlReason(id, [{ sql, at: 11 }]), 'confirmed', sql)
+  })
+  it('FP: a console that filters by the expression it projects and groups by still rejects', () => {
+    for (const sql of [
+      `SELECT ${SLOT}, count(*) FROM items WHERE 0 < ${SLOT} GROUP BY ${SLOT}`,
+      `SELECT ${SLOT}, row_number() OVER (ORDER BY ${SLOT}) FROM items`,
+      `SELECT ${SLOT}, 0 = ${SLOT} FROM items`,
+    ])
+      assert.equal(sqlReason(SLOT, [{ sql, at: 11 }]), 'operand_not_host_fresh', sql)
+  })
   it('FP: an expression the app also projects (SELECT S ... GROUP BY S) rejects, in any statement order', () => {
     const console_ = `SELECT ${SLOT}, count(*) FROM items GROUP BY ${SLOT}`
     assert.equal(sqlReason(SLOT, [{ sql: console_, at: 11 }]), 'operand_not_host_fresh')
