@@ -616,7 +616,8 @@ const standingKindOf = (e: TemporalRevocationEvidence) =>
  * write it never makes. The evaluator judges the whole login's write; this one is that write but for its host value,
  * between two reads that are the evaluator's own readback again (so of the same entity, by the same other principal):
  *  - its 128-bit value is absent before it and stored after it, in every later such read too;
- *  - no other write of the ledger, the whole login's included, falls between the subset's own refusal and the readback,
+ *  - both reads follow the subset's own refusal, and no other write of the ledger, the whole login's included, falls
+ *    between that refusal and the readback (nor, the whole login's apart, between the entity's create and the first read),
  *    and no request there adds another credential to one of G0's: it may have signed the ended session in again;
  *  - the same write without any credential was cleanly refused after the subset's own refusal and before it.
  */
@@ -670,9 +671,9 @@ function subsetWriteShown(
     sameAtoms(atomSetOf(arm), observer) &&
     sameRequest(p, arm, replayed.readback) &&
     decodedRead(p, arm)
-  const outside = (id: string): boolean => {
+  const outside = (id: string, from: CustodyArm, to: CustodyArm): boolean => {
     const arm = p.facts.flatMap(f => (f.exchangeId === id ? [p.arm(f)] : []))[0] ?? null
-    return arm !== null && outsideWindow(p, arm, denied, readback)
+    return arm !== null && outsideWindow(p, arm, from, to)
   }
   const [subset, g0] = [atomSetOf(write), atomSetOf(e.postRevokeReplay)]
   const mayRevive = (arm: CustodyArm | null): boolean => {
@@ -687,9 +688,12 @@ function subsetWriteShown(
   const bracketed =
     [baseline, readback].every(a => observes(a) && wholeOkRead(p, a)) &&
     strictlyBefore(p, effect.create, baseline) &&
+    strictlyBefore(p, denied, baseline) &&
     strictlyBefore(p, baseline, write) &&
     strictlyBefore(p, write, readback) &&
-    others.every(outside) &&
+    others.every(id => outside(id, denied, readback)) &&
+    // The evaluator keeps the entity quiet from its create to the whole login's readback; this is the rest of that window.
+    effect.otherWrites.every(id => outside(id, replayed.readback, baseline)) &&
     !p.facts.some(f => mayRevive(p.arm(f)))
   if (!bracketed) return false
 
@@ -915,6 +919,9 @@ function scopeGate(
         return revocationMiss(
           deniedOnWire(p, login) ? 'fresh_login_denied' : 'sibling_grant_unserved',
         )
+      // FP-22: G1's request only observes; one that writes or mints may itself have restored G0.
+      if (!decodedRead(p, login) || !mintsNoCredential(p, login))
+        return revocationMiss('sibling_grant_unserved')
       return obligationGate(
         p,
         LOGIN_REPEAT,

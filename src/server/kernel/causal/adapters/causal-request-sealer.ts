@@ -422,7 +422,11 @@ function settleSealed(
         revoke: c.arm(req.revoke),
         effectWitness,
         postRevokeReplay: c.arm(req.postRevokeReplay),
-        revocationScope: mapRevocationScope(req.revocationScope, c.arm),
+        // FP-22: the re-login's request goes unnamed: one that writes still poisons the quiet window it is cited in.
+        revocationScope: mapRevocationScope(
+          req.revocationScope,
+          'loginRepeat' in req.revocationScope ? cite.arm : c.arm,
+        ),
         control: { kind: req.control.kind, ctrl: c.arm(req.control.ctrl) },
         effect:
           req.effect.kind === 'read_replay_post_revoke'
@@ -504,7 +508,12 @@ function settleSealed(
       return tag(adaptMixedOpRace({ ...e, ledgerWrites: ledgerPoisonArms(p, ledger, named) }, p))
     }
     case 'missing_authentication': {
-      const resolve = { ...cite, delta: (d: CitedTypedStateDelta) => typedStateDelta(d, cite) }
+      const { cite: c, named } = namingCitation(cite)
+      const resolve = {
+        ...c,
+        delta: (d: CitedTypedStateDelta) => typedStateDelta(d, c),
+        floor: (cited: readonly string[]) => ledgerWriteFloor(p, ledger, named)(cited, []),
+      }
       return tag(adaptMissingAuthn(req, p, resolve, ledger, handoffs))
     }
     case 'exported_artifact_read': {

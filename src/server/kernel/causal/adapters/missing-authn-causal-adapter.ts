@@ -88,13 +88,15 @@ export interface MissingAuthnCitation {
   readonly delta: (
     d: CitedAnonDelta,
   ) => Extract<CausalEffect, { readonly kind: 'typed_state_delta' }>
+  /** The cited write group plus every ledger write no arm resolved so far names (call it once all arms are resolved). */
+  readonly floor: (cited: readonly string[]) => readonly string[]
 }
 
 function anonEffect(
   m: Exclude<CitedAnonMutation, { readonly kind: 'create' }>,
   probe: CustodyArm,
   cite: MissingAuthnCitation,
-): DimensionBoundedEffect {
+): Extract<DimensionBoundedEffect, { readonly kind: 'typed_state_delta' | 'twin_delete' }> {
   switch (m.kind) {
     case 'update':
       return cite.delta(m.delta)
@@ -153,12 +155,13 @@ export function adaptMissingAuthn(
     anonRead: cite.arm(req.control.anonRead),
     outsiderRead: cite.arm(req.control.outsiderRead),
   } as const
+  const effect = anonEffect(m, probe, cite)
   return evaluateCausalProof<'authn'>(
     {
       claim: { dimension: 'authn', probe },
       control,
       entitlement: { kind: 'existing_entity_anon_mutation', ledger },
-      effect: anonEffect(m, probe, cite),
+      effect: { ...effect, otherWrites: cite.floor(effect.otherWrites) },
       premises,
     },
     p,
