@@ -24,6 +24,8 @@ import {
 } from './landed-on-main.mts'
 import { parseGateDemand } from './pool-gate-demand.mts'
 import { leasesDisabled, type LeaseSnapshot, type MemoryLeaseStore } from './pool-leases.mjs'
+import { escalatedBranch } from './merge-train-orphan-escalation-row.mts'
+import { KovoDispatchUsageError } from './kovo-dispatch-results.mjs'
 import { heldBranches } from './merge-train-operator.mts'
 import { planRingFence, ringFenceAdmitted, workLaneOfItem } from './proof-gt-ringfence.mts'
 import { collectTrainStall } from './merge-train-stall.mts'
@@ -285,7 +287,7 @@ const leasesMeet = (a: readonly string[], b: readonly string[]) =>
   a.some(x => b.some(y => overlaps(x, y) || overlaps(y, x) || leaseGlobsOverlap(x, y)))
 
 /** An approved wave-ledger job as a dispatchable row (its own brief and lease; claimed in the ledger, not backlog). */
-function waveItem(ready: WaveReadyJob, repoDir: string): BacklogItem {
+export function waveItem(ready: WaveReadyJob, repoDir: string): BacklogItem {
   const { wave, stream, approvedAt, job } = ready
   return {
     id: stream,
@@ -600,7 +602,7 @@ export async function planWave(
 export const lockWave = (wave: Wave): WaveSubsystemLock =>
   lockWaveItems(wave.items, wave.subsystemLocks)
 
-/** Reuse the dispatcher's admission parser before the backlog transition. */
+/** The dispatcher's own parser over the planned wave, before any claim. A refusal throws `KovoDispatchUsageError`. */
 export function checkWave(wave: Wave, env: Env, repoDir: string): void {
   const { jobs } = parseDispatchArgs(wave.command.slice(2), {
     env,
@@ -612,8 +614,13 @@ export function checkWave(wave: Wave, env: Env, repoDir: string): void {
   })
   const generated = new Map(wave.briefs.map(brief => [brief.path, brief.text]))
   for (const job of jobs) {
-    if (!(generated.get(job.promptFile) ?? readFileSync(job.promptFile, 'utf8')).trim())
-      throw new Error(`${job.stream}: empty brief ${job.promptFile}`)
+    const text = tryResult(
+      () => generated.get(job.promptFile) ?? readFileSync(job.promptFile, 'utf8'),
+      String,
+    )
+    if (!isOk(text)) throw new KovoDispatchUsageError(`${job.stream}: ${text.error}`)
+    if (!text.value.trim())
+      throw new KovoDispatchUsageError(`${job.stream}: empty brief ${job.promptFile}`)
   }
 }
 
@@ -705,32 +712,36 @@ export function unstartedWaveJobs(ready: readonly WaveReadyJob[], repoDir: strin
  * or a merge-train MERGED record naming `agents/<id>` and its tip; a zero-commit branch never counts. An absent ref
  * falls back to the train's recorded tips for that branch (the merge daemon deletes landed branches): backlog ids are
  * single-use (`done` is terminal; a claim is released only while no branch exists), so such a record is this claim's.
- * The value is the landed tip.
+ *
+ * An open escalation row (merge-train-orphan-escalation-row.mts) is judged by the branch its `ref` names, which predates
+ * the row: only a tip committed after the row was written counts. Git is asked for no other open row.
+ * The value is the landed tip, and the status the row was judged in.
  */
 function mergedClaims(
   items: readonly BacklogItem[],
   repoDir: string,
   landingRecords: readonly LandingRecord[],
-): Map<string, string> {
-  const merged = new Map<string, string>()
+): Map<string, { sha: string; was: BacklogItem['status'] }> {
+  const merged = new Map<string, { sha: string; was: BacklogItem['status'] }>()
   const run = spawnGitRun(repoDir)
-  for (const { id, status, createdAt } of items) {
-    if (status !== 'claimed') continue
-    const branch = `agents/${id}`
+  for (const { id, status, createdAt, ref } of items) {
+    const escalated = status === 'open' ? escalatedBranch(ref) : null
+    const branch = status === 'claimed' ? `agents/${id}` : escalated
+    if (branch === null) continue
     const recorded = landingRecords.filter(r => r.branch === branch).map(r => r.sha)
     const v = landedOnMain(
       {
         branch,
-        tipRefs: [branchRef(id), ...recorded],
+        tipRefs: [`refs/heads/${branch}`, ...recorded],
         mainRefs: ['refs/heads/main'],
         landingRecords,
         witnessedTip: null,
-        // The item predates its `agents/<id>` branch: a tip committed before it is a reused name's old landing.
+        // A claimed item predates its `agents/<id>` branch: an older tip is a reused name's old landing.
         freshness: { kind: 'committed-since', since: createdAt },
       },
       run,
     )
-    if (v.kind === 'landed') merged.set(id, v.tip)
+    if (v.kind === 'landed') merged.set(id, { sha: v.tip, was: status })
     else if (v.kind === 'main_absent')
       throw new Error(`${repoDir}: refs/heads/main does not resolve`)
   }
@@ -739,21 +750,22 @@ function mergedClaims(
 
 /**
  * Mark every `claimed` item whose `agents/<id>` already landed on `main` as `done` (landedSha = the landed tip), so
- * landed work never keeps shadowing the file leases of open items. `write: false` (dry-run) applies it in memory only.
+ * landed work never keeps shadowing the file leases of open items, and every open escalation row whose branch landed.
+ * `write: false` (dry-run) applies it in memory only.
  */
 export function reconcileMergedClaims(
   file: string,
   repoDir: string,
   { write, trainQueue }: { write: boolean; trainQueue: string },
 ): { items: BacklogItem[]; reconciled: { id: string; sha: string }[] } {
-  // Git evidence is read before the backlog lock; only the transition (still-claimed rows) runs under it.
+  // Git evidence is read before the backlog lock; only the transition (rows whose status still stands) runs under it.
   const merged = mergedClaims(readBacklog(file), repoDir, readTrainLandingRecords(trainQueue))
   const apply = (items: BacklogItem[]) => {
     const now = new Date().toISOString()
     let next = items
     const reconciled: { id: string; sha: string }[] = []
-    for (const [id, sha] of merged) {
-      if (next.find(i => i.id === id)?.status !== 'claimed') continue
+    for (const [id, { sha, was }] of merged) {
+      if (next.find(i => i.id === id)?.status !== was) continue
       next = doneItems(next, [id], sha, now).items
       reconciled.push({ id, sha })
     }

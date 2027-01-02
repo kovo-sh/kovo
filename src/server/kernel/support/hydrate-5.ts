@@ -1,7 +1,7 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { ranBetweenReads, rbPair } from './econ-binding.ts'
+import { ctlRead, ranBetweenReads, rbPair } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts'
@@ -552,10 +552,18 @@ function hydrateEconomicOperands(
       !stepReadsState(cfE.step)
     )
       return
+    // c60-f214e4ad81: all four reads are one request: a header may select another account on the same path. `recPath`
+    // binds the target, query order included; `ctlRead` every other plane, over one shared target, as its own target
+    // reading never binds a repeated query key or a bare `%`, not even to the identical request.
+    const offTarget = (e: HEntry): HEntry => ({
+      ...e,
+      step: { ...e.step, pathAndQuery: '/', route: '/' },
+    })
     if (
       !basePath ||
       recPath(cb) !== basePath ||
       recPath(cf) !== basePath ||
+      ![cbE, cfE, baseE].every(r => ctlRead(offTarget(r), offTarget(finE))) ||
       (baseAct && (normLow(cb.actorId) !== baseAct || normLow(cf.actorId) !== baseAct))
     )
       return

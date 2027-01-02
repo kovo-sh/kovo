@@ -69,7 +69,7 @@ const cleanupAfterEach = (): readonly string[] =>
       "afterEach(() => owner.fetch(itemUrl, { method: 'PATCH', json: original }))",
     ),
     '',
-    'Failures are never swallowed: a non-2xx cleanup response or a thrown error is listed in `cleanup_warnings`,',
+    'Failures are never swallowed: a non-2xx cleanup response, a thrown error or a timeout is in `cleanup_warnings`,',
     'printed above the verdict. Restoring the probed route inside `try { ... } finally { restore() }` writes before',
     'settlement and fails closed as `post_probe_mutation_before_settlement`: move the restore into `afterEach`.',
     '',

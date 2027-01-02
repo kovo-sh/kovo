@@ -309,15 +309,12 @@ function leadHarness(t: TestContext) {
         requestHeaders: {},
       }
       const identity = variantIdentityOf(probe)
-      const operationKey = confirmedSubjectOf(
-        {
-          pathTemplate,
-          probeMethod: identity.method,
-          probeDispatch: identity.dispatch,
-          probeProtocolOp: null,
-        },
-        undefined,
-      )
+      const operationKey = confirmedSubjectOf({
+        pathTemplate,
+        probeMethod: identity.method,
+        probeDispatch: identity.dispatch,
+        probeProtocolOp: null,
+      })
       return board.markConfirmed({
         ...{ kind: 'floor', workerId: 'w1', oracle: 'bola', receiptId: `rc${++seq}` },
         ...{ operationKey, origin: toCanonicalOrigin(A) },

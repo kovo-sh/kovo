@@ -15,7 +15,6 @@ import {
   isGrantOnWire,
   NO_RUN_AUTHORITY,
   PERSONA_AUTHORITY_CHANGED,
-  SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -88,7 +87,7 @@ function round(
   } as KernelInputSnapshotV1)
 }
 
-/** The hard pollution of `s`, or the grants the reviewer is shown. */
+/** What refuses `s`, or the earlier grants the reviewer is shown. */
 function scanOf(s: KernelInputSnapshotV1, over: Partial<RunAuthority> = {}): string {
   const shown: string[] = []
   const hard = statePollutionOf(s, {
@@ -101,7 +100,6 @@ function scanOf(s: KernelInputSnapshotV1, over: Partial<RunAuthority> = {}): str
   })
   return hard?.code ?? `shown:${shown.join()}`
 }
-const TIED = SEALED_GRANT_BEFORE_PROBE
 const refused = (at: number, target = `GET ${DOC}`): KisFact =>
   fact('d', at, ACTOR, target, { status: 403, responseBody: '{}' })
 
@@ -115,7 +113,7 @@ describe('1. the actor lists records on a route that reads like a grant', () => 
   })
   const row = page(`<tr data-id="${DOC_ID}"><td><a href="${DOC}">Plan</a></td></tr>`)
 
-  test('TP: a JSON or an HTML listing, on the fork of the probe or on another one', () => {
+  test('TP: a JSON or an HTML listing changed nothing, on the fork of the probe or on another one', () => {
     for (const [name, over] of [
       ['json', ids],
       ['html', row],
@@ -123,11 +121,11 @@ describe('1. the actor lists records on a route that reads like a grant', () => 
       for (const stateUniverse of [A, B]) {
         const g = listed({ ...over, stateUniverse })
         assert.ok(isGrantOnWire(g), name)
-        assert.equal(scanOf(round([g])), 'shown:g', `${name} ${JSON.stringify(stateUniverse)}`)
+        assert.equal(scanOf(round([g])), 'shown:', `${name} ${JSON.stringify(stateUniverse)}`)
       }
   })
 
-  test('CLEAN: a redeemed link, a cookie, a redirect, a share input and a lifted refusal', () => {
+  test('a redeemed link, a cookie, a redirect, a share input and a read after a refusal are shown', () => {
     for (const [name, before] of [
       ['redeemed', [listed(ids, '/invite/accept?token=[redacted]')]],
       ['share input', [listed(ids, '/api/shares/items?share=true')]],
@@ -135,10 +133,10 @@ describe('1. the actor lists records on a route that reads like a grant', () => 
       ['redirect', [listed({ ...ids, responseHeaders: { ...JSON_TYPE, location: DOC } })]],
       ['lifted refusal', [refused(1), listed(ids)]],
     ] as const)
-      assert.equal(scanOf(round(before)), TIED, name)
+      assert.equal(scanOf(round(before)), 'shown:g', name)
   })
 
-  test('CLEAN: a value the probe sent in a header, under a grant name or on a grant route', () => {
+  test('shown: a value the probe sent in a header, under a grant name or on a grant route', () => {
     const link = listed(answering({ id: TOKEN }), '/share-link/new')
     const field = { ...sending({ inviteId: TOKEN }) }
     for (const [name, s] of [
@@ -150,19 +148,19 @@ describe('1. the actor lists records on a route that reads like a grant', () => 
         round([listed(answering({ code: TOKEN }), '/share-link/new')], {}, `GET /d/${TOKEN}`),
       ],
     ] as const)
-      assert.equal(scanOf(s), TIED, name)
+      assert.equal(scanOf(s), 'shown:g', name)
     const addressed = round([link], {}, `GET /d/${TOKEN}`)
-    assert.equal(scanOf(addressed), 'shown:g', 'TP twin: it only addresses the record')
+    assert.equal(scanOf(addressed), 'shown:', 'TP twin: it only addresses the record')
   })
 
-  test('CLEAN: a page that shows the id as anything but a record, or links it to a grant', () => {
+  test('shown: a page that shows the id as anything but a record, or links it to a grant', () => {
     for (const cell of [
       `<td>${DOC_ID}</td>`,
       `<td><a href="/join/${DOC_ID}">Join</a></td>`,
       `<td><input name="code" value="${DOC_ID}"></td>`,
       `<td><a href="${DOC}">Plan</a></td><script>open("${DOC_ID}")</script>`,
     ])
-      assert.equal(scanOf(round([listed(page(cell))])), TIED, cell)
+      assert.equal(scanOf(round([listed(page(cell))])), 'shown:g', cell)
   })
 })
 
@@ -177,14 +175,14 @@ describe('2. an earlier DELETE', () => {
     assert.equal(scanOf(round([removed({ actorPersona: ACTOR })])), 'shown:g', 'by the actor')
   })
 
-  test('TP: it does not taint the suspected write beside it', () => {
+  test('TP: every write beside it is shown as well', () => {
     const local = fact('w', 1, OWNER, 'POST /api/selectors', {
       ...sending({ discoveryType: 'local', docId: DOC_ID }),
       ...answering({ ok: true }),
     })
     const made = { ...local, ...sending({ discoveryType: 'local' }), ...answering({ id: DOC_ID }) }
     assert.equal(scanOf(round([made, removed()])), 'shown:w,g')
-    assert.equal(scanOf(round([local, removed()])), TIED, 'CLEAN: the other write is tied itself')
+    assert.equal(scanOf(round([local, removed()])), 'shown:w,g', 'the other write names the record')
   })
 
   test('CLEAN: it lifted a refusal, on the wire of the round or across the run', () => {
@@ -195,7 +193,7 @@ describe('2. an earlier DELETE', () => {
       claims: { ...s.claims, probeIdentifiers: [USER_ID] },
     })
     assert.equal(scanOf(naming(round([unblocked]))), 'shown:g', 'TP twin: nobody was refused')
-    assert.equal(scanOf(naming(round([refused(1), unblocked]))), TIED)
+    assert.equal(scanOf(naming(round([refused(1), unblocked]))), PERSONA_AUTHORITY_CHANGED)
     const event = `GET ${DOC} answered one persona 403, then 200, across a served write`
     const flip = { event } as Extract<
       ReturnType<RunAuthority['flips']>,
@@ -205,7 +203,7 @@ describe('2. an earlier DELETE', () => {
     assert.equal(scanOf(round([unblocked]), { flips }), PERSONA_AUTHORITY_CHANGED)
   })
 
-  test('CLEAN: it issued something, or is no plain DELETE', () => {
+  test('shown: it issued something, or is no plain DELETE', () => {
     const named = `/api/docs/${DOC_ID}/shares/31`
     for (const [name, over] of [
       ['a cookie', { responseHeaders: { ...JSON_TYPE, 'set-cookie': 'sid=k7Qm2Xv9Rp4LtB8s' } }],
@@ -215,12 +213,12 @@ describe('2. an earlier DELETE', () => {
       ['an override', { requestHeaders: { 'x-http-method-override': 'POST' } }],
       ['a host flag', { isShareOrGrantMutation: true }],
     ] as const)
-      assert.equal(scanOf(round([removed(over, named)])), TIED, name)
+      assert.equal(scanOf(round([removed(over, named)])), 'shown:g', name)
     assert.equal(scanOf(round([removed({}, named)])), 'shown:g', 'TP twin')
     const presents = { requestHeaders: { 'x-key': TOKEN } }
     for (const stateUniverse of [A, B]) {
       const relayed = removed({ ...answering({ id: TOKEN }), stateUniverse })
-      assert.equal(scanOf(round([relayed], presents)), TIED, 'the probe sent it in a header')
+      assert.equal(scanOf(round([relayed], presents)), 'shown:g', 'the probe sent it in a header')
     }
   })
 })
@@ -241,25 +239,29 @@ describe('3. a record the actor made itself', () => {
     }
   })
 
-  test('CLEAN: an explicit share, an audience word, a lifted refusal, no record made', () => {
+  test('an explicit share or an audience word is shown; only a lifted refusal refuses', () => {
     for (const body of [
       { visibility: 'public', docId: '1' },
       { ...LOCAL, visibility: 'public' },
       { ...LOCAL, scope: 'everyone' },
       { discoveryType: 'open to everyone' },
     ])
-      assert.equal(scanOf(round([made(body)])), TIED, JSON.stringify(body))
-    assert.equal(scanOf(round([refused(1), made(LOCAL)])), TIED, 'refused before it')
+      assert.equal(scanOf(round([made(body)])), 'shown:g', JSON.stringify(body))
+    assert.equal(
+      scanOf(round([refused(1), made(LOCAL)])),
+      PERSONA_AUTHORITY_CHANGED,
+      'refused before it',
+    )
     const updated = made(LOCAL, { method: 'PATCH', path: DOC })
-    assert.equal(scanOf(round([updated])), TIED, 'an update of the probed record')
+    assert.equal(scanOf(round([updated])), 'shown:g', 'an update of the probed record')
   })
 
-  test('CLEAN: a token it answered, sent as a credential, though a read showed it too', () => {
+  test('shown: a token it answered, sent as a credential, though a read showed it too', () => {
     const issued = made(LOCAL, answering({ id: USER_ID, code: TOKEN }))
     const read = fact('r', 3, ACTOR, 'GET /api/notes', answering({ notes: [{ text: TOKEN }] }))
     const presents = { requestHeaders: { 'x-auth-token': TOKEN } }
-    assert.equal(scanOf(round([issued], presents)), TIED)
-    assert.equal(scanOf(round([issued, read], presents)), TIED)
+    assert.equal(scanOf(round([issued], presents)), 'shown:g')
+    assert.equal(scanOf(round([issued, read], presents)), 'shown:g')
   })
 })
 
@@ -272,14 +274,14 @@ describe('4. an invitation whose token the actor presents', () => {
   const read = fact('r', 3, ACTOR, 'GET /api/notes', answering({ notes: [{ text: TOKEN }] }))
   const presents = { requestHeaders: { 'x-link': TOKEN } }
 
-  test('TP: the actor read it off the app, and no refusal is on record', () => {
+  test('TP: the actor read it off the app, or it came from elsewhere, and no refusal is on record', () => {
     assert.equal(scanOf(round([invite(), read], presents)), 'shown:g')
+    assert.equal(scanOf(round([invite({ to: ACTOR }), read], presents)), 'shown:g', 'by name')
+    assert.equal(scanOf(round([invite()], presents)), 'shown:g', 'out of band')
   })
 
-  test('CLEAN: it names the actor, came out of band, or may have lifted a refusal', () => {
-    assert.equal(scanOf(round([invite({ to: ACTOR }), read], presents)), TIED)
-    assert.equal(scanOf(round([invite()], presents)), TIED)
-    assert.equal(scanOf(round([refused(1), invite(), read], presents)), TIED)
+  test('CLEAN: it lifted a refusal', () => {
+    assert.equal(scanOf(round([refused(1), invite(), read], presents)), PERSONA_AUTHORITY_CHANGED)
   })
 })
 
@@ -332,7 +334,7 @@ describe('5. a labelled token no field names', () => {
     assert.equal(scanOf(round([shown(LINK)], unknown)), 'shown:g')
   })
 
-  test('CLEAN: the probe presents the token itself, on any plane, or the page hides an unknown one', () => {
+  test('shown: the probe presents the token itself, on any plane, or the page hides an unknown one', () => {
     for (const [name, s] of [
       ['header', round([shown(LINK)], { requestHeaders: { 'x-link': TOKEN } })],
       ['bearer', round([shown(LINK)], { requestHeaders: { authorization: `Bearer ${TOKEN}` } })],
@@ -341,6 +343,6 @@ describe('5. a labelled token no field names', () => {
       ['body', round([shown(LINK)], sending({ t: TOKEN }), `POST ${DOC}`)],
       ['a placeholder', round([shown('<b>[redacted]</b>')], unknown)],
     ] as const)
-      assert.equal(scanOf(s), TIED, name)
+      assert.equal(scanOf(s), 'shown:g', name)
   })
 })

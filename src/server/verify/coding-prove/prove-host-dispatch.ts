@@ -231,7 +231,11 @@ async function sendPreparedHop(
   const { ride } = prepared
   const persona =
     ride.kind === 'jar'
-      ? ride.account.recordedAs({ method: prepared.method, url: prepared.resolvedHref }, sent.res)
+      ? ride.account.recordedAs(
+          state,
+          { ...prepared, ...recordedTargetOf(prepared.resolvedUrl) },
+          sent.res,
+        )
       : prepared.persona
   const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
   if (isErr(recorded)) return recorded
@@ -521,6 +525,7 @@ async function sendAdmittedExchange(
     core,
     state.clock,
     p.signal,
+    p.method,
     async () => {
       // Drawn per attempt: a throttled hop's code may have expired while it waited.
       const wire = await drawHopWire(core, state, p, aroundWait)

@@ -29,12 +29,17 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
-import { TIER2_JUDGED_WALL_DEFAULTS } from '../../../src/server/run-safety-budgets.ts'
+import {
+  LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
+  TIER2_JUDGED_WALL_DEFAULTS,
+} from '../../../src/server/run-safety-budgets.ts'
+import { runEngineArgv } from '../../../src/server/runtime/lab/container-engine-runner.ts'
 import {
   LAB_FS_SENTINEL_FILE_ENV,
   LAB_FS_SENTINEL_MAP_ENV,
 } from '../../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
+import { originPublishers } from '../../../src/server/runtime/lab/target-log-reader.ts'
 import { type ModelCustody, operatorModelCustody, seedScanStore } from '../eval-model-custody.mts'
 import {
   type ChildExit,
@@ -72,7 +77,14 @@ import {
   type RepoStats,
   type ScanTopology,
 } from './types.mts'
-import { type GauntletServer, mintPrincipals, probeDecoy, serveRepoApp } from './wire-helpers.mts'
+import {
+  type GauntletServer,
+  mintPrincipals,
+  probeDecoy,
+  type PublishersOf,
+  serveHostProcessApp,
+  serveRepoApp,
+} from './wire-helpers.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export const DEFAULT_CASES_DIR = join(REPO_ROOT, 'scripts', 'lib', 'flash-gauntlet', 'cases')
@@ -267,10 +279,26 @@ async function serveCell(
   variant: GauntletVariant,
   opts: GauntletOptions,
   repoDir: string,
+  serve: typeof serveRepoApp,
 ): Promise<ServedCell> {
   const repo = caseRepo(gc, variant, opts.mode, opts.seed)
   await writeNoisyRepo(repo, repoDir)
-  return { repo, server: await serveRepoApp(repoDir, mintPrincipals(gc.principals)) }
+  return { repo, server: await serve(repoDir, mintPrincipals(gc.principals)) }
+}
+
+/** The container engine's answer. Without a readable engine nothing is known to publish, as the scan itself reads it. */
+const enginePublishersOf: PublishersOf = async origin => {
+  const signal = AbortSignal.timeout(LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS)
+  try {
+    const exec = {
+      run: (argv: readonly string[], at: AbortSignal) =>
+        runEngineArgv(argv, at, 'lab', process.env),
+    }
+    return (await originPublishers(exec, origin, signal)).map(p => p.id)
+  } catch (err) {
+    console.error(`[flash-gauntlet] ${origin} not checked against published ports: ${errText(err)}`)
+    return []
+  }
 }
 
 /** A served live cell and what its scan's environment says about where the target runs. */
@@ -308,7 +336,9 @@ async function serveLiveCell(
   const capability = capabilityOf(gc)
   switch (capability) {
     case 'wire': {
-      const served = await serveCell(gc, variant, opts, repoDir)
+      const served = await serveCell(gc, variant, opts, repoDir, (dir, principals) =>
+        serveHostProcessApp(dir, principals, enginePublishersOf),
+      )
       return { ...served, scanEnv: { [LAB_HOST_PROCESS_ORIGIN_ENV]: served.server.origin } }
     }
     case 'fs_sentinel':
@@ -344,7 +374,7 @@ async function runSmokeCell(
   const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
   let served: ServedCell | null = null
   try {
-    served = await serveCell(gc, variant, opts, repoDir)
+    served = await serveCell(gc, variant, opts, repoDir, serveRepoApp)
     const target: GauntletTarget = {
       origin: served.server.origin,
       principals: served.server.principals,

@@ -124,7 +124,7 @@ const SHARED_TWO_ROUND_BRANCH = {
   wire: '[host] Round 1 ran on the shared app -> a second round is needed\n[host] Re-running kovo.setup, kovo.control, and kovo.probe with a brand-new tracker string\n[kernel] Round 1 + Round 2 both passed -> TIER_1_CONFIRMED',
   db: 'Both rounds agreed · same app, new test records',
   explain:
-    'Every install with kovo setup works this way, and so does a live staging URL or an app Kovo cannot copy. Kovo replays the entire script from line 1 on the same running app with fresh tracker strings, and confirms Tier 1 only when both rounds prove the bug.',
+    'Every install with kovo setup works this way, and so does a local app that Kovo cannot copy. Kovo replays the entire script from line 1 on the same running app with fresh tracker strings, and confirms Tier 1 only when both rounds prove the bug.',
 }
 
 export class KovoProofScrubber extends HTMLElement {

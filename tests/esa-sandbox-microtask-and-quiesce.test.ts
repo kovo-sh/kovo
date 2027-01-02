@@ -482,6 +482,7 @@ describe('in-flight target HTTP wait', () => {
       testProveHostCore({ runtime }),
       clock,
       signal,
+      'GET',
       async () => {
         await runtime.sleep(10_000, signal)
         if (++sends === 1) throw new BrokerThrottled(ORIGIN, 2_000, 'test cooldown')

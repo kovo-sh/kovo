@@ -2,22 +2,17 @@
  * Rung-1 (<5s, $0, 127.0.0.1 only): an anonymous probe has no account, so an earlier anonymous write is not "its own" write.
  *
  *   TP     anonymous writes that no recorded fact links to the anonymous probe are shown to the reviewer raw;
- *   CLEAN  a write that opened the request, handed the probe a value, set its session or names its object, and every write
- *          of an authenticated prober's own account, keep the lead out of review.
+ *          so is one that handed the probe a value, set its session or names its object, and a signed-in prober's own;
+ *   CLEAN  a write across which the very request was refused, then served, keeps the lead out of review.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import {
-  isGrantOnWire,
-  NO_RUN_AUTHORITY,
-  SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
-  type SuspectedGrantFact,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { isGrantOnWire } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import { reviewedRound } from './helpers/service-event-round.ts'
 import { startJsonFixture, type FixtureReply } from './helpers/universal-prove-loopback.ts'
 
@@ -123,11 +118,8 @@ function round(earlier: readonly KisFact[], probe = probeOf(), code = OPEN): Ker
 
 /** `polluted`, or the ids of the grants the reviewer is shown. */
 function weigh(s: KernelInputSnapshotV1): string {
-  const told: SuspectedGrantFact[] = []
-  const onSuspected = (g: SuspectedGrantFact): void => void told.push(g)
-  const windowGrants = { kind: 'shown_to_reviewer', onSuspected } as const
-  const pollution = statePollutionOf(s, { ...NO_RUN_AUTHORITY, windowGrants })
-  return pollution === null ? told.flatMap(g => g.exchangeIds).join() : 'polluted'
+  const { refused, shown } = grantReadingOf(s)
+  return refused === null ? (shown?.exchangeIds ?? []).join() : 'polluted'
 }
 
 const LEDGERS = [OPEN, CITED] as const
@@ -138,9 +130,6 @@ describe('TP: anonymous writes no recorded fact links to an anonymous probe', ()
     assert.ok([first, login, logout].every(isGrantOnWire), 'the kernel reads each as a grant')
     assert.equal(weigh(round([first, login, logout])), 'w,in,out')
     assert.equal(weigh(round([first, login, logout], probeOf(), CITED)), 'w', 'the cited one')
-    // Every reader that shows nobody the exchange still counts it as pollution.
-    const pollution = statePollutionOf(round([first, login, logout]), NO_RUN_AUTHORITY)
-    assert.equal(pollution?.code, SEALED_GRANT_BEFORE_PROBE)
   })
 
   test('each one alone, however the capsule spells an anonymous sender', () => {
@@ -181,24 +170,30 @@ describe('an earlier anonymous try of the probed route, then an unrelated grant 
       assert.equal(weigh(round([publish, d])), 'w')
     })
 
-  const vetoed: readonly (readonly [string, KisFact])[] = [
+  const unproven: readonly (readonly [string, KisFact])[] = [
     ['a redirect to the sign-in page', tried(303, same, to('/login'))],
     ['a redirect that returns to the request', tried(302, same, to('/gate?next=/api/events'))],
     ['a redirect with no recorded target', tried(303, same)],
-    ['a hidden route (404)', tried(404, same)],
     ['a conflict with the state (409)', tried(409, same)],
     ['a server failure', tried(500, same)],
     ['a typed denial under a 400', tried(400, malformed, answering(code))],
     ['a 400 to the very request later served', tried(400, same)],
   ]
-  for (const [name, d] of vetoed)
-    test(`CLEAN: ${name} may be a refusal the grant lifted`, () =>
-      assert.equal(weigh(round([publish, d])), 'polluted'))
+  for (const [name, d] of unproven)
+    test(`${name} proves no refusal, so the grant is shown`, () =>
+      assert.equal(weigh(round([publish, d])), 'w'))
 
-  test('CLEAN: a safe read bounced to another page was not served', () => {
+  for (const status of [401, 403, 404])
+    test(`CLEAN: a ${status} to the very request later served is a refusal the grant lifted`, () => {
+      assert.equal(weigh(round([publish, tried(status, same)])), 'polluted')
+      assert.equal(weigh(round([publish, tried(status, same)], probeOf(), CITED)), 'polluted')
+      assert.equal(weigh(round([publish, tried(status, { title: 'first' })])), 'w', 'another body')
+    })
+
+  test('a safe read bounced to another page proves no refusal either', () => {
     const probe = fact('p', 90, null, 'GET /api/events/n2048', 200, custody())
     const d = fact('d', 5, null, 'GET /api/events/n2048', 302, to('/'))
-    assert.equal(weigh(round([publish, d], probe)), 'polluted')
+    assert.equal(weigh(round([publish, d], probe)), 'w')
     assert.equal(weigh(round([publish], probe)), 'w', 'the same read, never bounced')
   })
   test('CLEAN: a real refusal beside a malformed try still counts', () =>
@@ -208,7 +203,7 @@ describe('an earlier anonymous try of the probed route, then an unrelated grant 
     ))
 })
 
-describe('CLEAN: a write the wire links to the anonymous probe stays a veto', () => {
+describe('a write the wire links to the anonymous probe', () => {
   const publish = fact('w', 40, 'owner_a', 'PATCH /api/settings', 200, sending({ isPublic: true }))
   const refused = fact('d', 5, null, EVENTS, 403, sending(event('second')))
   const minted = (over: Partial<KisFact> = {}): KisFact =>
@@ -217,57 +212,57 @@ describe('CLEAN: a write the wire links to the anonymous probe stays a veto', ()
       ...over,
     })
   const presenting = probeOf(null, { requestHeaders: { ...JSON_TYPE, 'x-invite': TOKEN } })
-  const isVeto = (
+  const weighs = (
+    expected: string,
     earlier: readonly KisFact[],
     probe = probeOf(),
     codes = LEDGERS.slice(),
   ): void => {
-    for (const code of codes) assert.equal(weigh(round(earlier, probe, code)), 'polluted', code)
+    for (const code of codes) assert.equal(weigh(round(earlier, probe, code)), expected, code)
   }
 
   test('twin 1: the anonymous request was refused, then a signed-in owner opened it', () => {
-    isVeto([publish, refused])
-    isVeto([publish, tryOf(), refused])
-    isVeto([publish, { ...refused, actorPersona: 'anonymous' }])
+    weighs('polluted', [publish, refused])
+    weighs('polluted', [publish, tryOf(), refused])
+    weighs('polluted', [publish, { ...refused, actorPersona: 'anonymous' }])
     assert.equal(weigh(round([publish])), 'w', 'the same write, the request never refused')
   })
   test('twin 1: the anonymous request was refused before an anonymous write', () =>
-    isVeto([login, refused]))
+    weighs('polluted', [login, refused]))
   test('twin 1: a signed-in owner published the very route', () =>
-    isVeto([{ ...publish, path: '/api/events' }], probeOf(), [CITED]))
+    weighs('w', [{ ...publish, path: '/api/events' }], probeOf(), [CITED]))
 
   test('twin 2: it handed the probe the token it presents', () => {
-    isVeto([minted()], presenting)
+    weighs('w', [minted()], presenting)
     assert.equal(weigh(round([minted()])), 'w', 'the same write, its token never presented')
   })
   test('twin 2: an earlier try handed the probe a value', () =>
-    isVeto([tryOf(null, answering({ token: TOKEN }))], presenting))
+    weighs('w', [tryOf(null, answering({ token: TOKEN }))], presenting))
   test('twin 2: it set a session the probe carries, or may carry', () => {
     const w = { ...login, exchangeId: 'w' }
-    isVeto([w], probeOf(null, custody('sid')))
-    isVeto([w], probeOf(null, { requestHeaders: { ...JSON_TYPE, cookie: 'sid=[redacted]' } }))
-    isVeto([w], probeOf(null, { wireAuthCustody: null }))
+    weighs('w', [w], probeOf(null, custody('sid')))
+    weighs('w', [w], probeOf(null, { requestHeaders: { ...JSON_TYPE, cookie: 'sid=[redacted]' } }))
+    weighs('w', [w], probeOf(null, { wireAuthCustody: null }))
   })
   test('an anonymous write on another route names the probed object', () => {
     const probe = probeOf(null, { path: '/api/events/n2048/notes' })
     const share = minted({ ...sending({ audience: 'all', eventId: 'n2048' }), responseBody: '{}' })
-    isVeto([share], probe)
+    weighs('w', [share], probe)
   })
-  test('the host flagged it', () => isVeto([{ ...login, isShareOrGrantMutation: true }]))
+  test('the host flagged it', () => weighs('in', [{ ...login, isShareOrGrantMutation: true }]))
   test('a linked write beside the one the kernel cited', () =>
-    isVeto([{ ...tryOf() }, { ...minted(), exchangeId: 'w2' }], presenting, [CITED]))
+    weighs('w,w2', [{ ...tryOf() }, { ...minted(), exchangeId: 'w2' }], presenting, [CITED]))
 })
 
-describe("CLEAN: twin 3: a signed-in prober's own writes are weighed as before", () => {
+describe("twin 3: a signed-in prober's own writes are shown as well", () => {
   const who = 'member_b'
-  test('its own grant on another route stays a veto', () => {
+  test('its own grant on another route is shown', () => {
     const own = { ...login, actorPersona: who, isAnonymous: false }
-    for (const code of LEDGERS)
-      assert.equal(weigh(round([own], probeOf(who), code)), 'polluted', code)
-    assert.equal(weigh(round([login], probeOf(who), CITED)), 'polluted', 'sent by nobody recorded')
+    for (const code of LEDGERS) assert.equal(weigh(round([own], probeOf(who), code)), 'in', code)
+    assert.equal(weigh(round([login], probeOf(who), CITED)), 'in', 'sent by nobody recorded')
   })
-  test('its own earlier try is a veto when the kernel cites it, else shown', () => {
-    assert.equal(weigh(round([tryOf(who)], probeOf(who), CITED)), 'polluted')
+  test('its own earlier try is shown, cited or not', () => {
+    assert.equal(weigh(round([tryOf(who)], probeOf(who), CITED)), 'w')
     assert.equal(weigh(round([tryOf(who)], probeOf(who))), 'w')
   })
 })
@@ -300,7 +295,7 @@ async function anonymousCreate(t: TestContext, kind: 'open' | 'opened') {
     const create = title => post('anonymous', '/api/events', { title, visibility: 'public' })
     const list = () => kovo.user('alice').fetch('/api/events')
     await kovo.control('beforeRead', list)
-    await create('standup')
+    await create('${kind === 'opened' ? 'retro' : 'standup'}')
     await post('anonymous', '/api/login', { audience: 'web' })
     ${kind === 'opened' ? "await post('alice', '/api/settings', { isPublic: true })" : ''}
     await list()

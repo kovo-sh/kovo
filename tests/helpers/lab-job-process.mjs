@@ -20,9 +20,28 @@ import { startForTest } from './spawn-async.ts'
 const ENTRY = fileURLToPath(import.meta.url)
 
 /**
+ * What the job that starts labs in turn did since its last pause. `ms`: how long the pause is to be; null: none came, and the job was ended
+ * because it went on without one. `looks`: how often it read who waits. `again`: what it did twice at the same place of the code, if
+ * anything: it read the clock, or asked Docker the same.
+ * @typedef {{ ms: number | null, looks: number, again: string | null }} SincePause
+ */
+
+/**
+ * The places in Kovo's code that led here, each with its line, the innermost first. Of a loop that waits for an answer, the stack calls a
+ * place `async` from the second round on and gives another column, and it is the same place. @returns {string[]}
+ */
+const placesInKovo = () =>
+  new Error().stack
+    .split('\n')
+    .filter(line => line.includes('/packages/cli/src/'))
+    .map(line => line.replace(' at async ', ' at ').replace(/:\d+\)?$/, ''))
+
+/** Each look begins with the one question that only `takeTurn` itself asks: which app is setup's own. @param {string[]} places */
+const isLook = ([asks = '', by = '']) => asks.includes(' setupLabs ') && by.includes(' takeTurn ')
+
+/**
  * @param {any} pc a computer of `lab-computer.mjs` with jobs (`withJobs`) @param {() => number} tookMs how long the next start takes
- * @param {(did: { ms: number, rounds: number, docker: number }) => void} [onPause] hears of each pause of the job that starts labs in turn:
- *   how long it was to be, and what that job did since the one before: its looks at the jobs, and what it asked Docker
+ * @param {(did: SincePause) => void} [onPause] hears of each pause of the job that starts labs in turn, and when one is missing
  */
 export function withJobProcesses(t, pc, tookMs, onPause = () => {}) {
   const { world, labs } = pc
@@ -77,17 +96,33 @@ async function main({ home, name, task, startedAt, homedir, platform, tookMs }) 
         waiting.set(++asked, resolve)
         process.stdout.write(`${JSON.stringify({ id: asked, what, call })}\n`)
       })
-  /** The looks at the clock, one or more at each round of a loop, and the questions to Docker since the last pause. */
-  let did = { rounds: 0, docker: 0 }
+  Error.stackTraceLimit = Number.POSITIVE_INFINITY
+  const nothing = () => ({ looks: 0, again: null, done: new Set() })
+  let since = nothing()
+  /** @param {number | null} ms */
+  const tell = ms => ask('pause')({ ms, looks: since.looks, again: since.again })
   const sleep = async ms => {
-    if (name === LABS_JOB) await ask('pause')({ ms, ...did })
-    did = { rounds: 0, docker: 0 }
+    if (name === LABS_JOB) await tell(ms)
+    since = nothing()
     await delay(5)
+  }
+  /** @param {string} what this job does now */
+  const note = what => {
+    if (name !== LABS_JOB) return
+    const places = placesInKovo()
+    const act = [what, ...places].join('\n')
+    since.looks += Number(isLook(places))
+    if (since.done.has(act)) since.again = act
+    since.done.add(act)
+    if (since.looks < 2 && since.again === null) return
+    // A loop without a pause may never come to one, and then the test would wait for ever.
+    void tell(null)
+    process.exit(1)
   }
   const docker =
     what =>
     (...call) => {
-      did.docker += Number(['ps', 'container'].includes(call[0][0]))
+      note(`${what} ${JSON.stringify(call[0])}`)
       return ask(what)(...call)
     }
   const engine = {
@@ -115,7 +150,7 @@ async function main({ home, name, task, startedAt, homedir, platform, tookMs }) 
     ...{ env: { PATH: `${homedir}/no-programs` }, homedir, cwd: homedir, platform, sleep },
     ...{ runner: ask('runner'), stdout: () => {}, stderr: () => {} },
     request: async () => ({ status: 200, text: '{"status":"ok"}' }),
-    now: () => (did.rounds++, Date.now()),
+    now: () => (note('reads the clock'), Date.now()),
   })
   const ports = { ...jobDeps, ...portsOf(ask('runs')), labBoot: start, labRestore: start }
   const deps = { ...ports, labEngine: () => engine, spawnJob: () => ask('spawn') }

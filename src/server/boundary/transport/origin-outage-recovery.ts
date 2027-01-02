@@ -21,8 +21,8 @@
  *     (`reachedNoProveRound`). The one exception is {@link resendingExploreReset}: an explore round's `GET` / `HEAD`,
  *     which no kernel judges, is re-sent once after an `ECONNRESET`.
  *   - an origin open the broker tripped on a connect refusal carries that refusal as its `cause`: a single-hop
- *     request re-admits it like the bare refusal (zero bytes of its only hop left), even though the exchange pipeline
- *     stamps every open it propagates from a dispatched hop `sent`.
+ *     request re-admits it like the bare refusal (zero bytes of its only hop left), even though the broker calls
+ *     every open that a dispatched hop trips `sent`.
  *   - bounded, ONE shared window: while the run's origin-liveness monitor holds the live target SUSPECT (its
  *     `OriginRecoveryGate`), every send waiting for it waits on that one recovery window (re-sent the moment it recovers,
  *     failing fast once it is lost) instead of racing its own deadline; otherwise the waits share the registered

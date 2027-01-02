@@ -212,13 +212,15 @@ function hasAuthorization(headers: HeaderMap | undefined): boolean {
  * Capture-time header maps. `orderedOrigins` lists first-party app origins with `primaryOrigin` last
  * (it wins the flat map). The per-origin map is emitted only when 2+ origins observed headers, so a
  * single-origin capture keeps the exact legacy single-map bundle shape. The storage fallback reads only
- * `primaryOrigin`'s own storage: a sibling origin's token is never bound to it.
+ * `primaryOrigin`'s own storage: a sibling origin's token is never bound to it. It is a guess, so it never goes to an
+ * origin of `provenOrigins` (those whose session headers a replay proved): a single map goes to every origin in it.
  */
 export function buildObservedHeaderMaps(
   bucketsByOrigin: ReadonlyMap<string, Readonly<HeaderMap>>,
   orderedOrigins: readonly string[],
   primaryOrigin: string,
   storageState: PlaywrightStorageState,
+  provenOrigins: ReadonlySet<string>,
 ): { observedHeaders: HeaderMap; observedHeadersByOrigin?: HeadersByOrigin } {
   const observedHeaders: HeaderMap = {}
   const byOrigin = new Map<string, HeaderMap>()
@@ -229,9 +231,11 @@ export function buildObservedHeaderMaps(
     byOrigin.set(origin, { ...bucket })
   }
   const multiOrigin = byOrigin.size >= 2
+  const guessGoesTo = multiOrigin ? [primaryOrigin] : [primaryOrigin, ...byOrigin.keys()]
   if (
-    !hasAuthorization(observedHeaders) ||
-    (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin)))
+    !guessGoesTo.some(origin => provenOrigins.has(origin)) &&
+    (!hasAuthorization(observedHeaders) ||
+      (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin))))
   ) {
     const jwt = storageStateTokenCandidates(storageState, origin => origin === primaryOrigin)[0]
       ?.value

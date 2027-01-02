@@ -45,7 +45,11 @@ import { probeMintOf } from './minted-credential.ts'
 import type { GatedCredentialRefs } from './gated-credential.ts'
 import { unfetchedListingOf } from './case-unfetched-listing.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
-import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
+import {
+  replayHeadersOf,
+  shownResponseHeadersOf,
+  type RecordedHeader,
+} from './replay-provenance.ts'
 import { decodedRequestOf, isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
@@ -130,7 +134,10 @@ export interface ReviewerFact {
   readonly response: CaseBody
   readonly requestContentType: string | null
   readonly responseContentType: string | null
-  /** The recorded idempotency and cache-status headers alone (`replayHeadersOf`): no other header is ever shown. */
+  /**
+   * The recorded idempotency and cache-status headers (`replayHeadersOf`), and on the response of a `3xx` its `Location`
+   * (`shownResponseHeadersOf`): no other header is ever shown.
+   */
   readonly requestReplayHeaders: readonly RecordedHeader[]
   readonly responseReplayHeaders: readonly RecordedHeader[]
   readonly actorPersona: string | null
@@ -304,7 +311,7 @@ function factProjectionOf(snapshot: KernelInputSnapshotV1): FactProjection {
     requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
     responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
     requestReplayHeaders: replayHeadersOf(f.requestHeaders),
-    responseReplayHeaders: replayHeadersOf(f.responseHeaders),
+    responseReplayHeaders: shownResponseHeadersOf(f),
     actorPersona: f.actorPersona,
     actorTenant: f.actorTenant,
     isAnonymous: isAnonymousKisFact(snapshot, f),

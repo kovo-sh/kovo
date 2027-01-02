@@ -20,6 +20,7 @@ import {
   type SeedSynthTurnRequest,
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -120,11 +121,11 @@ async function synthesize(t: TestContext, turns: SeedSynthToolCall[][]) {
       const calls = turns[req.turn - 1]
       if (calls === undefined) throw new Error(`script exhausted at turn ${req.turn}`)
       // The live failure shape: prose only, no tool call.
-      return {
+      return ok({
         text: calls.length === 0 ? 'The recipe steps are recorded.' : '',
         calls,
         spendUsd: 0.01,
-      }
+      })
     },
     explore: {
       runStep: async () => ({
@@ -141,7 +142,7 @@ async function synthesize(t: TestContext, turns: SeedSynthToolCall[][]) {
     cleanRoom: {
       bootFresh: async () => {
         boots += 1
-        return {
+        return ok({
           applyInput: {
             applyKey: randomBytes(16).toString('hex'),
             observedPin: PIN,
@@ -152,7 +153,7 @@ async function synthesize(t: TestContext, turns: SeedSynthToolCall[][]) {
             browser: { kind: 'unavailable', reason: 'no browser hook in this test' },
           },
           dispose: async () => {},
-        }
+        })
       },
     },
     dossier: { pin: PIN, originNames: [], brief: 'settle finalize' },

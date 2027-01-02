@@ -53,7 +53,10 @@ export const noAnswer = (message: string, reasonCode: string): NoAnswer => ({
 export const noAnswerError = (n: NoAnswer): ProveHttpTransportError =>
   new ProveHttpTransportError(n.message, n.reasonCode, n.retryAfterMs, n.circuit)
 
-/** A {@link NoAnswer}, thrown INTO the script as a catchable error. */
+/**
+ * A {@link NoAnswer}, thrown INTO the script as a catchable error. Its class is read only where a throw ends: what the
+ * script let escape, and a host settlement or standalone host send that a leg without an answer ended.
+ */
 export class ProveHttpTransportError extends Error {
   readonly reasonCode: string
   /**
@@ -147,6 +150,8 @@ interface BrokeredSendRejection {
   readonly failedStage: 'settlement_transport_error'
   readonly reasonCode: 'settlement_transport_error'
   readonly errorClass: ProofScriptErrorClass
+  /** The failed send's own structural code: `reasonCode` names only the stage, and `hint` is prose. */
+  readonly sendCode: string
   readonly hint: string
   /** `undefined`: the send failed for another reason than an open circuit. */
   readonly facts: BrokerCircuitFacts | undefined
@@ -195,6 +200,7 @@ export function settlementTransportRejection(
     failedStage: 'settlement_transport_error',
     reasonCode: 'settlement_transport_error',
     errorClass: 'http_error',
+    sendCode: err.reasonCode,
     hint: `host settlement send failed (${err.reasonCode}): ${err.message}${retryAfterNoteOf(err)}`,
     facts: circuitFactsOf(err),
   }

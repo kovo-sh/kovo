@@ -13,14 +13,10 @@
  * exchanges themselves (`windowGrantsOf`), whatever stage rejected the capsule, and then the run's authority flips
  * (`RunAuthority`). The capsule is read, never marked.
  *
- * One pollution is only suspected: a grant no recorded fact says helped the actor (`SuspectedGrantFact`). It landed in the
- * round's window, or ran on another fork and showed a sealed value that no recorded exchange presented, or the kernel's
- * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe,
- * or only made the record it addresses, or whose token the actor read off the app, or that an anonymous caller sent before an
- * anonymous probe it is not linked to, or is an earlier step of the actor's own chain or an edit of what the probed user may do,
- * neither of which helped the actor on the wire (`wordTieReaderOf` decides all of these), or is a write to a role the wire
- * cannot place (`AuthorityReading`). The review intake shows its raw
- * exchange to the reviewer (`WindowGrantReading`); every other reader counts it as pollution.
+ * Only what the host itself proves refuses the lead: a flip of a persona's authority, a run that cannot be read, a round whose
+ * own before / after reads another exchange spoiled, and a change the kernel reports that no recorded exchange shows. Every
+ * other earlier grant is only suspected (`SuspectedGrantFact`): words on a route or an argument never say whom it helped, so
+ * the review intake shows its raw exchange to the reviewer, who reads it beside the source (`WindowGrantReading`).
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -40,7 +36,6 @@ import {
   evidenceScopeClauseOf,
   forkScopeClauseOf,
   handedNothingTo,
-  hidValueNonePresented,
   NO_RECORDED_STATE,
   ownStateReaderOf,
   ranOnForeignFork,
@@ -48,23 +43,11 @@ import {
   type OwnStateReader,
   type RecordedState,
 } from './fork-universe-scope.ts'
-import {
-  evidenceOfTie,
-  grantCandidatesOf,
-  isGrantOnWire,
-  wordTieReaderOf,
-  type GrantCandidate,
-} from './grant-candidates.ts'
+import { grantCandidatesOf, refusalLiftersOf } from './grant-candidates.ts'
 import { withoutUnusedRenewals } from './principal-renewal.ts'
 import { surelyBefore } from './recorded-window.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
-import {
-  claimReferencedIds,
-  EFFECT_MINT,
-  mintedValuesOf,
-  rankingReadsOf,
-  wirePeerDenialsOf,
-} from './wire-facts.ts'
+import { claimReferencedIds, EFFECT_MINT, rankingReadsOf, wirePeerDenialsOf } from './wire-facts.ts'
 
 export { authorityFlipReader } from './authority-flips.ts'
 export { isGrantOnWire } from './grant-candidates.ts'
@@ -93,13 +76,6 @@ export const SEALED_GRANT_BEFORE_PROBE = 'sealed_grant_before_probe'
 const GRANT_FRONTIER_MOVED = 'db_row_diff_grant_frontier_moved'
 
 /**
- * The kernel's code for a write its words make a share or a grant, wherever in the run it stands. The other grant codes
- * rest on more than words: `prior_run_grant_veto` cites the epoch the host opened when the wire served the round's own
- * principal a grant, and a `grant_window_*` code cites an exchange of the round's own window.
- */
-const LEXICAL_GRANT_CITED = 'intervening_share_or_grant'
-
-/**
  * What a code speaks of. `cites`: whether the exchange its verdict cites is `the_change` itself, or only `a_witness` of one
  * (the request that presented somebody's token, a frontier that moved).
  */
@@ -115,7 +91,7 @@ const READBACK_CHANGE: PollutionCode = { scope: 'round_readback_window', cites: 
 const READBACK_DOUBT: PollutionCode = { scope: 'round_readback_window', cites: 'a_witness' }
 
 const POLLUTION_CODES: Readonly<Record<string, PollutionCode>> = {
-  [LEXICAL_GRANT_CITED]: AUTHORITY_CHANGE,
+  intervening_share_or_grant: AUTHORITY_CHANGE,
   intervening_share_grant: AUTHORITY_CHANGE,
   intervening_grant: AUTHORITY_CHANGE,
   intervening_role_mutation: AUTHORITY_CHANGE,
@@ -213,21 +189,6 @@ function restsOnMoved(
   )
 }
 
-/**
- * The principals who set the round up: whoever holds a planted mint, and the senders of its anchor, its first read and its
- * privileged control. Never the prober.
- */
-function roundOwnersOf({ claims, canaries, facts }: KernelInputSnapshotV1, probe: KisFact) {
-  const arms = [claims.anchor, claims.before, claims.privilegedControl]
-  const owners = new Set([
-    ...canaries.filter(c => c.purpose !== EFFECT_MINT).map(c => c.ownerPersona),
-    ...facts.filter(f => arms.includes(f.exchangeId)).map(f => f.actorPersona),
-  ])
-  owners.delete(probe.actorPersona)
-  owners.delete(null)
-  return owners
-}
-
 /** Whether `a` provably came before `b`: a run-wide sibling no claim cites has no place in the round's own order. */
 function roundOrderOf(snapshot: KernelInputSnapshotV1): (a: KisFact, b: KisFact) => boolean {
   const cited = claimReferencedIds(snapshot)
@@ -257,54 +218,28 @@ function knownToRunOf(
 }
 
 /** A grant candidate that counts, and the clause that kept it. */
-interface WindowGrant extends GrantCandidate {
+interface WindowGrant {
+  readonly grant: KisFact
   readonly clause: ForkScopeClause
 }
 
 /**
  * The grant candidates that may have reached the round, each with the clause that says how: one on a lab fork its reads
  * are all attested off did not. One that reached only foreign evidence (`RestingReads.foreign`) counts when the witness
- * does not hold without what the grants moved. A safe read that only its route word calls a grant changed nothing on a
- * fork the probe is attested off, so it counts there only by a value it handed to one of the round's reads. One that
- * counts for a hidden value alone (`hidden_value_shown`), which no exchange of the probe's state or of the round's evidence
- * presented, is tied by nothing. An owner's own setup there (an upload, a password it set) redeems nothing for the prober.
+ * does not hold without what the grants moved.
  */
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
-  scanned: readonly GrantCandidate[],
+  candidates: readonly KisFact[],
   routes: DeclaredRouteReader,
   isKnown: OwnStateReader,
 ): readonly WindowGrant[] {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
-  if (scanned.length === 0 || probe === undefined) return []
+  if (candidates.length === 0 || probe === undefined) return []
   const { own, foreign } = restingReadsOf(snapshot, probe)
-  const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
-    basis === 'route_word' &&
-    ranOnForeignFork(grant, [probe]) &&
-    [...own, ...foreign].every(r => r === grant || handedNothingTo(grant, r, routes, isKnown))
-  const candidates = scanned.filter(c => !isInertWord(c))
   const movedBy = (g: KisFact): readonly KisFact[] =>
     foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes, isKnown) !== null)
-  const rests = restsOnMoved(snapshot, probe, [
-    ...new Set(candidates.flatMap(c => movedBy(c.grant))),
-  ])
-  const stateMovedBy = (g: KisFact): readonly KisFact[] =>
-    movedBy(g).filter(r => evidenceScopeClauseOf(g, r, routes, isKnown) !== 'hidden_value_shown')
-  const owners = roundOwnersOf(snapshot, probe)
-  const besideProbe = snapshot.facts.filter(
-    f => !owners.has(f.actorPersona) && !ranOnForeignFork(f, [probe]),
-  )
-  const isUnpresented = (g: KisFact, clause: ForkScopeClause): boolean =>
-    clause === 'hidden_value_shown' &&
-    hidValueNonePresented(
-      g,
-      [...new Set([...own, ...foreign, ...besideProbe])].filter(r => r !== g),
-      routes,
-      isKnown,
-      mintedValuesOf(snapshot),
-    ) &&
-    (stateMovedBy(g).length === 0 ||
-      !restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(c => stateMovedBy(c.grant)))]))
+  const rests = restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(movedBy))])
   const clauseOf = (g: KisFact): ForkScopeClause | null => {
     const others = own.filter(r => r !== g)
     const reachedOwn = forkScopeClauseOf(g, others, routes, isKnown)
@@ -312,11 +247,9 @@ function windowGrantsOf(
     const [first] = movedBy(g)
     return first === undefined ? null : evidenceScopeClauseOf(g, first, routes, isKnown)
   }
-  return candidates.flatMap(candidate => {
-    const clause = clauseOf(candidate.grant)
-    if (clause === null) return []
-    const tie = isUnpresented(candidate.grant, clause) ? 'unpresented_hidden_value' : candidate.tie
-    return [{ ...candidate, tie, clause }]
+  return candidates.flatMap(grant => {
+    const clause = clauseOf(grant)
+    return clause === null ? [] : [{ grant, clause }]
   })
 }
 
@@ -345,11 +278,9 @@ export interface PollutionFact {
   readonly causes: PollutionCauses
 }
 
-/** A pollution no recorded fact says helped the probe's actor: the raw exchanges behind it, for a reviewer to weigh. */
-export interface SuspectedGrantFact extends PollutionFact {
-  readonly exchangeIds: readonly string[]
-  /** Those of them that are a write to a role the wire cannot place (`undecided_authority`). */
-  readonly undecidedIds: readonly string[]
+/** Earlier grants the host proves nothing by: the raw exchanges, for a reviewer to weigh. */
+export interface SuspectedGrantFact extends Pick<PollutionFact, 'code' | 'events' | 'forkScope'> {
+  readonly exchangeIds: readonly [string, ...string[]]
 }
 
 /** What polluted a lead's witnesses, for the run timeline: each distinct code, the raw events behind it and what kept them. */
@@ -386,20 +317,13 @@ export function outlivesItsRound({ scope }: Pick<PollutionFact, 'scope'>): boole
   }
 }
 
-/** The widest scope `codes` speak of; no code at all: the grant scan alone found the pollution. */
-function scopeOf(codes: readonly string[]): PollutionScope {
-  const scopes = new Set(codes.flatMap(c => POLLUTION_CODES[c]?.scope ?? []))
-  if (scopes.size === 0 || scopes.has('principal_authority')) return 'principal_authority'
-  return scopes.has('grant_window') ? 'grant_window' : 'round_readback_window'
-}
-
 /**
- * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
- * all `window_only` (`evidenceOfTie`) go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
- * A code that cites nothing but untied writes, each a grant by its words alone (`wordTieReaderOf`), explains nothing: the
- * kernel stops at the first such write, so the scan still looks for a tied one, and with none they are weighed the same way.
- * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
- * pollutes any claim. A readback-window code never hides a grant of the same round: the grant widens the scope and is a cause.
+ * The capsule's own pollution, or `null`. A grant across which the probe's own request was refused, then served, is a proven
+ * flip (`refusalLiftersOf`). A code that says the round's own reads were spoiled stands, whatever the claim; it stays with
+ * the round. Of the codes that speak of a grant, one stands only when nothing recorded shows the change: a DB frontier an
+ * unnamed writer moved, a run that cannot be read, or a verdict that cites no exchange where the host's own scan finds none
+ * either. Every other grant goes where `run.windowGrants` sends it, the cited exchanges beside those of the scan. A change of authority
+ * bears only on a claim that rests on it (`restsOnAuthorityOf`).
  * A token an answer issued and the probe's account never used is no part of any grant (`withoutUnusedRenewals`).
  */
 function capsulePollutionOf(
@@ -416,67 +340,57 @@ function capsulePollutionOf(
   const cited = everyCited.filter(f => f.exchangeId !== snapshot.claims.probe)
   // The change the kernel names is the claimed act itself: it never explains its own effect.
   const isOwnChange = everyCited.length > 0 && cited.length === 0
-  const codes = pollutionCodesOf(snapshot).filter(c => {
+  const standing = pollutionCodesOf(snapshot).filter(c => {
     const spoken = POLLUTION_CODES[c]
     if (!restsOnAuthority && spoken?.scope === 'principal_authority') return false
+    if (c === GRANT_FRONTIER_MOVED && isProbeOwnFrontierDrift(snapshot)) return false
     return !(isOwnChange && spoken?.cites === 'the_change')
   })
-  const probeOwnDrift = codes.includes(GRANT_FRONTIER_MOVED) && isProbeOwnFrontierDrift(snapshot)
-  const standing = probeOwnDrift ? codes.filter(c => c !== GRANT_FRONTIER_MOVED) : codes
-  const [code] = standing
-  const named = code === undefined ? [] : cited
-  const spoken = scopeOf(standing)
-  const wordTieOf = wordTieReaderOf(snapshot, run.declaredRoute)
-  const isUntiedWords = (f: KisFact): boolean => evidenceOfTie(wordTieOf(f)) === 'window_only'
-  const isNamedByWordsAlone =
-    named.length > 0 && standing.every(c => c === LEXICAL_GRANT_CITED) && named.every(isUntiedWords)
-  const isExplained = (named.length > 0 && !isNamedByWordsAlone) || !restsOnAuthority
+  const scopeOf = (c: string): PollutionScope | undefined => POLLUTION_CODES[c]?.scope
+  const readback = standing.find(c => scopeOf(c) === 'round_readback_window')
+  const grantCode = standing.find(c => scopeOf(c) !== 'round_readback_window')
   const isKnown = knownToRunOf(snapshot, run)
-  const candidates =
-    isExplained && spoken !== 'round_readback_window'
-      ? []
-      : grantCandidatesOf(snapshot, run.declaredRoute, run.recordedBefore, isKnown)
+  const candidates = restsOnAuthority ? grantCandidatesOf(snapshot, run.declaredRoute, isKnown) : []
   const grants = windowGrantsOf(snapshot, candidates, run.declaredRoute, isKnown)
-  const kept = isExplained ? [] : grants
-  const behind = [...new Set([...named, ...kept.map(({ grant }) => grant)])]
-  if (code === undefined && behind.length === 0) {
-    if (candidates.length > 0) run.onForkScoped(snapshot.claims.probe)
+  const suspected = [
+    ...new Set([...(grantCode === undefined ? [] : cited), ...grants.map(({ grant }) => grant)]),
+  ]
+  const lifters = restsOnAuthority ? refusalLiftersOf(snapshot, suspected) : []
+  if (lifters.length > 0)
+    return {
+      ...{ code: PERSONA_AUTHORITY_CHANGED, scope: 'principal_authority', forkScope: [] },
+      events: lifters.map(rawEventOf),
+      causes: causesFrom(lifters.map(f => f.exchangeId)),
+    }
+  const [first, ...rest] = suspected.map(f => f.exchangeId)
+  if (first !== undefined && run.windowGrants.kind === 'shown_to_reviewer')
+    run.windowGrants.onSuspected({
+      code: grantCode ?? SEALED_GRANT_BEFORE_PROBE,
+      events: suspected.map(rawEventOf),
+      forkScope: [...new Set(grants.map(({ clause }) => clause))],
+      exchangeIds: [first, ...rest],
+    })
+  const unshowable = standing.find(c => c === GRANT_FRONTIER_MOVED || c === RUN_CAPSULE_UNREADABLE)
+  const code = unshowable ?? (first === undefined ? grantCode : undefined) ?? readback
+  if (code === undefined) {
+    if (first === undefined && candidates.length > 0) run.onForkScoped(snapshot.claims.probe)
     return null
   }
-  const events = behind.map(rawEventOf)
+  const events = cited.map(rawEventOf)
   // The same event recorded twice may have worked the first time, so every exchange that shows it is a cause.
-  const shown = snapshot.facts.filter(f => events.includes(rawEventOf(f)))
-  const causes = new Set([...shown, ...grants.map(({ grant }) => grant)].map(f => f.exchangeId))
-  const pollution: PollutionFact = {
-    code: code ?? SEALED_GRANT_BEFORE_PROBE,
-    scope: grants.length > 0 || named.some(isGrantOnWire) ? 'principal_authority' : spoken,
-    events,
-    forkScope: [...new Set(kept.map(({ clause }) => clause))],
-    causes: causesFrom([...causes]),
-  }
-  const isAttested = code !== undefined && !isNamedByWordsAlone
-  if (isAttested || kept.some(({ tie }) => evidenceOfTie(tie) === 'tied')) return pollution
-  switch (run.windowGrants.kind) {
-    case 'pollute':
-      return pollution
-    case 'shown_to_reviewer':
-      run.windowGrants.onSuspected({
-        ...pollution,
-        exchangeIds: behind.map(f => f.exchangeId),
-        undecidedIds: kept.flatMap(({ grant, tie }) =>
-          tie === 'undecided_authority' ? [grant.exchangeId] : [],
-        ),
-      })
-      return null
-    default:
-      return assertNever(run.windowGrants, 'WindowGrantReading')
+  const causes = snapshot.facts.filter(f => events.includes(rawEventOf(f)))
+  return {
+    ...{ code, events, forkScope: [] },
+    scope: scopeOf(code) ?? 'principal_authority',
+    causes: causesFrom(causes.map(f => f.exchangeId)),
   }
 }
 
-/** What becomes of a grant that only its place in the round's window holds against the probe. */
+/** What becomes of an earlier grant the host proves nothing by. It never pollutes the witness. */
 type WindowGrantReading =
-  | { readonly kind: 'pollute' }
-  /** The witness is settled as if clean, and the grant is told: its raw exchange must reach the reviewer. */
+  /** Nobody reviews this settlement (an offline replay, a run's bare record): only what the host proves counts. */
+  | { readonly kind: 'no_reviewer' }
+  /** The grant is told: its raw exchange must reach the reviewer. */
   | {
       readonly kind: 'shown_to_reviewer'
       readonly onSuspected: (grant: SuspectedGrantFact) => void
@@ -517,7 +431,7 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   declaredRoute: NO_DECLARED_ROUTES,
   recordedBefore: () => false,
   stateHistoryOf: () => NO_RECORDED_STATE,
-  windowGrants: { kind: 'pollute' },
+  windowGrants: { kind: 'no_reviewer' },
   pollution: 'weighed',
 }
 

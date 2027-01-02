@@ -85,7 +85,7 @@ const LEAD = {
   kisSnapshotId: 'kis-0',
 } as StoredVerificationLead
 
-/** `review`: the probe is argued as a violation; else why the intake left it out. */
+/** `review`, and the earlier grants shown beside the probe; else why the intake left it out. */
 function intakeOf(snapshot: KernelInputSnapshotV1): string {
   const [entry] = selectUnifiedReviewCandidates(
     {
@@ -97,6 +97,7 @@ function intakeOf(snapshot: KernelInputSnapshotV1): string {
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
   assert.ok(entry)
+  if (entry.kind === 'review') return ['review', ...entry.suspectedGrantIds].join('+')
   return entry.kind === 'excluded' ? entry.reason : entry.kind
 }
 
@@ -106,14 +107,14 @@ describe('a value issued on one fork and sent on another', () => {
       assert.equal(clauseOf(sealedRound(token)), 'shown_value_presented')
     })
 
-    test(`BUG: a probe that presents the padded token ${token} is not argued`, () => {
-      assert.equal(intakeOf(sealedRound(token)), 'state_pollution')
+    test(`BUG: a probe that presents the padded token ${token} is argued beside the write that issued it`, () => {
+      assert.match(intakeOf(sealedRound(token)), /^review\+/)
     })
 
-    test(`CONTROL: ${token} without its padding is a handover, and is not argued`, () => {
+    test(`CONTROL: ${token} without its padding is a handover, and is shown alike`, () => {
       const round = sealedRound(token.replaceAll('=', ''))
       assert.equal(clauseOf(round), 'shown_value_presented')
-      assert.equal(intakeOf(round), 'state_pollution')
+      assert.match(intakeOf(round), /^review\+/)
     })
   }
 

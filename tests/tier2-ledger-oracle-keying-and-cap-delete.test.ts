@@ -8,6 +8,7 @@
  *   3. the selector persists every admissible lead and every distinct-object alternate witness (no pre-persistence cap);
  *   4. route-ledger settlement is keyed by oracle: one oracle's verdict never retires (nor pre-empts) a `foreign_canary`.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -447,8 +448,8 @@ function routeLedger() {
 const settle = (ledger: RunSurfaceAdapter, oracle: string, opId: string, confirmed: boolean) =>
   ledger.settleProve(
     proveDispositionOf(
-      { oracle, opId },
-      confirmed ? { confirmed: true, receiptId: `rcpt-${oracle}` } : { confirmed: false },
+      { oracle },
+      confirmed ? confirmedOn(opId, `rcpt-${oracle}`) : { confirmed: false, ...decisiveOn(opId) },
     ),
   )
 

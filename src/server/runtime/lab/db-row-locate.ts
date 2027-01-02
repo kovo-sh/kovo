@@ -174,7 +174,22 @@ export async function scanGrantRowsOf(
   }
 }
 
-/** The folded values (`joinFold`) a row may be joined by, its looser `words` apart (`CellNames`). */
+// @syntactic-regex: wire-grammar Unicode general categories: everything that is no letter or digit of any script
+const NO_LETTER_OR_DIGIT = /[^\p{L}\p{N}]+/gu
+// @syntactic-regex: wire-grammar Unicode general categories: everything that is no pictograph
+const NO_PICTOGRAPH = /[^\p{So}]+/gu
+
+/**
+ * `s` as another row may spell it: its letters and digits of every script, without case, accents or width, or its
+ * pictographs when it has neither. `joinFold` keeps the letters that have a case alone, as the kernel's matcher does, so
+ * a name in a script without one (Chinese, Arabic, Hebrew, Thai) is empty there. Only punctuation (`-`, `[]`) is here.
+ */
+function nameFold(s: string): string {
+  const text = s.normalize('NFKD').toLowerCase()
+  return text.replace(NO_LETTER_OR_DIGIT, '') || text.replace(NO_PICTOGRAPH, '')
+}
+
+/** The folded values (`nameFold`) a row may be joined by, its looser `words` apart (`CellNames`). */
 interface RowNames {
   readonly names: ReadonlySet<string>
   readonly words: ReadonlySet<string>
@@ -191,8 +206,8 @@ function rowNamesOf(
     if (value.kind !== 'text' || !joinsThrough(valueClass)) continue
     const text = value.spelling
     const said = cellNamesOf(text)
-    for (const v of said.names) if (!walked(v, text)) names.add(joinFold(v))
-    for (const v of said.words) if (!walked(v, text)) words.add(joinFold(v))
+    for (const v of said.names) if (!walked(v, text)) names.add(nameFold(v))
+    for (const v of said.words) if (!walked(v, text)) words.add(nameFold(v))
   }
   names.delete('')
   words.delete('')
@@ -210,8 +225,10 @@ function unwalkableKeyless(
 ): Set<string> {
   const out = new Set<string>()
   const keys = new Set(rows.filter(r => !keyless.has(r.table)).map(r => r.pk))
-  // The walk reads the cell's own text: a key only its decoded JSON spells is not walked.
-  const walked = (v: string, text: string): boolean => keys.has(v) && text.includes(v)
+  // The walk reads the cell's own text: a key only its decoded JSON spells is not walked. Nor is a key the kernel's
+  // matcher folds to nothing (`joinFold`): it names no row there.
+  const walked = (v: string, text: string): boolean =>
+    keys.has(v) && text.includes(v) && joinFold(v) !== ''
   const ofKeyless = rows
     .filter(r => keyless.has(r.table))
     .map(r => ({ table: r.table, said: rowNamesOf(r, walked) }))

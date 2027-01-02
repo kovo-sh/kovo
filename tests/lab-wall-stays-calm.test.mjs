@@ -26,6 +26,7 @@ import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/l
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { KOVO_STARTS_IT } from '../packages/cli/src/lab-stop.mjs'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { givenInput } from './helpers/given-input.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const KOVO_ID = 'kovo0000ca11'
@@ -172,7 +173,7 @@ function lab(t, { volumes = NESTED, isCopy = false } = {}) {
       return ok(rows.join('\n'))
     },
     docker: async (args, options) => {
-      state.onDocker(args, options?.input)
+      state.onDocker(args, givenInput(options))
       const cmd = args.join(' ')
       const all = [...state.containers.values()]
       if (cmd.startsWith(`ps -aq --filter label=com.docker.compose.project=${project}`))

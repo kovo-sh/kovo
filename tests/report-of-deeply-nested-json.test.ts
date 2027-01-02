@@ -175,7 +175,7 @@ test('a tree of 50,000 levels is redacted to its last level', () => {
     const scrub = secretJsonScrub(policyOf(false).secrets, true)
     assert.equal(last(redactJsonTree(at(`"${SESSION}"`), scrub)), '[persona:writer:secret]')
     assert.equal(last(redactJsonTree(at('{"password":{"a":[7]}}'), scrub)), '[redacted]')
-    assert.equal(last(scrubSensitiveSubtree(at('7'))), '[redacted]')
+    assert.equal(last(scrubSensitiveSubtree(at('7'), scrub.text)), '[redacted]')
     const shown = redactorOf(policyOf(false)).body(request(nest(50_000, '{"password":"abc"}')))
     assert.equal(shown, nest(50_000, '{"password":"[redacted]"}'))
   }
@@ -186,7 +186,7 @@ test('a tree that holds itself has no end, and is refused', () => {
   ;(tree.a as unknown[]).push(tree)
   for (const redact of [
     () => redactJsonTree(tree, secretJsonScrub([], true)),
-    () => scrubSensitiveSubtree(tree),
+    () => scrubSensitiveSubtree(tree, key => key),
   ])
     assert.throws(redact, TypeError)
   const twice = { b: 1 }
@@ -200,7 +200,7 @@ function redactLevelByLevel(value: unknown, scrub: JsonLeafScrub, isSecret = fal
   if (value !== null && typeof value === 'object')
     return Object.fromEntries(
       Object.entries(value).flatMap(([key, item]) => {
-        if (isSecret) return [[key, redactLevelByLevel(item, scrub, true)]]
+        if (isSecret) return [[scrub.text(key), redactLevelByLevel(item, scrub, true)]]
         const action = scrub.subtree ? scrub.subtree(key, item) : 'walk'
         if (action === 'drop') return []
         const shown = (): unknown => {

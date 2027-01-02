@@ -207,9 +207,11 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(v?.['targetMethod'], 'GET')
     assert.equal(v?.['targetPath'], '/files/7')
     assert.equal(v?.['targetRouteSource'], 'decisive_exchange')
-    // The route is the sealed exchange's own method and query-stripped path (the broker seals a redacted query).
+    // The route is the sealed exchange's own method and query-stripped path. The fact keeps the sent target, as the live
+    // seam records it; the query value stays in the host fact log and never reaches the verdict row.
     assert.equal(factOf(h, v)?.method, 'GET')
-    assert.equal(factOf(h, v)?.pathAndQuery, '/files/7?[redacted]')
+    assert.equal(factOf(h, v)?.pathAndQuery, '/files/7?token=abc')
+    assert.equal(JSON.stringify(h.verdicts).includes('token=abc'), false)
   })
 
   it('a confirmed agent proof names its round-2 probe route', async t => {

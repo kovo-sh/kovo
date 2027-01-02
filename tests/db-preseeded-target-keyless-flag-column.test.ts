@@ -129,3 +129,50 @@ describe('systemic-2174f7eeb9: a multi-valued cell of a keyless table', () => {
       assert.deepEqual(await omitted(cell, other), [])
     })
 })
+
+describe('systemic-01df1118af: a keyless table joined by a name in a script without letter case', () => {
+  /** The omitted tables of a lab whose keyless `shares` says `crew`, beside a `members` row saying `other`. */
+  const omitted = async (
+    crew: string,
+    other: string,
+    members = 'id TEXT PRIMARY KEY, crew TEXT',
+  ) => {
+    const scan = await scanOf(`
+      CREATE TABLE shares (crew TEXT);
+      CREATE TABLE members (${members});
+      INSERT INTO shares VALUES ('${crew}');
+      INSERT INTO members VALUES ('member-a', '${other}');`)
+    return scan.omittedTables.map(o => o.table)
+  }
+
+  for (const [name, crew, other] of [
+    ['Chinese', '営業部', '営業部'],
+    ['Arabic', 'المبيعات', 'المبيعات'],
+    ['Hebrew', 'מכירות', 'מכירות'],
+    ['Thai', 'ฝ่ายขาย', 'ฝ่ายขาย'],
+    ['one entry of a JSON list', '["営業部","開発部"]', '開発部'],
+    ['another separator', '営業 部', '営業-部'],
+    ['another width', 'ﾁｰﾑ１', 'チーム1'],
+    ['a decomposed spelling', 'が班'.normalize('NFD'), 'が班'],
+    ['a pictograph alone', '🚀', '🚀'],
+  ] as const)
+    it(`clean twin: ${name} may be an unwalked join: the table is named uncovered`, async () => {
+      assert.deepEqual(await omitted(crew, other), ['shares'])
+    })
+
+  it("clean twin: a keyed row's own key the kernel's matcher cannot read is not walked", async () => {
+    const keyed = await omitted('営業部', '営業部', 'member TEXT, crew TEXT PRIMARY KEY')
+    assert.deepEqual(keyed, ['shares'])
+  })
+
+  for (const [name, crew, other] of [
+    ['another name', '営業部', '開発部'],
+    ['another name with the same digit', '営業1', '開発1'],
+    ['another pictograph', '🚀', '🎯'],
+    ['a placeholder dash', '-', '-'],
+    ['an empty list', '[]', '[]'],
+  ] as const)
+    it(`TP: ${name} is no join: the table is covered`, async () => {
+      assert.deepEqual(await omitted(crew, other), [])
+    })
+})

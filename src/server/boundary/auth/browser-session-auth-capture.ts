@@ -195,6 +195,7 @@ function buildCapturedBrowserBundle(
     appHeaderOrder,
     meta.verifyOrigin,
     storageState,
+    new Set(issued.headersByOrigin.keys()),
   )
   return decodeCapture(
     {

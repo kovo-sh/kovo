@@ -2,6 +2,8 @@
  * Request-broker exchange hop-custody layer: the mutable per-exchange hop state plus the hop steps
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
+import { isErr, mapResult, type Result } from '../../core/fx/result.ts'
+import type { SlotRefusal } from './broker-errors.ts'
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { PersonaHopStanding } from './persona-session-window.ts'
@@ -36,7 +38,6 @@ import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
 import { quiesceWorkerId } from './broker-origin-quiesce.ts'
-import { sessionShareRefusal } from '../identity/cookie-ablation.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { resolveJarKey, type SessionJar, type StoredCsrfToken } from './broker-jar.ts'
@@ -85,7 +86,7 @@ import type {
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { forgedSessionBindingOf, forgedSessionDigestOf } from './broker-host-cookie-custody.ts'
 import { vaultAtomBindingOf } from './broker-vault-atom.ts'
-import { cloneDrawnOn, forkCookieGapOf } from './broker-fork-session.ts'
+import { forkCookieGapOf } from './broker-fork-session.ts'
 import {
   captureJarSnapshot,
   type JarSnapshotHop,
@@ -219,6 +220,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   protected abstract setOutboundHeader(
     ...args: Parameters<RequestBroker['setOutboundHeader']>
   ): ReturnType<RequestBroker['setOutboundHeader']>
+  protected abstract executePreparedHttpOrThrow(
+    ...args: Parameters<RequestBroker['executePreparedHttpOrThrow']>
+  ): ReturnType<RequestBroker['executePreparedHttpOrThrow']>
   protected abstract executePreparedHttp(
     ...args: Parameters<RequestBroker['executePreparedHttp']>
   ): ReturnType<RequestBroker['executePreparedHttp']>
@@ -447,7 +451,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
    * The ONE lazy `GET <selfReadParent>/<id>` (`PersonaSelfPrincipalLedger.selfReadBackPath`) as the persona's shared
    * session before its own-principal veto judges `write`: it rides the full broker pipeline, so a read-back
    * attesting the identity record scopes the id (the custody observes every persona `GET`). A failed read is reported
-   * and the veto stands (fail closed).
+   * and the veto stands (fail closed); one that was held back got no answer, so the next write asks again.
    */
   private async selfPrincipalReadBack(
     req: BrokerHttpRequest,
@@ -457,15 +461,15 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     { method, url }: PlainWrite,
     signal: AbortSignal,
   ): Promise<void> {
-    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(
+    const own = this.authCustody.selfPrincipals.selfReadBackPath(
       runKey,
       handle,
       method,
       url.pathname,
     )
-    if (pathAndQuery === null) return
+    if (own === null) return
     const readBack: BrokerHttpRequest = {
-      ...{ origin: url.origin, method: 'GET', pathAndQuery, personaHandle: handle },
+      ...{ origin: url.origin, method: 'GET', pathAndQuery: own.path, personaHandle: handle },
       ...{ followRedirects: false, hopCustody: req.hopCustody },
       egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
       ...(req.runId !== undefined ? { runId: req.runId } : {}),
@@ -476,7 +480,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
     }
     try {
-      await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
+      const options = { bypassConcurrency: true }
+      const read = await this.executePreparedHttp(null, readBack, grant, signal, options)
+      if (isErr(read)) own.untry()
     } catch (err) {
       this.brokerCustodyHost(req, grant, handle, signal, signal).event(
         'broker.persona_self_read_back_failed',
@@ -489,14 +495,15 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   /**
    * Asks for a page's write that leaves by another way than this broker (one at the lab's Firestore) what is asked before each write
    * leaves (`askBeforeWire`). `req` is the call that it is, and `changes` are the plain writes that would change the same. Nothing is
-   * sent or recorded; a refusal throws. Resolves with `takesSlot`, to be called once the write has its turn (`enterPageWrite`).
+   * sent or recorded; a refusal throws. Resolves with `takesSlot`, to be called once the write has its turn (`enterPageWrite`): an `Err`
+   * when the origin takes no more requests for now.
    */
   async admitPageWrite(
     req: BrokerHttpRequest,
     changes: readonly PlainWrite[],
     grant: Grant,
     signal: AbortSignal,
-  ): Promise<{ readonly takesSlot: () => Promise<void> }> {
+  ): Promise<{ readonly takesSlot: () => Promise<Result<void, SlotRefusal>> }> {
     const { url, initialOrigin: origin, ...prepared } = this.prepareHttpRequest(req, grant)
     const port = Number(url.port || (url.protocol === 'https:' ? '443' : '80'))
     const leaving = {
@@ -524,7 +531,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     { maxRps, localLab, timeoutMs }: Pick<ExchangeHopState, 'maxRps' | 'localLab' | 'timeoutMs'>,
     route: RouteScope,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<Result<void, SlotRefusal>> {
     const { origin } = call.url
     const admission = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     // Such a write goes to no fork's address, as `enterPageWrite` says too.
@@ -533,10 +540,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       ...{ storage: grant.storage, admissionBudgetMs: timeoutMs, lane },
     }
     const rps = () => resolveGrantMaxRps(grant, maxRps)
-    const release = await this.admitWithinBudget(origin, lane, signal, admission, () =>
+    const taken = await this.admitWithinBudget(origin, lane, signal, admission, () =>
       this.acquireSlot(origin, rps, admission, false, route, runKey, slot),
     )
-    release()
+    return mapResult(taken, release => release())
   }
 
   /**
@@ -639,24 +646,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     ])
     s.vaultCookies = vaultCookies
     s.vaultCookieScopes = vaultCookieScopes
-    // A session cookie is the server's handle on one identity. Two different personas presenting
-    // the *same* login-minted session cookie are the same server session, so at most one of them
-    // can be served its declared scope. Record it, withhold nothing (the credential is the
-    // declared persona's own), and mark the exchange evidence-invalid.
-    if (personaHandle && s.vaultCookies.size > 0 && !s.isMadeUpTwin) {
-      const sharing = this.notePersonaSessionSharing({
-        origin: requireCanonicalOrigin(url.origin),
-        persona: personaHandle,
-        cookies: s.vaultCookies,
-        drawnOn: cloneDrawnOn(req, s.effectivePersona),
-        runId: this.resolveScopeRunKey(req, grant),
-        ...((this.options.storage ?? grant.storage)
-          ? { storage: (this.options.storage ?? grant.storage)! }
-          : {}),
+    if (personaHandle && !s.isMadeUpTwin) {
+      const refusal = this.personaSessionRefusal(req, grant, {
+        ...{ url, persona: personaHandle, cookies: vaultCookies, login: s.effectivePersona },
       })
-      // Fail closed: the request would (or, with cookies left uncompared, could) be answered from another persona's
-      // session, so both the bytes on the wire and any claim drawn from them belong to the wrong actor. Send nothing.
-      const refusal = sessionShareRefusal(sharing, personaHandle)
       if (refusal !== null) hop.deny(refusal)
     }
     // DJ-RCP S2 (CE-6): a refreshed persona credential moves the jar incarnation before this hop's `atSend` read.

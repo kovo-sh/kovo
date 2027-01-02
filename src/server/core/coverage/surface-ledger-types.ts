@@ -263,6 +263,10 @@ export interface SurfaceProve extends OperationSpelling {
  */
 export type SurfacePhase = 'live' | 'resumed' | 'prior_run'
 
+/** Whether this run saw it, in this session or an earlier one of it (a prior run reports its own). */
+export const isOwnFact = ({ phase }: { readonly phase: SurfacePhase }): boolean =>
+  phase !== 'prior_run'
+
 /**
  * Where a mount path was seen: the base path a served spec declares, the path the root `GET /` redirected to, or an
  * attested auth pathname. Recorded beside the operations; no operation is ever re-keyed under one.

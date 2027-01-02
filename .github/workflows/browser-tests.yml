@@ -1,7 +1,7 @@
 name: Browser tests
 
-# Runs the test files outside tests/ui/ that need a real Chromium. Merge gates and verify.yml hide the browser from them,
-# so they skip there and run only here: once a day, or by hand. Those that also need Docker have a job of their own.
+# Runs the test files outside tests/ui/ that need a real Chromium, once a day or by hand. Merge gates hide the browser from
+# them, so they skip there. verify.yml runs them too, except the cases that also need Docker: those run only here.
 on:
   schedule:
     - cron: '23 11 * * *'
@@ -97,6 +97,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run worker:install
+      # These steps are .github/actions/install-chromium, written out: `ref` may name a commit from before that action.
       - name: Resolve Playwright version for cache key
         id: pw-version
         run: |
@@ -134,7 +135,8 @@ jobs:
       - name: Run the browser tests of this part
         if: matrix.part != 'docker'
         env:
-          KOVO_FAST_TEST_ALLOW_CHROMIUM: '1'
+          KOVO_FAST_TEST_ALLOW_CHROMIUM: '1' # for a `ref` whose run-fast-tests.sh does not know the next one
+          KOVO_REQUIRE_BROWSER_TESTS: '1'
         run: |
           set -euo pipefail
           args=()

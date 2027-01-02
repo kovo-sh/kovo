@@ -31,8 +31,8 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
-import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { err, isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { createStallCreditedRunTimeHorizon } from '../../engine/coding-swarm/seam-contracts.ts'
 import { assertRunLimit, checkRunLimit } from '../../engine/live-egress.ts'
@@ -52,10 +52,11 @@ import type { LabTargetHandle, StartLabTargetParams } from '../../runtime/lab/la
 import { assertSandboxRuleArgv } from '../../runtime/lab/sandbox-rule.ts'
 import {
   createSeedExploreSession,
-  seedDrift,
+  parseSeedRecipeText,
   type SeedBrowserPort,
   type SeedRecipePin,
 } from '../../runtime/lab/seed-apply.ts'
+import { SeedApplyDriftError, type SeedDrift } from '../../runtime/lab/seed-apply-drift.ts'
 import {
   SEED_SYNTH_TOOL_SCHEMAS,
   type SeedSynthToolCall,
@@ -381,14 +382,19 @@ function refuseFreshBootNetwork(target: SeedComposeTarget): void {
     )
 }
 
-function recipeBootEnv(recipeText: string): Record<string, string> {
-  let raw: unknown
+const recipeBootEnv = (recipeText: string): Result<Record<string, string>, SeedDrift> =>
+  mapResult(parseSeedRecipeText(recipeText), recipe => ({ ...recipe.boot.env }))
+
+/** The lab's answer to a boot; a boot env it cannot resolve is a drift of the recipe. */
+async function bootedLab(
+  boot: Promise<LabTargetHandle>,
+): Promise<Result<LabTargetHandle, SeedDrift>> {
   try {
-    raw = JSON.parse(recipeText) as unknown
-  } catch {
-    throw seedDrift('pin', 'RECIPE_JSON_INVALID', '$', 'seed-recipe.json is not valid JSON')
+    return ok(await boot)
+  } catch (cause) {
+    if (cause instanceof SeedApplyDriftError) return err(cause.drift)
+    throw cause
   }
-  return { ...parseSeedRecipe(raw).boot.env }
 }
 
 const inspectSchema = z.tuple([
@@ -449,23 +455,24 @@ export function createSeedLabPort(input: {
   const sensorsFile = takeLabSensorsFile(input.env)
   return {
     observePin: ({ target, signal }) => observePin(docker, target, signal),
-    bootFresh: async ({ target, recipe, discoveryTimeoutMs, signal }): Promise<SeedLabStack> => {
+    bootFresh: async ({ target, recipe, discoveryTimeoutMs, signal }) => {
       refuseFreshBootNetwork(target)
-      const env = recipe.kind === 'recipe' ? recipeBootEnv(recipe.recipeText) : {}
+      const env = recipe.kind === 'recipe' ? recipeBootEnv(recipe.recipeText) : ok({})
+      if (isErr(env)) return env
       const bootGenerationId = randomUUID()
-      const handle = await runner.startLabTarget({
+      const starting = runner.startLabTarget({
         runId: bootGenerationId,
         environment: 'local-lab',
         repoDir: target.repo,
         labConfig: {
           enabled: true,
           dockerComposeFile: composeRelativePath(target),
-          env,
+          env: env.value,
           healthTimeoutMs: discoveryTimeoutMs,
         },
         signal,
       })
-      return {
+      return mapResult(await bootedLab(starting), handle => ({
         baseOrigin: handle.origin,
         // Host-reachable `$ref(origin:<service>)` targets: the primary (sidecar URLs live on the lab network only).
         origins: new Map(
@@ -476,7 +483,7 @@ export function createSeedLabPort(input: {
         browser: SEED_BROWSER_UNAVAILABLE,
         dbPlant: SEED_FRESH_BOOT_DB_PLANT,
         dispose: () => handle.stop(),
-      }
+      }))
     },
     attach: async ({ target, origin, ext, signal }): Promise<SeedLabStack> => {
       const boot = await observeSeedOriginBootGeneration(docker, origin, signal)
@@ -622,7 +629,8 @@ function seedToolCall(action: InvestigatorAction, turn: number, index: number): 
 /**
  * The production `synthesize` port: `explore` opens the dirty-stack session over the shared step executor; each model
  * turn goes through the run's shared live turn driver (opened on the first turn, once exploration is bound). A turn the
- * driver refuses (operator limit, abort) throws, so the synthesizer reports the limit or surfaces the failure.
+ * budget does not pay for is `over_budget`; any other turn without a reply (deadline, abort, a provider failure) throws, so
+ * the synthesizer reports the limit or surfaces the failure.
  */
 export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
   let origin: string | null = null
@@ -633,7 +641,7 @@ export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
     session ??= openSeedSynthSession(host, origin, req)
     const { metrics } = session
     const spentBefore = metrics.costUsd
-    const actions = await session.driver({
+    const served = await session.driver({
       asset: session.asset,
       branchId: req.branchId,
       turn: req.turn,
@@ -642,14 +650,28 @@ export function createSeedSynthPort(host: SeedSynthModelHost): SeedSynthPort {
       signal: req.signal,
     })
     const spendUsd = metrics.costUsd - spentBefore
-    if (actions.length === 0)
-      throw new Error(
-        `SEED_SYNTH_TURN_UNSERVED: the live turn driver stopped (${metrics.terminationReason}, $${spendUsd})`,
-      )
+    if (isErr(served)) {
+      const { error } = served
+      switch (error.kind) {
+        case 'over_budget':
+          return err({ kind: 'over_budget', spendUsd })
+        case 'stopped':
+          if (metrics.terminationReason === 'budget_exhausted')
+            return err({ kind: 'over_budget', spendUsd })
+          throw new Error(
+            `SEED_SYNTH_TURN_UNSERVED: the live turn driver stopped (${metrics.terminationReason}, $${spendUsd})`,
+          )
+        case 'provider_failed':
+          throw error.failure
+        default:
+          return assertNever(error, 'TurnFailure')
+      }
+    }
+    const actions = served.value
     const calls = actions
       .filter(action => !isTextOnlySettle(action))
       .map((action, i) => seedToolCall(action, req.turn, i))
-    return { text: readAssistantOutput(actions)?.text ?? '', calls, spendUsd }
+    return ok({ text: readAssistantOutput(actions)?.text ?? '', calls, spendUsd })
   }
   return {
     kind: 'available',
@@ -683,7 +705,10 @@ export function createSeedCliDeps(input: {
   }
   const lab: SeedLabPort = {
     observePin: async req => (observed = await input.lab.observePin(req)),
-    bootFresh: async req => withBrowser(await input.lab.bootFresh(req)),
+    bootFresh: async req => {
+      const booted = await input.lab.bootFresh(req)
+      return isErr(booted) ? booted : ok(await withBrowser(booted.value))
+    },
     attach: async req => withBrowser(await input.lab.attach(req)),
   }
   const observedPin = (): SeedRecipePin => {

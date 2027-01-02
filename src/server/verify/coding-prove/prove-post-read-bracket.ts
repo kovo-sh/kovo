@@ -17,6 +17,7 @@ import {
   type KisZeroMutationPostPlane,
   type SealedZeroMutationPostRead,
 } from '../replay/kis-zero-mutation-post-codec.ts'
+import { heldSnapshotPort, type BoundDbSnapshotPort } from './prove-db-snapshot-hold.ts'
 import { snapshotPortOn } from './prove-db-universe-port.ts'
 import { inDiffReadback } from './prove-diff.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -29,14 +30,12 @@ import { tryParseJson } from './prove-sandbox-api.ts'
 
 const COUNTER = 'coding_prove.post_read_bracket'
 
-type BoundSnapshotPort = NonNullable<ReturnType<typeof snapshotPortOn>>
-
 /** The bracket of one hop: `none` (it is no bracketed observation), or open on the digest read before it was sent. */
 export type PostReadBracket =
   | { readonly kind: 'none' }
   | {
       readonly kind: 'open'
-      readonly port: BoundSnapshotPort
+      readonly port: BoundDbSnapshotPort
       readonly forkId: string
       readonly preDigest: string
       /** The host tick before the first digest was asked for. */
@@ -79,8 +78,9 @@ export async function openPostReadBracket(
     return NO_BRACKET
   if (!isReadbackTag(hop.hopRole) && !inDiffReadback()) return NO_BRACKET
   if (isProtocolRead(hop)) return NO_BRACKET
-  const port = snapshotPortOn(core, state, dial)
-  if (port === null) return NO_BRACKET
+  const own = snapshotPortOn(core, state, dial)
+  if (own === null) return NO_BRACKET
+  const port = heldSnapshotPort(core, state.clock, own)
   const openedAt = nextHostTick(state)
   const pre = await port.digestScope(hop.signal)
   if (pre.kind !== 'attested') {

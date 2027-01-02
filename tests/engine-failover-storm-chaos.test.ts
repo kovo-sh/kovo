@@ -27,6 +27,7 @@ import {
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { createSynthTurnDriver } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { servedBy } from './helpers/served-turn.ts'
 
 const env = withEnv({
   KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -295,7 +296,7 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
       Array.from({ length: WORKERS }, async (_, worker) => {
         const out: string[] = []
         for (let turn = 1; turn <= TURNS; turn++) {
-          const actions = await driver(turnReq(worker, turn))
+          const actions = await servedBy(driver(turnReq(worker, turn)))
           out.push(`${actions[0]?.tool}:${String(actions[0]?.summary)}`)
         }
         return out

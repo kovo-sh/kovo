@@ -201,7 +201,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       untestedPersonas: [],
     }
     const [item] = frontierItemsOf({
-      ...{ open: [row], unsentMutating: [], unsentSourceReads: [], unsentAllowed: [] },
+      ...{ open: [row], unsent: [], unsentAllowed: [] },
       ...{ unsentForms: [], wireAnomalies: [], getOnlyPaths: [], unplacedGraphql: [] },
       ...{ dirs: null, tracedSinks: [] },
       rankOf: () => null,

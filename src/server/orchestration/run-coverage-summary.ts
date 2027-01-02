@@ -14,10 +14,10 @@ import {
 import { assertNever } from '../../shared/run-status.ts'
 import { concreteIdentityOf, OperationTemplateIndex } from '../core/coverage/operation-identity.ts'
 import {
+  isOwnFact,
   surfaceOutcomeOf,
   type SurfaceAnswer,
   type SurfaceOperationRecord,
-  type SurfacePhase,
 } from '../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../core/url/lead-operation-key.ts'
@@ -62,9 +62,6 @@ function isSettledClass(outcome: RunCoverageOutcomeClass): boolean {
 
 /** The strongest verdict first: what an oracle finally said of one persona on one operation. */
 const OUTCOME_PRECEDENCE: readonly RunCoverageOutcomeClass[] = RUN_COVERAGE_OUTCOME_CLASSES
-
-/** Seen by this run, in this session or an earlier one of it (a prior run reports its own). */
-const isOwnFact = ({ phase }: { readonly phase: SurfacePhase }): boolean => phase !== 'prior_run'
 
 /** One outcome per distinct `(operation, oracle, persona)` a round of this run judged. */
 function provedOutcomesOf(

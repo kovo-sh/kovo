@@ -34,6 +34,8 @@ import {
   effectiveRoundSignal,
   inAfterEachCleanup,
   runAfterEachCleanup,
+  scriptCleanupOf,
+  type CleanupProgress,
 } from './prove-round-lifecycle.ts'
 import { roundSettleApi } from './prove-round-settle-api.ts'
 import { postVerdictSubRound } from './choreography/spine.ts'
@@ -43,7 +45,6 @@ import { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { createRoundTimers, type RoundTimers } from './prove-realm-timers.ts'
 import { kovoFetchPageBundles } from './prove-page-bundles.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
-import { scriptCleanupOf } from './prove-race-pass-sign-ins.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import { roundStateApi, type ExploreRoundIo } from './prove-explore.ts'
@@ -508,7 +509,9 @@ export function openRoundSandbox(
           cleanupWarnings.push({ ...w, round, message })
         },
       )
-    state.deferred.push(scriptCleanupOf(run))
+    const abandoned = (progress: CleanupProgress) =>
+      cleanupWarnings.push({ kind: 'abandoned', round, progress })
+    state.deferred.push(scriptCleanupOf(run, abandoned))
   }
   const browser = roundBrowserOf(core, state)
   const browserCustody = roundBrowserCustody(

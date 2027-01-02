@@ -154,8 +154,9 @@ jobs:
           key: ${{ steps.node-cc.outputs.cache-primary-key }}
 
   fast-tests:
-    # Backend fast gate only: zero Chromium launches and no `npm run build`. Browser suites live in
-    # tests/ui/ and run in the e2e-ui job (guarded by tests/t2-ui-tier-split.test.ts).
+    # Every test outside tests/ui/, and no `npm run build`. Suites that load Playwright themselves live in tests/ui/ and
+    # run in the e2e-ui job (guarded by tests/t2-ui-tier-split.test.ts). Many tests here start Chromium through our own
+    # code, and skip themselves where there is none, so this job has one too.
     # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (14 shards, no job `if:`,
     # no graph-selector flags). Merge gates run only the test-impact graph selection (6-suite spine + closure +
     # kernel-dependency closure); this job is the safety net behind it.
@@ -170,6 +171,8 @@ jobs:
       NODE_COMPILE_CACHE: /tmp/node-compile-cache
       # run-fast-tests.sh hands this dir to every child `node --test` as NODE_COMPILE_CACHE.
       KOVO_FAST_TEST_COMPILE_CACHE: /tmp/node-compile-cache
+      # There is a browser here: a case that skips for want of one fails its file (run-fast-tests.sh).
+      KOVO_REQUIRE_BROWSER_TESTS: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -202,6 +205,8 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
+      - name: Install Chromium
+        uses: ./.github/actions/install-chromium
       - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/14, quarantine & orphan enforced)
         run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/14
       - name: Save Node compile cache (main pushes only)
@@ -224,6 +229,7 @@ jobs:
     env:
       NODE_COMPILE_CACHE: /tmp/node-compile-cache
       KOVO_FAST_TEST_COMPILE_CACHE: /tmp/node-compile-cache
+      KOVO_REQUIRE_BROWSER_TESTS: '1' # as in fast-tests
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -250,30 +256,8 @@ jobs:
             node-compile-cache-${{ runner.os }}-node26-e2e-ui-${{ matrix.shard }}-
       - run: npm ci
       - run: npm run worker:install
-      - name: Resolve Playwright version for cache key
-        id: pw-version
-        run: |
-          PW_VER="$(node -p "const l = require('./package-lock.json'); l.packages?.['node_modules/playwright-core']?.version || l.packages?.['node_modules/@playwright/test']?.version || 'unknown'")"
-          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright Chromium browser
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
-      - name: Install Playwright Chromium system dependencies
-        run: |
-          # Remove pre-installed Microsoft APT repo to prevent upstream packages.microsoft.com 403 flakes on Ubuntu 24.04 runners.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
-          npx playwright install-deps chromium
-      - name: Install Playwright Chromium browser (cache miss)
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: npx playwright install chromium
-      - name: Enable unprivileged userns for Chromium sandbox (Ubuntu 24.04)
-        run: |
-          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+      - name: Install Chromium
+        uses: ./.github/actions/install-chromium
       - name: Build SSR/client bundle once for UI suites and build-artifact contracts
         run: npm run build
       - name: Run tests/ui Playwright tier incl. live Chromium E2E journeys (shard ${{ matrix.shard }}/4, UI concurrency capped, quarantine enforced)
@@ -328,30 +312,8 @@ jobs:
           cache-from: type=gha,scope=kovo-worker-amd64
           sbom: false
           provenance: false
-      - name: Resolve Playwright version for cache key
-        id: pw-version
-        run: |
-          PW_VER="$(node -p "const l = require('./package-lock.json'); l.packages?.['node_modules/playwright-core']?.version || l.packages?.['node_modules/@playwright/test']?.version || 'unknown'")"
-          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright Chromium browser
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
-      - name: Install Playwright Chromium system dependencies
-        run: |
-          # Remove pre-installed Microsoft APT repo to prevent upstream packages.microsoft.com 403 flakes on Ubuntu 24.04 runners.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
-          npx playwright install-deps chromium
-      - name: Install Playwright Chromium browser (cache miss)
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: npx playwright install chromium
-      - name: Enable unprivileged userns for Chromium sandbox (Ubuntu 24.04)
-        run: |
-          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+      - name: Install Chromium
+        uses: ./.github/actions/install-chromium
       - name: Run npm run test:boundaries
         env:
           KOVO_ALLOW_LOCAL_MODEL: "1"

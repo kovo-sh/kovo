@@ -304,36 +304,3 @@ export function quarantineDiagnostics(q: QuarantineState, runId: string): string
   ]
   return lines.join('\n')
 }
-
-/**
- * Parse complete SSE frames from a text buffer, returning boundary-validated `RunEvent`s,
- * quarantined malformed frames, and the leftover partial text.
- */
-export function parseSseEventsChunk(
-  carry: string,
-  chunk: string,
-): { events: RunEvent[]; quarantined: QuarantineSample[]; carry: string } {
-  const combined = carry + chunk
-  const parts = combined.split(/\r?\n\r?\n/)
-  const nextCarry = parts.pop() ?? ''
-  const events: RunEvent[] = []
-  const quarantined: QuarantineSample[] = []
-  for (const frame of parts) {
-    if (!frame.trim()) continue
-    const dataLines: string[] = []
-    let frameId: number | undefined
-    for (const line of frame.split(/\r?\n/)) {
-      if (!line || line.startsWith(':')) continue
-      if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
-      else if (line.startsWith('id:')) {
-        const n = Number(line.slice(3).trim())
-        if (Number.isSafeInteger(n) && n > 0) frameId = n
-      }
-    }
-    if (!dataLines.length) continue
-    const result = parseRunEventFrame(dataLines.join('\n'), frameId)
-    if ('event' in result) events.push(result.event)
-    else quarantined.push(result.quarantined)
-  }
-  return { events, quarantined, carry: nextCarry }
-}

@@ -28,6 +28,7 @@ import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 
 const at = toCanonicalOrigin(ORIGIN)!
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
@@ -278,11 +279,9 @@ describe('context_overflow failover in the turn driver', () => {
     }
     let ended = 'served'
     await runtime.run(async () => {
-      try {
-        await driver(request)
-      } catch (err) {
-        ended = (err as { kind?: string }).kind ?? String(err)
-      }
+      const turn = await driver(request)
+      if (isErr(turn))
+        ended = turn.error.kind === 'provider_failed' ? turn.error.failure.kind : turn.error.kind
     })
     return { dialed: provider.requests.map(r => r.profileId), ended }
   }

@@ -46,6 +46,8 @@ import {
 } from './broker-ws-upgrade-credentials.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
+import { heldBackError } from './broker-errors.ts'
+import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import {
   type FrameLog,
@@ -435,9 +437,8 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
   ): Promise<BrokerWebsocketResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (single hop) -> ws Transport -> PROJECTORS.
     const hooks = this.wsExchangeHooks(req, grant)
-    return requireWebsocketResult(
-      await this.runPipeline({ protocol: 'ws', websocket: req, grant, signal }, hooks, 0),
-    )
+    const done = await this.runPipeline({ protocol: 'ws', websocket: req, grant, signal }, hooks, 0)
+    return requireWebsocketResult(unwrapOrThrow(done, heldBackError))
   }
 
   /**
@@ -588,6 +589,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           personaHandle,
           vaultHeaders,
           deadline,
+          reason => deny(initialOrigin, reason, 'exchange_hop_refused'),
         )
         secrets.push(...credentials.secrets)
         wsHeaders = { ...cleanHeaders, ...Object.fromEntries(credentials.headers) }
@@ -643,7 +645,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           origin: initialOrigin,
           forkDial,
         })
-        const releaseSlot = await this.admitWithinBudget(
+        const slot = await this.admitWithinBudget(
           initialOrigin,
           admissionLane,
           boundSignal(ctx),
@@ -666,6 +668,11 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           quiesce.release()
           throw err
         })
+        if (isErr(slot)) {
+          quiesce.release()
+          return slot.error
+        }
+        const releaseSlot = slot.value
         const channel = openPersonaChannel(this.lineageRegistry, wsScopeRunKey, personaHandle) // DJ-RCP S2 CE-16
         const sentFrames = sendMessages.length + gqlFrames.length > 0
         ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
@@ -726,6 +733,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           },
           graphqlWs: gqlPlan,
         }
+        return null
       },
       'response-capture': ctx => {
         raw = websocketResponse(ctx)

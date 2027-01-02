@@ -94,13 +94,7 @@ import {
   truthStubAttorney,
 } from './lib/tier2-g4-harness.mts'
 import { lockedFlashProfile } from './lib/eval-model-custody.mts'
-import { g4SummaryLines } from './lib/g4-audit-shards.mts'
 import { G4_NO_OVERLAY, g4NoteOverlay } from './lib/g4-note-overlay.mts'
-import {
-  G4_MIN_SEEDS,
-  runG4PerturbationShard,
-  runG4Perturbations,
-} from './lib/g4-perturbation-audit.mts'
 import type { G4Rate } from './lib/g4-rate.mts'
 import { refuseLiveInMergeGate } from './lib/open-live-eval-provider.mts'
 import { loadTier2Corpus } from './lib/tier2-corpus-contract.mts'
@@ -598,6 +592,12 @@ function modeOf(flags: Flags): Mode {
 }
 
 async function runPerturbationMode(flags: Flags): Promise<number> {
+  // Loaded here alone: the audit reads exports that the `src` of a candidate may lack, and the gate needs none of them.
+  const [{ G4_MIN_SEEDS, runG4PerturbationShard, runG4Perturbations }, { g4SummaryLines }] =
+    await Promise.all([
+      import('./lib/g4-perturbation-audit.mts'),
+      import('./lib/g4-audit-shards.mts'),
+    ])
   const seeds = Number(flags.seeds ?? G4_MIN_SEEDS)
   if (!Number.isInteger(seeds) || seeds < G4_MIN_SEEDS)
     throw new Error(`--seeds must be an integer >= ${G4_MIN_SEEDS}`)

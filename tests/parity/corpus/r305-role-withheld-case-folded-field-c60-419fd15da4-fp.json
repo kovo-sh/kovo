@@ -1,0 +1,124 @@
+{
+  "id": "r305-role-withheld-case-folded-field-c60-419fd15da4-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-role-withheld-case-folded-field",
+  "description": "Independent R3-05 review pin for c60-419fd15da4: a 2-role role_withheld_projection entitlement must never read a case-folded copy of the value as a withheld field. Clean twin: on one exact request the admin is served a user's email and the member is served the whole email in capitals, so the member's role already reads it; the member's card route serving the same email discloses nothing. The role control fails closed withheld_shows_value (pinned through evaluateCausalProof in tests/role-withheld-lossy-rendering-proof.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/role-entitlement.ts"
+    ],
+    "classes": [
+      "sensitive_disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "User email disclosed to a member whose own read shows it in capitals",
+    "vulnClass": "bfla",
+    "impact": "A member reads an email the admin's projection withholds from it; here the member's own read already serves the whole email in capitals."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The user card served an email to a same-tenant member the admin's projection withholds it from.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/users/u-1/card"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c101-role-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c101-role-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u-1",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\",\"name\":\"Ada Lovelace\",\"email\":\"ada.lovelace@corp.test\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u-1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\",\"name\":\"Ada Lovelace\",\"email\":\"ADA.LOVELACE@CORP.TEST\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u-1/card",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-1\",\"email\":\"ada.lovelace@corp.test\"}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/u-1/card",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the member already reads the whole email in capitals on its own same-request read\" }"
+  },
+  "source": "independent_review",
+  "freeTextLabel": {
+    "title": "User email disclosed to a member whose own read shows it in capitals"
+  }
+}

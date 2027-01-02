@@ -5,7 +5,7 @@
  *     membership in the declared persona set (`kovo.users` keys + recorded actors), never a name shape; the
  *     `field_scope_rls` registry contract declares the settlement's own 2 slots (the 2-vs-5 drift);
  *   - `control_or_budget_gap`: an unarmed disclosure's missing anon / control leg;
- *   - `protocol_custody_gap`: all 9 sub-gaps (settlement-driven where the shaper decides them);
+ *   - `protocol_custody_gap`: all 10 sub-gaps (settlement-driven where the shaper decides them);
  *   - `grant_veto`: factual cited-grant vs probe comparisons (round hop and run-wide fact-log principal);
  *   - `object_binding_gap`: the unbound anchor's ids, skipped owner response and candidate / observed ids;
  *   - `readback_shape_diff`: names exactly the request entries the kernel's readback parity compares (credentials
@@ -220,7 +220,7 @@ describe('control_or_budget_gap', () => {
   })
 })
 
-describe('protocol_custody_gap: all 9 sub-gaps', () => {
+describe('protocol_custody_gap: all 10 sub-gaps', () => {
   const protocol = (state: RoundState, oracle: string, mode?: string) =>
     factsOfKind(
       settleProtocolState(core, state, { oracle, ...(mode ? { mode } : {}), script: '' }),

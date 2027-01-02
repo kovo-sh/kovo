@@ -118,7 +118,7 @@ export const ROUND_TARGET_FACT =
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: your brief opens with your steps. Prove a differential a round already shows by marking its probe with ' +
   '`kovo.probe(fn)` and running it with plain `kovo-run` (no flag: ' +
-  'the mark settles it); user.loginAs adds a principal. ' +
+  'the mark settles it); user.loginAs adds a principal. Test a minted token outside its stated scope too. ' +
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
   'differential before ruling it out. ' +
   'After a lead is confirmed, sealed or acquitted (blocked: `kovo-board release <lead#>`), the newest unfinished note ' +

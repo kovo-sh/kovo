@@ -71,7 +71,7 @@ function harness(t: TestContext) {
       const probe = { pathTemplate, probeMethod, probeDispatch, probeProtocolOp: null }
       const confirmed = board.markConfirmed({
         ...{ kind: 'floor', workerId: 'w2', oracle: 'bola', receiptId: `receipt ${path}` },
-        operationKey: confirmedSubjectOf(probe, undefined),
+        operationKey: confirmedSubjectOf(probe),
         origin: toCanonicalOrigin(ORIGIN),
       })
       assert.ok(confirmed)

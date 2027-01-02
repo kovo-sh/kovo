@@ -32,6 +32,7 @@ import {
 import type { NamedSecret } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { answerOf } from './helpers/served-turn.ts'
 
 function sseUsage(sseText: string, protocol: Parameters<SseUsageAccumulator['snapshot']>[0]) {
   const acc = new SseUsageAccumulator()
@@ -208,7 +209,7 @@ for (const protocol of ['responses', 'messages'] as const) {
     assert.ok(address && typeof address !== 'string')
     const recorded: ProviderCall[] = []
     const usages: UsageEvent[] = []
-    const answer = await agentTurn({
+    const turn = agentTurn({
       spend: unlimitedSpend(),
       directory,
       sessionId: 'local-test',
@@ -223,6 +224,7 @@ for (const protocol of ['responses', 'messages'] as const) {
       record: call => recorded.push(call),
       onUsage: usage => usages.push(usage),
     })
+    const answer = await answerOf(turn)
     assert.equal(answer, prefix + marker + ' [persona:tenant_a:secret]' + suffix)
     assert.equal(recorded.length, 1)
     assert.equal(usages.length, 1)
@@ -385,7 +387,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
   // Safe-window failover on 429 quota body -> 402 hard trip -> routes cleanly to backup
   const failures: Array<{ id: string; hard: boolean }> = []
   const successes: string[] = []
-  const answer = await agentTurn({
+  const turn = agentTurn({
     spend: unlimitedSpend(),
     directory,
     sessionId: 'failover-session',
@@ -405,6 +407,7 @@ test('multi-profile LLM failover pool handles 429->402 quota circuit breaking, c
       recordProfileSuccess(id, storage)
     },
   })
+  const answer = await answerOf(turn)
 
   assert.equal(answer, 'Backup profile answered.')
   assert.equal(primaryCalls, 1)

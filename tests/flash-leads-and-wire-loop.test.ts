@@ -8,6 +8,7 @@
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones are handed off once with their round, and
  *      `proveDispositionOf` verdicts retire them run-wide.
  */
+import { confirmedOn, decisiveOn } from './helpers/attested-operation.ts'
 import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { operationKey } from './helpers/branded-seams.ts'
@@ -362,26 +363,16 @@ describe('wire anomalies: bind, hand off once, retire', () => {
     const { ledger, fold, posted, counters } = ledgerHarness()
     fold([ex('principal_b', 'PUT', '/api/x/1', 200), ex('principal_a', 'PUT', '/api/x/2', 200)])
     assert.equal(posted.length, 1)
+    ledger.settleProve(proveDispositionOf({ oracle: 'bola' }, confirmedOn('GET /api/x/1', 'r')))
     ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'bola', opId: 'GET /api/x/1' },
-        { confirmed: true, receiptId: 'r' },
-      ),
-    )
-    ledger.settleProve(
-      proveDispositionOf({ oracle: 'bola', opId: 'PUT /api/x/1' }, { confirmed: false }),
+      proveDispositionOf({ oracle: 'bola' }, { confirmed: false, ...decisiveOn('PUT /api/x/1') }),
     )
     assert.equal(
       counters['wire_lead.retired.multi_persona_write'],
       undefined,
       'GET / transient never retire PUT',
     )
-    ledger.settleProve(
-      proveDispositionOf(
-        { oracle: 'bola', opId: 'PUT /api/x/3' },
-        { confirmed: true, receiptId: 'r9' },
-      ),
-    )
+    ledger.settleProve(proveDispositionOf({ oracle: 'bola' }, confirmedOn('PUT /api/x/3', 'r9')))
     assert.equal(counters['wire_lead.retired.multi_persona_write'], 1)
     fold([ex('principal_b', 'PUT', '/api/x/4', 500)], 'r2')
     assert.equal(posted.length, 1, 'a status split on the settled PUT operation is never posted')

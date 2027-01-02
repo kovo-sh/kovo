@@ -37,7 +37,9 @@ test('readSessionDb lifts v9 row-level data.usage onto the assistant turn', asyn
   writer.recordTurn({ ...base, turn: 2, turnsExecuted: 2, text: 'no usage' })
   await writer.close()
 
-  const read = readSessionDb(dir, sessionId)
+  const session = readSessionDb(dir, sessionId)
+  assert.ok(session.ok)
+  const read = session.value
   assert.equal(read.kind, 'read')
   if (read.kind !== 'read') return
   assert.equal(read.turns.length, 2)

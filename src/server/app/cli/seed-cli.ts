@@ -18,12 +18,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import {
-  parseSeedRecipe,
-  type SeedRecipe,
-  SeedRecipeDriftError,
-} from '../../../domain/seed-recipe.ts'
+import { seedDrift, type SeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr, mapResult, ok, type Result } from '../../core/fx/result.ts'
 import { redactForExport } from '../../redact.ts'
 import { resolveLabColdBootDiscoveryMs } from '../../run-safety-budgets.ts'
 import {
@@ -40,14 +37,15 @@ import {
 } from '../../runtime/lab/lab-seed-orchestrator.ts'
 import { createLabSocketDir, type LabSocketDirAccess } from '../../runtime/lab/lab-socket-dir.ts'
 import {
+  parseSeedRecipeText,
   type SeedApplyInput,
   type SeedApplyState,
-  SeedApplyDriftError,
   type SeedBrowserPort,
   type SeedContainerExecPort,
-  seedDrift,
+  type SeedDrift,
   type SeedRecipePin,
 } from '../../runtime/lab/seed-apply.ts'
+import { everyOk } from '../../runtime/lab/seed-apply-drift.ts'
 import { mintRecipeParams } from '../../runtime/lab/seed-param-minter.ts'
 import {
   type SeedCleanRoomPort,
@@ -99,14 +97,14 @@ export type SeedLabBootRecipe =
 export interface SeedLabPort {
   /** Host-observed pin for the tree / compose / registry images (never trusted from the recipe). */
   observePin(req: { target: SeedComposeTarget; signal: AbortSignal }): Promise<SeedRecipePin>
-  /** `discoveryTimeoutMs`: cold-boot HTTP endpoint discovery wait, sized from the operator timeout. */
+  /** `discoveryTimeoutMs`: cold-boot HTTP endpoint discovery wait, sized from the operator timeout. A drift: the boot env. */
   bootFresh(req: {
     target: SeedComposeTarget
     recipe: SeedLabBootRecipe
     ext: LabExternalEndpoints
     discoveryTimeoutMs: number
     signal: AbortSignal
-  }): Promise<SeedLabStack>
+  }): Promise<Result<SeedLabStack, SeedDrift>>
   attach(req: {
     target: SeedComposeTarget
     origin: string
@@ -233,15 +231,17 @@ async function openExtHost(
 async function trackStack(
   scope: CleanupScope,
   life: Lifecycle,
-  boot: () => Promise<SeedLabStack>,
-): Promise<SeedLabStack> {
-  const stack = await boot()
+  boot: () => Promise<Result<SeedLabStack, SeedDrift>>,
+): Promise<Result<SeedLabStack, SeedDrift>> {
+  const booted = await boot()
+  if (isErr(booted)) return booted
+  const stack = booted.value
   life['seed.cli.stacks_booted'] += 1
   scope.defer(async () => {
     await stack.dispose()
     life['seed.cli.stacks_disposed'] += 1
   })
-  return stack
+  return booted
 }
 
 /** Sibling scratch dir of `outDir` (never inside a generation dir), removed on every exit path. */
@@ -289,6 +289,9 @@ interface CommandReport {
   readonly body: Readonly<Record<string, unknown>>
 }
 
+/** What a command reports, or the drift that ended it. */
+type Ran = Promise<Result<CommandReport, SeedDrift>>
+
 type Cmd<C extends SeedCliArgs['command']> = Extract<SeedCliArgs, { command: C }>
 
 async function runSynthesize(
@@ -296,7 +299,7 @@ async function runSynthesize(
   deps: SeedCliDeps,
   scope: CleanupScope,
   life: Lifecycle,
-): Promise<CommandReport> {
+): Ran {
   if (deps.synth.kind === 'unavailable')
     throw new Error(`kovo seed synthesize needs a model profile: ${deps.synth.reason}`)
   const synth = deps.synth
@@ -305,7 +308,7 @@ async function runSynthesize(
   const workDir = await openWorkDir(scope, args.outDir)
   const dirtyExt = await openExtHost(scope, deps, life, workDir, 'explore', target)
   const discoveryTimeoutMs = resolveLabColdBootDiscoveryMs(args.timeoutSec * 1000)
-  const dirty = await trackStack(scope, life, () =>
+  const explored = await trackStack(scope, life, () =>
     deps.lab.bootFresh({
       target,
       recipe: { kind: 'none' },
@@ -314,6 +317,8 @@ async function runSynthesize(
       signal: deps.signal,
     }),
   )
+  if (isErr(explored)) return explored
+  const dirty = explored.value
   let rooms = 0
   const cleanRoom: SeedCleanRoomPort = {
     bootFresh: async ({ recipeText, signal }) => {
@@ -323,7 +328,7 @@ async function runSynthesize(
       // The recipe is key-independent: each clean room mints from its own ephemeral apply key.
       const applyKey = randomBytes(32).toString('hex')
       const ext = await openExtHost(room, deps, life, workDir, `clean-${rooms}`, target)
-      const stack = await trackStack(room, life, () =>
+      const booted = await trackStack(room, life, () =>
         deps.lab.bootFresh({
           target,
           recipe: { kind: 'recipe', recipeText, applyKey },
@@ -332,7 +337,7 @@ async function runSynthesize(
           signal,
         }),
       )
-      return {
+      return mapResult(booted, stack => ({
         applyInput: {
           applyKey,
           observedPin: pin,
@@ -343,7 +348,7 @@ async function runSynthesize(
           browser: stack.browser,
         },
         dispose: () => room.close(),
-      }
+      }))
     },
   }
   const result = await synthesizeSeedRecipe({
@@ -377,7 +382,7 @@ async function runSynthesize(
     lastDrift === null
       ? ''
       : `; last drift ${lastDrift.stage}/${lastDrift.reason}: ${lastDrift.message}`
-  return {
+  return ok({
     ok: outcome.kind === 'accepted',
     headline:
       outcome.kind === 'accepted'
@@ -392,7 +397,7 @@ async function runSynthesize(
       counters: result.counters,
       kvPrefix: result.kvPrefix,
     },
-  }
+  })
 }
 
 async function runApply(
@@ -400,7 +405,7 @@ async function runApply(
   deps: SeedCliDeps,
   scope: CleanupScope,
   life: Lifecycle,
-): Promise<CommandReport> {
+): Ran {
   const signal = boundedSignal(deps.signal, args.timeout)
   const applyKey = await loadApplyKey(args.applyKey)
   const recipeText = await readFile(args.recipe, 'utf8')
@@ -408,7 +413,7 @@ async function runApply(
   const observedPin = await deps.lab.observePin({ target: apply.target, signal })
   const workDir = await openWorkDir(scope, args.outDir)
   const ext = await openExtHost(scope, deps, life, workDir, 'apply', apply.target)
-  const stack = await trackStack(scope, life, () => {
+  const booted = await trackStack(scope, life, async () => {
     switch (apply.kind) {
       case 'replay':
         return deps.lab.bootFresh({
@@ -419,17 +424,21 @@ async function runApply(
           signal,
         })
       case 'running':
-        return deps.lab.attach({
-          target: apply.target,
-          origin: apply.origin,
-          ext: ext.endpoints,
-          signal,
-        })
+        return ok(
+          await deps.lab.attach({
+            target: apply.target,
+            origin: apply.origin,
+            ext: ext.endpoints,
+            signal,
+          }),
+        )
       default:
         return assertNever(apply, 'Unhandled seed apply target')
     }
   })
-  const generation = await runLabSeedGeneration({
+  if (isErr(booted)) return booted
+  const stack = booted.value
+  const seeded = await runLabSeedGeneration({
     recipeText,
     applyKey,
     observedPin,
@@ -444,9 +453,11 @@ async function runApply(
     extHostStatePath: ext.statePath,
     // Cross-tenant readback is host-only telemetry; the CLI never runs or reports it.
   })
+  if (isErr(seeded)) return seeded
+  const generation = seeded.value
   const { manifest } = generation
   const dbPlant = await plantGeneration(stack.dbPlant, generation, signal)
-  return {
+  return ok({
     ok: true,
     headline: `published ${generation.generationDir} (${manifest.personas.length} personas, $0 replay; db plant ${dbPlant.status})`,
     body: {
@@ -458,7 +469,7 @@ async function runApply(
       counters: generation.counters,
       dbPlant,
     },
-  }
+  })
 }
 
 type SeedDbPlantSummary =
@@ -519,49 +530,48 @@ const custodySchema = z.object({
   ),
 })
 
-async function readCustody(path: string): Promise<z.infer<typeof custodySchema>> {
+async function readCustody(
+  path: string,
+): Promise<Result<z.infer<typeof custodySchema>, SeedDrift>> {
   const stat = await lstat(path)
   if (!stat.isFile() || (stat.mode & 0o077) !== 0)
-    throw seedDrift('pin', 'GENERATION_MISMATCH', path, 'personas.json must be a 0600 regular file')
-  return custodySchema.parse(JSON.parse(await readFile(path, 'utf8')) as unknown)
+    return seedDrift(
+      ...(['pin', 'GENERATION_MISMATCH', path] as const),
+      'personas.json must be a 0600 regular file',
+    )
+  return ok(custodySchema.parse(JSON.parse(await readFile(path, 'utf8')) as unknown))
 }
 
-function parseRecipeText(recipeText: string): SeedRecipe {
-  let raw: unknown
-  try {
-    raw = JSON.parse(recipeText) as unknown
-  } catch {
-    throw seedDrift('pin', 'RECIPE_JSON_INVALID', '$', 'seed-recipe.json is not valid JSON')
-  }
-  return parseSeedRecipe(raw)
-}
-
-async function runVerify(
-  args: Cmd<'verify'>,
-  deps: SeedCliDeps,
-  scope: CleanupScope,
-): Promise<CommandReport> {
+async function runVerify(args: Cmd<'verify'>, deps: SeedCliDeps, scope: CleanupScope): Ran {
   const signal = boundedSignal(deps.signal, args.timeout)
   const applyKey = await loadApplyKey(args.applyKey)
   const recipeText = await readFile(args.recipe, 'utf8')
-  const recipe = parseRecipeText(recipeText)
+  const parsed = parseSeedRecipeText(recipeText)
+  if (isErr(parsed)) return parsed
+  const recipe = parsed.value
   const recipeSha256 = createHash('sha256').update(recipeText).digest('hex')
-  const custody = await readCustody(join(args.outDir, 'personas.json'))
+  const held = await readCustody(join(args.outDir, 'personas.json'))
+  if (isErr(held)) return held
+  const custody = held.value
   if (custody.recipeSha256 !== recipeSha256)
-    throw seedDrift(
+    return seedDrift(
       'pin',
       'GENERATION_MISMATCH',
       '$personas.recipeSha256',
       'generation was seeded from another recipe',
     )
-  const manifest = await readSeedManifest(args.outDir, custody.bootGenerationId)
-  const minted = mintRecipeParams(recipe, { applyKey, recipeSha256 })
+  const published = await readSeedManifest(args.outDir, custody.bootGenerationId)
+  if (isErr(published)) return published
+  const manifest = published.value
+  const mint = mintRecipeParams(recipe, { applyKey, recipeSha256 })
+  if (isErr(mint)) return mint
+  const minted = mint.value
   const recipeCanaries = custody.canaries.filter(
     (c): c is z.infer<typeof recipeCanarySchema> => 'slug' in c,
   )
   for (const c of recipeCanaries)
     if (minted.get(`$ref(mint:canary:${c.tenant}:${c.slug})`) !== c.canary)
-      throw seedDrift(
+      return seedDrift(
         'canary_partition',
         'GENERATION_MISMATCH',
         '$personas.canaries',
@@ -570,29 +580,37 @@ async function runVerify(
 
   const custodyOf = new Map(custody.personas.map(p => [p.handle, p]))
   const pathOf = new Map(manifest.objects.map(o => [o.slug, o.readback.path]))
-  const lookup = <V>(map: ReadonlyMap<string, V>, key: string, path: string): V => {
+  const lookup = <V>(
+    map: ReadonlyMap<string, V>,
+    key: string,
+    path: string,
+  ): Result<V, SeedDrift> => {
     const value = map.get(key)
-    if (value === undefined)
-      throw seedDrift(
-        'pin',
-        'GENERATION_MISMATCH',
-        path,
-        'recipe entry absent from the published generation',
-      )
-    return value
+    return value === undefined
+      ? seedDrift(
+          'pin',
+          'GENERATION_MISMATCH',
+          path,
+          'recipe entry absent from the published generation',
+        )
+      : ok(value)
   }
   // Published readback paths and resolved persona headers stand in for the apply-time captures.
-  const published: SeedRecipe = {
-    ...recipe,
-    personas: recipe.personas.map((p, i) => ({
+  const personas = everyOk(recipe.personas, (p, i) =>
+    mapResult(lookup(custodyOf, p.handle, `$.personas[${i}]`), ({ headers }) => ({
       ...p,
-      extraHeaders: lookup(custodyOf, p.handle, `$.personas[${i}]`).headers,
+      extraHeaders: headers,
     })),
-    objects: recipe.objects.map((o, i) => ({
+  )
+  if (isErr(personas)) return personas
+  const objects = everyOk(recipe.objects, (o, i) =>
+    mapResult(lookup(pathOf, o.slug, `$.objects[${i}]`), path => ({
       ...o,
-      readback: { ...o.readback, path: lookup(pathOf, o.slug, `$.objects[${i}]`) },
+      readback: { ...o.readback, path },
     })),
-  }
+  )
+  if (isErr(objects)) return objects
+  const seeded: SeedRecipe = { ...recipe, personas: personas.value, objects: objects.value }
   const workDir = await openWorkDir(scope, args.outDir)
   const statePath = join(workDir, 'ext-host-state.json')
   await copyFile(join(args.outDir, 'ext-host-state.json'), statePath)
@@ -608,7 +626,7 @@ async function runVerify(
     custody.personas.map(p => [p.handle, new Map(p.cookies.map(c => [c.name, c.value]))]),
   )
   const state: SeedApplyState = {
-    recipe: published,
+    recipe: seeded,
     recipeSha256,
     minted,
     captures: new Map(),
@@ -628,17 +646,19 @@ async function runVerify(
       'seed.apply.steps_executed': 0,
     },
   }
-  const report = await verifySeededState(state)
+  const verified = await verifySeededState(state)
+  if (isErr(verified)) return verified
+  const report = verified.value
   for (const [i, p] of manifest.personas.entries())
     if (report.principals.get(p.handle) !== p.principalId)
-      throw seedDrift(
+      return seedDrift(
         'whoami',
         'GENERATION_MISMATCH',
         `$manifest.personas[${i}]`,
         'whoami principal differs from the seed',
       )
   const c = report.counters
-  return {
+  return ok({
     ok: true,
     headline: `verified ${args.outDir} (${c['seed.verify.whoami_distinct_ok']} distinct whoami, ${c['seed.verify.owner_readback_ok']} owner readbacks, ${c['seed.verify.shared_audience_ok']} shared audiences)`,
     body: {
@@ -651,7 +671,7 @@ async function runVerify(
       },
       counters: c,
     },
-  }
+  })
 }
 
 function runCommand(
@@ -659,7 +679,7 @@ function runCommand(
   deps: SeedCliDeps,
   scope: CleanupScope,
   life: Lifecycle,
-): Promise<CommandReport> {
+): Ran {
   switch (args.command) {
     case 'synthesize':
       return runSynthesize(args, deps, scope, life)
@@ -677,18 +697,17 @@ function runCommand(
 const errText = (err: unknown): string =>
   redactForExport(err instanceof Error ? err.message : String(err))
 
-function failureOf(err: unknown): { exit: 1 | 2; body: Record<string, unknown> } {
-  if (err instanceof SeedApplyDriftError || err instanceof SeedRecipeDriftError)
-    return {
-      exit: 2,
-      body: {
-        code: err.code,
-        stage: err.stage,
-        reason: err.reason,
-        path: err.path,
-        message: errText(err),
-      },
-    }
+interface CommandFailure {
+  readonly exit: 1 | 2
+  readonly body: Readonly<Record<string, unknown>>
+}
+
+const driftFailure = ({ stage, reason, path, detail }: SeedDrift): CommandFailure => ({
+  exit: 2,
+  body: { code: 'SEED_RECIPE_DRIFT', stage, reason, path, message: redactForExport(detail) },
+})
+
+function failureOf(err: unknown): CommandFailure {
   const code = err instanceof SeedCliUsageError ? 'SEED_CLI_USAGE' : 'SEED_CLI_ERROR'
   return { exit: 1, body: { code, message: errText(err) } }
 }
@@ -713,17 +732,19 @@ export async function runSeedCli(argv: readonly string[], deps: SeedCliDeps): Pr
     'seed.cli.ext_hosts_closed': 0,
   }
   const scope = new CleanupScope()
-  const failures: unknown[] = []
-  let report: CommandReport | null = null
+  let ran: { readonly report: CommandReport } | { readonly failure: CommandFailure }
   try {
-    report = await runCommand(args, deps, scope, life)
+    const end = await runCommand(args, deps, scope, life)
+    ran = isErr(end) ? { failure: driftFailure(end.error) } : { report: end.value }
   } catch (err) {
-    failures.push(err)
+    ran = { failure: failureOf(err) }
   }
+  const cleanup: unknown[] = []
   try {
     await scope.close()
   } catch (err) {
-    failures.push(err)
+    if ('failure' in ran) cleanup.push(err)
+    else ran = { failure: failureOf(err) }
   }
   const lifecycle = {
     ...life,
@@ -732,8 +753,8 @@ export async function runSeedCli(argv: readonly string[], deps: SeedCliDeps): Pr
       extHosts: life['seed.cli.ext_hosts_opened'] - life['seed.cli.ext_hosts_closed'],
     },
   }
-  const [primary, ...cleanup] = failures
-  if (primary === undefined && report !== null) {
+  if ('report' in ran) {
+    const { report } = ran
     const exit: SeedCliExit = report.ok ? 0 : 1
     if (args.json)
       deps.stdout(
@@ -742,7 +763,7 @@ export async function runSeedCli(argv: readonly string[], deps: SeedCliDeps): Pr
     else (report.ok ? deps.stdout : deps.stderr)(`[kovo] seed ${args.command}: ${report.headline}`)
     return exit
   }
-  const failure = failureOf(primary)
+  const { failure } = ran
   const error = {
     ...failure.body,
     ...(cleanup.length > 0 ? { cleanupErrors: cleanup.map(errText) } : {}),

@@ -33,6 +33,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { type TestContext, test } from 'node:test'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { sourceKeyOfMount } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
 import type { CanonicalMount } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
@@ -100,7 +101,10 @@ function crashCopy(from: string, to: string): void {
 }
 
 /** An engine whose one live volume is `dir/live`. */
-function lab(t: TestContext, broken: { readonly volume: string } | null = null) {
+function lab(
+  t: TestContext,
+  broken: { readonly volume: string } | { readonly reader: 'gone' } | null = null,
+) {
   const dir = scratchDir(t, 'ksec-')
   const [liveDir, state] = [join(dir, 'live'), join(dir, 'state')]
   for (const path of [liveDir, state]) mkdirSync(path)
@@ -111,8 +115,13 @@ function lab(t: TestContext, broken: { readonly volume: string } | null = null) 
     assertSandboxRuleArgv(argv, 'lab')
     if (flagValues(argv, '--name')[0]?.startsWith('kovo-lab-sqlcopy-'))
       shown.push(flagValues(argv, '--mount'))
-    if (broken !== null && argv[1] === 'create' && argv.at(-1)?.startsWith(broken.volume))
-      throw new Error('engine: no space left on device')
+    if (broken !== null && 'volume' in broken)
+      if (argv[1] === 'create' && argv.at(-1)?.startsWith(broken.volume))
+        throw new Error('engine: no space left on device')
+    if (broken !== null && 'reader' in broken && argv[0] === 'exec' && argv.includes('node')) {
+      const said = 'Error response from daemon: No such container: reader'
+      throw new EngineArgvExitError(`Docker command failed (exec): ${said}`, 1, said)
+    }
     return volumes.answer(argv) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir: state, ownerPid: process.pid })
@@ -231,6 +240,19 @@ test('a check the engine had no volume for is a fault of the moment, and says no
   assert.match(
     refused?.detail ?? '',
     /^SQLite could not look at the frozen files: lab volume clone create kovo-lab-sqlcheck-\w+ failed: engine: no space/,
+  )
+})
+
+test('a reader container that is gone is named, and is no answer of the database', async t => {
+  const h = lab(t, { reader: 'gone' })
+  liveWalDb(t, join(h.liveDir, 'app.db'), 4)
+  await h.cloned(LIVE, 's0')
+  const refused = await h.refusal('s0', 'app.db')
+  assert.equal(refused?.fault, 's0_freeze_refused')
+  assert.equal(
+    refused?.detail,
+    'SQLite could not look at the frozen files: Docker command failed (exec): ' +
+      'Error response from daemon: No such container: reader',
   )
 })
 

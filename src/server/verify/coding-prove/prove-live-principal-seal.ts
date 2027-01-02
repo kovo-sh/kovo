@@ -12,8 +12,8 @@
  * Which principal a path addresses is the run broker's wire-attested self-principal ledger, never a name, route or field
  * list. The ledger learns ids as the run reads them, so a round whose live write to that path was already admitted keeps
  * the path: its own revert must reach the universe the write changed. Not covered: a write naming its subject only in
- * the body or through another record's id. A target that cannot fork keeps its live rounds, and so does an origin the
- * fork does not serve.
+ * the body or through another record's id. A target that cannot fork keeps its live rounds. An approved origin the fork
+ * does not serve is the live target too, and is judged like the primary one.
  */
 import type { PageClientMessage } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -83,8 +83,12 @@ async function refuseOnForkable(
 const authorityOf = (url: URL): string =>
   `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`
 
+/**
+ * Whether `url` dials the run's live target: every origin the run approved, not its primary one alone, as the broker's
+ * judge reads its seal. A page's grant reads no other origin, so none of its sockets opens elsewhere.
+ */
 const dialsTarget = (core: ProveHostCore, url: URL): boolean =>
-  authorityOf(url) === authorityOf(new URL(core.targetOrigin))
+  [...core.allowedOrigins].some(origin => authorityOf(new URL(origin)) === authorityOf(url))
 
 /**
  * Refuse a CONNECT tunnel to a forkable live target when no relayed socket dialed it: what it carries is unreadable, so
@@ -127,7 +131,7 @@ export async function assertNoLivePrincipalWrite(
   hop: { readonly dial: HopDial; readonly method: string; readonly url: URL },
   plane: LiveWritePlane = 'forkable',
 ): Promise<void> {
-  if (hop.dial.kind === 'fork' || hop.url.origin !== new URL(core.targetOrigin).origin) return
+  if (hop.dial.kind === 'fork' || !core.allowedOrigins.has(hop.url.origin)) return
   const { method, url } = hop
   const live: LiveHop = { kind: 'http_request', plane: PLANES[plane].http, method, url }
   const concern = concernOf(core, live)

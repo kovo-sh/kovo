@@ -28,6 +28,7 @@ import {
 import { openPrimedStore } from './helpers/store-template.ts'
 import { unlimitedSpend } from './helpers/unlimited-spend.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { answerOf } from './helpers/served-turn.ts'
 
 // The one switch that lets a provider call go to loopback.
 const env = withEnv({ KOVO_ALLOW_LOCAL_MODEL: '1' })
@@ -158,16 +159,18 @@ const turn = (
     'sessionId' | 'profiles' | 'roleAffinity' | 'thinkingLevel'
   >,
 ) =>
-  agentTurn({
-    ...job,
-    spend: unlimitedSpend(),
-    directory,
-    requestId: randomUUID(),
-    scenario: 'coordinator',
-    prompt: 'Say ok.',
-    signal: t.signal,
-    maxTurns: 1,
-  })
+  answerOf(
+    agentTurn({
+      ...job,
+      spend: unlimitedSpend(),
+      directory,
+      requestId: randomUUID(),
+      scenario: 'coordinator',
+      prompt: 'Say ok.',
+      signal: t.signal,
+      maxTurns: 1,
+    }),
+  )
 
 const SKIP_CHECK = { skipConnectionCheck: true }
 

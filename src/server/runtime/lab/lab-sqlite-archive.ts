@@ -7,7 +7,9 @@
  * hands out no first bytes of files without the rest.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { isSqliteFile, SQLITE_MAGIC, sqliteFilesIn } from '../lab-copy-gate/tar-files.ts'
+import type { EngineArgvFailure } from './engine-argv-exit-error.ts'
 
 /** An engine command that shows files of a container with their first bytes, and the form it shows them in. */
 export interface SqliteFileQuery {
@@ -15,6 +17,12 @@ export interface SqliteFileQuery {
   readonly shows: 'heads' | 'folder' | 'file'
   readonly argv: readonly string[]
 }
+
+/** The SQLite files that a query showed, or why it showed none. `cut_output`: the command ended well, its archive is not whole. */
+export type SqliteListing = Result<
+  readonly string[],
+  EngineArgvFailure | { readonly kind: 'cut_output'; readonly message: string }
+>
 
 const FIRST_BYTES = ['-type', 'f', '-size', '+15c', '-exec', 'head', '-c', '16', '-v', '{}']
 /** A `find` that has `head` print the first 16 bytes of the files `where` leaves, many at once (`+`) or one by one (`;`). */

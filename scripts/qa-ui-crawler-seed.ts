@@ -14,9 +14,9 @@ import { placeWorker } from '../tests/helpers/place-worker.ts'
 
 export interface SeededFixtureIds {
   projectId: string
-  subdomainsTotal: number
-  subdomainsApproved: number
-  subdomainsUnapproved: number
+  hostsTotal: number
+  hostsApproved: number
+  hostsUnapproved: number
   reposCount: number
   personasCount: number
   runs: {
@@ -38,8 +38,8 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       seeds: [seedOrigin],
     })
 
-    // 1. Seed 30 subdomains total: 24 approved (including seed) + 6 unapproved (4 third-party CNAMEs + 2 unapproved first-party)
-    const approvedSubdomains = [
+    // 1. Seed 30 hosts total: 24 approved (including seed) + 6 unapproved (4 third-party + 2 first-party)
+    const approvedHostLabels = [
       'api',
       'auth',
       'admin',
@@ -69,13 +69,13 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
     const projectInitial = storage.projectDetail(projectId)
     for (const a of projectInitial.assets) approvedAssetIds.push(a.id)
 
-    for (const sub of approvedSubdomains) {
+    for (const sub of approvedHostLabels) {
       const origin = `https://${sub}.acme-saas.example`
       const { id: assetId } = storage.addProjectAsset({
         requestId: randomUUID(),
         projectId,
         origin,
-        source: 'DNS zone export',
+        source: 'Added host',
         thirdParty: false,
       })
       storage.updateProjectAssetScope({
@@ -94,32 +94,32 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
     }> = [
       {
         origin: 'https://help.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
       },
       {
         origin: 'https://mail.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
       },
       {
         origin: 'https://marketing.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
       },
       {
         origin: 'https://blog.acme-saas.example',
-        source: 'DNS CNAME record',
+        source: 'Added host',
         thirdParty: true,
       },
       {
         origin: 'https://preview-42.acme-saas.example',
-        source: 'Certificate transparency',
+        source: 'Added host',
         thirdParty: false,
       },
       {
         origin: 'https://sandbox-legacy.acme-saas.example',
-        source: 'Certificate transparency',
+        source: 'Added host',
         thirdParty: false,
       },
     ]
@@ -218,9 +218,9 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       thirdParty: boolean
     }> = [
       { origin: seedOrigin, source: 'Project seed', thirdParty: false },
-      ...approvedSubdomains.slice(0, 20).map(sub => ({
+      ...approvedHostLabels.slice(0, 20).map(sub => ({
         origin: `https://${sub}.acme-saas.example`,
-        source: 'subdomain_discovery',
+        source: 'Project scope',
         thirdParty: false,
       })),
       ...unapprovedAssets,
@@ -332,7 +332,7 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
       },
     )
 
-    // 4c. Running Investigation run with 10 pending approvals (including duplicate route cards) + active leases
+    // 4c. Running Investigation run under strict approval
     const { id: investigationRunId } = storage.createRun({
       requestId: randomUUID(),
       projectId,
@@ -404,7 +404,6 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
     placeWorker(storage, invWorkers[2]!.id, { status: 'running', turnsUsed: 3, requestsUsed: 41 })
     placeWorker(storage, invWorkers[3]!.id, { status: 'running', turnsUsed: 2, requestsUsed: 33 })
 
-    // 10 pending approval requests including duplicate route cards
     // 4d. Complete run with confirmed + static_verified findings + report
     const completeRunId = seedCompleteRun(storage, projectId, seedOrigin, persona1, persona2)
 
@@ -450,9 +449,9 @@ export function seedStressFixture(dataDir: string): SeededFixtureIds {
 
     return {
       projectId,
-      subdomainsTotal: 1 + approvedSubdomains.length + unapprovedAssets.length,
-      subdomainsApproved: 1 + approvedSubdomains.length,
-      subdomainsUnapproved: unapprovedAssets.length,
+      hostsTotal: 1 + approvedHostLabels.length + unapprovedAssets.length,
+      hostsApproved: 1 + approvedHostLabels.length,
+      hostsUnapproved: unapprovedAssets.length,
       reposCount: repoNames.length,
       personasCount: 2,
       runs: {

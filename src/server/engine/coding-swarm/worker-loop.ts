@@ -677,7 +677,6 @@ class MinimalCodingWorker {
       output: args.json ? ('json' as const) : ('text' as const),
       savedSeq: seq,
       ...(args.mode ? { mode: args.mode } : {}),
-      ...(args.op ? { op: args.op } : {}),
       ...(target ? { target } : {}),
     }
     const r = renderProveRun(req, outcome, this.session.recipeCards)
@@ -690,7 +689,7 @@ class MinimalCodingWorker {
       // A universal proof (bare `--prove`) boards every claim its set settlement confirmed, each under its own receipt.
       const board = (claim: ProofScriptOutcome, receiptId: string) => {
         const settled = settledOracleOf(oracle, claim)
-        const subject = confirmedSubjectOf(claim, args.op ?? undefined)
+        const subject = confirmedSubjectOf(claim)
         const origin = attestedOriginOf(claim)
         const settles = settledOracleRefsOf(settled, args.mode ?? null, claim)
         return this.boardConfirmation(

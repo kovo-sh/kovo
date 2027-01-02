@@ -13,8 +13,9 @@ export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_e
 
 /**
  * One global `afterEach(fn)` cleanup failure, recorded by the host and never swallowed (never a verdict input: the
- * verdict settled before any cleanup ran): a cleanup request answered non-2xx, or the cleanup threw. `round` 0 is an
- * explore round.
+ * verdict settled before any cleanup ran): a cleanup request answered non-2xx, the cleanup threw, or the cleanup time
+ * limit ran out before it finished (`abandoned`: `in_flight` had started, so its writes may or may not have landed;
+ * `not_started` never ran). `round` 0 is an explore round.
  */
 export type ProofCleanupWarning =
   | {
@@ -29,6 +30,11 @@ export type ProofCleanupWarning =
       readonly round: 0 | 1 | 2
       readonly name: string
       readonly message: string
+    }
+  | {
+      readonly kind: 'abandoned'
+      readonly round: 0 | 1 | 2
+      readonly progress: 'in_flight' | 'not_started'
     }
 
 /**
@@ -225,6 +231,8 @@ export interface ProofScriptOutcome {
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass
+  /** `settlement_transport_error` rejection only: the transport's own code of the failed send (`ECONNRESET`, `ws_EPIPE`). */
+  readonly sendCode?: string
   readonly hint?: string
   /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
   readonly preflightRefused?: true

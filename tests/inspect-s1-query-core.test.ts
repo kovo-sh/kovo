@@ -25,8 +25,13 @@ import {
   type FlowCanaryInput,
   type FlowCanaryMint,
 } from '../src/server/kernel/index.ts'
+import { unwrapOrThrow } from '../src/server/core/fx/result.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
-import { createSessionQuery, type ScratchScope } from '../src/server/session-query/index.ts'
+import {
+  createSessionQuery,
+  type ScratchScope,
+  type SessionQuery,
+} from '../src/server/session-query/index.ts'
 import { Store } from '../src/server/store.ts'
 import {
   analyzeCounterfactuals,
@@ -393,6 +398,11 @@ function harness(t: { after(fn: () => void): void }): Harness {
   }
 }
 
+const sessionOf = (sq: SessionQuery, ...args: Parameters<SessionQuery['session']>) =>
+  unwrapOrThrow(sq.session(...args), ({ cause }) => cause)
+const toolCallOf = (sq: SessionQuery, ...args: Parameters<SessionQuery['toolCall']>) =>
+  unwrapOrThrow(sq.toolCall(...args), ({ cause }) => cause)
+
 // ------------------------------------------------------------------------------------------------
 // Tests
 // ------------------------------------------------------------------------------------------------
@@ -400,7 +410,7 @@ function harness(t: { after(fn: () => void): void }): Harness {
 test('session: >100 KB turn content round-trips byte-identical with timing, model, usage and cost', t => {
   const h = harness(t)
   const sq = createSessionQuery(h.dataDir)
-  const read = sq.session(h.sessionId)
+  const read = sessionOf(sq, h.sessionId)
   assert.equal(read.kind, 'read')
   if (read.kind !== 'read') return
   assert.equal(read.unreadableRows, 1)
@@ -437,7 +447,7 @@ test('session: >100 KB turn content round-trips byte-identical with timing, mode
 
   const missing = parseSessionId('no-such-session')
   assert.ok(missing)
-  assert.equal(sq.session(missing).kind, 'absent')
+  assert.equal(sessionOf(sq, missing).kind, 'absent')
 })
 
 test('readWorkerSession delegates to session-query and keeps its clipped, redacted UI preview contract', t => {
@@ -541,7 +551,7 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
   ])
   assert.deepEqual(exC.visits, [])
 
-  const call = sq.toolCall(h.sessionId, h.scratch, 'call-1')
+  const call = toolCallOf(sq, h.sessionId, h.scratch, 'call-1')
   assert.equal(call.turn.kind, 'found')
   assert.equal(call.turn.kind === 'found' ? call.turn.value.turn : 0, 1)
   assert.deepEqual(
@@ -563,7 +573,7 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
       reason: 'missing sessionId',
     },
   ])
-  assert.deepEqual(sq.toolCall(h.sessionId, h.scratch, 'call-2').rounds, [])
+  assert.deepEqual(toolCallOf(sq, h.sessionId, h.scratch, 'call-2').rounds, [])
 
   // Visit without a meta sidecar falls back to its frame count; DB-only scope reads no scratch.
   const scratchDir = h.scratchDir
@@ -579,7 +589,7 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
     },
   ])
   assert.deepEqual(fallback.visits, [])
-  const noCall = sq.toolCall(h.sessionId, h.scratch, 'call-1')
+  const noCall = toolCallOf(sq, h.sessionId, h.scratch, 'call-1')
   assert.deepEqual([noCall.rounds, noCall.visits], [[], []])
   const dbOnly = sq.exchange(h.runId, 'ex-a', { kind: 'db_only' })
   assert.deepEqual([dbOnly.record.kind, dbOnly.rounds, dbOnly.visits], ['found', [], []])
@@ -646,7 +656,7 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
     },
   ])
 
-  const call = sq.toolCall(h.sessionId, scope, 'call-1')
+  const call = toolCallOf(sq, h.sessionId, scope, 'call-1')
   assert.equal(call.turn.kind === 'found' && call.turn.value.turn, 1)
   assert.deepEqual(
     call.rounds.map(r => [r.kind, r.round]),
@@ -661,7 +671,7 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
   assert.deepEqual(sq.exchange(h.runId, 'ex-b', scope).rounds, [
     { kind: 'relayed', scratchRoot: scratchDir, round: 2, exchangeIds: ['ex-b'] },
   ])
-  const unknown = sq.toolCall(h.sessionId, scope, 'call-unknown')
+  const unknown = toolCallOf(sq, h.sessionId, scope, 'call-unknown')
   assert.deepEqual([unknown.turn.kind, unknown.rounds, unknown.visits], ['not_found', [], []])
 })
 
@@ -698,8 +708,8 @@ test('read-only: no query creates -wal / -shm files or changes either SQLite fil
   assert.deepEqual(before.sessions, [`${h.sessionId}.sqlite`])
   const mtimes = [statSync(sessionPath).mtimeMs, statSync(runPath).mtimeMs]
   const sq = createSessionQuery(h.dataDir)
-  sq.session(h.sessionId)
-  sq.toolCall(h.sessionId, h.scratch, 'call-1')
+  sessionOf(sq, h.sessionId)
+  toolCallOf(sq, h.sessionId, h.scratch, 'call-1')
   sq.exchange(h.runId, 'ex-a', h.scratch)
   sq.diff(h.runId, 'ex-a', 'ex-b')
   sq.why(h.runId, { oracle: null, opSubstring: null, limit: null })

@@ -34,8 +34,8 @@ import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
-import { settled } from '../../src/server/runtime/lab-copy-gate/workshop.ts'
 import { linkFakeTool } from './fake-tool.ts'
+import { done } from './lab-copy-ends.ts'
 import { collected, readAnswer } from './lab-copy-lines.ts'
 import type { ReadDatabase } from './lab-copy-lines.ts'
 import { strangerOwned, strangerOwner } from './owner-labels.ts'
@@ -78,13 +78,21 @@ async function logs(name: string): Promise<string> {
 }
 
 const engine = new Engine(SOCKET)
+/** The results of steps that run side by side, once every one of them settled: none may make something after the clean-up. */
+async function settled<T>(steps: readonly Promise<T>[]): Promise<T[]> {
+  await Promise.allSettled(steps)
+  return Promise.all(steps)
+}
+const closedNetwork = async (name: string): Promise<void> =>
+  done(await makeClosedNetwork(engine, name, strangerOwner))
+
 /**
  * What a container does now, by the engine's list: the engine answers no `inspect` of a container while it copies files
  * out of it, so an `inspect` misses the very pause a test looks for.
  */
 export async function stateNow(id: string): Promise<string> {
   const query = { all: '1', filters: JSON.stringify({ id: [id] }) }
-  const [found] = asList(await engine.get(['containers', 'json'], query))
+  const [found] = asList(done(await engine.get(['containers', 'json'], query)))
   return found === undefined ? 'gone' : String(asRecord(found).State)
 }
 
@@ -213,7 +221,7 @@ export class Rig {
       egressFile: '/egress.mjs',
     }
     writeFileSync(join(root, 'settings.json'), JSON.stringify(settings))
-    await settled([gate, reachNetwork].map(name => makeClosedNetwork(engine, name, strangerOwner)))
+    await settled([gate, reachNetwork].map(closedNetwork))
     const memory = String(LAB_COPY_GATE_MEMORY_BYTES)
     const waiting = `require('node:net').createServer().listen(9999)`
     await settled([
@@ -408,7 +416,7 @@ export class Rig {
     names: LabNames = { lab: `${this.tag}-${name}`, app: 'app' },
   ): Promise<Lab> {
     const network = `${this.tag}-${name}`
-    await makeClosedNetwork(engine, network, strangerOwner)
+    await closedNetwork(network)
     const part = (suffix: string, args: readonly string[]): Promise<string> =>
       this.container(`${name}-${suffix}`, ['--network', network, ...args])
     const [appId = '', egress = '', ext = '', dbId = null] = await settled([

@@ -42,6 +42,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { sourceRepoPort } from './helpers/source-repo.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 
 const TARGET = 'http://app.test'
 const PREFIX = 'coding_swarm.worker_usage.w1.'
@@ -208,8 +209,9 @@ describe('per-worker usage telemetry', () => {
           attachTurnUsage(actions, { actualInputTokens: 10, actualOutputTokens: 2, costUsd: 0 })
           const tally = createLlmTurnTally()
           tally.bump(LLM_COUNTERS.profileFailovers, 2)
-          tally.seal(actions)
-          return actions as never
+          const turn = ok(actions as never)
+          tally.seal(turn)
+          return turn
         },
       },
       () => {},

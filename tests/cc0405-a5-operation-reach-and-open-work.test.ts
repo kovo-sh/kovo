@@ -5,6 +5,7 @@
  *   (b) a Root row of the app's acted operations says `untested=anonymous` until a signed-out request is answered there;
  *   (c) `kovo-board open` names unsent forms and unretired wire anomalies, and never an anomaly of a public read.
  */
+import { confirmedOn } from './helpers/attested-operation.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -93,12 +94,7 @@ function harness(t: TestContext) {
       adapter.foldWireIndex(file)
     },
     confirmAccess: (opId: string) =>
-      adapter.settleProve(
-        proveDispositionOf(
-          { oracle: 'intra_tenant_rbac', opId },
-          { confirmed: true, receiptId: 'rc-1' },
-        ),
-      ),
+      adapter.settleProve(proveDispositionOf({ oracle: 'intra_tenant_rbac' }, confirmedOn(opId))),
     /** Every access, input and header claim of `op` closed for `persona` (`closingVerdictOf`), its inputs declared. */
     settle: (op: string, ...personas: string[]) => {
       const [method = '', path = ''] = op.split(' ')

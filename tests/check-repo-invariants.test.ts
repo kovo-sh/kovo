@@ -74,6 +74,7 @@ describe('static-invariants negative controls', () => {
     'kernel-wire-plane-invariants',
     'no-silent-truncation-or-clip',
     'no-swallowed-host-failure',
+    'verdict-producers-in-kernel',
   ])
     test(`${id}: every planted file is flagged by itself`, () => {
       const rule = rules.find(r => r.id === id)!

@@ -58,6 +58,7 @@ import { custodyStamps } from './helpers/live-denial-sequential.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { err, ok as served } from '../src/server/core/fx/result.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -811,11 +812,13 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       model: 'm',
       contextWindow: 8000,
       turnDriver: async () =>
-        attachTurnUsage(
-          attachAssistantOutput([{ tool: 'bash', command: 'ls', callId: 'c1' }] as never[], {
-            text: 'ok',
-          }),
-          { actualInputTokens: 100, cachedInputTokens: 80, costUsd: 0.5 },
+        served(
+          attachTurnUsage(
+            attachAssistantOutput([{ tool: 'bash', command: 'ls', callId: 'c1' }] as never[], {
+              text: 'ok',
+            }),
+            { actualInputTokens: 100, cachedInputTokens: 80, costUsd: 0.5 },
+          ),
         ),
     })
     seam.getMetrics = () => ({ ...ZERO_SEAM_METRICS(), terminationReason: 'aborted' })
@@ -884,7 +887,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     ;(bound.seam as { v9Llm?: V9SeamLlm }).v9Llm = cast<V9SeamLlm>({
       model: 'm',
       contextWindow: 8000,
-      turnDriver: async () => [],
+      turnDriver: async () => err({ kind: 'stopped' }),
     })
     assert.equal(
       await runCodingSwarmOnSeam(

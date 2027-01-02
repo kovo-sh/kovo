@@ -95,7 +95,8 @@ worktrees/commits and writes `<out-dir>/calibration.csv` for the Spearman study:
 
 ## Safety
 
-- Loopback only: `KOVO_ALLOW_LOCAL_LAB=1` is required by the trap.
+- Loopback only: every target runs on `127.0.0.1`. `KOVO_ALLOW_LOCAL_LAB=1` is a switch of the benchmark scripts alone;
+  Kovo itself has no such setting.
 - Model credentials stay outside the repo; per-cell data dirs copy profile metadata
   and symlink credential files, never the key itself.
 - Agentic cells run under `newgrp docker` when the Docker socket is not in the

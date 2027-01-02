@@ -1,7 +1,8 @@
 /**
  * C101-W1-K2 (M2): the 2-role `role_withheld_projection` entitlement of an `intra_tenant_role` read disclosure
- * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist). It is a leaf: every sealed reading
- * comes through the structural {@link WithheldProjectionPort} the evaluator builds, so it imports no kernel-SCC module.
+ * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-wordlist; its regexes are Unicode classes). It is a leaf:
+ * every sealed reading comes through the structural {@link WithheldProjectionPort} the evaluator builds, so it imports
+ * no kernel-SCC module.
  *
  * An `outranked_peer_denied` entitlement needs a role ABOVE the actor's denied the probe's own request, which a 2-role
  * (admin / member) tenant never has. This entitlement instead reads the app's own projection policy off the wire: on
@@ -16,7 +17,8 @@
  *  - `pairMiss`: the withheld arm is a wire-credited substantive `2xx` (never a credited `403`), the served arm one too;
  *    the served document carries the value (the exact host secret leaf outside any collection row, or a string /
  *    number leaf at the privileged site's field bound to the site's entity handle) without its request sending it; the withheld document binds the
- *    same entity (projection), never shows the value in any form, and IS a projection of the served representation:
+ *    same entity (projection), never shows the value in any form (at the field itself not even the whole value in
+ *    another format, `rendersValue`; a mask or preview of it withholds the rest), and IS a projection of the served representation:
  *    every withheld scalar leaf but the (masked) field recurs at the same codec path with the same typed value, and
  *    at least one of them the withheld request did not send (an id echoed from the path, or a soft-`200` denial
  *    envelope with its own leaves, is no projection). A role-specific extra leaf fails closed (recall, never a FP).
@@ -254,6 +256,53 @@ function responseShows<A extends WithheldArm>(
 }
 const rootOf = (doc: CodecDocument): unknown => (doc.kind === 'json' ? doc.root : null)
 
+// @syntactic-regex: lexer Unicode UAX #44 `Nd` — one decimal digit of any script (`91,000`, `٩١٬٠٠٠`)
+const DIGIT = /\p{Nd}/u
+// @syntactic-regex: lexer Unicode UAX #44 `M` — the combining marks NFKD splits off a letter
+const MARKS = /\p{M}+/gu
+// @syntactic-regex: lexer Unicode UAX #44 `L` and `N` — a run of anything else separates two tokens
+const SEPARATORS = /[^\p{L}\p{N}]+/u
+
+/** One code point; a decimal digit of any script becomes its ASCII digit (UAX #44: each `Nd` run is 0-9 in order). */
+function asciiDigit(char: string): string {
+  if (!DIGIT.test(char)) return char
+  const code = char.codePointAt(0) ?? 0
+  let below = 0
+  while (DIGIT.test(String.fromCodePoint(code - below - 1))) below += 1
+  return String(below % 10)
+}
+/** The letter / number runs of `text`, without case, accents, compatibility forms and digit script. */
+const tokensOf = (text: string): readonly string[] =>
+  Array.from(text.normalize('NFKD').replace(MARKS, '').toUpperCase(), asciiDigit)
+    .join('')
+    .split(SEPARATORS)
+    .filter(t => t.length > 0)
+/**
+ * Whether the actor's own leaf at the disclosed field carries the WHOLE served `value` in another format: the field is
+ * then open to the actor's role. It does when neighbouring tokens of the leaf spell the value (case, accents, grouping)
+ * or when the leaf holds every token of the value in any order (a reordered date or name). Everything else withholds
+ * something the sibling read then discloses: a constant, a last-four mask, a masked email, a preview, a rounded amount.
+ * R3-05: zeros are never folded away. `9****` for 90000, `Band 1` for 100000 and `****1234` for 000001234 each hide them.
+ */
+function rendersValue(shown: CodecLeaf, value: string): boolean {
+  if (shown.kind === 'null') return false
+  const have = tokensOf(leafText(shown))
+  const want = tokensOf(value)
+  const whole = want.join('')
+  if (whole.length === 0) return false
+  for (let i = 0; i < have.length; i += 1) {
+    let run = ''
+    for (let j = i; j < have.length && run.length < whole.length; j += 1) run += have[j]
+    if (run === whole) return true
+  }
+  const left = [...have]
+  return want.every(t => {
+    const at = left.indexOf(t)
+    if (at >= 0) left.splice(at, 1)
+    return at >= 0
+  })
+}
+
 /** The value the served arm shows and where (`fieldKey` may be masked in the withheld projection). */
 type Served = {
   readonly leaf: CodecLeaf
@@ -314,8 +363,11 @@ function pairMiss<A extends WithheldArm>(
   const servedLeaves = scalarLeaves(shown.root)
   let corroborated = false
   for (const [key, { leaf }] of scalarLeaves(kept.root)) {
-    // The disclosed field itself may be masked (it never shows the value, checked above).
-    if (key === value.fieldKey) continue
+    // The disclosed field itself may be masked, never the whole value in another format (the actor's role reads it).
+    if (key === value.fieldKey) {
+      if (rendersValue(leaf, text)) return 'withheld_shows_value'
+      continue
+    }
     const twin = servedLeaves.get(key)
     if (twin === undefined || !sameScalar(twin.leaf, leaf)) return 'withheld_not_projection'
     const t = leafText(leaf)

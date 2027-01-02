@@ -10,16 +10,15 @@
  *     completion-order straddle or a one-sided stamp rejects (C60-S5). C60-BATCH-6-ECON-CONSERVATION: every arm is
  *     read through one sealed `EvidenceView` (`legacy_host_window` custody: order is C78 `Before` obligations,
  *     request bodies `view.rawBodyText`), so a twin whose arms carry only malformed stamps never falls back to `seq`;
- *   - four reads (GET/HEAD, or a POST decoding to one GraphQL / tRPC query) with one principal, credential fingerprint
- *     and `authorization` / `cookie` binding, shared by every mutation's principal + fingerprint (`read_binding_mismatch`);
+ *   - four reads (GET/HEAD, or a POST decoding to one GraphQL / tRPC query) with one principal, credential fingerprint and
+ *     non-volatile header set, every mutation sharing that principal + fingerprint (`read_binding_mismatch`);
  *   - a SERIAL control twin and a CONCURRENT burst issuing the same mutation multiset (surface, principal, credential
  *     fingerprint, request headers and body) against the same read surface from the same starting leaf value; the
  *     serial twin establishes the per-unit delta `d = Δserial / serialSuccesses` (non-zero); async `202`
  *     acknowledgements are never counted as settled;
  *   - R305-CW-CRITICAL traps: with a host round `transcript`, stamped burst mutations need `>= 2` host-overlapping
- *     spans (`burst_not_overlapping`); an
- *     optional settled tail read `afterConfirm` strictly after `after` must read the same surface / binding and the same
- *     leaf value (`after_read_unsettled`: a lagging replica is no lost update); an optional host round `transcript` puts
+ *     spans (`burst_not_overlapping`); an optional settled tail read `afterConfirm` strictly after `after` must read the
+ *     same surface / binding and leaf value (`after_read_unsettled`: a lagging replica is no lost update); `transcript` puts
  *     every uncited exchange strictly outside both `[before, afterConfirm ?? after]` windows through the sealed `quiet`
  *     obligation unless it is a bodiless, query-free read (`intervening_mutations_not_excluded`); an unsettled one
  *     (`202` / unanswered, c60-907f3cacc0) must be sent after the window, since its effect may land after its response;
@@ -53,6 +52,7 @@ import {
   type CodesOf,
   type ObligationUnsat,
 } from '../primitives/index.ts'
+import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { rpcReadTransport } from '../support/protocol-state-arms-view.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
@@ -67,6 +67,7 @@ import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import {
   actorOf,
   excludesInterveningWrites,
+  freshTokenAbstraction,
   resolveTwinStates,
   type InterveningWriteExclusion,
   type RaceIsolationCustody,
@@ -76,7 +77,6 @@ import {
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
   isReadMethod,
-  requestHeaderValues,
   responseWireLeaves,
   wireHeaderValues,
   wireLeafNumberAt,
@@ -213,13 +213,18 @@ const reject = (
 
 const isTwin = (t: unknown): t is ConservationTwin =>
   Boolean(t && typeof t === 'object' && Array.isArray((t as ConservationTwin).mutations))
-/** Acting binding + credential headers of a read: all four reads must be the SAME persona's view (BH6-C23). */
-const readBinding = (r: WitnessedWireExchange): string =>
-  JSON.stringify([
-    actorOf(r),
-    requestHeaderValues(r, 'authorization').sort(),
-    requestHeaderValues(r, 'cookie').sort(),
-  ])
+/**
+ * Actor + every request header of a twin's read: any of them may pick the persona (BH6-C23) or the wallet behind one
+ * path (c60-dd9047d485). Volatile transport / trace headers never count; the twin's own object id reads as one
+ * placeholder wherever a value spells it (a `Referer` of its page), by the surface comparison's token-boundary rule.
+ */
+const readBinding = (r: WitnessedWireExchange, { binding }: ConservationTwin): string => {
+  const abstract = freshTokenAbstraction(binding?.kind === 'own_object' ? binding.token : null)
+  const headers = [...wireHeaderValues(r.requestHeaders).values]
+    .filter(([name]) => !isVolatileTransportHeader(name))
+    .map(([name, vs]) => [name, vs.map(v => abstract(v.trim())).sort()])
+  return JSON.stringify([actorOf(r), headers])
+}
 /** Every arm of one evaluation, read only through its sealed `EvidenceView`. */
 interface ConservationCustody {
   readonly view: EvidenceView
@@ -670,15 +675,14 @@ export function evaluateEconomicConservation(
     )
   }
   // Persona A's serial view vs persona B's burst view (per-user quotas) fakes a lost update / over-admission.
-  const reads = [s.before, s.after, b.before, b.after],
-    bind = readBinding(s.before)
+  const bind = readBinding(s.before, s)
   if (
-    !reads.every(r => c.reads(r) && readBinding(r) === bind) ||
+    [s, b].some(t => [t.before, t.after].some(r => !c.reads(r) || readBinding(r, t) !== bind)) ||
     ![...s.mutations, ...b.mutations].every(m => actorOf(m) === actorOf(s.before))
   ) {
     return reject(
       'read_binding_mismatch',
-      'all four reads and every mutation must use one principal / credential binding',
+      'all four reads must send one principal and header binding, and every mutation that principal',
     )
   }
   if (s.mutations.some(m => c.surface(m) === readSurface))
@@ -705,7 +709,7 @@ export function evaluateEconomicConservation(
       leaf !== settledValue ||
       !c.reads(tail) ||
       c.surface(tail) !== readSurface ||
-      readBinding(tail) !== bind ||
+      readBinding(tail, t) !== bind ||
       !c.settled(tail)
     )
       return reject('after_read_unsettled', 'the settled tail read does not confirm the after read')
