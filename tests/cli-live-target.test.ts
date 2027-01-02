@@ -24,7 +24,13 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { formatCliHelp, parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { HARDENED_NODE_FLAGS } from './helpers/kovo-server.ts'
-import { isLabProject, isScanTargetOrigin, newProject } from '../src/domain/project-inputs.ts'
+import {
+  isLabProject,
+  isScanTargetOrigin,
+  newProject,
+  newRun,
+} from '../src/domain/project-inputs.ts'
+import { isLocalLabAutoApprovalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -34,6 +40,7 @@ const wire = await load('src/wire.mjs')
 const setupState = await load('src/setup-state.mjs')
 const { isLabOrigin, isLabProject: isLabProjectRow } = await load('src/lab-origin.mjs')
 const { resolveChoice } = await load('src/app-pick.mjs')
+const { SCAN_MAX_RPS, takesChanges } = await load('src/scan-level.mjs')
 const { registerRunningApp } = await load('src/setup-app.mjs')
 
 const TOKEN = 'a'.repeat(64)
@@ -194,7 +201,8 @@ test('a lab Kovo booted is scanned with the standard defaults, by its own or its
     assert.equal(out.projectId, PROJECT_ID)
     const run = fake.calls.find(c => c.name === 'createRun')?.data
     assert.equal(run.projectId, PROJECT_ID, 'the scan reuses the lab project')
-    assert.equal(run.maxRpsPerOrigin, undefined)
+    assert.equal(run.capabilityTier, 3, 'without an account too')
+    assert.equal(run.maxRpsPerOrigin, 5)
     assert.deepEqual(
       fake.calls.map(c => c.name).filter(n => n === 'createProject' || n === 'addProjectAsset'),
       [],
@@ -204,6 +212,51 @@ test('a lab Kovo booted is scanned with the standard defaults, by its own or its
   const other = await fakeKovo(t)
   const foreign = await scan(dir, other.url, 'http://127.0.0.1:3001')
   assert.equal(foreign.code, 8, 'a loopback port the lab does not forward is not the lab')
+})
+
+test('a scan starts like the recommended one of the dashboard, unless the user limits it, and says what it changes', async t => {
+  const sheet = readFileSync(join(ROOT, 'src/components/project/ProjectNewRunSheet.tsx'), 'utf8')
+  const [, rps] = /key: 'supervised',[^}]*?\brps: (\d+),/.exec(sheet) ?? []
+  const [, level] = /scanMode === 'supervised'\) return (\d)/.exec(sheet) ?? []
+  assert.deepEqual([Number(level), Number(rps)], [3, SCAN_MAX_RPS])
+
+  const dir = home(t)
+  withLab(dir)
+  const fake = await fakeKovo(t)
+  const started = async (...extra: string[]) => {
+    fake.calls.length = 0
+    const r = await scan(dir, fake.url, LAB_ORIGIN, ...extra)
+    assert.equal(r.code, 0, r.stdout)
+    const run = newRun.parse(fake.calls.find(c => c.name === 'createRun')?.data)
+    return {
+      sent: [run.capabilityTier, run.maxRpsPerOrigin],
+      said: JSON.parse(r.stdout).data.changes,
+    }
+  }
+  const usual = await started()
+  assert.deepEqual(usual.sent, [3, 5])
+  assert.match(usual.said, /changes data in the lab, never outside it: it also edits, deletes/)
+  const posts = await started('--tier', '2', '--max-rps', '7')
+  assert.deepEqual(posts.sent, [2, 7])
+  assert.match(posts.said, /changes data in the lab, never outside it, but only with POST/)
+  const reads = await started('--tier', '1')
+  assert.deepEqual(reads.sent, [1, 5])
+  assert.match(reads.said, /only reads: it changes no data/)
+
+  // A person reads it in the first line.
+  const typed = ['scan', '--origin', LAB_ORIGIN, '--dir', dir, '--url', fake.url, '--token', TOKEN]
+  const person = await cli([...typed, '--no-wait'])
+  assert.match(person.stderr, /^\[kovo\] This scan changes data in the lab, never outside it/)
+
+  // The lab file gives a container a `*.localhost` name of its own.
+  const assets = [LAB_ORIGIN, 'http://api.localhost:4000'].map(origin => ({
+    origin,
+    thirdParty: false,
+  }))
+  fake.handlers.projectData = () => ({ assets, runs: [{ id: RUN_ID }] })
+  const inLab = ['--project', PROJECT_ID]
+  assert.deepEqual((await started(...inLab)).sent, [2, 5])
+  assert.deepEqual((await started(...inLab, '--tier', '3')).sent, [3, 5])
 })
 
 test('every scan failure with --json is exactly one kovo.agent/v1 envelope', async t => {
@@ -402,6 +455,21 @@ test('a run may scan loopback and lab names, with no environment switch, and not
     'http://app-a-0123abcd-web:3000',
   ])
     assert.deepEqual([isScanTargetOrigin(origin), isLabOrigin(origin)], [true, true], origin)
+  // At one of these addresses the server refuses every change of a level 3 scan, so `kovo scan` starts at 2 there.
+  for (const [origin, changes] of [
+    ['http://localhost:3000', true],
+    ['http://127.0.0.1:8080', true],
+    ['http://[::1]:3000', true],
+    [LAB_ORIGIN, true],
+    ['http://web.app-a-0123abcd.localhost:3000', true],
+    ['http://api.localhost:4000', false],
+    ['http://api.app-a.localhost:4000', false],
+  ] as const)
+    assert.deepEqual(
+      [isScanTargetOrigin(origin), isLocalLabAutoApprovalOrigin(origin), takesChanges(origin)],
+      [true, changes, changes],
+      origin,
+    )
   for (const origin of [
     'https://app-a.example',
     'http://staging.app-a.example:8080',

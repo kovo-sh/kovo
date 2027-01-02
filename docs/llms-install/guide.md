@@ -266,6 +266,9 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    Run it in the app's folder and leave `--origin` out: a scan covers every address of the lab's project (the app, its API, the
    gateway of Supabase or Firestore), and in a lab `--origin` only says which lab. `data.target.covers` lists them. When
    `data.target.notCovered` is not empty, tell the user which addresses the scan leaves out and why.
+   A scan changes data in the lab, never outside it: it also edits, deletes and uploads, with and without accounts. Tell the user so
+   with the question; `data.changes` says it of a scan that has started. Only when they want less, add `--tier 2` (reads and POST) or
+   `--tier 1` (only reads, without `--persona`).
    Tell the user the text of each entry in `warnings[]`. `model_credit_below_cap`: the user's OpenRouter balance is below that cap, and
    the scan still starts and stops when credit runs out; let them choose: add credit, or the lower cap it names.
    `budget_too_small`: a budget depends on the model's prices, since it must pay for the first calls and for judging what they

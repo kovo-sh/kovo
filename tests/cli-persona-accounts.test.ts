@@ -4,7 +4,7 @@
  *   - without a secret source the agent gets `needs_human` with the exact `--secret-prompt` command for the user;
  *   - `--storage-state` registers a browser-session persona and never echoes the file;
  *   - `persona test` maps the server verdict to ok / inconclusive / error with a next step;
- *   - `scan --persona` resolves handles to ids, approves them at create and scope time, and raises the tier to 2;
+ *   - `scan --persona` resolves handles to ids, approves them at create and scope time, and starts at level 3;
  *   - a scan in a lab repo defaults to the lab project and lists its personas in the envelope.
  */
 import assert from 'node:assert/strict'
@@ -893,7 +893,7 @@ test('persona remove resolves the handle to its id; an unknown handle is a usage
   )
 })
 
-test('scan --persona approves the personas at create and scope time and raises the tier to 2', async t => {
+test('scan --persona approves the personas at create and scope time and starts at level 3', async t => {
   const { home, repo } = labRepo(t)
   const fake = await fakeKovo(t)
   const r = await cli(repo, [
@@ -910,15 +910,17 @@ test('scan --persona approves the personas at create and scope time and raises t
   assert.equal(r.code, 0, r.stdout)
   const run = fake.calls.find(c => c.name === 'createRun')?.data
   assert.deepEqual(run.approvedPersonaIds, [ALICE_ID, BOB_ID])
-  assert.equal(run.capabilityTier, 2)
+  assert.equal(run.capabilityTier, 3)
   const scope = fake.calls.find(c => c.name === 'commandRun' && c.data.action === 'scope')?.data
   assert.deepEqual(scope.approvedPersonaIds, [ALICE_ID, BOB_ID])
-  assert.equal(scope.capabilityTier, 2)
+  assert.equal(scope.capabilityTier, 3)
+  assert.deepEqual([run.maxRpsPerOrigin, scope.maxRpsPerOrigin], [5, 5])
   const env = JSON.parse(r.stdout)
   assert.deepEqual(env.data.personas.approved, ['alice', 'bob'])
   assert.equal(env.data.personas.coverage.kind, 'covered')
   assert.deepEqual(env.data.personas.coverage.pairs, ['cross_tenant'])
   assert.match(env.data.message, /signed in as alice, bob/)
+  assert.equal(r.stdout.split('This scan changes data in the lab, never outside it').length, 2)
   // An agent shows the user at once that the scan has started.
   assert.match(env.data.overview, /^Kovo scan [0-9a-f]{8} {2}at work/)
   assert.equal(env.data.overviewChanged, true)

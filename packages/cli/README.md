@@ -65,6 +65,10 @@ kovo scan --fail-on high --sarif kovo.sarif
 Run both commands in the folder of your app. Kovo scans only an app that it runs in a lab from its source code: it refuses a
 staging or production address.
 
+A scan changes data in the lab, never outside it: it also edits, deletes and uploads, with and without test accounts.
+`--tier 2` limits it to reads and `POST`, and `--tier 1`, which takes no test accounts, to reads. It sends each address at most
+5 requests a second, as a scan from the dashboard does; `--max-rps` sets another number.
+
 Exit codes of `kovo scan`:
 
 - `0`: the run completed with no verified findings at or above `--fail-on` (default `high`).
