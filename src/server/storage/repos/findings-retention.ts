@@ -397,17 +397,12 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
     const at = hideSecrets(fact.origin, [])
     const summary = clipHidden(hideSecrets(fact.summary, []), 120) // hidden when the fact was stored
     try {
-      this.session.event(
-        run.id,
-        'fact.recorded',
-        hiddenText`[${input.kind}] ${at}: ${summary}`,
-        {
-          factId: fact.id,
-          kind: input.kind,
-          origin: fact.origin,
-          assignmentId: assignment.id,
-        },
-      )
+      this.session.event(run.id, 'fact.recorded', hiddenText`[${input.kind}] ${at}: ${summary}`, {
+        factId: fact.id,
+        kind: input.kind,
+        origin: fact.origin,
+        assignmentId: assignment.id,
+      })
     } catch (err) {
       if (!isSqliteBusyError(err)) throw err
       const errorName = err instanceof Error ? err.name : typeof err

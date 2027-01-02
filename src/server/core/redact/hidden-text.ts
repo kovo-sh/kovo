@@ -13,7 +13,7 @@ export const hideSecrets = (text: string, secrets: readonly NamedSecret[]): Hidd
   redact(text, secrets) as HiddenText
 
 /** Words that stand in our source pass as they are; a text with any value in it must have been hidden. */
-export type ShownText<M extends string> = M extends string // each text of a choice on its own
+export type FixedOrHidden<M extends string> = M extends string // each text of a choice on its own
   ? {} extends Record<M, 1>
     ? HiddenText
     : M
@@ -22,7 +22,7 @@ export type ShownText<M extends string> = M extends string // each text of a cho
 /** A sentence: fixed words around numbers, other fixed words and texts that were hidden already. */
 export const hiddenText = <const V extends readonly (string | number)[]>(
   words: TemplateStringsArray,
-  ...values: { readonly [K in keyof V]: V[K] extends string ? ShownText<V[K]> : V[K] }
+  ...values: { readonly [K in keyof V]: V[K] extends string ? FixedOrHidden<V[K]> : V[K] }
 ): HiddenText => String.raw({ raw: words }, ...values) as HiddenText
 
 /** The first `max` characters. */

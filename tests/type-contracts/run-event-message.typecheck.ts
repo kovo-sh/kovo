@@ -38,7 +38,11 @@ session.event('run', 'kind', `Queued "${plain}".` as const)
 session.event('run', 'kind', hidden + hidden)
 
 // --- What goes into a hidden sentence ---
-session.event('run', 'kind', words`The finding is ${status}, seen ${count} times${resumed ? ' again' : ''}.`)
+session.event(
+  'run',
+  'kind',
+  words`The finding is ${status}, seen ${count} times${resumed ? ' again' : ''}.`,
+)
 // @ts-expect-error plain text may hold a secret
 words`The finding is ${plain}.`
 // @ts-expect-error one plain value among good ones is refused too

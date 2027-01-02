@@ -191,9 +191,14 @@ export function cancelStepCommand(
   if (!isOpenStep(step)) return
   unwrapOrThrow(host.sendStep(step.id, OnStep.Cancel()), no => new Error(no))
   const title = hideSecrets(step.title, []) // hidden when the step was stored
-  host.session.event(run.id, 'chain_step.canceled', hiddenText`Canceled step #${step.seq}: ${title}`, {
-    stepId: step.id,
-  })
+  host.session.event(
+    run.id,
+    'chain_step.canceled',
+    hiddenText`Canceled step #${step.seq}: ${title}`,
+    {
+      stepId: step.id,
+    },
+  )
 }
 
 /** `raise_budget`: Revise run budgets / rate limits and optionally resume a budget-paused run. */

@@ -188,7 +188,9 @@ export abstract class RunsLifecycleRepository {
     this.session.event(
       run.id,
       'run.renamed',
-      nextLabel ? hiddenText`Run renamed to "${hideSecrets(nextLabel, [])}".` : 'Run label cleared.',
+      nextLabel
+        ? hiddenText`Run renamed to "${hideSecrets(nextLabel, [])}".`
+        : 'Run label cleared.',
       { label: nextLabel },
     )
     return this.run(run.id)

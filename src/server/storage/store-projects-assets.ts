@@ -174,13 +174,18 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
         }
       }
 
-      this.session.event(null, 'inventory.asset_updated', hiddenText`Updated host ${hideSecrets(nextOrigin, [])}.`, {
-        projectId: project.id,
-        assetId: asset.id,
-        origin: nextOrigin,
-        source: nextSource,
-        thirdParty: nextThirdParty,
-      })
+      this.session.event(
+        null,
+        'inventory.asset_updated',
+        hiddenText`Updated host ${hideSecrets(nextOrigin, [])}.`,
+        {
+          projectId: project.id,
+          assetId: asset.id,
+          origin: nextOrigin,
+          source: nextSource,
+          thirdParty: nextThirdParty,
+        },
+      )
       return {
         id: asset.id,
         origin: nextOrigin,

@@ -188,12 +188,17 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
   retireBoardMember(run: Run | string, handle: string, reason: string): BoardMemberRow {
     const resolved = typeof run === 'string' ? this.run(run) : run
     const member = this.updateBoardMemberState(resolved.id, handle, { state: 'retired' })
-    this.session.event(resolved.id, 'board.member.retired', hiddenText`@${hideSecrets(member.handle, [])} retired.`, {
-      handle: member.handle,
-      reason,
-      assignmentId: member.activeAssignmentId,
-      scopeRevision: resolved.scopeRevision,
-    })
+    this.session.event(
+      resolved.id,
+      'board.member.retired',
+      hiddenText`@${hideSecrets(member.handle, [])} retired.`,
+      {
+        handle: member.handle,
+        reason,
+        assignmentId: member.activeAssignmentId,
+        scopeRevision: resolved.scopeRevision,
+      },
+    )
     return member
   }
 

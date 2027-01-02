@@ -39,7 +39,11 @@ async function approvedRun(t: TestContext) {
 type Ctx = Awaited<ReturnType<typeof approvedRun>>
 
 /** Stores a finding with a replay spec, as a check does. */
-function storeFinding({ store, run, asset, author }: Ctx, status: 'pending' | 'confirmed', cwe: string) {
+function storeFinding(
+  { store, run, asset, author }: Ctx,
+  status: 'pending' | 'confirmed',
+  cwe: string,
+) {
   const findingId = randomUUID()
   const copy = {
     ...{ origin: ORIGIN, title: `Export opens with ${KEY}`, severity: 'high' as const, cwe },
@@ -47,7 +51,12 @@ function storeFinding({ store, run, asset, author }: Ctx, status: 'pending' | 'c
   }
   const step = (id: string, role: 'control' | 'probe') => ({
     ...{ id, role, description: 'Read the export' },
-    request: { origin: ORIGIN, method: 'GET' as const, pathAndQuery: '/export', followRedirects: false },
+    request: {
+      origin: ORIGIN,
+      method: 'GET' as const,
+      pathAndQuery: '/export',
+      followRedirects: false,
+    },
   })
   const spec = store.createReplaySpec(
     ...([run, author, findingId] as const),

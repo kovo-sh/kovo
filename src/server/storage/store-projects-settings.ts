@@ -165,11 +165,16 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           .run()
       }
 
-      this.session.event(null, 'project.updated', hiddenText`Updated project ${hideSecrets(nextName, [])}.`, {
-        projectId: project.id,
-        name: nextName,
-        seedsCount: nextSeeds.length,
-      })
+      this.session.event(
+        null,
+        'project.updated',
+        hiddenText`Updated project ${hideSecrets(nextName, [])}.`,
+        {
+          projectId: project.id,
+          name: nextName,
+          seedsCount: nextSeeds.length,
+        },
+      )
       return {
         id: project.id,
         name: nextName,
@@ -198,10 +203,15 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
       // rebuilt from the validated (recipe-only) input, and the load surfaces typed migration guidance.
       const retired = legacyLabSeedCommandMigration(project.labConfig)
       if (retired) {
-        this.session.event(null, 'project.lab_seed_command_retired', hideSecrets(retired.guidance, []), {
-          projectId: project.id,
-          code: retired.code,
-        })
+        this.session.event(
+          null,
+          'project.lab_seed_command_retired',
+          hideSecrets(retired.guidance, []),
+          {
+            projectId: project.id,
+            code: retired.code,
+          },
+        )
       }
       const nextConfig = isLabProject(project)
         ? unmaskLabConfigEnv(input.labConfig, project.labConfig)
