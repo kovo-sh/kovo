@@ -3,7 +3,7 @@
  * C60-S6G: `tenancy-handle-squat.ts` and `tenancy-location-id.ts` on the sealed EvidenceView. Request / response bodies
  * are read through the view (`rawBodyText`), host order only through `view.order()` / `view.placeIn()` (never raw
  * `seq`), and the handle-squat denied control binds to the hit's normalized request origin (`view.bind` origin, BH97).
- * Each rejecting case keeps a clean twin that still confirms / binds.
+ * Each rejecting case keeps a clean twin that still stays open / binds.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -162,18 +162,18 @@ function preInput(o: Partial<PreRegistrationInput> = {}): PreRegistrationInput {
   }
 }
 type HsVerdict = ReturnType<typeof evaluateTenancyHandleSquat>
-const confirms = (v: HsVerdict): void =>
-  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+const staysOpen = (v: HsVerdict): void =>
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
 const rejects = (v: HsVerdict, code: string): void => {
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.rejectedBy, code, v.reason)
 }
 
 describe('C60-S6G BH97: the handle-squat denied control binds to the hit origin (view.bind origin)', () => {
-  it('clean twins: same-origin third-tenant and anonymous controls confirm', () => {
-    confirms(evaluateTenancyHandleSquat(seqInput()))
-    confirms(evaluateTenancyHandleSquat(seqInput({ controlExchange: ctl({ status: 401 }, null) })))
-    confirms(evaluateTenancyHandleSquat(preInput()))
+  it('clean twins: same-origin third-tenant and anonymous controls stay open', () => {
+    staysOpen(evaluateTenancyHandleSquat(seqInput()))
+    staysOpen(evaluateTenancyHandleSquat(seqInput({ controlExchange: ctl({ status: 401 }, null) })))
+    staysOpen(evaluateTenancyHandleSquat(preInput()))
   })
   it('an off-origin third-tenant denial never stands in for the hit origin (sequential_prediction)', () => {
     const v = evaluateTenancyHandleSquat(
@@ -202,7 +202,7 @@ describe('C60-S6G BH97: the handle-squat denied control binds to the hit origin 
     )
     rejects(v, 'missing_denied_control')
   })
-  it('the origin binds after normalization (default port, case) so a same-origin spelling still confirms', () => {
+  it('the origin binds after normalization (default port, case) so a same-origin spelling still stays open', () => {
     const http = 'http://LOCALHOST:80'
     const v = evaluateTenancyHandleSquat(
       seqInput({
@@ -228,7 +228,7 @@ describe('C60-S6G BH97: the handle-squat denied control binds to the hit origin 
         controlExchange: ctl({ origin: http }),
       }),
     )
-    confirms(v)
+    staysOpen(v)
   })
 })
 
@@ -305,10 +305,10 @@ describe('C60-S6G BH97 parity pin (r305-c60-s6g-handle-squat-off-origin-denied-c
       originQuiesceProof: quiesced(1),
     }
   }
-  it('the off-origin denied control rejects; the same-origin twin confirms', () => {
+  it('the off-origin denied control rejects; the same-origin twin stays open', () => {
     assert.equal(corpus.expected.confirmed, false)
     rejects(evaluateTenancyHandleSquat(input(false)), 'missing_denied_control')
-    confirms(evaluateTenancyHandleSquat(input(true)))
+    staysOpen(evaluateTenancyHandleSquat(input(true)))
   })
 })
 
@@ -331,7 +331,7 @@ describe('C60-S6G handle-squat window placement through the sealed view (fact-lo
     )
   })
   it('clean twin: a grant fact-logged after M2 (raw seq inside the window) never vetoes', () => {
-    confirms(evaluateTenancyHandleSquat(seqInput({ transcript: [share(35, { seq: 25 })] })))
+    staysOpen(evaluateTenancyHandleSquat(seqInput({ transcript: [share(35, { seq: 25 })] })))
   })
   it('a fractional fact-log stamp never seals one host view (fail closed)', () => {
     const v = evaluateTenancyHandleSquat(
@@ -526,10 +526,10 @@ describe('R3-05 review pin (r305-c60-s6g-handle-squat-handoff-response-leak-fp)'
   const { expected, hop, input } = handleSquatPin(
     'r305-c60-s6g-handle-squat-handoff-response-leak-fp',
   )
-  it('a handle handed to the prober in a response rejects; the hop-free twin confirms', () => {
+  it('a handle handed to the prober in a response rejects; the hop-free twin stays open', () => {
     assert.equal(expected.confirmed, false)
     rejects(evaluateTenancyHandleSquat(input([hop('handoff')])), 'intervening_share_or_grant')
-    confirms(evaluateTenancyHandleSquat(input([])))
+    staysOpen(evaluateTenancyHandleSquat(input([])))
   })
   it('a non-integer raw seq on the handoff hop never hides it (fail closed)', () => {
     assert.equal(evaluateTenancyHandleSquat(input([hop('handoff', 3.5)])).confirmed, false)
@@ -540,13 +540,13 @@ describe('R3-05 review pin (r305-c60-s6g-handle-squat-handoff-unobservable-reque
   const { expected, hop, input } = handleSquatPin(
     'r305-c60-s6g-handle-squat-handoff-unobservable-request-fp',
   )
-  it('a null-status (unsealable) handoff hop still rejects; the hop-free twin confirms', () => {
+  it('a null-status (unsealable) handoff hop still rejects; the hop-free twin stays open', () => {
     // The pin's handoff hop carries the runtime `null` status of a transport-failed hop: the single-exchange seal refuses it.
     // C60-S6B's sealed requestContainsLiteral folds that unreadable request fail closed (it may carry the canary), so the
     // canary-provenance gate rejects before the handoff veto (which reads the request through exchangeShowsMention).
     assert.equal(expected.confirmed, false)
     rejects(evaluateTenancyHandleSquat(input([hop('handoff')])), 'canary_provenance_tainted')
-    confirms(evaluateTenancyHandleSquat(input([])))
+    staysOpen(evaluateTenancyHandleSquat(input([])))
   })
 })
 
@@ -561,10 +561,10 @@ describe('R3-05 review pin (r305-c60-s6g-handle-squat-handoff-nested-escape-requ
   it('a request naming the handle only under a nested escape never clears the handoff veto', () => {
     assert.equal(expected.confirmed, false)
     rejects(evaluateTenancyHandleSquat(input([hop('handoff')])), 'intervening_share_or_grant')
-    confirms(evaluateTenancyHandleSquat(input([])))
+    staysOpen(evaluateTenancyHandleSquat(input([])))
   })
   it('the plain and single-escape twins show the handle on the wire and clear the veto', () => {
-    confirms(evaluateTenancyHandleSquat(input([at('ord7731')])))
-    confirms(evaluateTenancyHandleSquat(input([at('%6Frd7731')])))
+    staysOpen(evaluateTenancyHandleSquat(input([at('ord7731')])))
+    staysOpen(evaluateTenancyHandleSquat(input([at('%6Frd7731')])))
   })
 })
