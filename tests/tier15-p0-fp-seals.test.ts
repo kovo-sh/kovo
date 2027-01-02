@@ -6,6 +6,7 @@
  * proves the look-alike is refused; its vulnerable twin, differing only in the fact that matters, still passes, so no
  * seal holds by refusing everything.
  */
+import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -434,7 +435,7 @@ test('F7: a GraphQL query over POST is a read and must disclose data', () => {
 
 const POLLUTED = 'intervening_state_pollution'
 
-test('F8: a grant touching the probe abstains at $0 whether or not the kernel cited it; any other is shown', () => {
+test('F8: a grant before the probe is shown whether or not the kernel cited it; one that lifted a refusal abstains at $0', () => {
   const readLead: CaseLead = { method: 'GET', pathTemplate: '/api/projects/{id}' }
   const withGrant = (path: string, reasonCode: string): KernelInputSnapshotV1 =>
     capsule(
@@ -455,15 +456,18 @@ test('F8: a grant touching the probe abstains at $0 whether or not the kernel ci
       .sort()
   const touching = withGrant('/api/projects/7/shares', 'other_reason')
   assert.deepEqual(slotsShown(touching), ['prior', 'probe'])
-  // The kernel exited on another reason before its own grant scan: the host scan of the sealed facts still abstains.
-  assert.equal(gate(touching), POLLUTED)
+  // The kernel exited on another reason before its own grant scan: the host scan of the sealed facts still finds it.
+  const shownIn = (s: KernelInputSnapshotV1) => grantReadingOf(s).shown?.exchangeIds ?? []
+  assert.deepEqual([gate(touching), shownIn(touching)], ['ok', ['grant']])
+  assert.equal(gate(withProvenFlip(touching, 'grant')), POLLUTED)
   const cited = withGrant('/api/projects/7/shares', 'intervening_share_or_grant')
   assert.deepEqual(slotsShown(cited), ['prior', 'probe'])
-  assert.equal(gate(cited), POLLUTED)
+  assert.deepEqual([gate(cited), shownIn(cited)], ['ok', ['grant']])
   const hidden = withGrant('/api/teams/3/shares', 'intervening_share_or_grant')
   assert.deepEqual(slotsShown(hidden), ['probe'])
-  assert.equal(gate(hidden), POLLUTED)
-  assert.equal(gate(withGrant('/api/teams/3/shares', 'other_reason')), 'ok')
+  assert.equal(gate(hidden), POLLUTED, 'the code cites no exchange, and nothing recorded shows one')
+  const unrelated = withGrant('/api/teams/3/shares', 'other_reason')
+  assert.deepEqual([gate(unrelated), shownIn(unrelated)], ['ok', []])
 })
 
 test('F8b: a sealed read is never argued past a mid-run role change no prove round saw', () => {

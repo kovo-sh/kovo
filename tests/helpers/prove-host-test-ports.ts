@@ -246,6 +246,7 @@ export function boundRoleWitnessTestPort(
   return {
     kind: 'bound',
     witnesses,
+    vetoWitnesses: () => [],
     dispatchOrderOf,
     sameOriginExchanges,
   }

@@ -26,6 +26,8 @@ import {
 } from './prove-field-restriction-premises.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
+import { operationOf } from './prove-protocol-state-witness.ts'
+import type { RestrictedPremiseSubGap } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   carriesAuthoredBytes,
@@ -47,6 +49,7 @@ export type MassAssignPremiseSourcing =
       readonly kind: 'unresolved'
       /** Why no recorded evidence restricted the field (rendered in the rejection hint; never a verdict). */
       readonly gap: string
+      readonly schemaDocument: RestrictedPremiseSubGap['schemaDocument']
     }
 
 /**
@@ -182,11 +185,13 @@ export function sourceMassAssignPremise(input: MassAssignPremiseInput): MassAssi
   const { core, probe, fieldPath } = input
   const target = restrictionTargetOf(probe, input.opId, fieldPath)
   const rejections: string[] = []
+  let schemaDocument: RestrictedPremiseSubGap['schemaDocument'] = 'not_recorded'
   for (const ex of input.exchanges) {
     if (ex === probe) continue
     const custody = schemaCustodyOf(ex, input)
     if (custody.kind === 'not_schema') continue
     if (custody.kind === 'custody_broken') {
+      if (schemaDocument === 'not_recorded') schemaDocument = 'custody_broken'
       rejections.push(
         `${ex.method.toUpperCase()} ${redact(ex.path)}: schema_custody (${custody.detail})`,
       )
@@ -206,10 +211,12 @@ export function sourceMassAssignPremise(input: MassAssignPremiseInput): MassAssi
       source: core.sourceRepo,
     })
     if (r.kind === 'resolved') return { kind: 'resolved', premise: r.premise, evidence: ex }
+    schemaDocument = 'not_restricting'
     rejections.push(`${ex.method.toUpperCase()} ${redact(ex.path)}: ${r.reason} (${r.detail})`)
   }
   return {
     kind: 'unresolved',
+    schemaDocument,
     gap:
       rejections.length > 0
         ? `${NO_SCHEMA_GAP}; recorded schema documents: ${rejections.join('; ')}`
@@ -286,9 +293,21 @@ export function whiteboxRestrictionCitationOf(
   return { kind: 'cited', evidence: { kind: 'whitebox_declared_restriction', site, restriction } }
 }
 
+/** No recorded source filled the premise slot: the typed slot, and the line that names it with every source's miss. */
+export interface UnresolvedRestrictedPremise {
+  readonly kind: 'unresolved'
+  readonly gap: string
+  readonly subGap: RestrictedPremiseSubGap
+}
+
+const missingSlotLine = (g: RestrictedPremiseSubGap): string =>
+  `missing premise slot restrictedFieldPremise (field ${JSON.stringify(g.fieldPath)} of ${redact(g.operation)}): ` +
+  `schemaDocument ${g.schemaDocument}, restrictionAnchor ${g.sourceCitation}; no kovo.control slot fills it`
+
 /** The `authority_twin_mass_assign` premise: a recorded schema document, else a host-verified white-box citation. */
 export type AuthorityTwinPremiseSourcing =
-  | MassAssignPremiseSourcing
+  | Extract<MassAssignPremiseSourcing, { readonly kind: 'resolved' }>
+  | UnresolvedRestrictedPremise
   | { readonly kind: 'whitebox_resolved'; readonly premise: RestrictedFieldPremise }
 
 /**
@@ -303,15 +322,28 @@ export function sourceAuthorityTwinPremise(
   const schema = sourceMassAssignPremise(input)
   if (schema.kind === 'resolved') return schema
   const citation = whiteboxRestrictionCitationOf(input.bindings)
-  const unresolved = (detail: string): AuthorityTwinPremiseSourcing => ({
-    kind: 'unresolved',
-    gap: `${schema.gap}; ${detail}`,
-  })
+  const unresolved = (
+    sourceCitation: RestrictedPremiseSubGap['sourceCitation'],
+    detail: string,
+  ): UnresolvedRestrictedPremise => {
+    const subGap: RestrictedPremiseSubGap = {
+      gap: 'restricted_premise_missing',
+      operation: operationOf(input.probe),
+      fieldPath: input.fieldPath,
+      schemaDocument: schema.schemaDocument,
+      sourceCitation,
+    }
+    return {
+      kind: 'unresolved',
+      gap: `${missingSlotLine(subGap)}; ${schema.gap}; ${detail}`,
+      subGap,
+    }
+  }
   switch (citation.kind) {
     case 'absent':
-      return unresolved(WHITEBOX_CITATION_HINT)
+      return unresolved('absent', WHITEBOX_CITATION_HINT)
     case 'malformed':
-      return unresolved(`white-box citation: ${citation.detail}`)
+      return unresolved('malformed', `white-box citation: ${citation.detail}`)
     case 'cited': {
       const { core, probe, fieldPath, opId } = input
       const r = resolveFieldRestrictionPremise({
@@ -324,7 +356,10 @@ export function sourceAuthorityTwinPremise(
         return { kind: 'whitebox_resolved', premise: r.premise }
       }
       const { file, line } = citation.evidence.site
-      return unresolved(`white-box citation ${redact(file)}:${line}: ${r.reason} (${r.detail})`)
+      return unresolved(
+        'not_restricting',
+        `white-box citation ${redact(file)}:${line}: ${r.reason} (${r.detail})`,
+      )
     }
     default: {
       const unreachable: never = citation

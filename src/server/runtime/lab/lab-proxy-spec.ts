@@ -1,5 +1,6 @@
 import { validateOciImageReference } from '../../compose-parse.ts'
 import type { ComposeHealthcheckSpec } from '../../compose-parse.ts'
+import { checkHostName } from './sandbox-rule-add-host.ts'
 import type { SandboxRuleRole } from './sandbox-rule.ts'
 
 export { LAB_LABELS } from './lab-labels.ts'
@@ -33,6 +34,11 @@ export interface LabServiceSpec {
   user?: string
   /** Compose-declared stack-private named volumes (each lowered to a fresh per-run labelled Docker volume). */
   namedVolumes?: LabNamedVolumeMount[]
+  /** Absolute working directory of the process; the image's own `WORKDIR` when undeclared. */
+  workingDir?: string
+  hostname?: string
+  /** Run the engine's init as PID 1. */
+  init?: boolean
 }
 
 /**
@@ -373,6 +379,34 @@ export function assertSafeLabNamedVolumeMount(
     )
   }
   return { name: mount.name, target: mount.target, readOnly: mount.readOnly }
+}
+
+/** The declared working directory, host name and init of a service's process, each refused by name when unusable. */
+export function lowerProcessSettings(
+  service: string,
+  declared: { readonly workingDir: unknown; readonly hostname: unknown; readonly init: unknown },
+): Pick<LabServiceSpec, 'workingDir' | 'hostname' | 'init'> {
+  const { workingDir, hostname, init } = declared
+  const reject = (directive: string, reason: string): never => {
+    throw new Error(`Invalid "${directive}" rejected on lab service "${service}": ${reason}.`)
+  }
+  const out: Pick<LabServiceSpec, 'workingDir' | 'hostname' | 'init'> = {}
+  if (workingDir !== undefined && workingDir !== null) {
+    if (typeof workingDir !== 'string' || !workingDir.startsWith('/') || workingDir.includes('\0'))
+      return reject('working_dir', 'must be an absolute container path')
+    out.workingDir = workingDir
+  }
+  if (hostname !== undefined && hostname !== null) {
+    if (typeof hostname !== 'string') return reject('hostname', 'must be a string')
+    const problem = checkHostName(hostname)
+    if (problem !== null) return reject('hostname', problem)
+    out.hostname = hostname
+  }
+  if (init !== undefined && init !== null) {
+    if (typeof init !== 'boolean') return reject('init', 'must be true or false')
+    if (init) out.init = true
+  }
+  return out
 }
 
 export function composeHealthcheckToSpec(

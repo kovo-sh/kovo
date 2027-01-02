@@ -17,8 +17,9 @@
  *     (`prove-chain-plane-capture.ts`: journal-complete, host-ordered, digest-verified, actor-custodied).
  *
  * Bind-time refusals (fail closed, message-coded `chain_*`): a value the kernel would not treat as a binding token
- * (`chain_value_not_binding_token`), a value carrying a host-minted plaintext (`chain_bind_minted_value`), and a value
- * the producing hop's own request already sent (`chain_bind_same_hop`: an echo is not produced by that hop).
+ * (`chain_value_not_binding_token`), a number whose exact wire digits cannot be read (`chain_value_inexact_number`), a
+ * value carrying a host-minted plaintext (`chain_bind_minted_value`), and a value the producing hop's own request already
+ * sent (`chain_bind_same_hop`: an echo is not produced by that hop).
  *
  * Council c82 W2-B browser pivot (`chainBrowserPivotOf`): a chain hop whose request carried a host-minted
  * `kovo.mint('browserExecNonce')` handle (stored `variant_input`) declares an `async_pivot_binding/browser_trace` edge
@@ -35,7 +36,6 @@ import {
   type HostSpanStamp,
 } from '../../kernel/support/host-order.ts'
 import { isBindingLeafToken } from '../../kernel/receipts/composite-receipt-1.ts'
-import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
 import { carriesNonceOf } from './prove-browser-exec-judged-class.ts'
 import {
   executingPageOf,
@@ -46,13 +46,13 @@ import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import {
+  bindableScalarAt,
   bindRequestOf,
   KOVO_BIND_FROM_HOP_USAGE,
   readPlaneValue,
   type ChainPlaneBindPorts,
 } from './prove-chain-plane-capture.ts'
 import {
-  chainScalarOf,
   MAX_CHAIN_HOPS,
   type ChainValueHandle,
   type ChainValueSource,
@@ -252,7 +252,7 @@ function httpResponseValueOf(
     if (!(err instanceof TypeError)) throw err
     throw misuse(`kovo.bindFromHop: ${err.message}`, KOVO_BIND_FROM_HOP_USAGE)
   }
-  return chainScalarOf(getJsonAtPath(doc, segs))
+  return bindableScalarAt(doc, ex.responseBody, segs)
 }
 
 /**

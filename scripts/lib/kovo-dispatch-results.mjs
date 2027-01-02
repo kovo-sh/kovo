@@ -133,19 +133,11 @@ export function buildMergeBatchCommand(branches) {
 }
 
 /**
- * One `merge-stream.sh <branch>` run. NEVER wrap it in `withMergeLock`: merge-stream.sh runs its
- * speculative pre-gate outside the repo-wide merge lock and takes that lock itself only to land
- * (a lease handed to it would be inherited and serialize the whole gate; ancestry alone never is).
+ * `[file, args, options]` of one `merge-stream.sh <branch>` child (lease-free env), logging MERGE_START. Run it only
+ * off the event loop (`runMergeStreamOffLoop`, `runRepairMerge`), never through spawnSync. NEVER wrap it in
+ * `withMergeLock`: merge-stream.sh runs its speculative pre-gate outside the repo-wide merge lock and takes that lock
+ * itself only to land (a lease handed to it would be inherited and serialize the whole gate; ancestry alone never is).
  */
-export function runMergeStream(
-  branch,
-  { repoRoot, env, spawnSync = nodeSpawnSync, say = () => {}, label },
-) {
-  const r = spawnSync(...mergeStreamSpawnArgs(branch, { repoRoot, env, say, label }))
-  return mergeStreamOutcome(branch, r, { env, say })
-}
-
-/** `[file, args, options]` of one `merge-stream.sh <branch>` child (lease-free env), logging MERGE_START. */
 export function mergeStreamSpawnArgs(branch, { repoRoot, env, say, label }) {
   const cmd = buildMergeCommand(branch)
   say(`[kovo-dispatch] MERGE_START ${label ?? `branch=${branch}`} cmd=${cmd.join(' ')}`)

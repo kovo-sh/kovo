@@ -3,26 +3,26 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Kovo: Open-source AI pentester that won’t break prod.</title>
-  <meta name="description" content="Open-source, self-hosted AI pentester that won’t break prod. Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts." />
+  <title>Kovo: Open-source AI pentester that never touches prod.</title>
+  <meta name="description" content="Open-source, self-hosted AI pentester. Kovo starts a private copy of your app from its source code, tests that copy on your computer, and proves every finding it confirms. It never tests your live app." />
   <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)" />
   <meta name="color-scheme" content="light dark" />
 
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Kovo" />
-  <meta property="og:title" content="Kovo: Open-source AI pentester that won’t break prod." />
-  <meta property="og:description" content="Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts. Air-gapped workers, sealed credentials, and zero-LLM Verify Fix." />
+  <meta property="og:title" content="Kovo: Open-source AI pentester that never touches prod." />
+  <meta property="og:description" content="Kovo starts a private copy of your app from its source code, tests that copy on your computer, and proves every finding it confirms. It never tests your live app." />
   <!-- TODO: make og:image/twitter:image absolute (https://<pages-domain>/og.png) once the public URL is known; most crawlers ignore relative URLs -->
   <meta property="og:image" content="og.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Kovo: Open-source AI pentester that won’t break prod." />
+  <meta property="og:image:alt" content="Kovo: Open-source AI pentester that never touches prod." />
 
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="og.png" />
-  <meta name="twitter:title" content="Kovo: Open-source AI pentester that won’t break prod." />
-  <meta name="twitter:description" content="Open-source Apache 2.0 AI pentester with air-gapped workers, host-enforced guardrails, an opaque persona vault, and zero-LLM Verify Fix." />
+  <meta name="twitter:title" content="Kovo: Open-source AI pentester that never touches prod." />
+  <meta name="twitter:description" content="Kovo starts a private copy of your app from its source code, tests that copy on your computer, and proves every finding it confirms. It never tests your live app." />
 
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -82,8 +82,8 @@
   <section class="hero-sec" id="overview" aria-labelledby="hero-h">
     <div class="wrap hero">
       <span class="tag accent hero-eyebrow"><span data-glyph="running"></span>Self-hosted · Apache 2.0</span>
-      <h1 id="hero-h">Open-source AI pentester that <span class="acc">won’t break prod.</span></h1>
-      <p class="lede">Catch the real-world vulnerabilities attackers find with ARTEX—backed by host-enforced guardrails, not prompts.</p>
+      <h1 id="hero-h">Open-source AI pentester that <span class="acc">never touches prod.</span></h1>
+      <p class="lede">Point Kovo at your repo. It starts a private copy of your app on your computer, tests that copy, and proves every finding it confirms.</p>
       <div class="ctas">
         <a class="btn primary lg" href="#install">Get started<i class="ico sm" data-i="arrowR"></i></a>
         <a class="btn lg" href="https://github.com/kovo-sh/kovo" target="_blank" rel="noopener noreferrer"><i class="ico" data-i="github"></i>GitHub</a>
@@ -93,16 +93,16 @@
         <div class="player-h">
           <i class="ico" data-i="replay"></i>
           <span class="ph-t">Replay</span>
-          <span class="ph-s">Acme staging <span class="slash">/</span> Find cross-tenant data exposure</span>
+          <span class="ph-s">acme-shop <span class="slash">/</span> Find cross-tenant data exposure</span>
           <span class="sp"></span>
           <span class="tag solid">Simulated data</span>
           <span class="ph-d num">0:51</span>
         </div>
         <div class="player-b">
-          <iframe id="replay" title="Kovo replay, 51 seconds, simulated data: from scope approval to a fix re-verified by replay" data-src="replay/?embed=1&amp;paused=1" allow="clipboard-write"></iframe>
+          <iframe id="replay" title="Kovo replay, 51 seconds, simulated data: from a local repo and its private copy to a fix re-verified by replay" data-src="replay/?embed=1&amp;paused=1" allow="clipboard-write"></iframe>
           <noscript><p class="noscript">The replay needs JavaScript. <a href="replay/">Open it on its own page.</a></p></noscript>
         </div>
-        <figcaption class="sr-only">A scripted replay of the Kovo run workspace: you approve the scope, the broker blocks an out-of-scope host, a confirmed finding shows its control vs. variant replay, and after the fix ships, Verify Fix re-runs the stored replay with no LLM.</figcaption>
+        <figcaption class="sr-only">A scripted replay of the Kovo run workspace: Kovo starts a private copy of the app from a local repo, the broker blocks a request to the live site, a confirmed finding shows its control vs. variant replay, and after the fix, Verify Fix re-runs the stored replay on the rebuilt copy with no LLM.</figcaption>
       </figure>
     </div>
   </section>
@@ -112,14 +112,14 @@
     <div class="wrap">
       <p class="eyebrow">Why Kovo</p>
       <h2 id="why-h">Red-team depth. <span class="mute">Built for your own stack.</span></h2>
-      <p class="lede sm">ARTEX proved autonomous AI agents can run real pentests end to end—but red-team tools are easy to misuse on your own software. Kovo brings that same autonomous depth with host-enforced guardrails, so you never probe third-party hosts, wreck production data, or leak test credentials.</p>
+      <p class="lede sm">ARTEX proved autonomous AI agents can run real pentests end to end—but red-team tools are easy to misuse on your own software. Kovo brings that same autonomous depth to a private copy of your app, so your live site, your customers’ data and other companies’ servers stay out of it.</p>
 
       <ul class="cards" aria-label="Safety guarantees">
         <li class="card">
           <span class="fg"><i class="ico" data-i="lock"></i></span>
           <h3>Air-gapped workers</h3>
-          <p>Workers run with <code>--network=none</code>—they can’t even open a socket. Every request goes through a <b>Host Request Broker</b> enforcing your scope allowlist, Tiers&nbsp;0–3, and rate limits.</p>
-          <span class="ft"><span class="tag mono">--network=none</span><span class="tag mono">Tiers 0–3</span></span>
+          <p>Workers run with <code>--network=none</code>—they can’t even open a socket. Every request goes through a <b>Host Request Broker</b> that lets them reach the private copy and refuses your live site.</p>
+          <span class="ft"><span class="tag mono">--network=none</span><span class="tag">local lab only</span></span>
         </li>
         <li class="card">
           <span class="fg"><i class="ico" data-i="shield"></i></span>
@@ -130,7 +130,7 @@
         <li class="card">
           <span class="fg"><i class="ico" data-i="replay"></i></span>
           <h3>Code-aware + replay proof</h3>
-          <p>Mount your repos read-only (<code>/repos</code>) so agents read your actual routes. Every confirmed finding ships with a deterministic replay—click <b>Verify fix</b> to retest with zero LLM tokens.</p>
+          <p>Agents read your actual routes from a read-only mount of your repo (<code>/repos</code>). Every confirmed finding ships with a deterministic replay—click <b>Verify fix</b> to retest with zero LLM tokens.</p>
           <span class="ft"><span class="tag mono">/repos:ro</span><span class="tag accent">Verify fix</span></span>
         </li>
       </ul>
@@ -143,7 +143,7 @@
       <div class="proof-copy">
         <p class="eyebrow">Proof</p>
         <h2 id="proof-h">Receipts, <span class="mute">not hallucinated reports.</span></h2>
-        <p class="lede sm">AI security tools are notorious for false positives. Every confirmed finding stores the exact control vs. variant request—ship your patch, click <b>Verify fix</b>, and re-run it directly against your live app. No model in the loop.</p>
+        <p class="lede sm">AI security tools are notorious for false positives. Every confirmed finding stores the exact control vs. variant request—fix the code, start the copy again, click <b>Verify fix</b>, and Kovo re-runs it there. No model in the loop.</p>
         <ul class="points">
           <li><span data-glyph="complete"></span><span><b>Control vs. variant.</b> Same request; only the session differs.</span></li>
           <li><span data-glyph="complete"></span><span><b>Sessions from the vault.</b> The broker injects them; agents see <code>[redacted:user_b]</code>.</span></li>
@@ -154,7 +154,7 @@
       <div class="pane-wrap">
       <div class="pane" aria-label="Sample finding inspector">
         <div class="pane-h">
-          <span class="pt">Finding <span class="s">High · api.staging.acme.dev</span></span>
+          <span class="pt">Finding <span class="s">High · api:4000</span></span>
           <span class="ibtn ghosty" aria-hidden="true"><i class="ico" data-i="chat"></i></span>
           <span class="ibtn ghosty" aria-hidden="true"><i class="ico" data-i="close"></i></span>
         </div>
@@ -162,7 +162,7 @@
           <div class="ptags"><span class="tag"><span data-sev="high"></span>High</span><span class="tag accent" id="fi-tag"><span data-glyph="confirmed" id="fi-glyph"></span><span id="fi-st">Confirmed by replay</span></span></div>
           <h3 class="ftitle">Cross-tenant invoice read via object ID</h3>
           <dl class="props">
-            <dt>Origin</dt><dd class="mono">api.staging.acme.dev</dd>
+            <dt>Origin</dt><dd class="mono">api:4000</dd>
             <dt>Category</dt><dd>Access control</dd>
             <dt>Weakness</dt><dd class="mono">CWE-639</dd>
             <dt>Probe class</dt><dd class="mono">bola_idor</dd>
@@ -198,10 +198,10 @@
   <section class="view" id="architecture" aria-labelledby="arch-h">
     <div class="wrap">
       <p class="eyebrow">Architecture</p>
-      <h2 id="arch-h">Locked to your apps. <span class="mute brk">By design, not by prompt.</span></h2>
+      <h2 id="arch-h">Locked to the copy. <span class="mute brk">By design, not by prompt.</span></h2>
 
       <figure class="strip" id="strip">
-        <figcaption class="sr-only">Three panels. Isolated: the worker container has no network, so a raw socket dies at its wall. Brokered: requests pass through the host broker, which swaps a persona placeholder for a sealed credential and returns a 200. Blocked: a request for a third-party host hits the scope wall and is stamped blocked.</figcaption>
+        <figcaption class="sr-only">Three panels. Isolated: the worker container has no network, so a raw socket dies at its wall. Brokered: requests pass through the host broker, which swaps a persona placeholder for a sealed credential and returns a 200. Blocked: a request for the live site hits the scope wall and is stamped blocked.</figcaption>
         <div class="panels">
           <!-- 1 · ISOLATED -->
           <div class="panel" tabindex="0" role="button" aria-label="Replay panel 1, Isolated">
@@ -285,7 +285,7 @@
                 <ellipse class="globe-l" cx="270" cy="88" rx="12" ry="30" />
                 <path class="globe-l" d="M240 88h60M245 73h50M245 103h50" />
               </g>
-              <text class="t-sub mid fi" x="270" y="138" style="--d:.45s">3rd-party</text>
+              <text class="t-sub mid fi" x="270" y="138" style="--d:.45s">live site</text>
               <g class="shake" style="--d:1.15s">
                 <g class="mv" style="--d:.55s;--dur:.6s;--from:-96px">
                   <rect class="packet" x="160" y="78" width="24" height="20" rx="3" />
@@ -302,7 +302,7 @@
               </g>
             </svg>
             <h3 class="bad">Blocked.</h3>
-            <p>Out-of-scope hosts never get a packet.</p>
+            <p>Hosts outside the lab never get a packet.</p>
           </div>
         </div>
       </figure>
@@ -315,23 +315,23 @@
   <section class="view" id="install" aria-labelledby="install-h">
     <div class="wrap">
       <p class="eyebrow">Install</p>
-      <h2 id="install-h">First pentest in <span class="mute">five minutes.</span></h2>
+      <h2 id="install-h">Start <span class="mute">in your app’s folder.</span></h2>
       <ol class="steps">
         <li class="step">
           <span class="sn" aria-hidden="true">1</span>
           <div class="sb">
             <h3>Install</h3>
-            <p>One Docker command on any laptop or small VM—or build from source to run the exact code you inspect.</p>
+            <p>Open your coding agent in the folder of your app and paste one line. It installs Kovo and starts a private copy of your app.</p>
             <div class="seg" role="tablist" aria-label="Installation method">
-              <button type="button" role="tab" id="tab-docker" aria-selected="true" aria-controls="pane-docker" data-install="docker">Docker</button>
+              <button type="button" role="tab" id="tab-agent" aria-selected="true" aria-controls="pane-agent" data-install="agent">Coding agent</button>
               <button type="button" role="tab" id="tab-source" aria-selected="false" aria-controls="pane-source" data-install="source" tabindex="-1">Build from source</button>
             </div>
-            <div class="ipane" id="pane-docker" role="tabpanel" aria-labelledby="tab-docker">
+            <div class="ipane" id="pane-agent" role="tabpanel" aria-labelledby="tab-agent">
               <div class="code">
-                <div class="code-h"><span class="dotname">Terminal</span><span class="sp"></span><button type="button" class="btn ghost sm" data-copy="docker" aria-label="Copy Docker install command"><i class="ico" data-i="copy"></i>Copy</button></div>
-                <pre><span class="pr" aria-hidden="true">$ </span>docker run -p 8000:8000 -v kovo-data:/data ghcr.io/kovo-sh/kovo</pre>
+                <div class="code-h"><span class="dotname">Coding agent</span><span class="sp"></span><button type="button" class="btn ghost sm" data-copy="agent" aria-label="Copy the line for your coding agent"><i class="ico" data-i="copy"></i>Copy</button></div>
+                <pre>Install Kovo by following https://kovo.sh/llms-install.md</pre>
               </div>
-              <p class="note">Keeps run state in the <code>kovo-data</code> volume and opens the self-hosted UI at <code>http://localhost:8000</code>.</p>
+              <p class="note">No agent? <a href="guide/setup.html#install-hand">Install by hand</a>. Kovo brings its own sandbox, so you do not need Docker.</p>
             </div>
             <div class="ipane" id="pane-source" role="tabpanel" aria-labelledby="tab-source" hidden>
               <div class="code">
@@ -363,10 +363,10 @@
           <div class="sb">
             <h3>Launch your first pentest</h3>
             <ol class="track">
-              <li><span data-glyph="complete"></span><span>Paste your website URL</span></li>
-              <li><span data-glyph="complete"></span><span>Approve the discovered domains</span></li>
-              <li><span data-glyph="pending"></span><span>Optionally connect read-only GitHub repos and test accounts</span></li>
-              <li><span data-glyph="running"></span><span>Launch, then verify fixes</span></li>
+              <li><span data-glyph="complete"></span><span>Kovo starts a private copy of your app from its source code</span></li>
+              <li><span data-glyph="complete"></span><span>Your agent adds test accounts with made-up passwords</span></li>
+              <li><span data-glyph="running"></span><span>Scan the copy</span></li>
+              <li><span data-glyph="pending"></span><span>Fix the code, start the copy again, verify</span></li>
             </ol>
           </div>
         </li>
@@ -393,7 +393,7 @@
           <tbody>
             <tr>
               <th scope="row">Safety &amp; guardrails</th>
-              <td class="me" data-l="Kovo">Air-gapped worker, host broker, Tiers 0–3, opaque vault</td>
+              <td class="me" data-l="Kovo">Tests a private local copy; air-gapped worker, host broker, opaque vault</td>
               <td data-l="ARTEX">Built for red-teaming; easy to misuse on your own apps</td>
               <td data-l="Strix">Containerized; operator-managed safety</td>
               <td data-l="Classic DAST">Rule/template driven; manual auth and scope tuning</td>
@@ -407,7 +407,7 @@
             </tr>
             <tr>
               <th scope="row">Code context</th>
-              <td class="me" data-l="Kovo">Full read-only <code>/repos</code> mounts</td>
+              <td class="me" data-l="Kovo"><span>Source required; mounted read-only at <code>/repos</code></span></td>
               <td data-l="ARTEX">Primarily external / black-box</td>
               <td data-l="Strix">Source + dynamic hybrid</td>
               <td data-l="Classic DAST">Black-box HTTP only</td>
@@ -467,22 +467,28 @@
           </div>
         </details>
         <details>
-          <summary><i class="ico chev" data-i="chev"></i><span>Can it really not break production?</span></summary>
+          <summary><i class="ico chev" data-i="chev"></i><span>Can it touch my live app?</span></summary>
           <div class="ans">
-            <p>Workers run with <code>--network=none</code>, so every request passes through the host broker. You control the domain allowlist, RPS rate limits, and execution tier (Tiers&nbsp;0–3, starting read-only), and test credentials stay sealed in the host vault—never shown to the LLM.</p>
+            <p>No. Kovo tests only a copy of your app that runs on your computer, and it refuses to start a scan of any other address. Workers run with <code>--network=none</code>, so every request passes through the host broker. The passwords of your test accounts stay sealed in the host vault—never shown to the LLM.</p>
+          </div>
+        </details>
+        <details>
+          <summary><i class="ico chev" data-i="chev"></i><span>What does Kovo need from my app?</span></summary>
+          <div class="ans">
+            <p>Its source code, and a way to run it in containers. Your coding agent writes that file for you. Local stand-ins usually answer in place of services such as Stripe and email. For sign-in, Kovo can also use a provider’s real test mode, such as Clerk’s.</p>
           </div>
         </details>
         <details>
           <summary><i class="ico chev" data-i="chev"></i><span>How does it compare to ARTEX, Strix and traditional scanners?</span></summary>
           <div class="ans">
-            <p>See <a href="#compare">Compare</a> above. Kovo pairs autonomous, end-to-end AI pentesting (like ARTEX) with host-enforced guardrails built for your own software: air-gapped workers, broker-enforced scope tiers, an opaque persona vault, and deterministic zero-LLM replay verification.</p>
+            <p>See <a href="#compare">Compare</a> above. Kovo pairs autonomous, end-to-end AI pentesting (like ARTEX) with host-enforced guardrails built for your own software: a private local copy to test, air-gapped workers, a broker that refuses every other host, an opaque persona vault, and deterministic zero-LLM replay verification.</p>
           </div>
         </details>
       </div>
 
       <div class="callout">
         <i class="ico" data-i="flag"></i>
-        <div class="co-b"><b>Enterprise Edition (in development).</b> SSO, configurable roles and RBAC, and scheduled routine pentest runs with automated email and Slack reports.</div>
+        <div class="co-b"><b>Enterprise Edition (in development).</b> SSO and configurable roles (RBAC).</div>
         <a class="btn" href="mailto:will@kovo.sh?subject=Kovo%20Hunter%20Enterprise">Contact us</a>
       </div>
     </div>

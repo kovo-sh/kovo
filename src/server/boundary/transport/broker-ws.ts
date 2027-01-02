@@ -589,6 +589,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           personaHandle,
           vaultHeaders,
           deadline,
+          reason => deny(initialOrigin, reason, 'exchange_hop_refused'),
         )
         secrets.push(...credentials.secrets)
         wsHeaders = { ...cleanHeaders, ...Object.fromEntries(credentials.headers) }

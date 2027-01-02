@@ -233,6 +233,12 @@ export interface LabContainerRunArgsInput {
   networkAliases?: string[]
   /** Docker `--entrypoint` override (Compose `entrypoint`). */
   entrypoint?: string
+  /** Docker `--workdir` (Compose `working_dir`); the image's own `WORKDIR` when undeclared. */
+  workingDir?: string
+  /** Docker `--hostname` (Compose `hostname`). */
+  hostname?: string
+  /** Docker `--init` (Compose `init: true`). */
+  init?: boolean
   /** Owner-identity labels (`ContainerSupervisor.ownerExtraLabels()`); validated fail-closed by {@link labOwnerLabelArgs}. */
   extraLabels?: Readonly<Record<string, string>>
   resolver: LabContainerResolver
@@ -343,6 +349,9 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   for (const label of labels) args.push('--label', label)
   args.push(...ownerLabelArgs)
   if (input.entrypoint) args.push('--entrypoint', input.entrypoint)
+  if (input.workingDir !== undefined) args.push('--workdir', input.workingDir)
+  if (input.hostname !== undefined) args.push('--hostname', input.hostname)
+  if (input.init === true) args.push('--init')
   args.push(
     ...buildSyntheticEnvArgs(input.internalPort, input.env, input.extraEnv),
     ...input.mountArgs,

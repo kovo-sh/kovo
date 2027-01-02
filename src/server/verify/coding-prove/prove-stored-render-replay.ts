@@ -7,15 +7,18 @@
  *    before their challenge and drain the same patience, so no twin is ever watched for less long than its challenge.
  * Scheduling only: every read is a recorded round exchange, and the kernel alone judges the last one.
  */
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   PROVE_SETTLE_POLL_INTERVAL_MS,
 } from '../../run-safety-budgets.ts'
 import { roundHostClockSpan } from './prove-host-order.ts'
+import type { sendExchange } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal, HOST_SETTLE_TIMER } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { settleReadDigest } from './prove-settle-poll.ts'
+import type { NoAnswer } from './prove-transport-error.ts'
 
 /** A recorded stored step: its store and the render series behind it (never empty; the last read is the render). */
 export interface RecordedStoredStep {
@@ -109,35 +112,37 @@ function recordedLeadMs(state: RoundState, { store, reads }: RecordedStoredStep)
 
 /**
  * Replays `step`'s render through `read` (module doc). Past the recorded pace it stops at a read shaped like the recorded
- * render, or at two identical reads of anything else not pending (a failed job).
+ * render, or at two identical reads of anything else not pending (a failed job). A read without an answer ends it.
  */
 export async function replayStoredRender(
   state: RoundState,
   step: RecordedStoredStep,
   patience: ReplayPatience,
-  read: () => Promise<RecordedProveExchange>,
-): Promise<ReplayedRender> {
-  // An aborted round's wait resolves early and its next read hop throws (fail closed).
+  read: () => ReturnType<typeof sendExchange>,
+): Promise<Result<ReplayedRender, NoAnswer>> {
+  // An aborted round's wait resolves early and its next read hop gets no answer (fail closed).
   const wait = (ms: number): Promise<void> =>
     HOST_SETTLE_TIMER.wait(ms, effectiveRoundSignal(state.signal))
   await wait(recordedLeadMs(state, step))
-  let render = await read()
-  for (let n = 1; n < step.reads.length; n++) {
+  let sent = await read()
+  for (let n = 1; n < step.reads.length && !isErr(sent); n++) {
     await wait(PROVE_SETTLE_POLL_INTERVAL_MS)
-    render = await read()
+    sent = await read()
   }
   let previous: RecordedProveExchange | null = null
   for (;;) {
+    if (isErr(sent)) return sent
+    const render = sent.value
     const standing = standingOf(render, step)
     const still = previous !== null && digestOf(previous) === digestOf(render)
     if (standing === 'landed' || (standing === 'other' && still))
-      return { render, landing: 'landed' }
+      return ok({ render, landing: 'landed' })
     if (patience.remainingMs < PROVE_SETTLE_POLL_INTERVAL_MS)
-      return { render, landing: standing === 'pending' ? 'pending' : 'landed' }
+      return ok({ render, landing: standing === 'pending' ? 'pending' : 'landed' })
     const started = HOST_SETTLE_TIMER.now()
     await wait(PROVE_SETTLE_POLL_INTERVAL_MS)
     previous = render
-    render = await read()
+    sent = await read()
     patience.remainingMs -= HOST_SETTLE_TIMER.now() - started
   }
 }

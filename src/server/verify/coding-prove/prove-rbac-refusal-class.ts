@@ -30,6 +30,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import { sealedFactReader, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
+import { isServedOk } from './support/wire-reading.ts'
 
 const HTTP_UNAUTHORIZED = 401
 const HTTP_FORBIDDEN = 403
@@ -98,15 +99,16 @@ export type RbacRefusal =
 
 /**
  * `refused` (a non-2xx hop of this actor) is the target's denial only when it is a judgeable authz denial (`liveSession`
- * additionally rejects a login bounce: the hop rode a dead session) AND the privileged control opened the operation.
+ * additionally rejects a login bounce: the hop rode a dead session) AND the privileged control opened the operation
+ * ({@link isServedOk}: a control refused in a `200` GraphQL / tRPC envelope opened nothing).
  */
 export function rbacRefusalOf(
   refused: RecordedProveExchange,
-  privControl: Pick<RecordedProveExchange, 'status'>,
+  privControl: RecordedProveExchange,
   session: 'any' | 'live',
 ): RbacRefusal {
   const denial =
-    isHttp2xx(privControl.status) &&
+    isServedOk(privControl) &&
     isJudgeableDenial(refused) &&
     (session === 'any' || !isLoginBounce(refused))
   return denial
@@ -281,6 +283,6 @@ export function isTenantWideDenial(
   )
   if (landed || served) return false
   if (probe.status === HTTP_UNAUTHORIZED)
-    return isHttp2xx(privControl.status) && sessionLiveAfter(probe, exchanges)
+    return isServedOk(privControl) && sessionLiveAfter(probe, exchanges)
   return rbacRefusalOf(probe, privControl, 'live').kind === 'denial'
 }

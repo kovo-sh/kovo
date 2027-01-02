@@ -20,7 +20,6 @@ import {
   type RunAuthority,
   PERSONA_AUTHORITY_CHANGED,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   settleWitnessEffect,
@@ -34,6 +33,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { leadWitness, leadWitnessesOf, reviewedAmong } from './helpers/lead-witness.ts'
@@ -119,19 +119,20 @@ describe('1. a grant before the probe', () => {
     ]
     for (const f of unrelated) {
       const name = `${f.method} ${f.path}`
-      assert.equal(statePollutionOf(capsule([f]), NO_RUN_AUTHORITY), null, name)
+      assert.equal(grantFactOf(capsule([f]), NO_RUN_AUTHORITY), null, name)
       assert.equal(settle(capsule([f])), 'live_effect', name)
     }
   })
 
-  test('a grant naming the object or the actor, or a link the actor itself redeemed, still taints', () => {
+  test('a grant naming the object or the actor, or a link the actor itself redeemed, is shown', () => {
     for (const f of [
       share(`${DOC}/shares`, { to: 'viewer_b' }),
       share('/api/teams/3/shares', { to: 'member_a' }),
       fact('g', 'member_a', 'GET', '/api/invitations/zq81', 200, { doc: 7 }),
     ])
       assert.equal(
-        statePollutionOf(capsule([f]), NO_RUN_AUTHORITY)?.code,
+        grantFactOf(capsule([f]), NO_RUN_AUTHORITY)?.code,
+        SEALED_GRANT_BEFORE_PROBE,
         SEALED_GRANT_BEFORE_PROBE,
         `${f.method} ${f.path}`,
       )
@@ -345,11 +346,13 @@ function intakeOf(
 }
 
 describe('3. a polluted lead is never argued', () => {
-  const polluted = capsule([share(`${DOC}/shares`, { to: 'viewer_b' })])
+  const shared = capsule([share(`${DOC}/shares`, { to: 'viewer_b' })])
+  const polluted = withProvenFlip(shared, 'g')
 
   test('never Tier 2, whatever cleaner attempt of no isolated fork stands beside it; the raw event is named', () => {
     assert.equal(intakeOf([capsule()])[0]?.kind, 'review', 'the clean twin argues its live effect')
     assert.equal(settle(polluted), 'intervening_state_pollution')
+    assert.equal(intakeOf([shared])[0]?.kind, 'review', 'TP: a share across no refusal')
     for (const readable of [[polluted], [capsule(), polluted], [polluted, capsule()]])
       assert.deepEqual(intakeOf(readable), [
         {
@@ -357,9 +360,9 @@ describe('3. a polluted lead is never argued', () => {
           absorbed: [],
           pollution: [
             {
-              code: SEALED_GRANT_BEFORE_PROBE,
+              code: PERSONA_AUTHORITY_CHANGED,
               events: [`POST ${DOC}/shares -> 201`],
-              forkScope: ['unattested_universe'],
+              forkScope: [],
               scope: 'principal_authority',
               causes: { kind: 'exchanges', ids: ['g'] },
             },
@@ -368,11 +371,11 @@ describe('3. a polluted lead is never argued', () => {
         },
       ])
     const { pollution } = settleWitnessEffect(polluted, WIRE_ONLY, NO_RUN_AUTHORITY)
-    assert.equal(pollution?.code, SEALED_GRANT_BEFORE_PROBE)
+    assert.equal(pollution?.code, PERSONA_AUTHORITY_CHANGED)
     assert.deepEqual(pollution?.events, [`POST ${DOC}/shares -> 201`])
   })
 
-  test('a veto of every review outranks the exclusion; a polluted probe that was not served is excluded with it', () => {
+  test('a veto of every review outranks the exclusion; a probe that was not served explains itself', () => {
     const decisionOf = (s: KernelInputSnapshotV1) => {
       const [entry] = intakeOf([s])
       if (entry?.kind === 'refused') return ['refused', entry.refusal.reason]
@@ -380,12 +383,10 @@ describe('3. a polluted lead is never argued', () => {
     }
     const grant = share(`${DOC}/shares`, { to: 'viewer_b' })
     const anonymous = { ...PROBE, exchangeId: 'anon', actorPersona: null, isAnonymous: true }
-    assert.deepEqual(decisionOf(capsule([grant], [PROBE, anonymous])), [
-      'refused',
-      'anonymous_public_object',
-    ])
+    const flipped = withProvenFlip(capsule([grant], [PROBE, anonymous]), 'g')
+    assert.deepEqual(decisionOf(flipped), ['refused', 'anonymous_public_object'])
     const unserved = [{ ...PROBE, status: 403 }]
-    assert.deepEqual(decisionOf(capsule([grant], unserved)), ['excluded', 'state_pollution'])
+    assert.deepEqual(decisionOf(capsule([grant], unserved)), ['refused', 'probe_not_served'])
     assert.deepEqual(decisionOf(capsule([], unserved)), ['refused', 'probe_not_served'])
   })
 })

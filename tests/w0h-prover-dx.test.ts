@@ -27,6 +27,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { withProvenFlip } from './helpers/earlier-grants.ts'
 import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -168,8 +169,10 @@ const capsule = (facts: readonly KisFact[], oracle = 'access_control'): KernelIn
 const hintOf = (s: KernelInputSnapshotV1): string =>
   liveIntakeHintOf(liveIntakeOf(() => s, 'run', WIRE_ONLY))
 
-test('a polluted round names the write behind it and stays refused; a clean one names none', () => {
-  const polluted = capsule([SHARE, DENIED, PROBE])
+test('a round whose refusal a write lifted names that write and stays refused; a clean one names none', () => {
+  const shared = capsule([SHARE, DENIED, PROBE])
+  assert.equal(liveIntakeOf(() => shared, 'run', WIRE_ONLY).kind, 'live_effect')
+  const polluted = withProvenFlip(shared, 'g')
   const intake = liveIntakeOf(() => polluted, 'run', WIRE_ONLY)
   assert.ok(intake.kind === 'refused' && intake.reason === 'intervening_state_pollution')
   assert.match(

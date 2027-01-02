@@ -21,6 +21,7 @@ import {
   type LeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { pairedDenials } from './helpers/paired-denials.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
@@ -36,7 +37,6 @@ import {
   NO_RUN_AUTHORITY,
   RUN_CAPSULE_UNREADABLE,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -177,7 +177,7 @@ async function recordedRead(
   damage(storage, ids)
   const rows = [...streamRunWireSummaries(storage, run.id, () => undefined)]
   const snapshot = recordedReadsCapsuleOf(id => hydrateWireFact(storage, run.id, id), rows, [read])
-  return { snapshot, ids, pollution: statePollutionOf(snapshot, NO_RUN_AUTHORITY) }
+  return { snapshot, ids, pollution: grantFactOf(snapshot, NO_RUN_AUTHORITY) }
 }
 
 describe('operation identity', () => {

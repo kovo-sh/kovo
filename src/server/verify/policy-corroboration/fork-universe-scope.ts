@@ -34,12 +34,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import type { KisProberIdentity } from '../replay/kernel-input-custody-codec.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
-import {
-  fingerprintOf,
-  sealCredential,
-  sealedSpansOf,
-  showsSealedCredential,
-} from '../replay/kis-fingerprint.ts'
+import { fingerprintOf, sealCredential, showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import { wholeJsonPrefixOf } from './cut-json-prefix.ts'
 import {
   linkWithoutDeclaredWords,
@@ -181,8 +176,6 @@ type PresentedPlane =
   | 'vault_auth_header'
   /** Anything else: the path, the query, the body, or a header the script set. */
   | 'request_non_vault'
-
-const PRESENTED_PLANES: readonly PresentedPlane[] = ['vault_auth_header', 'request_non_vault']
 
 /** What one request presents. */
 interface Presented {
@@ -697,17 +690,6 @@ export function handedValuesOf(
   return [...presented.values].filter(shownReaderOf(f, read, shown.mayRedeem, NO_OWN_STATE).isShown)
 }
 
-/** Where a value one request presents came from, when the answer it is held against hid a value that equals nothing. */
-type PresentedTokenOrigin =
-  /** The host minted it: no answer can have issued it. */
-  | 'host_canary'
-  /** The host's vault put it on the request: the sender's own session, which never crosses forks (`forkSessionKey`). */
-  | 'vault_session'
-  /** The state the request ran on had already shown it (`ownStateReaderOf`). */
-  | 'own_universe_shown'
-  /** Nothing recorded says where it came from: the hidden value may be it. */
-  | 'unattributed_capability'
-
 /** Whose value a request presents, as far as the host itself can say; a hidden one is hidden for the same reason. */
 export type RedactionSource =
   /** The host minted it, and it is recorded as minted or as the seal of that mint. */
@@ -744,86 +726,6 @@ export const foldedMintsOf = (hostMints: readonly string[]): ReadonlySet<string>
       .flatMap(mint => [mint, sealCredential(mint, fingerprintOf)])
       .map(mint => mint.toLowerCase()),
   )
-
-/** Where the value `v` that `read` presents came from, `source` being what the host says of it. */
-function presentedTokenOriginOf(
-  v: string,
-  source: RedactionSource,
-  read: KisFact,
-  isKnown: OwnStateReader,
-): PresentedTokenOrigin {
-  switch (source) {
-    case 'host_mint':
-      return 'host_canary'
-    case 'vault_secret':
-      return 'vault_session'
-    case 'unknown':
-      return !isIncomparable(v) && isKnown(read, v)
-        ? 'own_universe_shown'
-        : 'unattributed_capability'
-    default:
-      return assertNever(source, 'RedactionSource')
-  }
-}
-
-/** A value of this origin may be one another fork's answer hid. */
-function mayBeHidden(origin: PresentedTokenOrigin): boolean {
-  switch (origin) {
-    case 'host_canary':
-    case 'vault_session':
-    case 'own_universe_shown':
-      return false
-    case 'unattributed_capability':
-      return true
-    default:
-      return assertNever(origin, 'PresentedTokenOrigin')
-  }
-}
-
-/**
- * `f` ran on a lab fork every one of `reads` is attested off, its answer shows a value the capsule seal hid, and none of
- * `reads`, whoever sent it, presented that value or any other `f` showed. A sealed value keeps one fingerprint across a
- * capsule, so it is compared like a readable one. A placeholder (`[redacted]`) equals nothing: beside one, a read that
- * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole or
- * uploads a file. A placeholder in a header the host filled is the sender's own session (`PresentedPlane`), never that
- * value; one anywhere else may be. `PresentedTokenOrigin` lists the known sources; `hostMints` are the values the host itself minted.
- */
-export function hidValueNonePresented(
-  f: KisFact,
-  reads: readonly KisFact[],
-  routes: DeclaredRouteReader,
-  isKnown: OwnStateReader,
-  hostMints: readonly string[],
-): boolean {
-  const shown = shownAnswerOf(f)
-  if (shown.kind === 'hands_on' || !shown.hidesValue || !ranOnForeignFork(f, reads)) return false
-  const { mayRedeem, values } = shown
-  const presentedBy = presentedByOf(routes)
-  if (presentedClauseOf(f, reads, presentedBy, mayRedeem, isKnown) !== null) return false
-  const hidesIncomparable = values.some(isIncomparable)
-  // A seal may stand beside its label (`token=kis-fp-..`), and a request presents the seal alone.
-  const sealed = [...issuedValuesOf(f).whole]
-    .filter(showsSealedCredential)
-    .flatMap(s => [s, ...sealedSpansOf(s).map(([start, end]) => s.slice(start, end))])
-  const mints = foldedMintsOf(hostMints)
-  return reads.every(read => {
-    const presented = presentedBy(read)
-    if (presented === null || presented.files.length > 0) return false
-    const redeemable = [...presented.values].filter(mayRedeem)
-    if (redeemable.some(v => sealed.some(s => v.includes(s)))) return false
-    if (!hidesIncomparable) return true
-    // `f` having sent a placeholder too (its own session) does not make it the one `read` sends.
-    const mayBeIssued = (v: string): boolean =>
-      isIncomparable(v) || (mayRedeem(v) && readsAsIssued(v))
-    return !PRESENTED_PLANES.some(plane =>
-      [...presented.planes[plane]].some(v => {
-        if (!mayBeIssued(v)) return false
-        const source = redactionSourceOf(v, plane, presented, mints)
-        return mayBeHidden(presentedTokenOriginOf(v, source, read, isKnown))
-      }),
-    )
-  })
-}
 
 /** Why what `f` did may have changed what `reads` were answered (`null`: it cannot have). */
 export function forkScopeClauseOf(

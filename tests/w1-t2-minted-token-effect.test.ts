@@ -17,11 +17,6 @@ import {
   type DefenseCaseDoc,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { NO_OWN_STATE } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
-import {
-  evidenceOfTie,
-  grantCandidatesOf,
-  type GrantEvidenceTie,
-} from '../src/server/verify/policy-corroboration/grant-candidates.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { readWindowsOf } from '../src/server/verify/policy-corroboration/readback-delta.ts'
 import {
@@ -145,11 +140,6 @@ const mintOf = (s: KernelInputSnapshotV1): KisFact => {
   assert.ok(mint)
   return mint
 }
-const tieOfMint = (s: KernelInputSnapshotV1): GrantEvidenceTie | undefined =>
-  grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false, NO_OWN_STATE).find(
-    c => c.grant.exchangeId === mintOf(s).exchangeId,
-  )?.tie
-
 /** What the pollution scan says when the reviewer is there to weigh a suspected grant. */
 function weighed(s: KernelInputSnapshotV1): {
   readonly pollution: string | null
@@ -205,16 +195,12 @@ describe('a write on a minted token, sealed by the production prove host', () =>
   test('TP: its mint is suspected, shown and stated alike to the reviewer and the span-claim check', async t => {
     const s = await sealedRound(t, 'ignored')
     const mint = mintOf(s)
-    assert.equal(tieOfMint(s), 'same_actor_chain_write')
-    assert.equal(evidenceOfTie('same_actor_chain_write'), 'window_only')
     const { pollution, told } = weighed(s)
     assert.equal(pollution, null)
     assert.deepEqual(
       told.map(g => g.exchangeIds),
       [[mint.exchangeId]],
     )
-    // Without a reviewer to weigh it, the same mint pollutes as ever.
-    assert.equal(statePollutionOf(s, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE)
 
     const doc = caseOf(s)
     const { mintedCredential: stated } = doc
@@ -272,7 +258,7 @@ describe('a write on a minted token, sealed by the production prove host', () =>
     assert.notEqual(decide(await sealedRound(t, 'enforced')).kind, 'review')
   })
 
-  test('CLEAN: only the HMAC the probe itself sent downgrades a mint', async t => {
+  test('CLEAN: only the HMAC the probe itself sent ties a mint to it', async t => {
     const s = await sealedRound(t, 'ignored')
     const other = '0'.repeat(64) as Minted[number]['provenance']['tokenHmac']
     const bare = (f: KisFact): KisFact => {
@@ -293,9 +279,14 @@ describe('a write on a minted token, sealed by the production prove host', () =>
       },
     }
     for (const [why, twin] of Object.entries(twins)) {
-      assert.equal(tieOfMint(twin), 'tied', why)
-      assert.deepEqual(weighed(twin), { pollution: SEALED_GRANT_BEFORE_PROBE, told: [] }, why)
-      assert.notEqual(decide(twin).kind, 'review', why)
+      // The mint is still shown, as any earlier write is, but never stated as the source of the probe's own token.
+      const { pollution, told } = weighed(twin)
+      assert.equal(pollution, null, why)
+      assert.deepEqual(
+        told.map(g => g.exchangeIds),
+        [[mintOf(twin).exchangeId]],
+        why,
+      )
       const lead = { method: 'PATCH', pathTemplate: ITEM }
       const draw = hostDrawOf({ kind: 'seeded', seed: 1 })
       const doc = defenseCaseDocOf({ lead, snapshot: twin, secrets: [], draw, observedDenials: [] })
@@ -305,13 +296,18 @@ describe('a write on a minted token, sealed by the production prove host', () =>
     }
   })
 
-  test('CLEAN: a tied grant beside the mint still pollutes, and so does a kernel-cited one', async t => {
+  test('a grant beside the mint is shown with it, and so is one the kernel cites', async t => {
     const s = await sealedRound(t, 'ignored')
     const mint = mintOf(s)
     // SYNTHETIC: the same request a second time, which minted a token the probe never sent.
     const second: KisFact = { ...mint, exchangeId: 'second-mint' }
     const beside = { ...s, facts: [second, ...s.facts] }
-    assert.deepEqual(weighed(beside), { pollution: SEALED_GRANT_BEFORE_PROBE, told: [] })
+    const both = weighed(beside)
+    assert.equal(both.pollution, null)
+    assert.deepEqual(
+      both.told.map(g => g.exchangeIds),
+      [['second-mint', mint.exchangeId]],
+    )
 
     const citing = (code: string): KernelInputSnapshotV1 => ({
       ...s,
@@ -321,10 +317,14 @@ describe('a write on a minted token, sealed by the production prove host', () =>
         reason: `${code}: ${mint.exchangeId}`,
       },
     })
-    // Named for its words alone, it is weighed; a code that rests on more than words is never lifted.
-    const lexical = weighed(citing('intervening_share_or_grant'))
-    assert.deepEqual([lexical.pollution, lexical.told.length], [null, 1])
-    assert.equal(weighed(citing('prior_run_grant_veto')).pollution, 'prior_run_grant_veto')
+    for (const code of ['intervening_share_or_grant', 'prior_run_grant_veto']) {
+      const { pollution, told } = weighed(citing(code))
+      assert.equal(pollution, null, code)
+      assert.deepEqual(
+        told.map(g => [g.code, g.exchangeIds]),
+        [[code, [mint.exchangeId]]],
+      )
+    }
   })
 
   test('CLEAN: a mint between the two reads is still a write of their window', async t => {
@@ -340,7 +340,7 @@ describe('a write on a minted token, sealed by the production prove host', () =>
       ...{ seq: probe.seq, sentOrder: at, doneOrder: at },
     }
     const moved = { ...s, facts: s.facts.map(f => (f === mint ? inside : f)) }
-    assert.equal(tieOfMint(moved), 'same_actor_chain_write')
+    assert.equal(weighed(moved).told.length, 1)
     const between = readWindowsOf(moved, probe).flatMap(w => w.between)
     assert.ok(between.some(f => f.exchangeId === mint.exchangeId))
   })

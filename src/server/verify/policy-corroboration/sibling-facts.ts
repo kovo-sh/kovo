@@ -1,7 +1,7 @@
 /**
  * What the rest of the run recorded beside one probe, and which of it a case file shows: refusals on sibling routes, and
- * the reads the application answered for the probe's own actor and for a persona the probed record's own references name
- * (`actor-identity-reads.ts`). Host side only: a selected fact
+ * the reads the application answered for the probe's own actor, for a persona the probed record's own references name and
+ * for a counterparty the capsule attests (`actor-identity-reads.ts`). Host side only: a selected fact
  * still names its persona and its universe, and `case-file.ts` blinds every one before a reader sees it.
  *
  * A denial is shown under exactly one structural class (`DenialScope`), never a conclusion:
@@ -60,6 +60,7 @@ import {
   type OwnerReference,
   type PreWriteRecord,
 } from './pre-write-owner.ts'
+import { counterpartiesOf } from './probed-object-owner.ts'
 import { calledResourceOf, protocolCallOf, referentOfArgument } from './protocol-call.ts'
 import { foldedName, referentOf } from './referent-names.ts'
 import { recordedPrincipalIdsOf } from './prober-recipient.ts'
@@ -161,7 +162,7 @@ export interface SelectedDenial {
 export interface ShownSiblings {
   readonly denials: readonly SelectedDenial[]
   readonly identityReads: readonly KisFact[]
-  /** What the application answered the other personas the probed record's references name about themselves. */
+  /** What the application answered the other side of the probed record about itself (`OwnerIdentityFact`). */
   readonly ownerIdentity: readonly OwnerIdentityFact[]
   /** Whose record a write probe changed, as recorded before it; `null`: a read, or nothing certain was recorded. */
   readonly preWrite: OwnedPreWriteRecord | null
@@ -398,7 +399,10 @@ export function shownSiblingsOf(context: SiblingContext): ShownSiblings {
   return {
     denials: selectDenials(context, probe, before),
     identityReads: actorIdentityReadsOf(snapshot, probe, principalIds, reads),
-    ownerIdentity: ownerIdentityFactsOf(snapshot, probe, references, principalIds, reads),
+    ownerIdentity: ownerIdentityFactsOf(
+      ...([snapshot, probe, references, principalIds, reads] as const),
+      counterpartiesOf(snapshot, probe, probed),
+    ),
     preWrite:
       before === null || decodedRequestOf(probe).isReadOperation
         ? null
@@ -421,14 +425,15 @@ function identityKeyOf(read: KisFact): string {
   return `${read.method.toUpperCase()} ${target} identity ${shown}`
 }
 
-/** The key of every identity read a case shows, and of each reference that made an owner's shown. */
+/** The key of every identity read a case shows, and of what made an owner's shown. */
 const identityKeysOf = (
   { identityReads, ownerIdentity }: Pick<ShownSiblings, 'identityReads' | 'ownerIdentity'>,
   keyOf: (read: KisFact) => string,
 ): readonly string[] => [
   ...identityReads.map(keyOf),
   ...ownerIdentity.flatMap(({ references, reads }) => {
-    const named = references.map(({ name, value }) => `${name}=${value}`).join(' ')
+    const named =
+      references.map(({ name, value }) => `${name}=${value}`).join(' ') || 'attested counterparty'
     return reads.map(read => `${keyOf(read)} of ${named}`)
   }),
 ]
