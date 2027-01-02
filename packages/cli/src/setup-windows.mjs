@@ -17,7 +17,7 @@ import { keyAhead } from './setup-kept-key.mjs'
 import { setUpByPerson } from './setup-person.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
-import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
+import { isPassed, loadSetupState, saveSetupState, statusData, withOtherApp } from './setup-state.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { wrapWords } from './terminal-progress.mjs'
 import { CliError } from './util.mjs'
@@ -313,7 +313,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
     show('app', true)
     const pick = await pickNamedApp({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, state, flags, deps, interactive)
     if (pick.kind === 'selected') {
-      state = { ...state, app: pick.app }
+      state = withOtherApp(state, pick.app, ctx.now())
       saveSetupState(home, state)
     } else {
       asks.push(pick.reason)

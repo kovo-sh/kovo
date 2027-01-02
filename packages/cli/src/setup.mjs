@@ -19,7 +19,6 @@ import {
   advance,
   agentDriven,
   applyOutcome,
-  HAD_ADDRESS,
   initialSetupState,
   isPassed,
   loadSetupState,
@@ -32,6 +31,7 @@ import {
   STEP_COMMANDS,
   stoppedData,
   withNewId,
+  withOtherApp,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { labsNowWarnings, lookOf, setupLabs } from './lab-now.mjs'
@@ -530,7 +530,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     started.kind === 'running' ? atWork(step, started.poll) : emitStart(emit, state, step, started)
   // The job that starts Docker would find this out only later.
   await refuseThroughLink(local, home)
-  if (requestedApp !== undefined && state.app !== null) {
+  if (requestedApp !== undefined && (state.app !== null || state.hadAddress)) {
     const change = await changeApp(local, home, state, requestedApp, flags, deps)
     if (change.kind === 'needs_human') {
       const still = `${change.reason} Nothing was changed.`
@@ -860,21 +860,21 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
         break
       }
       case 'app': {
-        // The menu in a terminal comes before the answer.
-        if (state.hadAddress && interactive) ctx.err(HAD_ADDRESS)
         const result = state.app
           ? { kind: 'selected', app: state.app, crlfScripts: [] }
           : await pickNamedApp(local, state, flags, deps, interactive)
         if (result.kind === 'selected')
           addNews(say => withCrlfWarning(say, ctx, result.app.path, result.crlfScripts))
         // Once: a later call finds the app chosen.
-        if (state.app === null && result.kind === 'selected')
+        if (state.app === null && result.kind === 'selected') {
           tell(await deps.appDriveNote(local, result.app.path))
+          saveSetupState(home, (state = withOtherApp(state, result.app, ctx.now())))
+        }
         outcome =
           result.kind === 'selected'
             ? { kind: 'done', app: result.app }
             : {
-                ...needsHuman(state.hadAddress ? `${HAD_ADDRESS} ${result.reason}` : result.reason, 'Choose the app to test.'),
+                ...needsHuman(result.reason, 'Choose the app to test.'),
                 data: { candidates: result.candidates },
                 fixes: result.fixes,
               }

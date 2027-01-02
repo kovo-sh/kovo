@@ -358,8 +358,11 @@ export const HAD_ADDRESS = 'Kovo tests only apps that it runs itself, and this s
  */
 function withoutAddress(raw) {
   if (!isObj(raw) || !isObj(raw.steps) || (raw.app?.kind !== 'url' && raw.namedApp?.kind !== 'running_url')) return raw
+  const { namedApp: _, ...chosen } = raw
+  // The user has changed to a folder since.
+  if (isObj(raw.app) && raw.app.kind !== 'url') return chosen
   // When that app was registered says nothing of a lab.
-  const { namedApp: _, labBootedAt: __, ...rest } = raw
+  const { labBootedAt: __, ...rest } = chosen
   const app = { status: 'needs_human', at: raw.startedAt, reason: `${HAD_ADDRESS} Which app should Kovo test?`, action: 'Choose the app to test.' }
   const open = { app, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
   return { ...rest, app: null, hadAddress: true, steps: { ...raw.steps, ...open } }
@@ -592,10 +595,10 @@ function reopenWithLab(state, first) {
  * Pure transition: setup tests `app` from now on. The sandbox, Kovo and the model key stay as they are; the lab and the end of
  * setup are open again, and the lab of the app before is left to stop. When each app's lab last booted is kept, so going back
  * to an app whose lab files are unchanged boots it without asking ({@link lastLabBoot}).
- * @param {SetupState} state with an app @param {SetupApp} app @param {number} nowMs @returns {SetupState}
+ * @param {SetupState} state @param {SetupApp} app @param {number} nowMs @returns {SetupState}
  */
 export function withOtherApp(state, app, nowMs) {
-  const { labBootedAt: _, leftLabs = [], labBoots: before = {}, ...rest } = state
+  const { labBootedAt: _, hadAddress: __, leftLabs = [], labBoots: before = {}, ...rest } = state
   const last = lastLabBoot(state).steps.lab_boot
   const labBoots = state.app === null || last.status !== 'done' ? before : { ...before, [state.app.path]: last.at }
   const labBootedAt = labBoots[app.path]

@@ -37,8 +37,9 @@ export async function appPlaceRefusal(ctx, choice, state, gitTopLevel) {
 const describeApp = app => (app.kind === 'github' ? app.url : app.path)
 
 /**
- * An `--app-*` flag while an app is chosen: when it names another one, setup tests that from now on. Nothing changes when the
- * new app cannot be used, or while a scan of the old one has not finished.
+ * An `--app-*` flag while an app is chosen, or while setup asks for one because an older Kovo had taken an address: when it names
+ * another one, setup tests that from now on. Nothing changes when the new app cannot be used, or while a scan of the old one has
+ * not finished.
  * @param {object} ctx with KOVO_HOME set @param {string} home @param {import('./setup-state.mjs').SetupState} state
  * @param {AppChoice} choice @param {object} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
  * @returns {Promise<{ kind: 'same' } | { kind: 'changed', state: import('./setup-state.mjs').SetupState, app: SetupApp,
@@ -46,17 +47,18 @@ const describeApp = app => (app.kind === 'github' ? app.url : app.path)
  *   | Extract<Awaited<ReturnType<typeof import('./setup-deps.mjs').pickApp>>, { kind: 'needs_human' }>>}
  */
 export async function changeApp(ctx, home, state, choice, flags, deps) {
-  const old = /** @type {SetupApp} */ (state.app)
+  const old = state.app
   const known = path => (choice.kind === 'folder' ? namedFolder : knownFolder)(home, appFolders(state), path)
-  if (await matches(ctx, choice, old, deps.gitTopLevel, known)) return { kind: 'same' }
-  if (isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
+  if (old !== null && (await matches(ctx, choice, old, deps.gitTopLevel, known))) return { kind: 'same' }
+  if (old !== null && isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
   const picked = await deps.pickApp(ctx, flags, deps, false)
   if (picked.kind === 'needs_human') return picked
   const { app, crlfScripts } = picked
-  if (describeApp(app) === describeApp(old)) return { kind: 'same' }
+  if (old !== null && describeApp(app) === describeApp(old)) return { kind: 'same' }
   const next = withOtherApp(state, app, ctx.now())
   saveSetupState(home, next)
-  const note = `Kovo now tests ${describeApp(app)} instead of ${describeApp(old)}; the sandbox and the model key stay as they are.`
+  const instead = old === null ? '' : ` instead of ${describeApp(old)}`
+  const note = `Kovo now tests ${describeApp(app)}${instead}; the sandbox and the model key stay as they are.`
   return { kind: 'changed', state: next, app, crlfScripts, note }
 }
 
