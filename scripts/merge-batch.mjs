@@ -181,7 +181,6 @@ export function consumeMergeHookEnv(push, env = process.env) {
  *   startSync() (pool sync after each pushed landing; default sync-remote-main.mjs --async, off with skipSync)
  *   claimedAt: { [branch]: ms } (merge-train claim times -> LANDING_TIMING `claim`; lib/merge-batch-landing-timing.mts)
  *   claimWindow: ClaimWindow (speculative / critical pass: its speculative gate + settle clock -> LANDING_TIMING claim split)
- *   startHealthProbe({ repo, sha, logPath }) (gate host left drained: probe it; default: detached lib/gate-worker-health.mts --probe)
  *   poolBusy: PoolBusy (may a named culprit gate beside the rest's retest; default: the train's pool probe)
  *   tipRefused(tip) (a landing lane failed on this gated tip, so it never lands: the train drops what is stacked on it)
  *   topUp(kept) => ClaimOpts | null (waiting tickets that join a red batch's retest; lib/merge-batch-top-up.mts)

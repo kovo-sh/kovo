@@ -20,7 +20,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -28,8 +28,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   classifyBatchEvidence,
+  createGateHealthRecorder,
   gateLogHostRuns,
 } from '../scripts/lib/gate-worker-health-evidence.mts'
+import { readHealthRows } from '../scripts/lib/gate-worker-health.mts'
 import { LOCAL_SHARD_HOST } from '../scripts/lib/gate-batch-dispatch.mts'
 import { failingTestFilesFromGateLog } from '../scripts/lib/merge-batch-main-red.mts'
 import { parseFailedPhases } from '../scripts/lib/merge-gate-phases.mts'
@@ -395,7 +397,7 @@ test('six wall-cap timeouts that all pass on another host: the gate goes on and 
   assert.doesNotMatch(log, /INCONCLUSIVE|cancelled/)
 })
 
-test('a cleared shard is evidence against its slow node, never a pass there', async t => {
+test('a cleared shard is no evidence against its slow node, and never a pass there', async t => {
   const { log } = await gate(t, { 'kovo-worker-1': { timeout: TIMED } })
   const hosts = gateLogHostRuns(log, 'kovo-worker-1', 'b'.repeat(40))
   const slow = hosts.filter(h => h.node === 'kovo-worker-1')
@@ -404,8 +406,22 @@ test('a cleared shard is evidence against its slow node, never a pass there', as
     [[...TIMED].sort()],
   )
   assert.ok(TIMED.every(f => !slow[0].ran?.includes(f)))
-  const [row] = classifyBatchEvidence(hosts)
-  assert.deepEqual(row, { node: 'kovo-worker-1', hostSpecific: [...TIMED].sort(), real: [] })
+  const stateDir = mkdtempSync(join(tmpdir(), 'cleared-timeout-evidence-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const logPath = join(stateDir, 'gate.log')
+  writeFileSync(logPath, log)
+  const said: string[] = []
+  const say = (l: string) => void said.push(l)
+  const recorder = createGateHealthRecorder({
+    ...{ stateDir, dryRun: false, now: Date.now, say },
+    nodes: () => [],
+  })
+  recorder.gate({
+    ...{ host: 'kovo-worker-1', sha: 'b'.repeat(40) },
+    ...{ logPath, unavailable: false },
+  })
+  recorder.flush()
+  assert.deepEqual([readHealthRows(stateDir, say), said], [[], []])
   // The gate as a whole has no failing test: the retry decided those files.
   assert.deepEqual(failingTestFilesFromGateLog(log), [])
 })
