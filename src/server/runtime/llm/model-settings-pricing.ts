@@ -59,7 +59,7 @@ export function normalizeModelProfilePricingInput(
   const hasExplicitCached = typeof input.cachedInputCostPerMtok === 'number'
 
   const { endpoint, region } = input
-  const listed = knownProviderPrice({ endpoint, model, region })
+  const listed = knownProviderPrice({ endpoint, model, ...(region !== undefined ? { region } : {}) })
 
   if (hasExplicitInput && hasExplicitOutput) {
     return {

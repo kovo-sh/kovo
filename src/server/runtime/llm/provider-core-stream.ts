@@ -147,9 +147,12 @@ function resolveAttemptPolicy(
   const thinking = connection
     ? 'off'
     : (options.thinkingLevel ?? settings.thinkingLevel ?? DEFAULT_PROVIDER.thinkingLevel)
-  const policy = resolveProviderRuntimePolicy(settings, {
-    role: options.roleAffinity,
-    purpose: connection ? 'connection' : options.purpose,
+  const purpose = connection ? 'connection' : options.purpose
+  const { id, ...unnamed } = settings
+  const profile = { ...unnamed, ...(id !== undefined ? { id } : {}) }
+  const policy = resolveProviderRuntimePolicy(profile, {
+    ...(options.roleAffinity !== undefined ? { role: options.roleAffinity } : {}),
+    ...(purpose !== undefined ? { purpose } : {}),
     thinkingLevel: thinking,
   })
   return { thinking, policy }
@@ -181,7 +184,7 @@ export function buildProviderModel(
       cacheRead: candidatePolicy.pricing.cachedInputCostPerMtok,
       cacheWrite: resolveCacheWriteCostPerMtok(settings, candidatePolicy.pricing),
     },
-    compat: buildModelCompat(settings) as Model<Protocol>['compat'],
+    compat: buildModelCompat(settings) as NonNullable<Model<Protocol>['compat']>,
   }
 }
 
@@ -304,6 +307,8 @@ export async function openProfileStream(
   try {
     options.onPermitGranted?.(permit)
     const attempt: ProviderAttemptState = {
+      failure: null,
+      egressDenied: null,
       streamAccepted: false,
       outputStarted: false,
       telemetryRecorded: false,
@@ -334,11 +339,12 @@ function startProtocolStream(
   const connection = scenario === 'connection'
   const simple = method === 'streamSimple'
   // Transport hooks run exactly once per attempt; `makeFetch` stamps the same resolved affinity on the wire.
+  const callerSessionId = streamOptions?.sessionId ?? options.sessionId
   const hooked = runProviderBeforeRequestHooks({
     endpoint: settings.endpoint,
     model: settings.model,
-    sessionId: streamOptions?.sessionId ?? options.sessionId,
-    runId: options.runId,
+    ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
+    ...(options.runId !== undefined ? { runId: options.runId } : {}),
     scenario,
   })
   const sessionId = compactWireSessionKey(hooked.sessionId)
@@ -362,40 +368,39 @@ function startProtocolStream(
     apiKey: settings.key,
   }
   const model = buildProviderModel(settings, scenario, options)
-  const effort = thinking === 'off' ? undefined : thinking
+  const effort = thinking === 'off' ? null : thinking
+  const reasoning = effort === null ? {} : { reasoning: effort }
+  const reasoningEffort = effort === null ? {} : { reasoningEffort: effort }
 
   const open = (): ReturnType<ProviderStreams['stream']> => {
     switch (settings.protocol) {
       case 'responses': {
         const selected = model as Model<'openai-responses'>
         if (simple)
-          return simpleResponses(selected, transcript, { ...wireOptions, reasoning: effort })
+          return simpleResponses(selected, transcript, { ...wireOptions, ...reasoning })
         return responses(selected, transcript, {
           ...wireOptions,
-          reasoningEffort: effort,
+          ...reasoningEffort,
           ...(connection ? { toolChoice: 'required' as const } : {}),
         })
       }
       case 'chat-completions': {
         const selected = model as Model<'openai-completions'>
         if (simple)
-          return simpleChatCompletions(selected, transcript, { ...wireOptions, reasoning: effort })
+          return simpleChatCompletions(selected, transcript, { ...wireOptions, ...reasoning })
         return chatCompletions(selected, transcript, {
           ...wireOptions,
-          reasoningEffort: effort,
+          ...reasoningEffort,
           ...(connection ? { toolChoice: 'required' as const } : {}),
         })
       }
       case 'messages': {
         const selected = model as Model<'anthropic-messages'>
         if (simple)
-          return simpleMessages(selected, transcript, {
-            ...wireOptions,
-            ...(effort ? { reasoning: effort } : {}),
-          })
+          return simpleMessages(selected, transcript, { ...wireOptions, ...reasoning })
         return messages(selected, transcript, {
           ...wireOptions,
-          thinkingEnabled: effort !== undefined,
+          thinkingEnabled: effort !== null,
           ...(effort ? { effort } : {}),
           ...(connection ? { toolChoice: { type: 'tool' as const, name: 'kovo_connection' } } : {}),
         })

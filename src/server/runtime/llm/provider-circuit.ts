@@ -293,7 +293,7 @@ export class ProviderCircuitBreakerRouter {
       now,
       id => this.rankDemotedUntilMs(candidates, id, now),
     )
-    let routable: T[] = []
+    const routable: T[] = []
     const shed: T[] = []
     let openSkipped = 0
     for (const candidate of ranked) {
@@ -304,7 +304,9 @@ export class ProviderCircuitBreakerRouter {
         if (availability === 'open') openSkipped++
       }
     }
-    if (!routable.length) return { ...this.allOpenFallback(shed, sessionKey), failbackDemoted }
+    const [lead] = routable
+    if (lead === undefined) return { ...this.allOpenFallback(shed, sessionKey), failbackDemoted }
+    let first: T = lead
     this.totals.avoidedRetries += openSkipped
     const pinned = sessionKey ? this.sessionPins.get(sessionKey) : undefined
     let failbackReleased: ProviderFailbackRelease | null = null
@@ -316,16 +318,16 @@ export class ProviderCircuitBreakerRouter {
       // A slow FALLBACK pin is released here, at the turn boundary, once the lead may be tried again.
       // Only a pin configured BELOW the lead is a fallback pin; a pin on a higher-priority provider that a transient
       // demotion merely ranked behind the lead keeps leading (never bounce a KV-warm primary pin to a sibling).
-      const pinnedIdx = routable.findIndex(c => c.id === pinned.providerId)
+      const warm = routable.find(c => c.id === pinned.providerId)
       const configuredIdx = (id: string) => candidates.findIndex(c => c.id === id)
       const isFallbackPin =
-        pinnedIdx > 0 && configuredIdx(pinned.providerId) > configuredIdx(routable[0].id)
-      const shiftIdx = pinnedIdx < 0 ? -1 : this.flappingPinShift(routable, pinnedIdx, now)
-      if (pinnedIdx < 0) this.totals.stickyFailovers++
-      else if (shiftIdx >= 0) {
+        warm !== undefined && configuredIdx(warm.id) > configuredIdx(lead.id)
+      const sibling = warm && this.flappingPinShift(routable, warm, now)
+      if (warm === undefined) this.totals.stickyFailovers++
+      else if (sibling !== undefined) {
         // The pin itself moves only when the sibling serves (`recordSuccess`).
         this.totals.stickyFailovers++
-        routable.unshift(...routable.splice(shiftIdx, 1))
+        first = sibling
         ledByPin = true
       } else if (
         congestion !== null &&
@@ -333,7 +335,7 @@ export class ProviderCircuitBreakerRouter {
         !pinned.shiftedForSaturation &&
         (saturationShift = saturatedPinShift(
           routable,
-          routable[pinnedIdx],
+          warm,
           congestion,
           isProviderSaturated,
           id => this.absorbsPin(id, pinned.providerId, now),
@@ -342,30 +344,27 @@ export class ProviderCircuitBreakerRouter {
         const { toProfileId } = saturationShift
         this.sessionPins.spendSaturationShift(sessionKey)
         this.totals.stickyFailovers++
-        const targetIdx = routable.findIndex(c => c.id === toProfileId)
-        routable.unshift(...routable.splice(targetIdx, 1))
+        first = routable.find(c => c.id === toProfileId) ?? warm
         ledByPin = true
       } else if (
         isFallbackPin &&
-        !isProviderSaturated(routable[0].id) &&
-        (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, routable[0].id, now)) !==
-          null
+        !isProviderSaturated(lead.id) &&
+        (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, lead.id, now)) !== null
       ) {
         this.sessionPins.release(sessionKey)
       } else {
         this.totals.stickyHits++
-        if (pinnedIdx > 0) routable.unshift(...routable.splice(pinnedIdx, 1))
+        first = warm
         ledByPin = true
       }
     }
     if (!ledByPin)
-      routable = spillSaturatedLead(routable, isProviderSaturated, id => this.isHealthy(id, now))
-    const first = routable[0]
+      first = spillSaturatedLead(lead, routable, isProviderSaturated, id => this.isHealthy(id, now))
     this.claimFirstSample(first.id, now)
     const probeProviderId =
       this.availability(first.id, now) === 'probe' ? this.claimProbe(first.id, now) : null
     return {
-      ordered: routable,
+      ordered: [first, ...routable.filter(c => c !== first)],
       allOpenFallback: false,
       probeProviderId,
       sessionKey,
@@ -375,15 +374,14 @@ export class ProviderCircuitBreakerRouter {
     }
   }
 
-  /** Index of the healthy same-model sibling, not measured slow, that takes over from a flapping pin; `-1` keeps the pin. */
-  private flappingPinShift(
-    routable: readonly ProviderCircuitCandidate[],
-    pinnedIdx: number,
+  /** The healthy same-model sibling, not measured slow, that takes over from a flapping pin; `undefined` keeps the pin. */
+  private flappingPinShift<T extends ProviderCircuitCandidate>(
+    routable: readonly T[],
+    pinned: T,
     now: number,
-  ): number {
-    const pinned = routable[pinnedIdx]
-    if (!isFlapping(this.providers.get(pinned.id), now)) return -1
-    return routable.findIndex(
+  ): T | undefined {
+    if (!isFlapping(this.providers.get(pinned.id), now)) return undefined
+    return routable.find(
       c =>
         c.id !== pinned.id &&
         (c.model === pinned.model || sameModelFamily(c.model, pinned.model)) &&
@@ -768,16 +766,14 @@ export class ProviderCircuitBreakerRouter {
 
   private pruneWindow(rec: ProviderCircuitRecord, now: number): void {
     const floor = now - this.config.windowMs
-    let drop = 0
-    while (drop < rec.outcomes.length && rec.outcomes[drop].atMs < floor) drop++
+    const firstInside = rec.outcomes.findIndex(outcome => outcome.atMs >= floor)
+    let drop = firstInside < 0 ? rec.outcomes.length : firstInside
     const overflow = rec.outcomes.length - drop - this.config.maxWindowSamples
     if (overflow > 0) drop += overflow
     if (drop > 0) rec.outcomes.splice(0, drop)
     // Consecutive failures are the trailing error streak inside the window (errors older than
     // `windowMs` never count; neutral errors are not recorded and never break or extend a streak).
-    let streak = 0
-    for (let i = rec.outcomes.length - 1; i >= 0 && !rec.outcomes[i].ok; i--) streak++
-    rec.consecutiveFailures = streak
+    rec.consecutiveFailures = rec.outcomes.length - 1 - rec.outcomes.findLastIndex(o => o.ok)
   }
 
   private ensure(providerId: string): ProviderCircuitRecord {

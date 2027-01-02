@@ -433,18 +433,24 @@ function prepareModelSave(
   const target = plan.kind === 'create' ? plan : plan.provider
   // Where the model ran until now: its stored prices hold only there.
   const from = existing && storage.modelProviderRows.find(existing.providerId)
+  const providerRouting = savedRouting(input, existing)
+  const retention = input.retention ?? existing?.retention
+  const region = savedRegion(input, existing, target.endpoint)
   const normalizedInput = preserveExistingContextWindow(
     normalizeModelProfilePricingInput(
       {
         ...modelFieldsOf(input),
-        providerRouting: savedRouting(input, existing),
-        retention: input.retention ?? existing?.retention,
-        region: savedRegion(input, existing, target.endpoint),
+        ...(providerRouting !== undefined ? { providerRouting } : {}),
+        ...(retention !== undefined ? { retention } : {}),
+        ...(region !== undefined ? { region } : {}),
         endpoint: target.endpoint,
         protocol: target.protocol,
         key: plan.key,
       },
-      { existing: from && { ...existing, endpoint: from.endpoint }, requireExplicitPricing },
+      {
+        ...(from ? { existing: { ...existing, endpoint: from.endpoint } } : {}),
+        ...(requireExplicitPricing !== undefined ? { requireExplicitPricing } : {}),
+      },
     ),
     existing,
   )

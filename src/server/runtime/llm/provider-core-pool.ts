@@ -64,7 +64,8 @@ type PoolCallEnd =
   | { readonly kind: 'threw'; readonly error: unknown }
 
 /** What one logical call left for `withTypedPoolFailures`, past the `pi-ai` stream that flattens it to text. */
-type PoolCallBox = { end?: PoolCallEnd; lastFailure?: ProviderFailureError }
+type PoolCallBox = { end: PoolCallEnd | null; lastFailure: ProviderFailureError | null }
+const emptyBox = (): PoolCallBox => ({ end: null, lastFailure: null })
 
 function thrownOf(end: PoolCallEnd): unknown {
   return end.kind === 'threw' ? end.error : modelCallErrorOf(end)
@@ -259,8 +260,8 @@ async function* runPoolRound(
       endedOnOverflow,
     })
   const plan = [...ordered]
-  for (let idx = 0; idx < plan.length; idx++) {
-    const candidate = plan[idx]
+  // `plan` may grow while it is walked: the iterator reaches what is pushed.
+  for (const [idx, candidate] of plan.entries()) {
     if (!outsizesOverflow(candidate, state.overflowedWindow)) continue
     for (let sameProfileAttempt = 0; ; sameProfileAttempt++) {
       if (options.signal?.aborted)
@@ -351,7 +352,7 @@ async function* runPoolAttempt(
   isRepriced = false,
 ): AsyncGenerator<AssistantMessageEvent, Result<PoolAttemptSettlement, PoolCallEnd>> {
   const { options } = ctx
-  box.lastFailure = undefined // of a profile this one took over from
+  box.lastFailure = null // of a profile this one took over from
   let opening: Awaited<ReturnType<typeof openProfileStream>>
   try {
     opening = await openProfileStream(candidate, ctx.scenario, options, ctx.testSeams, call)
@@ -436,7 +437,11 @@ export function openProviderPool(
   callerOptions: ProviderOptions,
   testSeams: ProviderTestSeams,
 ) {
-  if (!profiles.length) throw new Error('No enabled workspace model profiles are configured.')
+  const runtime = callerOptions.runtime ?? liveHostRuntime
+  const { roleAffinity } = callerOptions
+  // The nominal model of the pool; every attempt builds its own candidate's.
+  const [primary] = orderProfiles(profiles, roleAffinity, undefined, runtime.wallNow())
+  if (!primary) throw new Error('No enabled workspace model profiles are configured.')
   const poolKeySecrets: readonly NamedSecret[] = profiles.map(p => ({
     value: p.key,
     placeholder: '[redacted]',
@@ -448,8 +453,6 @@ export function openProviderPool(
       return base.length ? [...base, ...poolKeySecrets] : poolKeySecrets
     },
   }
-  const runtime = options.runtime ?? liveHostRuntime
-  const { roleAffinity } = options
   let affinity: PoolAffinityState = { tick: roundRobinTickForRuntime(runtime)(), pinnedId: null }
   // V9-A5: sticky-session circuit breaker over `orderProfiles`.
   const circuitRouter =
@@ -505,17 +508,17 @@ export function openProviderPool(
     noteCandidateFailure: (candidate, typed, session, startedAtMs) => {
       // The prompt's size, never the profile's health.
       if (typed.kind === 'context_overflow' || typed.kind === 'request_size_limit') return
-      const { kind, status, retryAfterMs, hard } = typed
+      const { kind, hard } = typed
+      const answered = { status: typed.status ?? null, retryAfterMs: typed.retryAfterMs ?? null }
       const cooldownUntilMs = poolFailureCooldownUntilMs(typed, runtime.wallNow())
       circuitRouter.recordFailure(
         candidate.id,
-        { kind, status, retryAfterMs, hard, startedAtMs },
+        { kind, ...answered, hard, startedAtMs },
         session,
       )
       options.onProfileFailure?.(candidate.id, typed.message, hard, {
         kind,
-        status: status ?? null,
-        retryAfterMs: retryAfterMs ?? null,
+        ...answered,
         cooldownUntilMs,
       })
       // A hard failure leaves routing through `hardFailed`, so an all-hard pool still re-surfaces its typed failure.
@@ -534,8 +537,8 @@ export function openProviderPool(
     (method: ProfileStreamCall['method'], box: PoolCallBox): ProviderStreams['stream'] =>
     (selected, transcript, streamOptions) => {
       const session = {
-        sessionId: streamOptions?.sessionId ?? options.sessionId,
-        investigatorId: options.investigatorId,
+        sessionId: streamOptions?.sessionId ?? options.sessionId ?? null,
+        investigatorId: options.investigatorId ?? null,
       }
       const routeOnce = () => {
         const ranked = orderProfiles(currentProfiles(), roleAffinity, affinity, runtime.wallNow())
@@ -558,8 +561,6 @@ export function openProviderPool(
       return lazyStream(selected, async () => served(), undefined, options.signal)
     }
 
-  // The nominal model of the pool; every attempt builds its own candidate's.
-  const [primary] = orderProfiles(profiles, roleAffinity, undefined, runtime.wallNow())
   const model = buildProviderModel(primary, scenario, options)
   /** The registry whose calls report into `box` (one per call when the caller wants typed failures). */
   const modelsFor = (box: PoolCallBox) => {
@@ -584,7 +585,7 @@ export function openProviderPool(
     return models
   }
   return {
-    models: modelsFor({}),
+    models: modelsFor(emptyBox()),
     model,
     modelsFor,
     lastFailure: () => lastAttempt?.failure ?? null,
@@ -602,22 +603,22 @@ type ModelStream = ReturnType<Models['streamSimple']>
  * what the stream throws.
  */
 export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof openProviderPool>) {
-  let latest: PoolCallBox = {}
+  let latest = emptyBox()
   const typed = (open: (models: Models) => ModelStream): ModelStream => {
-    const box: PoolCallBox = {}
+    const box = emptyBox()
     latest = box
     const inner = open(modelsFor(box))
     const view = {
       async *[Symbol.asyncIterator]() {
         for await (const event of inner) {
-          if (event.type === 'error' && box.end !== undefined) throw thrownOf(box.end)
+          if (event.type === 'error' && box.end !== null) throw thrownOf(box.end)
           yield event
         }
-        if (box.end !== undefined) throw thrownOf(box.end)
+        if (box.end !== null) throw thrownOf(box.end)
       },
       async result() {
         const res = await inner.result()
-        if (box.end !== undefined) throw thrownOf(box.end)
+        if (box.end !== null) throw thrownOf(box.end)
         if (res.stopReason === 'error' && box.lastFailure) {
           Object.defineProperty(res, 'providerFailure', {
             value: box.lastFailure,
@@ -630,7 +631,7 @@ export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof op
     }
     return view as unknown as ModelStream
   }
-  const models = modelsFor({})
+  const models = modelsFor(emptyBox())
   models.stream = (selected, context, streamOptions) =>
     typed(own => own.stream(selected, context, streamOptions))
   models.streamSimple = (selected, context, streamOptions) =>
@@ -638,7 +639,7 @@ export function withTypedPoolFailures({ modelsFor, model }: ReturnType<typeof op
   /** Why the newest call has no answer, asked once it ended without one; `null`: an abort, the run's limit, or a bug. */
   const lastCallFailure = (): ModelCallFailure | null => {
     const { end, lastFailure } = latest
-    if (end !== undefined) return end.kind === 'threw' ? null : end
+    if (end !== null) return end.kind === 'threw' ? null : end
     return lastFailure ? { kind: 'provider_failed', failure: lastFailure } : null
   }
   return { models, model, lastCallFailure }
@@ -681,7 +682,7 @@ export async function testProviderConnection(
     [profile],
     'connection',
     providerOptionsFor(undefined, 'fast', 'connection', {
-      record,
+      ...(record !== undefined ? { record } : {}),
       maxCalls: 2,
       maxTransportRetries: 0,
     }),
