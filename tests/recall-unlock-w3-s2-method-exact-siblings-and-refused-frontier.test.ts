@@ -50,7 +50,13 @@ describe('(b) refused writes stay open', () => {
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/7', FORKABLE)
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/8', FORKABLE)
     const open = () => frontier.rows()
-    assert.deepEqual(open(), [{ method: 'DELETE', pathTemplate: '/api/items/{id}' }])
+    assert.deepEqual(open(), [
+      {
+        method: 'DELETE',
+        pathTemplate: '/api/items/{id}',
+        refusal: { kind: 'shared_recon_destructive' },
+      },
+    ])
     frontier.settleProveHops([
       hop('GET', '/api/items/:id'),
       hop('DELETE', '/api/other/:id'),

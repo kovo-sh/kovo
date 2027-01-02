@@ -4,7 +4,15 @@
  * structured `settlement_transport_error` verdict instead of the exception crashing the whole prove call.
  */
 import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.ts'
+import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
+import {
+  type NoOriginTurn,
+  noTurnText,
+  OriginQuiesceError,
+} from '../../boundary/transport/origin-quiesce-barrier.ts'
+import { isWireTimeout } from '../../boundary/transport/origin-budget-breaker.ts'
+import { wasLostOnWire } from '../../boundary/egress/wire-stream.ts'
 import { egressDeniedCodeIn } from '../../boundary/transport/broker-lifecycle-custody.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { brokerCircuitOutcomeIn } from '../../boundary/transport/origin-outage-recovery.ts'
@@ -12,7 +20,7 @@ import type {
   BrokerCircuitGap,
   BrokerCircuitOutcome,
 } from '../../core/coverage/broker-circuit-outcome.ts'
-import { errorCodeOf } from '../../core/coverage/prove-outcome-classifier.ts'
+import { errorCodeOf, socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import {
   ProveSettlementPhaseEndedError,
   type SettlementPhaseEndedGap,
@@ -48,6 +56,14 @@ export const noAnswer = (message: string, reasonCode: string): NoAnswer => ({
   retryAfterMs: null,
   circuit: null,
 })
+
+/** How a send on `channel` tells `message` and `code`. */
+const toldOn = (channel: 'http' | 'ws', message: string, code: string) =>
+  channel === 'ws' ? ([`kovo.ws: ${message}`, `ws_${code}`] as const) : ([message, code] as const)
+
+/** The {@link NoAnswer} of a request that got no turn at its origin: the address was busy, and nothing was sent. */
+export const noTurnAnswer = (why: NoOriginTurn, channel: 'http' | 'ws'): NoAnswer =>
+  noAnswer(...toldOn(channel, noTurnText(why), why.code))
 
 /** A {@link NoAnswer} as a script's `fetch()` rejects with it, and as it ends a settlement. */
 export const noAnswerError = (n: NoAnswer): ProveHttpTransportError =>
@@ -113,13 +129,38 @@ export function retryAfterNoteOf({ retryAfterMs }: Pick<NoAnswer, 'retryAfterMs'
  * `BROKER_THROTTLED` carrying its `retryAfterMs`; anything else keeps its structural `transportReasonCodeOf` code.
  */
 export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): NoAnswer {
+  if (err instanceof OriginQuiesceError) return noTurnAnswer(err.noTurn, channel)
   const msg = err instanceof Error ? err.message : String(err)
   const throttle = brokerThrottleOf(err)
   const code = throttle === null ? transportReasonCodeOf(err) : throttle.code
   const retryAfterMs = throttle?.retryAfterMs ?? null
   const circuit = brokerCircuitOutcomeIn(err)
-  const [message, reasonCode] = channel === 'ws' ? [`kovo.ws: ${msg}`, `ws_${code}`] : [msg, code]
+  const [message, reasonCode] = toldOn(channel, msg, code)
   return { kind: 'no_answer', message, reasonCode, retryAfterMs, circuit }
+}
+
+/** The wire lost the exchange: a timeout, a lost socket, or any other failure of its dial. An abort is none. */
+const isWireLoss = (err: unknown): boolean =>
+  wasLostOnWire(err) || isWireTimeout(err) || socketLossOf(err) !== null
+
+/** The seam's structured broker refusal (`{ ok: false, error }`): its class ranks above this layer. */
+const isSeamRefusal = (err: unknown): boolean =>
+  err instanceof Error && 'ok' in err && err.ok === false && 'error' in err
+
+/**
+ * What a brokered HTTP send threw, as a {@link NoAnswer}, when the network, the broker or the egress gateway can raise it.
+ * `null`: nothing out there can, so it is the stop of the run or a bug of ours, and the caller throws it on.
+ */
+export function sendFailureIn(err: unknown): NoAnswer | null {
+  const isExpected =
+    isWireLoss(err) ||
+    isBrokerDenied(err) ||
+    isSeamRefusal(err) ||
+    err instanceof OriginQuiesceError ||
+    brokerThrottleOf(err) !== null ||
+    brokerCircuitOutcomeIn(err) !== null ||
+    egressDeniedCodeIn(err) !== null
+  return isExpected ? proveSendFailureOf(err, 'http') : null
 }
 
 /**

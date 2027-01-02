@@ -9,7 +9,8 @@
  *     `board_messages` stays the evidenced-lead queue. A route whose words the anchored file spells is recorded as such
  *     (`sourceSpellsRoute`): the anchor alone proves a line, not the route a worker says is there.
  *     The inputs a row names (`?name`, `--param plane:name`) are declared on its one operation, never as routes of their
- *     own; a row naming one its anchored file never spells is refused.
+ *     own; a row naming one its anchored file never spells is refused. An input read in another file names that line
+ *     (`--param plane:name@file:line`), and that file must spell it instead.
  *     A row may name another in-scope origin (`METHOD http://svc-b/path`, or `--origin`); any other origin is refused.
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
  *   - `followLead` keeps a posted lead's anchors; `leadPackets` reads the lines around each for the worker that claims it,
@@ -81,6 +82,9 @@ type AnchoredLinesRead =
 /** A lead's source lines: `unanchored` when it named no `--at`. */
 export type LeadPacketRead = AnchoredLinesRead | { readonly kind: 'unanchored' }
 
+/** One input and the verified line it is attested at: its own `@file:line`, else the anchor of its route. */
+type AnchoredInput = { readonly input: ParamName; readonly anchor: SourceAnchorPacket }
+
 type AnchorRead =
   | { readonly kind: 'verified'; readonly packet: SourceAnchorPacket }
   | { readonly kind: 'refused'; readonly reason: string }
@@ -108,7 +112,7 @@ interface SourceRouteRow {
   readonly pathTemplate: string
   /** Repo-relative `path:line` of the handler. */
   readonly at: string
-  /** The inputs the worker read the handler take, each spelled in the anchored file (`[]`: it named none). */
+  /** The inputs the worker read the handler take, each spelled in the file it is anchored in (`[]`: it named none). */
   readonly inputs: readonly ParamName[]
   /** The worker's own words on the route's guards (`''`: none). */
   readonly note: string
@@ -168,7 +172,7 @@ function fileSpells(load: SourceLoader, row: SourceRouteRow): boolean {
 }
 
 const ROUTE_ROW_FORM =
-  'not METHOD[,METHOD] /path file:line [--origin scheme://host] [--param query|body|header:name] [guard]'
+  'not METHOD[,METHOD] /path file:line [--origin scheme://host] [--param query|body|header:name[@file:line]] [guard]'
 
 const UNBOUND = 'no run is bound to the source-route sink'
 
@@ -254,7 +258,7 @@ function rowTailOf(cells: readonly string[]): RouteRowTail | string {
   // In the note a flag would be lost without a word.
   const misplaced = rest.find(cell => cell.startsWith('--') && cell !== '--')
   if (misplaced !== undefined)
-    return `'${misplaced}' in the guard note: a row takes only --at and --origin <origin> and --param <plane:name>, before it`
+    return `'${misplaced}' in the guard note: a row takes only --at and --origin <origin> and --param <plane:name[@file:line]>, before it`
   return { at, origin, params, note: rest }
 }
 
@@ -275,14 +279,36 @@ const bareQueryNamesOf = (path: string): string[] => {
   return bare.flatMap(p => (p.includes('=') ? [] : [...new URLSearchParams(p).keys()]))
 }
 
-/** One `--param` value as the input it names (`string`: why it is refused). */
-function namedInputOf(value: string): ParamName | string {
+/**
+ * Where the `@file:line` of a `--param` value starts (`-1`: it has none). An `@` that opens the name or a bracket step is
+ * part of the name (`body:@type`, `body:item[@type]`).
+ */
+function inputAnchorAt(named: string): number {
+  let at = named.indexOf('@', 1)
+  while (at > 0 && named.charAt(at - 1) === '[') at = named.indexOf('@', at + 1)
+  // Without a colon it is no anchor but an address, which the name check refuses.
+  return at > 0 && named.includes(':', at) ? at : -1
+}
+
+/** One `--param` value as the input it names, at its own anchor or else `routeAnchor` (`string`: why it is refused). */
+function namedInputOf(
+  load: SourceLoader,
+  routeAnchor: SourceAnchorPacket,
+  value: string,
+): AnchoredInput | string {
   const colon = value.indexOf(':')
   const plane = value.slice(0, Math.max(colon, 0))
-  const name = value.slice(colon + 1)
+  const named = value.slice(colon + 1)
+  const at = inputAnchorAt(named)
+  const name = at < 0 ? named : named.slice(0, at)
   if ((plane !== 'query' && plane !== 'body' && plane !== 'header') || name === '')
-    return `--param '${redact(value)}' is not query:name, body:name or header:name`
-  return { plane, name: plane === 'header' ? name.toLowerCase() : name }
+    return `--param '${redact(value)}' is not query:name, body:name or header:name (each may end in @file:line)`
+  const input: ParamName = { plane, name: plane === 'header' ? name.toLowerCase() : name }
+  if (at < 0) return { input, anchor: routeAnchor }
+  const own = anchorPacketOf(load, named.slice(at + 1))
+  return own.kind === 'refused'
+    ? `--param '${redact(value)}': ${own.reason}`
+    : { input, anchor: own.packet }
 }
 
 // @syntactic-regex: lexer UAX #31 identifier characters — the edges of one spelled word
@@ -310,24 +336,26 @@ function spellsInput(lines: readonly string[], { plane, name }: ParamName): bool
   return steps.length > 0 && steps.every(step => lines.some(l => holdsWord(l, step, WORD_CHAR)))
 }
 
-/** Why the anchored file `path` does not attest `input` (`null`: it does). */
-function inputRefusalOf(path: string, lines: readonly string[], input: ParamName): string | null {
+/** Why the file `input` is anchored in does not attest it (`null`: it does). */
+function inputRefusalOf(load: SourceLoader, { input, anchor }: AnchoredInput): string | null {
   const { plane, name } = input
   const named = `${plane} parameter '${redact(name)}'`
   // A request's names are folded the same way, so a name that is data could never be told apart as sent.
   if (paramNamesOf(plane, [name])[0]?.name !== name)
-    return `the ${named} reads as an id or a secret, not as a name the app chose`
+    return `the ${named} reads as an id or a secret, not as a name the app chose (its own anchor is @file:line)`
   if (plane === 'header' && !isParamHeader(name))
     return `the ${named} carries a credential or only shapes the request: it is no input`
-  if (!spellsInput(lines, input))
-    return `${path} never spells the ${named}: anchor the code that reads it`
+  const source = anchoredFileOf(load, anchor)
+  if (source.kind === 'refused') return source.reason
+  if (!spellsInput(source.lines, input))
+    return `${anchor.path} never spells the ${named}: anchor the code that reads it (--param ${plane}:name@file:line)`
   return null
 }
 
 /**
- * One `METHOD[,METHOD] /path [--at] file:line [--origin origin] [--param plane:name]... [guard note]` line, as one row per
- * distinct method, each with the inputs the line names (`string`: why the whole line is refused, e.g. an input its anchored
- * file never spells).
+ * One `METHOD[,METHOD] /path [--at] file:line [--origin origin] [--param plane:name[@file:line]]... [guard note]` line, as one
+ * row per distinct method, each with the inputs the line names (`string`: why the whole line is refused, e.g. an input its
+ * anchored file never spells).
  */
 function routeRowsOf(
   load: SourceLoader,
@@ -339,8 +367,7 @@ function routeRowsOf(
   const tail = rowTailOf(cells)
   if (typeof tail === 'string') return tail
   const templates = new Map<string, string>()
-  const inputs = new Map<string, ParamName>()
-  const addInput = (input: ParamName) => inputs.set(`${input.plane}:${input.name}`, input)
+  const bareNames = new Set<string>()
   for (const token of list.split(',')) {
     const method = canonicalMethod(token)
     if (!isHttpMethod(method)) return `'${token.trim()}' in '${list}' is not an HTTP method`
@@ -351,25 +378,27 @@ function routeRowsOf(
     if (route === null) return ROUTE_ROW_FORM
     const rooted = splitLeadOperationKey(route).path
     const template = named.kind === 'scoped' ? ledger.templateOn(named.origin, rooted) : rooted
-    for (const name of bareQueryNamesOf(path)) addInput({ plane: 'query', name })
+    for (const name of bareQueryNamesOf(path)) bareNames.add(name)
     templates.set(method, `${template}${spelledDeclarableQueryOf(method, path)}`)
-  }
-  for (const value of tail.params) {
-    const input = namedInputOf(value)
-    if (typeof input === 'string') return input
-    addInput(input)
   }
   const read = anchorPacketOf(load, tail.at)
   if (read.kind === 'refused') return read.reason
-  const source = anchoredFileOf(load, read.packet)
-  if (source.kind === 'refused') return source.reason
-  for (const input of inputs.values()) {
-    const reason = inputRefusalOf(read.packet.path, source.lines, input)
+  const inputs = new Map<string, AnchoredInput>()
+  const addInput = (named: AnchoredInput) =>
+    inputs.set(`${named.input.plane}:${named.input.name}`, named)
+  for (const name of bareNames) addInput({ input: { plane: 'query', name }, anchor: read.packet })
+  for (const value of tail.params) {
+    const named = namedInputOf(load, read.packet, value)
+    if (typeof named === 'string') return named
+    addInput(named)
+  }
+  for (const named of inputs.values()) {
+    const reason = inputRefusalOf(load, named)
     if (reason !== null) return reason
   }
   const anchored = {
     at: `${read.packet.path}:${read.packet.line}`,
-    inputs: [...inputs.values()],
+    inputs: [...inputs.values()].map(({ input }) => input),
     note: redact(tail.note.join(' ')),
   }
   return [...templates].map(([method, pathTemplate]) => ({ method, pathTemplate, ...anchored }))

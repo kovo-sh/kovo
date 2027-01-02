@@ -70,7 +70,11 @@ import { isPlainObject } from './prove-round-params.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { settleBudgetMs } from './prove-settle-poll.ts'
-import { roundPlaneCapturesOf, sendOrderPortsOf } from './prove-send-order-ports.ts'
+import {
+  countUnreadClonePlane,
+  roundPlaneCapturesOf,
+  sendOrderPortsOf,
+} from './prove-send-order-ports.ts'
 import { sensorReachesClone } from './prove-sensor-clone-reach.ts'
 
 const KOVO_DELIVERY_USAGE =
@@ -411,8 +415,10 @@ export async function readHostPlaneDelivery(
   const { captures } = ports
   const sensor = kind === 'smtp' ? 'smtp_delivery' : 'webhook_delivery'
   ports.relyOn(sensor)
-  if (captures.kind === 'unavailable')
+  if (captures.kind === 'unavailable') {
+    countUnreadClonePlane(core, state)
     throw refusal('chain_plane_unavailable', `plane_capture_unavailable — ${captures.reason}`)
+  }
   const { sensors } = captures.port
   const assertComplete = (): void => {
     const status = sensors.status(sensor)

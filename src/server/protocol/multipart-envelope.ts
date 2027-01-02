@@ -194,3 +194,29 @@ export function decodeMultipartEnvelope(
   }
   return { ...b, eol, preamble: body.slice(0, first), epilogue, parts }
 }
+
+export interface MultipartBytesPart {
+  /** The part's header block as sent (Latin-1), without the blank line that ends it. */
+  readonly head: string
+  readonly bytes: Buffer
+}
+
+/**
+ * The exact part bytes of a framed `multipart/form-data` body, read through Latin-1 (every byte is one character and
+ * back). Only the framing `core/http/multipart-rfc2046.ts` writes is read: a header-declared boundary, CRLF delimiters,
+ * no preamble and no epilogue. Parsers disagree on anything else, so it is `null`.
+ */
+export function multipartPartBytes(
+  contentType: string,
+  body: Buffer,
+): readonly MultipartBytesPart[] | null {
+  const media = contentType.split(';', 1)[0]!.trim().toLowerCase()
+  if (media !== 'multipart/form-data') return null
+  const envelope = decodeMultipartEnvelope(contentType, body.toString('latin1'))
+  if (envelope === null || envelope.boundarySource !== 'header' || envelope.eol !== '\r\n')
+    return null
+  if (envelope.preamble !== '' || (envelope.epilogue !== '' && envelope.epilogue !== '\r\n'))
+    return null
+  if (envelope.parts.some(p => p.headerSeparator !== '\r\n\r\n')) return null
+  return envelope.parts.map(p => ({ head: p.rawHeaders, bytes: Buffer.from(p.rawBody, 'latin1') }))
+}

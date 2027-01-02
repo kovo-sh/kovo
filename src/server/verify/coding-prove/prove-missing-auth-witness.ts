@@ -65,6 +65,7 @@ export interface MissingAuthWitnessPorts {
 
 /** Why the host sent no complete guard witness (closed). */
 export type GuardWitnessRefusal =
+  /** The probe's `actorPersona` is not the anonymous persona: the only condition behind this code in both brokers. */
   | 'probe_not_anonymous'
   | 'probe_not_served_read'
   | 'probe_not_served_write'

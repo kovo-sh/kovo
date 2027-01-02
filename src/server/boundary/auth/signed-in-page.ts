@@ -369,6 +369,7 @@ class SignedInPage {
         `The session of ${handle} was not renewed: ${who} (${new URL(origin).host}) could not be reached. ` +
         `${handle} goes on as soon as it can be reached again.`,
       observation: null,
+      signInTried: false,
     }
   }
 

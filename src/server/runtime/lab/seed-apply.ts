@@ -41,7 +41,7 @@ import {
 import type { LabExternalServicesHost } from './lab-external-host.ts'
 import { expectContains, expectStatus, jarOf, sendSeedRequest } from './seed-apply-http.ts'
 import { interpolate, resolveSeedUrl, type SeedRefJar } from './seed-apply-refs.ts'
-import { oidcSeedView } from './seed-oidc-view.ts'
+import { oidcSeedView, withUnverifiedEmails } from './seed-oidc-view.ts'
 import { validateRecipeCanaryPartition } from './seed-clean-twin-guard.ts'
 import { mintRecipeParams } from './seed-param-minter.ts'
 import type { SeedExplorePort } from './seed-synthesizer.ts'
@@ -156,7 +156,7 @@ export interface SeedApplyState {
 /** Host capture view of one external mock; `ext_mock` captures are JSON pointers into it. */
 function extMockView(
   state: SeedApplyState,
-  mock: string,
+  { mock, capture }: Extract<SeedRecipeStep, { kind: 'ext_mock' }>,
   path: string,
 ): Result<unknown, SeedDrift> {
   const host = state.extHost
@@ -172,10 +172,11 @@ function extMockView(
       const latest = mails.at(-1) ?? null
       return ok({ count: mails.length, mails, latest, links: latest?.links ?? [] })
     }
-    case 'oidc':
-      return ok(
-        oidcSeedView(host, state.recipe, handle => state.minted.get(`$ref(mint:email:${handle})`)),
-      )
+    case 'oidc': {
+      const emailOf = (handle: string) => state.minted.get(`$ref(mint:email:${handle})`)
+      const view = oidcSeedView(host, state.recipe, emailOf)
+      return ok(withUnverifiedEmails(host, view, Object.values(capture)))
+    }
     case 'http': {
       const exchanges = host.http
         .exchanges(null)
@@ -357,7 +358,7 @@ async function runStep(
   const path = `$.steps[${index}]`
   switch (step.kind) {
     case 'ext_mock': {
-      const view = extMockView(state, step.mock, path)
+      const view = extMockView(state, step, path)
       if (isErr(view)) return view
       tap({ status: null, exitCode: null, headers: {}, body: JSON.stringify(view.value) })
       const recorded = recordCaptures(state.extCaptures, view.value, step.capture, path, 'step')

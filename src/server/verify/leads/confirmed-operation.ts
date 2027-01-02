@@ -7,8 +7,14 @@ import {
   canonicalLeadOperationKey,
   confirmedOperationKeyCovers,
 } from '../../core/url/lead-operation-key.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import {
+  browserExecVulnClassOf,
+  type BrowserExecVulnClass,
+} from '../coding-prove/prove-causal-browser-exec-producer.ts'
 import { settlesReviewOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import type { LeadOperation, LedgerOperation } from './lead-admission.ts'
+import { storedNameOf, type LeadClaim } from './lead-claim.ts'
 
 /** Lead origin identity (trailing slashes dropped, lower-cased). */
 export const leadOrigin = (origin: string): string =>
@@ -32,12 +38,66 @@ export const provedOperationOf = (
   vulnClass,
 })
 
-/** The finding leaves nothing to argue for `oracle` on the operation: same operation, and its class settles the question. */
+type ScriptSource = Extract<LeadClaim, { readonly kind: 'script_execution' }>['source']
+
+/** Whether a finding of this class proved a script that came in by `source`. */
+function provesSource(proved: BrowserExecVulnClass, source: ScriptSource): boolean {
+  switch (proved) {
+    case 'xss_stored':
+      return source === 'stored'
+    case 'xss_reflected':
+      return source === 'reflected'
+    // A finding on a script in a message from another site is stored under this class too.
+    case 'xss_dom':
+      return source === 'dom' || source === 'cross_origin_message'
+    default:
+      return assertNever(proved, 'BrowserExecVulnClass')
+  }
+}
+
+/** What the class of a finding says of the way its script came in. */
+type ProvedSource =
+  | { readonly kind: 'recorded'; readonly proved: BrowserExecVulnClass }
+  /** Another name of the family, such as `browser_exec` from an old row without a receipt. */
+  | { readonly kind: 'source_not_recorded' }
+
+function provedSourceOf(vulnClass: string): ProvedSource {
+  const proved = browserExecVulnClassOf(vulnClass)
+  return proved === null ? { kind: 'source_not_recorded' } : { kind: 'recorded', proved }
+}
+
+/**
+ * Whether a finding of `vulnClass` leaves nothing to argue for `claim` on its operation. A stored script and one in the
+ * address are two inputs with two repairs, so a script claim is settled only by a finding on a script that came in the
+ * same way. A finding that does not say how settles each of them.
+ */
+export function settlesClaim(vulnClass: string, claim: LeadClaim): boolean {
+  if (!settlesReviewOf(vulnClass, storedNameOf(claim))) return false
+  switch (claim.kind) {
+    case 'sealed':
+      return true
+    case 'script_execution': {
+      const source = provedSourceOf(vulnClass)
+      switch (source.kind) {
+        case 'recorded':
+          return provesSource(source.proved, claim.source)
+        case 'source_not_recorded':
+          return true
+        default:
+          return assertNever(source, 'ProvedSource')
+      }
+    }
+    default:
+      return assertNever(claim, 'LeadClaim')
+  }
+}
+
+/** The finding leaves nothing to argue for `claim` on the operation: same operation, and its class settles the claim. */
 export const confirmationCovers = (
   c: LedgerOperation,
   operation: LeadOperation,
-  oracle: string,
+  claim: LeadClaim,
 ): boolean =>
   c.origin === operation.origin &&
   confirmedOperationKeyCovers(c.operationKey, operation.operationKey) &&
-  settlesReviewOf(c.vulnClass, oracle)
+  settlesClaim(c.vulnClass, claim)

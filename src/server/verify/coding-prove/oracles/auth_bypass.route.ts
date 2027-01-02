@@ -1,6 +1,8 @@
 /**
  * The `auth_bypass` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). It settles as
  * a sub-route of the anonymous-access arm, through the `auth_bypass` causal adapter (`projector/auth-bypass-settlement.ts`).
+ * A value the target checks is a valid credential, which Tier 1 always refuses (`auth-bypass-carrier-proof.ts`), so a
+ * shipped default credential is Tier 2's to judge, on the three requests the note asks for (`gated-credential.ts`).
  */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
@@ -21,7 +23,12 @@ export const spec: RouteRow = {
     'bypass goes to policy review. A proxy client-IP or URL-rewrite header (`X-Forwarded-For`, `X-Original-URL`) can ' +
     'confirm on that proof. Any other identity header (`Remote-User`, `X-User-Id`) may look like a secret on the wire, so it can ' +
     'go to source review instead: send the `control` with no added header (401/403) and still show the owner value ' +
-    'served or the write read back.',
+    'served or the write read back. ' +
+    'Shipped default credential (a literal in the application source that the target still accepts): send three ' +
+    'anonymous requests that differ only in that value: (1) the bare `control` with no credential, refused with ' +
+    '401/403; (2) a plain fetch with a wrong value in its place, refused the same way; (3) the `probe` with the ' +
+    'shipped value, answered 2xx. Show the owner value as above. The target checks that value, so this never ' +
+    'confirms on the wire alone: it goes to policy review, which needs the source line that ships the literal.',
   modes: [
     {
       spec: 'auth_bypass_client_identity client_supplied_identity | +anon | control probe',

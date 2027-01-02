@@ -19,6 +19,7 @@ import {
 import { exportReportMarkdown } from '../../src/server/report-export.ts'
 import { exportReportSarif } from '../../src/server/sarif-export.ts'
 import type { Store } from '../../src/server/store.ts'
+import { AGENT_EXIT_CODES } from '../../src/shared/agent-contract/index.ts'
 import { exportedAccountOf } from '../../src/shared/unfinished-checks.ts'
 import type { CliOptions } from './cli-args.ts'
 import {
@@ -47,6 +48,8 @@ export interface CliScanFinish {
   /** Gate-6 auto-certification: it needs the engine's backend and the lab, so it runs before they stop. */
   readonly certifyAdvisories: () => Promise<Advisories | null>
   readonly stopEngine: () => Promise<void>
+  /** The signal the scan got, `null` for none. Asked at each export: one may still come during the teardown. */
+  readonly stopSignal: () => NodeJS.Signals | null
   /** Restores and verifies the seeded generation and closes its ext host. */
   readonly labSeed:
     | { readonly kind: 'none' }
@@ -64,8 +67,11 @@ export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number | null {
   return typeof run.spentUsd === 'number' && Number.isFinite(run.spentUsd) ? run.spentUsd : null
 }
 
+/** A scan that got a signal says so, whatever it had found: its findings are not the result of a whole scan. */
+type CliScanExit = CliScanVerdict['exitCode'] | typeof AGENT_EXIT_CODES.interrupted
+
 /** Exports, tears down, exports what changed, prints the summary, and returns the scan's exit code. */
-export async function finishCliScan(scan: CliScanFinish): Promise<CliScanVerdict['exitCode']> {
+export async function finishCliScan(scan: CliScanFinish): Promise<CliScanExit> {
   const { storage, runId, opts, emit, labSeed } = scan
   const files = openCliExportFiles(storage, storage.run(runId), {
     outputDir: opts.outputDir,
@@ -93,7 +99,7 @@ export async function finishCliScan(scan: CliScanFinish): Promise<CliScanVerdict
   }
   if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
   console.log(JSON.stringify(summary))
-  return verdict.exitCode
+  return summary.exitCode
 }
 
 /** Keeps the content of each file by its path; writes it only when there is a `files` to write to. */
@@ -112,7 +118,7 @@ function recordingInto(
 }
 
 function exportFiles(
-  { storage, runId, opts, diffScopes, modelProfiles }: CliScanFinish,
+  { storage, runId, opts, diffScopes, modelProfiles, stopSignal }: CliScanFinish,
   files: CliExportFiles,
   { fixtureSnapshot, advisory }: TeardownFacts,
 ) {
@@ -139,6 +145,8 @@ function exportFiles(
   const approvedOrigins = scopedOrigins.length ? scopedOrigins : undefined
   const findingsExit = determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status)
   const verdict = cliScanVerdict(storage, runId, findingsExit, finalRun.status)
+  const exitCode: CliScanExit =
+    stopSignal() === null ? verdict.exitCode : AGENT_EXIT_CODES.interrupted
   const sarifReportable = sarifReportableFindings(sarif.log)
   // The reviewed advisory tiers, scoped like SARIF, feed `leads.json` and the `summary.json` tier counts.
   const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
@@ -171,7 +179,7 @@ function exportFiles(
     settlement: verdict.settlement,
     ...exportedAccountOf(finalRun),
     failOn: opts.failOn,
-    exitCode: verdict.exitCode,
+    exitCode,
     // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Live Verified,
     // Tier 3 Source-Evidenced and internal leads are counted separately (`tierCounts`) and never change the exit code.
     ...tierSummary,

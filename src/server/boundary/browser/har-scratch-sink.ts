@@ -19,8 +19,7 @@
  * `POST /graphql#gql:…` never collapse into a bare `POST /page`), every request header with its value — credential-
  * bearing names (`SENSITIVE_HTTP_HEADER_RE`) strictly `[redacted]`, every other value exact-scrubbed then heuristically
  * `redact()`ed, so tenant selectors like `x-team-id: 42` survive — and the scrubbed request-body template, plus a
- * `visit` + `line` back-reference to the lossless per-visit record (`browser.wiretap_ops_indexed`). The same template
- * rides the visit's `RuntimeBrowserExchange` projection.
+ * `visit` + `line` back-reference to the lossless per-visit record (`browser.wiretap_ops_indexed`).
  *
  * Closing a visit writes its join sidecar `<visitId>.meta.json` ({@link HarVisitMeta}) atomically (temp file +
  * `rename`), so `visitId <-> exchangeId` joins against `broker_exchanges` never parse a half-written file and the
@@ -81,7 +80,7 @@ declare const scratchScrubbedHeadersBrand: unique symbol
  * A scratch-bound header plane: lowercased names, every credential-bearing name (`SENSITIVE_HTTP_HEADER_RE`) carries
  * exactly {@link REDACTED_HEADER_VALUE}, every other value passed the caller's exact-value scrub. Minted only by this
  * module's single redaction loop, so a raw WireTap / wire bag can never be written to `/kovo-scratch` or the shared
- * wire index (nor ride a `RuntimeBrowserExchange` template) as if it were scrubbed.
+ * wire index as if it were scrubbed.
  */
 export type ScratchScrubbedHeaders = Readonly<Record<string, string>> & {
   readonly [scratchScrubbedHeadersBrand]: true
@@ -124,7 +123,7 @@ export interface HarScratchSummary {
   readonly wireIndex: string
 }
 
-/** Scrubbed request template of one captured frame (wire index line + `RuntimeBrowserExchange` projection). */
+/** Scrubbed request template of one captured frame (its part of the wire index line). */
 export interface WireRequestTemplate {
   /** `wireTemplateIdentity` of the codec-decoded request (`METHOD path[#<protocol opId>]`). */
   readonly operationKey: string
@@ -150,11 +149,6 @@ export interface BrowserScratchVisit {
   readonly visitId: string
   /** WireTap capture sink (`onCapturedFrame`): appends one redacted JSONL record. Never throws into the page. */
   readonly onFrame: (frame: WireTapCapturedFrame) => void
-  /**
-   * The scrubbed request template of the next not-yet-taken captured frame with this method + scrubbed url (FIFO, so
-   * repeated multiplexed calls on one URL pair in capture order); `undefined` when no frame was captured for it.
-   */
-  takeRequestTemplate(method: string, scrubbedUrl: string): WireRequestTemplate | undefined
   /**
    * Close the JSONL file and atomically write the `<visitId>.meta.json` join sidecar naming the visit's recorded
    * exchange ids; rethrows the first write failure (fail closed, no sidecar for a failed visit).
@@ -366,8 +360,6 @@ export function openBrowserScratchVisit(
   }
   let frames = 0
   let failure: unknown = null
-  // Per-visit FIFO of captured request templates keyed by `METHOD scrubbedUrl`; dropped with the visit object.
-  const templates = new Map<string, WireRequestTemplate[]>()
 
   /** Close every still-open handle (each in its own `try`, so one EBADF never leaks the other); returns the errors. */
   const closeAll = (): unknown[] => {
@@ -391,16 +383,13 @@ export function openBrowserScratchVisit(
         writeSync(fd, `${JSON.stringify(record)}\n`)
         frames += 1
         options.onCounter?.(HAR_SCRATCH_FRAMES_COUNTER)
-        const template = wireRequestTemplate(frame, options.scrub)
-        const key = `${record.method} ${record.url}`
-        templates.set(key, [...(templates.get(key) ?? []), template])
         const line: WireIndexRecord = {
           ts: record.ts,
           persona: record.persona,
           method: record.method,
           url: record.url,
           status: record.status,
-          ...template,
+          ...wireRequestTemplate(frame, options.scrub),
           visit: visitPath,
           line: frames,
         }
@@ -409,9 +398,6 @@ export function openBrowserScratchVisit(
       } catch (err) {
         failure = err
       }
-    },
-    takeRequestTemplate(method: string, scrubbedUrl: string): WireRequestTemplate | undefined {
-      return templates.get(`${method} ${scrubbedUrl}`)?.shift()
     },
     close(exchangeIds: readonly string[]): HarScratchSummary {
       const errors = closeAll()

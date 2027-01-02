@@ -5,10 +5,8 @@
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
-import type {
-  RuntimeHttpResponse,
-  RuntimeRouteStamp,
-} from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { NoOriginTurn } from '../../boundary/transport/origin-quiesce-barrier.ts'
+import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-custody.ts'
 import { err, isErr, isOk, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -31,7 +29,6 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { committedHostHopOf } from './prove-host-hop.ts'
 import { nextHostTick } from './prove-host-order.ts'
-import { wireRouteOf } from './prove-wire-diff.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
 import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
@@ -39,6 +36,7 @@ import {
   noAnswer,
   type NoAnswer,
   noAnswerError,
+  noTurnAnswer,
   proveSendFailureOf,
 } from './prove-transport-error.ts'
 import {
@@ -57,10 +55,8 @@ import {
 import {
   JAR_VAULT_SECRET_SUBSTITUTED_COUNTER,
   maskHopVaultEcho,
-  NO_HOP_VAULT_SECRETS,
   prepareHopSecrets,
   type HopSecretPlane,
-  type HopWireForm,
 } from './prove-hop-vault-secrets.ts'
 import { isCrossSiteProbe } from './prove-cross-site-probe.ts'
 import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-auth-jar-bearer.ts'
@@ -81,7 +77,7 @@ import {
   proveWireBodyTranscript,
 } from './prove-recorded-wire-body.ts'
 import {
-  roundHopQuiesceOf,
+  admitRoundHop,
   yieldRoundHoldOn,
   yieldRoundSubspanHold,
   type ProveHopQuiesce,
@@ -103,7 +99,12 @@ import {
 } from './prove-handle-subst.ts'
 import { brokerHopPreWindow, sealDbBracketsOnArrival } from './prove-host-dispatch-db.ts'
 import { openPostReadBracket, type PostReadBracket } from './prove-post-read-bracket.ts'
-import type { PreparedExchange, SentExchange } from './prove-prepared-exchange.ts'
+import {
+  drawHopWire,
+  routeStampOf,
+  type PreparedExchange,
+  type SentExchange,
+} from './prove-prepared-exchange.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
 import type { PreProbeLanes } from './choreography/pre-probe-spine.ts'
@@ -193,7 +194,7 @@ async function sendPreparedHop(
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
-    const admission = await roundHopQuiesceOf(
+    const admission = await admitRoundHop(
       core,
       state,
       prepared.resolvedUrl.origin,
@@ -201,8 +202,11 @@ async function sendPreparedHop(
       prepared.plant,
       prepared.dial,
     )
+    if (isErr(admission)) return err(noTurnAnswer(admission.error, 'http'))
     postRead = await openPostReadBracket(core, state, prepared)
-    sent = await sendPreparedExchange(core, state, prepared, admission)
+    const answer = await sendPreparedExchange(core, state, prepared, admission.value)
+    if (isErr(answer)) return answer
+    sent = answer.value
   } catch (cause) {
     return err(proveSendFailureOf(cause, 'http'))
   }
@@ -398,6 +402,7 @@ async function prepareHop(
   // lab DB's bracket pre-window (`prove-host-dispatch-db.ts`).
   const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
   const dbPreWindow = await brokerHopPreWindow(core, state, pre, signal, plant, dial)
+  if (isErr(dbPreWindow)) return err(noTurnAnswer(dbPreWindow.error, 'http'))
   // C94 M1: the viewers' clean twins render before the round's first state change, and again before its nonce write.
   await captureRenderSweepTwinsBeforeWrite(state, pre, () => roundRenderSweepOf(core, state))
   // C104a E3: a carrier-isolated (frozen) host ride never re-authenticates. A session-ending round's post-end hops
@@ -426,7 +431,7 @@ async function prepareHop(
     plant,
     sessionKey: rateLimitHopSessionOf(state, persona, rawReq),
     hopRole: role,
-    dbPreWindow,
+    dbPreWindow: dbPreWindow.value,
     hostCookieCustody: isForged ? { kind: 'cookies_alone' } : lone,
   })
 }
@@ -437,60 +442,38 @@ const STEP_UP_FACTOR_DISPATCHED_COUNTER = 'coding_prove.step_up.factor_dispatche
 /** A recorded hop sealed the structured byte body it sent (`wireRequestBody`). */
 const WIRE_BODY_SEALED_COUNTER = 'coding_prove.wire_body.sealed'
 
-/** The hop's surfaceable route; a decoy, fork replay or host cookie-custody readback is host-internal (no stamp). */
-function routeStampOf(
-  state: RoundState,
-  p: PreparedExchange,
-): { readonly routeStamp?: RuntimeRouteStamp } {
-  const { kind } = p.hostCookieCustody
-  if (p.wireArm !== 'hop' || (kind !== 'none' && kind !== 'cookies_alone')) return {}
-  const { origin, pathname: path } = p.resolvedUrl
-  const wireRoute = wireRouteOf({ rawRequestUrl: p.rawReq.url, origin, path })
-  return { routeStamp: { round: state.round, wireRoute } }
-}
-
-/** The wire form a send of `p` carries now (a factor code whose step was spent meanwhile waits for the next one). */
-async function drawHopWire(
-  core: ProveHostCore,
-  state: RoundState,
-  p: PreparedExchange,
-  pause: (wait: () => Promise<void>) => Promise<void>,
-): Promise<HopWireForm> {
-  const { secrets } = p
-  return secrets.kind === 'none'
-    ? { headers: p.resolvedHeaders, body: p.resolvedBody, secrets: NO_HOP_VAULT_SECRETS }
-    : atUnspentFactorStep(core, state, p.signal, () => secrets.draw(p), pause)
-}
-
 /**
  * The wire leg of one prepared hop under its resolved quiesce admission (throttle deferrals paced, never failed). The
- * hop is the last user of `quiesce`: a throttle sleep may yield its hold (the token is then released).
+ * hop is the last user of `quiesce`: a throttle sleep may yield its hold (the token is then released). Refused a hold
+ * after such a sleep, it is not sent again.
  */
 export async function sendPreparedExchange(
   core: ProveHostCore,
   state: RoundState,
   p: PreparedExchange,
   quiesce: ProveHopQuiesce,
-): Promise<SentExchange> {
+): Promise<Result<SentExchange, NoAnswer>> {
   let sentOrder = 0
   let releases: readonly NonceRelease[] = []
-  let admission = quiesce
+  let admission: Result<ProveHopQuiesce, NoOriginTurn> = ok(quiesce)
   const origin = p.resolvedUrl.origin
   const aroundWait = async (wait: () => Promise<void>): Promise<void> => {
-    if (admission.kind !== 'round_lease') return wait()
-    yieldRoundSubspanHold(core, state.session, origin, admission.leaseToken, p.dial)
+    if (isErr(admission) || admission.value.kind !== 'round_lease') return wait()
+    yieldRoundSubspanHold(core, state.session, origin, admission.value.leaseToken, p.dial)
     await wait()
     // Re-resolve: the held lease (quiet window / not yielded), else a fresh hold (or lock-free admission).
-    admission = await roundHopQuiesceOf(core, state, origin, p.signal, p.plant, p.dial)
+    admission = await admitRoundHop(core, state, origin, p.signal, p.plant, p.dial)
   }
-  const { res, wire } = await sendThroughThrottle(
+  const answer = await sendThroughThrottle(
     core,
     state.clock,
     p.signal,
     p.method,
     async () => {
       // Drawn per attempt: a throttled hop's code may have expired while it waited.
-      const wire = await drawHopWire(core, state, p, aroundWait)
+      const drawn = await drawHopWire(core, state, p, () => admission, aroundWait)
+      if (isErr(drawn)) return drawn
+      const { wire, admission: lease } = drawn.value
       // First hand-off wins: a throttled re-admission never narrows the span (fail closed).
       if (sentOrder === 0) {
         sentOrder = nextHostTick(state)
@@ -519,7 +502,7 @@ export async function sendPreparedExchange(
           session: p.sessionKey,
           round: { kind: 'round', session: state.session },
           caller: state.caller,
-          ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
+          ...(lease.kind === 'round_lease' ? { leaseToken: lease.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
           ...(wire.secrets.kind === 'substituted'
@@ -545,13 +528,14 @@ export async function sendPreparedExchange(
                 p.resolvedWireBody?.multipartParts,
               ),
       )
-      return { res, wire }
+      return ok({ res, wire })
     },
     aroundWait,
   )
+  if (isErr(answer)) return err(noTurnAnswer(answer.error, 'http'))
   if (p.secrets.kind === 'carried' && p.secrets.carriesFactor)
     core.onCounter?.(STEP_UP_FACTOR_DISPATCHED_COUNTER)
-  return { res, sentOrder, doneOrder: nextHostTick(state), wire, releases }
+  return ok({ ...answer.value, sentOrder, doneOrder: nextHostTick(state), releases })
 }
 
 /**

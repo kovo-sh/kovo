@@ -661,7 +661,6 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       // round, because no round is handed a heap an earlier one dialed.
       const fork = (name: string): number => s.counter(`coding_prove.fork.${name}`)
       assert.equal(fork('explore_checked_out'), 3, s.report)
-      assert.equal(fork('explore_reused'), 0, s.report)
       assert.equal(fork('explore_unavailable'), 0, s.report)
       assert.doesNotMatch(s.stderr, /DB unattested|row_ceiling|explore fork unavailable/)
 

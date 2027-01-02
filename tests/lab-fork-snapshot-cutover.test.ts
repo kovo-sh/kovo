@@ -297,7 +297,6 @@ describe('a kvm_snapshot host', () => {
     assert.equal(count('r1_snapshot_clone'), 1)
     assert.equal(count('r2_independent_boot'), 1)
     assert.equal(count('explore_checked_out'), 2)
-    assert.equal(count('explore_reused'), undefined, 'a clone costs no boot to account for')
     assert.equal(kvm.calls.captured, 1)
     assert.ok(kvm.calls.restored >= 3, 'every explore round and Round 1 woke a clone of its own')
     assert.equal(new Set(kvm.calls.bindings.map(b => JSON.stringify(b))).size, 1)
@@ -479,13 +478,12 @@ describe('a kvm_snapshot host', () => {
 })
 
 describe('a cold_docker_only host', () => {
-  it('confirms the same proof on container boots alone, and reports that no explore fork was reused', async t => {
+  it('confirms the same proof on container boots alone', async t => {
     const cold = coldHost()
     const why = published(t, 'lab.fork.snapshot_cold_docker_only')
     const { lab, prove, explore, count } = await proveLab(t, cold.snapshots)
     for (let round = 0; round < 2; round += 1) assert.equal((await explore()).ok, true)
     assert.equal(count('explore_checked_out'), 2)
-    assert.equal(count('explore_reused'), 0, 'reported, and zero')
     const out = await prove()
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.round, 1, 'an attested container boot decides alone')

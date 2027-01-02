@@ -42,6 +42,7 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { Store } from '../src/server/store.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { watchRunSecret } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { testExecObserver } from './helpers/lab-exec-observer.ts'
@@ -211,7 +212,7 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
         const deferred: Array<() => void> = []
         watchRunSecret(
           { runId: session.run.id, planeCaptures: seam.v9PlaneCaptures },
-          { deferred },
+          { deferred, fork: newSharedRoundForkLedger() },
           { secretKind: 'fs_sentinel', value: secret },
         )
         for (const release of deferred) release()
@@ -255,7 +256,7 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
         const deferred: Array<() => void> = []
         watchRunSecret(
           { runId: session.run.id, planeCaptures: seam.v9PlaneCaptures },
-          { deferred },
+          { deferred, fork: newSharedRoundForkLedger() },
           { secretKind: 'fs_sentinel', value: 'remote-secret-value' },
         )
         assert.equal(deferred.length, 1)

@@ -34,6 +34,7 @@ import {
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { post } from './helpers/wire-veto-intake.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { sealedClaim } from './helpers/sealed-claim.ts'
 
 const A = requireCanonicalOrigin('http://app-a.localhost')
 const B = requireCanonicalOrigin('http://app-b.localhost')
@@ -123,7 +124,9 @@ describe('a protocol-state sub-oracle is its own contract', () => {
       const operationKey = 'POST /api/docs/:id/rotate'
       const operations = ledger.operations()
       assert.equal(operations.length, 1)
-      return operations.some(c => confirmationCovers(c, { origin: c.origin, operationKey }, lead))
+      return operations.some(c =>
+        confirmationCovers(c, { origin: c.origin, operationKey }, sealedClaim(lead)),
+      )
     }
     for (const check of CHECKS) assert.equal(covers('bola', check), false, check)
     assert.equal(covers('jwt_forgery', 'step_up_bypass'), false)

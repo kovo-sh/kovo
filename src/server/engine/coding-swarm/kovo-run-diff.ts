@@ -9,6 +9,7 @@ import type {
   ExploreScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from './seam-contracts.ts'
+import { oobCallbackAnomaliesOf } from './kovo-run-explore-sensors.ts'
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
@@ -114,13 +115,15 @@ export function foldExploreRound(o: {
     return o.outcome
   }
   const roundId = archive.runTag
+  const workerId = callerWorkerIdOf(o.input.caller, o.sessionWorkerId)
   const delta = o.ledger.foldExplore({
-    workerId: callerWorkerIdOf(o.input.caller, o.sessionWorkerId),
+    workerId,
     roundId,
     exchanges: o.outcome.exchanges,
     personaCount: o.personas.length,
     plane: archive.shared.dir,
   })
+  o.ledger.foldCallbacks(oobCallbackAnomaliesOf(o.outcome.sensors, { workerId, roundId }))
   const personas = [...new Set(o.outcome.exchanges.map(ex => ex.persona))]
   const roleOf = new Map(o.personas.map(p => [p.id, p.role]))
   const roleTags = [...new Set(personas.flatMap(p => roleOf.get(p) ?? []))]
