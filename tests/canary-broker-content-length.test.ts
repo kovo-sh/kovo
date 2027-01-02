@@ -95,7 +95,7 @@ test('a declared readback reply is served byte-exact with its own length; the br
   const canary = broker.issueReadbackToken(run, 'xxe-dtd', 'https://target.example')
   // Multi-byte UTF-8: Content-Length counts bytes, not UTF-16 code units.
   const bodyBytes = new TextEncoder().encode('<!ENTITY % é SYSTEM "http://x/">%é;')
-  const reply = { kind: 'declared', bodyBytes, contentType: 'application/xml-dtd' } as const
+  const reply = { kind: 'declared_plain', bodyBytes, contentType: 'application/xml-dtd' } as const
   assert.equal(broker.declareReadbackReply(canary.token, 'other-run', reply), false)
   const tooBig = { ...reply, bodyBytes: new Uint8Array(4097) }
   assert.equal(broker.declareReadbackReply(canary.token, run, tooBig), false)

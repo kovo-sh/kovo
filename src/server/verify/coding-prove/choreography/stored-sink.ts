@@ -18,6 +18,7 @@
  *     Beside a write no persona is bound to either, the visitor is no second principal: the write is replanted as a `low`
  *     persona, and that sub-round is judged on the visitor's view of the page the replant created.
  *   - `trigger_is_actor` / `oob_control_trigger_missing`: `retrigger_as` `principal_b` (the OOB host arms run it).
+ *   - `oob_internal_writer_privileged`: `replant_as` a lower persona, as above (the OOB host arms run it).
  *
  * Personas of the write's own tenant come first: another tenant's viewer or writer often cannot reach the stored
  * object at all. A later step runs only when the one before it was refused, silent or rejected; a confirmation, or a
@@ -34,6 +35,7 @@
 import { isErr, mapResult, type Result } from '../../../core/fx/result.ts'
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import { WS_EXCHANGE_METHOD } from '../../../core/http/request-method.ts'
+import type { OobWriterReject } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   browserPrincipalOf,
@@ -219,14 +221,19 @@ function tenantMatchedFirst(
   return personas.toSorted((a, b) => other(a) - other(b))
 }
 
+/** When a `low` replant account must be a proven other principal than the writer: before the send, or on its replay. */
+type ReplantDistinctness = 'attested' | 'on_replay'
+
 /**
  * The write's own tenant first; within a tenant tier `anon` (wire-attested credential-free), then distinct `low`
  * writers by ascending declared rank. A candidate the write would make touch another persona's seed is skipped. An
- * anonymous write has no principal to compare: every `low` account is distinct from it, and no `anon` one is.
+ * anonymous write has no principal to compare: every `low` account is distinct from it, and no `anon` one is. An account
+ * that sent nothing yet has no attested credential to compare: `on_replay` plans it, and its sender judges the replay.
  */
 function replantPlan(
   write: RecordedProveExchange,
   personas: readonly StoredSinkPersona[],
+  distinct: ReplantDistinctness,
 ): StoredSinkPlan {
   const order = (p: StoredSinkPersona): number =>
     p.privilege === 'anon' ? -1 : (p.rank ?? Number.MAX_SAFE_INTEGER)
@@ -234,7 +241,8 @@ function replantPlan(
   const isOtherWriter = (p: StoredSinkPersona): boolean =>
     anonymous
       ? p.privilege === 'low'
-      : p.privilege === 'anon' || (p.privilege === 'low' && p.distinctFromActor)
+      : p.privilege === 'anon' ||
+        (p.privilege === 'low' && (p.distinctFromActor || distinct === 'on_replay'))
   const writers = personas
     .filter(p => p.roundVisible && p.id !== write.actorPersona && isOtherWriter(p))
     .sort((a, b) => order(a) - order(b))
@@ -262,11 +270,12 @@ const rodeWebsocket = (write: RecordedProveExchange): boolean => write.method ==
 const guardedReplantPlan = (
   write: RecordedProveExchange,
   personas: readonly StoredSinkPersona[],
+  distinct: ReplantDistinctness,
 ): StoredSinkPlan => {
   if (rodeWebsocket(write)) return declined('write_not_http_replayable')
   return hasCallerAuthHeaders(write)
     ? declined('write_carries_caller_auth_headers')
-    : replantPlan(write, personas)
+    : replantPlan(write, personas, distinct)
 }
 
 /** The visitor is a second principal only beside a signed-in writer of declared low privilege. */
@@ -278,7 +287,7 @@ function visitorPlan(
   switch (view.kind) {
     case 'bare_beside_unbound_write':
       return isAnonymousWrite(write)
-        ? guardedReplantPlan(write, personas)
+        ? guardedReplantPlan(write, personas, 'attested')
         : declined('writer_not_low')
     case 'bare': {
       const writer = personas.find(p => p.id === write.actorPersona)
@@ -296,11 +305,15 @@ function visitorPlan(
 export const asksForPrincipalBTrigger = (code: string): boolean =>
   code === 'trigger_is_actor' || code === 'oob_control_trigger_missing'
 
+/** An outbound-callback rejection for nothing but the privilege of whoever chose the address. */
+export const asksForLowerPrivilegeWriter = (code: string): boolean =>
+  code === ('oob_internal_writer_privileged' satisfies OobWriterReject)
+
 /** The re-arm a reject code asks for on its surface, before the round's write is read. */
 type StoredSinkRearm =
   | { readonly kind: 'not_rearmable' }
   | { readonly kind: 'render_as' }
-  | { readonly kind: 'replant_as' }
+  | { readonly kind: 'replant_as'; readonly distinct: ReplantDistinctness }
   | { readonly kind: 'render_then_replant' }
   | { readonly kind: 'visitor'; readonly view: UncredentialedView }
   | { readonly kind: 'retrigger_as'; readonly triggers: readonly RecordedProveExchange[] }
@@ -315,12 +328,15 @@ function rearmOf(code: string, surface: StoredSinkSurface): StoredSinkRearm {
       if (sweepable && surface.probeSource === 'script_page') return { kind: 'render_as' }
       const { view } = surface
       if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared')
-        return { kind: view.kind === 'writer_self' ? 'render_then_replant' : 'replant_as' }
+        return view.kind === 'writer_self'
+          ? { kind: 'render_then_replant' }
+          : { kind: 'replant_as', distinct: 'attested' }
       return isViewerUnbound(code) && 'probeUrl' in view
         ? { kind: 'visitor', view }
         : { kind: 'not_rearmable' }
     }
     case 'oob':
+      if (asksForLowerPrivilegeWriter(code)) return { kind: 'replant_as', distinct: 'on_replay' }
       return asksForPrincipalBTrigger(code)
         ? { kind: 'retrigger_as', triggers: surface.triggers }
         : { kind: 'not_rearmable' }
@@ -355,9 +371,9 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
     case 'render_as':
       return renderPlan()
     case 'replant_as':
-      return guardedReplantPlan(write, personas)
+      return guardedReplantPlan(write, personas, rearm.distinct)
     case 'render_then_replant': {
-      const [render, replant] = [renderPlan(), guardedReplantPlan(write, personas)]
+      const [render, replant] = [renderPlan(), guardedReplantPlan(write, personas, 'attested')]
       if (render.kind === 'declined') return replant
       return replant.kind === 'declined'
         ? render
