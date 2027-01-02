@@ -233,13 +233,9 @@ const plainSegments = (path: string, nonce: string): string =>
     .map(segment => (segment.includes(nonce) ? 'plain' : segment))
     .join('/')
 
-/** The URL the probe opened as its clean control opens it: `plain` where the payload was, secrets redacted. */
-export function plainUrlOf(
-  probe: Pick<BrowserAttestationRecord, 'committedUrls' | 'attestationNonce'>,
-): string {
-  const { committedUrls, attestationNonce: nonce } = probe
-  if (!URL.canParse(committedUrls[0])) return '<same page>'
-  const { origin, pathname, search, hash } = new URL(committedUrls[0])
+/** `href` with `plain` where the payload holding `nonce` was; every other part stays as sent. */
+export function plainHrefOf(href: string, nonce: string): string {
+  const { origin, pathname, search, hash } = new URL(href)
   const query = search === '' ? '' : `?${plainPairs(search.slice(1), nonce)}`
   // A client route (`#/search?q=`) keeps its path and keys; any other fragment that held the payload is all payload.
   const at = hash.indexOf('?')
@@ -249,8 +245,16 @@ export function plainUrlOf(
     : hash.includes(nonce)
       ? '#plain'
       : hash
-  const url = `${origin}${plainSegments(pathname, nonce)}${query}${fragment}`
-  return redactSignedUrlQueryParams(redact(url))
+  return `${origin}${plainSegments(pathname, nonce)}${query}${fragment}`
+}
+
+/** The URL the probe opened as its clean control opens it ({@link plainHrefOf}), secrets redacted for a hint. */
+export function plainUrlOf(
+  probe: Pick<BrowserAttestationRecord, 'committedUrls' | 'attestationNonce'>,
+): string {
+  const { committedUrls, attestationNonce } = probe
+  if (!URL.canParse(committedUrls[0])) return '<same page>'
+  return redactSignedUrlQueryParams(redact(plainHrefOf(committedUrls[0], attestationNonce)))
 }
 
 function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRound): string {
@@ -650,7 +654,7 @@ type ObservedVisit =
  * is the value `url` holds where `rec`'s URL held `nonce` (the inert mint of a control, `nonce` itself on a plain
  * replay): a landing path echoing it is read back under `nonce`, so only that swap, never a redirect, is forgiven.
  */
-async function observedVisitOf(
+export async function observedVisitOf(
   rec: BrowserAttestationRecord,
   url: string,
   nonce: string,
