@@ -1,6 +1,7 @@
 /**
  * Provider secret-shape gate: fail a landing range whose ADDED lines carry a credential shape that GitHub push
- * protection rejects (Stripe live keys, GitHub tokens, AWS access key ids, Slack tokens, PEM private keys), so a
+ * protection rejects or a provider of ours issues (Stripe, GitHub, AWS, Slack, OpenRouter, Anthropic, OpenAI, Google,
+ * npm, Hugging Face, GitLab and Tailscale keys, PEM private keys), so a
  * fake literal bounces at the worker gate / pre-enqueue check instead of wedging `merge-batch-publish` pushes.
  *
  * A shape is a provider prefix plus a body length class over one character alphabet (never an English
@@ -9,21 +10,23 @@
  *
  *   node scripts/check-provider-secrets.mts [--base <ref>] [--head <ref>]
  *
- * Scans `merge-base(base, head)..head` (default `main..HEAD`): the branch's own added lines. Exit 0 clean,
- * 1 finding or unreadable range (fail closed), 2 usage.
+ * Scans every commit of `base..head` (default `main..HEAD`) through the one reader of commits (lib/public-push-commits.mts):
+ * its message, added lines and new paths. A later commit that deletes the key does not help: both are pushed. Exit 0
+ * clean, 1 finding or unreadable range (fail closed), 2 usage.
  */
 
-import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
+import { gitOutput, publicCommits } from './lib/public-push-commits.mts'
 
 /** worker-gate.sh static phase label (`static: <label>`); the pre-enqueue check renders the same phase. */
 export const PROVIDER_SECRET_LABEL = 'provider secret shapes (GitHub push protection)'
 
-type BodyClass = 'alnum' | 'upperAlnum' | 'word' | 'slack' | 'base64'
+type BodyClass = 'alnum' | 'upperAlnum' | 'word' | 'wordDash' | 'slack' | 'base64'
 const BODY_CHAR: Record<BodyClass, RegExp> = {
   alnum: /^[A-Za-z0-9]$/,
   upperAlnum: /^[A-Z0-9]$/,
   word: /^[A-Za-z0-9_]$/,
+  wordDash: /^[A-Za-z0-9_-]$/,
   slack: /^[A-Za-z0-9-]$/,
   base64: /^[A-Za-z0-9+/=]$/,
 }
@@ -76,6 +79,62 @@ const SECRET_SHAPES: readonly SecretShape[] = [
     min: 20,
     max: null,
   },
+  {
+    provider: 'openrouter-key',
+    prefixes: ['sk-or-v1-'],
+    body: 'alnum',
+    min: 64,
+    max: null,
+  },
+  {
+    provider: 'anthropic-key',
+    prefixes: ['sk-ant-'],
+    body: 'wordDash',
+    min: 80,
+    max: null,
+  },
+  {
+    provider: 'openai-key',
+    prefixes: ['sk-proj-', 'sk-svcacct-'],
+    body: 'wordDash',
+    min: 40,
+    max: null,
+  },
+  {
+    provider: 'google-api-key',
+    prefixes: ['AIzaSy'],
+    body: 'wordDash',
+    min: 33,
+    max: 33,
+  },
+  {
+    provider: 'npm-token',
+    prefixes: ['npm_'],
+    body: 'alnum',
+    min: 36,
+    max: 36,
+  },
+  {
+    provider: 'hugging-face-token',
+    prefixes: ['hf_'],
+    body: 'alnum',
+    min: 34,
+    max: null,
+  },
+  {
+    provider: 'gitlab-token',
+    prefixes: ['glpat-'],
+    body: 'wordDash',
+    min: 20,
+    max: null,
+  },
+  {
+    provider: 'tailscale-key',
+    prefixes: ['tskey-'],
+    body: 'wordDash',
+    min: 30,
+    max: null,
+  },
 ]
 /** PEM private-key armor: a header line followed by a base64 body line of at least this length. */
 const PEM_HEAD = '-----BEGIN '
@@ -83,11 +142,15 @@ const PEM_TAIL = 'PRIVATE KEY-----'
 const PEM_BODY_MIN = 40
 
 export interface ProviderSecretFinding {
+  commit: string
+  /** The file, or `(commit message)`; a file name that holds the key itself is withheld. */
   file: string
+  /** 0: the file name itself. */
   line: number
   provider: string
 }
 interface AddedLine {
+  commit: string
   file: string
   line: number
   text: string
@@ -128,42 +191,31 @@ function scanAddedLines(lines: readonly AddedLine[]): ProviderSecretFinding[] {
       next.line === added.line + 1 &&
       bodyRun(next.text.trim(), 0, 'base64') >= PEM_BODY_MIN
     if (isPemHeader(added.text) && pemBody) providers.push('pem-private-key')
-    return providers.map(provider => ({ file: added.file, line: added.line, provider }))
+    const { commit, file, line } = added
+    return providers.map(provider => ({ commit, file, line, provider }))
   })
 }
 
-/** Added lines (new-file line numbers) of a `git diff -U0` patch. */
-function addedLines(patch: string): AddedLine[] {
-  const out: AddedLine[] = []
-  let file: string | null = null
-  let line = 0
-  // `+++ <path>` is a header only between `diff --git` and the first hunk (an added `++ x` line is not).
-  let inHeader = false
-  for (const row of patch.split('\n')) {
-    if (row.startsWith('diff --git ')) {
-      inHeader = true
-      file = null
-    } else if (inHeader && row.startsWith('+++ ')) {
-      const path = row.slice(4)
-      file = path === '/dev/null' ? null : path.startsWith('b/') ? path.slice(2) : path
-    } else if (row.startsWith('@@ ')) {
-      inHeader = false
-      const plus = row.indexOf(' +')
-      line = Number.parseInt(row.slice(plus + 2), 10)
-    } else if (!inHeader && file !== null && row.startsWith('+')) {
-      out.push({ file, line, text: row.slice(1) })
-      line++
-    }
-  }
-  return out
+/** Places that are no file; both start with `(`. */
+const MESSAGE = '(commit message)'
+const WITHHELD = '(file name withheld)'
+
+/** Everything the commits of `base..head` make public, as lines: messages, new paths (line 0) and added lines. */
+function addedLines(cwd: string, base: string, head: string): AddedLine[] {
+  return publicCommits(cwd, base, head).flatMap(({ sha: commit, message, files }) => [
+    ...message.split('\n').map((text, i) => ({ commit, file: MESSAGE, line: i + 1, text })),
+    ...files.flatMap(({ path, created, added, lines }) => {
+      const file = lineProviders(path).length > 0 ? WITHHELD : path
+      const texts = added.toString().split('\n')
+      return [
+        ...(created ? [{ commit, file, line: 0, text: path }] : []),
+        ...lines.map((line, i) => ({ commit, file, line, text: texts[i]! })),
+      ]
+    }),
+  ])
 }
 
-const git = (cwd: string, args: string[]): { code: number; stdout: string } => {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 256 << 20 })
-  return { code: r.status ?? 1, stdout: r.stdout ?? '' }
-}
-
-/** Findings over the added lines of `merge-base(base, head)..head`; throws when the range is unreadable. */
+/** Findings in every commit of `base..head`; throws when the range is unreadable. */
 export function providerSecretFindings({
   cwd,
   base,
@@ -173,20 +225,18 @@ export function providerSecretFindings({
   base: string
   head: string
 }): ProviderSecretFinding[] {
-  const fork = git(cwd, ['merge-base', base, head])
-  if (fork.code !== 0) throw new Error(`no merge-base of ${base} and ${head}`)
-  const diffArgs = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-ext-diff']
-  const diff = git(cwd, [...diffArgs, '--no-renames', fork.stdout.trim(), head])
-  if (diff.code !== 0) throw new Error(`cannot diff ${head} against ${base}`)
-  return scanAddedLines(addedLines(diff.stdout))
+  if (gitOutput(cwd, ['merge-base', base, head]) === null)
+    throw new Error(`no merge-base of ${base} and ${head}`)
+  return scanAddedLines(addedLines(cwd, base, head))
 }
 
-/** `file:line provider=<id>`: the value itself is never rendered. */
+/** `file:line provider=<id> commit=<sha>`: the value itself is never rendered. */
 export const formatProviderSecretFinding = (f: ProviderSecretFinding): string =>
-  `${f.file}:${f.line} provider=${f.provider}`
+  `${f.file}:${f.line} provider=${f.provider} commit=${f.commit.slice(0, 12)}`
 
 const HINT =
-  'build provider-shaped fixtures at runtime (e.g. concatenate the prefix and body) so no literal lands'
+  'build provider-shaped fixtures at runtime (e.g. concatenate the prefix and body) and rewrite the commit that holds ' +
+  'the literal: every commit of a branch is pushed, so a later commit that deletes it is not enough'
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let values: { base: string; head: string }

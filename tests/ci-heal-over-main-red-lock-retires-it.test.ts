@@ -30,6 +30,7 @@ import { attemptRedRevert } from '../scripts/lib/merge-train-red-revert.mts'
 import { formatNoCommitsLine } from '../scripts/lib/no-commits-outcome.mts'
 import { markLanded } from '../scripts/lib/merge-train-settlement.mts'
 import { enqueueBranch } from '../scripts/lib/merge-train-queue-store.mts'
+import { PRIVATE_SOURCES } from './helpers/private-sources.ts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const SCRIPTS = join(import.meta.dirname, '..', 'scripts')
@@ -64,6 +65,7 @@ function setup(t: TestContext, healFile: string, checks: readonly string[] = [])
     KOVO_MERGE_LOCK_WAIT_SEC: '5',
     KOVO_MERGE_WARM_SLOTS: '0',
     KOVO_NO_REMOTE_SYNC: '1',
+    KOVO_PRIVATE_SOURCES: PRIVATE_SOURCES,
     KOVO_TSC_CACHE_FILE: join(state, 'seed.tsbuildinfo'),
   }
   const git = (...args: string[]) => {

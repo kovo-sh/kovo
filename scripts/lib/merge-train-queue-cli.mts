@@ -37,6 +37,7 @@ import { recordRepairEnqueueRefusal, repairBindingFor } from './merge-train-repa
 import { markLandedIn } from './merge-train-settlement.mts'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
 import { preEnqueueAskedAt, preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { runPublicPushEntry } from './public-push-entry.mts'
 
 /** CLI verbs that read / write the queue: run only on the merge-train host (merge-train-host.mts routeTrainCli). */
 const TRAIN_HOST_COMMANDS: ReadonlySet<string | undefined> = new Set([
@@ -154,6 +155,11 @@ async function enqueueHead(
     return (process.stderr.write(`merge-train: ${standing.line}\n`), 1)
   const rearm = rearmRefusal(current, sha, mainHead(repo), MAIN_MOVED_REARM) // enqueueBranch would no-op: say so
   if (rearm.kind === 'refused') return (process.stderr.write(`merge-train: ${rearm.line}\n`), 1)
+  // Private content never enters: it is refused before any check is placed, whatever flags the command has.
+  const guard = runPublicPushEntry({ repo, branch, sha }, process.env)
+  if (guard.kind === 'refused')
+    return (process.stderr.write(`merge-train: ${guard.line}\n`), guard.retryable ? 75 : 1)
+  log(guard.line)
   // A behavioural kernel change enqueues only with its pre-landing R3-05 review, before any pre-enqueue work.
   const kernelLane = runEnqueueKernelLane({ repo, branch, sha, env: process.env }, log)
   if (kernelLane.kind === 'refused')

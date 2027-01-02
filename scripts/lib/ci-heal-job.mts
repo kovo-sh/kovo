@@ -3,7 +3,7 @@
  * branch touched the kernel, then land it. scripts/lib/ci-heal-attempts.mts decides which job runs and when.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from '../pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from '../run-batch.mjs'
 import { EXIT, type HealPaths } from './ci-heal-args.mts'
@@ -30,7 +30,11 @@ import {
   inconclusive,
   verdictExits,
 } from './merge-infra-verdict.mts'
+import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
+import { recordPushRefusal } from './merge-batch-push-incident.mts'
 import { alreadyOnMainLine } from './no-commits-outcome.mts'
+import { type PushRefusal, pushPublic } from './public-push.mts'
+import { gitOutput } from './public-push-commits.mts'
 
 const DISPATCH_USAGE_EXIT_CODE = 2
 // Dispatch never ran a heal (quota-gated / no pool node / remote unreachable): defer, never burn an attempt.
@@ -230,13 +234,36 @@ export const mergeArgvFor = (tick: HealTick, branch: string, waiveLock: string):
   'auto',
   '--json',
 ]
-export const pushArgvFor = (tick: HealTick): string[] => [
-  '-C',
-  tick.root,
-  'push',
-  'origin',
-  tick.opts.branch,
-]
+
+type HealPush =
+  | { readonly kind: 'pushed' }
+  | { readonly kind: 'failed'; readonly timedOut: boolean; readonly reason: string }
+  | { readonly kind: 'refused'; readonly block: PushRefusal; readonly reason: string }
+
+/** Pushes the healed local branch to origin through the one guarded push (public-push.mts). */
+function pushHealed({ root, opts, remote, env, paths }: HealTick): HealPush {
+  const ref = `refs/heads/${opts.branch}^{commit}`
+  const sha = gitOutput(root, ['rev-parse', '--verify', '--quiet', ref])
+  if (sha === null)
+    return { kind: 'failed', timedOut: false, reason: `no local branch ${opts.branch}` }
+  let timedOut = false
+  const push = pushPublic({
+    ...{ repo: root, branch: opts.branch, sha, env, timeoutMs: LANDING_GIT_TIMEOUT_MS },
+    run: (cmd, args, { cwd }) => {
+      const r = remote(cmd, [...args], { cwd })
+      timedOut = Boolean(r.timedOut)
+      return { status: r.code, stdout: r.stdout, stderr: r.stderr }
+    },
+  })
+  if (push.kind === 'refused') {
+    const { block, reason } = push
+    recordPushRefusal(dirname(paths.lockFile), { reason: block, base: opts.branch, sha }, reason)
+    return { kind: 'refused', block, reason }
+  }
+  const { status, stderr } = push.result
+  if (status === 0) return { kind: 'pushed' }
+  return { kind: 'failed', timedOut, reason: (stderr ?? '').trim().split('\n').pop() ?? '' }
+}
 
 /** End the tick on a red lock no heal may waive (exit 3, ONE ledger row). */
 export function stopOnRedLock(
@@ -390,12 +417,13 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
       ? escalate('merge_rejected_verdict_flip')
       : null
   }
-  const p = remote('git', pushArgvFor(tick), { cwd: root })
-  if (p.code !== 0) {
-    job.finish('push_failed', {
-      timedOut: Boolean(p.timedOut),
-      reason: clip(redact(p.stderr.trim().split('\n').pop() ?? ''), 200),
-    })
+  const p = pushHealed(tick)
+  if (p.kind === 'refused') {
+    job.finish(p.block, { reason: p.reason })
+    return escalate(`${p.block}_after_local_merge`)
+  }
+  if (p.kind === 'failed') {
+    job.finish('push_failed', { timedOut: p.timedOut, reason: clip(redact(p.reason), 200) })
     return escalate(
       p.timedOut ? 'push_timed_out_after_local_merge' : 'push_failed_after_local_merge',
     )

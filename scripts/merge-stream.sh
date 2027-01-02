@@ -49,7 +49,7 @@
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
-#   --push                   After a PASS fast-forward of <base>: `git push origin <base>` (non-fatal warning
+#   --push                   After a PASS fast-forward of <base>: push <base> to origin through lib/public-push.mts (non-fatal warning
 #                            on failure; the local landing stands). Never on --dry-run or a failed gate.
 #   --sync-warm-farm         After a PASS fast-forward: `bash scripts/sync-warm-farm.sh --ref <base>` (blocking,
 #                            incremental bundle; offline host / sync failure = non-fatal warning)
@@ -1961,12 +1961,12 @@ post_landing_hooks() {
   (( AUTO_PUSH == 1 || AUTO_SYNC_FARM == 1 )) || return 0
   release_merge_lock  # BASE_REF already landed: never hold peers' merge lock across a push / ssh round-trip
   if (( AUTO_PUSH == 1 )); then
-    if git -C "$REPO_ROOT" push origin "$BASE_REF" >&2; then
+    if node "${SCRIPT_DIR}/lib/public-push-cli.mts" --repo "$REPO_ROOT" --branch "$BASE_REF" >&2; then
       HOOK_NOTES+=" push=ok"
     else
       rc=$?
       HOOK_NOTES+=" push=failed"
-      hook_warn "--push: git push origin ${BASE_REF} failed (rc=${rc}); '${BASE_REF}' landed locally — push manually"
+      hook_warn "--push: push of ${BASE_REF} to origin failed (rc=${rc}; 3 = refused, see above); '${BASE_REF}' landed locally — push manually"
     fi
   fi
   if (( AUTO_SYNC_FARM == 1 )); then

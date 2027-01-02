@@ -17,6 +17,9 @@
  *     FF_FAILED row that never spends a re-queue attempt, local <base> untouched), printed once as
  *     `LANDING_PUSH_BLOCKED reason=<class>`, ledgered for `merge-queue-daemon.mjs --status`, and every later
  *     landing of the run is refused the same way without a push. Local landings never stack up behind a refusing origin.
+ *     Every push goes through public-push.mts, which reads the new commits for private content first: a finding is the
+ *     incident `private_content` (content, like push protection), a check that could not run `push_guard_fault` (an
+ *     outage of this host, dated like a transport outage).
  *     Push protection is a verdict on one landing's content (`content_refused`), not on origin: merge-batch splits a
  *     refused group (bisect), and a landing made only of refused members still pushes behind the incident.
  *     A transport incident keeps the outage's start (`at` of its first transport refusal, never re-stamped by later
@@ -61,6 +64,8 @@ import {
   readLandingPushIncident,
   recordLandingPushIncident,
 } from './merge-batch-push-incident.mts'
+import { pushPublic } from './public-push.mts'
+import { gitOutput } from './public-push-commits.mts'
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -127,7 +132,9 @@ export interface PushIo {
  */
 export function pushLanding(repo: string, base: string, sha: string, io: PushIo): PushOutcome {
   const o = { cwd: repo, timeoutMs: io.timeoutMs }
-  const p = io.run('git', ['push', 'origin', `${sha}:refs/heads/${base}`], o)
+  const push = pushPublic({ ...o, repo, branch: base, sha, run: io.run, env: process.env })
+  if (push.kind === 'refused') return { kind: 'failed', reason: push.reason, block: push.block }
+  const p = push.result
   if (p.status === 0) return { kind: 'pushed' }
   const pushWhy = hookAbort(p, io.timeoutMs) ?? `rc=${p.status}: ${lastLine(p.stderr)}`
   const why = `git push origin ${base} ${pushWhy}`
@@ -195,6 +202,26 @@ export interface HookOutcome {
   sync?: 'ok' | 'offline' | 'failed'
 }
 
+/** Pushes the local <base> to origin; null: origin has it. */
+function catchUpPush(
+  { repo, base }: HookOpts,
+  run: RunHook,
+  timeoutMs: number,
+): { readonly block: PushBlockReason; readonly detail: string } | null {
+  const failed = `git push origin ${base} failed`
+  const sha = gitOutput(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${base}^{commit}`])
+  if (sha === null)
+    return { block: 'push_guard_fault', detail: `${failed}: no local branch ${base}` }
+  const push = pushPublic({ repo, branch: base, sha, run, timeoutMs, env: process.env })
+  if (push.kind === 'refused') return { block: push.block, detail: `${failed}: ${push.reason}` }
+  const p = push.result
+  if (p.status === 0) return null
+  const abort = hookAbort(p, timeoutMs)
+  const why = abort ? `(${abort})` : `(rc=${p.status}): ${lastLine(p.stderr)}`
+  const block = classifyPushFailure(`${p.stdout ?? ''}\n${p.stderr ?? ''}`)
+  return { block, detail: `${failed} ${why}` }
+}
+
 /**
  * Opt-in post-landing hooks (only after <base> fast-forwarded on a PASS gate; never on --dry-run). Both
  * are non-fatal — the landing already happened — so a rejected push or an offline warm-farm host
@@ -207,17 +234,10 @@ export function runPostLandingHooks(opts: HookOpts, deps: HookDeps = {}): HookOu
   const out: HookOutcome = {}
   if (opts.push) {
     const timeoutMs = deps.gitTimeoutMs ?? LANDING_GIT_TIMEOUT_MS
-    const p = run('git', ['push', 'origin', opts.base], { cwd: opts.repo, timeoutMs })
-    out.push = p.status === 0 ? 'ok' : 'failed'
-    const abort = hookAbort(p, timeoutMs)
-    const why = abort ? `(${abort})` : `(rc=${p.status}): ${lastLine(p.stderr)}`
-    const detail = `git push origin ${opts.base} failed ${why}`
-    if (p.status !== 0 && deps.onPushFailed)
-      deps.onPushFailed({
-        block: classifyPushFailure(`${p.stdout ?? ''}\n${p.stderr ?? ''}`),
-        detail,
-      })
-    else if (p.status !== 0) warn(`--push: ${detail}; landed locally — push manually`)
+    const failure = catchUpPush(opts, run, timeoutMs)
+    out.push = failure ? 'failed' : 'ok'
+    if (failure && deps.onPushFailed) deps.onPushFailed(failure)
+    else if (failure) warn(`--push: ${failure.detail}; landed locally — push manually`)
   }
   if (opts.syncWarmFarm) {
     const bin = process.env.KOVO_SYNC_WARM_FARM_BIN || join(SCRIPTS_DIR, 'sync-warm-farm.sh')
@@ -285,7 +305,9 @@ export type LandOutcome =
 export function pushFaultKind(reason: IncidentReason): FaultKind {
   switch (reason) {
     case 'push_protection':
+    case 'private_content':
       return 'push_protection'
+    case 'push_guard_fault':
     case 'non_fast_forward':
     case 'transport':
     case 'ledger_unreadable':
@@ -315,14 +337,14 @@ export function createLandingPublisher(io: PublisherIo) {
   /** An incident is on the ledger (carried in, or ledgered by this run): the next push that reaches origin clears it. */
   let ledgered = carried !== null
   /**
-   * A transport outage started at the first transport refusal of the outage: a carried transport incident of the same
-   * base (never re-stamped by a later run), else now. A carried incident of another reason (e.g. `push_protection`)
-   * never dates it.
+   * An outage (of the transport, or of the private-content check) started at its first refusal: a carried incident of
+   * the same reason and base (never re-stamped by a later run), else now. A carried incident of another reason (e.g.
+   * `push_protection`) never dates it.
    */
   const outageStart = (reason: PushBlockReason): string =>
-    reason === 'transport' &&
+    (reason === 'transport' || reason === 'push_guard_fault') &&
     carried &&
-    carried.reason === 'transport' &&
+    carried.reason === reason &&
     carried.base === io.base &&
     Number.isFinite(Date.parse(carried.at))
       ? carried.at

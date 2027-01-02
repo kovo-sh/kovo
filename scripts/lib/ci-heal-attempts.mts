@@ -18,7 +18,6 @@ import {
   dispatchFailure,
   healDispatchArgv,
   mergeArgvFor,
-  pushArgvFor,
   runHealJob,
   stopOnRedLock,
 } from './ci-heal-job.mts'
@@ -29,6 +28,9 @@ import { writeGeneratedBrief } from './log-redact.mts'
 
 /** Outcomes that hand a heal off (landed / on the train); `healHandoffFate` reads back whether it actually landed. */
 const HANDED_OFF: ReadonlySet<string> = new Set(['merged', 'enqueued'])
+/** What a shell runs for the push `runHealJob` does itself (public-push.mts). */
+const PUSH_CLI = 'scripts/lib/public-push-cli.mts'
+
 type SettledFix = Exclude<OwnedFix, { status: 'running' }>
 
 /** Spend the remaining heal attempts, then run the owned fix or escalate. Returns the tick's result. */
@@ -104,7 +106,7 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
           ? { enqueue: ['node', ...enqueueArgv(healBranch, '<head sha>', priority)] }
           : {
               merge: ['bash', ...mergeArgvFor(tick, healBranch, waiveLock)],
-              push: ['git', ...pushArgvFor(tick)],
+              push: ['node', PUSH_CLI, '--repo', tick.root, '--branch', opts.branch],
             }),
       }
       const result = {

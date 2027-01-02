@@ -38,6 +38,9 @@
  *   --interval <s>        `--daemon` fallback poll interval when no queue-file change arrives (default 60)
  *   --remote-gate <mode>  auto (default) | local. KOVO_MERGE_REMOTE_GATE is merge-stream.sh's own (it may name a host): never read here.
  *
+ * Environment: KOVO_PUSH_HOST=1 says that this host pushes to the public remote (lib/public-push-entry.mts): `enqueue`
+ * then refuses private content before any check. Every push is checked with or without it (lib/public-push.mts).
+ *
  * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY / YIELD_FAST_LANE (`--once`); 1 a cycle failed, `--drain` found the
  * consumer lock busy, or (`--once` only) a ticket failed; `--drain` settles failed tickets and still exits 0;
  * 2 usage error.
@@ -56,6 +59,7 @@ import { queueStandingConsumerPath } from './lib/merge-train-dag-train.mts'
 import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { resolveBatchPush } from './lib/merge-batch-ticket-landing.mts'
 import { trainPush } from './lib/merge-train-git-facts.mts'
+import { pushHostWarning } from './lib/public-push-entry.mts'
 import { queuePath, readQueue } from './lib/merge-train-queue-store.mts'
 import { runRollingTrain } from './lib/merge-train-queue.mjs'
 import { acquireConsumerFlock, consumerFlockPath, yieldFastLaneLine } from './lib/merge-train-consumer-flock.mts'
@@ -362,6 +366,8 @@ export async function main(argv, stdout = (text) => process.stdout.write(text)) 
     log(formatMergeLogClockLine(Date.now())) // dates this pass's lines in an appended docs-lane log
     return runFastLane(opts.branches, defaultFastLaneDeps(opts, io))
   }
+  const unguardedEntry = trainPush(opts) ? pushHostWarning(process.env) : null
+  if (unguardedEntry) log(unguardedEntry)
   const revertIo = { lockFile: p.redLock, stateDir: p.dir, queueFile: queuePath(), env: process.env, log,
     acquireLock: () => {
       const acquired = acquireConsumerFlock(p.queueLock, p.redLock)
