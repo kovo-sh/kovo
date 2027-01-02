@@ -168,7 +168,7 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
       'browser-signin': bool, 'signin-code': str, 'key-prompt': bool,
       'skip-model-key': bool, 'model-key': bool, 'found-key': str, 'model-provider': str, 'model-region': str,
       'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
-      runtime: str, full: bool,
+      runtime: str, full: bool, force: bool,
     },
     // `npx @kovo-sh/cli setup` installs Kovo first.
     movesServer: () => true,
@@ -196,6 +196,8 @@ On Windows, use --restart-now or --restart-later when Kovo asks about restarting
 On Linux, Kovo runs in its own small VM (no password needed). Use --runtime native to use Docker on this
 machine instead (Kovo also falls back to it when this user cannot use KVM), or --runtime vm to switch back.
 Use --reset to clear setup progress and start the steps again.
+After an update, setup replaces the older server. While a scan is at work there, it asks first, and goes on once the scan is over
+(\`kovo wait <run-id>\`); --force does not wait, and interrupts the scan. A scan that only waits for you is kept.
 Kovo stays in the Docker it was set up in, whatever other Docker runs later. To move it to another one, run
 \`kovo down\`, start that Docker (or, for Kovo's own sandbox, quit the others), then \`kovo setup --reset\`. On Linux:
   to the Docker of this computer: \`kovo down\`, \`sudo systemctl start docker\`, \`kovo setup --reset --runtime native\`

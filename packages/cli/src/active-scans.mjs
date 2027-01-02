@@ -2,7 +2,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection, RpcError } from './rpc.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
-import { databaseWork } from './server-refusal.mjs'
+import { databaseWork, isStillStarting } from './server-refusal.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { isScanAtWork } from './scan-record.mjs'
 import {
@@ -10,7 +10,7 @@ import {
 } from './stack-engine.mjs'
 import { stackServer } from './stack-owner.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { assertNever, CliError, isNonTerminalRunStatus, isQuestion } from './util.mjs'
+import { assertNever, CliError, isNonTerminalRunStatus, isQuestion, readState, stackConnection } from './util.mjs'
 
 /**
  * @typedef {{ id: string, status: string, work: 'under_way' | 'none' | 'untold' }} OpenRun `work`: what a restart of the server cuts off.
@@ -106,13 +106,24 @@ export async function whyServerOff(ctx, config) {
   return isOff(look, health) ? dockerSays(look) : null
 }
 
+/** The session in the container of the local stack; undefined: nobody could read it. @param {StackConfig} config */
+async function containerSession(ctx, config) {
+  try {
+    return await readContainerSessionToken(ctx, config)
+  } catch (error) {
+    if (isQuestion(error)) throw error
+    return undefined
+  }
+}
+
 /**
  * Which scans has the server not finished (running, queued, waiting, paused, budget-paused)? None when it surely does not run; any
  * other server is asked, however its `/health` is. An insecure or malformed session.json throws, as everywhere else in the CLI.
- * Session: KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
+ * Session: `session` > KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
+ * @param {object} ctx @param {StackConfig} config @param {{ url?: string }} [flags] @param {string} [session]
  * @returns {Promise<ScansSeen>}
  */
-export async function detectActiveScans(ctx, config, flags = {}) {
+export async function detectActiveScans(ctx, config, flags = {}, session) {
   let conn
   try {
     conn = flags.url ? { url: normalizeServerUrl(flags.url), origin: normalizeServerUrl(flags.url) } : { url: config.url, origin: config.origin }
@@ -122,15 +133,8 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   const health = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
   const look = speaks(health) ? null : await lookAtServer(ctx, config)
   if (look !== null && isOff(look, health)) return NO_SCANS
-  let token = resolveConnection(ctx, { url: conn.url, home: config.home }).token
-  if (!token && !flags.url) {
-    try {
-      token = await readContainerSessionToken(ctx, config)
-    } catch (error) {
-      if (isQuestion(error)) throw error
-      token = undefined
-    }
-  }
+  let token = session ?? resolveConnection(ctx, { url: conn.url, home: config.home }).token
+  if (!token && !flags.url) token = await containerSession(ctx, config)
   const scans = !token && health.status === 0
     ? notChecked(`Kovo does not answer at ${conn.url}: ${health.error}`)
     : await listActiveScans(ctx, conn, token)
@@ -138,14 +142,20 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   if (scans.checked) return scans
   // Another program can answer at the address of a server that does not run.
   if (health.ok && (await lookAtServer(ctx, config)).kind === 'off') return NO_SCANS
-  return look === null || scans.wantsSignIn ? scans : { ...scans, docker: dockerSays(look) }
+  if (scans.wantsSignIn) return scans
+  const isElsewhere = !speaks(health) && (health.status !== 0 || HUNG_UP.includes(health.error))
+  return { ...scans, look, isCutOff: isElsewhere || look?.kind === 'unknown' }
 }
+
+/** Nobody takes the connection, or what takes it only forwards it. */
+const HUNG_UP = ['ECONNREFUSED', 'ECONNRESET']
 
 /**
  * @typedef {{ checked: true, active: OpenRun[] }
- *   | { checked: false, reason: string, wantsSignIn: boolean, docker: string | null, active: [] }} ScansSeen
+ *   | { checked: false, reason: string, wantsSignIn: boolean, look: ServerLook | null, isCutOff: boolean, active: [] }} ScansSeen
  *   `checked: false`: nobody could say, so a scan may run; `reason`: a clause without its period; `wantsSignIn`: the server answers, and
- *   a sign-in is what it lacks; `docker`: what Docker says about a server that does not answer, as a sentence
+ *   a sign-in is what it lacks; `look`: what Docker says about a server that does not answer; `isCutOff`: a start of Kovo can bring back
+ *   what this lacked: the session in the container, the port of the dashboard, or Docker. Else the server itself gives no answer
  */
 
 /**
@@ -160,7 +170,9 @@ const NO_SCANS = { checked: true, active: [] }
 const clause = error => redactText(error?.message ?? error, { max: 200 }).replace(/\.$/, '')
 
 /** @param {any} error @returns {ScansSeen} */
-const notChecked = (error, wantsSignIn = false) => ({ checked: false, reason: clause(error), wantsSignIn, docker: null, active: [] })
+const notChecked = (error, wantsSignIn = false) => ({
+  ...{ checked: false, reason: clause(error), wantsSignIn, look: null, isCutOff: wantsSignIn, active: [] },
+})
 
 /**
  * The scans that have not finished, from a server that may run.
@@ -176,7 +188,13 @@ export async function listActiveScans(ctx, conn, token) {
 }
 
 /** Nobody could say whether a scan runs, so the command did nothing. */
-export class UncheckedScansError extends CliError {}
+export class UncheckedScansError extends CliError {
+  /** @param {string} message @param {object} options @param {Extract<ScansSeen, { checked: false }>} seen */
+  constructor(message, options, { isCutOff }) {
+    super(message, options)
+    this.isCutOff = isCutOff
+  }
+}
 
 /** The command that goes on with a scan that waits for a person. @param {OpenRun} run @returns {string[]} */
 function goOnWith({ id, status }) {
@@ -193,11 +211,15 @@ function goOnWith({ id, status }) {
   }
 }
 
+/** `kovo wait` ends at once for the last work of a scan that is paused or over. @param {OpenRun} run */
+const canWaitFor = ({ status }) => status === 'running' || status === 'waiting'
+
 /** Why this scan stops the command, and how that ends. @param {OpenRun} run @param {(args: string[]) => string} line */
-function whyInTheWay({ id, status, work }, line) {
+function whyInTheWay(run, line) {
+  const { id, work } = run
   switch (work) {
     case 'under_way':
-      return status === 'running' || status === 'waiting'
+      return canWaitFor(run)
         ? `Wait for ${id} with ${line(['wait', id])}.`
         : `The last work of ${id} ends by itself: try again in a moment.`
     case 'untold':
@@ -207,6 +229,88 @@ function whyInTheWay({ id, status, work }, line) {
     default:
       return assertNever(work, 'work of a scan')
   }
+}
+
+/**
+ * What the server says about its scans now. @param {object} ctx @param {StackConfig} config @param {{ url?: string }} flags
+ * @param {(run: OpenRun) => boolean} isKept whether the command leaves this scan as it is @param {string} [session]
+ * @returns {Promise<{ scans: ScansSeen, kept: OpenRun[] }>} `scans`: without those that are `kept`
+ */
+async function sortScans(ctx, config, flags, isKept, session) {
+  const seen = await detectActiveScans(ctx, config, flags, session)
+  if (!seen.checked) return { scans: seen, kept: [] }
+  // A `kovo scan` that has made its run approves the scope itself, in a moment.
+  const isStarting = (/** @type {OpenRun} */ { id, status }) => status === 'waiting' && isScanAtWork(config.home, id)
+  const runs = seen.active.map(run => (isStarting(run) ? { ...run, work: /** @type {const} */ ('under_way') } : run))
+  return { scans: { ...seen, active: runs.filter(run => !isKept(run)) }, kept: runs.filter(isKept) }
+}
+
+/** A command for the server of this call. @returns {(args: string[]) => string} */
+const commandFor = (ctx, flags) => args => kovoCommand([
+  ...args, ...['dir', 'url'].flatMap(name => (flags[name] ? [`--${name}`, flags[name]] : [])), ...(flags.json ? ['--json'] : []),
+], ctx)
+
+/** {@link commandFor} as a sentence names it. @returns {(args: string[]) => string} */
+const lineFor = (ctx, flags) => args => `\`${commandFor(ctx, flags)(args)}\``
+
+const named = (/** @type {OpenRun} */ { id, status }) => `${id} (${status})`
+
+/** What the answer says of the scans that stay. @param {OpenRun[]} kept @param {(args: string[]) => string} line */
+function keptNews(kept, line) {
+  const ways = kept.map(run => `${named(run)} with ${line(goOnWith(run))}`).join(', ')
+  return ways ? [{ code: 'scans_kept', message: `Kovo keeps each scan that only waits: go on afterwards with ${ways}.` }] : []
+}
+
+/** Is the server still changing its database? No scan runs before that is over. @param {StackConfig} config */
+const changesDatabase = async (ctx, config) => ['at_work', 'tries_again'].includes((await databaseWork(ctx, config)).kind)
+
+/**
+ * Does Docker show that a server which did not name its scans has none to cut off? It has no container that runs, and then another program
+ * answers at its address; or the server is still at its start. Any other one that runs may have a scan, as for `kovo upgrade`. When
+ * Docker does not answer either, the start brings that back first, and then it looks again.
+ * @param {StackConfig} config @param {Extract<ScansSeen, { checked: false }>} seen
+ */
+async function hasNoScan(ctx, config, seen) {
+  if ((await lookAtServer(ctx, config)).kind !== 'up') return true
+  return (await changesDatabase(ctx, config)) || (seen.look !== null && (await isStillStarting(ctx, config)))
+}
+
+/**
+ * Before a start of Kovo puts a new server in the place of the one that runs: ask the user when that would cut off a scan, unless
+ * `--force`. It asks as {@link refuseWhileScanning}, but a paused scan of an older server, which does not say whether its last work is
+ * over, is kept: after a restart of the computer every scan is paused. The session in its container is the one that holds.
+ * @param {object} ctx @param {StackConfig} config @param {{ dir?: string, json?: boolean, force?: boolean }} flags
+ * @param {StartLines} lines @returns {Promise<import('./lab-news.mjs').LabNews[]>} what the answer says of the scans that stay
+ * @typedef {{ again: string, now: string }} StartLines `again`: the command that goes on once the scan is over; `now`: the one that does
+ *   not wait for that, and ends the scan
+ */
+export async function askBeforeNewServer(ctx, config, flags, { again, now }) {
+  const { bind, port } = readState(config.home)
+  // The new server can get another address than the one that runs.
+  const running = port ? { ...config, bind, port, ...stackConnection({ bind, port }) } : config
+  const { scans, kept } = await sortScans(ctx, running, {}, run => run.work !== 'under_way', await containerSession(ctx, running))
+  const line = lineFor(ctx, flags)
+  const isFree = scans.checked ? scans.active.length === 0 : await hasNoScan(ctx, config, scans)
+  if (isFree || flags.force) return keptNews(kept, line)
+  const ids = scans.active.map(({ id }) => id)
+  const [why, how] = scans.checked
+    ? [`a scan is at work on it (${ids.join(', ')})`, scans.active.map(run => whyInTheWay(run, line)).join(' ')]
+    : [`it could not check whether a scan is at work on it (${scans.reason})`,
+        scans.wantsSignIn ? `Sign in with ${line(['login'])}.` : `${scans.look === null ? '' : `${dockerSays(scans.look)} `}Wait a moment.`]
+  const waits = scans.active.filter(canWaitFor)
+    .map(({ id }) => ({ code: 'next_step', message: `Wait until ${id} is over`, command: commandFor(ctx, flags)(['wait', id]) }))
+  const message = `Kovo left its server as it is, because ${why}. ${how} Then \`${again}\` goes on. ` +
+    `To go on at once, which ends a scan at work: \`${now}\`.`
+  /** @type {{ status: 'needs_human', remediation: { code: string, message: string, command: string }[] }} */
+  const asks = {
+    status: 'needs_human',
+    remediation: [
+      ...waits,
+      { code: 'next_step', message: 'Then go on', command: again },
+      { code: 'next_step', message: 'Only to end the scan: go on at once', command: now },
+    ],
+  }
+  throw scans.checked ? new CliError(message, asks) : new UncheckedScansError(message, asks, scans)
 }
 
 /**
@@ -220,18 +324,9 @@ function whyInTheWay({ id, status, work }, line) {
  * @returns {Promise<ScansRefused>}
  */
 export async function refuseWhileScanning(ctx, config, flags, { verb, doing, does, keeps, say }, earlier = null) {
-  const now = await detectActiveScans(ctx, config, flags)
-  if (earlier?.checked && !now.checked) return earlier
-  // A `kovo scan` that has made its run approves the scope itself, in a moment.
-  const isStarting = (/** @type {OpenRun} */ { id, status }) => status === 'waiting' && isScanAtWork(config.home, id)
-  const seen = now.checked
-    ? { ...now, active: now.active.map(run => (isStarting(run) ? { ...run, work: /** @type {const} */ ('under_way') } : run)) }
-    : now
-  const isKept = (/** @type {OpenRun} */ run) => keeps && run.work === 'none'
-  const scans = seen.checked ? { ...seen, active: seen.active.filter(run => !isKept(run)) } : seen
-  const here = [...['dir', 'url'].flatMap(name => (flags[name] ? [`--${name}`, flags[name]] : [])), ...(flags.json ? ['--json'] : [])]
-  const line = (/** @type {string[]} */ args) => `\`${kovoCommand([...args, ...here], ctx)}\``
-  const named = (/** @type {OpenRun} */ { id, status }) => `${id} (${status})`
+  const { scans, kept } = await sortScans(ctx, config, flags, run => keeps && run.work === 'none')
+  if (earlier?.checked && !scans.checked) return earlier
+  const line = lineFor(ctx, flags)
   if (scans.active.length) {
     if (!flags.force) {
       const what = scans.active.some(run => run.work !== 'none')
@@ -244,19 +339,16 @@ export async function refuseWhileScanning(ctx, config, flags, { verb, doing, doe
     }
     say(`[kovo] --force: ${doing} with ${scans.active.length} active scan(s); they will be interrupted.`)
   } else if (!scans.checked) {
-    const { kind } = await databaseWork(ctx, config)
-    if (kind === 'at_work' || kind === 'tries_again') return { checked: true, active: [], kept: [] }
+    if (await changesDatabase(ctx, config)) return { checked: true, active: [], kept: [] }
     if (!flags.force) {
       const fix = scans.wantsSignIn
         ? 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check'
-        : `${scans.docker === null ? '' : `${scans.docker} `}Run the same command again in a moment`
+        : `${scans.look === null ? '' : `${dockerSays(scans.look)} `}Run the same command again in a moment`
       throw new UncheckedScansError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
         hint: `${fix}, or re-run with --force to ${verb} anyway.`,
-      })
+      }, scans)
     }
     say(`[kovo] --force: ${doing} without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
   }
-  const ways = seen.active.filter(isKept).map(run => `${named(run)} with ${line(goOnWith(run))}`).join(', ')
-  const kept = ways ? [{ code: 'scans_kept', message: `Kovo keeps each scan that only waits: go on afterwards with ${ways}.` }] : []
-  return { ...scans, kept }
+  return { ...scans, kept: keptNews(kept, line) }
 }

@@ -17,6 +17,7 @@ import { redactText } from '../packages/cli/src/fix-prompt.mjs'
 import { egressOverride } from '../packages/cli/src/lab-egress.mjs'
 import { signInReports } from '../packages/cli/src/lab-idp.mjs'
 import { cmdPersonaTest } from '../packages/cli/src/persona.mjs'
+import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { restartServer, readState, writeState } from '../packages/cli/src/stack.mjs'
@@ -24,6 +25,7 @@ import { cmdUp } from '../packages/cli/src/stack-up.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { parseInstallMetadata } from '../packages/cli/src/version.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
+import { serverWith } from './helpers/silent-kovo.mjs'
 
 const REPOSITORY = 'ghcr.io/kovo-sh/kovo'
 const OLD_TAG = 'sha-aaaaaaa'
@@ -48,6 +50,8 @@ function tempHome(t) {
 function reinstalled(t, env = {}) {
   const home = tempHome(t)
   writeState(home, { tag: OLD_TAG })
+  const url = 'http://127.0.0.1:8000'
+  writeSession(home, { url, origin: url, token: 'a'.repeat(64) })
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   const runner = async (_command, args) => {
     if (args[0] === 'version')
@@ -73,7 +77,7 @@ function reinstalled(t, env = {}) {
       stdout: text => (stdout += text),
       stderr: () => {},
     }),
-    request: async () => ({ status: 200, headers: {}, text: 'ok' }),
+    request: serverWith(() => ({ openRuns: [] })),
     installSource: () => install,
   }
   return { home, ctx, envelope: () => JSON.parse(stdout) }
