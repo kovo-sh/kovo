@@ -24,7 +24,7 @@
  *   7. (subtracted: a cookie name the anonymous response mints is no veto of its own; it joins rule 8's session):
  *      a fresh pair `Set-Cookie` serves to an anonymous-session PROBE counts as minted for LATER exchanges (rule 3), so
  *      its rule-8 witness continues the anonymous session instead of tainting it (rule 5);
- *   8. post-probe witness (`sessionStaysAnonymous`), required of every probe that sends or is served a cookie (a
+ *   8. post-probe witness (`anonymousSessionMisses`), required of every probe that sends or is served a cookie (a
  *      sign-in or pending-signup the lifecycle rule cannot name may elevate the session, rotated, in place or by a
  *      freshly minted cookie name): the post-probe session is every pair the probe sent, overwritten or extended by
  *      every non-empty pair its response sets (an empty / deleting or unparseable `Set-Cookie` fails closed); the FIRST later exchange
@@ -83,6 +83,7 @@ import {
   type CookieView,
   type HostMirror,
 } from './missing-authentication-cookie-plane.ts'
+import type { AnonSessionMiss } from './missing-authentication-session-miss.ts'
 
 export { originKeyOf }
 
@@ -154,12 +155,15 @@ export interface AnonymousCarriers {
   readonly synchronizerKeys: (e: Entry) => ReadonlySet<string>
   /** ABN R6: the lower-cased header `hostMirrorHeader` proves a copy of one non-vault jar cookie of `e`, else null. */
   readonly mirrorHeader: (e: Entry) => string | null
-  /** Rule 8 against the sibling `guard`; `authenticated2xx` = a wire-authenticated, non-soft-denied 2xx exchange. */
-  readonly sessionStaysAnonymous: (
+  /**
+   * Rule 8 against the sibling `guard`; `authenticated2xx` = a wire-authenticated, non-soft-denied 2xx exchange. The
+   * session is witnessed still anonymous iff nothing is missing (`[]`); else the first miss on each side of `e`.
+   */
+  readonly anonymousSessionMisses: (
     e: Entry,
     guard: Entry,
     authenticated2xx: (a: Entry) => boolean,
-  ) => boolean
+  ) => readonly AnonSessionMiss[]
 }
 
 const NONE: ReadonlySet<string> = new Set()
@@ -521,15 +525,16 @@ export function anonymousCarriers(
     isIssuer: e => final.anon.has(e) && c.issuer[entries.indexOf(e)] === true,
     synchronizerKeys: e => final.sync.get(e) ?? NONE,
     mirrorHeader: e => mirrorOf(e)?.header ?? null,
-    sessionStaysAnonymous: (e, guard, authenticated2xx) => {
+    anonymousSessionMisses: (e, guard, authenticated2xx) => {
       // ABN R7: the session reads on the probe's one cookie plane (plaintext pairs, else custody HMAC atoms).
       const at = entries.indexOf(e),
         view = c.views[at],
         sent = view?.pairs ?? [],
         set = view ? issuedCookies(e, view.kind) : null
       const session = new Map(sent)
-      if (!final.anon.has(e) || at < 0 || !view || !set || session.size !== sent.length)
-        return false
+      if (!final.anon.has(e) || at < 0 || !view || session.size !== sent.length)
+        return ['probe_session_unproven']
+      if (!set) return ['probe_set_cookie_unreadable']
       // A freshly minted name joins the session: the witness must then carry it, and its 401 judge it too.
       for (const [n, v] of set) session.set(n, v)
       // ABN R6: only a name the probe sent and did not re-set may back a host-mirrored anti-forgery header.
@@ -561,19 +566,23 @@ export function anonymousCarriers(
             (c.issuer[born + 1 + k] === true && final.anon.has(x)) ||
             rules.sameTarget(x, e),
         )
-      return (
-        !!w &&
-        !!pairs &&
-        born >= 0 &&
-        bornQuiet &&
-        entries.slice(at + 1, wAt).every(x => settledRead(x, prior, same)) &&
-        pairs.length === session.size &&
-        new Set(pairs.map(([n]) => n)).size === pairs.length &&
-        pairs.every(([n, v]) => session.get(n) === v) &&
-        bare(w) &&
-        rules.witnessOutcome(w) === 'unauthenticated' &&
-        sameRequest(w, guard, same) &&
-        entries.some(
+      const before: readonly AnonSessionMiss[] =
+        born < 0 ? ['no_prior_issuer'] : bornQuiet ? [] : ['issuer_window_not_quiet']
+      const after = (): readonly AnonSessionMiss[] => {
+        if (!w) return ['no_post_probe_replay']
+        // `prior` ends at the first issuer: without one (refused by `before`) this window cannot be judged.
+        if (born >= 0 && !entries.slice(at + 1, wAt).every(x => settledRead(x, prior, same)))
+          return ['post_probe_window_not_quiet']
+        if (!sameRequest(w, guard, same)) return ['replay_request_mismatch']
+        const exactSession =
+          !!pairs &&
+          pairs.length === session.size &&
+          new Set(pairs.map(([n]) => n)).size === pairs.length &&
+          pairs.every(([n, v]) => session.get(n) === v)
+        if (!exactSession) return ['cookie_set_mismatch']
+        if (!bare(w)) return ['replay_not_bare']
+        if (rules.witnessOutcome(w) !== 'unauthenticated') return ['replay_not_denied']
+        const authedTwin = entries.some(
           a =>
             a !== w &&
             sameRequest(a, w, same) &&
@@ -582,7 +591,9 @@ export function anonymousCarriers(
             binderBodyWithin(a, w, rules) &&
             authenticated2xx(a),
         )
-      )
+        return authedTwin ? [] : ['authed_twin_missing']
+      }
+      return [...before, ...after()]
     },
   }
 }

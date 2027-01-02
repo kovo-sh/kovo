@@ -36,7 +36,7 @@ const NO_SESSION = {
   isIssuer: () => false,
   synchronizerKeys: () => new Set<string>(),
   mirrorHeader: () => null,
-  sessionStaysAnonymous: () => false,
+  anonymousSessionMisses: () => ['probe_session_unproven'] as const,
 }
 const step = (o: Partial<ImpactStep>): ImpactStep => ({
   id: 'x',
