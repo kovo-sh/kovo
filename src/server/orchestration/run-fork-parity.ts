@@ -25,6 +25,7 @@ import { readCompleteBrokerBody } from '../boundary/transport/broker-response-cu
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../boundary/transport/persona-auth-custody.ts'
 import { untilAborted } from '../core/async/until-aborted.ts'
 import { headerCI } from '../core/http/header-read.ts'
+import { type BrokerAssignmentId, runSessionAssignment } from '../core/ids/broker-assignment.ts'
 import { egressUniverseOf, exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import type { HostExchangeKind } from '../core/ids/host-exchange-kind.ts'
 import { requireCanonicalOrigin } from '../core/ports/floor-and-load.ts'
@@ -79,7 +80,7 @@ export function parityPagesOf(
 
 /** Which universe answered a read, and that no scan step asked for it. */
 export interface ParityAttribution {
-  readonly workerId: string
+  readonly workerId: BrokerAssignmentId
   readonly forkId: string
   readonly exchangeKind: HostExchangeKind
 }
@@ -146,7 +147,7 @@ function brokerAsk(run: ParityRun, dial: RuntimeForkDial, signal: AbortSignal): 
         signal,
       )
       run.record(answer, {
-        ...{ workerId: assignmentId, exchangeKind: 'host_fork_parity' },
+        ...{ workerId: runSessionAssignment(assignmentId), exchangeKind: 'host_fork_parity' },
         forkId: exchangeUniverseIdOf(egressUniverseOf(universe === 'live' ? null : dial)),
       })
       const isRedirect = answer.status >= 300 && answer.status < 400

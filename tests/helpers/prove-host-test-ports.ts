@@ -4,6 +4,7 @@
  * `unavailable` role-denial ledger / rendered browser / WebSocket ports (a test binds one by overriding the field), and
  * a fresh in-memory origin quiesce barrier (proof rounds hold real exclusive leases on it).
  */
+import { runSessionAssignment } from '../../src/server/core/ids/broker-assignment.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createHash } from 'node:crypto'
 import { BrokerWireAuthCustody } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
@@ -87,7 +88,7 @@ export function barrierQuiescePort(
     snapshot: leaseToken => barrier.snapshotLease(leaseToken),
     holdDeadline: leaseToken => barrier.holdDeadlineMs(leaseToken),
     renewHold: leaseToken => barrier.renewHold(leaseToken),
-    assignmentOf: () => workerId,
+    assignmentOf: () => runSessionAssignment(workerId),
   }
 }
 

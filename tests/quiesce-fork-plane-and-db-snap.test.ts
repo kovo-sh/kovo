@@ -16,9 +16,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
+import { runSessionAssignment } from '../src/server/core/ids/broker-assignment.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport, type V9QuiesceHold } from '../src/server/engine/live-egress.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import {
@@ -97,7 +98,7 @@ async function harness(t: TestContext, gate: number) {
     method: 'GET' | 'POST',
     path: string,
     fork: number | null,
-    quiesce?: { readonly workerId: string; readonly leaseToken: string },
+    quiesce?: V9QuiesceHold,
   ): Promise<RecordedProveExchange> => {
     const res = await transport({
       ...{ origin, method, path, headers: {} },
@@ -124,7 +125,7 @@ async function harness(t: TestContext, gate: number) {
         snapshot: token => broker.snapshotQuiesceLease(runId, token),
         holdDeadline: token => broker.quiesceHoldDeadline(runId, token),
         renewHold: token => broker.renewQuiesceHold(runId, token),
-        assignmentOf: () => name,
+        assignmentOf: () => runSessionAssignment(name),
       },
     })
     const signal = AbortSignal.timeout(5_000)
@@ -133,7 +134,7 @@ async function harness(t: TestContext, gate: number) {
     const admit = async () => {
       const a = await roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP, dialOf(fork))
       assert.ok(a.kind === 'round_lease')
-      return { workerId: name, leaseToken: a.leaseToken }
+      return { assignmentId: runSessionAssignment(name), leaseToken: a.leaseToken }
     }
     const windowOf = (own: readonly RecordedProveExchange[]) => {
       const scope = roundQuiesceScopeOf(core, name, 'none')

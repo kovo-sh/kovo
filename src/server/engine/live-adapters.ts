@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { tryRecordEvent } from '../core/fx/try-store.ts'
+import { runSessionAssignment } from '../core/ids/broker-assignment.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
@@ -352,7 +353,10 @@ export function buildV9LiveSeam(
         assignmentId: assignment.id,
         exchange,
         secrets,
-        attribution: { workerId: assignment.id, ...(forkId !== undefined ? { forkId } : {}) },
+        attribution: {
+          workerId: runSessionAssignment(assignment.id),
+          ...(forkId !== undefined ? { forkId } : {}),
+        },
       }).id,
     chargeUnrecorded: () => host.storage.chargeRequest(run.id, assignment.id),
   })
