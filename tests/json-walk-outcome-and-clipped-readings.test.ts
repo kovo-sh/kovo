@@ -20,6 +20,13 @@ import { sameOperationOutsiderDenied } from '../src/server/verify/coding-prove/s
 const nested = (depth: number, leaf: object): object =>
   depth === 0 ? leaf : { d: nested(depth - 1, leaf) }
 
+/** 65 values, one past the argument decoder's list ceiling, the last of them `last`. */
+const overflowing = <T>(fill: T, last: T): T[] => [...Array.from({ length: 64 }, () => fill), last]
+
+const inlineIds = (ids: readonly string[]): object => ({
+  query: `query Items { items(ids: ${JSON.stringify(ids)}) { id } }`,
+})
+
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => {
   const json = over.requestJson
   return {
@@ -97,6 +104,35 @@ describe('request readers of a clipped walk', () => {
     const reading = requestTargetsReading(clipped)
     assert.ok(reading.kind === 'clipped' && reading.seen.includes('n-1'))
   })
+
+  it('are clipped when the argument decoder refuses a request whose values no other reader holds', () => {
+    const graphql = (ids: string[]) =>
+      ex({ path: '/graphql', pathAndQuery: '/graphql', requestJson: inlineIds(ids) })
+    const inline = requestTargetsReading(graphql(['n-1']))
+    assert.ok(inline.kind === 'complete' && inline.targets.includes('n-1'))
+    assert.equal(requestTargetsReading(graphql(overflowing('n-0', 'n-1'))).kind, 'clipped')
+
+    const repeatedKey = ex({ requestBody: '{"id":41,"id":42}' })
+    assert.equal(requestTargetsReading(repeatedKey).kind, 'clipped')
+    assert.equal(requestTargetsReading(ex({ requestBody: 'opaque text' })).kind, 'clipped')
+  })
+
+  it('keep every number of a plain JSON body past the argument decoder ceiling', () => {
+    for (const requestJson of [{ ids: [41, 42] }, { ids: overflowing(41, 42) }, [{ id: 42 }]]) {
+      const sent = requestTargetsReading(ex({ requestJson }))
+      assert.ok(sent.kind === 'complete' && sent.targets.includes('42'))
+    }
+  })
+
+  it('stay complete when the decoder refuses a repeated query key or form field: every value is read', () => {
+    const query = ex({ method: 'GET', pathAndQuery: '/items?id=n-1&id=n-2', query: { id: 'n-2' } })
+    const form = ex({
+      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestBody: 'id=n-1&id=n-2',
+    })
+    for (const sent of [query, form].map(requestTargetsReading))
+      assert.ok(sent.kind === 'complete' && ['n-1', 'n-2'].every(v => sent.targets.includes(v)))
+  })
 })
 
 describe('served fresh state', () => {
@@ -163,5 +199,34 @@ describe('same-operation outsider denial', () => {
     assert.equal(holds(denied), true)
     assert.equal(holds(denied, at(3, 'tenant-c', 200, { id: 'other' })), true)
     assert.equal(holds(denied, at(3, 'tenant-c', 200, nested(9, { id: 'n-1' }))), false)
+  })
+
+  it('does not hold once the outsider was served a request whose arguments overflow the decoder', () => {
+    const gql = (seq: number, tenant: string, status: number, ids: string[]) => ({
+      ...at(seq, tenant, status, inlineIds(ids)),
+      path: '/graphql',
+      pathAndQuery: '/graphql',
+    })
+    const gqlProbe = gql(9, 'tenant-b', 200, ['n-1'])
+    const gqlHolds = (ids: string[]): boolean =>
+      sameOperationOutsiderDenied(
+        [gql(2, 'tenant-c', 403, ['n-1']), gql(3, 'tenant-c', 200, ids), gqlProbe],
+        'n-1',
+        'tenant-a',
+        gqlProbe,
+      )
+    assert.equal(gqlHolds(['n-0']), true)
+    assert.equal(gqlHolds(overflowing('n-0', 'n-1')), false)
+
+    const numericProbe = at(9, 'tenant-b', 200, { ids: [42] })
+    const numericHolds = (ids: number[]): boolean =>
+      sameOperationOutsiderDenied(
+        [at(2, 'tenant-c', 403, { ids: [42] }), at(3, 'tenant-c', 200, { ids }), numericProbe],
+        '42',
+        'tenant-a',
+        numericProbe,
+      )
+    assert.equal(numericHolds([41]), true)
+    assert.equal(numericHolds(overflowing(41, 42)), false)
   })
 })
