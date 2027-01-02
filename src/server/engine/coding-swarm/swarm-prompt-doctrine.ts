@@ -377,8 +377,7 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
     'budget are idle. Then start provers on the leads as they arrive.',
   child_auditor:
     'Act on your brief now: read your area depth first and post each lead as you find it.',
-  child_prover:
-    'Act on your brief now: settle its lead live.',
+  child_prover: 'Act on your brief now: settle its lead live.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a sub-worker of either duty. */

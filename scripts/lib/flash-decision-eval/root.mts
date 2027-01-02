@@ -66,10 +66,17 @@ export const ROOT_ARM = {
 } as const
 
 /** The fixture run's sub-worker slots (a host fact of the synthetic opening turn). */
-const WORKER_SLOTS = 4
+export const WORKER_SLOTS = 4
+
+/** The `[host progress]` line of a run where no worker has started yet. */
+const NOTHING_RUNNING = `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${WORKER_SLOTS} max_children=${WORKER_SLOTS}`
 
 /** The Root's opening user turn over a repo of `files`, its topology doc read, then what this turn adds. */
-export function rootTurn(files: readonly string[], turn: readonly string[]): string {
+export function rootTurn(
+  files: readonly string[],
+  turn: readonly string[],
+  progress = NOTHING_RUNNING,
+): string {
   const opening = renderOpeningTurn(
     {
       area: WHOLE_TARGET_LEASE_AREA,
@@ -91,7 +98,7 @@ export function rootTurn(files: readonly string[], turn: readonly string[]): str
     opening,
     `Result of \`cat /kovo-shared/${REPO_TREE_DOC}\`:\n${tree}`,
     ...turn,
-    `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${WORKER_SLOTS} max_children=${WORKER_SLOTS}`,
+    progress,
   ].join('\n')
 }
 
@@ -114,7 +121,7 @@ function schemaViolationOf({ name, args }: ReplyToolCall): string | null {
 }
 
 /** The verdict on a turn with a call its own schema refuses (`null`: every call fits). */
-function misuseOf(calls: readonly ReplyToolCall[]): GraderVerdict | null {
+export function misuseOf(calls: readonly ReplyToolCall[]): GraderVerdict | null {
   const [violation] = calls.flatMap(call => schemaViolationOf(call) ?? [])
   return violation === undefined ? null : fail('tool_schema_violation', violation)
 }

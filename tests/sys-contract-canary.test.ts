@@ -285,7 +285,7 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
   // Warm workers pull operation rows themselves.
   assert.match(
     brief,
-    /Warm workers pull their own next row from it once their area is covered: keep them running/,
+    /Warm workers pull their own next row from it once their area is covered\. To change what one does next, message_worker it/,
   )
   // Conditional timing only: the model still decides whether to delegate.
   assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
@@ -418,8 +418,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '692fe2d3b5da802dcb82548c80e2783d41346dd5558673273be1a5a5a51a6a5b',
-    child_prover: '97b4a8951c5954d9a278b31289fd9e2e99485cce60afe4cb1b0a5bf3891193fb',
+    root: '6c2c7f5f6e753ead8d0941a4f2a6f9cf4918d8db40e4ad55ea12fff0880a70d9',
+    child_prover: 'bba9933ef2cad5238196ecdbe9fd23c0f45c057c301f344f36b09808a666cad3',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
