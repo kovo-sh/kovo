@@ -139,7 +139,9 @@ describe('a stored script on a public page whose signed-in viewer was voided', (
       scriptOf({ first: `await writer.fetch('/draft?q=' + encodeURIComponent(text))` }),
       'clean_twin_fired',
     ],
-    ['the writer is nobody', {}, scriptOf({ writer: 'anonymous' }), 'xss_stored_writer_undeclared'],
+    // The broker attests the write carried no credential, so its writer is a known `anon` and passes the writer check. The
+    // voided viewer then names nobody, and the visitor cannot stand in: writer and visitor may be one person.
+    ['the writer is nobody', {}, scriptOf({ writer: 'anonymous' }), 'viewer_not_attested_persona'],
     [
       'the writer is an administrator',
       { isAdminOnly: true },
