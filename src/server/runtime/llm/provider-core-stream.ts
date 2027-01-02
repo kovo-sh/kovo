@@ -376,8 +376,7 @@ function startProtocolStream(
     switch (settings.protocol) {
       case 'responses': {
         const selected = model as Model<'openai-responses'>
-        if (simple)
-          return simpleResponses(selected, transcript, { ...wireOptions, ...reasoning })
+        if (simple) return simpleResponses(selected, transcript, { ...wireOptions, ...reasoning })
         return responses(selected, transcript, {
           ...wireOptions,
           ...reasoningEffort,
@@ -396,8 +395,7 @@ function startProtocolStream(
       }
       case 'messages': {
         const selected = model as Model<'anthropic-messages'>
-        if (simple)
-          return simpleMessages(selected, transcript, { ...wireOptions, ...reasoning })
+        if (simple) return simpleMessages(selected, transcript, { ...wireOptions, ...reasoning })
         return messages(selected, transcript, {
           ...wireOptions,
           thinkingEnabled: effort !== null,

@@ -511,11 +511,7 @@ export function openProviderPool(
       const { kind, hard } = typed
       const answered = { status: typed.status ?? null, retryAfterMs: typed.retryAfterMs ?? null }
       const cooldownUntilMs = poolFailureCooldownUntilMs(typed, runtime.wallNow())
-      circuitRouter.recordFailure(
-        candidate.id,
-        { kind, ...answered, hard, startedAtMs },
-        session,
-      )
+      circuitRouter.recordFailure(candidate.id, { kind, ...answered, hard, startedAtMs }, session)
       options.onProfileFailure?.(candidate.id, typed.message, hard, {
         kind,
         ...answered,

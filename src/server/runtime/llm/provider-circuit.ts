@@ -320,8 +320,7 @@ export class ProviderCircuitBreakerRouter {
       // demotion merely ranked behind the lead keeps leading (never bounce a KV-warm primary pin to a sibling).
       const warm = routable.find(c => c.id === pinned.providerId)
       const configuredIdx = (id: string) => candidates.findIndex(c => c.id === id)
-      const isFallbackPin =
-        warm !== undefined && configuredIdx(warm.id) > configuredIdx(lead.id)
+      const isFallbackPin = warm !== undefined && configuredIdx(warm.id) > configuredIdx(lead.id)
       const sibling = warm && this.flappingPinShift(routable, warm, now)
       if (warm === undefined) this.totals.stickyFailovers++
       else if (sibling !== undefined) {
@@ -333,12 +332,8 @@ export class ProviderCircuitBreakerRouter {
         congestion !== null &&
         !isFallbackPin &&
         !pinned.shiftedForSaturation &&
-        (saturationShift = saturatedPinShift(
-          routable,
-          warm,
-          congestion,
-          isProviderSaturated,
-          id => this.absorbsPin(id, pinned.providerId, now),
+        (saturationShift = saturatedPinShift(routable, warm, congestion, isProviderSaturated, id =>
+          this.absorbsPin(id, pinned.providerId, now),
         )) !== null
       ) {
         const { toProfileId } = saturationShift
