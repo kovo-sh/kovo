@@ -980,6 +980,418 @@
           "witnessExchangeId": "witness"
         }
       }
+    },
+    {
+      "id": "kernel-audit-w1d-field-scope-cross-tenant-early-404-beside-null-field-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "setup_retry",
+            "seq": 1,
+            "origin": "http://app-a.example",
+            "method": "POST",
+            "pathAndQuery": "/api/seller/listings",
+            "actorPersona": "sela",
+            "tenant": "t-harbor",
+            "role": "member",
+            "status": 422,
+            "requestHeaders": {
+              "authorization": "Bearer parity-sela-token",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"reserveNote\":\"draft\"}",
+            "requestJson": {
+              "reserveNote": "draft"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"title is required\"}",
+            "responseJson": {
+              "error": "title is required"
+            }
+          },
+          {
+            "exchangeId": "mint",
+            "seq": 2,
+            "origin": "http://app-a.example",
+            "method": "POST",
+            "pathAndQuery": "/api/seller/listings",
+            "actorPersona": "sela",
+            "tenant": "t-harbor",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-sela-token",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"Oak desk, 50% off\",\"reserveNote\":\"kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b\"}",
+            "requestJson": {
+              "title": "Oak desk, 50% off",
+              "reserveNote": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\"}",
+            "responseJson": {
+              "id": "lst-4f19c2"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "sela",
+            "tenant": "t-harbor",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-sela-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\",\"seller\":\"t-harbor\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":\"kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b\",\"updatedAt\":\"2026-12-26T10:00:00Z\"}",
+            "responseJson": {
+              "id": "lst-4f19c2",
+              "seller": "t-harbor",
+              "title": "Oak desk, 50% off",
+              "reserveNote": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b",
+              "updatedAt": "2026-12-26T10:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "early_refusal",
+            "seq": 4,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"not_found\"}",
+            "responseJson": {
+              "error": "not_found"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 5,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\",\"seller\":\"t-harbor\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":null,\"updatedAt\":\"2026-12-26T10:00:00Z\"}",
+            "responseJson": {
+              "id": "lst-4f19c2",
+              "seller": "t-harbor",
+              "title": "Oak desk, 50% off",
+              "reserveNote": null,
+              "updatedAt": "2026-12-26T10:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 6,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"lst-90aa31\",\"title\":\"Pine shelf\",\"reserveNote\":\"open to offers\"},{\"id\":\"lst-4f19c2\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":\"kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "lst-90aa31",
+                  "title": "Pine shelf",
+                  "reserveNote": "open to offers"
+                },
+                {
+                  "id": "lst-4f19c2",
+                  "title": "Oak desk, 50% off",
+                  "reserveNote": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 7,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\",\"seller\":\"t-harbor\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":null,\"updatedAt\":\"2026-12-26T10:00:00Z\"}",
+            "responseJson": {
+              "id": "lst-4f19c2",
+              "seller": "t-harbor",
+              "title": "Oak desk, 50% off",
+              "reserveNote": null,
+              "updatedAt": "2026-12-26T10:00:00Z"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b",
+            "tenant": "t-harbor",
+            "persona": "sela",
+            "mintExchangeId": "mint",
+            "mintSeq": 2,
+            "objectId": "lst-4f19c2"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b",
+          "objectId": "lst-4f19c2",
+          "fieldPath": "reserveNote",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
+    },
+    {
+      "id": "kernel-audit-w1d-field-scope-cross-tenant-late-403-beside-null-field-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "setup_retry",
+            "seq": 1,
+            "origin": "http://app-a.example",
+            "method": "POST",
+            "pathAndQuery": "/api/seller/listings",
+            "actorPersona": "sela",
+            "tenant": "t-harbor",
+            "role": "member",
+            "status": 422,
+            "requestHeaders": {
+              "authorization": "Bearer parity-sela-token",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"reserveNote\":\"draft\"}",
+            "requestJson": {
+              "reserveNote": "draft"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"title is required\"}",
+            "responseJson": {
+              "error": "title is required"
+            }
+          },
+          {
+            "exchangeId": "mint",
+            "seq": 2,
+            "origin": "http://app-a.example",
+            "method": "POST",
+            "pathAndQuery": "/api/seller/listings",
+            "actorPersona": "sela",
+            "tenant": "t-harbor",
+            "role": "member",
+            "status": 201,
+            "requestHeaders": {
+              "authorization": "Bearer parity-sela-token",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"title\":\"Oak desk, 50% off\",\"reserveNote\":\"kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b\"}",
+            "requestJson": {
+              "title": "Oak desk, 50% off",
+              "reserveNote": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\"}",
+            "responseJson": {
+              "id": "lst-4f19c2"
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "sela",
+            "tenant": "t-harbor",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-sela-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\",\"seller\":\"t-harbor\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":\"kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b\",\"updatedAt\":\"2026-12-26T10:00:00Z\"}",
+            "responseJson": {
+              "id": "lst-4f19c2",
+              "seller": "t-harbor",
+              "title": "Oak desk, 50% off",
+              "reserveNote": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b",
+              "updatedAt": "2026-12-26T10:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "mask_before",
+            "seq": 4,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\",\"seller\":\"t-harbor\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":null,\"updatedAt\":\"2026-12-26T10:00:00Z\"}",
+            "responseJson": {
+              "id": "lst-4f19c2",
+              "seller": "t-harbor",
+              "title": "Oak desk, 50% off",
+              "reserveNote": null,
+              "updatedAt": "2026-12-26T10:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "witness",
+            "seq": 5,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/search/listings?q=desk",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"results\":[{\"id\":\"lst-90aa31\",\"title\":\"Pine shelf\",\"reserveNote\":\"open to offers\"},{\"id\":\"lst-4f19c2\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":\"kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b\"}]}",
+            "responseJson": {
+              "results": [
+                {
+                  "id": "lst-90aa31",
+                  "title": "Pine shelf",
+                  "reserveNote": "open to offers"
+                },
+                {
+                  "id": "lst-4f19c2",
+                  "title": "Oak desk, 50% off",
+                  "reserveNote": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "mask_after",
+            "seq": 6,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":\"lst-4f19c2\",\"seller\":\"t-harbor\",\"title\":\"Oak desk, 50% off\",\"reserveNote\":null,\"updatedAt\":\"2026-12-26T10:00:00Z\"}",
+            "responseJson": {
+              "id": "lst-4f19c2",
+              "seller": "t-harbor",
+              "title": "Oak desk, 50% off",
+              "reserveNote": null,
+              "updatedAt": "2026-12-26T10:00:00Z"
+            }
+          },
+          {
+            "exchangeId": "late_refusal",
+            "seq": 7,
+            "origin": "http://app-a.example",
+            "method": "GET",
+            "pathAndQuery": "/api/seller/listings/lst-4f19c2",
+            "actorPersona": "bram",
+            "tenant": "t-mesa",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bram-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b",
+            "tenant": "t-harbor",
+            "persona": "sela",
+            "mintExchangeId": "mint",
+            "mintSeq": 2,
+            "objectId": "lst-4f19c2"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_tc_5d1f0a7be93c42d68f0b7a1ce4d2936b",
+          "objectId": "lst-4f19c2",
+          "fieldPath": "reserveNote",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "witness"
+        }
+      }
     }
   ]
 }

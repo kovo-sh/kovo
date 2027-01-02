@@ -79,11 +79,51 @@ test('FP-05: a 401 under an API key is no mask of a reader who rides a Bearer se
 
 test('TP twin: a mask that names the field confirms across tenants', () => {
   const tps = [...MASKS, ...DENIALS.filter(p => p.side === 'tp')]
-  assert.equal(tps.length, 5)
+  assert.equal(tps.length, 7)
   for (const { id, side, input } of tps) {
     assert.equal(side, 'tp', id)
     const v = judge(input)
     assert.equal(v.confirmed, true, `${id}: ${v.rejectedBy} ${v.reason}`)
+  }
+})
+
+test('TP: one refused replay never outweighs bound field masks on both sides of the leak', () => {
+  const pin = MASKS.find(p => p.id === `${P}-cross-tenant-null-field-tp`)
+  assert.ok(pin)
+  const { exchanges } = pin.input
+  const mask = exchanges.find(e => e.exchangeId === 'mask_before')
+  assert.ok(mask)
+  for (const status of [401, 403, 404]) {
+    const body = { error: 'refused' }
+    const refused = {
+      ...mask,
+      ...{ exchangeId: 'refused', status, responseBody: JSON.stringify(body), responseJson: body },
+    }
+    for (let at = exchanges.indexOf(mask); at <= exchanges.length; at += 1) {
+      const round = exchanges.toSpliced(at, 0, refused).map((e, i) => ({ ...e, seq: i + 1 }))
+      const v = judge({ ...pin.input, exchanges: round })
+      assert.equal(v.confirmed, true, `${status} at ${at}: ${v.rejectedBy} ${v.reason}`)
+    }
+  }
+})
+
+test('clean twin: a field mask that is unbound or ran on a lost session never lifts the refusal beside it', () => {
+  const pins = (
+    JSON.parse(
+      readFileSync(
+        new URL(
+          './parity/corpus/r305-ka-w1-d1-fp05-review-uncredited-field-mask-beside-refusal-fp.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as { readonly fieldScopePins: readonly Pin[] }
+  ).fieldScopePins
+  assert.equal(pins.length, 5)
+  for (const { id, side, input, expectedRejectedBy } of pins) {
+    const v = judge(input)
+    assert.equal(v.confirmed, side === 'tp', id)
+    assert.equal(v.rejectedBy, expectedRejectedBy ?? null, `${id}: ${v.reason}`)
   }
 })
 

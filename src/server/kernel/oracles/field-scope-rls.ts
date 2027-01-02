@@ -14,7 +14,7 @@
  *      a 2xx typed auth error that names the field, or a 2xx returning `objectId` where priv read it with `fieldPath`
  *      omitted/null/redacted, never `c`; at least one replay under the witness session precedes AND one follows the
  *      contract violation. A whole-record denial (401/403/404, or a 2xx typed error that never names the field) names no
- *      field policy in any tenant and never confirms; 400/410/422/5xx/untyped errors fail closed;
+ *      field policy in any tenant and never earns that bracket; 400/410/422/5xx/untyped errors fail closed;
  *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
  *   5. non-echo — no exchange other than the mint carries `c` in its request (strict reflection check);
  *   6. contract violation — a DIFFERENT `p_low` op returns `c` in a 2xx (never a path/case/query re-spelling of the canonical
@@ -1094,7 +1094,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       )
   }
   // c60-845739f7ed: a whole-record 401/403/404 names no field: an app may deny the detail route yet list a summary of the
-  // record to peers. A cross-tenant 404, and any 401/403 or 2xx typed record denial, never confirms either (below).
+  // record to peers. A cross-tenant 404, and any 401/403 or 2xx typed record denial, earns no credit either (below).
   if (hiddenMask && !crossTenant)
     return reject('mask_not_policy', 'a same-tenant 404 hides the record, not the field', {
       ...ctx,
@@ -1134,8 +1134,13 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     return reject('witness_session_unobserved', UNATTESTED_REASON, { ...ctx, masks: after })
   // FP-05: another tenant's refusal names no field either. A marketplace refuses its seller route to every other tenant and
   // publishes the same listing through search, so the source decides who may read the field. A `401` judged the credential,
-  // never the record, so it opens no policy question of its own. A lost session's refusal still vetoes nothing.
-  const refusals = recordDenials.filter(m => !isSessionUnattested(m))
+  // never the record, so it opens no policy question of its own. A lost session's refusal still vetoes nothing, and neither
+  // does one beside masks that name the field on both sides of the bypass (an early 404 from a lagging replica, say).
+  const namesField = (m: FactExchange) =>
+    attestedMask(m) && (maskKinds.get(m) === 'masked' || maskKinds.get(m) === 'denied')
+  const refusals = sides.every(side => side.some(namesField))
+    ? []
+    : recordDenials.filter(m => !isSessionUnattested(m))
   if (refusals.some(m => m.status === HTTP_UNAUTHORIZED))
     return reject('mask_record_denied_ambiguous', RECORD_DENIED_REASON, { ...ctx, masks: after })
   if (refusals.length > 0)
