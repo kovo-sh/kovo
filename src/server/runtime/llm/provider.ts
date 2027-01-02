@@ -63,7 +63,7 @@ export function providerEgressGet(
 ) {
   const policy = {
     ...limits,
-    allowedLoopbackOnlyHosts: isLocalModelEnvEnabled() ? ['127.0.0.1', 'localhost'] : undefined,
+    ...(isLocalModelEnvEnabled() ? { allowedLoopbackOnlyHosts: ['127.0.0.1', 'localhost'] } : {}),
   }
   return EgressGateway.egressFetch(url, { method: 'GET', headers, redirect: 'error' }, policy)
 }

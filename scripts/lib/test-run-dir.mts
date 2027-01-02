@@ -8,15 +8,24 @@
  *   - A runner's first sandbox in a root opens its run dir there and starts one background sweep of that root: a run dir
  *     whose recorded owner is no longer running is removed. Ownership decides, never age; a missing, unreadable or
  *     foreign-host record keeps the dir. The sweep never throws and nothing waits for it.
+ *   - `KOVO_WATCHED_TMPDIR` (the root of the few files marked `@watches-folder`) is swept by every runner, also by one
+ *     that makes no sandbox there.
  *   - The owner record goes last, once every sandbox is gone: an interrupted or deferred removal (a leaked child still
  *     writing) stays attributable, so the next sweep finishes it. Concurrent sweeps of one dir are safe.
  *   - The same sweep, once per process, removes the dead `/dev/shm/kovo*` dirs of tests and scans (`dead-shm-dirs.mts`).
  *   - The process removes its own run dirs on exit. A runner that dies by a re-raised signal has no `exit` event and
  *     calls `installRunDirSignalTeardown`. SIGKILL is left to the next runner's sweep.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { currentOwner, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { sweepDeadShmDirs } from './dead-shm-dirs.mts'
 import { removeTestSandboxDir, removeTestSandboxDirAsync } from './fast-test-sandbox-cleanup.mts'
@@ -32,6 +41,12 @@ const OWNER_FILE = 'owner'
 interface RunDir {
   readonly dir: string
   sandboxes: number
+}
+
+/** The temp root where `fs.watch` on a folder works, on a machine whose usual one reports no such events; else null. */
+export function watchedTmpRoot(): string | null {
+  const root = process.env.KOVO_WATCHED_TMPDIR?.trim()
+  return root ? resolve(root) : null
 }
 
 /** This process's run dir per root (a nested runner's root is its own test's TMPDIR). */
@@ -100,6 +115,8 @@ function openRunDir(root: string): RunDir {
     exitHookInstalled = true
     process.on('exit', removeOwnRunDirs)
     void sweepDeadShmDirs()
+    const watched = watchedTmpRoot()
+    if (watched !== null && watched !== root && existsSync(watched)) void sweepDeadRunDirs(watched)
   }
   const record = JSON.stringify({ pid: process.pid, owner: currentOwner() })
   writeFileSync(join(run.dir, OWNER_FILE), record, { mode: 0o600 })

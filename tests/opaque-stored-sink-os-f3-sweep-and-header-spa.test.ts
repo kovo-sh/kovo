@@ -208,7 +208,7 @@ describe('planStoredSinkArm: a view that carried no credential', () => {
           ...{ distinctFromActor: false, roundVisible: true, seedMarkers: [] },
         },
       ],
-      surface: { kind: 'browser', manualProbe: true, view: seen },
+      surface: { kind: 'browser', probeSource: 'script_page', view: seen },
     })
 
   it('is opened again as the visitor for each refusal to bind the viewer', () => {

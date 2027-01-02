@@ -85,7 +85,12 @@ export function classifyProviderFailure(
   const retryAfterMs = opts.retryAfterMs
   const cause = error instanceof Error ? error : undefined
 
-  const ctx: FailureContext = { emitted, profileId, cause, retryAfterMs }
+  const ctx: FailureContext = {
+    emitted,
+    ...(profileId !== undefined ? { profileId } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+  }
   if (status !== undefined) return failureFromHttpStatus(status, opts.body, msg, ctx)
   return classifyUntypedProviderError(error, msg, ctx)
 }

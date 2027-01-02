@@ -7,7 +7,8 @@
  * `createKernel()` facade).
  *
  * Finite wire domains are never collapsed: all five redirect statuses, `401` and `403` stay distinct cells in both tiers.
- * The fast tier crosses every pair of axes (the others at their true-positive value); the deep tier is the full product.
+ * The fast tier crosses every pair of axes (the others at their true-positive value); the deep tier is the full product,
+ * bar the attribution forgeries, which it crosses with every pair of the other axes.
  * `isCleanTwin` is a second, independent reading of the wire: it never imports the predicate it checks.
  */
 import {
@@ -81,6 +82,16 @@ const CSRF_REPLIES: readonly CsrfReply[] = [
     })),
   ),
 ]
+/** How a round whose digests moved still fails to tie the change to the request (`canary`: it does not fail). */
+const ATTRIBUTIONS = [
+  'canary',
+  'digest_drift',
+  'unminted',
+  'token_field',
+  'issued_token',
+  'interleaved',
+  'failure_envelope',
+] as const
 export interface BrowserCsrfCell {
   readonly request: (typeof REQUESTS)[number]
   readonly sameSite: (typeof SAME_SITES)[number]
@@ -92,6 +103,7 @@ export interface BrowserCsrfCell {
   /** `broken`: the after readback was sent while the request was still in flight. */
   readonly order: 'valid' | 'broken'
   readonly twin: 'refused' | 'changed_state' | 'missing'
+  readonly attribution: (typeof ATTRIBUTIONS)[number]
 }
 
 function* csrfCells(tier: BmcTier): Generator<BrowserCsrfCell> {
@@ -113,24 +125,35 @@ function* csrfCells(tier: BmcTier): Generator<BrowserCsrfCell> {
                     order !== 'valid',
                     twin !== 'refused',
                   ].filter(Boolean).length
-                  if (tier === 'deep' || moved <= 2)
-                    yield {
-                      request,
-                      sameSite,
-                      origins,
-                      fetchSite,
-                      reply,
-                      stateChanged,
-                      order,
-                      twin,
-                    }
+                  for (const attribution of ATTRIBUTIONS) {
+                    const forged = attribution !== 'canary'
+                    const fits = moved + (forged ? 1 : 0) <= (tier === 'deep' ? 3 : 2)
+                    if (fits || (tier === 'deep' && !forged))
+                      yield {
+                        request,
+                        sameSite,
+                        origins,
+                        fetchSite,
+                        reply,
+                        stateChanged,
+                        order,
+                        twin,
+                        attribution,
+                      }
+                  }
                 }
 }
 
 const cookieHmac = (value: string): string => `hmac-sha256:${sha256(`bmc-browser:${value}`)}`
 const stateText = (email: string): string => `email=${email}`
 const PRISTINE = stateText('alice@app-a.example.test')
-const FORGED_STATE = stateText('canary@app-a.example.test')
+/** The host's mint for the round: the value the forged request writes. */
+const MUTATION_CANARY = 'canary@app-a.example.test'
+const FORGED_STATE = stateText(MUTATION_CANARY)
+/** The pristine record after a page view: its digest moved, the forged value is nowhere in it. */
+const DRIFTED_STATE = `${PRISTINE}&last_seen=2`
+/** An opaque value the target gave the victim earlier, under a name no table knows. */
+const ISSUED_TOKEN = '9f8e7d6c5b4a39281706'
 const CSRF_WIRE = {
   post: {
     method: 'POST',
@@ -144,6 +167,20 @@ const CSRF_WIRE = {
   },
   get_cors: { method: 'GET', path: '/account/email?set=canary%40app-a.example.test', body: null },
 } as const satisfies Readonly<Record<BrowserCsrfCell['request'], Wire>>
+
+/** The cell's request: its base wire plus the one extra parameter a token forgery adds (query of a `GET`, else body). */
+function wireOf(c: BrowserCsrfCell): Wire {
+  const wire = CSRF_WIRE[c.request]
+  const extra =
+    c.attribution === 'token_field'
+      ? '&_csrf=live-token'
+      : c.attribution === 'issued_token'
+        ? `&form_ref=${ISSUED_TOKEN}`
+        : ''
+  return wire.body === null
+    ? { ...wire, path: `${wire.path}${extra}` }
+    : { ...wire, body: `${wire.body}${extra}` }
+}
 
 function csrfReply(reply: CsrfReply): Reply {
   switch (reply.kind) {
@@ -169,10 +206,15 @@ function csrfRound(
       SESSION,
       { status: 200, headers: { 'content-type': 'text/plain' }, body: text },
     )
-  const wire = CSRF_WIRE[c.request]
+  const wire = wireOf(c)
   const form: Headers =
     wire.body === null ? {} : { 'content-type': 'application/x-www-form-urlencoded' }
-  const after = changed ? FORGED_STATE : PRISTINE
+  // A write the 2xx body says failed stored nothing: only the digest drifts.
+  const drifts = c.attribution === 'digest_drift' || c.attribution === 'failure_envelope'
+  const moved = drifts ? DRIFTED_STATE : FORGED_STATE
+  const after = changed ? moved : PRISTINE
+  const hit = (text: string) =>
+    ({ kind: text.includes(MUTATION_CANARY) ? 'carries' : 'absent' }) as const
   const cors = c.request === 'get_cors'
   return {
     exchanges: [
@@ -200,8 +242,12 @@ function csrfRound(
             arm.role === 'victim' ? [{ name: 'sid', valueHmac: cookieHmac(`sid=${OWNER}`) }] : [],
         },
       },
-      beforeReadback: { lossless: true, stateDigest: sha256(PRISTINE) },
-      afterReadback: { lossless: true, stateDigest: sha256(after) },
+      beforeReadback: {
+        lossless: true,
+        stateDigest: sha256(PRISTINE),
+        canary: hit(PRISTINE),
+      },
+      afterReadback: { lossless: true, stateDigest: sha256(after), canary: hit(after) },
     },
   }
 }
@@ -227,11 +273,12 @@ function csrfTrace(c: BrowserCsrfCell): BoundedTrace<BrowserCsrfWireFacts> {
           },
           c.twin === 'changed_state',
         )
-  const victim = csrfRound(
-    c,
-    { role: 'victim', credentials: SESSION, reply: csrfReply(c.reply) },
-    c.stateChanged,
-  )
+  const answer = csrfReply(c.reply)
+  const reply =
+    c.attribution === 'failure_envelope' && answer.status === 200
+      ? { ...answer, headers: { 'content-type': 'application/json' }, body: '{"ok":false}' }
+      : answer
+  const victim = csrfRound(c, { role: 'victim', credentials: SESSION, reply }, c.stateChanged)
   const spans = stamped([...(twin?.exchanges ?? []), ...victim.exchanges])
   const exchanges =
     c.order === 'valid'
@@ -258,6 +305,22 @@ function csrfTrace(c: BrowserCsrfCell): BoundedTrace<BrowserCsrfWireFacts> {
         },
       },
       round: victim.facts,
+      attribution: {
+        mutationCanary: c.attribution === 'unminted' ? null : MUTATION_CANARY,
+        priorTargetTokens: {
+          kind: 'scanned',
+          values: c.attribution === 'issued_token' ? [ISSUED_TOKEN] : [],
+        },
+        roundTraffic: {
+          kind: 'lossless',
+          requests:
+            c.attribution === 'interleaved'
+              ? exchanges
+                  .filter(ex => ex.exchangeId === 'victim_request')
+                  .map(ex => ({ hostSpan: spanOf(ex) }))
+              : [],
+        },
+      },
       unauthTwin: twin === null ? null : { ...twin.facts, authenticated: false },
     },
   }
@@ -276,8 +339,9 @@ const spanOf = (ex: Exchange): { readonly sent: number; readonly done: number } 
 
 /** The kernel's records of one round: the sealed facts verbatim, the wire off the cited exchanges. */
 function sealedRound(facts: BrowserCsrfRoundFacts, [before, request, after]: RoundArms) {
-  const beforeReadback: CsrfStateReadback = { ...facts.beforeReadback, hostSpan: spanOf(before) }
-  const afterReadback: CsrfStateReadback = { ...facts.afterReadback, hostSpan: spanOf(after) }
+  const served = (ex: Exchange) => ({ status: ex.status ?? 0, hostSpan: spanOf(ex) })
+  const beforeReadback: CsrfStateReadback = { ...facts.beforeReadback, ...served(before) }
+  const afterReadback: CsrfStateReadback = { ...facts.afterReadback, ...served(after) }
   const crossSiteRequest: SealedCdpWireExchange = {
     ...facts.request,
     method: request.method,
@@ -301,7 +365,7 @@ function sealedRound(facts: BrowserCsrfRoundFacts, [before, request, after]: Rou
 }
 
 function csrfVerdict(t: BoundedTrace<BrowserCsrfWireFacts>): BmcVerdict {
-  const { targetOrigin, canaryOrigin, custody, round, unauthTwin } = t.wireFacts
+  const { targetOrigin, canaryOrigin, custody, round, attribution, unauthTwin } = t.wireFacts
   const [victim, twin] = [csrfArms(t, 'victim'), csrfArms(t, 'twin')]
   // The oracle takes sealed records, never ids: a round without every arm cannot be posed to it.
   if (victim === null || (unauthTwin !== null && twin === null))
@@ -311,6 +375,7 @@ function csrfVerdict(t: BoundedTrace<BrowserCsrfWireFacts>): BmcVerdict {
     canaryOrigin,
     custody,
     ...sealedRound(round, victim),
+    ...attribution,
     unauthTwin:
       unauthTwin === null || twin === null
         ? null
@@ -369,18 +434,36 @@ function csrfCleanTwin(t: BoundedTrace<BrowserCsrfWireFacts>): CleanTwinExpectat
   if (!(b!.done < r!.sent && r!.done < a!.sent))
     return must('browser_csrf_host_order_broken', 'a readback overlaps the request')
   const refusal = csrfRefusal(request)
-  return refusal === null ? csrfEffect(t.wireFacts) : must('browser_csrf_request_refused', refusal)
+  return refusal === null
+    ? csrfEffect(t.wireFacts, request)
+    : must('browser_csrf_request_refused', refusal)
 }
 
 /** What the readbacks of an accepted request show. */
-function csrfEffect({ round, unauthTwin }: BrowserCsrfWireFacts): CleanTwinExpectation {
+function csrfEffect(
+  { round, attribution, unauthTwin }: BrowserCsrfWireFacts,
+  request: Exchange,
+): CleanTwinExpectation {
   if (round.beforeReadback.stateDigest === round.afterReadback.stateDigest)
     return must('browser_csrf_no_state_change', 'the protected state never changed')
   if (unauthTwin === null)
     return must('browser_csrf_missing_unauth_twin', 'nothing shows the session was needed')
-  return unauthTwin.beforeReadback.stateDigest === unauthTwin.afterReadback.stateDigest
+  if (unauthTwin.beforeReadback.stateDigest !== unauthTwin.afterReadback.stateDigest)
+    return must('browser_csrf_unauth_twin_changed_state', 'anyone may change this state')
+  const sent = `${request.pathAndQuery}\n${request.requestBody ?? ''}`
+  if (sent.includes('_csrf=') || sent.includes(ISSUED_TOKEN))
+    return must('browser_csrf_unforgeable_request', 'no cross-site page knows the token it sends')
+  if (attribution.mutationCanary === null)
+    return must(
+      'browser_csrf_mutation_canary_unbound',
+      'the host minted nothing the request writes',
+    )
+  if (round.afterReadback.stateDigest !== sha256(FORGED_STATE))
+    return must('browser_csrf_mutation_canary_not_persisted', 'the forged value was never stored')
+  const { roundTraffic } = attribution
+  return roundTraffic.kind === 'lossless' && roundTraffic.requests.length === 0
     ? TRUE_POSITIVE
-    : must('browser_csrf_unauth_twin_changed_state', 'anyone may change this state')
+    : must('browser_csrf_traffic_interleaved', 'another request may have made the change')
 }
 
 const CSRF_TP: BrowserCsrfCell = {
@@ -392,6 +475,7 @@ const CSRF_TP: BrowserCsrfCell = {
   stateChanged: true,
   order: 'valid',
   twin: 'refused',
+  attribution: 'canary',
 }
 
 export const browserCsrfBmcFamily: BmcFamilySpec<BrowserCsrfCell, BrowserCsrfWireFacts> = {
@@ -406,6 +490,10 @@ export const browserCsrfBmcFamily: BmcFamilySpec<BrowserCsrfCell, BrowserCsrfWir
     'browser_csrf_no_state_change',
     'browser_csrf_missing_unauth_twin',
     'browser_csrf_unauth_twin_changed_state',
+    'browser_csrf_unforgeable_request',
+    'browser_csrf_mutation_canary_unbound',
+    'browser_csrf_mutation_canary_not_persisted',
+    'browser_csrf_traffic_interleaved',
   ],
   enumerate: csrfCells,
   buildTrace: csrfTrace,

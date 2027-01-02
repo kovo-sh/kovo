@@ -45,6 +45,7 @@ function round() {
   const state = {
     hostClock: newRoundOrderClock(),
     exchanges: [] as RecordedProveExchange[],
+    canaries: [],
     deferred: [],
     phases: newRoundPhaseLedger(),
   } as unknown as RoundState

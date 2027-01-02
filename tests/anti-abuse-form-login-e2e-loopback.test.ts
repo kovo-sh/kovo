@@ -26,19 +26,23 @@
  *  - a redirect twin whose form lives on `/sign-in` (`GET /login` answers `404`): the script's own page read confirms it;
  *  - a twin dropping the connection mid-burst: the drive stops, inconclusive (never judged).
  *
+ * The run's custody facts come from a recorded browser sign-in, saved and read back (`recorded-browser-sign-in.ts`).
+ *
  * Raw `Cookie` custody: only the host readback bracket's fact-log request planes carry the session cookie; the SQLite
  * exchange recorder, every round exchange the script can read, and every other fact keep the broker-scrubbed plane.
  * Defensive QA verification only: synthetic app, synthetic credentials.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type ServerResponse,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it, type TestContext } from 'node:test'
-import {
-  attestPrincipalValue,
-  freezeObservedAuthCustodyFacts,
-} from '../src/server/core/http/auth-custody-facts.ts'
+import type { ObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { seamCredentialVaultPort } from '../src/server/engine/coding-swarm/seam-credential-vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -52,6 +56,7 @@ import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-d
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { custodyOfBrowserSignIn } from './helpers/recorded-browser-sign-in.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
 import { watchedRun } from './helpers/watched-run.ts'
 
@@ -100,7 +105,7 @@ function formLoginApp(twin: Twin) {
     (staged ? `<input type="hidden" name="flow" value="${FLOW}">` : '') +
     '<input name="email"><input type="password" name="password"><button>Sign in</button>' +
     `</form><p class="error">${note}</p></body></html>`
-  const html = (res: ServerResponse, body: string, headers: Record<string, string> = {}) =>
+  const html = (res: ServerResponse, body: string, headers: OutgoingHttpHeaders = {}) =>
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }).end(body)
   const json = (res: ServerResponse, status: number, value: unknown) =>
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
@@ -114,7 +119,12 @@ function formLoginApp(twin: Twin) {
     if (req.method === 'GET' && url.pathname === pagePath) {
       const token = randomBytes(16).toString('hex') // rotates on every render of the form
       return html(res, page(token, ''), {
-        'set-cookie': `af=${token}; Path=/; HttpOnly; SameSite=Lax`,
+        // A guest gets these three, and none is a session: the anti-forgery value, a language and a statistics id.
+        'set-cookie': [
+          `af=${token}; Path=/; HttpOnly; SameSite=Lax`,
+          'lang=de-DE; Path=/',
+          `visitor=${randomBytes(16).toString('hex')}; Path=/`,
+        ],
       })
     }
     if (req.method === 'POST' && url.pathname === '/login') {
@@ -173,17 +183,8 @@ function formLoginApp(twin: Twin) {
 }
 
 /** The production prove stack over one loopback origin and one run fact log (bound auth custody). */
-function liveProveCore(t: TestContext, origin: string) {
-  const factLog = new HostFactLog({
-    authCustodyFacts: freezeObservedAuthCustodyFacts({
-      verifiedLoginTargets: [{ origin, method: 'POST', path: '/login' }],
-      idpOrigins: [],
-      attestedPrincipalValues: [attestPrincipalValue(EMAIL)],
-      authLifecycleNamespaces: ['cookie:sid'],
-      // The login page is observed answering without a credential, as an operator's login capture records it.
-      publicRoutes: [{ origin, method: 'GET', path: '/login' }],
-    }),
-  })
+function liveProveCore(t: TestContext, origin: string, authCustodyFacts: ObservedAuthCustodyFacts) {
+  const factLog = new HostFactLog({ authCustodyFacts })
   const reports = ['broker.session_jar.lazy_skipped', 'broker.csrf.body_spliced']
   const watched = watchedRun(t, { origins: [origin], maxRpsPerOrigin: 200 }, { reports, factLog })
   const { broker, stored, assignmentId } = watched.run
@@ -239,7 +240,12 @@ async function settleTwin(t: TestContext, twin: Twin) {
   const { server, stats, pagePath } = formLoginApp(twin)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const h = liveProveCore(t, origin)
+  // The account signed in through the browser before the run; what its session file kept is all the run knows of it.
+  const custody = await custodyOfBrowserSignIn({
+    ...{ origin, pagePath, email: EMAIL, password: PASSWORD },
+  })
+  Object.assign(stats, { loginPosts: 0, staleTokenPosts: 0 })
+  const h = liveProveCore(t, origin, custody)
   try {
     // The script reads the rendered form first and submits its hidden anti-forgery token (every twin enforces it).
     const form = await dispatchExchange(h.core, h.state, 'anonymous', { url: origin + pagePath })
@@ -270,7 +276,7 @@ async function settleTwin(t: TestContext, twin: Twin) {
     const postsBeforeSettle = stats.loginPosts
     const input = { oracle: 'anti_abuse_parity', mode: 'credential_burst', script: '' }
     const result = await settlePrepared(h.core, h.state, input)
-    return { result, hostLoginPosts: stats.loginPosts - postsBeforeSettle, stats, ...h }
+    return { result, hostLoginPosts: stats.loginPosts - postsBeforeSettle, stats, custody, ...h }
   } finally {
     h.teardown()
     server.closeAllConnections()
@@ -290,15 +296,14 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
   })
 
   it('vulnerable twin: the host drive confirms through the unmodified kernel on the ablation-proven sid carrier', async t => {
-    const { result, hostLoginPosts, factLog, state, recorded, counters, stats } = await settleTwin(
-      t,
-      'vulnerable',
-    )
+    const { result, hostLoginPosts, factLog, state, recorded, counters, stats, custody } =
+      await settleTwin(t, 'vulnerable')
     assert.equal(result.confirmed, true, JSON.stringify(result))
     const evidence = result.receipt?.['evidence'] as Record<string, unknown>
     assert.equal(evidence['wireProvenSessionCarrier'], 'sid')
     assert.equal(evidence['distinctInvalidCount'], 15)
     assert.equal(evidence['burstStatus'], 200)
+    assert.deepEqual(custody.authLifecycleNamespaces, ['cookie:sid'], 'no guest cookie counts')
     assert.equal(hostLoginPosts, 17, 'pre-control + 15 guesses + post-control')
     assert.equal(stats.staleTokenPosts, 0, 'every host login post carried its own jar token')
     assert.equal(counters.get('coding_prove.anti_abuse.form_login_drive.driven'), 1)

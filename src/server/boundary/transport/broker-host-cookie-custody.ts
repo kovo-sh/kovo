@@ -316,7 +316,15 @@ export function hostCustodyFactStamps(
       const artifactDigest = createHash('sha256').update(custody.jws).digest('hex')
       return { requestHeaders, cryptoAttestations: [{ ...derivation, artifactDigest }] }
     }
-    default:
+    case undefined:
+    case 'raw_cookie':
+    case 'slot_swap':
+    case 'jar_snapshot':
+    case 'vault_atom':
+    case 'omit_atoms':
+    case 'made_up_twin':
       return { requestHeaders: recorded }
+    default:
+      return assertNever(custody, 'RuntimeHostCookieCustody')
   }
 }

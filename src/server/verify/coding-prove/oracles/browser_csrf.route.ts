@@ -23,7 +23,8 @@ export const spec: RouteRow = {
     'Open one `kovo.crossSite(routes?)` virtual origin and drive it in both blocks: ' +
     '`kovo.control(fn, { observe })` opens `xs.newPage(anon)` (cookie-less twin), `kovo.probe(fn, { observe })` opens ' +
     '`xs.newPage(owner)` (victim cookies), and `observe()` reads the victim state before and after each. ' +
-    'Fields carry only cross-site-known values.',
+    'The request must write a `kovo.mint(...)` value (or delete an object you created under one before both blocks) that ' +
+    '`observe()` shows; its other fields carry only cross-site-known values, never a form token.',
   modes: [
     {
       spec: 'browser_csrf_write write | +witness |',

@@ -130,7 +130,10 @@ function bootedLab(docs: Readonly<Record<string, readonly unknown[] | null>>) {
     async run(argv) {
       calls.push([...argv])
       assertSandboxRuleArgv(argv, 'lab')
-      if (argv[0] === 'ps') return `${Object.keys(docs).join('\n')}\n`
+      if (argv[0] === 'ps')
+        return Object.keys(docs)
+          .map((id, i) => `${id} service-${i} \n`)
+          .join('')
       if (argv[0] === 'inspect') return JSON.stringify(docs[argv.at(-1)!] ?? null)
       return assert.fail(`unexpected engine argv ${argv.join(' ')}`)
     },

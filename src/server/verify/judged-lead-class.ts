@@ -70,7 +70,6 @@ export function settledClassOf(vulnClass: string): string | null {
     case 'tenancy_numeric_delta':
     case 'flow_canary':
     case 'matrix_sweep':
-    case 'stream_wire_event':
       return 'bola'
     case 'same_tenant_refused_then_done':
     case 'self_role_grant':
