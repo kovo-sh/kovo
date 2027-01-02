@@ -36,7 +36,7 @@ function surface() {
     rows: () =>
       adapter.frontier().flatMap(item => {
         if (item.kind !== 'operation') return []
-        const [, name = '', , ...facts] = renderFrontierItem(item, 'open').split('\t')
+        const [, name = '', , ...facts] = renderFrontierItem(item, { kind: 'open' }).split('\t')
         const op = name.replace(` @${A}`, '')
         return [
           {

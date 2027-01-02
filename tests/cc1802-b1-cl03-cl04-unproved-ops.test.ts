@@ -74,7 +74,7 @@ function surface(ledger = new RunSurfaceLedger()) {
       adapter
         .frontier()
         .flatMap(i => (i.kind === 'operation' && openOpOf(i.row) === op ? [i] : []))
-        .flatMap(i => renderFrontierItem(i, 'open').split('\t'))
+        .flatMap(i => renderFrontierItem(i, { kind: 'open' }).split('\t'))
         .find(cell => cell.startsWith('testedBy=')),
   }
 }

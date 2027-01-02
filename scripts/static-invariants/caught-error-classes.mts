@@ -26,7 +26,6 @@ const SELF = 'scripts/static-invariants/caught-error-classes.mts'
 /** One class name a line. Delete the line with the class; a line that outlives its class does no harm. */
 const LISTED: readonly string[] = [
   'AddressRefusedError',
-  'AssignmentNotFoundError',
   'Auth0ManagementRefusal',
   'BlobMissingError',
   'BrokerCircuitOpen',

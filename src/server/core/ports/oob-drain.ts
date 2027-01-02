@@ -42,7 +42,10 @@ export class OobDrainCoordinator {
   }
 }
 
-/** Thrown by storage when a run row is gone (deleted concurrently); classified by type, never by message text. */
+/**
+ * Thrown by storage to a caller that needs the run and has no answer for a missing one; a caller that has one asks
+ * `findRun`. {@link isDeletedRunRaceError} tells it from other faults for work that a deletion can overtake anywhere.
+ */
 export class RunNotFoundError extends Error {
   static {
     brandAcrossModuleCopies(this, 'RunNotFoundError')
@@ -51,18 +54,6 @@ export class RunNotFoundError extends Error {
   constructor() {
     super('Run not found.')
     this.name = 'RunNotFoundError'
-  }
-}
-
-/** Thrown by storage when an assignment row is gone; classified by type, never by message text. */
-export class AssignmentNotFoundError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'AssignmentNotFoundError')
-  }
-
-  constructor() {
-    super('Assignment not found.')
-    this.name = 'AssignmentNotFoundError'
   }
 }
 

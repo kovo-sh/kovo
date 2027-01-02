@@ -207,7 +207,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       paramsOf: () => ({ kind: 'undeclared' }),
     })
     assert.equal(
-      renderFrontierItem(item!, 'open'),
+      renderFrontierItem(item!, { kind: 'open' }),
       `OP\tGET /reports @${TARGET}\topen\tanswered=ada:200/403\tcoverage=single_persona_2xx\t` +
         'proveAttempts=2\toutstanding=authz\tredirectsTo=/sign-in\tparams=undeclared',
     )

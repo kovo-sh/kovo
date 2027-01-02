@@ -7,9 +7,9 @@ import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
 import { NO_LOSSES, type AttemptEnd } from '../../../shared/unfinished-checks.ts'
 import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
-import { ok, type Result } from '../../core/fx/result.ts'
+import { err, isErr, ok, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
-import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
+import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import { own } from '../../interlock/owner.ts'
 import {
   Job,
@@ -28,6 +28,7 @@ import {
   normalizeTenantId,
   type Assignment,
   type Run,
+  type RunMissing,
 } from '../store-session.ts'
 import type { WorkerChanges } from './lifecycle-persistence.ts'
 import { RunsLifecycleRepository, runScopeMode } from './runs-lifecycle.ts'
@@ -248,15 +249,27 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     )
   }
 
-  worker(workerId: string) {
+  /** The assignment, for a caller that has an answer for a missing one. */
+  findWorker(
+    workerId: string,
+  ): Result<Assignment, { readonly kind: 'assignment_not_found' } | RunMissing> {
     const assignment = this.session.db
       .select()
       .from(tables.assignments)
       .where(eq(tables.assignments.id, workerId))
       .get()
-    if (!assignment) throw new AssignmentNotFoundError()
-    this.run(assignment.runId)
-    return assignment
+    if (!assignment) return err({ kind: 'assignment_not_found' })
+    const run = this.session.findRun(assignment.runId)
+    return isErr(run) ? run : ok(assignment)
+  }
+
+  /** The assignment, for a caller that needs it: a missing one is thrown. */
+  worker(workerId: string): Assignment {
+    return unwrapOrThrow(this.findWorker(workerId), missing =>
+      missing.kind === 'run_not_found'
+        ? new RunNotFoundError()
+        : new Error('Assignment not found.'),
+    )
   }
 
   // --- Budget & Spend Tracking ---

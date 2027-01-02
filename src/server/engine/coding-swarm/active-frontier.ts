@@ -26,8 +26,7 @@ export type FrontierClaimResult =
   | { readonly kind: 'refused'; readonly reason: string }
 
 /** Why a worker that is not on row `name` cannot give it back; `holder` is who has it (`null`: nobody). */
-export function notOnRowReason(name: string, holder: string | null, workerId: string): string {
-  if (holder === workerId) return `you hold ${name} through a lead you claimed: release that lead`
+export function notOnRowReason(name: string, holder: string | null): string {
   const state = holder === null ? 'open' : `claimed by ${holder}`
   return `${name} is ${state}: only the worker holding its claim releases a row`
 }

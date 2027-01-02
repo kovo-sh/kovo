@@ -110,7 +110,7 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
       adapter.declareSource(
         ops.map(op => ({ method: spelled(op).method, pathTemplate: spelled(op).path })),
       ),
-    cells: (op: string) => renderFrontierItem(item(op), 'open').split('\t'),
+    cells: (op: string) => renderFrontierItem(item(op), { kind: 'open' }).split('\t'),
   }
 }
 

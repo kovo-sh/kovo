@@ -9,6 +9,7 @@
  *   node scripts/flash-gauntlet-bisect.mts --budget                print today's spend ledger
  *   node scripts/flash-gauntlet-bisect.mts --auto-freeze-from <summary.json> --out-dir <dir>
  *
+ * @merge-gate-offline-argv --mode smoke
  * `--mode live` is refused under `node --test`, and `live-llm-eval-fence.mts` keeps it out of merge gates.
  *
  * Exit: 0 clean / skipped / plan / staged, 1 regression or freeze rejected, 2 usage or runtime error,
