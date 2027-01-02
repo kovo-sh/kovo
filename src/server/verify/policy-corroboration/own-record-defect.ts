@@ -6,26 +6,32 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { isCrossUserClass } from '../judged-lead-class.ts'
 import type { CasePreWriteOwner } from './case-doc.ts'
+import { foldedName, referentOf } from './referent-names.ts'
 import type { LiveEffectWitness } from './thin-wire-effect.ts'
 
 /** Whose record the write changed: `actor` only where the host settled that it named the actor before the write. */
 export type WrittenRecordOwner = 'actor' | 'not_settled_as_actor'
 
 /**
- * A record that named the actor alone is the actor's. One whose read the application refused its own owner, or that the write
- * moves elsewhere, counts only while owning it may account for what the wire shows. `may_be_owner` stays the reviewer's: a role
- * id may equal the actor's own.
+ * A record that named the actor alone is the actor's. One that the write moves elsewhere, or whose read the application
+ * refused its own owner, counts only while owning it may account for what the wire shows. Owning it never accounts for the
+ * removal of a record withheld from its owner: that read guard draws a role line the owner is on the wrong side of. A changed
+ * field of one still counts, for an owner may replace its own key where only a higher role reads keys back. `may_be_owner`
+ * stays the reviewer's: a role id may equal the actor's own.
  */
 export function writtenRecordOwnerOf(
-  preWriteOwner: Pick<CasePreWriteOwner, 'actor'> | 'none',
+  preWriteOwner: Pick<CasePreWriteOwner, 'actor' | 'references'> | 'none',
   effect: LiveEffectWitness,
 ): WrittenRecordOwner {
   if (preWriteOwner === 'none') return 'not_settled_as_actor'
-  const { actor } = preWriteOwner
+  const { actor, references } = preWriteOwner
   switch (actor) {
     case 'is_owner':
       return 'actor'
     case 'is_owner_refused_read':
+      return ownershipMayExplain(effect) && !endsOwnership(effect, references)
+        ? 'actor'
+        : 'not_settled_as_actor'
     case 'is_owner_moving_record':
       return ownershipMayExplain(effect) ? 'actor' : 'not_settled_as_actor'
     case 'may_be_owner':
@@ -35,6 +41,21 @@ export function writtenRecordOwnerOf(
     default:
       return assertNever(actor, 'ActorOwnerRelation')
   }
+}
+
+/**
+ * The state the write changed includes every reference the record held, the one naming its owner too. The write itself set
+ * none of them (it would be `is_owner_moving_record`), so the record is gone, or is its owner's no more.
+ */
+function endsOwnership(
+  effect: LiveEffectWitness,
+  references: CasePreWriteOwner['references'],
+): boolean {
+  if (effect.kind !== 'state_delta' || references.length === 0) return false
+  const changed = new Set(
+    effect.changed.map(path => referentOf(path) ?? foldedName(path.split('.').at(-1) ?? '')),
+  )
+  return references.every(({ name }) => changed.has(name))
 }
 
 /**

@@ -59,6 +59,9 @@ const ACQUITTAL = {
   confidence: OPEN,
 }
 
+/** The one reference the written record held: its owner. */
+const NAMED = [{ name: 'user', value: 'u-1' }]
+
 interface Case {
   readonly args?: Record<string, unknown>
   readonly premise?: ReviewPremise
@@ -79,7 +82,7 @@ function settledOf({
       ...offerOf(LABELS, premise),
       writtenRecordOwner:
         thinWire.kind === 'live_effect'
-          ? writtenRecordOwnerOf({ actor: owner }, thinWire.effect)
+          ? writtenRecordOwnerOf({ actor: owner, references: NAMED }, thinWire.effect)
           : 'not_settled_as_actor',
     },
   )
@@ -90,7 +93,7 @@ function settledOf({
   }
   const settled = settleTier2Assessment({
     ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise, thinWire },
-    preWriteOwner: { exchangeId: 'x1', references: [], actor: owner },
+    preWriteOwner: { exchangeId: 'x1', references: NAMED, actor: owner },
     probeResponse: { kind: 'none' },
     outcome: {
       kind: 'replied',
@@ -105,6 +108,12 @@ function settledOf({
   return settled.tier === 'judged' ? 'judged' : settled.reason
 }
 
+/** A removed record, by the names of the leaves it had. */
+const REMOVED: readonly [string, ...string[]][] = [
+  ['id', 'title', 'userId'],
+  ['user.id', 'user.login'],
+  ['user_id'],
+]
 const OWNERS = ['is_owner', 'is_owner_moving_record', 'is_owner_refused_read'] as const
 
 describe('1. the decoder and the mint', () => {
@@ -129,6 +138,22 @@ describe('1. the decoder and the mint', () => {
           'own_record_defect_unstated',
           owner,
         )
+  })
+
+  test('TP: a record its owner was refused to read, and then removed, is judged with no class named', () => {
+    for (const state of REMOVED)
+      assert.equal(
+        settledOf({ thinWire: changed(...state), owner: 'is_owner_refused_read' }),
+        'judged',
+        state.join(),
+      )
+  })
+
+  test('CLEAN: an owner served its record may remove it, and a refused one may change a field', () => {
+    const removed = changed('id', 'title', 'userId')
+    assert.equal(settledOf({ thinWire: removed }), 'own_record_defect_unstated')
+    const field = { thinWire: changed('id', 'title'), owner: 'is_owner_refused_read' } as const
+    assert.equal(settledOf(field), 'own_record_defect_unstated')
   })
 
   test('CLEAN: an open enrolment and a managed subordinate are acquitted', () => {
@@ -286,6 +311,6 @@ describe('2. the real run close', () => {
   test('several rounds of three leads: both elevations are judged, the own key abstains', async t => {
     const rounds = [elevates('a-'), rekeys('b-'), elevates('c-'), rekeys('d-')]
     const { outcomes } = await closedOver(t, rounds, { joins: true })
-    assert.deepEqual(outcomes, { judged: 2, 'abstain.malformed_reply': 1 })
+    assert.deepEqual(outcomes, { judged: 2, 'abstain.actor_owns_record': 1 })
   })
 })

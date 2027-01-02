@@ -83,7 +83,9 @@ export type AbstainReason =
   | ConvictionGapReason
   /** The probe left no live effect: the intake never argues it. */
   | 'effect_served_only'
-  /** The written record was the actor's own, and the conviction names no defect of its cited lines but cross-user access. */
+  /** The written record was the actor's own, and the reviewer never named a defect other than cross-user access. */
+  | 'actor_owns_record'
+  /** The written record was the actor's own, and the defect the conviction names is not one its cited lines verify. */
   | 'own_record_defect_unverified'
   /** A read, and neither its cited lines nor its response show any disclosed data. */
   | 'read_impact_unquoted'
@@ -150,6 +152,12 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     case 'failed':
       return abstain('attorney_failed', outcome.detail)
     case 'malformed':
+      // A readable conviction that the host's own record of the owner answers, not an unusable reply.
+      if (outcome.parse.reason === 'own_record_defect_unstated')
+        return abstain(
+          'actor_owns_record',
+          `the record named the actor itself before the write, and the stated defect class is ${outcome.parse.detail}`,
+        )
       return abstain('malformed_reply', `${outcome.parse.reason}: ${outcome.parse.detail}`)
     case 'replied':
       break
