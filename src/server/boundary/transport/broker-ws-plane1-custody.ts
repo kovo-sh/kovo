@@ -36,7 +36,7 @@ import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { buildWireCredentialProvenance } from './broker-wire-credential-provenance.ts'
-import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
+import { computeCredentialFingerprint } from './credential-fingerprint.ts'
 import type { WsWireFrame } from './transport-websocket.ts'
 import {
   type BrokerWireAuthCustody,

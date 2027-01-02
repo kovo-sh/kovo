@@ -38,6 +38,8 @@ function actorPersonaOf(
   const { kind, probeExchangeId } = argued.effect
   // That probe is the viewer's page load: the persona that planted the script is not its sender (`tier2-cvss-facts.ts`).
   if (kind === 'stored_sink_execution') return UNATTESTED_ACTOR
+  // Nor is that of a cross-site round: a browser the other site drove, or an anonymous redemption.
+  if (kind === 'cross_site_redirect_open') return UNATTESTED_ACTOR
   const attempt = judgedAttemptOf(store, lead.runId, lead, probeExchangeId)
   const probe = attempt?.facts.find(f => f.exchangeId === probeExchangeId)
   return probe?.actorPersona || UNATTESTED_ACTOR

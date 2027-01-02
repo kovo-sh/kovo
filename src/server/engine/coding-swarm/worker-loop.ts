@@ -14,6 +14,7 @@ import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-gramm
 import {
   attestedOriginOf,
   confirmedSubjectOf,
+  proveDispositionOf,
   settledOracleOf,
 } from './prove-rejection-disposition.ts'
 import { mkdir } from 'node:fs/promises'
@@ -54,6 +55,7 @@ import {
   type KovoRunProveCommand,
   type KovoRunScriptCommand,
 } from './kovo-run-render.ts'
+import { withPriorRoundFacts } from './kovo-run-prove-render.ts'
 import { kovoRunScriptOf } from './kovo-run-inline.ts'
 import { renderExploreOutput } from './kovo-run-explore-output.ts'
 import { premiseQueryOf, renderPremiseQuery } from './kovo-run-premise.ts'
@@ -668,6 +670,9 @@ class MinimalCodingWorker {
     const target = args.op ?? outcome.pathTemplate ?? args.path
     const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])] as const
     const { board, workerId } = this.o
+    const settledAs = proveDispositionOf({ oracle }, outcome)
+    const prior = board.leads.seals.priorTo(`${workerId}:p${seq}`, settledAs, outcome)
+    if (prior !== null) this.counter('kovo_run.prior_round_fact')
     const observe = () => board.leads.observeProof(workerId, rounds, outcome)
     const { leads: sealed } = watchLeads(board, observe)
     const req = {
@@ -679,7 +684,7 @@ class MinimalCodingWorker {
       ...(args.mode ? { mode: args.mode } : {}),
       ...(target ? { target } : {}),
     }
-    const r = renderProveRun(req, outcome, this.session.recipeCards)
+    const r = renderProveRun(req, withPriorRoundFacts(outcome, prior), this.session.recipeCards)
     if (r.recipe !== undefined) this.counter('kovo_run.recipe_card')
     let boarded: readonly BoardedClaim[] = []
     if (outcome.confirmed && !r.confirmed) {

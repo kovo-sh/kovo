@@ -16,14 +16,14 @@ export const Ended = words({
 })
 const ended = oneOf(Ended)
 
-export const Lab = states({
+export const Lab = states('test.interlock-lab.Lab', {
   Idle: { last: ended },
   Booting: {},
   Stopping: { last: ended },
 })
 export type Lab = AnyOf<typeof Lab>
 
-export const On = events({ Start: {}, Stop: {}, Removed: {} })
+export const On = events('test.interlock-lab.On', { Start: {}, Stop: {}, Removed: {} })
 
 export const No = {
   Starting: 'The lab is already starting.',

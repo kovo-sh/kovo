@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { GATE_TSC_MEMO, type MemoCheck } from '../scripts/lib/gate-memo.mts'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import { noCpuLimit } from '../scripts/lib/pre-enqueue-test-cpu.mts'
 import { memoCheckMergedTree } from '../scripts/lib/pre-enqueue-tree-memo.mts'
 
 type Seams = NonNullable<Parameters<typeof memoCheckMergedTree>[4]>
@@ -64,7 +65,10 @@ const run = (shard: Shard, seams: Seams) =>
     '/wt',
     { main: MAIN, changedFiles: [] },
     stats,
-    { git: () => ({ code: 0, stdout: '' }), env: { KOVO_POOL_REMOTE: '1' }, tests: [], shard },
+    {
+      ...{ git: () => ({ code: 0, stdout: '' }), env: { KOVO_POOL_REMOTE: '1' }, tests: [], shard },
+      cpuLimitOf: noCpuLimit,
+    },
     seams,
   )
 

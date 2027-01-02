@@ -506,8 +506,16 @@ say() {
   if (( JSON_OUT == 1 || TRAIN == 1 )); then printf '%s\n' "$*" >&2; else printf '%s\n' "$*"; fi
 }
 
+# note_gate_verdict <branch> <sha> <status>: this one branch was judged here, outside the merge train
+# (lib/branch-failure-record.mts, which keeps only a gate's failure).
+note_gate_verdict() {
+  node "${SCRIPT_DIR}/lib/branch-failure-record.mts" "$@" >&2 ||
+    echo "merge-stream: warning: the verdict '$3' on '$1' was not recorded" >&2
+}
+
 emit_result() {
   local status="$1"
+  [[ "$status" != GATE_* ]] || note_gate_verdict "$STREAM_REF" "$STREAM_SHA" "$status"
   local ok="$2"
   local reason="$3"
   local old_sha="$4"
@@ -598,13 +606,18 @@ if [[ -z "$BASE_SHA" ]]; then
   exit 2
 fi
 
-if [[ -n "$STREAM_REF" ]]; then
+# read_stream_head: STREAM_SHA is the commit STREAM_REF names now.
+read_stream_head() {
   STREAM_SHA="$(git -C "$REPO_ROOT" rev-parse --verify "${STREAM_REF}^{commit}" 2>/dev/null || true)"
   if [[ -z "$STREAM_SHA" ]]; then
     elapsed=$(( $(date +%s) - t0 ))
     emit_result "FAIL" "false" "stream ref '${STREAM_REF}' not found" "$BASE_SHA" "" "$elapsed" "false"
     exit 2
   fi
+}
+
+if [[ -n "$STREAM_REF" ]]; then
+  read_stream_head
 else
   STREAM_SHA="$BASE_SHA"
 fi
@@ -1522,7 +1535,7 @@ run_docker_fidelity() {
   # answer. It ends with the suites, and is waited for: it gives the Mac back clean.
   local -A suite_images=()
   run_docker_suites() {
-    local what="$1" suite suite_rc i alive ended names rc=0 mac_group="" mac_dir="" mac_args=() second_dir=""
+    local what="$1" suite suite_rc i alive stands ended names rc=0 mac_group="" mac_dir="" mac_args=() second_dir=""
     local -A running=()
     shift
     ! landing_stands || { DOCKER_GAVE_WAY=1; echo "merge-stream: ${gives_way}" >&2; return 75; }
@@ -1539,13 +1552,16 @@ run_docker_fidelity() {
       running["$!"]="$suite"
     done
     while (( ${#running[@]} > 0 )); do
+      # The landing first, then the suites: one that ended before the landing was seen has its own exit code read below.
+      stands=0
+      ! landing_stands || stands=1
       # Not `wait -n`: before bash 5.3 it knows no job that ended before the call. `wait <pid>` keeps every exit code.
       alive=" $(jobs -pr | paste -sd ' ' -) " ended=""
       for i in "${!running[@]}"; do
         [[ "$alive" == *" $i "* ]] || { ended="$i"; break; }
       done
       if [[ -z "$ended" ]]; then
-        landing_stands || { sleep 0.1; continue; }
+        (( stands == 1 )) || { sleep 0.1; continue; }
         names="$(printf '%s\n' "${running[@]}" | sort | paste -sd, -)"
         stop_suites "${!running[@]}" ${mac_group:+"$mac_group"}
         echo "merge-stream: stopped ${names}: ${gives_way}" >&2
@@ -2353,6 +2369,7 @@ if (( TRAIN == 1 )); then
     [[ -n "$TRAIN_ABORT_STATUS" ]] && return 0 # no verdict (GATE_UNAVAILABLE): never eject or bisect on it
     if (( ${#built[@]} == 1 )); then
       TRAIN_FAILED+=("${built[0]}")
+      note_gate_verdict "${built[0]}" "${REF_SHA[${built[0]}]}" FAIL
       echo "TRAIN_EJECT_FAILED ${built[0]}" >&2
       return 0
     fi
@@ -2452,6 +2469,7 @@ acquire_worktree "$BASE_SHA"
 
 # 3. Merge candidate branch/commit onto BASE_SHA inside the merge worktree.
 MERGED_SHA="$BASE_SHA"
+[[ -z "$STREAM_REF" ]] || read_stream_head # a repair may have been pushed while this run waited for the merge lock
 if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
   uu_rc=0
   uu_out="$(unlanded_upstream "$STREAM_REF" "$STREAM_SHA")" || uu_rc=$?
@@ -2462,11 +2480,12 @@ if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
     MERGED_SHA="$BASE_SHA"
   else
     merge_args_base
+    merge_stream=("${MERGE_ARGS[@]}" -m "Merge branch '${STREAM_REF}' into HEAD" "$STREAM_SHA") # exactly what is judged
     merge_ok=1
     if [[ "$JSON_OUT" -eq 1 ]]; then
-      git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "$STREAM_REF" >/dev/null 2>&1 || merge_ok=0
+      git -C "$WORKTREE_DIR" "${merge_stream[@]}" >/dev/null 2>&1 || merge_ok=0
     else
-      git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "$STREAM_REF" || merge_ok=0
+      git -C "$WORKTREE_DIR" "${merge_stream[@]}" || merge_ok=0
     fi
     regen_rc=0
     (( merge_ok == 1 )) || manifest_conflict_regen "$BASE_SHA" "$STREAM_REF" || regen_rc=$?

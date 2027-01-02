@@ -1,0 +1,859 @@
+{
+  "id": "r305-ka-w3h2-u17abd-fp",
+  "side": "fp",
+  "archetype": "r305-ka-w3h2-own-write-canary",
+  "description": "R3-05 (kernel audit W3-H2, U-17b). The case exchanges claim no boundary, so the kernel rejects. authzEffectPins replay evaluateAuthzEffectWitness: the prober's own control must send the probe's own write value, and nothing may differ but address atoms born in the round. Another host canary, a role literal, a word around the canary, a canary outside the body, or a round where only the canary differs is refused. Replayed by tests/kernel-audit-w3h2-u17abd.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/universe-isolation.ts",
+      "src/server/kernel/authz/authz-effect-witness.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A write value that differs from the own control credited as an address",
+    "vulnClass": "idor",
+    "impact": "A cross-tenant claim needs the owner's planted canary, or the prober's write, on the owner's own object."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "2d7b90c4e18f4a63b5d2c7f09a61e38b"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"2d7b90c4e18f4a63b5d2c7f09a61e38b\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "kernel-audit-w3h2-u17abd",
+  "authzEffectPins": [
+    {
+      "id": "fp-own-canary-in-the-control",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-one-canary-on-both",
+      "side": "tp",
+      "expected": "witnessed",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-role-literal",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\",\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\",\"role\":\"admin\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\",\"role\":\"admin\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-role-literal-beside-own-canary",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\",\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\",\"role\":\"admin\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\",\"role\":\"admin\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-literal-in-the-control-slot",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"member\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-word-around-the-canary",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"member kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"admin kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"admin kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-probe-slot-is-not-the-attested-canary",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-only-the-canary-differs",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-canary-in-the-query-too",
+      "side": "fp",
+      "expected": "address_atom_not_born_in_round",
+      "writeCanary": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn?key=kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843",
+          "body": "{\"title\":\"kovo_tc_3e8a61d4b97f4c0295ab7c1e60d2f843\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh?key=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh?key=kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,12 @@ import { GATE_BATCH_TOKEN_RE, parseShardTestList } from './gate-batch-dispatch.m
 import { assertNever, type ChildExit, exitStatus } from './merge-infra-verdict.mts'
 import type { ShardResult } from './pre-enqueue-shard-run.mts'
 import { faultLine, INCONCLUSIVE_TAG, runStreamShard } from './pre-enqueue-shard-stream.mts'
+import {
+  type CpuLimitOf,
+  JUDGE_CPU_FLAG,
+  noCpuLimit,
+  runnerCpuLimit,
+} from './pre-enqueue-test-cpu.mts'
 import { RESULT_MARKER, remoteTreeVerdict } from './pre-enqueue-tree-result.mts'
 
 const SHA_RE = /^[0-9a-f]{40}$/
@@ -27,6 +33,7 @@ type PreEnqueueShardCliMode =
       readonly head: string[]
       readonly token: string
       readonly batchReceipts: boolean
+      readonly cpuLimitOf: CpuLimitOf
     }
   | { readonly kind: 'overlap'; readonly argv: readonly string[] }
   | { readonly kind: 'usage' }
@@ -42,7 +49,9 @@ export function preEnqueueShardCliMode(argv: readonly string[]): PreEnqueueShard
   const head = parseShardTestList(flag('--files'))
   if (!SHA_RE.test(main) || !SHA_RE.test(tip) || !GATE_BATCH_TOKEN_RE.test(token) || !head)
     return { kind: 'usage' }
-  return { kind: 'stream', main, tip, head, token, batchReceipts: has(BATCH_RECEIPTS_FLAG) }
+  const batchReceipts = has(BATCH_RECEIPTS_FLAG)
+  const cpuLimitOf = has(JUDGE_CPU_FLAG) ? runnerCpuLimit : noCpuLimit
+  return { kind: 'stream', main, tip, head, token, batchReceipts, cpuLimitOf }
 }
 
 export function runPreEnqueueShardCli(
@@ -118,7 +127,7 @@ async function runOverlap(argv: readonly string[], io: TreeIo, script: string): 
   const checks = treeChild(script, [...range, '--checks-only'], io)
   const tests = treeChild(
     script,
-    [...range, '--files', flag('--files'), '--test-only', ...stream],
+    [...range, '--files', flag('--files'), '--test-only', JUDGE_CPU_FLAG, ...stream],
     io,
   )
   const stop = () => {

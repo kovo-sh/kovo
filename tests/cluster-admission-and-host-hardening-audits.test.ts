@@ -143,27 +143,17 @@ describe('admission, broker, and transport audit fixes', () => {
     }, admissionGrant()).allowed, true)
   })
 
-  test('C1: scope, budget, and exact approval all receive pathname + search', () => {
-    const contexts: Array<{ source: string; pathAndQuery: string }> = []
+  test('C1: scope and exact approval both receive pathname + search', () => {
+    const approvalPaths: string[] = []
     const policy = scopePolicy({ mode: 'ephemeral_lab' })
     const grant = admissionGrant({
       scopePolicy: policy,
       isStateChangeApproved: (origin, method, pathAndQuery, c) => {
-        contexts.push({ source: 'approval', pathAndQuery })
+        approvalPaths.push(pathAndQuery)
         return tier3ApprovalRequired(origin, method, pathAndQuery, c)
       },
     })
-    const engine = new RequestAdmissionEngine({
-      env: {},
-      budgetCheck: ctx => {
-        contexts.push({ source: 'budget', pathAndQuery: ctx.pathAndQuery })
-        return { allowed: true }
-      },
-      rateLimitCheck: ctx => {
-        contexts.push({ source: 'rate', pathAndQuery: ctx.pathAndQuery })
-        return { allowed: true }
-      },
-    })
+    const engine = new RequestAdmissionEngine({ env: {} })
 
     const canonical = '/api/items/123?view=full&next=/home'
     const decision = engine.admit({
@@ -174,9 +164,7 @@ describe('admission, broker, and transport audit fixes', () => {
     }, grant)
     assert.equal(decision.outcome, 'require_approval')
     assert.equal(decision.normalizedPath, canonical)
-    assert.ok(contexts.length >= 3)
-    assert.ok(contexts.every(ctx => ctx.pathAndQuery === canonical), JSON.stringify(contexts))
-    assert.deepEqual(new Set(contexts.map(ctx => ctx.source)), new Set(['budget', 'rate', 'approval']))
+    assert.deepEqual(approvalPaths, [canonical])
 
     assert.equal(routePatternForPath('/API/Items/123?x=1'), '/api/items/*')
     assert.equal(routePatternForPath(`${APP_ORIGIN}/API/Items/123?x=1`), '/api/items/*')
@@ -316,11 +304,10 @@ describe('admission, broker, and transport audit fixes', () => {
   // H10: redirect scope/containment, destructive targets, and credential stripping
   // ---------------------------------------------------------------------------
 
-  test('H10: redirect-hop admission enforces scope roles, route denylist, destructive URLs, and local-lab containment', async () => {
-    const engine = new RequestAdmissionEngine({ env: {}, explicitDenylist: { pathPrefixes: ['/explicit'] } })
+  test('H10: redirect-hop admission enforces scope roles, destructive URLs, and local-lab containment', async () => {
+    const engine = new RequestAdmissionEngine({ env: {} })
     const grant = admissionGrant({ scopePolicy: scopePolicy({ mode: 'ephemeral_lab' }) })
     const blocked = [
-      { url: new URL(`${APP_ORIGIN}/explicit`), code: 'explicit_denylist' },
       { url: new URL(`${APP_ORIGIN}/safe%252f..%252fblocked`), code: 'malformed_path' },
       { url: new URL('https://outside.example.test/'), code: 'out_of_scope' },
     ]

@@ -21,7 +21,8 @@ import type { ReviewPremise } from './verdict-facts-shared.ts'
 export type ReadImpact = 'evidence_owed' | 'change_evidence_owed' | 'settled_by_wire'
 
 /**
- * What the sealed effect of a review leaves to show. A `GET` that changed state or ran a stored script disclosed nothing. An
+ * What the sealed effect of a review leaves to show. A cross-site redirect is settled by the wire: the host saw the click
+ * change state, or the redemption disclose the data. A `GET` that changed state or ran a stored script disclosed nothing. An
  * accepted write is never settled by the wire, whatever the request says of itself.
  */
 export function readImpactOf(
@@ -40,6 +41,7 @@ export function readImpactOf(
     case 'credential_takeover':
     case 'minted_credential_reach':
     case 'stored_sink_execution':
+    case 'cross_site_redirect_open':
       return 'settled_by_wire'
     default:
       return assertNever(effect.kind, 'LiveEffectWitness')

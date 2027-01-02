@@ -89,6 +89,7 @@ export function causalRound(o: Partial<BlindExecCausalHostRound> = {}): BlindExe
       listing(12, 250, [whole('k', `${PRODUCT}\n`)]),
       listing(13, 400, [whole('k', `${PRODUCT}\n`)]),
     ],
+    actorBoundary: { actor: 'low' },
     ...o,
   }
 }
