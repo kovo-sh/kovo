@@ -4,7 +4,7 @@
  * host's free memory are scripted.
  *   1. fifteen auditors leave one slot of the shared pool of sixteen for a prover, and a sixteenth is refused;
  *   2. an auditor sends nothing, called directly or from inside its shell, and is shown no wire answer;
- *   3. each lead wakes the Root while a prover slot is free, and an auditor that exits frees its slot for a second prover;
+ *   3. each lead wakes the Root, however many slots are taken, and an auditor that exits frees its slot for a second prover;
  *   4. a prover confirms, seals, rules out and releases in one session, which only `end_task` ends;
  *   5. free memory is read at every spawn, and each lab checkout is credited to the agent it holds up.
  * The clean twin of the app runs the same scan and confirms nothing.

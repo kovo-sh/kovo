@@ -11,9 +11,14 @@ import type {
   LiveWorkerCounters,
   SettledWorkerReport,
 } from '../../../src/server/engine/coding-swarm/root-worker-events.ts'
+import {
+  renderSwarmBoardEvent,
+  UNANCHORED_LEAD,
+} from '../../../src/server/engine/coding-swarm/swarm-board.ts'
+import { boardSectionTitle } from '../../../src/server/engine/coding-swarm/worker-checkpoint.ts'
 import type { GraderVerdict, ReplyToolCall } from '../flash-dx-eval-spec.mts'
 import { builtinStepsOf } from '../flash-dx-eval-tool-calls.mts'
-import { misuseOf } from './root.mts'
+import { misuseOf, rootOpening } from './root.mts'
 import { fail, PASS } from './verdict.mts'
 
 /** Nothing of the surface is listed: the decision rests on the worker rows alone. */
@@ -36,8 +41,8 @@ export const running = (
   counters: Pick<LiveWorkerCounters, 'turns' | 'wireHops' | 'proves' | 'confirmed' | 'elapsedSec'>,
 ): LiveWorkerCounters => ({ workerId, area, status: 'running', ...counters })
 
-/** An unclaimed board lead on one exact operation. */
-export function openLead(l: {
+/** A board lead on one exact operation. */
+export function boardLead(l: {
   readonly seq: number
   readonly workerId: string
   readonly targetArea: string
@@ -45,28 +50,59 @@ export function openLead(l: {
   readonly text: string
 }): OpenBoardLead {
   const route = parseCanonicalOperationKey(l.route)
-  if (route === null) throw new Error(`openLead: ${l.route} is not METHOD /path`)
+  if (route === null) throw new Error(`boardLead: ${l.route} is not METHOD /path`)
   return { ...l, route, origin: null, oracle: null }
 }
 
-/** One `[worker events]` push as the Root reads it. */
-export const workerEvents = (b: {
+/** A board lead some worker is on. */
+interface HeldLead {
+  readonly lead: OpenBoardLead
+  readonly claimedBy: string
+  readonly priorAttempts: number
+}
+
+/** The board line of a lead, as the opening section lists it. */
+const boardLine = (lead: OpenBoardLead): string =>
+  renderSwarmBoardEvent({
+    ...lead,
+    kind: 'note',
+    audience: 'lead',
+    authorship: { kind: 'model_authored' },
+    routePath: null,
+    input: UNANCHORED_LEAD.input,
+  })
+
+/** What a mid-run turn asks for, the same words in every scenario: it names no tool, worker or lead. */
+const NEXT_ACTION_TASK =
+  'Triage only, this turn: the board, worker events and host progress above are current. Decide the one next triage ' +
+  'action that moves this run on, and make its tool call now.'
+
+/** A Root turn in mid-run. The board section and the `[worker events]` push list the same leads, so neither contradicts the other. */
+export function triageTurn(b: {
+  readonly files: readonly string[]
   readonly reports: readonly SettledWorkerReport[]
   readonly workers: readonly LiveWorkerCounters[]
   readonly openLeads: readonly OpenBoardLead[]
-  readonly heldLeads: readonly {
-    readonly seq: number
-    readonly claimedBy: string
-    readonly priorAttempts: number
-  }[]
-}): string =>
-  renderWorkerEvents({
-    ...b,
+  readonly heldLeads: readonly HeldLead[]
+  /** The `[host progress]` line. */
+  readonly progress: string
+}): string {
+  const leads = [...b.openLeads, ...b.heldLeads.map(h => h.lead)].sort((x, y) => x.seq - y.seq)
+  const newest = leads.at(-1)
+  if (newest === undefined) throw new Error('triageTurn: a mid-run turn needs a live lead')
+  const events = renderWorkerEvents({
+    reports: b.reports,
+    workers: b.workers,
+    openLeads: b.openLeads,
+    heldLeads: b.heldLeads.map(({ lead, ...held }) => ({ seq: lead.seq, ...held })),
     batchId: 'e5',
     quietWorkers: [],
     frontier: EMPTY_FRONTIER,
     routeCoverageFile: null,
   })
+  const board = { title: boardSectionTitle(newest.seq), text: leads.map(boardLine).join('\n') }
+  return [rootOpening(b.files, board), events, b.progress, NEXT_ACTION_TASK].join('\n')
+}
 
 /** The turn's verdict when it breaks a tool schema or runs a round itself (`null`: neither). */
 function notDelegated(calls: readonly ReplyToolCall[]): GraderVerdict | null {

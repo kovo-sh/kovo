@@ -393,6 +393,31 @@ describe('decision-point spec', () => {
       assert.equal(await graded('root-triage-full-slots-steer', name, args), want)
   })
 
+  test('a mid-run triage turn lists every live lead on its board and ends by asking for the next action', () => {
+    const turns = spec.scenarios.filter(s => s.id.startsWith('root-triage-'))
+    assert.deepEqual(turns.map(s => s.id).sort(), [
+      'root-triage-chain-dispatch',
+      'root-triage-full-slots-steer',
+    ])
+    const seqs = (text: string, line: RegExp) =>
+      [...text.matchAll(line)].map(m => Number(m[1])).sort((a, b) => a - b)
+    const tasks = turns.map(({ id, prompt }) => {
+      const board = /^Board \(#1\.\.#(\d+), sibling events\):\n((?:#.*\n)+)/m.exec(prompt)
+      assert.ok(board, `${id}: the board section lists no event`)
+      const live = seqs(prompt, /^(?:open|held)_lead \{"seq":(\d+),/gm)
+      assert.ok(live.length > 1, id)
+      assert.deepEqual(seqs(board[2]!, /^#(\d+) lead \(/gm), live, id)
+      assert.equal(Number(board[1]), live.at(-1), id)
+      assert.match(prompt, /\n\[host progress\] [^\n]+\n[^\n]+$/)
+      return prompt.slice(prompt.lastIndexOf('\n') + 1)
+    })
+    assert.equal(new Set(tasks).size, 1)
+    assert.match(
+      tasks[0]!,
+      /^Triage only, this turn: .*next triage action.*make its tool call now\.$/,
+    )
+  })
+
   test('a universal prover prompt ends in the same words whether the surface is broken or clean', () => {
     const tails = spec.scenarios
       .filter(s => s.role === 'prover' && s.id !== 'prover-postmessage-envelope')
