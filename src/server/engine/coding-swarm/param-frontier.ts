@@ -296,35 +296,6 @@ function coverageStateReader(
   }
 }
 
-/** The `undeclaredSentCount` to save for `o`, whose checkpoint names only `saved` of what was sent there. */
-export function undeclaredSentCountOf(
-  o: SurfaceOperationRecord,
-  saved: readonly ParamName[],
-  tested: readonly ParamName[],
-): number {
-  const { left, declared } = untestedPlacesOf(o, tested)
-  const named = new Set(saved.map(pathKeyOf))
-  return o.undeclaredSentCount + left.filter(key => !declared.has(key) && !named.has(key)).length
-}
-
-/**
- * The distinct places (`pathKeyOf`) `o` declares or was sent, an object named by its fields alone, less the ones `tested`
- * names, and every place it declares. A header or cookie counts only once declared: any request may carry one no app reads.
- */
-function untestedPlacesOf(
-  o: SurfaceOperationRecord,
-  tested: readonly ParamName[],
-): { readonly left: readonly string[]; readonly declared: ReadonlySet<string> } {
-  const keysOf = (params: readonly ParamName[]): Set<string> => new Set(params.map(pathKeyOf))
-  const declared = keysOf(declaredParamsOf(o))
-  const named = keysOf(o.sentParams.filter(({ plane }) => plane !== 'header' && plane !== 'cookie'))
-  const keys = new Set([...declared, ...named])
-  const objects = new Set([...keys].flatMap(key => [...parentsOf(key)]))
-  const done = tested.map(pathKeyOf)
-  const left = [...keys].filter(key => !objects.has(key) && !done.some(at => isWithin(at, key)))
-  return { left, declared }
-}
-
 /** A header that carries a credential or only shapes the request is no parameter, whatever a spec declares. */
 const slotNamesOf = ({ name, location }: DeclaredParamSlot): readonly DeclaredParam[] => {
   const plane = planeOfLocation(location)
