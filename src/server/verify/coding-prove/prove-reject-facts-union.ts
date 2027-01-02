@@ -35,6 +35,7 @@ import type {
   ConservationGapFacts,
   FalseArmResponseFacts,
   MathChallengeGapFacts,
+  PhaseAttributionGapFacts,
   ProbeSilenceFacts,
   SlotVarianceGapFacts,
   StoredRenderGapFacts,
@@ -87,6 +88,7 @@ export type RoundRejectFacts =
   | SessionCookieCustodyGapFacts
   | GrantWindowIntruderFacts
   | CanaryEchoFacts
+  | PhaseAttributionGapFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']

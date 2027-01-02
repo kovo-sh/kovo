@@ -54,6 +54,8 @@ const BACKEND_PLAYWRIGHT_ALLOWLIST: Readonly<Record<string, string>> = Object.fr
     'launches playwright-core against a stub executablePath shell script that exits at once; no real Chromium',
   'tests/pool-sync-tests-only.test.ts':
     'names playwright-core only as a fixture dependency with a stub CLI that prints paths; never loads it or a browser',
+  'tests/worker-gate-playwright-and-phase-facts.test.ts':
+    'imports only the error classes of playwright-core; its live page is a stand-in, no browser starts',
 })
 
 /** UI suites that launch real Chromium indirectly via Kovo's ScopedBrowser host rather than importing Playwright directly. */
