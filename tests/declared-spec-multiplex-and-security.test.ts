@@ -22,7 +22,6 @@ import {
   extractDeclaredRouteIR,
   routeTemplateOf,
 } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   createSeamSurface,
   type OpenapiRouteRow,
@@ -203,7 +202,6 @@ describe('openapi-routes.jsonl over placed repo routes', () => {
       if (spec !== null) writeFileSync(join(repoRoot, 'openapi.json'), spec)
       const surface = createSeamSurface({
         timeline: UNRECORDED_TURN0,
-        runtime: liveHostRuntime,
         repoRoot,
         origins: [TARGET],
         externalReport: null,

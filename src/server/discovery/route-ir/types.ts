@@ -1,13 +1,8 @@
 /**
- * Unified `RouteGuardIR` contracts (Council 9, Wave 2A; C42-W2-03 declared-spec cutover).
- *
- * One record per reachable operation (HTTP route, Next server action, tRPC procedure, GraphQL root field, Socket.IO
- * event). The host no longer harvests routes with framework-specific AST extractors: production records come from the
- * repo's declared API documents (`declared-spec-routes.ts`: OpenAPI / Swagger); the agent navigates everything else
- * (`/repos` `rg` / `ast-grep`, WireTap HAR). Each record carries its path template, multiplex key, mount chain, declared
- * security (as written, never classified by vocabulary), declared parameter slots, and a two-tier provenance:
- *   - `proven`   — the operation is declared verbatim by its source (a spec `paths` entry);
- *   - `inferred` — the record is a lead bound by structure (an SDL field resolved to a resolver member).
+ * `RouteGuardIR` contracts: one record per HTTP operation the repo's own API documents declare
+ * (`declared-spec-routes.ts`: OpenAPI / Swagger). The agent navigates everything else (`/repos` `rg` / `ast-grep`,
+ * WireTap HAR). Each record carries its path template, multiplex key, declared servers, declared security (as written,
+ * never classified by vocabulary) and declared parameter slots.
  */
 
 import type {
@@ -32,15 +27,9 @@ export type DeclaredMultiplex =
   | { readonly kind: 'dispatch_query'; readonly query: `?${string}` }
   | { readonly kind: 'fragment'; readonly fragment: `#${string}` }
 
-export type RouteIRProtocol = 'http' | 'server_action' | 'trpc' | 'graphql' | 'socketio'
-
-export type RouteIRFramework = 'openapi' | 'graphql'
-
-export type RouteIRProvenance = 'proven' | 'inferred'
-
 /**
  * Declared request-parameter location. `body` is a JSON request-body key; `form` is a Swagger 2 `formData` parameter
- * or a form-body (urlencoded / multipart) key; `xml` is an XML request-body key; `input` is an RPC input field.
+ * or a form-body (urlencoded / multipart) key; `xml` is an XML request-body key.
  */
 export type RouteIRParamLocation =
   | 'path'
@@ -50,7 +39,6 @@ export type RouteIRParamLocation =
   | 'form'
   | 'body'
   | 'xml'
-  | 'input'
 
 export interface RouteIRParamSlot {
   readonly name: string
@@ -58,16 +46,11 @@ export interface RouteIRParamSlot {
 }
 
 export interface RouteGuardIRRecord {
-  /** Stable operation key: `<protocol>:<METHOD> <pathTemplate>[multiplex suffix]` (server actions append `#action:<name>`). */
+  /** Stable operation key: `http:<METHOD> <pathTemplate>[multiplex suffix]`. */
   readonly opKey: string
-  readonly protocol: RouteIRProtocol
-  readonly framework: RouteIRFramework
-  /** Upper-case HTTP method, `ALL`, `QUERY` / `MUTATION` / `SUBSCRIPTION` for tRPC / GraphQL, or `EVENT` for Socket.IO. */
+  /** Upper-case HTTP method. */
   readonly method: string
-  /**
-   * `/api/users/:id` for HTTP + server actions, `#trpc:<dotted.path>` for tRPC, `#gql:<field>` for GraphQL,
-   * `/socket.io/#ns:<namespace>#event:<event>` for Socket.IO.
-   */
+  /** `/api/users/:id`. */
   readonly pathTemplate: DeclaredTransportTemplate
   readonly multiplex: DeclaredMultiplex
   /** The `paths` key as declared, before any server prefix. */
@@ -77,20 +60,10 @@ export interface RouteGuardIRRecord {
   /** Repo-relative POSIX path of the declaring file. */
   readonly sourceFile: string
   readonly line: number
-  /** Mount prefixes applied outermost-first (`['/api', '/v1']`); empty for file-system routes. */
-  readonly mountChain: readonly string[]
   readonly security: DeclaredSecurity
   readonly paramSlots: readonly RouteIRParamSlot[]
   /** Whether `paramSlots` holds every input the operation declares. */
   readonly paramRead: DeclaredParamRead
-  /**
-   * Handler body location when it lives apart from the declaration (a Rails `routes.rb` verb -> the resolved
-   * `controller#action` method); absent when the record's own `sourceFile:line` declares the handler.
-   */
-  readonly handler?: { readonly file: string; readonly line: number }
-  readonly provenance: RouteIRProvenance
-  /** Prior confidence in `[0, 1]` (`proven` > `inferred`). */
-  readonly confidence: number
 }
 
 /** Physical extraction ceilings (OOM / DoS guards). Every hit is reported in `RouteIRResult.truncated`. */
@@ -150,6 +123,8 @@ export interface RouteIRResult {
   readonly filesScanned: number
   readonly truncated: readonly RouteIRTruncation[]
   readonly diagnostics: RouteIRDiagnostics
+  /** Document-level servers of every document read, in read order (default first). */
+  readonly documentMounts: readonly (readonly OpenApiServerMount[])[]
   /** Counts-only walk coverage, so an empty IR says why it is empty (read by the surface counters + session event). */
   readonly coverage: RouteIRWalkCoverage
 }

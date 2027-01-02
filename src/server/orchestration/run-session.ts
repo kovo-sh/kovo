@@ -499,7 +499,7 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
-    mountedRepos: phase0MountedRepos(projectReposDir(storage.directory, run.projectId), undefined),
+    mountedRepos: phase0MountedRepos(projectReposDir(storage.directory, run.projectId)),
     deadlineMs,
   })
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.

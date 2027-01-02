@@ -1,23 +1,25 @@
 /**
- * Single Phase A `StaticWorkspaceSnapshot` (`src/server/static-workspace-snapshot.ts`): one walk, source parity,
- * secret exclusion, directory filters, bounds and immutability. Strictly synthetic fixtures. Moved verbatim out of
- * the deleted layering tooling suite (TEST-DEL-CUT PR 3) because it pins product runtime behaviour.
+ * The ONE repository walk Phase-0 reads (`readSurfaceTopology`): `.gitignore` and directory exclusion, binary sniffing,
+ * secret custody, symlinks and unreadable files. Strictly synthetic fixtures.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { describe } from 'node:test'
-import {
-  buildStaticWorkspaceSnapshot,
-  isSecretWorkspacePath,
-} from '../src/server/static-workspace-snapshot.ts'
+import { isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
+import { readSdlDocuments } from '../src/server/discovery/providers/phase0/static-routes.ts'
+import { buildSurfaceTopology, readSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 
-describe('static workspace snapshot', () => {
+function walkOf(root: string) {
+  const topology = buildSurfaceTopology(root, null)
+  const { repoFiles, telemetry } = topology.digest
+  const sdl = readSdlDocuments(root, topology).documents.map(d => d.rel)
+  return { files: repoFiles.split('\n').filter(Boolean), telemetry, sdl, topology }
+}
+
+describe('the repository walk', () => {
   /**
-   * Unit & integration tests for Architecture Wave 2 Proposal B1:
-   * Single Phase A `StaticWorkspaceSnapshot` (`src/server/static-workspace-snapshot.ts`).
-   *
    * Strictly synthetic fixtures (zero benchmark literals).
    */
 
@@ -201,8 +203,8 @@ describe('static workspace snapshot', () => {
     return { root, reposDir, outsideDir }
   }
 
-  describe('StaticWorkspaceSnapshot: single walk, parity & zero re-walks', () => {
-    test('vocabulary-free exclusion: repo .gitignore prunes, content sniff drops binaries, retainSource scopes the cache', t => {
+  describe('exclusion without vocabulary', () => {
+    test('vocabulary-free exclusion: repo .gitignore prunes, content sniff drops binaries, the SDL reader opens schemas only', t => {
       const { reposDir } = createSyntheticWorkspace(t)
       const repoRoot = join(reposDir, 'acme', 'shop')
       mkdirSync(join(repoRoot, 'gen', 'out'), { recursive: true })
@@ -212,18 +214,16 @@ describe('static workspace snapshot', () => {
       writeFileSync(join(repoRoot, 'keep.log'), 'kept\n')
       writeFileSync(join(repoRoot, 'schema.graphql'), 'type Query { ok: Int }\n')
       writeFileSync(join(repoRoot, 'asset.svg'), Buffer.from([0x3c, 0x73, 0x00, 0x01]))
-      const snapshot = buildStaticWorkspaceSnapshot(reposDir, {
-        retainSource: rel => rel.endsWith('.graphql'),
-      })
+      const snapshot = walkOf(reposDir)
 
-      assert.deepEqual([...snapshot.sourceByPath.keys()], ['acme/shop/schema.graphql'])
+      assert.deepEqual(snapshot.sdl, ['acme/shop/schema.graphql'])
       assert.ok(
         snapshot.files.includes('acme/shop/keep.log'),
         'a negated .gitignore rule re-includes the file',
       )
       assert.ok(
         snapshot.files.includes('acme/shop/services/api/src/orders.ts'),
-        'non-retained text files stay listed',
+        'text files of every kind are listed',
       )
       for (const gone of [
         'acme/shop/gen/out/schema.graphql',
@@ -235,12 +235,12 @@ describe('static workspace snapshot', () => {
     })
   })
 
-  describe('StaticWorkspaceSnapshot: secret exclusion, directory filters, bounds & immutability', () => {
+  describe('secret exclusion, directory filters and unreadable files', () => {
     test('never reads secret files (.env*, *.key, *.pem, *.pat, *.salt, credentials) while allowing .env.example', t => {
       const { reposDir } = createSyntheticWorkspace(t)
-      const snapshot = buildStaticWorkspaceSnapshot(reposDir, { retainSource: () => true })
+      const snapshot = walkOf(reposDir)
 
-      const allPaths = [...snapshot.files, ...snapshot.sourceByPath.keys()]
+      const allPaths = [...snapshot.files, ...snapshot.sdl]
       const forbiddenBasenames = [
         '.env',
         '.env.local',
@@ -282,22 +282,13 @@ describe('static workspace snapshot', () => {
         )
       }
 
-      // Secret canary values must NEVER appear anywhere in cached source contents
-      for (const [label, canary] of Object.entries(SECRET_CANARIES)) {
-        for (const [filePath, content] of snapshot.sourceByPath.entries()) {
-          assert.equal(
-            content.includes(canary),
-            false,
-            `secret canary "${label}" leaked into snapshot.sourceByPath[${filePath}]`,
-          )
-        }
-      }
+      // Secret canary values must NEVER appear anywhere in what the walk returns
+      const published = JSON.stringify(snapshot.topology)
+      for (const [label, canary] of Object.entries(SECRET_CANARIES))
+        assert.equal(published.includes(canary), false, `secret canary "${label}" leaked`)
 
       // .env.example MUST be allowed
-      assert.ok(
-        snapshot.sourceByPath.has('acme/shop/.env.example'),
-        '.env.example must be preserved in snapshot.sourceByPath',
-      )
+      assert.ok(snapshot.files.includes('acme/shop/.env.example'), '.env.example must be listed')
 
       // Direct predicate checks
       assert.equal(isSecretWorkspacePath('.env'), true)
@@ -312,7 +303,7 @@ describe('static workspace snapshot', () => {
       assert.equal(isSecretWorkspacePath('src/routes/credentials.ts'), false)
     })
 
-    test('enforces immutability, bounded size caps, and permission-safe error handling', t => {
+    test('an unreadable file is counted and a missing root is reported', t => {
       const { reposDir } = createSyntheticWorkspace(t)
 
       // Add a permission-restricted file (skipped cleanly when running non-root)
@@ -331,43 +322,14 @@ describe('static workspace snapshot', () => {
         }
       })
 
-      const capped = buildStaticWorkspaceSnapshot(reposDir, {
-        retainSource: () => true,
-        maxFileBytes: 4096,
-        maxTotalBytes: 4096,
-      })
-      assert.equal(capped.walkStats.walkCount, 1)
-      assert.ok(
-        capped.walkStats.bytesRead <= 4096,
-        `bytesRead (${capped.walkStats.bytesRead}) exceeded cap 4096`,
-      )
+      const { files, telemetry } = walkOf(reposDir)
+      const readable = process.getuid?.() === 0
+      assert.equal(files.includes('acme/shop/services/api/src/restricted.ts'), readable)
+      assert.equal(telemetry.truncated, readable ? 0 : 1)
 
-      // Immutability assertions
-      assert.equal(Object.isFrozen(capped), true)
-      assert.equal(Object.isFrozen(capped.files), true)
-      assert.equal(Object.isFrozen(capped.walkStats), true)
-      assert.throws(
-        () => (capped.sourceByPath as unknown as Map<string, string>).set('x', 'y'),
-        TypeError,
-      )
-      assert.throws(
-        () =>
-          (capped.sourceByPath as unknown as Map<string, string>).delete('acme/shop/package.json'),
-        TypeError,
-      )
-      assert.throws(
-        () => (capped.sourceByPath as unknown as Map<string, string>).clear(),
-        TypeError,
-      )
-
-      // Missing directory returns empty immutable snapshot cleanly
-      const missing = buildStaticWorkspaceSnapshot(join(reposDir, 'does-not-exist'), {
-        retainSource: () => true,
-      })
-      assert.equal(missing.walkStats.walkCount, 1)
-      assert.equal(missing.walkStats.filesScanned, 0)
-      assert.equal(missing.files.length, 0)
-      assert.equal(missing.sourceByPath.size, 0)
+      const missing = readSurfaceTopology(join(reposDir, 'does-not-exist'), null)
+      assert.ok(!missing.ok)
+      assert.equal(missing.error.code, 'ENOENT')
     })
   })
 })

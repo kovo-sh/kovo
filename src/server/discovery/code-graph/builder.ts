@@ -428,7 +428,6 @@ export async function buildCodeGraph(
     files: parsed.length,
     ...counts,
     walkTruncated: index.truncated,
-    oversizeSkipped: index.oversizeSkipped,
     skipped: Object.fromEntries(countByReason(skipped)),
     withheld: index.withheld,
     workerShards: parse.conserved,
