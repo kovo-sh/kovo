@@ -320,8 +320,6 @@ exec cat > /dev/null
 const [APP_USER, OTHER_USER] = ['1000:1000', '2000:2000']
 const intoOf = ({ writer }: Slice): string =>
   /source=([^,]+)/.exec(flagValues(writer, '--mount')[0] ?? '')?.[1] ?? assert.fail('no volume')
-/** The guest's own witness directory, which every container of a pod gets beside its mounts. */
-const WITNESS = 'type=bind,source=/run/kovo-witness,target=/run/kovo-witness'
 const mounted = (volume: string, at = ''): string[] => [
   `type=volume,source=${volume},target=/secrets,volume-subpath=kovo-clone${at},readonly`,
 ]
@@ -335,8 +333,8 @@ test('each user has one copy of the volume in the pod, and only its own containe
   assert.equal(new Set([ownVolume, othersVolume, VOLUME]).size, 3)
   for (const volume of [ownVolume, othersVolume]) assert.match(volume, /^kovo-lab-vol-runro-ro-/)
   assert.deepEqual(pod.mountsOf('app:1'), mounted(ownVolume))
-  assert.deepEqual(pod.mountsOf('cache:1'), [...mounted(othersVolume, '/cache'), WITNESS])
-  assert.deepEqual(pod.mountsOf('worker:1'), [...mounted(othersVolume, '/work'), WITNESS])
+  assert.deepEqual(pod.mountsOf('cache:1'), mounted(othersVolume, '/cache'))
+  assert.deepEqual(pod.mountsOf('worker:1'), mounted(othersVolume, '/work'))
   const roots = ({ reader }: Slice) =>
     (JSON.parse(reader.at(-1) ?? '') as { roots: string[] }).roots
   assert.deepEqual([roots(own), roots(others)], [[''], ['cache', 'work']])
@@ -349,7 +347,7 @@ test('one user alone has its copy under the name of the live volume', async t =>
   const pod = await podOf(t, APP_USER, [sibling('worker', APP_USER, null)])
   assert.equal(intoOf(pod.sliceOf(APP_USER)), VOLUME)
   assert.deepEqual(pod.mountsOf('app:1'), mounted(VOLUME))
-  assert.deepEqual(pod.mountsOf('worker:1'), [...mounted(VOLUME), WITNESS])
+  assert.deepEqual(pod.mountsOf('worker:1'), mounted(VOLUME))
 })
 
 // ---- (3) a real engine ----
