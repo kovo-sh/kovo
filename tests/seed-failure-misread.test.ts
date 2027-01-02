@@ -9,18 +9,15 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { SeedRecipeStep } from '../src/domain/seed-recipe.ts'
 import { runSeedCli, type SeedCliDeps } from '../src/server/app/cli/seed-cli.ts'
-import { createSeedLabPort } from '../src/server/app/cli/seed-cli-ports.ts'
 import { ok } from '../src/server/core/fx/result.ts'
 import { globalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import type { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
-import { resolveLabBootEnv } from '../src/server/runtime/lab/lab-runner-boot.ts'
 import { createSeedExploreSession } from '../src/server/runtime/lab/seed-apply.ts'
 import {
   type SeedSynthToolCall,
   synthesizeSeedRecipe,
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { seedDriftOf } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -178,34 +175,4 @@ it('a header HTTP cannot carry is a fault of the seed, named without its value',
     assert.ok(!seen.site.detail.includes(value), seen.site.detail)
   }
   assert.equal(asked, 0)
-})
-
-it('a boot env the lab cannot resolve comes back from the boot as a drift; any other failure is thrown', async t => {
-  const repo = await scratch(t)
-  const target = { repo, composeFile: join(repo, 'compose.yaml'), composeNetwork: null }
-  const boot = (fails: (env: Record<string, string>) => never | Record<string, string>) => {
-    const runner = {
-      startLabTarget: async (params: { labConfig: { env: Record<string, string> } }) => {
-        fails(params.labConfig.env)
-        throw new Error('the engine is gone')
-      },
-    }
-    const lab = createSeedLabPort({
-      ...({ runner, docker: {} } as unknown as Parameters<typeof createSeedLabPort>[0]),
-      env: {},
-    })
-    const env = { ADMIN: '$ref(mint:secret:alice)' }
-    const recipeText = JSON.stringify({ version: 1, pin: PIN, ...DRAFT, boot: { env }, steps: [] })
-    return lab.bootFresh({
-      ...{ target, discoveryTimeoutMs: 1_000, signal: AbortSignal.timeout(4_000) },
-      ext: {} as Parameters<typeof lab.bootFresh>[0]['ext'],
-      recipe: { kind: 'recipe', recipeText, applyKey: 'k' },
-    })
-  }
-  const drift = seedDriftOf(await boot(env => resolveLabBootEnv(env, new Map())))
-  assert.deepEqual([drift.reason, drift.path], ['REF_UNRESOLVED', '$boot.env.ADMIN'])
-  await assert.rejects(
-    boot(env => env),
-    /the engine is gone/,
-  )
 })

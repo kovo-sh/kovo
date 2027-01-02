@@ -11,10 +11,12 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { createSeedLabPort } from '../src/server/app/cli/seed-cli-ports.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { resolveLabBootEnv } from '../src/server/runtime/lab/lab-runner-boot.ts'
 import { SeedApplyDriftError } from '../src/server/runtime/lab/seed-apply-drift.ts'
+import { seedDriftOf } from './helpers/seed-results.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
@@ -135,6 +137,51 @@ test('a boot-env $ref needing live apply state fails closed before any container
       /\$boot\.env\.ADMIN_PASSWORD/.test(err.message),
   )
   assert.equal(runs, 0, 'no container was launched with an unresolved slot')
+})
+
+test('the seed lab port returns an unresolvable boot env as a drift, and throws any other failure', async t => {
+  const { repoDir, stateDir } = setup(t)
+  const composeFile = join(repoDir, 'compose.yaml')
+  writeFileSync(composeFile, 'services:\n  web:\n    image: node:24-bookworm-slim\n')
+  const boot = async (secret: string, docker: DockerRunner) => {
+    const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir })
+    const lab = createSeedLabPort({
+      runner,
+      docker: { output: async () => '', status: async () => 1, listSqliteFiles: noSqliteSearch },
+      env: {},
+    })
+    const pin = { baseTreeSha256: 'a'.repeat(64), composeSha256: 'b'.repeat(64) }
+    const recipe = {
+      ...{ version: 1, pin: { ...pin, registryBaseImageDigests: {} } },
+      ...{ boot: { env: { ADMIN: secret } }, objects: [], steps: [] },
+      personas: [
+        {
+          ...{ handle: 'alice', roleLabel: 'member', authKind: 'cookie' },
+          ...{ tenantRef: null, privilege: null },
+          whoami: {
+            ...{ method: 'GET', path: '/me', expectStatus: 200 },
+            principalIdCapture: { pointer: '/id', capture: 'alice.id' },
+          },
+        },
+      ],
+    }
+    const unused = { socketPath: join(stateDir, 'unused.sock'), loopback: null }
+    return lab.bootFresh({
+      target: { repo: repoDir, composeFile, composeNetwork: null },
+      recipe: { kind: 'recipe', recipeText: JSON.stringify(recipe), applyKey: 'k' },
+      ext: { oidc: unused, smtp: unused, http: unused },
+      discoveryTimeoutMs: 1_000,
+      signal: AbortSignal.timeout(4_000),
+    })
+  }
+  const idle: DockerRunner = async args =>
+    args.includes('{{json .Config.OnBuild}}') ? 'null\n' : ''
+  const drift = seedDriftOf(await boot('$ref(mint:secret:alice)', idle))
+  assert.deepEqual([drift.reason, drift.path], ['REF_UNRESOLVED', '$boot.env.ADMIN'])
+  const gone: DockerRunner = async () => {
+    throw new Error('the engine is gone')
+  }
+  await assert.rejects(boot('$ref(mint:secret:alice)', gone), /the engine is gone/)
 })
 
 test('resolveLabBootEnv: byte-identical passthrough, unknown origin fails closed', () => {
