@@ -29,8 +29,8 @@
 #   * Every smoke run writes ONLY to its own disposable CoW overlay.qcow2 in the ephemeral workdir.
 #
 # Security invariants:
-#   * The OpenRouter API key is NEVER printed, logged, placed on argv, or written into cloud-init.
-#     It is streamed over SSH stdin into a 0600 temp file inside the VM, then piped over
+#   * The model API keys are NEVER printed, logged, placed on argv, or written into cloud-init.
+#     They are streamed over SSH stdin into a 0600 temp file inside the VM, then piped over
 #     `docker exec -i` stdin into the profile seeder and shredded.
 #   * `trap cleanup` kills QEMU (SIGTERM → SIGKILL) and removes the ephemeral workdir (overlay
 #     disk, seed ISO, ephemeral SSH keypair, serial log) plus any in-progress bake workdir on EXIT,
@@ -65,7 +65,12 @@ MODEL_THINKING_LEVEL="high"
 MODEL_INPUT_COST="0.15"
 MODEL_CACHED_INPUT_COST="0.003"
 MODEL_OUTPUT_COST="0.6"
+MODEL_PRIORITY="100"
 MODEL_OVERRIDE=""
+# Auto-discovery only: the lower-priority OpenRouter DeepSeek Flash profile (a `tab_row`) that takes over when the
+# primary provider stops a scan, for example with its content filter. Empty when there is none.
+FALLBACK_ROW=""
+FALLBACK_KEY_FILE=""
 readonly UBUNTU_IMAGE_NAME="ubuntu-24.04-minimal-cloudimg-amd64.img"
 readonly UBUNTU_IMAGE_BASE_URL="https://cloud-images.ubuntu.com/minimal/releases/noble/release"
 readonly VM_MEMORY_MB=6144
@@ -126,7 +131,8 @@ Options:
                          fetched at the release tag (default: <image-owner>/kovo)
   --key-file <path>      Owner-only (0600) OpenRouter key file. Default: auto-discover the highest-priority
                          enabled healthy profile (any provider; endpoint/model/protocol + credential) in
-                         $KOVO_DATA_DIR (~/guardian-data)/kovo.sqlite, else
+                         $KOVO_DATA_DIR (~/guardian-data)/kovo.sqlite, plus the next OpenRouter DeepSeek Flash
+                         profile as its fallback when that one is on another provider, else
                          ~/.config/guardian-fixtures/openrouter.key. The value is never printed.
   --model <id>           Model ID override (with --key-file; or narrows auto-discovery to that model).
   --rebuild-base         Discard and re-bake the cached read-only Docker-ready base image.
@@ -325,17 +331,25 @@ assert_key_file_safe() {
     || die "OpenRouter key file must be owner-only (0600/0400), found $mode: $path"
 }
 
+tab_row() { local IFS=$'\t'; printf '%s' "$*"; }
+
 # Highest-priority enabled, breaker-closed profile whose credential file exists (tab-separated
 # name/endpoint/model/protocol/credential_id/limits/prices rows; `--model` narrows to that model). Values are
 # shape-checked before use; the credential is only ever referenced by path. A profile priced at 0 is passed over: its
 # scan reports costUsd == 0, which the gate rejects because it cannot be told from a scan that never called the model.
+# When that profile is not on OpenRouter, the next OpenRouter DeepSeek Flash profile below it becomes the fallback.
 discover_priority_profile() {
   local db="$KOVO_HOST_DATA_DIR/kovo.sqlite" name endpoint model protocol cred_id
-  local context_window max_tokens thinking_level input_cost cached_input_cost output_cost
+  local context_window max_tokens thinking_level input_cost cached_input_cost output_cost priority found=0
   local count_re='^[1-9][0-9]{0,8}$' price_re='^[0-9]{1,6}(\.[0-9]{1,12})?$'
   [[ -f "$db" ]] && command -v sqlite3 >/dev/null 2>&1 || return 1
   while IFS=$'\t' read -r name endpoint model protocol cred_id \
-    context_window max_tokens thinking_level input_cost cached_input_cost output_cost; do
+    context_window max_tokens thinking_level input_cost cached_input_cost output_cost priority; do
+    [[ "$priority" =~ ^(0|-?[1-9][0-9]{0,8})$ ]] || continue
+    if (( found )); then
+      [[ "$endpoint" == https://openrouter.ai/* && "$model" == deepseek/deepseek-*flash* ]] || continue
+      (( priority < MODEL_PRIORITY )) || continue
+    fi
     [[ -z "$MODEL_OVERRIDE" || "$model" == "$MODEL_OVERRIDE" ]] || continue
     [[ "$name" =~ ^[A-Za-z0-9\ ._()/:+,-]{1,120}$ ]] || continue
     [[ "$endpoint" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] || continue
@@ -348,19 +362,27 @@ discover_priority_profile() {
       log "skipping model profile '$name': it is priced at 0, so the smoke gate could not see that the scan spent anything"
       continue
     fi
+    if (( found )); then
+      FALLBACK_ROW="$(tab_row "$name" "${endpoint%/}" "$model" "$protocol" "$context_window" "$max_tokens" \
+        "$thinking_level" "$input_cost" "$cached_input_cost" "$output_cost" "$priority")"
+      FALLBACK_KEY_FILE="$KOVO_HOST_DATA_DIR/credentials/$cred_id"
+      log "fallback model profile: $name ($model, $protocol @ ${endpoint%/}, priority $priority)"
+      break
+    fi
+    found=1; MODEL_PRIORITY="$priority"
     MODEL_NAME="$name"; MODEL_ENDPOINT="${endpoint%/}"; MODEL_ID="$model"; MODEL_PROTOCOL="$protocol"
     MODEL_CONTEXT_WINDOW="$context_window"; MODEL_MAX_TOKENS="$max_tokens"; MODEL_THINKING_LEVEL="$thinking_level"
     MODEL_INPUT_COST="$input_cost"; MODEL_CACHED_INPUT_COST="$cached_input_cost"; MODEL_OUTPUT_COST="$output_cost"
     KEY_FILE="$KOVO_HOST_DATA_DIR/credentials/$cred_id"
-    return 0
+    [[ "$endpoint" != https://openrouter.ai/* ]] || break
   done < <(sqlite3 -readonly -separator $'\t' "$db" \
     "SELECT p.name, v.endpoint, p.model, v.protocol, v.credential_id, p.context_window, p.max_tokens, p.thinking_level,
-            p.input_cost_per_mtok, p.cached_input_cost_per_mtok, p.output_cost_per_mtok
+            p.input_cost_per_mtok, p.cached_input_cost_per_mtok, p.output_cost_per_mtok, p.priority
        FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id
        WHERE p.enabled = 1 AND p.health_state != 'open' AND v.key_health = 'ok'
        ORDER BY p.priority DESC, p.updated_at DESC;" \
     2>/dev/null || true)
-  return 1
+  (( found ))
 }
 
 discover_key_file() {
@@ -376,6 +398,7 @@ discover_key_file() {
     die "No model key found. Pass --key-file <0600 file>, or enable a healthy model profile in $KOVO_HOST_DATA_DIR."
   fi
   assert_key_file_safe "$KEY_FILE"
+  [[ -z "$FALLBACK_KEY_FILE" ]] || assert_key_file_safe "$FALLBACK_KEY_FILE"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -388,7 +411,8 @@ print_plan() {
     key_desc="$KEY_FILE (value redacted; never read in dry-run)"
   else
     key_desc="auto-discover at run time: highest-priority enabled healthy profile in $KOVO_HOST_DATA_DIR/kovo.sqlite"
-    key_desc+=" (model below is the fallback), else $LEGACY_KEY_FILE (value redacted)"
+    key_desc+=" plus its OpenRouter DeepSeek Flash fallback (model below is used when there is no such profile)"
+    key_desc+=", else $LEGACY_KEY_FILE (value redacted)"
   fi
   if [[ "$USE_DOCKER_BASE" -eq 1 ]]; then
     # Read-only peek at the cache sidecar (no download, no mkdir) to show the resolved bake hash.
@@ -450,7 +474,8 @@ Steps:
  15. browserSandboxOk: real "Sign in with browser" (startInteractiveLoginCapture) inside the kovo container against a
      hermetic login fixture: chrome-headless-shell with chromiumSandbox: true (no --no-sandbox, nested PID namespaces),
      HttpOnly cookie captured, then 0 leftover Chromium and 0 zombie processes.
- 16. Seed '$MODEL_NAME' with the limits and prices above via docker exec -i stdin (live connection check), shred the VM key file.
+ 16. Seed '$MODEL_NAME' with the limits and prices above (and the discovered fallback profile, if any) via
+     docker exec -i stdin (live connection check), shred the VM key file.
  17. kovo scan of the login fixture of step 15, its source as --repo: --budget-usd $BUDGET_USD --budget-requests $BUDGET_REQUESTS --timeout-sec $((DURATION_MIN * 60)) --fail-on critical.
  18. On-disk transcript audit of the scan data dir: turnsUsed = SUM(assignments.turns_used) from kovo.sqlite; for each
      assignment with turns_used > 0, agent-sessions/<session_id>.sqlite must exist and its entries rows are counted
@@ -867,42 +892,58 @@ wait_for_vm() {
   log "VM ready in $(( SECONDS - VM_BOOT_STARTED ))s: $(vm_ssh 'sudo docker version --format "docker server {{.Server.Version}}"' 2>/dev/null || echo 'docker ready')"
 }
 
-transfer_key() {
-  # Key bytes travel only over SSH stdin into a 0600 file; never argv, never logged.
-  vm_ssh 'umask 077; mkdir -p /tmp/kovo-smoke && cat > /tmp/kovo-smoke/openrouter.key && chmod 600 /tmp/kovo-smoke/openrouter.key' < "$KEY_FILE"
-  log "openrouter key: transferred over SSH stdin into a 0600 VM temp file (value not printed)"
+# One line per profile to seed, primary first: its `tab_row` fields, then its key streamed straight from the key file.
+seed_profile_rows() {
+  tab_row "$MODEL_NAME" "$MODEL_ENDPOINT" "$MODEL_ID" "$MODEL_PROTOCOL" "$MODEL_CONTEXT_WINDOW" "$MODEL_MAX_TOKENS" \
+    "$MODEL_THINKING_LEVEL" "$MODEL_INPUT_COST" "$MODEL_CACHED_INPUT_COST" "$MODEL_OUTPUT_COST" "$MODEL_PRIORITY"
+  printf '\t'; tr -d '\t\r\n' < "$KEY_FILE"; printf '\n'
+  [[ -n "$FALLBACK_ROW" ]] || return 0
+  printf '%s\t' "$FALLBACK_ROW"; tr -d '\t\r\n' < "$FALLBACK_KEY_FILE"; printf '\n'
 }
 
-# Profile seeder executed inside the kovo container. Reads the key from stdin only.
+transfer_profiles() {
+  # Key bytes travel only over SSH stdin into a 0600 file; never argv, never logged.
+  vm_ssh 'umask 077; mkdir -p /tmp/kovo-smoke && cat > /tmp/kovo-smoke/profiles.tsv && chmod 600 /tmp/kovo-smoke/profiles.tsv' \
+    < <(seed_profile_rows)
+  log "model profiles and keys: transferred over SSH stdin into a 0600 VM temp file (keys not printed)"
+}
+
+# Profile seeder executed inside the kovo container. Reads the `seed_profile_rows` lines from stdin only.
 seed_profile_js() {
   cat <<'EOF'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { Store } from '/app/src/server/store.ts'
 import { listModelProfiles, saveModelProfile } from '/app/src/server/runtime/llm/model-settings.ts'
 const dataDir = process.env.SMOKE_DATA_DIR
-const key = readFileSync(0, 'utf8').trim()
-const scrub = (s) => String(s ?? '').split(key || '\u0000').join('[REDACTED]').replace(/sk-[A-Za-z0-9_-]{8,}/g, '[REDACTED]').slice(0, 200)
-if (!key) { console.log(JSON.stringify({ ok: false, error: 'empty key on stdin' })); process.exit(3) }
+const rows = readFileSync(0, 'utf8').split('\n').filter(Boolean).map(line => line.split('\t'))
+const keys = rows.map(row => (row[11] ?? '').trim())
+const scrub = (s) => keys.filter(Boolean).reduce((text, key) => text.split(key).join('[REDACTED]'), String(s ?? ''))
+  .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[REDACTED]').slice(0, 200)
+if (!keys.length || keys.includes('')) {
+  console.log(JSON.stringify({ ok: false, error: 'empty key on stdin' }))
+  process.exit(3)
+}
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
 const storage = new Store(dataDir, { autoRecover: false })
 try {
-  const saved = await saveModelProfile({
-    name: process.env.SMOKE_MODEL_NAME,
-    endpoint: process.env.SMOKE_MODEL_ENDPOINT,
-    model: process.env.SMOKE_MODEL_ID,
-    protocol: process.env.SMOKE_MODEL_PROTOCOL,
-    contextWindow: Number(process.env.SMOKE_MODEL_CONTEXT_WINDOW),
-    maxTokens: Number(process.env.SMOKE_MODEL_MAX_TOKENS),
-    thinkingLevel: process.env.SMOKE_MODEL_THINKING_LEVEL,
-    inputCostPerMtok: Number(process.env.SMOKE_MODEL_INPUT_COST),
-    cachedInputCostPerMtok: Number(process.env.SMOKE_MODEL_CACHED_INPUT_COST),
-    outputCostPerMtok: Number(process.env.SMOKE_MODEL_OUTPUT_COST),
-    key,
-    priority: 100,
-    enabled: true,
-  }, storage)
-  const p = listModelProfiles(storage).find(x => x.id === saved.id)
-  console.log(JSON.stringify({ ok: true, profileId: saved.id, model: p?.model ?? null, protocol: p?.protocol ?? null, enabled: p?.enabled ?? null }))
+  const ids = []
+  for (const [i, row] of rows.entries()) {
+    const [name, endpoint, model, protocol, contextWindow, maxTokens, thinkingLevel, input, cachedInput, output, priority] = row
+    const saved = await saveModelProfile({
+      name, endpoint, model, protocol, thinkingLevel, key: keys[i], enabled: true,
+      contextWindow: Number(contextWindow),
+      maxTokens: Number(maxTokens),
+      inputCostPerMtok: Number(input),
+      cachedInputCostPerMtok: Number(cachedInput),
+      outputCostPerMtok: Number(output),
+      priority: Number(priority),
+    }, storage)
+    ids.push(saved.id)
+  }
+  const listed = listModelProfiles(storage)
+  const profiles = ids.map(id => listed.find(x => x.id === id))
+    .map(p => ({ model: p?.model ?? null, protocol: p?.protocol ?? null, priority: p?.priority ?? null }))
+  console.log(JSON.stringify({ ok: true, model: profiles[0].model, profiles }))
 } catch (err) {
   console.log(JSON.stringify({ ok: false, error: scrub(err instanceof Error ? err.message : err) }))
   process.exitCode = 4
@@ -1284,7 +1325,7 @@ KOVO_IMAGE="$1"; WORKER_IMAGE="$2"; BUDGET_USD="$3"; DURATION_MIN="$4"; BUDGET_R
 # JSON-safe budget number for the scorecard (host-validated decimal; e.g. "00.5" -> 0.5000).
 BUDGET_JSON="$(awk -v b="$BUDGET_USD" 'BEGIN { printf "%.4f", b }')"
 SMOKE_DIR=/tmp/kovo-smoke
-KEY_PATH="$SMOKE_DIR/openrouter.key"
+PROFILES_PATH="$SMOKE_DIR/profiles.tsv"
 COOKIE_JAR="$SMOKE_DIR/cookies.txt"
 COMPOSE_DIR=/opt/kovo-release-smoke
 COMPOSE_PROJECT=kovo-release-smoke
@@ -1412,7 +1453,7 @@ emit() {
 emitted=0; step=init
 finish() {
   local rc=$?
-  shred -u "$KEY_PATH" 2>/dev/null || rm -f "$KEY_PATH"
+  shred -u "$PROFILES_PATH" 2>/dev/null || rm -f "$PROFILES_PATH"
   shred -u "$COOKIE_JAR" 2>/dev/null || rm -f "$COOKIE_JAR"
   if [[ "$emitted" -eq 0 ]]; then
     printf 'KOVO_SMOKE_SUMMARY=%s\n' "$(emit | jq -c --arg step "$step" '. + {failedStep: $step}')"
@@ -1506,18 +1547,16 @@ step=http-checks
 read -r ui_unauth_code ui_code < <(ui_session_check "$CONTAINER" 8000 /data/bootstrap)
 say "GET /health -> $health_code, unauthenticated GET / -> $ui_unauth_code, bootstrap-session GET / -> $ui_code"
 
-# Seed the profile right away so the VM-side key file is shredded as early as possible.
+# Seed the profiles right away so the VM-side key file is shredded as early as possible.
 step=seed-model-profile
 seed_out="$(docker exec -i -w /app \
-  -e SMOKE_DATA_DIR="$DATA_DIR" -e SMOKE_MODEL_NAME -e SMOKE_MODEL_ENDPOINT -e SMOKE_MODEL_ID -e SMOKE_MODEL_PROTOCOL \
-  -e SMOKE_MODEL_CONTEXT_WINDOW -e SMOKE_MODEL_MAX_TOKENS -e SMOKE_MODEL_THINKING_LEVEL \
-  -e SMOKE_MODEL_INPUT_COST -e SMOKE_MODEL_CACHED_INPUT_COST -e SMOKE_MODEL_OUTPUT_COST \
-  "$CONTAINER" node --input-type=module -e "$(cat "$SMOKE_DIR/seed.mjs")" < "$KEY_PATH" 2>/dev/null | tail -n 1 || true)"
-shred -u "$KEY_PATH" 2>/dev/null || rm -f "$KEY_PATH"
+  -e SMOKE_DATA_DIR="$DATA_DIR" \
+  "$CONTAINER" node --input-type=module -e "$(cat "$SMOKE_DIR/seed.mjs")" < "$PROFILES_PATH" 2>/dev/null | tail -n 1 || true)"
+shred -u "$PROFILES_PATH" 2>/dev/null || rm -f "$PROFILES_PATH"
 if jq -e '.ok == true' >/dev/null 2>&1 <<<"$seed_out"; then
   seed_ok=true
   profile_model="$(jq -c '.model' <<<"$seed_out")"
-  say "model profile seeded: $(jq -r '.model + " (" + .protocol + ")"' <<<"$seed_out")"
+  say "model profiles seeded: $(jq -r '.profiles | map("\(.model) (\(.protocol), priority \(.priority))") | join(", ")' <<<"$seed_out")"
 else
   say "model profile seeding FAILED: $(jq -r '.error // "unknown error"' <<<"$seed_out" 2>/dev/null || echo 'unparseable output')"
 fi
@@ -1702,16 +1741,10 @@ run_vm_smoke() {
   vm_ssh 'cat > /tmp/kovo-smoke/login-fixture.cjs' < <(login_fixture_js)
   vm_ssh 'cat > /tmp/kovo-smoke/browser-sandbox.mjs' < <(browser_sandbox_js)
   vm_ssh 'cat > /tmp/kovo-smoke/procs-check.cjs' < <(procs_check_js)
-  transfer_key
+  transfer_profiles
 
-  local model_env remote_cmd output rc=0
-  model_env="$(printf '%q ' \
-    SMOKE_MODEL_NAME="$MODEL_NAME" SMOKE_MODEL_ENDPOINT="$MODEL_ENDPOINT" SMOKE_MODEL_ID="$MODEL_ID" \
-    SMOKE_MODEL_PROTOCOL="$MODEL_PROTOCOL" SMOKE_MODEL_CONTEXT_WINDOW="$MODEL_CONTEXT_WINDOW" \
-    SMOKE_MODEL_MAX_TOKENS="$MODEL_MAX_TOKENS" SMOKE_MODEL_THINKING_LEVEL="$MODEL_THINKING_LEVEL" \
-    SMOKE_MODEL_INPUT_COST="$MODEL_INPUT_COST" SMOKE_MODEL_CACHED_INPUT_COST="$MODEL_CACHED_INPUT_COST" \
-    SMOKE_MODEL_OUTPUT_COST="$MODEL_OUTPUT_COST")"
-  remote_cmd="$(printf 'sudo env %sbash /tmp/kovo-smoke/driver.sh %q %q %q %q %q %q' "$model_env" \
+  local remote_cmd output rc=0
+  remote_cmd="$(printf 'sudo bash /tmp/kovo-smoke/driver.sh %q %q %q %q %q %q' \
     "$KOVO_IMAGE" "$WORKER_IMAGE" "$BUDGET_USD" "$DURATION_MIN" "$BUDGET_REQUESTS" "$COMPOSE_BASE_URL")"
   local overall_timeout=$(( DURATION_MIN * 60 + 1500 ))
   output="$(timeout --kill-after=30 "$overall_timeout" ssh "${SSH_OPTS[@]}" "$VM_USER@127.0.0.1" "$remote_cmd")" || rc=$?
