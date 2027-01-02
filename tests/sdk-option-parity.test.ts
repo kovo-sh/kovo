@@ -17,6 +17,7 @@ import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/pr
 import { REDIRECT_FOLLOW_RULE } from '../src/server/verify/coding-prove/sdk-web-platform-spec.ts'
 import { normalizeProveWsCall } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { failureOf } from './helpers/result-arms.ts'
 
 const dts = renderKovoSdkDts()
 
@@ -130,7 +131,10 @@ describe('declarations carry no retired alias', () => {
     assert.match(dts, /readonly jar: \(opts\?: KovoAuthJarOptions\) => KovoAuthJar\n/)
     assert.match(dts, /interface KovoPersona \{\n  readonly id: KovoPersonaId;/)
     for (const alias of [{ content: 'x' }, { contentBase64: 'eA==' }])
-      assert.throws(() => buildMultipartParts([{ name: 'f', ...alias }]), /is not supported/)
+      assert.match(
+        failureOf(buildMultipartParts([{ name: 'f', ...alias }])).message,
+        /is not supported/,
+      )
   })
 
   it('canary formats: no url alias; uuid is a victimCanary format only', () => {
