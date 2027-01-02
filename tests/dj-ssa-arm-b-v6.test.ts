@@ -105,7 +105,7 @@ describe('what the workers are told', () => {
   })
 
   it('Root and provers rank browser and cross-tenant flaws as equals', () => {
-    for (const kind of ['root', 'child_prover'] as const)
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const)
       assert.match(
         SESSION_STATIC_HEAD[kind],
         /stored browser execution, .* and cross-tenant authorization are equally high/,

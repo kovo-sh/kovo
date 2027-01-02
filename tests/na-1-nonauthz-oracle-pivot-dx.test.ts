@@ -65,7 +65,7 @@ describe('the non-AuthZ families are first-class proving paths', () => {
       kernel: { listOracles: () => [] },
       telemetry: { recordCounter: () => {} },
     }
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       const [head = ''] = buildWorkerSystemPrompt(rt, 'https://app-a.test/', kind).split(
         '\nRun facts:\n',
       )
