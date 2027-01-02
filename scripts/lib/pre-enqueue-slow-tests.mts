@@ -10,7 +10,7 @@
  *                line of an enqueue or a dispatch, and in the repair brief of a failed check.
  *
  * The same rows carry the changed files whose processor time the check could not judge (`unjudged`), one line each. A file
- * above its whole limit in processor time is refused instead (pre-enqueue-test-cpu.mts) and gets no warning.
+ * above its whole limit in processor time may be refused as well (pre-enqueue-test-cpu.mts).
  */
 /** First word of the line that refuses a file (pre-enqueue-test-cpu.mts). */
 export const TEST_TOO_SLOW = 'PRE_ENQUEUE_TEST_TOO_SLOW'
@@ -30,6 +30,7 @@ export interface SlowTest {
  *  picks which files are worth a line, and nothing else may read it. */
 const SLOW_SHARE_OF_LIMIT = 0.5 // kovo-cap: render:lane=slow-test-warning
 
+/** 0: a stored pass, which ran nothing. */
 const isMs = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
 
 /** The well-formed `SlowTest`s of a runner report's `files` or of a receipt; [] for anything else. */

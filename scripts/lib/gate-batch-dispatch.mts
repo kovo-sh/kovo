@@ -560,6 +560,8 @@ export interface RunnerRow {
   /** The file's processor time and how much it may use: numbers, or anything else for none (pre-enqueue-test-cpu.mts). */
   readonly cpuMs?: unknown
   readonly cpuLimitMs?: unknown
+  /** The runner stopped the file at a limit before any case failed; `cpuMs`: its processor time by then, a number or none. */
+  readonly killed?: { readonly cpuMs?: unknown } | null
 }
 
 interface RunnerReport {

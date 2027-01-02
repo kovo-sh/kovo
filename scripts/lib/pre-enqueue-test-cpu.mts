@@ -3,17 +3,21 @@
  * file may use (`FILE_LIMIT_MS` in run-fast-tests.sh, in every row of its report: there is no second number here). The
  * merge check stops such a file, but only on a machine that is busy enough, and then takes the whole group down with it.
  *
- * Refused is a file of which all of this is true:
- *   - the merged tree holds another content of it than main (a file that was only moved is not changed);
- *   - its run in the check was above the limit, and a second run, alone, is too;
- *   - main has no such file, main's version is not above the limit, or the branch made it slower: both runs took more
- *     than main's version, which runs alone in a checkout of main on the same machine. So a repair that is not enough lands.
+ * Measured is a file whose content is not main's (a file that was only moved is not changed) and whose run in the check was
+ * above the limit, unless a test failed: then the check reports that at once. Each run may end it:
+ *   - a file that main does not have is refused when a run alone is above the limit too;
+ *   - of a file on main, main's version runs first, alone in a checkout of main on the same machine. Above the
+ *     limit there: accepted, however slow the branch's version is, so a repair that is not enough lands. Else it is refused
+ *     when a run alone is above the limit too, and a second run of main's version is not. Chance has to be wrong four times.
  * A time that is missing, or that of a run which did not pass, refuses nothing: the file gets a line that says so.
  *
  * The time (`cpuMs`, fast-test-cpu-preload.mts and fast-test-runner-driver.mts) is user plus system time of the test
  * process and of every child it waited for, each with the children that one waited for, on Linux and on macOS. A nested
  * `node --test` and its files are therefore in it. Not in it: a child that still runs when the file ends, and one whose
  * parent ended without waiting for it. Such a file shows less than it used, so this can miss one but never adds time.
+ *
+ * A file the runner stopped at its limit has no such time, but the one the stop saw (`killed.cpuMs`, FileStop of
+ * fast-test-stuck-watch.mts): enough when it is above the limit alone, else no time, for the file may have hung.
  */
 import type { SpawnSyncReturns } from 'node:child_process'
 import type { Git } from './fork-diff.mts'
@@ -42,15 +46,22 @@ export interface CpuVerdict {
 }
 
 type CpuTime =
-  | { readonly kind: 'measured'; readonly ms: number }
+  | { readonly kind: 'above' | 'within'; readonly ms: number }
   | { readonly kind: 'unknown'; readonly why: string }
 const unknown = (why: string): CpuTime => ({ kind: 'unknown', why })
+const sec = (ms: number): string => `${(ms / 1000).toFixed(1)}s`
 
-function timeOf(row: RunnerRow | null): CpuTime {
+function timeOf(row: RunnerRow | null, limitMs: number): CpuTime {
   if (!row) return unknown('the runner gave no result')
+  if (row.killed) {
+    const ms = row.killed.cpuMs
+    if (typeof ms !== 'number') return unknown('the runner stopped it, and read no time')
+    return ms > limitMs ? { kind: 'above', ms } : unknown(`the runner stopped it, after ${sec(ms)}`)
+  }
+  if (!row.ok) return unknown('the run did not pass')
   if (typeof row.cpuMs !== 'number')
-    return unknown('none reported: killed, a stored pass, or not readable on that machine')
-  return row.ok ? { kind: 'measured', ms: row.cpuMs } : unknown('the run did not pass')
+    return unknown('none reported: a stored pass, or not readable on that machine')
+  return { kind: row.cpuMs > limitMs ? 'above' : 'within', ms: row.cpuMs }
 }
 
 /** Changed file -> its path on main, null when main has none. */
@@ -70,8 +81,6 @@ function changedFromMain(git: Git, wt: string, main: string): Map<string, string
   return changed
 }
 
-const sec = (ms: number): string => `${(ms / 1000).toFixed(1)}s`
-
 /** Judge the files of `rows`, the report of the run that just ended in `wt`, a checkout of the merged commit. */
 export function judgeTestCpu(o: {
   readonly wt: string
@@ -89,19 +98,23 @@ export function judgeTestCpu(o: {
   const { wt, main, git, env } = o
   const tooSlow = new Map<string, string>()
   const unjudged = new Map<string, string>()
+  if (o.rows.some(row => !row.ok && !row.killed)) return { tooSlow, unjudged }
   const asked = o.rows.flatMap(row => {
     const limitMs = o.limitOf(row)
-    const over = typeof row.cpuMs !== 'number' || (limitMs !== null && row.cpuMs > limitMs)
-    return limitMs !== null && over ? [{ file: row.file, limitMs, inCheck: timeOf(row) }] : []
+    if (limitMs === null) return []
+    const inCheck = timeOf(row, limitMs)
+    return inCheck.kind === 'within' ? [] : [{ file: row.file, limitMs, inCheck }]
   })
   const changed = asked.length ? changedFromMain(git, wt, main) : new Map<string, string | null>()
-  const alone = (root: string, file: string): CpuTime =>
-    timeOf(runTestAlone(root, file, preEnqueueCommand(root, env, o.spawn)))
-  const onMain = (file: string): CpuTime => {
+  const alone = (root: string, file: string, limitMs: number): CpuTime =>
+    timeOf(runTestAlone(root, file, preEnqueueCommand(root, env, o.spawn)), limitMs)
+  const onMain = (file: string, limitMs: number): CpuTime => {
     const at = { repoRoot: wt, sha: main, env, git, prefix: 'kovo-main-test-cpu-' }
     // Without the bundle such a file skips cases, and would look faster than it is.
     const time = withScratchWorktree(at, root =>
-      bundleMissingFor(root, [file]) ? unknown('it needs a production bundle') : alone(root, file),
+      bundleMissingFor(root, [file])
+        ? unknown('it needs a production bundle')
+        : alone(root, file, limitMs),
     )
     return 'failed' in time ? unknown(formatWorktreeAddFailure(time)) : time
   }
@@ -112,26 +125,20 @@ export function judgeTestCpu(o: {
     }
     const mainPath = changed.get(file)
     if (mainPath === undefined) continue
-    if (inCheck.kind === 'unknown') {
-      unjudged.set(file, inCheck.why)
-      continue
+    const times: string[] = []
+    /** Whether the run `name`, which took `t`, is the last one of this file: it gave no time, or one that accepts it. */
+    const ends = (name: string, t: CpuTime, accepts: 'above' | 'within'): boolean => {
+      if (t.kind === 'unknown') unjudged.set(file, `${name}: ${t.why}`)
+      else times.push(`${name}=${sec(t.ms)}`)
+      return t.kind === 'unknown' || t.kind === accepts
     }
-    const again = alone(wt, file)
-    if (again.kind === 'unknown') {
-      unjudged.set(file, `its run alone: ${again.why}`)
-      continue
-    }
-    if (again.ms <= limitMs) continue
-    const before = mainPath === null ? null : onMain(mainPath)
-    if (before?.kind === 'unknown') {
-      unjudged.set(file, `main's version: ${before.why}`)
-      continue
-    }
-    if (before && before.ms > limitMs && Math.min(inCheck.ms, again.ms) <= before.ms) continue
-    const onMainToo = before ? ` main=${sec(before.ms)}` : ''
+    if (ends('check', inCheck, 'within')) continue
+    if (mainPath !== null && ends('main', onMain(mainPath, limitMs), 'above')) continue
+    if (ends('alone', alone(wt, file, limitMs), 'within')) continue
+    if (mainPath !== null && ends('main_again', onMain(mainPath, limitMs), 'above')) continue
     tooSlow.set(
       file,
-      `${TEST_TOO_SLOW} file=${file} check=${sec(inCheck.ms)} alone=${sec(again.ms)} limit=${sec(limitMs)}${onMainToo} ` +
+      `${TEST_TOO_SLOW} file=${file} ${times.join(' ')} limit=${sec(limitMs)} ` +
         'Too much processor time: make it faster or split it.',
     )
   }
@@ -148,11 +155,8 @@ export function withCpuVerdict(
   { tooSlow, unjudged }: CpuVerdict,
 ): PreEnqueueResult {
   if (!tooSlow.size && !unjudged.size) return result
-  const { slowTests: _warned, ...bare } = result
-  // A refused file gets no warning as well.
-  const kept = rows.filter(r => !tooSlow.has(r.file))
-  const told = slowTestsField(kept.map(r => ({ ...r, unjudged: unjudged.get(r.file) })))
-  const noted = { ...bare, ...told }
+  const told = slowTestsField(rows.map(r => ({ ...r, unjudged: unjudged.get(r.file) })))
+  const noted = { ...result, ...told }
   if (!tooSlow.size || (!noted.ok && noted.reason !== 'fast-test')) return noted
   const suites = noted.suites?.map(s => {
     const reason = tooSlow.get(s.file)

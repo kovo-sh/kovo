@@ -102,14 +102,14 @@ export function shardVerdict(
 }
 
 /**
- * A tests-only machine's result: its text is quoted, and it warns of no slow file, only of one it could not judge. A file it
+ * A tests-only machine's result: its text is quoted, and of its slow files only those it could not judge are kept. A file it
  * refuses as too slow has a failed row (pre-enqueue-test-cpu.mts), so a pool node runs and measures it again and decides.
  */
 export function fromTestsOnly(r: InfraVerdict<PreEnqueueResult>): InfraVerdict<PreEnqueueResult> {
   if (r.kind === 'inconclusive') return inconclusive(r.fault, quoteUntrusted(r.detail))
   const { slowTests, suites, ...rest } = r.value
   const unjudged = (slowTests ?? []).flatMap(s =>
-    s.unjudged === undefined ? [] : [{ ...s, ms: 0, unjudged: quoteUntrusted(s.unjudged) }],
+    s.unjudged === undefined ? [] : [{ ...s, unjudged: quoteUntrusted(s.unjudged) }],
   )
   const rows = suites?.map(s => ({ ...s, reason: quoteUntrusted(s.reason) }))
   return conclusive({ ...rest, ...slowTestsField(unjudged), ...(rows ? { suites: rows } : {}) })

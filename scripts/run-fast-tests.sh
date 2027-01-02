@@ -1521,6 +1521,7 @@ function evaluateFileExecution(file, execRes) {
     ms,
     cpuMs,
     timedOut,
+    killed: timedOut && failingCases.length === 0 ? { cpuMs: execRes.stuck?.cpuMs ?? null } : null,
     tests: parsed.cases.length || parsed.summary.tests,
     pass: passingCases.length,
     fail: unlistedFailures.length,
@@ -1734,13 +1735,15 @@ async function retryContendedTimeouts(failed) {
   return out.ok
 }
 // The report's row of a result. limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by
-// lib/pre-enqueue-slow-tests.mts. cpuLimitMs (null: a browser suite): read by lib/pre-enqueue-test-cpu.mts.
+// lib/pre-enqueue-slow-tests.mts. cpuLimitMs (null: a browser suite), killed (null: not stopped at a limit, or a case
+// failed before; its cpuMs is the CPU time the stop saw, or null): read by lib/pre-enqueue-test-cpu.mts.
 const fileRowOf = r => ({
   file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
   skippedNames: r.skippedNames ?? null,
   mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
   cpuLimitMs: isUiTierFile(r.file) ? null : FILE_LIMIT_MS,
+  killed: r.killed ?? null,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
 })
 const writeMarker = jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line)
