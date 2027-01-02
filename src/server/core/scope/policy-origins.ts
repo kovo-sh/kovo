@@ -99,7 +99,7 @@ declare const canonicalPathBrand: unique symbol
 /** A path + query every parser reads alike, minted only by {@link canonicalPathAndQuery}. */
 export type CanonicalPathAndQuery = string & { readonly [canonicalPathBrand]: true }
 
-/** Canonical path + query view. All scope/approval/denylist consumers must use this form. */
+/** Canonical path + query view. All scope/approval consumers must use this form. */
 export function canonicalPathAndQuery(pathAndQuery: string): CanonicalPathAndQuery | null {
   const raw = (pathAndQuery || '/').trim()
   if (raw.length > 8192 || hasUnsafeAdmissionPath(raw)) return null
@@ -141,8 +141,8 @@ export type RoutePattern = string & { readonly [routePatternBrand]: true }
 
 /**
  * Stable route key: identifier-shaped segments collapse to `*`, literals are lowercased and the
- * query string is dropped. Shared by durable approval leases and the route denylist
- * so "same route" means the same thing everywhere. THE minting point of the {@link RoutePattern} brand.
+ * query string is dropped. Shared by durable approval leases and the
+ * coverage report so "same route" means the same thing everywhere. THE minting point of the {@link RoutePattern} brand.
  */
 export function routePatternForPath(pathAndQuery: string): RoutePattern {
   return routePatternText(pathAndQuery) as RoutePattern

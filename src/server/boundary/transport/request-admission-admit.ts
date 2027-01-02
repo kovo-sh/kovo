@@ -3,9 +3,9 @@
  *
  * The single-request admission decision runs as an ordered, fail-closed pipeline; each stage either returns
  * the final {@link AdmissionDecision} or hands a widened context to the next stage, in exactly the
- * pre-split check order: grant / kill switch / origin parsing, passive DNS-TLS-root inspection,
- * path + origin scope + explicit denylist, caller headers (+ WebSocket), payload screening, mutation
- * classification + budget hooks, ScopePolicy contract, and state-change approval. The facade's clone/cap-pinned
+ * pre-split check order: grant / origin parsing, passive DNS-TLS-root inspection,
+ * path + origin scope, caller headers (+ WebSocket), payload screening, mutation
+ * classification, ScopePolicy contract, and state-change approval. The facade's clone/cap-pinned
  * primitives reach these stages through `AdmissionEngineCore.host`.
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -28,11 +28,7 @@ import type {
   AdmitTargetContext,
   AdmitUrlContext,
 } from './request-admission-admit-stages.ts'
-import {
-  admitScopeHop,
-  checkExplicitDenylist,
-  evaluateBudgetAndRateHooks,
-} from './request-admission-engine-base.ts'
+import { admitScopeHop } from './request-admission-engine-base.ts'
 import type { AdmissionEngineCore } from './request-admission-engine-base.ts'
 import { classifyRequestMutation } from './request-admission-mutation.ts'
 import { isValidWebsocketSubprotocol, validateCallerHeaders } from './request-admission-headers.ts'
@@ -113,8 +109,7 @@ export function admitRequest(
       },
     )
   }
-  const classified = admitClassification(core, payload)
-  if (isAdmissionDecision(classified)) return classified
+  const classified = admitClassification(payload)
   const contract = admitScopeContract(classified)
   if (isAdmissionDecision(contract)) return contract
   const decision = admitStateChange(classified, contract)
@@ -123,11 +118,11 @@ export function admitRequest(
     : decision
 }
 
-/** Grant, kill switch, and origin/URL parsing (steps 0-2). */
+/** Grant and origin/URL parsing (steps 0-2). */
 function admitPrelude(
   core: AdmissionEngineCore,
   request: AdmissionRequest,
-  grantArg: AdmissionGrant | undefined,
+  grant: AdmissionGrant | undefined,
   internalOptions: AdmitInternalOptions,
 ): AdmissionDecision | AdmitTargetContext {
   const kind: AdmissionRequestKind = request.kind ?? 'http'
@@ -136,7 +131,6 @@ function admitPrelude(
     (kind === 'dns' ? 'DNS' : kind === 'tls' ? 'TLS' : kind === 'websocket' ? 'WS' : 'GET')
   ).toUpperCase()
   const rawPath = request.pathAndQuery ?? '/'
-  const grant = grantArg ?? core.options.grantLookup?.(request)
   const capabilityTier = admissionTierToCapabilityTier(request.tierOverride ?? grant?.tier)
   const effectiveTier = capabilityTierToAdmissionTier(capabilityTier)
 
@@ -168,18 +162,6 @@ function admitPrelude(
       'grant_required',
       'No admission grant is configured for this request.',
     )
-  }
-
-  if (core.options.killSwitchCheck) {
-    const ks = core.options.killSwitchCheck(grant.tenantId ?? null)
-    if (ks.active) {
-      return build(
-        'deny',
-        'kill_switch_active',
-        'kill_switch',
-        ks.reason ?? 'Global kill switch is active.',
-      )
-    }
   }
 
   const env = core.options.env
@@ -255,15 +237,6 @@ function admitInspectionKinds(
         { normalizedOrigin: initialOrigin, normalizedPath: '/', localLab, parsedUrl: url },
       )
     }
-    const denied = checkExplicitDenylist(core.options, initialOrigin, '/')
-    if (denied) {
-      return build('deny', 'explicit_denylist', denied.matchedRule, denied.reason, {
-        normalizedOrigin: initialOrigin,
-        normalizedPath: '/',
-        localLab,
-        parsedUrl: url,
-      })
-    }
     if (!isOriginInGrantScope(grant, initialOrigin, effectiveScopePolicy)) {
       return build(
         'deny',
@@ -283,15 +256,6 @@ function admitInspectionKinds(
   }
 
   if (kind === 'tls') {
-    const denied = checkExplicitDenylist(core.options, initialOrigin, '/')
-    if (denied) {
-      return build('deny', 'explicit_denylist', denied.matchedRule, denied.reason, {
-        normalizedOrigin: initialOrigin,
-        normalizedPath: '/',
-        localLab,
-        parsedUrl: url,
-      })
-    }
     if (
       url.protocol !== 'https:' ||
       !isOriginInGrantScope(grant, initialOrigin, effectiveScopePolicy) ||
@@ -337,7 +301,7 @@ function admitInspectionKinds(
   return undefined
 }
 
-/** Path & URL safety, origin scope, and explicit denylist (step 4). */
+/** Path & URL safety and origin scope (step 4). */
 function admitTargetUrl(
   core: AdmissionEngineCore,
   ctx: AdmitTargetContext,
@@ -356,7 +320,7 @@ function admitTargetUrl(
     normalizedPath,
     effectiveScopePolicy,
   } = ctx
-  // 4. Path & URL safety + origin scope + explicit denylist
+  // 4. Path & URL safety + origin scope
   const target = classifyRequestTarget(rawPath, url, admitsAmbiguousTarget(request, localLab, kind))
   if (target === null && hasUnsafeAdmissionPath(rawPath)) {
     return build(
@@ -473,25 +437,18 @@ function admitTargetUrl(
     )
   }
 
-  for (const reading of targetReadings(target)) {
-    const denied = checkExplicitDenylist(core.options, initialOrigin, reading)
-    if (denied) {
-      return build('deny', 'explicit_denylist', denied.matchedRule, denied.reason, {
-        normalizedOrigin: initialOrigin,
-        normalizedPath,
-        localLab,
-        parsedUrl: url,
-      })
-    }
-    if (target.kind === 'ambiguous' && effectiveScopePolicy && isAmbiguousPath(reading)) {
-      return build(
-        'deny',
-        'malformed_path',
-        'path_syntax',
-        'A reading of the ambiguous request path is itself ambiguous.',
-        { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
-      )
-    }
+  if (
+    target.kind === 'ambiguous' &&
+    effectiveScopePolicy &&
+    target.readings.some(isAmbiguousPath)
+  ) {
+    return build(
+      'deny',
+      'malformed_path',
+      'path_syntax',
+      'A reading of the ambiguous request path is itself ambiguous.',
+      { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
+    )
   }
   return { ...ctx, canonical: normalizedPath, target }
 }
@@ -504,12 +461,8 @@ function admitCallerHeaders(
   const { hasDestructiveContent } = core.host
   const {
     request,
-    grant,
-    internalOptions,
     kind,
-    normalizedMethod,
     capabilityTier,
-    effectiveTier,
     build,
     localLab,
     initialOrigin,
@@ -603,19 +556,6 @@ function admitCallerHeaders(
         },
       )
     }
-    const hookDenial = evaluateBudgetAndRateHooks(
-      core.options,
-      request,
-      grant,
-      initialOrigin,
-      normalizedMethod,
-      canonical,
-      effectiveTier,
-      capabilityTier,
-      kind,
-      internalOptions.budgetWeight ?? 1,
-    )
-    if (hookDenial) return { ...hookDenial, normalizedHeaders, localLab, parsedUrl: url }
     return build('allow', 'allowed', 'websocket_scope', 'WebSocket probe permitted within scope.', {
       normalizedOrigin: initialOrigin,
       normalizedPath,
@@ -627,22 +567,14 @@ function admitCallerHeaders(
   return { ...ctx, normalizedHeaders, ephemeralObservedAuth, serializedHeaders }
 }
 
-/** Strict method + GraphQL + JSON-RPC classification, budget hooks, and lease context (steps 7-9 setup). */
-function admitClassification(
-  core: AdmissionEngineCore,
-  ctx: AdmitPayloadContext,
-): AdmissionDecision | AdmitClassifiedContext {
+/** Strict method + GraphQL + JSON-RPC classification and lease context (steps 7-9 setup). */
+function admitClassification(ctx: AdmitPayloadContext): AdmitClassifiedContext {
   const {
     request,
     grant,
     internalOptions,
-    kind,
     normalizedMethod,
-    capabilityTier,
-    effectiveTier,
-    localLab,
     initialOrigin,
-    url,
     effectiveScopePolicy,
     canonical,
     normalizedHeaders,
@@ -663,30 +595,6 @@ function admitClassification(
     multipartParts: request.multipartParts,
     ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
   })
-
-  // 8. Budget / rate-limit admission hooks (before consuming any single-use approval grants)
-  if (internalOptions.evaluateConsumingHooks !== false) {
-    const hookDenial = evaluateBudgetAndRateHooks(
-      core.options,
-      request,
-      grant,
-      initialOrigin,
-      normalizedMethod,
-      canonical,
-      effectiveTier,
-      capabilityTier,
-      kind,
-      internalOptions.budgetWeight ?? 1,
-    )
-    if (hookDenial)
-      return {
-        ...hookDenial,
-        classification,
-        normalizedHeaders: decisionHeaders,
-        localLab,
-        parsedUrl: url,
-      }
-  }
 
   // 9. ScopePolicy + Tier + Approval Policy + Leases + SandboxWriteAllowlist + Exact Grant
   const evaluateConsuming = internalOptions.evaluateConsumingHooks !== false

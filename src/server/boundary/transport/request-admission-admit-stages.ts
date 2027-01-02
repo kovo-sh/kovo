@@ -57,10 +57,9 @@ export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonC
   }
 }
 
-/** Internal `admit` options (static pre-flight runs static checks without consuming hooks). */
+/** Internal `admit` options: a static pre-flight (`evaluateConsumingHooks: false`) uses up no approval. */
 export interface AdmitInternalOptions {
   evaluateConsumingHooks?: boolean
-  budgetWeight?: number
 }
 
 export type AdmissionDecisionBuilder = (
@@ -90,7 +89,7 @@ export interface AdmitTargetContext {
   readonly effectiveScopePolicy: ScopePolicy | undefined
 }
 
-/** Adds the canonical path & query once path, origin scope, and explicit denylist checks pass (step 4). */
+/** Adds the canonical path & query once path and origin scope checks pass (step 4). */
 export interface AdmitUrlContext extends AdmitTargetContext {
   readonly canonical: string
   readonly target: AdmittedRequestTarget
