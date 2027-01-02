@@ -51,7 +51,8 @@ async function serveTarget(t: TestContext): Promise<{ origin: string; anonymous:
   return { origin, anonymous }
 }
 
-async function proveCors(t: TestContext, path: string, bindings = '') {
+/** `control` runs before the probe, `bindings` after it. */
+async function proveCors(t: TestContext, path: string, bindings = '', control = '') {
   const { origin, anonymous } = await serveTarget(t)
   const crossOriginRead: ProveCorsReadPort = {
     kind: 'bound',
@@ -82,6 +83,7 @@ async function proveCors(t: TestContext, path: string, bindings = '') {
     mode: 'cors_credentialed_read',
     script: `
       const canary = kovo.mint('corsCanaryOrigin')
+      ${control}
       await kovo.probe(() => kovo.user('alice').fetch('${path}', { headers: { origin: canary } }))
       ${bindings}`,
   })
@@ -106,6 +108,22 @@ describe('cors_credentialed_read host anonymous control', () => {
 
   it('clean twin: a wall that opens to everyone after its redirect rejects as public', async t => {
     const { out, anonymous } = await proveCors(t, '/walled')
+    assert.deepEqual(anonymous, ['/walled 302', '/consent 200', '/walled 200'])
+    assert.equal(out.confirmed, false)
+    assert.match(out.reasonCode ?? '', /^cors_.*private/, JSON.stringify(out))
+  })
+
+  const signedInControl = (path: string) =>
+    `await kovo.control(() => kovo.user('alice').fetch('${path}'))`
+
+  it('TP twin: a signed-in scripted control leaves the slot to the host control and the finding confirms', async t => {
+    const { out, anonymous } = await proveCors(t, '/account', '', signedInControl('/account'))
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(anonymous[0], '/account 302')
+  })
+
+  it('clean twin: a signed-in scripted control never hides that everyone is served', async t => {
+    const { out, anonymous } = await proveCors(t, '/walled', '', signedInControl('/walled'))
     assert.deepEqual(anonymous, ['/walled 302', '/consent 200', '/walled 200'])
     assert.equal(out.confirmed, false)
     assert.match(out.reasonCode ?? '', /^cors_.*private/, JSON.stringify(out))
