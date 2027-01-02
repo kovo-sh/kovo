@@ -105,6 +105,38 @@ console.log('allow-origin', variant_arm.headers.get('access-control-allow-origin
 `,
   },
   {
+    file: 'a01-cross-site-form-csrf.ts',
+    owasp: 'A01',
+    title: 'cross-site form submit that changes state on the cookie alone (CSRF)',
+    oracle: 'browser_csrf',
+    mode: 'write',
+    body: `// Same form from a foreign origin twice: control without cookies, probe with the owner's. Send no form token.
+const { owner, anon } = kovo.users
+if (!owner) throw new Error('needs an authenticated user')
+const name = kovo.mint('mutationCanary')
+const submit = (user: KovoUser) => kovo.crossSite.submitForm(user, { action: '/fixture-a/settings', fields: { name } })
+const observe = () => owner.fetch('/fixture-a/api/me') // the state the form changes
+await kovo.control(() => submit(anon), { observe })
+await kovo.probe(() => submit(owner), { observe })
+`,
+  },
+  {
+    file: 'a01-cross-site-websocket.ts',
+    owasp: 'A01',
+    title: 'cross-origin WebSocket that delivers private data on the cookie alone (CSWSH)',
+    oracle: 'browser_cswsh',
+    mode: 'read',
+    body: `// Same frames from a foreign origin twice: control without cookies, probe with the owner's; only the probe may get the note.
+const { owner, anon } = kovo.users
+if (!owner) throw new Error('needs an authenticated user')
+await owner.fetch('/fixture-a/notes', { method: 'POST', json: { text: kovo.mint('victimCanary') } })
+const listen = (user: KovoUser) =>
+  kovo.crossSite.ws(user, { url: '/fixture-a/live', messages: ['subscribe'], waitMessages: 1 })
+await kovo.control(() => listen(anon))
+await kovo.probe(() => listen(owner))
+`,
+  },
+  {
     file: 'a01-open-redirect.ts',
     owasp: 'A01',
     title: 'open redirect to a host-minted canary carried in a query parameter',
