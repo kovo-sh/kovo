@@ -8,10 +8,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { RoleWithheldReject } from '../src/server/kernel/causal/role-entitlement.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
 
 const kernel = createKernel()
+const SHOWS_VALUE: RoleWithheldReject = 'withheld_shows_value'
 const ORIGIN = 'https://app.example.test'
 const EMAILS = ['ada.lovelace@corp.test', 'grace.hopper@corp.test'] as const
 const NAMES = ['Ada Lovelace', 'Grace Hopper'] as const
@@ -151,7 +153,10 @@ describe('@kernel role_withheld_projection: the whole value in another format is
       ['4111111111110000', '5500005555555559'],
       v => `****${v.slice(-4)}`,
     ),
-    'masks a round number after its first digit': amounts([90000, 84500], v => `${String(v)[0]}****`),
+    'masks a round number after its first digit': amounts(
+      [90000, 84500],
+      v => `${String(v)[0]}****`,
+    ),
     'labels a round number with a band': amounts([100000, 84500], v => `Band ${String(v)[0]}`),
     'masks a zero-padded identifier to its last four': texts(
       ['000001234', '418820977'],
@@ -199,7 +204,7 @@ describe('@kernel role_withheld_projection: the whole value in another format is
       const r = kernel.evaluateCausalProof(request(c))
       assert.ok(!r.ok, `confirmed although the member reads the value: ${JSON.stringify(r)}`)
       const reason = 'reason' in r.unsat ? r.unsat.reason : null
-      assert.equal(reason, 'withheld_shows_value', JSON.stringify(r))
+      assert.equal(reason, SHOWS_VALUE, JSON.stringify(r))
     })
 
   const SECRET = '9f3c1a7e5b0d42c8e6a1f07b3d9c5e24'
@@ -276,6 +281,6 @@ describe('@kernel role_withheld_projection: the whole value in another format is
     const grouped = Array.from({ length: 8 }, (_, i) => SECRET.slice(i * 4, i * 4 + 4)).join('-')
     const r = kernel.evaluateCausalProof(secretRequest(grouped.toUpperCase()))
     assert.ok(!r.ok && 'reason' in r.unsat, JSON.stringify(r))
-    assert.equal(r.unsat.reason, 'withheld_shows_value')
+    assert.equal(r.unsat.reason, SHOWS_VALUE)
   })
 })
