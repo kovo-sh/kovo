@@ -206,9 +206,10 @@ describe('2. a sealed foothold', () => {
   })
 
   it('spells a hostile operation as one inert run of its board line', () => {
+    const operation = operationKey('GET /a];[host,(x)')
     const line = policySealedLine({
       ...{ workerId: 'w2', roundId: 'w2:p1', origin: null, persona: 'mia', claims: [ORACLE] },
-      operationKey: operationKey('GET /a];[host,(x)'),
+      ...{ operationKey: operation, operation },
     })
     assert.equal(
       line,

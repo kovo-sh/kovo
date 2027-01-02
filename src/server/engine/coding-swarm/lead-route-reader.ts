@@ -19,6 +19,7 @@ import type {
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   operationPartsOf,
+  splitLeadOperationKey,
   surfaceOperationOf,
   type CanonicalOperationKey,
   type OperationParts,
@@ -142,6 +143,28 @@ export class LeadRouteReader {
   /** Whether a request was sent to an operation `at` names. */
   isOnRoute(at: LeadPlace, sent: SentOperation): boolean {
     return this.matches(at, sent, 'settles')
+  }
+
+  /**
+   * The operation a request was sent on, by the one route source or a spec declares for its path, else with its id-shaped
+   * segments folded. Each proof round mints its own objects, and a short or worded id (`/items/b`) has no shape that tells it
+   * from a route word. A catch-all names no single operation.
+   */
+  operationOf({ origin, operationKey }: SentOperation): CanonicalOperationKey {
+    const sent = splitLeadOperationKey(operationKey)
+    const folded = surfaceOperationOf(sent.method, sent.path, 'concrete')
+    if (folded === null) return operationKey
+    const { method, dispatch, opId } = folded
+    const { route, isDeclared: declared } = this.wireRouteOf(
+      origin,
+      method,
+      operationPartsOf(operationKey).template,
+    )
+    if (route.kind !== 'unique' || !declared || endsInCatchAll(route.template)) return folded.key
+    const named = surfaceOperationOf(method, route.template, 'template')
+    if (named === null) return folded.key
+    const query = dispatch === '' ? '' : `?${dispatch}`
+    return serializeOperationKey(method, `${named.template}${query}`, opId, false)
   }
 
   /** Whether a request may have been sent to one, its mounted twin included while nobody asked for the path as spelled. */

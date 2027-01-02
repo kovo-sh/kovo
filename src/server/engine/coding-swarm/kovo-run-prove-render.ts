@@ -15,7 +15,7 @@ import {
   REJECT_EXAMPLES,
   type RejectExampleId,
 } from '../../verify/coding-prove/prove-reject-plain-text.ts'
-import { sealedCells } from './policy-seal-facts.ts'
+import { QUEUED_FOR_REVIEW, sealedCells } from './policy-seal-facts.ts'
 import type { PriorRoundFacts } from './policy-sealed-leads.ts'
 
 /** A rejection's worked example: its whole script on the conversation's first hit, else the run that printed it. */
@@ -67,8 +67,7 @@ export class KovoRunRecipeCards {
 /** `[host fact] GET /api/items/:id: sealed=mia:tenancy_canary(w1:p1) ...; 2 earlier <oracle> rounds ... ended in the same <reason>`. */
 function priorRoundLine({ operation, seals, sameEnd }: PriorRoundFacts): string {
   const sealed = sealedCells(seals).map(
-    cell =>
-      `already ${cell} for the policy review (access control; no other class of flaw is sealed)`,
+    cell => `already ${cell} for the policy review (access control; ${QUEUED_FOR_REVIEW})`,
   )
   const ended = (end: NonNullable<PriorRoundFacts['sameEnd']>): string => {
     const { count, oracle, reasonCode, lastRoundId, isHostBlock } = end
@@ -80,12 +79,15 @@ function priorRoundLine({ operation, seals, sameEnd }: PriorRoundFacts): string 
   return `[host fact] ${operation}: ${facts.join('; ')}`
 }
 
-/** `out` with what the run already held on its operation as one more host `hint` line, which text and `--json` both print. */
+/**
+ * `out` with what the run already held on its operation as its first host `hint` line, which text and `--json` both print: the
+ * lines after it may say how to prove an operation that is not sealed yet.
+ */
 export function withPriorRoundFacts(
   out: ProofScriptOutcome,
   prior: PriorRoundFacts | null,
 ): ProofScriptOutcome {
   if (prior === null) return out
   const line = priorRoundLine(prior)
-  return { ...out, hint: out.hint === undefined ? line : `${out.hint}\n${line}` }
+  return { ...out, hint: out.hint === undefined ? line : `${line}\n${out.hint}` }
 }
