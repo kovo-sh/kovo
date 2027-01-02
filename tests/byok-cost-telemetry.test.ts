@@ -29,6 +29,7 @@ import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-setti
 import { resolveOpenRouterGenerationMeta } from '../src/server/runtime/llm/provider-routing.ts'
 import { SseUsageAccumulator } from '../src/server/runtime/llm/provider-stream.ts'
 import { readSessionDb } from '../src/server/session-query/session-db.ts'
+import { On } from '../src/server/storage/run-machine.ts'
 import { Store } from '../src/server/store.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
@@ -102,10 +103,7 @@ async function scan(t: TestContext, reply: () => Response, generation: () => Res
     ...{ checkRunLimit: () => null, assertRunLimit: () => undefined },
   })
   const llm = { model: PROFILE.model, contextWindow: PROFILE.contextWindow, turnDriver }
-  const port = createSeamLlmPort(
-    llm as Parameters<typeof createSeamLlmPort>[0],
-    () => undefined,
-  )
+  const port = createSeamLlmPort(llm as Parameters<typeof createSeamLlmPort>[0], () => undefined)
   const ask = async () => {
     const res = await port.complete({ messages: [{ role: 'user', content: 'Verify it.' }] })
     for (let i = 0; i < 20; i += 1) await nextTick() // the detached generation lookup
@@ -249,7 +247,8 @@ describe('the run keeps who served its calls, and at what cost', () => {
       ['HostC'],
     )
     assert.equal(s.storage.recordLlmSpend('no-such-run', { shares: [share] }), undefined)
-    s.storage.deleteRun(s.runId)
+    s.storage.send(s.runId, On.Stop())
+    assert.equal(s.storage.deleteRun(s.runId).deleted, true)
     assert.deepEqual(s.costs(), [])
   })
 
