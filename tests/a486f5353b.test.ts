@@ -59,6 +59,10 @@ test('C60-A486F5353B: write hints on a different JSON object do not make a read 
       'S3 POST-policy fields in another object',
       { file: { url: readPresign('c.json') }, other: { fields: { Policy: 'eyJ4IjoxfQ==' } } },
     ],
+    [
+      'list of links in another object',
+      { downloads: { urls: [readPresign('j.json')] }, actions: [{ href: '/x', method: 'PUT' }] },
+    ],
     ['top-level method PUT, URL nested', { method: 'PUT', data: { url: readPresign('d.json') } }],
   ]
   for (const [label, body] of cases) {
@@ -73,6 +77,11 @@ test('C60-A486F5353B: hints bound to the minted URL still confirm (clean twins)'
     [
       'same-object method PUT',
       { url: readPresign('e.json'), method: 'PUT' },
+      'response_method:PUT',
+    ],
+    [
+      'same-object method PUT over its own list of links',
+      { method: 'PUT', urls: [readPresign('h.json'), readPresign('i.json')] },
       'response_method:PUT',
     ],
     ['own upload_url key', { upload_url: readPresign('f.json') }, 'response_field:upload_url'],

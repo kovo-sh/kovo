@@ -256,7 +256,8 @@ function ambiguityKindOf(
 export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedCloudUrlExtraction {
   const candidates: string[] = []
   const seen = new Set<string>()
-  // c60-a486f5353b: a write hint speaks only for the signed URLs its own JSON object holds as direct string values.
+  // c60-a486f5353b: a write hint speaks only for the signed URLs its own JSON object holds as direct string values,
+  // or as string items of a direct array value (`{ method: 'PUT', urls: [...] }`): no other object can describe those.
   const writeHints = new Map<string, string>()
 
   // c60-b99f315dd5: lossless walk. A candidate, array-item or depth ceiling silently drops URLs, and the
@@ -318,6 +319,8 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
         ) {
           objectHint = 's3_presigned_post_fields'
         }
+      } else if (Array.isArray(child)) {
+        for (const item of child) if (typeof item === 'string') held.push({ value: item, ownHint: null })
       }
       // A member name is response text too: escaped (`https:\/\/`), only its decoded reading shows the URL it holds.
       deferred.push(k, child)
