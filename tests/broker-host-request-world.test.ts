@@ -16,6 +16,7 @@ import {
   type BrokerHttpRequest,
   type Grant,
 } from '../src/server/boundary/transport/broker.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { decodeJwtParts, makeHs256Jwt } from './v4-tier-helpers.ts'
@@ -131,8 +132,14 @@ async function openRun(t: TestContext, personas: Readonly<Record<string, object>
       grant,
       AbortSignal.timeout(waitMs),
     )
-  const holdOn = (origin: string) =>
-    broker.acquireQuiesceHold({ runId: RUN, assignmentId: 'a1', origin }, null, 'exclusive_burst')
+  const holdOn = async (origin: string) =>
+    valueOf(
+      await broker.acquireQuiesceHold(
+        { runId: RUN, assignmentId: 'a1', origin },
+        null,
+        'exclusive_burst',
+      ),
+    )
   return { real, copy, other, send, onCopy, holdOn }
 }
 
