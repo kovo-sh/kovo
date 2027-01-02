@@ -13,6 +13,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
+import { FRONTIER_ITEMS_TABLE } from '../src/server/storage/schema-control-plane.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 
 const TARGET = 'http://app-a.test'
@@ -126,6 +127,31 @@ describe('surface checkpoint', () => {
     for (const [name, body] of refused)
       assert.equal(parseSurfaceCheckpoint(body).kind, 'invalid', name)
     assert.equal(parseSurfaceCheckpoint(tampered(() => {})).kind, 'loaded', 'clean twin')
+  })
+
+  test('a row cut off mid-JSON is refused, never thrown, and is never copied', t => {
+    const run = store(t)
+    writeSurfaceCheckpoint(run('run-1'), recorded().snapshot())
+    const { changes } = run('run-1')
+      .db.prepare(
+        `UPDATE ${FRONTIER_ITEMS_TABLE}
+         SET payload_json = substr(payload_json, 1, length(payload_json) / 2) WHERE run_id = ?`,
+      )
+      .run('run-1')
+    assert.equal(changes, 1)
+    const malformed = { kind: 'invalid', reason: 'malformed_json' }
+    assert.deepEqual(readSurfaceCheckpoint(run('run-1')), malformed)
+    assert.deepEqual(copySurfaceCheckpoint(run('run-1'), run('run-2')), malformed)
+    assert.deepEqual(readSurfaceCheckpoint(run('run-2')), { kind: 'absent' })
+  })
+
+  test('a mount whose valid URL is not spelled as its canonical origin is refused', () => {
+    for (const origin of [`${TARGET}/`, `${TARGET}:80`, 'http://APP-A.test', `${TARGET}/api`])
+      assert.deepEqual(
+        parseSurfaceCheckpoint(tampered(b => (b.mounts[0].origin = origin))),
+        { kind: 'invalid', reason: 'mount_origin_not_canonical' },
+        origin,
+      )
   })
 
   test('a version-3 row loads: its answers are unattested, its three verdict fields one verdict', () => {

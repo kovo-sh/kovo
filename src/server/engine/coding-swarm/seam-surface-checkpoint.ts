@@ -32,7 +32,7 @@ import { declaredNamesReader, undeclaredSentCountOf } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { signInMountsOf } from '../../core/http/prg-write-redirect.ts'
 import { testedInputsOf } from './unproved-operations.ts'
-import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { decodeOptionalRow, sqlText, type RowCodec } from '../../storage/repos/decode-row.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
 import { FRONTIER_ITEMS_TABLE } from '../../storage/schema-control-plane.ts'
@@ -408,11 +408,6 @@ const isActionCanonical = (
   return undeclaredActionOf({ origin, method, path: `${template}?${action}` }, operation) === action
 }
 
-const canonicalOriginOf = (raw: string): CanonicalOrigin | null => {
-  const origin = toCanonicalOrigin(raw)
-  return origin === raw ? origin : null
-}
-
 /** Parse an untrusted (`JSON.parse`d) checkpoint body. */
 export function parseSurfaceCheckpoint(
   body: unknown,
@@ -436,8 +431,9 @@ export function parseSurfaceCheckpoint(
     return { kind: 'invalid', reason: 'operation_repeated' }
   const mounts: ObservedMountFact[] = []
   for (const m of parsed.data.mounts) {
-    const origin = canonicalOriginOf(m.origin)
-    if (origin === null) return { kind: 'invalid', reason: 'mount_origin_not_canonical' }
+    const origin = toCanonicalOrigin(m.origin)
+    if (origin === null || origin !== m.origin)
+      return { kind: 'invalid', reason: 'mount_origin_not_canonical' }
     mounts.push({ ...m, origin })
   }
   return { kind: 'loaded', surface: { operations, mounts } }
@@ -484,9 +480,14 @@ function readCheckpointRow(db: DatabaseSync, runId: string): SurfaceCheckpointRe
     .get(runId, CHECKPOINT_ITEM_KEY)
   const row = decodeOptionalRow(checkpointRowCodec, found)
   if (row === undefined) return { kind: 'absent' }
-  return row.lane === CHECKPOINT_LANE
-    ? parseSurfaceCheckpoint(JSON.parse(row.payload_json))
-    : { kind: 'invalid', reason: 'wrong_lane' }
+  if (row.lane !== CHECKPOINT_LANE) return { kind: 'invalid', reason: 'wrong_lane' }
+  let body: unknown
+  try {
+    body = JSON.parse(row.payload_json)
+  } catch {
+    return { kind: 'invalid', reason: 'malformed_json' }
+  }
+  return parseSurfaceCheckpoint(body)
 }
 
 /**
