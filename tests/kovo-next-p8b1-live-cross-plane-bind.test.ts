@@ -83,6 +83,8 @@ interface HarnessOptions {
   readonly clocked?: boolean
   /** The urlencoded body `/forgot` mails and `/hooks/fire` posts instead of the link mail / JSON hook. */
   readonly form?: (token: string) => string
+  /** The raw JSON numeral `/hooks/fire` issues and posts as `token` instead of a random string. */
+  readonly numericToken?: string
 }
 
 function harness(opts: HarnessOptions) {
@@ -128,14 +130,15 @@ function harness(opts: HarnessOptions) {
       mail(q.get('email') ?? '', token)
       ;[status, body] = [200, '{"ok":true}']
     } else if (url.pathname === '/hooks/fire') {
-      const token = randomBytes(16).toString('hex')
+      const token = opts.numericToken ?? randomBytes(16).toString('hex')
+      const json = opts.numericToken ? `{"token":${token}}` : JSON.stringify({ token })
       issued.push(token)
       const hook = { method: 'POST', path: q.get('url') ?? '/', headers: [] as [string, string][] }
       sink.handle(
         {
           ...hook,
           headers: [['content-type', opts.form ? FORM_TYPE : 'application/json']],
-          body: Buffer.from(opts.form ? opts.form(token) : JSON.stringify({ token })),
+          body: Buffer.from(opts.form ? opts.form(token) : json),
         },
         PEER,
       )
@@ -321,6 +324,23 @@ describe('P8B-1 urlencoded deliveries keep exact field names and values', () => 
       runPlaneChain(repeated, 'webhook', '/body/resetToken'),
       /chain_plane_unbound/,
     )
+  })
+})
+
+describe('P8B-1 JSON deliveries keep 64-bit numeric ids exact', () => {
+  const numericToken = '1234567890123456789'
+
+  it('webhook: the raw numeral binds digit for digit and confirms; the clean twin never does (0 FP)', async () => {
+    const h = harness({ act: 'denied', numericToken })
+    const { token } = await runPlaneChain(h, 'webhook')
+    assert.equal(h.state.mints.get(token)?.plaintext, numericToken)
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
+
+    const twin = harness({ act: 'served', numericToken })
+    await runPlaneChain(twin, 'webhook')
+    assert.equal(settleChainReceipt(twin.core, twin.state, REJECTED, 'bfla').confirmed, false)
+    assert.equal(twin.composites.length, 1, 'the twin chain reached the kernel')
   })
 })
 
