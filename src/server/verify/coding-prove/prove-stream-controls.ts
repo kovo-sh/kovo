@@ -28,6 +28,9 @@ import { sendWsAnonReplay } from './prove-ws-dispatch.ts'
 /** The host's anonymous control of one recorded `kovo.http` hop (`ensureAnonControl` under the probe's plan). */
 export type ReadbackAnonControl = (readback: RecordedProveExchange) => Promise<void>
 
+/** The target answered `e`. An upgrade nobody answered is recorded with status 0: it shows nothing, so it is no control. */
+export const isAnsweredExchange = (e: RecordedProveExchange): boolean => e.status !== 0
+
 /**
  * The anonymous controls of a `kovo.ws` probe: its own conversation replayed anonymously unless an anonymous
  * conversation of the same ordered operations already sits on the plan's side of it, then one anonymous control per
@@ -58,15 +61,13 @@ async function ensureConversationAnonControl(
     e =>
       e.actorPersona === ANONYMOUS_PERSONA &&
       e.method === WS_EXCHANGE_METHOD &&
+      isAnsweredExchange(e) &&
       anonControlPlacedFor(plan.placement, e.seq, probe.seq) &&
       e.pathAndQuery === probe.pathAndQuery,
   )
   const { transcript } = state.choreography
-  // An upgrade nobody answered (recorded status 0) shows nothing of the target, so it stands in for no control.
-  const sameConversation = anonConversations.filter(
-    e =>
-      e.status !== 0 &&
-      sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
+  const sameConversation = anonConversations.filter(e =>
+    sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
   )
   if (sameConversation.length > 0) {
     // A sibling candidate's control answers for this one under its own tag.

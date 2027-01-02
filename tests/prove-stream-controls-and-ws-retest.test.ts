@@ -37,6 +37,7 @@ import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { sendCustodiedAnonControl } from '../src/server/verify/coding-prove/support/anon-control-custody.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
 import { ProveWsRequestError } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import {
@@ -339,6 +340,58 @@ describe('a failed anonymous replay is typed and retried', () => {
       assert.equal(anonSends, 2, 'the host sent its own control')
       assert.equal(h.state.exchanges.at(-1)?.status, 101)
     })
+
+  test('a custodied control whose every upgrade goes unanswered is refused as not sent', async () => {
+    const h = harness({ result: call => (call.persona === null ? NO_UPGRADE_ANSWER : {}) })
+    const write = { url: '/graphql', messages: [{ note: String(h.mint('mutationCanary')) }] }
+    await runProveWebsocket(h.core, ['alice', write], h.state)
+    const probe = h.state.exchanges[0]!
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+    const call = { oracle: 'tenancy_canary', mode: 'write' }
+    assert.deepEqual(await sendCustodiedAnonControl(h.core, h.state, call, probe), {
+      kind: 'refused',
+      reason: 'anon_control_not_sent',
+    })
+    assert.equal(h.wsCalls.length, 3, 'both host upgrades went out')
+  })
+
+  test('a sibling candidate adopts the answered replay of an opaque conversation, never the unanswered one', async () => {
+    let anonSends = 0
+    const h = harness({
+      result: call => (call.persona === null && ++anonSends === 1 ? NO_UPGRADE_ANSWER : {}),
+    })
+    await runProveWebsocket(h.core, ['alice', { url: '/graphql', messages: ['plain'] }], h.state)
+    const probe = h.state.exchanges[0]!
+    const control = () =>
+      ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+    const { transcript } = h.state.choreography
+    await transcript.settleAs(
+      h.state,
+      'first',
+      () => {},
+      async () => {
+        await control()
+        await control()
+      },
+    )
+    await transcript.settleAs(
+      h.state,
+      'second',
+      () => {},
+      async () => {
+        await control()
+        assert.deepEqual(
+          h.state.exchanges.map(e => [e.status, e.roleTag]),
+          [
+            [101, undefined],
+            [0, undefined],
+            [101, 'anon'],
+          ],
+        )
+      },
+    )
+    assert.equal(anonSends, 2)
+  })
 
   test('an upgrade nobody answered is no refusal of the write it carried', async () => {
     const h = harness({ result: () => NO_UPGRADE_ANSWER })
