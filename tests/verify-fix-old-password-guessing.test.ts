@@ -20,8 +20,8 @@ test('an old finding about password guessing: "Verify Fix" says inconclusive, wh
     Object.assign(app.state, change)
     const { verdict, why } = await verifyFix(finding)
     assert.equal(verdict, 'inconclusive', `${now}: ${why}`)
-    // The guesses ran to their end, and the host left the answer open.
-    assert.match(why, /^retest_rejected_premise_gap;/)
+    // The app judged the guesses: a retest that stopped before them would say nothing about the finding.
+    assert.ok(why.split('POST /login').length > 10, why)
     assert.equal(why.includes('POST /login 429'), now === 'answers 429', why)
   }
 })
