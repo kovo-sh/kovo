@@ -127,15 +127,23 @@ export function carriedJarCookieCount(
  */
 export type LoginRide = 'whole' | 'token' | 'cookies_in_part'
 
+/** Whether a hop that carries the cookies of `login` alone leaves out another header the host would have added. */
+function leavesHeadersOut(login: HeaderBag, persona: ResolvedPersona | undefined): boolean {
+  if (headerCI(login ?? {}, 'cookie') === '') return false // it rides whole (`carriesCookiesAlone`)
+  const companions = Object.keys(persona?.session?.headerCustody?.companions ?? {})
+  return Object.keys(login ?? {}).length > 1 || companions.length > 0
+}
+
 /** `login`: the headers of the whole login; `carried`: those of them the hop presents. */
 export function loginRideOf(
-  req: HostCookieFields,
+  req: HostCookieFields & Pick<BrokerHttpRequest, 'hostCookiesAlone'>,
   login: HeaderBag,
   carried: HeaderBag,
   persona: ResolvedPersona | undefined,
   jarLeavesOut: boolean,
 ): LoginRide {
   if (req.hostTokenAlone) return 'token'
+  if (req.hostCookiesAlone && leavesHeadersOut(login, persona)) return 'cookies_in_part'
   if (req.hostCrossSite === undefined) return 'whole'
   const cookiesOf = (headers: HeaderBag) =>
     cookieHeaderPairs(headerCI(headers ?? {}, 'cookie')).length

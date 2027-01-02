@@ -62,34 +62,66 @@ function twinShapeOf(f: SealedRoundFacts): ProtocolRoundShape | null {
   }
 }
 
+/** The request of a probe, recorded or about to be sent. */
+type ProbeRequest = Pick<
+  RecordedProveExchange,
+  'actorPersona' | 'pathAndQuery' | 'requestHeaders' | 'requestBody' | 'usedHandles'
+>
+
+/** A probe as its shape is read: its request, whether that decodes as a read, and whether the broker changes its JWT. */
+interface ProtocolProbe extends ProbeRequest {
+  readonly isRead: boolean
+  readonly hasForgedJws: boolean
+}
+
+/** What the round itself declared and minted, beside its probe. */
+type LabelledRound = Pick<SealedRoundFacts, 'paramNames' | 'boundSlots' | 'mints'>
+
 /** Whether the request carries a compact JWS, in its target, a header or its body's wire text (the JWT kernel reads no other). */
-const carriesJws = (ex: RecordedProveExchange): boolean =>
+const carriesJws = (ex: ProbeRequest): boolean =>
   [ex.pathAndQuery, ...Object.values(ex.requestHeaders), ex.requestBody ?? ''].some(
     text => jwsIn(text).length > 0,
   )
 
-/** The shape the round's one recorded probe shows by who sent it and what it carried. */
-function probeShapeOf(f: SealedRoundFacts): ProtocolRoundShape {
+/** The round's one recorded probe (`null`: none, or several). */
+function recordedProbeOf(f: SealedRoundFacts): ProtocolProbe | null {
   const probe = soleArm(f, 'probe')
-  if (probe === null || f.probe.kind !== 'one') return { kind: 'unshaped' }
-  if (hostHopOf(probe)?.derivedJws) return { kind: 'forged_token' }
+  if (probe === null || f.probe.kind !== 'one') return null
+  const hasForgedJws = Boolean(hostHopOf(probe)?.derivedJws)
+  return { ...probe, isRead: f.probe.read, hasForgedJws }
+}
+
+/** The shape the round's one probe shows by who sends it and what it carries. */
+function probeShapeOf(
+  { mints }: Pick<LabelledRound, 'mints'>,
+  probe: ProtocolProbe | null,
+): ProtocolRoundShape {
+  if (probe === null) return { kind: 'unshaped' }
+  if (probe.hasForgedJws) return { kind: 'forged_token' }
   if (isUnauthenticatedPersonaId(probe.actorPersona))
     return { kind: carriesJws(probe) ? 'forged_token' : 'unshaped' }
   // A GET that changes state decodes as a read: the canary it carries names the write.
-  const carriesCanary = probe.usedHandles.some(h => f.mints.get(h)?.kind === 'mutationCanary')
-  return { kind: !f.probe.read || carriesCanary ? 'signed_in_write' : 'unshaped' }
+  const carriesCanary = probe.usedHandles.some(h => mints.get(h)?.kind === 'mutationCanary')
+  return { kind: !probe.isRead || carriesCanary ? 'signed_in_write' : 'unshaped' }
 }
 
 /** The shape of a labelled round the host ran no twins for: each param below is read by that one route's kernel alone. */
-function labelledShapeOf(f: SealedRoundFacts): ProtocolRoundShape {
+function labelledShapeOf(f: LabelledRound, probe: ProtocolProbe | null): ProtocolRoundShape {
   const { paramNames, boundSlots } = f
   if (paramNames.has('effect')) return { kind: 'guarded_effect' }
   if (paramNames.has('benignFieldPath')) return { kind: 'authority_write' }
   if (paramNames.has('invariant')) return { kind: 'effect_race' }
   if (paramNames.has('leafPath')) return { kind: 'prerequisite_runs' }
   if (boundSlots.has('parallel') && boundSlots.has('serial')) return { kind: 'readback_race' }
-  return probeShapeOf(f)
+  return probeShapeOf(f, probe)
 }
+
+/**
+ * Whether a `protocol_state` round claims `csrf_bypass` with the probe it is about to send: the rule
+ * {@link protocolRoundShapeOf} reads once it is recorded, over what the round declared so far.
+ */
+export const claimsForgedRequest = (f: LabelledRound, probe: ProtocolProbe): boolean =>
+  labelledShapeOf(f, probe).kind === 'signed_in_write'
 
 /**
  * The round's one {@link ProtocolRoundShape}. An unlabelled round has one only through twins the host ran; its `race` twins
@@ -98,7 +130,7 @@ function labelledShapeOf(f: SealedRoundFacts): ProtocolRoundShape {
  */
 export function protocolRoundShapeOf(f: SealedRoundFacts): ProtocolRoundShape {
   const twins = twinShapeOf(f)
-  if (witnessedOnly(f, 'protocol_state')) return twins ?? labelledShapeOf(f)
+  if (witnessedOnly(f, 'protocol_state')) return twins ?? labelledShapeOf(f, recordedProbeOf(f))
   const stands =
     unwitnessed(f) && (f.twinKind !== 'race' || minted(f, 'mutationCanary') || f.serialFirstRace)
   return (stands ? twins : null) ?? { kind: 'not_protocol' }

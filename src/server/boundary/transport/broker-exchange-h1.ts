@@ -52,9 +52,9 @@ import {
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import {
+  carriesCookiesAlone,
   hopPersonaHeaders,
   hopSpeaksForPersona,
-  isDocumentNavigation,
 } from './broker-document-navigation.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
 import { carriedJarCookieCount, carriedLoginHeaders, loginRideOf } from './broker-token-alone.ts'
@@ -409,8 +409,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
         // A companion may itself be a gate the anonymous replay lacks, so a lone vault atom rides without any.
         // Nor does any ride a proof hop: its cookie is the one credential the app may answer to.
         const isLone = atom !== undefined || onlyCookies !== null
-        const companionsRide = s.includePersona && !isLone && !isDocumentNavigation(req)
-        const persona = companionsRide ? grant.personas?.get(s.personaHandle ?? '') : undefined
+        const isWhole = s.includePersona && !isLone && !carriesCookiesAlone(req, s.personaHeaders)
+        const persona = isWhole ? grant.personas?.get(s.personaHandle ?? '') : undefined
         const sent = Object.keys(outboundHeaders)
         const companions = new Map<string, string>()
         for (const [key, value] of persona ? missingCompanionHeaders(sent, persona, s.url) : []) {

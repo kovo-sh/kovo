@@ -231,11 +231,14 @@ export type RuntimeMadeUpTwinSource =
  * jar of its own. Whatever it is served, anyone who sends any credential is served.
  * `capability_readback` records none either: the host re-sends a read that served `secret`, and the fact emits
  * `capabilityId` only when this answer serves it again.
+ * `cookies_alone` records none either: the request a page on another site makes the user's browser send. Of the sign-in it
+ * carries the cookies, and none of the headers the host adds (`BrokerHttpRequest.hostCookiesAlone`).
  * `forged_session` records the forged credential line: an anonymous hop on an empty jar presents the JWS the host signed,
  * and nothing else. Its fact attests the derivation only on the arm `attestation` marks.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
+  | { readonly kind: 'cookies_alone' }
   | {
       readonly kind: 'slot_swap'
       readonly swap: RuntimeHostCookieSlotSwap
