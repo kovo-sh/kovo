@@ -21,7 +21,6 @@ import type {
   ForkOwnMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { withLabContainerExitDiagnostics } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
-import { scrubDbWireCredentials } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
 import {
   SmtpDataBody,
   parseTlsClientHelloSni,
@@ -264,79 +263,6 @@ describe('writePaced: replies a peer does not read stop the read side', () => {
     assert.equal(host.isPaused(), false)
     peer.destroy()
     host.destroy()
-  })
-})
-
-describe('db-tap: credentials and bound values never reach a persisted witness', () => {
-  const digest = (bytes: Buffer) => `d${bytes.length}`
-
-  it('Redis AUTH / HELLO AUTH / MIGRATE AUTH2 passwords become length + keyed digest', () => {
-    assert.deepEqual(
-      scrubDbWireCredentials({ protocol: 'redis', args: ['auth', 'pw-1'] }, digest),
-      {
-        protocol: 'redis',
-        args: ['auth', { kind: 'redacted', bytes: 4, hmacSha256: 'd4' }],
-      },
-    )
-    assert.deepEqual(
-      scrubDbWireCredentials({ protocol: 'redis', args: ['AUTH', 'alice', 'pw-22'] }, digest),
-      {
-        protocol: 'redis',
-        args: ['AUTH', 'alice', { kind: 'redacted', bytes: 5, hmacSha256: 'd5' }],
-      },
-    )
-    const hello = scrubDbWireCredentials(
-      { protocol: 'redis', args: ['HELLO', '3', 'AUTH', 'bob', 'pw-333', 'SETNAME', 'app'] },
-      digest,
-    )
-    assert.ok('args' in hello)
-    assert.deepEqual(hello.args.slice(3), [
-      'bob',
-      { kind: 'redacted', bytes: 6, hmacSha256: 'd6' },
-      'SETNAME',
-      'app',
-    ])
-    const migrate = scrubDbWireCredentials(
-      { protocol: 'redis', args: ['MIGRATE', 'h', '6379', 'k', '0', '5000', 'AUTH2', 'u', 'pw'] },
-      digest,
-    )
-    assert.ok('args' in migrate)
-    assert.deepEqual(migrate.args.at(-1), { kind: 'redacted', bytes: 2, hmacSha256: 'd2' })
-    const plain = { protocol: 'redis', args: ['GET', 'auth'] } as const
-    assert.equal(
-      scrubDbWireCredentials(plain, digest),
-      plain,
-      'a non-credential command is unchanged',
-    )
-  })
-
-  it('every Postgres Bind value is redacted; NULL and the statement stay', () => {
-    const sealed = scrubDbWireCredentials(
-      {
-        protocol: 'postgres',
-        message: 'bind',
-        portal: '',
-        statement: 's1',
-        params: [
-          { kind: 'text', value: 'hunter2' },
-          { kind: 'null' },
-          { kind: 'binary', base64: 'AQID' },
-        ],
-      },
-      digest,
-    )
-    assert.deepEqual(sealed, {
-      protocol: 'postgres',
-      message: 'bind',
-      portal: '',
-      statement: 's1',
-      params: [
-        { kind: 'redacted', format: 'text', bytes: 7, hmacSha256: 'd7' },
-        { kind: 'null' },
-        { kind: 'redacted', format: 'binary', bytes: 3, hmacSha256: 'd3' },
-      ],
-    })
-    assert.doesNotMatch(JSON.stringify(sealed), /hunter2/)
   })
 })
 

@@ -53,7 +53,6 @@ import type { LabTapStatementLog } from './runtime/lab/lab-tap-statement-log.ts'
 import { labForkRelayImage } from './runtime/lab/lab-fork-pg-route.ts'
 import { ensureLabHelperImage } from './runtime/lab/lab-image-presence.ts'
 import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
-import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
 import { bootedLabForks, labForkTemplateOf, type BootedLabForks } from './runtime/lab/lab-fork-adapter-booted.ts'
@@ -193,7 +192,7 @@ export class LabRunner extends LabRunnerBase {
       await binding.close() // fail closed: nothing left listening for a binding that never bound
       throw err
     })
-    const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
+    const attachDbWireJournal = () => () => {} // the taps feed `statementLogsFor` alone, never the sensor journal
     const fsSentinelRoots = [this.fsSentinelMountFor(runId)?.hostDir ?? []].flat()
     return this.extServices.bind(runId, binding, { containers, docker: this.docker, fsSentinelRoots, attachDbWireJournal })
   }
@@ -246,7 +245,7 @@ export class LabRunner extends LabRunnerBase {
   statementLogsFor(runId: string): readonly LabTapStatementLog[] {
     return this.wireSensors.statementLogsFor(this.labOf(runId))
   }
-  /** The run's SQLite statements as the host eBPF sensor saw them prepared (`null`: none witnessed). */
+  /** The run's SQLite statements as the host eBPF sensor sees them prepared (`null`: none witnessed, no SQLite DB found). */
   sqliteStatementLogFor(runId: string): ReturnType<LabRunExtServices['sqliteStatementLogFor']> {
     return this.extServices.sqliteStatementLogFor(runId)
   }
@@ -322,7 +321,6 @@ export class LabRunner extends LabRunnerBase {
       () => profile && closeLabEgress(profile),
       () => this.wireSensors.release(lab),
       () => this.adoptedSentinels.delete(runId),
-      () => forgetLabProvisioning(runId),
       () => this.extServices.release(runId),
     ]
   }
@@ -551,7 +549,6 @@ export class LabRunner extends LabRunnerBase {
     const containerIds: string[] = []
     const builtImages: string[] = []
     const volumes: string[] = []
-    const forgetRun = (): void => forgetLabProvisioning(params.runId)
     const sweep = (): Promise<void> => this.supervisor.sweepFailedBoot(params.runId)
     // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
     resolveLabConfigBootSource(labConfig) // a row with no declared boot source fails closed (never guessed)
@@ -570,7 +567,6 @@ export class LabRunner extends LabRunnerBase {
       () => this.wireSensors.release(lab),
       () => reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames),
       sweep,
-      forgetRun,
     )
     // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
     const implicitStack = !composeDocument && !labConfig.services?.length
@@ -586,7 +582,7 @@ export class LabRunner extends LabRunnerBase {
     // A scratch folder is named in the run's record before it is made, so a killed start leaves none that recovery cannot find.
     const claimDir = (kind: 'left_dir' | 'proxy_dir') => (path: string): void => {
       const artifact = { kind, path, scope: 'base' } as const
-      undo.splice(undo.indexOf(forgetRun), 0, () =>
+      undo.push(() =>
         this.supervisor.releaseArtifact(params.runId, artifact, safeRemoveLabTempDir(path).ok ? 'removed' : 'retained'))
       this.supervisor.claimArtifact(params.runId, artifact)
     }
@@ -724,12 +720,6 @@ export class LabRunner extends LabRunnerBase {
 
     // Personas come only from a verified `kovo seed apply` generation admitted by the scan (never seeded at boot).
     const seededPersonas: SeededPersonaSummary[] = []
-    provisionLabPersonasAndCustody({
-      runId: params.runId,
-      seeded: seededPersonas,
-      ...(params.fsSentinelMount ? { fsSentinel: params.fsSentinelMount } : {}),
-      emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
-    })
 
     const handle: LabTargetHandle = {
       targetId: `${params.runId}:${primaryLaunched.containerName}`,

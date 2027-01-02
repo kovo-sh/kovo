@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { startLabDbTap } from '../src/server/runtime/lab/lab-db-tap-sidecar.ts'
-import type { DbWireObservation } from '../src/server/runtime/lab/lab-db-wire-ast.ts'
+import type { DbWireObservation } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 

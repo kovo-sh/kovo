@@ -275,11 +275,6 @@ describe('live settlement: no host env flag waives the H2 pre-run link veto', ()
       assert.equal(out.confirmed, false, JSON.stringify(out))
     })
   }
-  it('the lab provisioner exports no fresh-tenant producer', async () => {
-    const mod: Record<string, unknown> =
-      await import('../src/server/runtime/lab/lab-persona-provisioner.ts')
-    assert.equal(Object.hasOwn(mod, 'hostFreshTenantDecisionOf'), false)
-  })
 })
 
 describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unattested run', () => {

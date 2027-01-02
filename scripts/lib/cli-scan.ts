@@ -30,10 +30,6 @@ import {
 } from '../../src/server/app/cli/seed-cli-ports.ts'
 import { stampSeedManifestIntake } from '../../src/server/engine/coding-swarm/seed-manifest-intake.ts'
 import {
-  forgetLabProvisioning,
-  provisionLabPersonasAndCustody,
-} from '../../src/server/runtime/lab/lab-persona-provisioner.ts'
-import {
   loadKnownAdvisoriesFile,
   type KnownAdvisoryRecord,
 } from '../../src/server/app/export/advisory-export.ts'
@@ -368,7 +364,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     turnTimeouts: productionTurnTimeouts(),
   })
   let auditorRunId: string | null = null
-  let provisionedRunId: string | null = null
   let scanSentinel: ScanFsSentinel | undefined
   let sensorsHandoff: LabSensorsHandoff = { kind: 'unset' }
   // `kill -USR2 <pid>`: one structured stderr diagnostic (run id, stage, phase, handles, JS stack); never exits.
@@ -527,13 +522,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     diag.runId = runId
     diag.stage = 'scan'
     if (seedGeneration) {
-      provisionedRunId = runId
-      provisionLabPersonasAndCustody({
-        runId,
-        seeded: seededPersonas,
-        ...(scanSentinel.mount ? { fsSentinel: scanSentinel.mount } : {}),
-        emit: (kind, message, detail) => storage.event(runId, kind, message, detail),
-      })
       stampSeedManifestIntake(storage, runId, seedGeneration.manifest) // durable: /kovo-shared/seed-manifest.json
       // split-horizon: the IdP alias reaches the run's cross-site browser; sensors watch the booted / attached stack
       await labSeed?.bindRun(runId, labRunner, runScope, AbortSignal.timeout(discoveryMs))
@@ -621,7 +609,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     // `SIGUSR2` stays a diagnostic dump through every close await below (a hung close step is what it attributes);
     // uninstalling first would revert it to Node's default terminate mid-teardown.
     if (auditorRunId) disarmRunCodeAuditorBackend(auditorRunId)
-    if (provisionedRunId) forgetLabProvisioning(provisionedRunId)
     await closeLabSeed().catch(warnRecoveryFailure('Seed fixture restore'))
     if (sensorsHandoff.kind === 'opened')
       await sensorsHandoff.close().catch(warnRecoveryFailure('Lab sensors close'))

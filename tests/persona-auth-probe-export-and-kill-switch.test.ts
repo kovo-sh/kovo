@@ -4,81 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { PersonaPrivilege } from '../src/domain.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
-import {
-  forgetLabProvisioning,
-  provisionLabPersonasAndCustody,
-  readLabProvisioning,
-} from '../src/server/runtime/lab/lab-persona-provisioner.ts'
-import type { SeededPersonaSummary } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { Store } from '../src/server/store.ts'
 import { testPersonaAuth as readerTestPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { withEnv } from './helpers/with-env.ts'
-
-function persona(
-  handle: string,
-  roleLabel: string,
-  tenantRef: string | null,
-  privilege: PersonaPrivilege | null,
-): SeededPersonaSummary {
-  return { handle, roleLabel, authKind: 'bearer', tenantRef, privilege }
-}
-
-function topology(seeded: readonly SeededPersonaSummary[]) {
-  const runId = `run-${randomUUID()}`
-  const events: Array<Record<string, unknown>> = []
-  const metadata = provisionLabPersonasAndCustody({
-    runId,
-    seeded,
-    emit: (_kind, _message, detail) => events.push(detail),
-  })
-  assert.deepEqual(readLabProvisioning(runId), metadata)
-  forgetLabProvisioning(runId)
-  assert.equal(readLabProvisioning(runId), undefined)
-  assert.equal(events.length, 1)
-  assert.equal(events[0]!.unattributedPersonas, metadata.unattributedPersonas)
-  return metadata
-}
-
-test('two same-tenant members count one tenant (no synthetic tenant slots)', () => {
-  const m = topology([
-    persona('alice', 'member', 'org-a', 'member'),
-    persona('bob', 'member', 'org-a', 'member'),
-  ])
-  assert.equal(m.tenants, 1)
-  assert.equal(m.unattributedPersonas, 0)
-})
-
-test('distinct attested tenants are counted apart', () => {
-  const m = topology([
-    persona('alice', 'member', 'org-a', 'member'),
-    persona('bob', 'member', 'org-b', 'member'),
-  ])
-  assert.equal(m.tenants, 2)
-})
-
-test('owner + member in one tenant count two roles', () => {
-  const m = topology([
-    persona('olga', 'owner', 'org-a', 'owner'),
-    persona('max', 'member', 'org-a', 'member'),
-  ])
-  assert.equal(m.roles, 2)
-})
-
-test('unattributed personas are counted and never add a tenant', () => {
-  const m = topology([
-    persona('alice', 'member', 'org-a', 'member'),
-    persona('ghost', 'member', null, null),
-    persona('ghost2', 'owner', null, 'owner'),
-  ])
-  assert.equal(m.unattributedPersonas, 2)
-  assert.equal(m.tenants, 1)
-  assert.equal(m.personas, 3)
-})
 
 const ORIGIN = 'http://127.0.0.1:4495'
 
