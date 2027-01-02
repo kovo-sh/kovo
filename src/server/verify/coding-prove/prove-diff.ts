@@ -73,8 +73,8 @@
  * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle
  * (`kovo.mint('victimCanary')`) and the owner sent it (the control's own persona; without a control, the planting persona itself),
  * that exchange is bound as `victimSetup` (the owner's planting write a tenancy settlement anchors on); any other
- * setup stays unbound preparation. Every completed differential is recorded (`DiffCallRecord`) for the host's post-round
- * auto-settlement reading (`prove-auto-settle.ts`).
+ * setup stays unbound preparation. Each attributed phase is recorded in the round's
+ * `RoundPhaseLedger`.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -125,8 +125,6 @@ import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
-
-export type { DiffCallRecord }
 
 const PHASE_USAGE =
   'const s = await kovo.setup(() => owner.fetch(url, init)); await kovo.control(() => owner.fetch(url, init)); ' +
@@ -317,8 +315,6 @@ export interface KovoDiffDeps
   readonly isSinkHandle: (handle: string) => boolean
   /** True iff `handle` is a `blindExecChallenge` mint: the only one whose inert literal a control also plants. */
   readonly isBlindExecHandle: (handle: string) => boolean
-  /** Receives every completed call (after its slots are bound). */
-  readonly record: (call: DiffCallRecord) => void
   /**
    * Hook 1, awaited once the `control` phase resolved its attributed exchange and before the call's first `observe`:
    * the round's host legs that must precede `beforeRead` (`protocolStateDiffAfterControl`; a no-op elsewhere).
@@ -341,6 +337,14 @@ const NO_SLOTS: ProveSlotMap = Object.freeze({ single: {}, controls: [] })
 
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`proof phase: ${problem}`, PHASE_USAGE)
+
+/** A phase the causal slot resolver refused: the same misuse, with the typed refusal for the host's rejection facts. */
+const unattributed = (phase: AttributedPhase, refusal: CausalSlotRefusal, problem: string) =>
+  new ProveSandboxApiMisuseError(`proof phase: ${problem}`, PHASE_USAGE, 'sandbox_api_misuse', {
+    kind: 'phase_attribution_gap',
+    phase,
+    refusal,
+  })
 
 /** One finished phase of a differential, with the facts its attribution reads. */
 interface DiffPhaseRun extends PhaseRun {
@@ -486,14 +490,18 @@ function attributionOf(
     const isMixed = resolved.kind === 'refused' && resolved.refusal.kind === 'mixed_jar_lineage'
     if (receipt.kind === 'visit' && !isMixed && isReadOperationRequest(head)) return head
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
-    if (writes.some(w => w !== head))
-      throw misuse(
+    if (writes.some(w => w !== head)) {
+      const problem =
         `${label} returned a response but sent ${writes.length} state-changing request(s), at least one of them not ` +
-          `the request it returned; ${ONE_WRITE_PER_PHASE}`,
-      )
+        `the request it returned; ${ONE_WRITE_PER_PHASE}`
+      throw resolved.kind === 'refused'
+        ? unattributed(label, resolved.refusal, problem)
+        : misuse(problem)
+    }
     // An explicit return disambiguates reads; a jar or write refusal still fails closed.
     if (resolved.kind === 'refused' && resolved.refusal.kind === 'ambiguous_reads') return head
-    if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
+    if (resolved.kind === 'refused')
+      throw unattributed(label, resolved.refusal, causalSlotRefusalMessage(label, resolved.refusal))
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
   // A lost document may be the very one a `visit` is about: the first recorded read would then be another page.
@@ -506,7 +514,9 @@ function attributionOf(
   )
     return receipt.exchange
   if (resolved.kind === 'resolved') return resolved.exchange
-  throw misuse(
+  throw unattributed(
+    label,
+    resolved.refusal,
     `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,
   )
 }
@@ -774,7 +784,6 @@ export function runDiffArms(
     if (call === null) throw misuse('probe settled no attributed exchange')
     if (call.afterRead !== null) stage({ afterRead: call.afterRead })
     bindStaged()
-    deps.record(call)
     return Object.freeze({
       setup: setupValue,
       control: controlled.kind === 'exchange' ? deps.view(controlled.exchange) : null,

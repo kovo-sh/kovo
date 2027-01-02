@@ -539,7 +539,7 @@ export function ModelProfileSheet({
                   onChange={next => {
                     setProviderId(next)
                     // The base URL field remounts with its default value.
-                    setTyped(({ model }) => ({ model }))
+                    setTyped(({ model }) => (model !== undefined ? { model } : {}))
                   }}
                 />
 

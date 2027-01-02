@@ -191,9 +191,14 @@ export function bodyLeaves(reading: RequestBodyReading): string[] {
  */
 export const tokenIdOf = (v: string): string => attestedCsrfDigestOf(v) ?? csrfTokenDigest(v)
 
+/** Request framing, never a token carrier: `Origin` / `Referer` / `Sec-Fetch-*` (where it came from) and the media type. */
 export const FRAMING_HEADERS: Readonly<Record<string, true>> = {
   origin: true,
   referer: true,
+  'sec-fetch-site': true,
+  'sec-fetch-mode': true,
+  'sec-fetch-dest': true,
+  'sec-fetch-user': true,
   'content-type': true,
 }
 
@@ -208,8 +213,8 @@ export type Carriers = ReadonlyMap<string, readonly Carrier[]>
 
 /**
  * Header / query / top-level body carriers of a request, read losslessly off the wire query and body (never a
- * last-wins folded query record or `JSON.parse` object): the ambient `Cookie` jar, `Origin` / `Referer` (the
- * cross-origin dimension) and `Content-Type` (body framing; the decoded body keys are the carriers) are excluded.
+ * last-wins folded query record or `JSON.parse` object): the ambient `Cookie` jar, `Origin` / `Referer` /
+ * `Sec-Fetch-*` (the cross-origin dimension) and `Content-Type` (body framing; the decoded body keys are the carriers) are excluded.
  * Credential-plane headers stay carriers here: only issuance attestation skips them ({@link credentialPlaneKeys}).
  */
 export function requestCarriers(ex: RecordedRoundExchange): Carriers {
@@ -265,7 +270,7 @@ export function brokerAddedNoToken(ex: RecordedRoundExchange): boolean {
 const framingOf = (ex: RecordedRoundExchange, name: string): string | undefined =>
   name === 'content-type' ? requestMediaTypeOf(ex.requestHeaders) : headerOf(ex, name)
 
-/** Same operation on the same origin and framing (`Origin` / `Referer` / media type), whoever sends it. */
+/** Same operation on the same origin and framing (`Origin` / `Referer` / `Sec-Fetch-*` / media type), whoever sends it. */
 export const sameOperationFrame = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
   a.origin === b.origin &&
   a.method.toUpperCase() === b.method.toUpperCase() &&

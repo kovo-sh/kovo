@@ -22,7 +22,7 @@ export const updateProjectSpecSchema = z.object({
   specId: id,
   name: shortText,
   kind: z.enum(['openapi', 'graphql', 'routes', 'notes']),
-  origin: z.string().trim().max(253).optional().nullable(),
+  origin: z.string().trim().max(253).nullable().exactOptional(),
   content: z.string().min(1).max(maxSpecBytes),
 })
 

@@ -17,7 +17,7 @@ export const getTelemetryStateAction = createServerFn({ method: 'GET' })
 export const setTelemetryConsentAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     consent: z.enum(['enabled', 'disabled']),
-    dismissPostRunPrompt: z.boolean().optional(),
+    dismissPostRunPrompt: z.boolean().exactOptional(),
   }))
   .handler(async ({ data }) => {
     const { actionContext, telemetryRpc } = await import('./server/app/rpc/telemetry.ts')

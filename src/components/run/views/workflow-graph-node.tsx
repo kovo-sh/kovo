@@ -26,7 +26,7 @@ const titleOf = (n: WfNode) =>
  * node pulses; every other live node shows a static dot so the canvas carries one ping (A-130).
  */
 /** Live glyph plus the replay variant (shown while the replay frontier passes the node). */
-function Lv({ status, pulse }: { status: string; pulse?: boolean }) {
+function Lv({ status, pulse = false }: { status: string; pulse?: boolean }) {
   return (
     <span className="inline-flex size-3.5 flex-none items-center justify-center">
       <span className="contents group-data-[rp=live]/node:hidden">
@@ -95,7 +95,7 @@ export const NodeCard = memo(function NodeCard({
   reportSub,
 }: {
   n: WfNode
-  info?: NodeInfo
+  info: NodeInfo | null
   flags: NodeFlags
   reportSub?: string
 }) {

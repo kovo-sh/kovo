@@ -10,11 +10,14 @@ import type { Assignment } from '../model.ts'
 import { createWorkerSessionPoller } from './worker-session-poll.ts'
 import type { WorkerSessionPoller, WorkerSessionPollState } from './worker-session-poll.ts'
 
-export type SessionState = WorkerSessionPollState<WorkerSessionData> & { retry?: () => void }
+export type SessionState = WorkerSessionPollState<WorkerSessionData> & { retry: () => void }
 
 /** Live transcript reads never cancel on SSE ticks; see `createWorkerSessionPoller`. */
 export function useWorkerSession(runId: string, a: Assignment | undefined): SessionState {
-  const [s, setS] = useState<SessionState>({ loading: true })
+  const [s, setS] = useState<WorkerSessionPollState<WorkerSessionData>>({
+    last: null,
+    loading: true,
+  })
   const poller = useRef<WorkerSessionPoller | null>(null)
   useEffect(() => {
     const p = createWorkerSessionPoller(
@@ -68,8 +71,8 @@ export function useWorkerInspectorData(id: string) {
       .sort((x, y) => x.createdAt - y.createdAt),
     facts: model.factsByWorker.get(a.id) ?? [],
     fs: model.workerFindings.get(a.id) ?? [],
-    nTurns: session.data ? session.data.turns.length : null,
-    nArts: session.data?.artifacts.length ?? 0,
+    nTurns: session.last ? session.last.data.turns.length : null,
+    nArts: session.last?.data.artifacts.length ?? 0,
     reqCount: round0 ? round0.counts.requests : a.requestsUsed,
   } as const
 }

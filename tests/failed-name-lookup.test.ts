@@ -17,6 +17,7 @@ import {
 } from '../src/server/boundary/egress/gateway-address.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { isErr, isOk } from '../src/server/core/fx/result.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import {
   startPublicEgressProxy,
@@ -37,12 +38,15 @@ test('the gateway refuses and audits a failed lookup by its own code', async t =
     systemDns(t, dnsError(dns))
     const audited: string[] = []
     const policy = { onDenied: (event: { code: string }) => void audited.push(event.code) }
-    await assert.rejects(resolveAndValidateHost(ORIGIN, policy), { code })
+    const refused = await resolveAndValidateHost(ORIGIN, policy)
+    assert.ok(isErr(refused))
+    assert.equal(refused.error.code, code)
     assert.deepEqual(audited, [code])
   }
   systemDns(t, '93.184.216.34')
-  const { addresses } = await resolveAndValidateHost(ORIGIN)
-  assert.deepEqual(addresses, [{ address: '93.184.216.34', family: 4 }])
+  const found = await resolveAndValidateHost(ORIGIN)
+  assert.ok(isOk(found))
+  assert.deepEqual(found.value.addresses, [{ address: '93.184.216.34', family: 4 }])
 })
 
 test('the broker says that the lookup failed, not that the host is at no public address', async t => {

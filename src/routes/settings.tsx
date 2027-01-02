@@ -50,7 +50,8 @@ import { cn } from '../lib/cn.ts'
 export { HEALTH_POLL_MS } from '../components/settings/model-pool-live.ts'
 
 export const Route = createFileRoute('/settings')({
-  validateSearch: (search): { runId?: string; tab?: SettingsTab } => ({
+  // `undefined` is a value here: the router keeps a raw `?runId=` or `?tab=` that is only left out.
+  validateSearch: (search): { runId?: string | undefined; tab?: SettingsTab | undefined } => ({
     runId: id.safeParse(search.runId).data,
     tab: settingsTab(search.tab),
   }),
@@ -287,13 +288,7 @@ function GithubConnectionBand({ initialStatus }: { initialStatus: GithubStatusDa
         {isGithubAppSession && !reconnecting && !deviceFlow && (
           <div className="border-t border-line bg-panel px-4 py-3">
             <GithubInstallBanner
-              authKind={status.authKind}
-              tokenKind={status.tokenKind}
-              login={status.login}
-              installUrl={status.installUrl}
-              installations={status.installations}
-              privateRepoCount={status.privateRepoCount}
-              needsAppInstall={status.needsAppInstall}
+              status={status}
               loading={loadingInstallations}
               onRefresh={() => void refreshGithubInstallations()}
             />

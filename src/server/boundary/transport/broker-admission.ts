@@ -6,7 +6,9 @@
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
-import { EgressDeniedError, EgressGateway } from '../egress/gateway.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { EgressGateway } from '../egress/gateway.ts'
+import type { AddressRefusal } from '../egress/gateway-types.ts'
 import { egressDenied } from './broker-lifecycle-custody.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -29,7 +31,14 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { withAbort } from './wire-helpers.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
+import {
+  type BrokerRejection,
+  err,
+  isOk,
+  ok,
+  type Result,
+  unwrapOrThrow,
+} from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
 import { ForkAdmissionLanes, loadSourceOf } from './broker-fork-admission.ts'
 import {
@@ -677,56 +686,68 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     const customResolve = this.options.resolve
     const validationUrl = brokerValidationUrl(hostname, originForAudit)
     const validationOrigin = new URL(validationUrl).origin
-    try {
-      const validated = await withAbort(
-        EgressGateway.resolveAndValidateHost(validationUrl, {
-          allowLocalLab: localLab,
-          // Scheme admission is the broker's; the gateway validates the dialed host/port/addresses only.
-          allowHttp: true,
-          // The broker already scope-admitted THIS origin, so it is the explicit local-lab grant (B5 rebind guard).
-          allowLocalLabOrigin: origin => origin === validationOrigin,
-          labTargetOrigin: origin => {
-            // A sign-in provider or a page's asset host is no target: it keeps its public address.
-            const role =
-              grant.scopePolicy && defaultScopeEvaluator.originRole(grant.scopePolicy, origin)
-            const isSupport =
-              role === 'auth' || role === 'asset' || grant.pageAssetOrigin === origin
-            return localLab && !isSupport
-          },
-          ...(customResolve
-            ? { resolveHost: async host => (await customResolve(host)).map(a => a.address) }
-            : {}),
-        }),
-        deadline,
-      )
+    const checked = await withAbort(
+      EgressGateway.resolveAndValidateHost(validationUrl, {
+        allowLocalLab: localLab,
+        // Scheme admission is the broker's; the gateway validates the dialed host/port/addresses only.
+        allowHttp: true,
+        // The broker already scope-admitted THIS origin, so it is the explicit local-lab grant (B5 rebind guard).
+        allowLocalLabOrigin: origin => origin === validationOrigin,
+        labTargetOrigin: origin => {
+          // A sign-in provider or a page's asset host is no target: it keeps its public address.
+          const role =
+            grant.scopePolicy && defaultScopeEvaluator.originRole(grant.scopePolicy, origin)
+          const isSupport = role === 'auth' || role === 'asset' || grant.pageAssetOrigin === origin
+          return localLab && !isSupport
+        },
+        ...(customResolve
+          ? { resolveHost: async host => (await customResolve(host)).map(a => a.address) }
+          : {}),
+      }),
+      deadline,
+    )
+    if (isOk(checked)) {
       deadline.throwIfAborted()
-      return validated.addresses
-    } catch (err) {
-      if (err instanceof EgressDeniedError) {
-        const reason =
-          err.code === 'metadata_blocked'
-            ? 'The target hostname resolved to a link-local/metadata address; cloud metadata and link-local endpoints are never permitted.'
-            : err.code === 'lab_not_running' ||
-                err.code === 'public_ip_blocked' ||
-                err.code === 'dns_failed'
-              ? err.message
-              : 'The target hostname did not resolve exclusively to public addresses.'
-        this.auditDenied(
-          grant,
-          originForAudit,
-          {
-            reasonCode: err.code,
-            reason,
-            ...(auditContext?.method ? { method: auditContext.method } : {}),
-            ...(auditContext?.path ? { path: auditContext.path } : {}),
-            ...(auditContext?.persona ? { persona: auditContext.persona } : {}),
-          },
-          auditContext?.secrets,
-        )
-        throw egressDenied(err.code, reason)
-      }
-      throw err
+      return checked.value.addresses
     }
+    const { code } = checked.error
+    const reason = refusedAddressReason(checked.error)
+    this.auditDenied(
+      grant,
+      originForAudit,
+      {
+        reasonCode: code,
+        reason,
+        ...(auditContext?.method ? { method: auditContext.method } : {}),
+        ...(auditContext?.path ? { path: auditContext.path } : {}),
+        ...(auditContext?.persona ? { persona: auditContext.persona } : {}),
+      },
+      auditContext?.secrets,
+    )
+    throw egressDenied(code, reason)
+  }
+}
+
+/** What the audit and the model read: the gateway's own text, but never which internal address a name has. */
+function refusedAddressReason({ code, reason }: AddressRefusal): string {
+  switch (code) {
+    case 'metadata_blocked':
+      return 'The target hostname resolved to a link-local/metadata address; cloud metadata and link-local endpoints are never permitted.'
+    case 'private_ip_blocked':
+    case 'loopback_blocked':
+      return 'The target hostname did not resolve exclusively to public addresses.'
+    case 'invalid_url':
+    case 'scheme_blocked':
+    case 'userinfo_blocked':
+    case 'host_denied':
+    case 'scope_denied':
+    case 'dns_empty':
+    case 'dns_failed':
+    case 'public_ip_blocked':
+    case 'lab_not_running':
+      return reason
+    default:
+      return assertNever(code)
   }
 }
 

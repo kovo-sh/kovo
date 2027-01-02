@@ -10,6 +10,7 @@
 //   3. rewrites machine boilerplate on historical rows into readable copy;
 //   4. uses the shared credential redaction primitives in `finding-redaction.ts`;
 //   5. builds a self-contained, secret-redacted Markdown fix prompt for coding agents.
+import type { CodeLocation } from '../../../domain.ts'
 import { DISPLAY_ACRONYMS, humanizeCategoryLabel, lookupVulnTaxonomy, resolveVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { fmtN, host } from '../format.ts'
 import { redactPromptText } from './finding-redaction.ts'
@@ -399,7 +400,7 @@ export function presentFinding(
   f: FindingLike,
   family: ProofFamily,
   ctx: {
-    upload?: UploadPolicyProof | null; rateLimit?: RateLimitProof | null; steps?: number; claimedImpact?: string | null
+    upload?: UploadPolicyProof | null; rateLimit?: RateLimitProof | null; steps?: number | null; claimedImpact?: string | null
     /** Structured proof receipt: an all-anonymous composite access proof is presented as missing authentication. */
     proofReceipt?: unknown
     /** Override the receipt-derived anonymous-actor check (e.g. from the access-step actors). */
@@ -540,10 +541,10 @@ export function reproExchangeIdFor(
   proof: { upload?: UploadPolicyProof | null; rateLimit?: RateLimitProof | null },
   exchangeIds: readonly string[],
   known: (id: string) => boolean,
-): string | undefined {
+): string | null {
   const preferred = family === 'xff_ratelimit' ? proof.rateLimit?.spoofedExchangeId : family === 'upload_policy' ? proof.upload?.signedExchangeId : null
   if (preferred && known(preferred)) return preferred
-  return exchangeIds.find(known) ?? exchangeIds[0]
+  return exchangeIds.find(known) ?? exchangeIds[0] ?? null
 }
 
 
@@ -579,7 +580,9 @@ export const KOVO_MCP_CONFIG_SNIPPET = `{
   }
 }`
 
-export interface FixPromptCodeLocation { repo?: string | null; file: string; startLine?: number | null; endLine?: number | null; label?: string | null }
+export interface FixPromptCodeLocation {
+  repo?: string | null; file: string; startLine?: number | null; endLine?: number | null; label?: CodeLocation['label'] | null
+}
 
 export interface FixPromptFinding extends FindingLike {
   id?: string | null
@@ -712,7 +715,8 @@ export function buildFindingFixPrompt(f: FixPromptFinding, opts: FixPromptOption
   const unauth = family === 'access_chain' && isLegacyUnauthenticatedAuthz(f, isUnauthenticatedAccessProof(opts.proofReceipt, steps))
   const view = unauth
     ? presentUnauthenticated(f, opts.proofReceipt, steps?.length ?? 0)
-    : opts.presentation ?? presentFinding(f, family, { upload, rateLimit, steps: steps?.length, claimedImpact: opts.claimedImpact ?? null })
+    : opts.presentation
+      ?? presentFinding(f, family, { upload, rateLimit, steps: steps?.length ?? null, claimedImpact: opts.claimedImpact ?? null })
   const { endpoint, origin } = promptEndpoint(f, { upload, rateLimit, steps, proofReceipt: opts.proofReceipt })
   const title = view.title || displayTitle(f.title) || 'Untitled finding'
   const severity = opts.severityLabel?.trim() || SEVERITY_WORD[(f.severity ?? '').toLowerCase()] || (f.severity ?? '').trim() || 'Unrated'

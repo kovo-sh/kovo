@@ -44,6 +44,7 @@ import { loadReportExportContext, projectReportFindingsView } from './app/export
 import type { ReportExportContext, ReportFindingsView } from './app/export/report-export-context.ts'
 import { createReportEvidenceRegistry } from './app/export/report-export-evidence.ts'
 import { filterCoverageGapsAsOfReport } from './app/export/report-export-gaps.ts'
+import { runBrowserStarts } from './app/export/run-browser-starts.ts'
 import { appendReportFindingSections, buildReportHeaderLines } from './app/export/report-export-summary.ts'
 
 // Facade: Markdown report rendering lives in `./app/export/report-export-*.ts`; this module keeps the public
@@ -304,6 +305,7 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
   const reportable = [...view.confirmedFindings, ...view.staticVerifiedFindings]
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
   const lost = unfinishedNote(run)
+  const browser = runBrowserStarts(ctx.storage, run.id)
   const threat = (body.threatModel ?? []).filter(e => approved.has(e.origin))
   const owasp = (body.owaspCoverage ?? []).filter(x => approved.has(x.origin))
   const counts = [
@@ -316,6 +318,7 @@ function renderReportPlainText(ctx: ReportExportContext, view: ReportFindingsVie
     '',
     counts.join(' · '),
     ...(coverage ? [coverage] : []),
+    ...(browser.kind === 'failed' ? [browser.note] : []),
     ...(lost === null ? [] : [lost]),
     '',
     body.goal,

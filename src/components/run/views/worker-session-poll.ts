@@ -18,12 +18,11 @@ export interface WorkerSessionPollKey {
   status: string
 }
 
-/** `updatedAt`: when `data` was last read successfully. A failed refresh keeps the previous `data`. */
+/** `last`: the last good read and its time, `null` before the first one. A failed refresh keeps it. */
 export interface WorkerSessionPollState<D> {
-  data?: D
+  last: { data: D; readAt: number } | null
   loading: boolean
   error?: boolean
-  updatedAt?: number
 }
 
 export interface WorkerSessionPoller {
@@ -40,9 +39,9 @@ export function createWorkerSessionPoller<D>(
   onState: (state: WorkerSessionPollState<D>) => void,
   now: () => number = Date.now,
 ): WorkerSessionPoller {
-  let state: WorkerSessionPollState<D> = { loading: true }
+  let state: WorkerSessionPollState<D> = { last: null, loading: true }
   let workerId: string | undefined
-  /** `turnsUsed` the shown `data` was requested at. */
+  /** `turnsUsed` the shown `last.data` was requested at. */
   let shownTurns = -1
   let lastRequested: WorkerSessionPollKey | undefined
   let inFlight: WorkerSessionPollKey | undefined
@@ -62,13 +61,10 @@ export function createWorkerSessionPoller<D>(
         settle(key, () => {
           if (key.turnsUsed < shownTurns) return
           shownTurns = key.turnsUsed
-          emit({ data, loading: false, updatedAt: now() })
+          emit({ last: { data, readAt: now() }, loading: false })
         }),
       // Never discard a loaded trace on a failed poll: keep it and flag the refresh error inline.
-      () =>
-        settle(key, () =>
-          emit({ data: state.data, updatedAt: state.updatedAt, loading: false, error: true }),
-        ),
+      () => settle(key, () => emit({ last: state.last, loading: false, error: true })),
     )
   }
 
@@ -93,7 +89,7 @@ export function createWorkerSessionPoller<D>(
         queued = undefined
         // The previous worker's in-flight read is ignored when it lands (`settle` checks workerId).
         inFlight = undefined
-        emit({ loading: true })
+        emit({ last: null, loading: true })
         start(key)
         return
       }

@@ -33,12 +33,6 @@ import {
   evaluateTerminalOracle,
   registerDefaultTerminalOracleRegistry,
 } from '../src/server/terminal-oracle-registry.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
-import {
-  computeHostExchangeContentDigest,
-} from '../src/server/kernel/support/modern-saas-custody-bind.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const VERDICT_METHODS = ['evaluateTerminalOracle', 'classifyTerminalEffect', 'evaluateCausalProof'] as const
@@ -399,39 +393,11 @@ test('C5g: TerminalOracleRegistry prototype-safe extraOracles, composite binding
   assert.equal(crossHop.confirmed, false)
   assert.match(crossHop.reason, /outside terminal hop "h2"/)
 
-  // modern_saas custody rejects absent exchange, field binding mismatch, and unknown oracle id.
-  const fact = log.getExchange('w4b1-ctl')!
-  const validDigest = computeHostExchangeContentDigest(fact)
-  const missingEx = defaultTerminalOracleRegistry.evaluate(log, {
-    kind: 'modern_saas',
-    oracle: 'xff_ratelimit_bypass',
-    input: {
-      spoofed: {
-        hostWitness: createHostVerifiedExchangeWitness('absent-ex', 'broker_transcript', validDigest),
-        path: '/v1/reports/rep-41',
-        status: 403,
-      },
-    } as never,
-  })
-  assert.equal(missingEx.confirmed, false)
-  assert.equal(missingEx.modernSaasVerdict?.rejectedBy, 'host_fact_log_missing_exchange')
-
-  const fieldMismatch = defaultTerminalOracleRegistry.evaluate(log, {
-    kind: 'modern_saas',
-    oracle: 'xff_ratelimit_bypass',
-    input: {
-      spoofed: {
-        hostWitness: createHostVerifiedExchangeWitness('w4b1-ctl', 'broker_transcript', validDigest),
-        path: '/v1/reports/rep-41',
-        status: 200,
-      },
-    } as never,
-  })
-  assert.equal(fieldMismatch.confirmed, false)
-  assert.equal(fieldMismatch.modernSaasVerdict?.rejectedBy, 'host_fact_log_field_mismatch')
-
-  assert.throws(
-    () => defaultTerminalOracleRegistry.evaluate(log, { kind: 'modern_saas', oracle: 'unknown_oracle', input: {} } as never),
-    UnregisteredTerminalOracleError,
-  )
+  // No modern_saas oracle is registered: a deleted one and a never-known one are refused alike, before any verdict.
+  for (const oracle of ['xff_ratelimit_bypass', 'unknown_oracle'])
+    assert.throws(
+      () => defaultTerminalOracleRegistry.evaluate(log, { kind: 'modern_saas', oracle, input: {} } as never),
+      UnregisteredTerminalOracleError,
+      oracle,
+    )
 })

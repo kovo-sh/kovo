@@ -6,7 +6,7 @@
  * so the control a binding check reads is not bound to the request the target acted on. Read the ordered pairs / raw
  * header lines instead.
  *
- * Two passes: a parser-only prefilter (the firewall's `typescript-v6` parse, shared with the static runner's parse
+ * Two passes: a parser-only prefilter (`keyedReadSpans` in `lossless-binding-scanners.ts`, served from the findings
  * cache) keeps keyed reads whose receiver is a wire map field (`query`, `headers`, `requestHeaders`, `reqHeaders`),
  * then ONE native TypeScript 7 program (`typescript/sync`) over just the candidate files confirms the receiver type.
  * The native AST is the type oracle only: each candidate is bound to its native node by exact source span (a missing
@@ -15,7 +15,6 @@
  * are lossless and never flagged; an unresolved (`any` / error type) receiver fails closed and counts.
  */
 import { join } from 'node:path'
-import ts from 'typescript-v6'
 import type { Node as NativeNode, SourceFile as NativeSourceFile } from 'typescript/ast'
 import { isElementAccessExpression, isPropertyAccessExpression } from 'typescript/ast'
 import type { APIRequestGenerator, Checker, Type } from 'typescript/sync'
@@ -27,14 +26,8 @@ import {
   ScriptTarget,
   TypeFlags,
 } from 'typescript/sync'
+import type { KeyedReadSpan } from './lossless-binding-scanners.ts'
 
-/** Wire custody fields that carry a folded single-value map in recorded exchanges / codec requests. */
-const WIRE_MAP_FIELDS: ReadonlySet<string> = new Set([
-  'query',
-  'headers',
-  'requestHeaders',
-  'reqHeaders',
-])
 const PROGRAM_OPTIONS = {
   target: ScriptTarget.ES2024,
   module: ModuleKind.ESNext,
@@ -50,54 +43,6 @@ const PROGRAM_OPTIONS = {
 export interface KeyedReadFinding {
   readonly file: string
   readonly line: number
-}
-
-/** A prefiltered keyed read: its exact source span (`getStart`..`end`) and 1-based line. */
-interface KeyedReadSpan {
-  readonly start: number
-  readonly end: number
-  readonly line: number
-}
-
-/** A keyed read whose receiver is a wire map field (`<recv>[k]` / `<recv>.k`). */
-function isWireMapRead(node: ts.Node): boolean {
-  if (!ts.isElementAccessExpression(node) && !ts.isPropertyAccessExpression(node)) return false
-  const recv = node.expression
-  const field = ts.isPropertyAccessExpression(recv)
-    ? recv.name.text
-    : ts.isElementAccessExpression(recv) && ts.isStringLiteralLike(recv.argumentExpression)
-      ? recv.argumentExpression.text
-      : null
-  if (field === null || !WIRE_MAP_FIELDS.has(field)) return false
-  // `.query.x` only: `.headers.get(...)` / `.headers.length` are method / member reads typed below anyway.
-  return !(ts.isPropertyAccessExpression(node) && ts.isCallExpression(node.parent))
-}
-
-/** A write target (`m[k] = v`, `m[k] ??= v`, `delete m[k]`, `m[k]++`), not a read. */
-function isWriteTarget(node: ts.Node): boolean {
-  const p = node.parent
-  if (ts.isBinaryExpression(p) && p.left === node)
-    return (
-      p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      p.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      p.operatorToken.kind !== ts.SyntaxKind.BarBarEqualsToken &&
-      p.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionEqualsToken &&
-      p.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandEqualsToken
-    )
-  return ts.isDeleteExpression(p) || ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)
-}
-
-function candidates(sf: ts.SourceFile): KeyedReadSpan[] {
-  const out: KeyedReadSpan[] = []
-  const visit = (node: ts.Node): void => {
-    if (isWireMapRead(node) && !isWriteTarget(node)) {
-      const start = node.getStart(sf)
-      out.push({ start, end: node.end, line: sf.getLineAndCharacterOfPosition(start).line + 1 })
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return out
 }
 
 /** The native keyed-read node spanning exactly `span`: descend through the children containing it. */
@@ -148,14 +93,12 @@ function* isSingleValueMap(checker: Checker, type: Type): APIRequestGenerator<bo
   })
 }
 
-/** Rule-8 findings of the given repo-relative files (parsed by the caller, `setParentNodes` on). */
+/** Rule-8 findings of the given repo-relative files, each with its prefiltered reads (`keyedReadSpans`). */
 export function scanSingleValueMapReads(
   rootDir: string,
-  files: ReadonlyMap<string, ts.SourceFile>,
+  files: ReadonlyMap<string, readonly KeyedReadSpan[]>,
 ): KeyedReadFinding[] {
-  const flagged = [...files]
-    .map(([rel, sf]) => ({ rel, spans: candidates(sf) }))
-    .filter(f => f.spans.length > 0)
+  const flagged = [...files].map(([rel, spans]) => ({ rel, spans })).filter(f => f.spans.length > 0)
   if (flagged.length === 0) return []
   const api = new API({ cwd: rootDir })
   try {

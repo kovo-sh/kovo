@@ -135,7 +135,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       }
       const opens = build === 'bound' || issued.has(q.get('token') ?? '')
       return opens
-        ? json(200, { statement: 'st_9f31', balance: 48210 })
+        ? json(200, { tenant_id: 't2', statement: 'st_9f31', balance: 48210 })
         : json(403, { error: 'no' })
     }
     case 'notes': {

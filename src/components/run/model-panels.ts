@@ -1,6 +1,6 @@
 // Run-page panel selectors: persona auth issues, small selectors, traffic sparkline, hero, attention lane, turn timeline.
 import { capF, firstSentence } from './format.ts'
-import { COV_L, PHASE_LABEL, runLifecycleMeta, runLifecycleOf, SEV_ORDER } from './meta.ts'
+import { COV_L, PHASE_LABEL, runLifecycleMeta, runLifecycleOf, SEV } from './meta.ts'
 import type { RunLifecycle, Severity } from './meta.ts'
 import type { LifecycleTone } from '../run-state.ts'
 import type { Assignment, Coverage, FindingRow, RunEvent } from './model.ts'
@@ -88,10 +88,7 @@ export function activeAuthIssues(events: readonly RunEvent[]): RunEvent[] {
 // ---------------------------------------------------------------- small selectors
 
 export function worstSeverity(list: readonly FindingRow[]): Severity {
-  return list.reduce<Severity>(
-    (s, f) => (SEV_ORDER[f.severity] < SEV_ORDER[s] ? f.severity : s),
-    'informational',
-  )
+  return SEV.find(s => list.some(f => f.severity === s)) ?? 'informational'
 }
 
 /** Coverage counts by status, in display order. */

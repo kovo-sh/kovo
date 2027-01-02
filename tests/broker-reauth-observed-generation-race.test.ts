@@ -208,7 +208,10 @@ function deferredRefreshPool() {
       allowlist: [APP_ORIGIN],
       refresh: () => {
         calls += 1
-        return new Promise(resolve => (release = session => resolve(ok(session))))
+        return new Promise((resolve, reject) => {
+          release = session =>
+            session ? resolve(ok(session)) : reject(new Error('The renewal stored no session.'))
+        })
       },
     },
     'run-r',

@@ -162,7 +162,6 @@ async function lostWrite(
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
-    record: () => undefined,
     crossSite: { kind: 'none' },
   }
   const refusal = await runTestArms(deps, { probe }).then(

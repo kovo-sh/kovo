@@ -176,12 +176,8 @@ export function playLayoutTransition(
       moved.add(n.id)
       // members fly out of their stack; a re-collapsed stack gathers from its first member
       const gid = n.kind === 'worker' ? L.stacks.of.get(n.id) : undefined
-      const origin =
-        gid && prev.get(gid)
-          ? prev.get(gid)!
-          : n.kind === 'stack'
-            ? prev.get(n.g!.members[0])
-            : undefined
+      const from = gid ?? (n.kind === 'stack' ? n.g?.members[0] : undefined)
+      const origin = from !== undefined ? prev.get(from) : undefined
       if (origin) {
         const i = gid ? (grpIndex.set(gid, (grpIndex.get(gid) ?? -1) + 1), grpIndex.get(gid)!) : 0
         if (gid && i === 0) firstNew = n.id

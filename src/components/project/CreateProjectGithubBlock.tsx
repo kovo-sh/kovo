@@ -2,7 +2,6 @@ import { Link, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { listGithubRepositories } from '../../actions.ts'
 import { cn } from '../../lib/cn.ts'
-import type { GithubAppInstallationSummary } from '../../shared/github-types.ts'
 import { adoptLoaderStatus } from '../github/github-inline-connect.ts'
 import { GithubInlineConnect, GithubMarkIcon, type GithubInlineConnected } from '../github/GithubInlineConnect.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -10,23 +9,9 @@ import { Badge } from '../ui/badge.tsx'
 import { Button, buttonVariants } from '../ui/button.tsx'
 import { GithubInstallBanner } from './GithubInstallBanner.tsx'
 import { GroupedRepoPicker } from './GroupedRepoPicker.tsx'
-import type { DiscoveredGithubRepo } from './types.ts'
+import type { DiscoveredGithubRepo, ProjectLoaderData } from './types.ts'
 
-export interface GithubPatStatusSummary {
-  configured: boolean
-  source: 'vault' | 'fixture' | null
-  tokenKind: 'fine_grained' | 'classic' | 'github_app' | 'unknown' | null
-  authKind?: 'github_app_device' | 'pat' | null
-  login?: string | null
-  expiresAt?: string | null
-  githubDeviceFlowConfigured?: boolean
-  clientIdSource?: 'env' | 'vault' | null
-  appSlug?: string | null
-  installUrl?: string | null
-  installations?: GithubAppInstallationSummary[]
-  privateRepoCount?: number
-  needsAppInstall?: boolean
-}
+export type GithubPatStatusSummary = ProjectLoaderData['githubPatStatus']
 
 interface Props {
   initialPatStatus: GithubPatStatusSummary
@@ -97,7 +82,10 @@ function persistDraftFrom(root: HTMLElement | null) {
   const store = sessionStore()
   if (!store) return
   const fields = draftFields(root)
-  const serialized = serializeProjectDraft({ name: fields.name?.value, sites: fields.sites?.value })
+  const serialized = serializeProjectDraft({
+    ...(fields.name ? { name: fields.name.value } : {}),
+    ...(fields.sites ? { sites: fields.sites.value } : {}),
+  })
   try {
     if (serialized) store.setItem(NEW_PROJECT_DRAFT_KEY, serialized)
   } catch {
@@ -295,13 +283,7 @@ export function CreateProjectGithubBlock({
       {expanded && (
         <div id={panelId} className="border-t border-line transition-opacity duration-150 ease-kovo starting:opacity-0">
           <GithubInstallBanner
-            authKind={patStatus.authKind}
-            tokenKind={patStatus.tokenKind}
-            login={patStatus.login}
-            installUrl={patStatus.installUrl}
-            installations={patStatus.installations}
-            privateRepoCount={patStatus.privateRepoCount}
-            needsAppInstall={patStatus.needsAppInstall}
+            status={patStatus}
             loading={loadingRepos}
             onRefresh={() => void handleRefresh()}
             compact

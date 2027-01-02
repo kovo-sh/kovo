@@ -360,7 +360,7 @@ export function PatchProposalCard({
               ? 'warn'
               : p.status === 'approved'
                 ? 'accent'
-                : undefined
+                : 'default'
           }
         >
           {patchStatusLabels[p.status]}

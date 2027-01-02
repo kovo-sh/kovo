@@ -7,6 +7,7 @@ import { createServer as createHttpServer } from 'node:http'
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
 import type { AddressInfo, Socket as NetSocket } from 'node:net'
 import type { Duplex } from 'node:stream'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { parseRawHeadersNullProto } from './gateway-headers.ts'
 import type { LoopbackProxyRuntime } from './gateway-loopback-admission.ts'
 import { handleLoopbackConnect } from './gateway-loopback-connect.ts'
@@ -56,6 +57,18 @@ function parseBasicProxyAuthorization(
 function patchPolicy(state: LoopbackProxyPolicy, patch: LoopbackProxyPatch): void {
   Object.assign(state, { ...patch, targetDial: state.targetDial })
 }
+
+/**
+ * Ends `client` after a bug of ours or a stopped run: nothing is connected for it, and no answer is made up that would read
+ * as a refusal or as the target's.
+ */
+const leftUnanswered =
+  (client: Duplex) =>
+  (error: unknown): void => {
+    client.destroy()
+    if (!(error instanceof KillSwitchTrippedError))
+      console.error('[egress] a bug in the browser proxy', error)
+  }
 
 // ---------------------------------------------------------------------------
 // Loopback Proxy Lifecycle (`createLoopbackProxy`)
@@ -142,11 +155,11 @@ export async function startLoopbackProxy(
     ...{ host, defaultState, authenticate, trackSocket },
   }
   const server: HttpServer = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
-    void handleLoopbackHttpRequest(runtime, req, res)
+    handleLoopbackHttpRequest(runtime, req, res).catch(leftUnanswered(req.socket))
   })
 
   server.on('connect', (req: IncomingMessage, clientSocket: NetSocket, head: Buffer) => {
-    void handleLoopbackConnect(runtime, req, clientSocket, head)
+    handleLoopbackConnect(runtime, req, clientSocket, head).catch(leftUnanswered(clientSocket))
   })
 
   await new Promise<void>((resolve, reject) => {

@@ -13,6 +13,10 @@ import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-ex
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  differentialOf,
+  newRoundPhaseLedger,
+} from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -113,7 +117,7 @@ describe('prove host: the two-round kernel alone settles a differential', () => 
 describe('setup phase: the owner canary planting write maps onto victimSetup', () => {
   function diffRound(owned: ReadonlySet<string>) {
     const bound: ProveSlotMap[] = []
-    const records: unknown[] = []
+    const ledger = newRoundPhaseLedger()
     let seq = 0
     const send = async (who: string, method: string, handles: readonly string[] = []) => {
       const ex = {
@@ -140,11 +144,10 @@ describe('setup phase: the owner canary planting write maps onto victimSetup', (
       afterControl: async () => {},
       observesBeforeProbe: () => true,
       afterProbe: async () => {},
-      record: call => void records.push(call),
       crossSite: { kind: 'none' },
     }
-    const diff = (phases: TestArms) => runTestArms(deps, phases)
-    return { diff, send, bound, records }
+    const diff = (phases: TestArms) => runTestArms(deps, phases, ledger)
+    return { diff, send, bound, recorded: () => differentialOf(ledger.records) }
   }
   const arms = (send: (who: string, method: string) => Promise<unknown>) => ({
     control: () => send('alice', 'GET'),
@@ -158,9 +161,13 @@ describe('setup phase: the owner canary planting write maps onto victimSetup', (
       ...arms(r.send),
     })
     assert.deepEqual(r.bound, [{ single: { victimSetup: 'ex2', probe: 'ex4' }, controls: ['ex3'] }])
-    assert.deepEqual(r.records, [
-      { victimSetup: 'ex2', control: 'ex3', beforeRead: null, probe: 'ex4', afterRead: null },
-    ])
+    assert.deepEqual(r.recorded(), {
+      victimSetup: 'ex2',
+      control: 'ex3',
+      beforeRead: null,
+      probe: 'ex4',
+      afterRead: null,
+    })
   })
 
   it('never binds another persona plant, one of several plants, or a non-canary handle', async () => {

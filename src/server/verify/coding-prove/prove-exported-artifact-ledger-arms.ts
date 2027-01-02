@@ -33,7 +33,8 @@ export type LedgerArms =
     }
   | { readonly kind: 'gap'; readonly role: string; readonly count: number }
 
-const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+/** Same origin, method and target: the request line, never its sender, headers or body. */
+export const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.origin === b.origin &&
   a.method.toUpperCase() === b.method.toUpperCase() &&
   a.pathAndQuery === b.pathAndQuery

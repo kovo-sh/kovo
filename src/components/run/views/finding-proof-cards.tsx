@@ -221,8 +221,8 @@ export function AccessSequenceCard({ steps, confirmed, claimedImpact, children }
  */
 export function ReproduceBlock({ findingId, exchangeId, fallback }: {
   findingId: string
-  exchangeId?: string
-  fallback?: ReproTarget | null
+  exchangeId: string | null
+  fallback: ReproTarget | null
 }) {
   const { detail } = useRun()
   const model = useRunModel()

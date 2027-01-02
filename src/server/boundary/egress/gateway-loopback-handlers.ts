@@ -5,6 +5,7 @@
  * validated pinned IP.
  */
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
+import { isOk } from '../../core/fx/result.ts'
 import { CONNECTION_SPECIFIC, connectionNominated } from '../../core/http/hop-by-hop.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -30,7 +31,7 @@ import {
   killSwitchScopeLabel,
 } from './gateway-loopback-flow-guards.ts'
 import { routeHttpRequest, targetSocketOf } from './gateway-target-dial.ts'
-import { EgressDeniedError, type PinnedAddress } from './gateway-types.ts'
+import type { PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy, LoopbackProxyPolicy } from './gateway.ts'
 
 /**
@@ -77,16 +78,10 @@ async function validateLoopbackHttpTarget(
       return null
     }
   }
-  try {
-    return await resolveAndValidateHost(targetUrl, policy, method)
-  } catch (err) {
-    if (err instanceof EgressDeniedError) {
-      writeProxyErrorResponse(res, 403, err.code, err.message)
-      return null
-    }
-    writeProxyErrorResponse(res, 403, 'scope_denied', 'Egress denied.')
-    return null
-  }
+  const checked = await resolveAndValidateHost(targetUrl, policy, method)
+  if (isOk(checked)) return checked.value
+  writeProxyErrorResponse(res, 403, checked.error.code, checked.error.reason)
+  return null
 }
 
 /**

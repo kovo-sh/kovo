@@ -35,6 +35,8 @@ const optionalVerifyPath = z.string().trim().max(512).transform((raw, ctx) => {
   return raw
 }).optional()
 
+const optionalTenantRef = personaTenantRefSchema.unwrap().exactOptional()
+
 const captureTokenSchema = z.string().trim().regex(
   /^cap_tok_[a-f0-9]{64}$/,
   'Invalid captured session token format.',
@@ -54,7 +56,7 @@ const storageStatePayloadSchema = z.union([
   ),
 ])
 
-const observedHeadersSchema = z.record(httpHeaderNameSchema, z.string().max(8192)).optional()
+const observedHeadersSchema = z.record(httpHeaderNameSchema, z.string().max(8192)).exactOptional()
 
 /** IdP origins the session hops through; persisted in the same request as the persona (no follow-up meta call). */
 const idpOriginsSchema = z.array(scopedAssetOrigin).max(64)
@@ -64,20 +66,20 @@ export const createBrowserSessionPersonaSchema = z.object({
   projectId: id,
   handle: personaHandle,
   roleLabel: personaRoleLabelSchema,
-  tenantRef: personaTenantRefSchema,
-  parentTenantRef: personaTenantRefSchema,
-  platformScope: personaPlatformScopeSchema,
-  privilege: personaPrivilegeSchema,
+  tenantRef: optionalTenantRef,
+  parentTenantRef: optionalTenantRef,
+  platformScope: personaPlatformScopeSchema.unwrap().exactOptional(),
+  privilege: personaPrivilegeSchema.unwrap().exactOptional(),
   originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
-  captureToken: captureTokenSchema.optional(),
-  storageState: storageStatePayloadSchema.optional(),
+  captureToken: captureTokenSchema.exactOptional(),
+  storageState: storageStatePayloadSchema.exactOptional(),
   observedHeaders: observedHeadersSchema,
-  verifyOrigin: scopedAssetOrigin.optional(),
+  verifyOrigin: scopedAssetOrigin.exactOptional(),
   verifyPath: optionalVerifyPath,
   /** Renewal endpoint the unattended refresher may `POST` to; on an allowlisted or approved IdP origin. */
-  refreshUrl: personaLoginUrl.optional(),
-  idpOrigins: idpOriginsSchema.optional(),
-  refreshIntervalSec: z.number().int().min(15).max(3600).optional(),
+  refreshUrl: personaLoginUrl.exactOptional(),
+  idpOrigins: idpOriginsSchema.exactOptional(),
+  refreshIntervalSec: z.number().int().min(15).max(3600).exactOptional(),
   canaryMarkers: personaCanaryMarkers.default([]),
 }).superRefine((data, ctx) => {
   if (!data.captureToken && data.storageState === undefined) {
@@ -94,36 +96,36 @@ export const updateBrowserSessionPersonaSchema = z.object({
   projectId: id,
   personaId: id,
   roleLabel: personaRoleLabelSchema,
-  tenantRef: personaTenantRefSchema,
-  parentTenantRef: personaTenantRefSchema,
-  platformScope: personaPlatformScopeSchema,
-  privilege: personaPrivilegeSchema,
+  tenantRef: optionalTenantRef,
+  parentTenantRef: optionalTenantRef,
+  platformScope: personaPlatformScopeSchema.unwrap().exactOptional(),
+  privilege: personaPrivilegeSchema.unwrap().exactOptional(),
   originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
-  captureToken: captureTokenSchema.optional(),
-  storageState: storageStatePayloadSchema.optional(),
+  captureToken: captureTokenSchema.exactOptional(),
+  storageState: storageStatePayloadSchema.exactOptional(),
   observedHeaders: observedHeadersSchema,
   /** `null` clears the stored verify origin; omitted keeps the captured/prior value. */
-  verifyOrigin: scopedAssetOrigin.nullable().optional(),
+  verifyOrigin: scopedAssetOrigin.nullable().exactOptional(),
   /** `null` clears the stored verify path; omitted keeps it. */
   verifyPath: optionalVerifyPath.nullable(),
   /** `null` clears the stored refresh URL; omitted keeps it. */
-  refreshUrl: personaLoginUrl.nullable().optional(),
+  refreshUrl: personaLoginUrl.nullable().exactOptional(),
   /** `null` (or `[]`) clears the stored IdP origins; omitted keeps the captured/prior value. */
-  idpOrigins: idpOriginsSchema.nullable().optional(),
-  refreshIntervalSec: z.number().int().min(15).max(3600).optional(),
-  canaryMarkers: personaCanaryMarkers.optional(),
+  idpOrigins: idpOriginsSchema.nullable().exactOptional(),
+  refreshIntervalSec: z.number().int().min(15).max(3600).exactOptional(),
+  canaryMarkers: personaCanaryMarkers.exactOptional(),
 })
 
 export const registerBrowserSessionPersona = createServerFn({ method: 'POST' })
   .validator(createBrowserSessionPersonaSchema)
-  .handler(async ({ data }) => {
+  .handler(async ({ data: { verifyPath, ...data } }) => {
     const { actionContext, registerBrowserSessionPersona: register } = await import('./server/app/rpc/auth-capture.ts')
-    return register(actionContext(), data)
+    return register(actionContext(), { ...data, ...(verifyPath !== undefined ? { verifyPath } : {}) })
   })
 
 export const updateBrowserSessionPersonaAction = createServerFn({ method: 'POST' })
   .validator(updateBrowserSessionPersonaSchema)
-  .handler(async ({ data }) => {
+  .handler(async ({ data: { verifyPath, ...data } }) => {
     const { actionContext, updateBrowserSessionPersona } = await import('./server/app/rpc/auth-capture.ts')
-    return updateBrowserSessionPersona(actionContext(), data)
+    return updateBrowserSessionPersona(actionContext(), { ...data, ...(verifyPath !== undefined ? { verifyPath } : {}) })
   })

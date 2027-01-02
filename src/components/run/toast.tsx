@@ -17,11 +17,19 @@ export interface ToastApi {
   dismiss: () => void
 }
 
+interface ShownToast {
+  message: ReactNode
+  sub: string | null
+  icon: IconName | null
+  tone: 'default' | 'error'
+  ms: number
+}
+
 /**
  * Pure toast controller shared by `ToastProvider` and unit tests.
  */
 export function createToastController(hooks: {
-  onPush: (item: { id: number; message: ReactNode; sub?: string; icon?: IconName; tone: 'default' | 'error'; ms: number }) => void
+  onPush: (item: ShownToast & { id: number }) => void
   onClose: (id?: number) => void
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   clearTimer?: (handle: ReturnType<typeof setTimeout> | undefined) => void
@@ -31,7 +39,7 @@ export function createToastController(hooks: {
   let nextId = 1
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  const push = (item: { message: ReactNode; sub?: string; icon?: IconName; tone: 'default' | 'error'; ms: number }) => {
+  const push = (item: ShownToast) => {
     cancel(timer)
     const id = nextId++
     hooks.onPush({ ...item, id })
@@ -45,8 +53,8 @@ export function createToastController(hooks: {
     show(message, opts = {}) {
       push({
         message,
-        sub: opts.sub,
-        icon: opts.icon ?? (opts.tone === 'error' ? 'alert' : undefined),
+        sub: opts.sub ?? null,
+        icon: opts.icon ?? (opts.tone === 'error' ? 'alert' : null),
         tone: opts.tone ?? 'default',
         ms: opts.ms ?? (opts.tone === 'error' ? 4000 : 2000),
       })
@@ -62,13 +70,8 @@ export function createToastController(hooks: {
   return api
 }
 
-interface Item {
+interface Item extends ShownToast {
   id: number
-  message: ReactNode
-  sub?: string
-  icon?: IconName
-  tone: 'default' | 'error'
-  ms: number
   out: boolean
 }
 
@@ -89,16 +92,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const controller = useMemo(() => createToastController({
     onPush(item) {
-      const next: Item = {
-        id: item.id,
-        message: item.message,
-        sub: item.sub,
-        icon: item.icon,
-        tone: item.tone,
-        ms: item.ms,
-        out: false,
-      }
-      setItems(list => [...list.map(t => ({ ...t, out: true })), next])
+      setItems(list => [...list.map(t => ({ ...t, out: true })), { ...item, out: false }])
       setTimeout(() => setItems(list => list.filter(t => !t.out || t.id === item.id)), T(180))
     },
     onClose: close,

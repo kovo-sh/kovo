@@ -12,6 +12,8 @@
  *   - `omitted` rides ONLY a top-level cross-site form navigation (browsers without Lax-by-default, and Chromium's
  *     Lax+POST window): a CORS simple `POST` whose `Content-Type` essence is a form enctype. A cross-site fetch never
  *     carries it (Lax-by-default, third-party cookie partitioning), so the credentialed-preflight arm never admits it.
+ * Every arm also requires the recorded cross-site request headers ({@link hasCrossSiteProvenance}, FP-26); a missing
+ * `Sec-Fetch-*` line is accepted only on a plain-HTTP target that is not loopback, where browsers never send one.
  * Preflight order is the sealed `EvidenceView` host order (`view.order`), never a raw `seq` comparison.
  * Fetch-standard constants only. Sublayer k2 (`kernel/support`): the `protocol_state` oracle derives each arm's
  * canonical target and custody ({@link CsrfPreflightCandidate}) with its own readers and hands them in, so this module
@@ -25,6 +27,7 @@ import type {
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { bindEvidence } from './evidence-binding.ts'
 import { cleanStr, normalizeHttpOrigin } from './host-exchange-witness.ts'
+import { compareSchemefulSite } from './schemeful-site.ts'
 import { SIMPLE_MEDIA, corsUnsafeHeaderNames, essence, isHeaderMap } from './fetch-cors-safelist.ts'
 
 /** `csrf_bypass` reject table (operation and window codes are merged in by the evaluator). */
@@ -40,7 +43,7 @@ export const CSRF_REJECTS = {
   ],
   probe_token_not_bypassed: ['missing_or_mismatched_token', 'Probe carried a valid token.'],
   control_token_not_valid: ['valid_token_control', 'Valid control lacks a valid token.'],
-  probe_not_cross_origin: ['cross_origin_request_origin', 'Probe is not cross-origin.'],
+  probe_not_cross_origin: ['cross_origin_request_origin', 'Probe is not provably cross-site.'],
   control_not_same_origin: ['same_origin_valid_control', 'Valid control is not same-origin.'],
   ordering: ['before_probe_after_sequence', 'Readbacks do not bracket the probe.'],
   control_inside_window: ['controls_outside_readback_window', 'A control ran between readbacks.'],
@@ -91,43 +94,48 @@ function hasWireCredentialHeader(headers: unknown): boolean {
   )
 }
 
-/** Normalized http(s) origin of a full URL such as `Referer` (`null` when malformed or non-http(s)). */
-function urlOrigin(raw: string): string | null {
-  let u: URL
-  try {
-    u = new URL(raw)
-  } catch {
-    return null
-  }
-  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return null
-  return u.origin.toLowerCase()
+/** FP-26: `a` and `b` provably belong to different schemeful sites (a same-site sibling or an unproven pair never does). */
+export const isCrossSite = (a: string, b: string): boolean =>
+  compareSchemefulSite(a, b).kind === 'cross-site'
+
+/** Browsers send Fetch Metadata only to a potentially trustworthy target (W3C Secure Contexts): https or loopback. */
+function sendsFetchMetadata(targetOrigin: string): boolean {
+  const { protocol, hostname } = new URL(targetOrigin)
+  const labels = hostname.split('.')
+  return (
+    protocol === 'https:' ||
+    hostname === '[::1]' ||
+    labels.at(-1) === 'localhost' ||
+    (labels.length === 4 && labels[0] === '127' && labels.every(l => Number.isInteger(Number(l))))
+  )
 }
 
-/** Recorded cross-site browser provenance headers on `headers` never contradict a cross-site request from `probeOrigin`. */
+/** Exactly one `name` line equal to `value`; no line at all only where a browser would not have sent it. */
+const fetchMetadataIs = (
+  headers: unknown,
+  name: 'sec-fetch-site' | 'sec-fetch-mode',
+  value: string,
+  targetOrigin: string,
+): boolean =>
+  hasHeader(headers, name)
+    ? headerValue(headers, name)?.toLowerCase() === value
+    : !sendsFetchMetadata(targetOrigin)
+
+/**
+ * FP-26: the recorded headers are those of a browser's cross-site request from `probeOrigin`: exactly one matching
+ * `Origin`, one `Sec-Fetch-Site: cross-site` ({@link fetchMetadataIs}), and a `Referer` that is absent, empty or cross-site too.
+ */
 function hasCrossSiteProvenance(
   headers: unknown,
   targetOrigin: string,
   probeOrigin: string,
 ): boolean {
-  if (
-    hasHeader(headers, 'origin') &&
-    normalizeHttpOrigin(headerValue(headers, 'origin')) !== probeOrigin
-  ) {
-    return false
-  }
-  if (hasHeader(headers, 'sec-fetch-site')) {
-    const site = headerValue(headers, 'sec-fetch-site')
-    if (site === null || site.toLowerCase() !== 'cross-site') return false
-  }
-  if (hasHeader(headers, 'referer')) {
-    const ref = headerValue(headers, 'referer')
-    if (ref === null) return false
-    if (ref !== '') {
-      const refOrigin = urlOrigin(ref)
-      if (refOrigin === null || refOrigin === targetOrigin) return false
-    }
-  }
-  return true
+  if (!isCrossSite(probeOrigin, targetOrigin)) return false
+  if (normalizeHttpOrigin(headerValue(headers, 'origin')) !== probeOrigin) return false
+  if (!fetchMetadataIs(headers, 'sec-fetch-site', 'cross-site', targetOrigin)) return false
+  if (!hasHeader(headers, 'referer')) return true
+  const ref = headerValue(headers, 'referer')
+  return ref !== null && (ref === '' || isCrossSite(ref, targetOrigin))
 }
 
 /** The single trimmed value of header `name` (case-insensitive), else `null` (absent or ambiguous duplicates). */
@@ -270,12 +278,9 @@ export function csrfBrowserGate(input: {
   const simplePost = t.method === 'POST' && unsafeNames.length === 0
   if (sameSite === 'omitted') {
     // Only a top-level form navigation carries an omitted-SameSite cookie cross-site: a form always frames its body
-    // with a form enctype and never sends a non-navigate `Sec-Fetch-Mode`.
-    if (hasHeader(probe.requestHeaders, 'sec-fetch-mode')) {
-      const mode = headerValue(probe.requestHeaders, 'sec-fetch-mode')
-      if (mode === null || mode.toLowerCase() !== 'navigate')
-        return 'csrf_cookie_samesite_blocks_cross_site'
-    }
+    // with a form enctype and sends `Sec-Fetch-Mode: navigate` wherever browsers send Fetch Metadata.
+    if (!fetchMetadataIs(probe.requestHeaders, 'sec-fetch-mode', 'navigate', t.origin))
+      return 'csrf_cookie_samesite_blocks_cross_site'
     const contentType = headerValue(probe.requestHeaders, 'content-type')
     return simplePost && contentType !== null && SIMPLE_MEDIA.has(essence(contentType))
       ? null

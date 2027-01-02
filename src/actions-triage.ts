@@ -24,9 +24,9 @@ export const triageFindingAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     runId: id,
     findingId: findingOrProposalId,
-    status: z.enum(operatorTriageStatuses).optional(),
-    severityOverride: z.enum(operatorSeverityOverrides).nullable().optional(),
-    notes: z.string().max(4000).optional(),
+    status: z.enum(operatorTriageStatuses).exactOptional(),
+    severityOverride: z.enum(operatorSeverityOverrides).nullable().exactOptional(),
+    notes: z.string().max(4000).exactOptional(),
   }))
   .handler(({ data }) => triageRpc.triageFinding(actionContext(), data))
 
@@ -35,7 +35,7 @@ export const reviewPatchProposalAction = createServerFn({ method: 'POST' })
     runId: id,
     proposalId: findingOrProposalId,
     status: z.enum(patchProposalReviewStatuses),
-    reviewNotes: z.string().max(4000).optional(),
+    reviewNotes: z.string().max(4000).exactOptional(),
   }))
   .handler(({ data }) => triageRpc.reviewPatchProposal(actionContext(), data))
 
@@ -45,9 +45,9 @@ const leadText = z.string().trim().min(1).max(400)
 export const listVerificationLeadsAction = createServerFn({ method: 'GET' })
   .validator(z.object({
     runId: id,
-    includeInternal: z.boolean().optional(),
-    includeSuperseded: z.boolean().optional(),
-    includeWriteUps: z.boolean().optional(),
+    includeInternal: z.boolean().exactOptional(),
+    includeSuperseded: z.boolean().exactOptional(),
+    includeWriteUps: z.boolean().exactOptional(),
   }))
   .handler(({ data }) => leadsRpc.listVerificationLeads(actionContext(), data))
 
@@ -55,9 +55,9 @@ export const listVerificationLeadsAction = createServerFn({ method: 'GET' })
 export const dismissLeadAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     runId: id,
-    findingId: findingOrProposalId.optional(),
-    leadId: findingOrProposalId.optional(),
-    notes: z.string().max(4000).optional(),
+    findingId: findingOrProposalId.exactOptional(),
+    leadId: findingOrProposalId.exactOptional(),
+    notes: z.string().max(4000).exactOptional(),
   }).refine(d => Boolean(d.findingId || d.leadId), { message: 'leadId or findingId is required' }))
   .handler(({ data }) => leadsRpc.dismissLead(actionContext(), data))
 
@@ -66,7 +66,7 @@ export const dismissSourceEvidencedFindingAction = createServerFn({ method: 'POS
   .validator(z.object({
     runId: id,
     sourceFindingId: findingOrProposalId,
-    notes: z.string().max(4000).optional(),
+    notes: z.string().max(4000).exactOptional(),
   }))
   .handler(({ data }) => leadsRpc.dismissSourceEvidencedFinding(actionContext(), data))
 
@@ -74,11 +74,11 @@ export const dismissSourceEvidencedFindingAction = createServerFn({ method: 'POS
 export const reverifyLeadAction = createServerFn({ method: 'POST' })
   .validator(z.object({
     runId: id,
-    leadId: findingOrProposalId.optional(),
+    leadId: findingOrProposalId.exactOptional(),
     title: leadText,
-    origin: z.string().url().max(2000).optional(),
-    missingFact: leadText.optional(),
-    rejectCode: leadText.optional(),
-    note: z.string().max(1000).optional(),
+    origin: z.string().url().max(2000).exactOptional(),
+    missingFact: leadText.exactOptional(),
+    rejectCode: leadText.exactOptional(),
+    note: z.string().max(1000).exactOptional(),
   }))
   .handler(({ data }) => leadsRpc.reverifyLead(actionContext(), data))

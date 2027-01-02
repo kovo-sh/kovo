@@ -86,7 +86,11 @@ function csrf(opts: {
       requestJson: { bio: CANARY },
       responseJson: { ok: true },
       // EXP-UNIVERSAL-S8: a CORS simple form POST riding a SameSite=None session cookie.
-      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestHeaders: {
+        origin: CROSS,
+        'sec-fetch-site': 'cross-site',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
     }),
     afterReadback: ex('csrf-after', 5, 'GET', afterPath, 200, {
       principalId: 'victim',

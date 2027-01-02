@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -17,6 +18,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import { main } from '../scripts/check-lossless-binding-firewall.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { cacheDelta } from './helpers/static-check-cache-delta.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -261,6 +263,24 @@ describe('scripts/check-lossless-binding-firewall.ts (in-process main)', () => {
     ])
       assert.ok(r.stderr.includes(rule), `${rule} missing from: ${r.stderr}`)
     assert.equal(r.stderr.match(/:case-folded-header-map\b/g)?.length, 5, r.stderr)
+  })
+
+  it('reports a violation from the findings cache too, and scans only a changed file again', async () => {
+    const root = fixture(`${LOSSY}\n// ${randomUUID()}`, {})
+    const other = join(root, dirname(LOSSY_REL), 'cached-clean.ts')
+    writeFileSync(other, `export const x = 1 // ${randomUUID()}\n`)
+    const check = () => cacheDelta(() => run('--root', root))
+    const first = await check()
+    assert.deepEqual([first.hits, first.misses], [0, 2])
+    assert.equal(first.result.status, 1)
+    const second = await check()
+    assert.deepEqual([second.hits, second.misses], [2, 0])
+    assert.deepEqual(second.result, first.result)
+
+    writeFileSync(other, `export const p = JSON.parse('1') // ${randomUUID()}\n`)
+    const edited = await check()
+    assert.deepEqual([edited.hits, edited.misses], [1, 1])
+    assert.match(edited.result.stderr, /cached-clean\.ts: 1 raw JSON\.parse reference/)
   })
 
   it('passes wire-first reads and header collectors that preserve or reject duplicates', async () => {
