@@ -200,6 +200,8 @@ async function socketRound(
   const origin = await startBoard(t, board)
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS, {
     sendWebsocket: 'loopback_broker',
+    // Real Chromium never ends a visit and sends the next write within one millisecond.
+    hopSpacing: 'distinct_ms',
     browserPort: send => boardBrowser(origin, send),
   })
   const outcome = await host.runProofScript({

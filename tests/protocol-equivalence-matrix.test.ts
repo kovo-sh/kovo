@@ -283,8 +283,7 @@ const judgedCustody = (c: BrowserSinkCustody) => ({
  *   - RBAC on every protocol (`AKS-M5-PLAIN-RBAC: a`): no arm shows the member refused the very update it was served, so the
  *     wire leaves the policy open and the round is a Tier 2 lead;
  *   - cross-tenant IDOR (`AKS-M4-READ-IDOR: a`): likewise, nobody was refused the read the peer was served;
- *   - WebSocket: a `101` conversation is never a served setup (IDOR), control twin (SSRF) or, to the kernel's own
- *     HTTP-status write gate, a served stored write (XSS: the host cites the settled conversation and its clean twin).
+ *   - WebSocket: a `101` conversation is never a served setup (IDOR) or control twin (SSRF).
  *
  * `clean` says what the clean twin's rejection shows: `guard` (the class's own `cleanReject`, as in every closed cell) or
  * `same_gap` (the round stops at the same structural gap before the flaw is judged, so that twin says nothing about it),
@@ -304,7 +303,6 @@ const RECALL_GAPS: ReadonlyMap<string, RecallGap> = new Map<string, RecallGap>([
     { reason: 'effect_policy_open', clean: 'guard' },
   ]),
   ['WebSocket x cross-tenant IDOR', { reason: 'setup_rejected_non2xx', clean: 'same_gap' }],
-  ['WebSocket x stored XSS', { reason: 'stored_write_unserved', clean: 'guard' }],
   ['WebSocket x SSRF', { reason: 'control_twin_unserved', clean: 'same_gap' }],
 ])
 
