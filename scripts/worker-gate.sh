@@ -670,8 +670,15 @@ function paths(raw) {
 let staticBase = null;
 const withStaticBase = (plan) => !staticBase || !plan.baseRef || staticBase === plan.baseRef ? plan : { ...plan,
   baseRef: staticBase, selectBaseRef: plan.baseRef, reason: 'selection base ' + plan.baseRef + '; ' + plan.reason };
+// A forced run reads the diff only to name the changed tests it leaves out: the picker answers it at once.
+async function forcedOrClassified() {
+  if (process.env.FORCE_FULL_SCOPE !== '1') return classify();
+  process.env.KOVO_GATE_FULL = '1';
+  const { reason } = process.env.PREFLIGHT === '1' ? { reason: '' } : await classify();
+  return full(reason.startsWith('forced full gate') ? reason
+    : 'forced full gate (KOVO_GATE_FULL=1, KOVO_GATE_FORCE_FULL=1, or --full)');
+}
 async function classify() {
-  if (process.env.FORCE_FULL_SCOPE === '1') return full('forced full gate (KOVO_GATE_FULL=1, KOVO_GATE_FORCE_FULL=1, or --full)');
   if (process.env.SHARD) return full('gate shard requested');
   let baseRef = null;
   let changedFiles = [];
@@ -717,9 +724,9 @@ async function classify() {
     if (!docs && graphLane) {
       const selector = 'scripts/lib/gate-graph-select.mts';
       if (!stat(selector)) return full('graph selector not shipped', baseRef, changedFiles);
-      const { selectGateTests } = await import(pathToFileURL(join(root, selector)));
+      const { browserSuitesNote, selectGateTests } = await import(pathToFileURL(join(root, selector)));
       const graph = selectGateTests(root, changedFiles, baseRef);
-      if (graph.kind !== 'graph') return full(graph.reason, baseRef, changedFiles);
+      if (graph.kind !== 'graph') return full(graph.reason + browserSuitesNote(root, changedFiles), baseRef, changedFiles);
       const lane = (process.env.KOVO_MERGE_STREAM_BASE ? 'merge gate ' : 'gate ') + graph.reason;
       const testsOnly = changedFiles.every((file) => file.startsWith('tests/'));
       return { ...full(lane, baseRef, changedFiles), mode: 'graph', fastTestMode: 'scoped', scopedTestFiles: graph.selectedTests,
@@ -831,7 +838,7 @@ function render(plan) {
     'BRIEF_FILES=' + array(plan.briefFiles), 'SCRIPT_LINT_FILES=' + array(plan.scriptLintFiles),
   ].join('\n');
 }
-classify().then(withStaticBase).then(withPreflight).then((plan) => process.stdout.write(render(plan)));
+forcedOrClassified().then(withStaticBase).then(withPreflight).then((plan) => process.stdout.write(render(plan)));
 EOF
 )" || SCOPE_PLAN_RC=$?
 if (( PRINT_PLAN == 1 )); then cat -- "$PLAN_ERR" >&2

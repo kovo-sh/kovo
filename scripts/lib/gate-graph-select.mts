@@ -21,6 +21,18 @@ export type GateTestSelection =
   | { readonly kind: 'full'; readonly reason: string }
 
 /**
+ * For the reason of a merge check that runs every fast test: the `changed` tests that this leaves out, the browser suites
+ * below `tests/ui/`. Picked tests and the check before queueing run these by name.
+ */
+export function browserSuitesNote(root: string, changed: readonly string[]): string {
+  const every = new Set(listFastTests(root).universe)
+  const left = listFastTests(root, changed).universe.filter(t => !every.has(t))
+  return left.length > 0
+    ? `; not run here: ${left.map(t => otherTierNote(t, 'ui')).join(', ')}`
+    : ''
+}
+
+/**
  * The fast tests to run in the checkout `root` for `changedFiles`, diffed against `baseRef`, or FULL with the reason. Never
  * throws. `graphs`: the memo of `root`'s unchanged tree, shared with the caller's other questions about it.
  */

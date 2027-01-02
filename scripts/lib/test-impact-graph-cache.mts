@@ -61,7 +61,7 @@ import { readOnlyCacheDir } from './test-impact-repo-guards-cache.mts'
 import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.mts'
 
 /** Bumped whenever an encoding below changes shape. */
-const SCHEMA = 5
+const SCHEMA = 6
 const CACHE_DIR = 'test-impact-graph-cache'
 /** Retained entries: a few trees' graph + guard slots (one graph entry is ~1-2 MB). */
 const GRAPH_CACHE_RETAINED = 24
@@ -190,6 +190,7 @@ const RESCAN = { kind: 'rescan' } as const
 type Encoded = {
   readonly files: string[]
   readonly forward: Array<[number, number[]]>
+  readonly byPath: number[]
   readonly preciseDirRefs: Array<[number, number[]]>
   readonly dirRefs: Array<[number, number[]]>
   readonly runtimeDirRefs: Array<[number, number[]]>
@@ -220,6 +221,7 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
     ])
     const out: Omit<Encoded, 'files'> = {
       forward,
+      byPath: [...g.byPath].map(id),
       preciseDirRefs: sets(g.preciseDirRefs),
       dirRefs: sets(g.dirRefs),
       runtimeDirRefs: sets(g.runtimeDirRefs),
@@ -248,6 +250,7 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
           new Map(tos.map(t => (t < 0 ? [f(-t - 1), 'import' as const] : [f(t), 'path' as const]))),
         ]),
       ),
+      byPath: new Set(e.byPath.map(f)),
       dirRefs: sets(e.dirRefs),
       preciseDirRefs: sets(e.preciseDirRefs),
       runtimeDirRefs: sets(e.runtimeDirRefs),

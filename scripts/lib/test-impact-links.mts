@@ -9,8 +9,8 @@
  *   - the tests that name it, a program, without its path (`test-impact-named-programs.mts`);
  *   - the tests for which the repo rule scan (`test-impact-repo-guards.mts`) bounded a path to it;
  *   - and, from the changed file itself, the tests that name a folder above it, or that list one by that scan. A file nobody
- *     can import (shell, YAML, JSON, a Dockerfile, text, a deleted file) may be found through its folder alone, so there any
- *     code counts.
+ *     can import (shell, YAML, JSON, a Dockerfile, text, a deleted file), or that no import or path leads to
+ *     (`ImportGraph.byPath`), may be found through its folder alone, so there any code counts.
  * For the search some more links are `possible`, too weak to run a test before landing: a folder named in any other code,
  * and the npm commands.
  */
@@ -46,7 +46,7 @@ export function changeLinks(
   const linksOf =
     (possible: boolean): LinksOf =>
     (file, changed) => {
-      const onlyNamed = !isCodeFile(file) || !graph.forward.has(file)
+      const onlyNamed = !isCodeFile(file) || !graph.byPath.has(file)
       const out = [
         ...(runs.get(file) ?? []).filter(by => by !== NPM_ENTRY),
         ...((changed ? reverse : reverseIndirect).get(file) ?? []),

@@ -105,6 +105,28 @@ describe('gate lane plan routing', { concurrency: true }, () => {
     assertRuns(helper, ['tests/fixture-user.test.ts'], ['tests/solo.test.ts'])
   })
 
+  test('a full run names the changed browser suite that it leaves out', async t => {
+    const PAGE = 'tests/ui/page.test.ts'
+    const { put, git, plan } = gateLaneFixture(t, {
+      [PAGE]: 'export {}\n',
+      'package.json': '{}\n',
+    })
+    const left = /; not run here: tests\/ui\/page\.test\.ts \(ui: runs on GitHub in e2e-ui\)$/
+    put(PAGE, 'export const page = 2\n')
+    for (const forced of [await plan({ KOVO_GATE_FULL: '1' }), await plan({}, ['--full'])]) {
+      assert.equal(forced.mode, 'full')
+      assert.match(forced.reason, /^forced full gate/)
+      assert.match(forced.reason, left)
+    }
+    put('package.json', '{"type":"module"}\n')
+    const caused = await plan()
+    assert.equal(caused.mode, 'full', caused.reason)
+    assert.match(caused.reason, left)
+    git('checkout', '-q', '--', '.')
+    put('src/other.ts', 'export const other = 2\n')
+    assert.doesNotMatch((await plan({ KOVO_GATE_FULL: '1' })).reason, /not run here/)
+  })
+
   test('an edited or deleted kernel test runs the kernel tests, a new one runs itself', async t => {
     const { put, git, plan } = gateLaneFixture(t, {
       'tests/kernel-guards.test.ts': 'export {}\n',

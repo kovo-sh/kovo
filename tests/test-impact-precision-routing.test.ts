@@ -1028,6 +1028,9 @@ describe('real repo: one set of links', () => {
       'src/server/verify/coding-prove/prove-ts-preflight-worker.ts',
       'tests/prove-ts-strip-and-leaf-preflight.test.ts',
     ],
+    // Found through its folder alone: `lab-boot.mjs`, which the test imports, hands out the folder's files, and other tests
+    // say `server.mjs` for a file of their own. In one piece here, the path would be a link of its own.
+    [`packages/cli/assets/lab-neon/${'server'}.mjs`, 'tests/cli-lab-repo-config.test.ts'],
   ] as const)
     test(`an edit to ${file} runs ${own}`, () => {
       const { closureTests, reason } = computeImpactedTests(REPO_ROOT, [file], { env: {}, graphs })

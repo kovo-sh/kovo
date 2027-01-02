@@ -67,6 +67,11 @@ export function toPosixRel(p: string): string {
 export interface ImportGraph {
   /** file → (target → edge kind); `import` wins when a target is both imported and path-referenced. */
   readonly forward: Map<string, Map<string, DepKind>>
+  /**
+   * The code files that the roots lead to by imports and paths, themselves included. Any other one in `forward` is there
+   * only because a test says the name of a program, maybe of a file of its own, so its folder still counts.
+   */
+  readonly byPath: ReadonlySet<string>
   readonly preciseDirRefs: ReadonlyMap<string, ReadonlySet<string>>
   readonly dirRefs: Map<string, Set<string>>
   /** Non-test files naming a repo directory (runtime loaders): observers of a changed data file below it. */
@@ -258,8 +263,28 @@ export function buildImportGraph(
   const { byName } = filesByName(root, IGNORED_TOP_DIRS, ghosts)
   const queue = [...roots]
   const seen = new Set<string>(roots)
-  while (queue.length > 0) {
-    const file = queue.pop() as string
+  const sayNames: (readonly [test: string, programs: readonly string[]])[] = []
+  let byPath: ReadonlySet<string> | undefined
+  const follow = (targets: Iterable<string>): void => {
+    for (const t of targets)
+      if (!seen.has(t) && isCodeFile(t) && !ghosts.has(t)) {
+        seen.add(t)
+        queue.push(t)
+      }
+  }
+  for (;;) {
+    const file = queue.pop()
+    if (file === undefined) {
+      // Names come last: they add links and say nothing about how else a file is found.
+      byPath ??= new Set(seen)
+      const last = sayNames.pop()
+      if (!last) break
+      const [test, programs] = last
+      const out = forward.get(test)!
+      for (const f of programs) if (f !== test && !out.has(f)) out.set(f, 'path')
+      follow(programs)
+      continue
+    }
     let src: string
     try {
       // latin1: no UTF-8 decode/validation; every pattern here is ASCII, so offsets stay self-consistent.
@@ -299,6 +324,7 @@ export function buildImportGraph(
     // A test's literals that name no file by its exact path, and where the others stand.
     const loose: (typeof scan.deps)[number][] = []
     const exact = new Set<number>()
+    const programs: string[] = []
     for (const dep of scan.deps) {
       if (dep.kind === 'import') {
         const target = resolveImport(file, dep.spec)
@@ -333,12 +359,11 @@ export function buildImportGraph(
     for (const { spec, at } of loose.sort((a, b) => b.at.length - a.at.length)) {
       if (at.some(i => exact.has(i))) continue
       const named = programsNamed(byName, spec)
-      for (const f of named) addEdge(f, 'path')
+      programs.push(...named)
       if (named.length > 0) for (const i of at) exact.add(i)
     }
-    if (testSide)
-      for (const end of templateEnds(src))
-        for (const f of programsNamed(byName, end)) addEdge(f, 'path')
+    if (testSide) for (const end of templateEnds(src)) programs.push(...programsNamed(byName, end))
+    if (programs.length > 0) sayNames.push([file, programs])
     for (const { prefix, index } of scan.dirPrefixes) {
       const dir = posix.normalize(posix.join(posix.dirname(file), prefix))
       if (inRepo(dir) && kindOf(dir) === 'dir') {
@@ -405,15 +430,11 @@ export function buildImportGraph(
     }
     if (names.compared.size > 0) nameOnly.set(file, names.compared)
     forward.set(file, out)
-    for (const t of [...out.keys(), ...(named.get(file) ?? [])]) {
-      if (!seen.has(t) && isCodeFile(t) && !ghosts.has(t)) {
-        seen.add(t)
-        queue.push(t)
-      }
-    }
+    follow([...out.keys(), ...(named.get(file) ?? [])])
   }
   return {
     forward,
+    byPath,
     dirRefs,
     preciseDirRefs,
     runtimeDirRefs,

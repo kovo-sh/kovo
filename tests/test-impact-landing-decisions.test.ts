@@ -2,6 +2,7 @@
  * What a landing decides from the picker's answers, in a scratch repo:
  *   - the lane of a critical landing (`portsInCheckout` + `planFastImpactGate`): an edited kernel test, also one that loses
  *     its tag, and kernel data take the full merge gate, and so does a file that leads to no test;
+ *   - a program that is found only through its folder runs the test that reads the folder, in both lanes;
  *   - the search for the branch that broke a batch (`testReaches` + `attributeFailingTests`): a kernel edit is linked to a
  *     test that reads the kernel's files through their manifest, a module to a test that starts its program through a
  *     shell script, and a case file to a test whose helper lists the folder.
@@ -90,6 +91,56 @@ test('a critical landing of a file that leads to no test takes the normal merge 
   const alone = criticalLanding(f, { [NEAR]: 'export const edited = 1\n' })
   assert.equal(alone.plan.kind, 'fast_impact_p0', JSON.stringify(alone.plan))
 })
+
+const ASSET = 'packages/cli/assets/lab/server.mjs'
+const FOLDER_READER = 'tests/program-files.test.ts'
+const FOUND_BY_FOLDER = {
+  // As packages/cli/src/lab-program-files.mjs does it.
+  'packages/cli/src/program-files.mjs':
+    "import { readdirSync, readFileSync } from 'node:fs'\n" +
+    "const assets = new URL('../assets/', import.meta.url)\n" +
+    'export const programFiles = folder => readdirSync(new URL(folder, assets))\n' +
+    "  .map(name => readFileSync(new URL(`${folder}/${name}`, assets), 'utf8'))\n",
+  [ASSET]: "import './port.mjs'\n",
+  'packages/cli/assets/lab/port.mjs': 'export const port = 1\n',
+  [FOLDER_READER]:
+    "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n" +
+    "import { programFiles } from '../packages/cli/src/program-files.mjs'\n" +
+    "test('the program listens', () => assert.match(programFiles('lab').join(''), /port = 1/))\n",
+}
+const NAMES_ITS_OWN = {
+  'tests/writes-its-own-server.test.ts':
+    "import { mkdtempSync, writeFileSync } from 'node:fs'\nimport { tmpdir } from 'node:os'\n" +
+    "import { join } from 'node:path'\nimport { test } from 'node:test'\n" +
+    "test('x', () => writeFileSync(join(mkdtempSync(join(tmpdir(), 'own-')), 'server.mjs'), ''))\n",
+}
+for (const [what, files] of [
+  ['no test says the name', FOUND_BY_FOLDER],
+  ['another test writes a server.mjs of its own', { ...FOUND_BY_FOLDER, ...NAMES_ITS_OWN }],
+] as const)
+  test(`a broken program runs the test that reads it through its folder (${what})`, async t => {
+    const f = gateLaneFixture(t, files)
+    const run = () => {
+      const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+      return spawnSync(process.execPath, ['--test', FOLDER_READER], { cwd: f.repo, env }).status
+    }
+    assert.equal(run(), 0)
+    // The program itself, and a module that only the program imports.
+    for (const [file, text] of [
+      [ASSET, "import './port.mjs'\n// edited\n"],
+      ['packages/cli/assets/lab/port.mjs', 'export const port = 2\n'],
+    ] as const) {
+      const { ports, plan: p0 } = criticalLanding(f, { [file]: text })
+      assert.ok(
+        ports.selection.kind === 'full' || ports.selection.selectedTests.includes(FOLDER_READER),
+        `${file}: ${ports.selection.reason}`,
+      )
+      assert.ok(p0.kind !== 'fast_impact_p0' || p0.tests.includes(FOLDER_READER), file)
+      const plan = await f.plan()
+      assert.ok(plan.mode === 'full' || plan.scopedTestFiles.includes(FOLDER_READER), plan.reason)
+    }
+    assert.equal(run(), 1, 'the change breaks this test')
+  })
 
 /**
  * The branch `guilty` breaks `failing`, `innocent` edits something else that it imports, and a third one neither: the

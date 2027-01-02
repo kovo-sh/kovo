@@ -10,6 +10,7 @@ const TIER_ROW_RE = /^\s*"([a-z][a-z0-9-]*)\|(tests\/[^|"]+\.test\.ts)\|/gm
 const TIER_RUNS: ReadonlyMap<string, string> = new Map([
   ['docker-live', 'on GitHub in boundaries or docker-smoke'],
   ['ui-pinned', 'on GitHub in e2e-ui'],
+  ['ui', 'on GitHub in e2e-ui'],
   ['ui-broken', 'nowhere until it is repaired'],
 ])
 
