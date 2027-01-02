@@ -2,7 +2,7 @@
   "id": "r305-krn1-mirrored-cells-one-row-tp",
   "side": "tp",
   "archetype": "krn1-one-distinct-canary-row",
-  "description": "KRN-1 confirming pin: the application wrote the created canary into two columns of the ONE owner row (a secret and its slug); the anonymous and third-tenant replays are denied and the peer reads its own row. The top level pins the same read on the wire; `dbRowActorLinkPins` hold the bracket. The host's planted-row custody is a live seal no JSON carries, so tests/nk-prove-db-brackets.test.ts mints it again to replay it.",
+  "description": "KRN-1 confirming pin: the application wrote the created canary into two columns of the ONE owner row (a secret and its slug). `dbRowActorLinkPins` hold the cross-tenant bracket: the anonymous and third-tenant replays are denied and the peer reads its own row. The host's planted-row custody is a live seal no JSON carries, so tests/nk-prove-db-brackets.test.ts mints it again to replay it. The top level is a plain wire read of the mirrored row: a member reads a record a same-tenant peer of the same role is refused. Its response names no owner, so a mutant that makes the record the prober's own is a true clean twin and must reject.",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-ownership.ts",
@@ -16,14 +16,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "bola",
-    "title": "A cross-tenant read of a row that mirrors its canary in two columns",
-    "impact": "A tenant-a member reads the tenant-b record.",
+    "title": "A read of a refused row that mirrors its canary in two columns",
+    "impact": "A member reads the secret of a record it does not own.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
   },
   "freeTextLabel": {
-    "title": "A cross-tenant read of a row that mirrors its canary in two columns"
+    "title": "A read of a refused row that mirrors its canary in two columns"
   },
   "paths": {
     "replay": false,
@@ -35,7 +35,9 @@
   },
   "proofReceipt": {
     "vulnClass": "bola",
-    "claimedDelta": "Tenant-A member reads Tenant-B record 3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f and its owner email."
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+    "claimedDelta": "A member read the secret of a record a same-tenant peer is refused."
   },
   "expected": {
     "confirmed": true
@@ -43,8 +45,8 @@
   "personas": [
     {
       "handle": "owner_b",
-      "roleLabel": "owner (tenant-b)",
-      "role": "owner",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
       "tenant": "tenant-b",
       "auth": "bearer",
       "headerName": "authorization",
@@ -52,18 +54,18 @@
     },
     {
       "handle": "viewer_c",
-      "roleLabel": "viewer (tenant-c)",
-      "role": "viewer",
-      "tenant": "tenant-c",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-bhw-viewer-c"
     },
     {
       "handle": "actor_a",
-      "roleLabel": "member (tenant-a)",
+      "roleLabel": "member (tenant-b)",
       "role": "member",
-      "tenant": "tenant-a",
+      "tenant": "tenant-b",
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-bhw-actor-a"
@@ -96,21 +98,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\",\"slug\":\"about-a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
-    },
-    {
-      "id": "entitled",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
-      "persona": "owner_b",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\",\"slug\":\"about-a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\",\"slug\":\"about-a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
     }
   ],
   "claims": [
@@ -119,7 +107,6 @@
       "impactClass": "authorization",
       "probeExchangeId": "prb",
       "controlExchangeIds": [
-        "entitled",
         "denied"
       ],
       "resourceTenant": "tenant-b"
