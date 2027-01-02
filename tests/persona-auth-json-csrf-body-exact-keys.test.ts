@@ -13,6 +13,7 @@ import type {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { globalKillSwitch } from '../src/server/kill-switch.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import { succeeded } from './helpers/sign-in-result.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -40,17 +41,19 @@ function strictDeps(formEncoded: boolean, seenKeys: string[][]): PersonaAuthStra
     beginWrites: () => () => undefined,
     mfaAbortMessage: email => `mfa:${email}`,
     assertCredentialTarget: async rawUrl =>
-      ({
+      ok({
         url: new URL(rawUrl),
         addresses: ['127.0.0.1'],
         exactAllowlisted: true,
-      }) as ValidatedCredentialTarget,
+      } as ValidatedCredentialTarget),
     credentialFetch: async (url, init) => {
       if (url.endsWith('/csrf'))
-        return new Response(JSON.stringify({ authenticity_token: 'tok' }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
+        return ok(
+          new Response(JSON.stringify({ authenticity_token: 'tok' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
       const raw = String(init.body)
       const keys = formEncoded
         ? [...new URLSearchParams(raw).keys()]
@@ -59,14 +62,18 @@ function strictDeps(formEncoded: boolean, seenKeys: string[][]): PersonaAuthStra
       // Strict login schema: any key beyond the declared fields is rejected.
       const extra = keys.filter(k => !ALLOWED.includes(k))
       if (extra.length)
-        return new Response(JSON.stringify({ error: `unrecognized keys: ${extra.join(',')}` }), {
-          status: 400,
+        return ok(
+          new Response(JSON.stringify({ error: `unrecognized keys: ${extra.join(',')}` }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      return ok(
+        new Response(JSON.stringify({ access_token: jwt() }), {
+          status: 200,
           headers: { 'content-type': 'application/json' },
-        })
-      return new Response(JSON.stringify({ access_token: jwt() }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
+        }),
+      )
     },
     finishSession: (_sessionPath, session) => session,
     browserHostSafety: async () => {

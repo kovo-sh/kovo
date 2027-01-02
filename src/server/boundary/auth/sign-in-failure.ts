@@ -95,8 +95,11 @@ interface SaidOfPage extends Said {
 export type SignInFailure =
   /** Nothing was learned about the credentials. `retryAfterSec`: null when the server named no wait. */
   | ({ readonly kind: 'rate_limited'; readonly retryAfterSec: number | null } & Said)
-  /** The app or its provider could not be reached, so nobody judged the account. */
-  | ({ readonly kind: 'unreachable' } & Said)
+  /**
+   * The app or its provider could not be reached, so nobody judged the account. `signInTried`: false when only the open page of
+   * an account looked for a newer session.
+   */
+  | ({ readonly kind: 'unreachable'; readonly signInTried: boolean } & Said)
   /** The time of the sign-in passed before its turn came: nobody asked the provider or the app about it. */
   | { readonly kind: 'no_turn'; readonly message: string }
   | ({ readonly kind: 'credentials_refused' } & Said)
@@ -585,7 +588,7 @@ function failureOf(
   if (cause.kind === 'rate_limited')
     return { kind: 'rate_limited', retryAfterSec: cause.retryAfterSec, ...said }
   if (cause.kind === 'app_not_running' || (cause.kind === 'page_unanswered' && unanswered))
-    return { kind: 'unreachable', ...said }
+    return { kind: 'unreachable', signInTried: true, ...said }
   if (cause.kind === 'headers_unproven') return { kind: 'headers_unproven', ...said }
   switch (code) {
     case 'INVALID_CREDENTIALS':

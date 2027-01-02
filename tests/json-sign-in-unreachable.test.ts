@@ -7,8 +7,11 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
+import { eq } from 'drizzle-orm'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
+import { projects } from '../src/server/storage/schema.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -16,8 +19,6 @@ import { personaBrokerLab } from './helpers/persona-broker-lab.ts'
 import { expiredAt } from './helpers/refresh-trigger.ts'
 import { dnsError, systemDns } from './helpers/system-dns.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { eq } from 'drizzle-orm'
-import { projects } from '../src/server/storage/schema.ts'
 
 /** The pool's first pause after a renewal that failed. */
 const PAUSE_MS = 2_000
@@ -155,4 +156,85 @@ test('control: an app that refuses the sign-in three times closes the account', 
   assert.equal(await run.renew(), 'circuit-open')
   run.later(60_000)
   assert.equal(await run.renew(), 'refreshed')
+})
+
+/** Each leaves open whether the app had the request. */
+const CUT_OFF = {
+  'hangs up': hangsUp,
+  'does not answer in time': neverAnswers,
+  'stops in the middle of its answer': stopsInTheBody,
+}
+
+for (const [how, answer] of Object.entries(CUT_OFF)) {
+  test(`a renewal at an app that ${how} may have used up its token: the sign-in follows at once`, async t => {
+    const app = await jsonApp(t)
+    const run = await signedInRun(t, `http://127.0.0.1:${app.port}`)
+    app.routes['/refresh'] = answer
+    assert.equal(await run.renew(), 'refreshed')
+    assert.deepEqual(app.asked, ['/login', '/refresh', '/login'])
+    assert.equal(run.said().length, 1)
+  })
+
+  test(`a sign-in at an app that ${how} closes no account`, async t => {
+    const app = await jsonApp(t)
+    const run = await signedInRun(t, `http://127.0.0.1:${app.port}`)
+    Object.assign(app.routes, { '/refresh': answer, '/login': answer })
+    await failsAndPauses(run, 4)
+    assert.equal(run.said().length, 1, run.said().join('\n'))
+    Object.assign(app.routes, { '/refresh': app.signsIn, '/login': app.signsIn })
+    assert.equal(await run.renew(), 'refreshed')
+  })
+}
+
+test('the server that renews sessions is down and the one that signs in is not: the sign-in renews', async t => {
+  const [app, tokens] = [await jsonApp(t), await jsonApp(t)]
+  const [origin, other] = [`http://127.0.0.1:${app.port}`, `http://127.0.0.1:${tokens.port}`]
+  const run = await signedInRun(t, origin, {
+    allowlist: [origin, other],
+    refreshUrl: `${other}/refresh`,
+  })
+  await tokens.goAway()
+  assert.equal(await run.renew(), 'refreshed')
+  assert.deepEqual([app.asked, tokens.asked], [['/login', '/login'], []])
+})
+
+test('an answer that Kovo cannot read is an answer: it counts against the account as ever', async t => {
+  const app = await jsonApp(t)
+  const run = await signedInRun(t, `http://127.0.0.1:${app.port}`)
+  const garbled: Answer = (_req, res) =>
+    void res.writeHead(200, { 'content-encoding': 'gzip' }).end('this is no gzip')
+  Object.assign(app.routes, { '/refresh': garbled, '/login': garbled })
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(await run.renew(), 'failed')
+    run.later(10_000)
+  }
+  assert.equal(await run.renew(), 'circuit-open')
+})
+
+test('a replay that gets no answer ends the sign-in, whichever it is: it is no refusal and no control', async t => {
+  const app = await jsonApp(t)
+  const token = 'Zk4vQ9sLw2Xn7Rb1Tq8Yd5Hc3Jf6Mg0P'
+  // The app needs the token; the cookie is no session, and no answer may make it one.
+  app.routes['/login'] = (_req, res) =>
+    void res
+      .writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'locale=en; Path=/' })
+      .end(JSON.stringify({ session: token }))
+  let [replays, lost] = [0, Infinity]
+  app.routes['/me'] = (req, res) => {
+    replays += 1
+    if (replays === lost) return hangsUp(req, res)
+    return json(req.headers.authorization === `Bearer ${token}` ? 200 : 401, {})(req, res)
+  }
+  const run = await signedInRun(t, `http://127.0.0.1:${app.port}`, {
+    ...{ tokenJsonPath: undefined, refreshUrl: undefined, verifyPath: '/me' },
+  })
+  const all = replays
+  assert.ok(all >= 4, 'a baseline, the token, and a made-up one before and after it')
+  for (lost = 1; lost <= all; lost += 1) {
+    replays = 0
+    const ended = await run.signIn()
+    assert.ok(isErr(ended), `replay ${lost} of ${all}`)
+    assert.equal(ended.error.kind, 'unreachable')
+    assert.equal(replays, lost, 'nothing is asked after it')
+  }
 })

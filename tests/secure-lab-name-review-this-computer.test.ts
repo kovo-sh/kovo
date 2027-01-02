@@ -13,7 +13,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setImmediate as turn } from 'node:timers/promises'
-import { ok } from '../src/server/core/fx/result.ts'
 import { CredentialTransport } from '../src/server/boundary/auth/credential-transport.ts'
 import {
   defaultResolveHost,
@@ -175,11 +174,10 @@ describe('a password', () => {
     const scope = { allowlist: [app.at(WEB)], plaintext: 'local_lab' } as const
     for (const answer of THIS_COMPUTER) {
       names.says(WEB, answer)
-      await assert.rejects(
-        passwords().assertCredentialTarget(app.at(WEB), scope, 'Login URL'),
-        NOT_RUNNING,
-        answer.join(),
-      )
+      const target = await passwords().assertCredentialTarget(app.at(WEB), scope, 'Login URL')
+      assert.ok(isErr(target), answer.join())
+      assert.equal(target.error.kind, 'not_connected')
+      assert.match(target.error.message, NOT_RUNNING, answer.join())
     }
     assert.deepEqual(app.came, [])
   })
@@ -189,7 +187,9 @@ describe('a password', () => {
     nameService(t).says(WEB, ['93.184.216.34'])
     const origin = `http://${WEB}:3000`
     const scope = { allowlist: [origin], plaintext: 'local_lab' } as const
-    await assert.rejects(passwords().assertCredentialTarget(origin, scope, 'Login URL'))
+    const target = await passwords().assertCredentialTarget(origin, scope, 'Login URL')
+    assert.ok(isErr(target))
+    assert.equal(target.error.kind, 'refused_by_policy')
   })
 })
 
