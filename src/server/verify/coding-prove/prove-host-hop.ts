@@ -36,6 +36,8 @@ export type WriteAcceptance =
         | { readonly kind: 'transport_error' }
         /** The conversation ended with planned client frames never sent (no `connection_ack`, or past the frame budget). */
         | { readonly kind: 'frames_unsent' }
+        /** One client frame of a page's own socket, which is still open: the app may yet refuse it in-band. */
+        | { readonly kind: 'page_socket_open' }
     }
   | { readonly kind: 'ws_conversation' }
 

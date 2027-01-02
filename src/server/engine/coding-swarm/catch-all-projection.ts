@@ -26,9 +26,19 @@ export const is2xx = (status: number): boolean => status >= 200 && status < 300
 /** The refusals that show an operation is there: of the sender (`401` / `403`), its input (`400` / `422`) or the method. */
 const REFUSED_THERE: ReadonlySet<number> = new Set([400, 401, 403, 405, 422])
 
-/** Whether an answer of this run shows a route there: `2xx` (a GraphQL refusal included), a redirect or a refusal. */
+/** The answer of an opened WebSocket (RFC 6455 section 4.2.2): the upgrade alone shows the route, whatever its frames say. */
+const SWITCHING_PROTOCOLS = 101
+
+/**
+ * Whether an answer of this run shows a route there: `2xx` (a GraphQL refusal included), an accepted WebSocket upgrade, a
+ * redirect or a refusal.
+ */
 export const showsRoute = ({ phase, status }: SurfaceAnswer): boolean =>
-  phase !== 'prior_run' && (is2xx(status) || isRedirect(status) || REFUSED_THERE.has(status))
+  phase !== 'prior_run' &&
+  (is2xx(status) ||
+    status === SWITCHING_PROTOCOLS ||
+    isRedirect(status) ||
+    REFUSED_THERE.has(status))
 
 /** Whether a verdict of this run settled something there; one left open may rest on a `5xx`, so it shows no route. */
 function isSettled({ phase, verdict }: SurfaceProof): boolean {

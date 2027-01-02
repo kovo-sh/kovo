@@ -270,13 +270,17 @@ export type NonceBreachSender =
   | { readonly kind: 'unattributed' }
   | { readonly kind: 'page'; readonly persona: string; readonly documentRef: string | null }
 
-/** A sink nonce a page put on the wire with no round exchange to show for it. */
+/** A sink nonce a page put on the wire outside any write a verdict could cite. */
 export interface NonceBreach {
   readonly handle: string
   readonly sender: NonceBreachSender
   /** Host clock no later than the send, never the answer's: a hop sent before an instant is never stamped after it. */
   readonly sentAtMs: number
-  readonly reason: 'unrecorded_nonce_release' | 'uncommitted_hop_carried_nonce'
+  readonly reason:
+    | 'unrecorded_nonce_release'
+    | 'uncommitted_hop_carried_nonce'
+    /** A page socket frame on the round ledger: a second way the nonce reached the app, beside the cited write. */
+    | 'recorded_frame_carried_nonce'
 }
 
 /** Where every sink nonce of the round went. */

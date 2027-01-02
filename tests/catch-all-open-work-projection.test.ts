@@ -189,3 +189,18 @@ it('tells a catch-all with a literal prefix from any other template', () => {
   for (const template of ['/', '/*', '/*path', '/:id/*path', '/dav', '/dav/:id', '/dav/*path/meta'])
     assert.equal(isMatchableCatchAllTemplate(template), false, template)
 })
+
+describe('a declared WebSocket catch-all', () => {
+  it('leaves the lists once a concrete socket beneath it opened, and stays while none did', () => {
+    const app = appDeclaring('WS /live/*path')
+    const hides = () => {
+      const records = app.records()
+      const { hides } = catchAllProjectionOf(records)
+      return records.filter(hides).map(o => o.identity.operation.template)
+    }
+    app.send('WS /live/a', 404)
+    assert.deepEqual(hides(), [])
+    app.send('WS /live/a', 101)
+    assert.deepEqual(hides(), ['/live/*'])
+  })
+})

@@ -95,6 +95,8 @@ export interface RequestMutationClassification {
 export interface PlannedWsMessages {
   readonly universe: EgressUniverse
   readonly texts: readonly string[]
+  /** A host hook may answer what the target sends with further messages, each judged as it is sent. */
+  readonly interactive: boolean
 }
 
 export interface AdmissionRequest {

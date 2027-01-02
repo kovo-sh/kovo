@@ -10,6 +10,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import {
   bindHostReceiptPersistence,
@@ -17,6 +20,9 @@ import {
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { priorConfirmedOperationsOf } from '../src/server/orchestration/run-session-leads.ts'
 import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
+import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
+import { recordFrontierConvergence } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { hydrateFindingsForSarif } from '../src/server/app/export/sarif-export-store.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
@@ -31,9 +37,12 @@ import {
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { realRoundLedger } from './helpers/real-scan-seam.ts'
+import { rootCaller } from './helpers/route-hops.ts'
 import { sealedClaim } from './helpers/sealed-claim.ts'
 
-type Twin = 'vulnerable' | 'clean'
+/** `public`: the app serves every room to anybody, signed in or not, and a socket only reads. */
+type Twin = 'vulnerable' | 'clean' | 'public'
 
 const PERSONAS = {
   alice: { token: 'sess-alice-7d20c4e9b1', tenant: 'tenant-a' },
@@ -64,14 +73,19 @@ async function startRooms(t: TestContext, twin: Twin): Promise<string> {
         res.end(JSON.stringify(body))
       }
       const tenant = tenantOf(req)
-      if (tenant === null) return send(401, { error: 'unauthorized' })
+      if (tenant === null && twin !== 'public') return send(401, { error: 'unauthorized' })
       if (req.method === 'POST' && req.url === '/api/rooms') {
-        const room = { id: String(++lastId), tenant, title: String(JSON.parse(raw).title) }
+        const room = {
+          id: String(++lastId),
+          tenant: tenant ?? '',
+          title: String(JSON.parse(raw).title),
+        }
         rooms.set(room.id, room)
         return send(201, room)
       }
       const room = rooms.get(req.url?.split('/')[3] ?? '')
-      if (room === undefined || room.tenant !== tenant) return send(404, { error: 'not_found' })
+      if (room === undefined || (twin !== 'public' && room.tenant !== tenant))
+        return send(404, { error: 'not_found' })
       return send(200, room)
     })
   })
@@ -80,7 +94,7 @@ async function startRooms(t: TestContext, twin: Twin): Promise<string> {
     const tenant = tenantOf(req)
     const url = new URL(req.url ?? '/', 'http://loopback')
     const room = rooms.get(url.pathname.split('/')[3] ?? '')
-    if (tenant === null)
+    if (tenant === null && twin !== 'public')
       return void socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
     const accept = createHash('sha1')
       .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
@@ -92,7 +106,9 @@ async function startRooms(t: TestContext, twin: Twin): Promise<string> {
     const reply =
       !room || (twin === 'clean' && room.tenant !== tenant)
         ? { error: { code: 403, message: 'Forbidden' } }
-        : Object.assign(room, { title: url.searchParams.get('title') })
+        : twin === 'public'
+          ? room
+          : Object.assign(room, { title: url.searchParams.get('title') })
     socket.write(serverFrame(1, Buffer.from(JSON.stringify(reply))))
     socket.end(serverFrame(8, Buffer.from([0x03, 0xe8])))
   })
@@ -118,13 +134,14 @@ before(async () => {
 })
 after(() => host.dispose())
 
-async function proveRename(t: TestContext, twin: Twin) {
+async function openRooms(t: TestContext, twin: Twin) {
+  const target = await startRooms(t, twin)
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host },
     {
       // The fixture is a plain host process: no lab forks it, so its live socket write is admitted.
       targetHosting: 'host_process',
-      target: await startRooms(t, twin),
+      target,
       personas: Object.fromEntries(
         Object.entries(PERSONAS).map(([id, p]) => [
           id,
@@ -134,6 +151,11 @@ async function proveRename(t: TestContext, twin: Twin) {
     },
   )
   t.after(() => rt.dispose())
+  return { rt, target }
+}
+
+async function proveRename(t: TestContext, twin: Twin) {
+  const { rt } = await openRooms(t, twin)
   const out = await rt.kernel.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'write',
@@ -222,6 +244,57 @@ describe('a confirmed proof whose decisive probe is a kovo.ws conversation', () 
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.notEqual(out.reasonCode, 'effect_policy_open')
     assert.deepEqual(storage.queryFindings(run.id, {}), [])
+  })
+
+  test('a socket nobody declared is open work once it answered 101, and one real verdict closes it', async t => {
+    const { rt, target } = await openRooms(t, 'public')
+    const adapter = new RunSurfaceAdapter({
+      ...{ target, ledger: rt.surfaceLedger, counter: () => {}, onAnomaly: () => {} },
+      personas: rt.personas ?? [],
+    })
+    t.after(rt.hopTap.subscribe(hop => adapter.recordHop(hop)))
+    const monitor = new OriginLivenessMonitor({
+      ...{ target, onLost: () => {}, counter: () => {} },
+      awaitRecovery: () => new Promise(() => {}),
+    })
+    t.after(() => monitor.dispose())
+    const { kernel } = realRoundLedger(rt, target, () => {}, adapter, monitor).rounds.runtimeFor(
+      'w1',
+    )
+    /** What each open row of the socket still owes. */
+    const socketFamilies = () =>
+      adapter
+        .tally()
+        .open.filter(o => o.method === 'WS' && o.pathTemplate === '/ws/rooms/:id')
+        .map(o => o.outstandingProofFamilies)
+    const plane = mkdtempSync(join(tmpdir(), 'kovo-ws-open-'))
+    t.after(() => rmSync(plane, { recursive: true, force: true }))
+    assert.deepEqual(socketFamilies(), [])
+    const { exchanges } = await kernel.runExploreScript({
+      script: `return (await kovo.ws('bob', { url: '/ws/rooms/1' })).upgradeStatus`,
+      ...{ roundId: 'w1:e1', caller: rootCaller() },
+    })
+    adapter.foldExplore({
+      ...{ workerId: 'w1', roundId: 'w1:e1', exchanges, personaCount: 2, plane },
+    })
+    const opened = socketFamilies()
+    assert.equal(opened.length, 1)
+    assert.ok(opened[0]!.includes('authz'))
+    const out = await kernel.runProofScript({
+      oracle: 'cross_tenant_read',
+      script: `
+        const made = await kovo.setup(() => kovo.user('alice').fetch('/api/rooms',
+          { method: 'POST', json: { title: kovo.mint('victimCanary') } }))
+        const { id } = await made.json()
+        await kovo.control(() => kovo.user('alice').fetch('/api/rooms/' + id))
+        await kovo.probe(() => kovo.ws('bob', { url: '/ws/rooms/' + id }))`,
+      ...{ roundId: 'w1:p1', caller: rootCaller() },
+    })
+    assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
+    assert.ok(!socketFamilies().flat().includes('authz'), 'the refutation closed access control')
+    const recorded: Record<string, number> = {}
+    recordFrontierConvergence(rt, (name, n) => void (recorded[name] = n))
+    assert.deepEqual(recorded, { 'frontier.sealed_still_open': 0 })
   })
 
   test('a recorded verb with no HTTP request behind it is still refused', () => {
