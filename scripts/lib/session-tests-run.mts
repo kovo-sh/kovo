@@ -554,10 +554,14 @@ export async function runTestFiles(
       ? ['--test-isolation=none', '--test-reporter=tap', `--test-reporter-destination=${tap}`]
       : ['--test-reporter=spec']
     const cwd = fault?.tree ?? root
-    const child = spawn(process.execPath, [...noForcedWrites(cwd, [file]), '--test', ...report, file], {
-      ...{ cwd, env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const child = spawn(
+      process.execPath,
+      [...noForcedWrites(cwd, [file]), '--test', ...report, file],
+      {
+        ...{ cwd, env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
     children.add(child)
     const chunks: Buffer[] = []
     child.stdout.on('data', (c: Buffer) => chunks.push(c))
