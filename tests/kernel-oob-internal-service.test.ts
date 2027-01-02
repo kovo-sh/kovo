@@ -159,7 +159,7 @@ describe('oob_custody internal tier edge guards (@kernel)', () => {
     const unechoed = { ...input, boundary: quiet }
     const cohostedVerdict = causalOobVerdict(controlFirst(unechoed))
     assert.equal(cohostedVerdict.confirmed, false)
-    assert.equal(cohostedVerdict.reasonCode, 'oob_internal_control_overlap')
+    assert.equal(cohostedVerdict.reasonCode, 'oob_internal_address_class_unattested')
     const disjoint = {
       ...unechoed,
       boundary: {
