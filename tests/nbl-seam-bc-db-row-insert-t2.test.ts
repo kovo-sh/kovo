@@ -19,6 +19,10 @@ import {
   admissibleLiveEffectOf,
   thinWireEffectOf,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import {
+  responseLeavesOf,
+  stateLeavesOf,
+} from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -338,6 +342,49 @@ describe('a round that refused no sibling route', () => {
   it('TP: a later refusal shows a stranger nothing; CLEAN: unless it names the row', () => {
     assert.deepEqual(readingsOf(lateFeed(refusal('not now').responseBody)), SEEN)
     assert.deepEqual(readingsOf(lateFeed(refusal(`${rowIdOf()} is locked`).responseBody)), UNSEEN)
+  })
+
+  describe('a GraphQL answer with errors and no data, sent to a stranger', () => {
+    const nested = (leaf: unknown): unknown =>
+      Array.from({ length: 20 }).reduce((inner: unknown) => ({ inner }), leaf)
+    const shapes: Readonly<Record<string, (message: string) => readonly unknown[]>> = {
+      'more nodes than the host walks': message => [
+        ...Array.from({ length: 5000 }, () => ({ message: 'busy' })),
+        { message },
+      ],
+      'deeper than the host walks': message => [
+        { message: 'busy', extensions: { cause: nested(message) } },
+      ],
+    }
+    const graphqlAnswer = (errors: readonly unknown[], when: 'before' | 'after') => {
+      const orders = sealed.facts.flatMap(f => [f.sentOrder ?? 0, f.doneOrder ?? 0])
+      const { endOrder } = createOf(sealed).create.bracket.s4Persist.span
+      const first = Math.min(...orders)
+      const at = when === 'before' ? first - 2 : Math.max(endOrder, ...orders) + 1
+      const snapshot = withStranger({
+        ...{ method: 'POST', path: '/graphql', requestBody: { query: '{ feed { id } }' } },
+        ...{ status: 200, responseBody: JSON.stringify({ data: null, errors }) },
+        ...{ sentOrder: at, doneOrder: at + 1 },
+      })
+      const stranger = snapshot.facts.at(-1)!
+      assert.equal(stateLeavesOf(stranger).kind, 'no_state')
+      return { snapshot, leaves: responseLeavesOf(stranger).kind }
+    }
+
+    for (const [name, errorsOf] of Object.entries(shapes))
+      it(`${name}: CLEAN after the probe, TP before it`, () => {
+        const late = graphqlAnswer(errorsOf(`${rowIdOf()} is locked`), 'after')
+        assert.equal(late.leaves, 'truncated')
+        assert.deepEqual(readingsOf(late.snapshot), UNSEEN)
+        const early = graphqlAnswer(errorsOf('not now'), 'before')
+        assert.equal(early.leaves, 'truncated')
+        assert.deepEqual(readingsOf(early.snapshot), SEEN)
+      })
+
+    it('TP: a later one read to its end that does not name the row changes nothing', () => {
+      for (const errors of [[{ message: 'not now' }], [{}]])
+        assert.deepEqual(readingsOf(graphqlAnswer(errors, 'after').snapshot), SEEN)
+    })
   })
 
   it('CLEAN: an upload held for review leaves only its activity note, never the created resource', async t => {
