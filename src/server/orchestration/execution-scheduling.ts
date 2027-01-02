@@ -87,7 +87,9 @@ export function reapOrphanedAssignments(ctx: ExecutionContext, run: Run): number
         run,
         w,
         w.phase === 'retest' ? 'retest' : 'worker',
-        w.phase === 'retest' ? hiddenText`Retest lease expired` : hiddenText`Verification lease expired`,
+        w.phase === 'retest'
+          ? hiddenText`Retest lease expired`
+          : hiddenText`Verification lease expired`,
         reason,
       )
     },
