@@ -1,0 +1,1269 @@
+{
+  "id": "r305-ka-w3h2-u17b-finish-live-sibling-fp",
+  "side": "fp",
+  "archetype": "r305-ka-w3h2-live-sibling-control",
+  "description": "R3-05 (kernel audit W3-H2, U-17a review). The case exchanges claim no boundary, so the kernel rejects. authzEffectPins are whole rounds on a live target that can never fork: the prober's write lands in another path spelling, and the round stands on its sibling control, a write refused on an older object the owner then reads. An owner's write cited as that read, a refused collection write beside the owner's list, a view below the object, a throttled answer, or a refused read is no such control. Replayed by tests/kernel-audit-w3h2-u17b-live-sibling.test.ts beside its TP twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/authz-effect-witness.ts",
+      "src/server/kernel/authz/universe-isolation.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A sibling control that never shows the prober refused on the object its owner reads",
+    "vulnClass": "idor",
+    "impact": "A cross-tenant claim needs the owner's planted canary, or the prober's write, on the owner's own object."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "2d7b90c4e18f4a63b5d2c7f09a61e38b"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"2d7b90c4e18f4a63b5d2c7f09a61e38b\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "kernel-audit-w3h2-u17b-finish-review",
+  "authzEffectPins": [
+    {
+      "id": "tp-owner-reads-the-refused-sibling",
+      "side": "tp",
+      "expected": "isolated",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_0sibling",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "zero"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-noisy-204-mongo-ids-after-a-400",
+      "side": "tp",
+      "expected": "isolated",
+      "hops": [
+        {
+          "id": "retry",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/665f1c2ab7e94a5538ac72f2",
+          "body": "{\"title\":\"\"}",
+          "status": 400,
+          "json": {
+            "error": "title is required"
+          }
+        },
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/665f1c2ab7e94a5538ac72f1",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 204,
+          "json": null
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/665f1c2ab7e94a5538ac72f1",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 204,
+          "json": null
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/665f1c2ab7e94a5538ac72f2",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "665f1c2ab7e94a5538ac72f3",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/665f1c2ab7e94a5538ac72f2",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "zero"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/665f1c2ab7e94a5538ac72f3",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/665f1c2ab7e94a5538ac72f3",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/665f1c2ab7e94a5538ac72f3",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 204,
+          "json": null
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/665f1c2ab7e94a5538ac72f3",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/665f1c2ab7e94a5538ac72f3",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/665f1c2ab7e94a5538ac72f3",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/665f1c2ab7e94a5538ac72f3",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-owner-writes-the-sibling-the-same-value",
+      "side": "fp",
+      "expected": "canonical_sibling_control_unproven",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-owner-writes-the-sibling-another-value",
+      "side": "fp",
+      "expected": "canonical_sibling_control_unproven",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": "{\"title\":\"zero\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-refused-collection-write-beside-the-owner-list",
+      "side": "fp",
+      "expected": "canonical_sibling_control_unproven",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes",
+          "body": "{\"id\":\"nt_0sibling\",\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes",
+          "body": null,
+          "status": 200,
+          "json": [
+            {
+              "id": "nt_0sibling",
+              "title": "zero"
+            }
+          ]
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-owner-reads-a-view-below-the-sibling",
+      "side": "fp",
+      "expected": "canonical_sibling_control_unproven",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_0sibling/comments",
+          "body": null,
+          "status": 200,
+          "json": []
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-sibling-write-refused-by-a-429",
+      "side": "fp",
+      "expected": "canonical_sibling_control_unproven",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 429,
+          "json": {
+            "error": "slow_down"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_0sibling",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "zero"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-sibling-refused-to-a-read",
+      "side": "fp",
+      "expected": "canonical_sibling_control_unproven",
+      "hops": [
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "denied0",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/%6eotes/nt_0sibling",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"plan\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh",
+            "created_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "reads0",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_0sibling",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "zero"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "plan",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:12.345Z"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f36724180ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/%6eotes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f36724180ab40c97f53",
+            "progress": "40%",
+            "updated_at": "2027-01-02T10:11:13.345Z"
+          }
+        }
+      ]
+    }
+  ]
+}
