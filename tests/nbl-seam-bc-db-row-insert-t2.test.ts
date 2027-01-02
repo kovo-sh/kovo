@@ -195,7 +195,8 @@ describe('a round that refused no sibling route', () => {
     assert.equal(out.confirmed, false, debug)
     assert.equal(count('confirmed'), 0, debug)
     assert.equal(count('unarmed.db_insert_sibling_guard_missing'), 1, debug)
-    assert.equal(count('vetoed.arm_uncited'), 1, debug)
+    assert.equal(count('no_sibling_guard_captured'), 1, debug)
+    assert.equal(count('vetoed.arm_uncited'), 0, debug)
     assert.equal(count('read.complete'), 7, debug)
     assert.equal(capsules.length, 1, debug)
     sealed = capsules[0]!

@@ -22,6 +22,7 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
+import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../src/server/run-safety-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
@@ -65,6 +66,8 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
   const HOP_STEP_MS = 1_000
   let clockMs = Date.now()
   const nowMs = (): number => (clockMs += 1)
+  /** The collector's clock: each capture reads the broker as after the drain's wait for the kernel's full grace. */
+  const drainedMs = (): number => (clockMs += OOB_CUSTODY_GRACE_DEFAULT_MS)
 
   /** Server-side GET of the submitted URL: `follow` follows redirects, `no_follow` refuses them, `clean` never fetches. */
   async function webhookFetch(url: string): Promise<void> {
@@ -156,7 +159,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, drainedMs),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: REDIRECT_SCRIPT })
     const tiers = factLog
@@ -239,7 +242,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
     const { outcome, tiers, requestText, sentinels } = await prove('oob-3xx-follow', 'follow')
     // A by-design fetcher follows the 3xx as readily as it fetches the private URL directly; until the host records a
     // refused direct-internal twin the co-hosted redirect tier stays unproven.
-    // P2-2B-5: the causal tier refuses the internal receipt inside the control-first watch before any redirect gate.
+    // P2-2B-5: the causal tier refuses the served 302 inside the control-first watch before any redirect gate.
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'oob_internal_control_overlap')
     assert.deepEqual(tiers, [])

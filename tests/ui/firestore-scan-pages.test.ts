@@ -433,6 +433,7 @@ test("a frame of another site gets nothing, and a stored script runs in the app'
         ...{ attestationNonce: nonce, signal: AbortSignal.timeout(30_000) },
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
       })
     ).c8Attested
   assert.deepEqual([await seen('ada'), await seen('bob')], [true, false])

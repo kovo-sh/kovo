@@ -38,6 +38,8 @@ Tools (arguments are JSON objects):
 - run_step({ step }): execute ONE recipe step on the exploratory stack. step.kind is ext_mock | http | container_exec |
   browser | assert with the seed-recipe step fields and a fresh unique id. Completed steps are recorded by id; drifted
   steps are not. Requires a draft with at least one persona.
+  An ext_mock oidc step that captures /unverifiedEmail/<as>/<emailOf>/consentTicket gets a one-time login_hint for which
+  the IdP signs persona <as> in with a fresh sub, <emailOf>'s address and email_verified: false.
 - declare_need({ reason, fileLine, unblockAction }): a prerequisite that genuinely cannot be automated.
   fileLine is <path relative to the source root>:<line> and must exist.
 - propose_recipe({ stepIds }): compile the draft plus the recorded steps (in the given order) and submit it to the

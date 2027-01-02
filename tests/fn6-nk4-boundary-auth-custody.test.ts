@@ -54,6 +54,7 @@ import {
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { Store } from '../src/server/store.ts'
+import { ok } from '../src/server/core/fx/result.ts'
 import {
   egressVerdict,
   interactivePolicy,
@@ -509,11 +510,10 @@ async function settleByHand(
     origins: { verifyOrigin: APP, capturedAppOrigins: [APP], capturedIdpOrigins: [] },
     deps: {
       timeoutMs: 5_000,
-      assertCredentialTarget: async raw => ({
-        ...{ url: new URL(raw), addresses: [], exactAllowlisted: true, labOrigin: false },
-      }),
+      assertCredentialTarget: async raw =>
+        ok({ url: new URL(raw), addresses: [], exactAllowlisted: true, labOrigin: false }),
       credentialFetch: async (_url, init) =>
-        new Response('', { status: isMember(new Headers(init.headers)) ? 200 : 401 }),
+        ok(new Response('', { status: isMember(new Headers(init.headers)) ? 200 : 401 })),
     },
   })
 }

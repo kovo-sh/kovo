@@ -1,12 +1,14 @@
 /**
- * RECALL-UNLOCK S1: a shared explore/recon hop's destructive write refused before the wire
- * (`shared_recon_destructive_refused`) becomes one open row of the run's `RefusedWriteFrontier` (the Root's
+ * RECALL-UNLOCK S1: a write the host refused before the wire (`PreWireWriteRefusal`: a shared explore hop's destructive
+ * write, or a hop a forkable live target may not take) becomes one open row of the run's `RefusedWriteFrontier` (the Root's
  * `refused_writes`) instead of dying inside the worker's script. The frontier is its only record: no board lead repeats it.
- * Raw method + route shape only (no verdict, no gate). Also the host's fork fact (`forkFactOf`).
+ * Raw method, route shape and reason only (no verdict, no gate). Also the host's fork fact (`forkFactOf`).
  */
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
 import type {
+  PreWireWriteRefusal,
   ProofScriptTimelineExchange,
   RefusedWriteForkFact,
   RefusedWriteSink,
@@ -19,36 +21,42 @@ import {
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 
-/** One refused shared-explore write no isolated round has sent since. */
+/** One refused write no isolated round has sent since. */
 export interface RefusedWriteRow {
+  /** `WS`: a WebSocket message; `CONNECT`: a tunnel the host cannot read. */
   readonly method: string
-  /** Its route shape (every object id `{id}`). */
+  /** Its route shape (every object id `{id}`); a tunnel's `host:port`. */
   readonly pathTemplate: string
+  /** Why the host first refused it. */
+  readonly refusal: PreWireWriteRefusal
 }
 
 /**
  * W3-2: the run's open refused writes (the Root's `refused_writes`). Each distinct refused `METHOD /routeShape` stays
  * open until an isolated prove round (`kovo-run --prove` or `kovo.fork()` on a forkable universe: never an explore hop)
- * records a host-sent hop with that exact method on that exact route shape.
+ * records a host-sent hop with that exact method on that exact route shape. No round records a tunnel, so a refused one
+ * stays open.
  */
 export class RefusedWriteFrontier {
   private readonly open = new Map<string, RefusedWriteRow>()
   private readonly sent = new Set<string>()
 
   /** Register one refusal (deduplicated; an op an isolated round already sent is never reopened). */
-  register(method: string, routeShape: string): void {
+  register(method: string, routeShape: string, refusal: PreWireWriteRefusal): void {
     const m = canonicalMethod(method)
     const op = `${m} ${routeShape}`
     if (this.sent.has(op) || this.open.has(op)) return
-    this.open.set(op, { method: m, pathTemplate: routeShape })
+    this.open.set(op, { method: m, pathTemplate: routeShape, refusal })
   }
 
   /** One settled isolated prove round's host-recorded hops: a method-exact hop on a refused shape retires it. */
   settleProveHops(hops: readonly ProofScriptTimelineExchange[]): void {
     for (const h of hops) {
       if (h.wireRoute === null) continue
-      const op = `${canonicalMethod(h.method)} ${normalizeRouteShape(h.wireRoute)}`
-      this.sent.add(op)
+      const method = canonicalMethod(h.method)
+      const op = `${method} ${normalizeRouteShape(h.wireRoute)}`
+      // One socket path carries every message of an app: an earlier conversation there never hides a later refused one.
+      if (method !== WS_EXCHANGE_METHOD) this.sent.add(op)
       this.open.delete(op)
     }
   }
@@ -125,8 +133,8 @@ export function refusedWriteLeadSink(
   counter: (name: string) => void,
 ): RefusedWriteSink {
   return {
-    refusedWrite(method, routeShape) {
-      frontier.register(method, routeShape)
+    refusedWrite(method, routeShape, _fork, refusal) {
+      frontier.register(method, routeShape, refusal)
       counter('board.refused_write_registered')
     },
   }

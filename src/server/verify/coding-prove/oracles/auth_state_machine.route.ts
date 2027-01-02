@@ -18,7 +18,9 @@ export const spec: RouteRow = {
     "identity_binding (mode identity_binding): after victim b's kovo.mint('victimCanary') write, " +
     "attacker a's `baseline` self-read lacks the canary, a's `probe` binding step names its target on the " +
     "wire, and a's same selector-free `afterRead` self-read now returns it; a canary the self-reading persona " +
-    'minted itself (an owner resetting their own account) is never an identity binding.',
+    'minted itself (an owner resetting their own account) is never an identity binding. ' +
+    "An SSO / OIDC callback is such a binding step when it links a's own IdP sign-in to b's account by an email the " +
+    'IdP marked `email_verified: false`; linking by a verified email is legitimate and is refused.',
   modes: [
     ...(
       [

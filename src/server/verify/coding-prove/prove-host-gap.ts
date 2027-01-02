@@ -10,13 +10,9 @@
  */
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { kisCanariesOfLedger, kisFactOf } from '../replay/kernel-input-snapshot.ts'
-import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { spelledDeclarableQueryOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
-import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { assertNever } from '../../run-status.ts'
-import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
-import { unadjudicated } from './prove-round-probe.ts'
 import { captureHostGapSnapshot, type RejectedRoundGap } from '../replay/kis-host-gap-capsule.ts'
 import { MISSING_AUTHENTICATION_PIVOT_CODE } from '../leads/reject-codes/missing-authentication.ts'
 import { RBAC_PIVOT_CODES } from '../leads/reject-codes/rbac.ts'
@@ -31,12 +27,12 @@ import {
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
 import { withoutCandidateReasons } from './choreography/universal-set.ts'
-import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT } from './prove-oracle-routing.ts'
 import { type ClaimIntake, rejectionCustodyOf } from './prove-rejection-fold.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
-import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
+import { createsOfProbedObject } from './prove-created-object.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
 import type { SettledClaim } from './prove-confirmed-claims.ts'
 import {
@@ -51,7 +47,6 @@ import {
   isHttp2xx,
   isReadOperationRequest,
   protocolOpOf,
-  requestTargetsOf,
 } from './prove-request-targets.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
@@ -69,12 +64,7 @@ import {
   crossSiteRedirectProbeOf,
   type CrossSiteRedirect,
 } from '../replay/kis-cross-site-redirect-codec.ts'
-import {
-  recordedClaimsOf,
-  recordedWireOf,
-  type GapHop,
-  type GapWire,
-} from './prove-recorded-wire.ts'
+import { recordedClaimsOf, recordedWireOf } from './prove-recorded-wire.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { roundClaimOf } from './prove-round-claim.ts'
 import { withProbeMint } from './prove-probe-mint-custody.ts'
@@ -117,36 +107,6 @@ function adjudicatedLaunderingReject(
   const path = inferPathTemplate(input, state)
   const rejection = rejectedSettlement(path, err.reasonCode, `${err.reasonCode}: ${err.message}`)
   return { ...rejection, failedStage: 'sandbox_api_misuse', errorClass: 'script_error' }
-}
-
-/**
- * A round that only drove the browser: each navigation's WireTap-sealed document load, read off the run fact log. `null`
- * when the probe navigation (the round's own probe rule) sealed no load there: a page-reported URL never stands in.
- */
-function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | null {
-  const navigations = state.browserAttestations.map(rec => ({
-    exchangeId: rec.navigationId,
-    load: sealedDocumentLoadOf(rec),
-    ...(rec.roleTag === null ? {} : { roleTag: rec.roleTag }),
-  }))
-  const probe = roundProbeOf(unadjudicated(navigations))?.load
-  if (probe == null) return null
-  const facts = priorRunGrantsOf(core, []).priorRunGrants
-  const sealed = new Map(facts.map(f => [f.exchangeId, f]))
-  if (!sealed.has(probe)) return null
-  const hops = navigations.flatMap(({ load, roleTag }): GapHop[] => {
-    const fact = load === null ? undefined : sealed.get(load)
-    if (fact === undefined) return []
-    const anonymous = isUnauthenticatedPersonaId(fact.actorPersona)
-    return [{ exchangeId: fact.exchangeId, anonymous, ...(roleTag ? { roleTag } : {}) }]
-  })
-  const own = new Set(hops.map(h => h.exchangeId))
-  return {
-    probe,
-    hops,
-    facts,
-    priorRunGrants: facts.flatMap(f => (own.has(f.exchangeId) ? [] : [f.exchangeId])),
-  }
 }
 
 /**
@@ -224,10 +184,7 @@ function hostGapOf(
 ): Omit<RejectedRoundGap, 'deliveries' | 'rejection'> | null {
   // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
   const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
-  const wire =
-    round.exchanges.length > 0
-      ? recordedWireOf(core, state, round)
-      : documentLoadWireOf(core, state)
+  const wire = recordedWireOf(core, state, round)
   if (wire === null) return null
   const called = rejectingOracleOf(input.oracle, result)
   const claimOf = (oracle: string) => roundClaimOf(state, input, oracle)
@@ -275,22 +232,7 @@ function createdProbedObject({ exchanges }: RoundState, probeId: string): boolea
   const at = exchanges.findIndex(e => e.exchangeId === probeId)
   const probe = exchanges[at]
   if (probe === undefined) return false
-  const addressed = new Set(requestTargetsOf(probe).filter(v => v !== ''))
-  return exchanges.slice(0, at).some(e => {
-    if (isReadOperationRequest(e)) return false
-    if (mintedLocationSegmentsOf(e).some(({ value }) => addressed.has(value))) return true
-    if (!isHttp2xx(e.status)) return false
-    const sent = new Set(requestTargetsOf(e))
-    let isNamed = false
-    // A walk past its ceiling before the value is seen keeps the settlement's own words.
-    walkJsonBounded(
-      e.responseJson,
-      leafVisitor(leaf => {
-        isNamed ||= addressed.has(String(leaf)) && !sent.has(String(leaf))
-      }),
-    )
-    return isNamed
-  })
+  return createsOfProbedObject(exchanges.slice(0, at), probe).length > 0
 }
 
 /** What the review still misses of the round (`null`: it admits the round, or read no capsule of it). */

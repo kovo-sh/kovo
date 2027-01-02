@@ -925,6 +925,7 @@ export async function startProcessContainerEngine(
   await listenDisposable(
     host,
     (req, res) => {
+      if (req.url === '/_ping') return void res.end('OK') // the server's own `/health` asks
       void bodyOf(req)
         .then(body => JSON.stringify(engine.serve(req.url ?? '', JSON.parse(body))))
         .then(

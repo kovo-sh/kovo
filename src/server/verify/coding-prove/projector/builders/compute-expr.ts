@@ -18,6 +18,7 @@ import {
   type HostEvalChallenge,
   type HostEvalDelivery,
 } from '../../prove-algebraic-eval-producer.ts'
+import { uploadedInputOf } from '../../prove-inert-upload.ts'
 import { nextMoveClause } from '../../causal/producer-kit.ts'
 import { settledKernelClass } from '../../prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
@@ -35,7 +36,7 @@ import {
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from '../../prove-stored-created-id-remap.ts'
-import type { RecordedStoredStep } from '../../prove-stored-render-replay.ts'
+import { reissuesRender, type RecordedStoredStep } from '../../prove-stored-render-replay.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
@@ -55,6 +56,8 @@ const TWIN_UNRESOLVED_HINT =
 const TWIN_PENDING_HINT =
   'The host re-sent the slot with a harmless value and its job was still pending when the settle budget ended, so ' +
   'nothing was judged. Retry when the queue is idle, reading the job through kovo.settle(read, { until })'
+/** The kernel's reason for a round that passed every control and showed no computed result. */
+const CHALLENGE_UNSOLVED = 'challenge_unsolved'
 /** The host found no single decoded request leaf holding both of challenge A's operands. */
 const SLOT_UNRESOLVED_HINT =
   'Send m.expr verbatim as ONE decoded request value (a whole path segment, query parameter, form field or JSON ' +
@@ -433,10 +436,18 @@ function settleTwinned(
     decidingExchangeId: requestOf(last.delivery).exchangeId,
     exchangeIds: round.ledger.map(a => a.exchangeId),
   }
-  return withRejectFacts(
+  const relay = withRejectFacts(
     relayCustodyOutcome(out, path, receipt, hint),
     slotVarianceOf(round, requestOf(control), requestOf(last.delivery)),
   )
+  if (relay.confirmed || out.reason !== CHALLENGE_UNSOLVED) return relay
+  // A retest reads this: the kernel says no result was shown, only the recorded answers say what was.
+  const benign = { literal: round.control.literal, delivery: control }
+  const results = state.mathChallenges.map(mc => mc.expected)
+  return {
+    ...relay,
+    mutatedInput: uploadedInputOf(round.slot, benign, challenges, results, state),
+  }
 }
 
 /** A stored step's render series: every read in order, and the settled (last) one. */
@@ -533,10 +544,3 @@ function renderSeriesAfter(
   }
   return out
 }
-
-/** `b` re-sends `a`'s render verbatim (same persona, method, script-authored URL and body). */
-const reissuesRender = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
-  a.actorPersona === b.actorPersona &&
-  a.method === b.method &&
-  a.rawRequestUrl === b.rawRequestUrl &&
-  a.rawRequestBody === b.rawRequestBody

@@ -21,6 +21,13 @@ type AddressContext = Pick<ExecutionContext, 'storage' | 'serverPlace'>
 /** The run may not send its requests now. The message is for the user, whole. */
 export class AddressRefusedError extends Error {
   override readonly name = 'AddressRefusedError'
+  /** The message, with the run's secrets hidden: show this one. */
+  readonly refusal: HiddenText
+
+  constructor(refusal: HiddenText) {
+    super(refusal)
+    this.refusal = refusal
+  }
 }
 
 /** A path a shell takes as one word. Any other is not named in a command. */

@@ -335,7 +335,7 @@ describe('session-jar lineage (pure)', () => {
     const silent = { ...setup, responseHeaders: { location: '/items/42' } }
     const out = [silent, ...reads({ responseHeaders: {} })]
     assert.equal(redirectCreatedSetupOf(out, mint), undefined)
-    const diag = missingOwnerCanaryDiagnostic(seed, out)
+    const diag = missingOwnerCanaryDiagnostic(seed, out, 'read')
     assert.equal(diag.reasonCode, 'setup_prg_readback_missing')
     assert.doesNotMatch(diag.hint, /2xx API\/REST\/AJAX/)
   })

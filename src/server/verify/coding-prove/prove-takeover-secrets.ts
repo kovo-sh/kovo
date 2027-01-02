@@ -5,6 +5,7 @@
  * whose replacement the target each refused before the probe; an issued password is the one value of a later sign-in that
  * the round first saw in the probe's own answer.
  */
+import { isErr } from '../../core/fx/result.ts'
 import { hasDuplicateJsonKey } from '../../core/ports/recorded-exchange.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
@@ -19,11 +20,7 @@ import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import { jsonStringSpelling } from './prove-handle-subst.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  tryParseJson,
-} from './support/json-leaves.ts'
+import { scalarLeaves, tryParseJson } from './support/json-leaves.ts'
 import { isWireRefusedWrite, wireAuthDenialOf } from './support/wire-reading.ts'
 
 /** The target refused `e`, by the wire alone: a throttled or timed-out answer refuses nobody. */
@@ -35,12 +32,9 @@ export const sameAddress = (a: RecordedProveExchange, b: RecordedProveExchange):
 
 /** The scalars of a JSON document by path; `null`: nested past the host's ceiling. */
 function jsonValuesOf(root: unknown): readonly (readonly [string, string])[] | null {
-  try {
-    return scalarLeaves(root).map(([path, v]) => [JSON.stringify(path), String(v)] as const)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
+  const leaves = scalarLeaves(root)
+  if (isErr(leaves)) return null
+  return leaves.value.map(([path, v]) => [JSON.stringify(path), String(v)] as const)
 }
 
 /** Every value of the body by its place; `null`: a body the host cannot read whole. */

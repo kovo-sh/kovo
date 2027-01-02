@@ -372,6 +372,7 @@ describe('a captured live page archives every in-scope loaded script chunk into 
     await runtime.visitPage('owner', `${APP}/dash`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     await visitLivePage(runtime, 'owner', `${APP}/dash`, { kind: 'none' })

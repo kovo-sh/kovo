@@ -389,6 +389,7 @@ describe('(b) caller-minted attestation nonce + #fragment', () => {
         ...opts,
         universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
+        onCounter: () => undefined,
         signal: undefined,
       })
     return { seen, visit }

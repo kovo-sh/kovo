@@ -1,6 +1,6 @@
 /**
  * Lossless WireTap HAR -> `/kovo-scratch/browser/<visitId>.jsonl` (`har-scratch-sink.ts`), wired end to end:
- * a script's captured live page, or an isolated visit / session -> grant binder (`scoped-browser-grant.ts`) -> the real WireTap
+ * a script's captured live page -> grant binder (`scoped-browser-grant.ts`) -> the real WireTap
  * (`interceptBrowserRequest`) -> JSONL on disk. Pins the 1:1 frame/line contract (4xx/5xx + request bodies
  * included), strict credential scrubbing, DOM snapshots on scratch, and the Operation IR read-only browser policy.
  * Every WireTap hop rides a real `RequestBroker` over a stub outer-edge wire transport serving the `WIRE` table.
@@ -26,6 +26,7 @@ import {
   wireRequestTemplate,
   WIRE_INDEX_FILE,
   type HarScratchRecord,
+  type HarVisitMeta,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -35,10 +36,7 @@ import {
   isReadOnlyProtocolPost,
   wireTapDeps,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import type {
-  BrowserVisitRequest,
-  BrowserVisitResult,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { BrowserVisitRequest } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import {
   interceptBrowserRequest,
@@ -63,7 +61,6 @@ import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-s
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
 /** Persona credential needle: echoed by the app in bodies, headers and the DOM; must never reach disk. */
@@ -503,8 +500,8 @@ describe('har-scratch-sink: container-readable modes', () => {
   })
 })
 
-describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
-  test('visits persist per-visit HAR and return scratch paths and frame counts', async t => {
+describe('live page -> grant binder -> WireTap -> scratch', () => {
+  test('live pages persist per-page HAR and name its scratch path and frame count', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-har-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const seen: BrowserVisitRequest[] = []
@@ -519,17 +516,7 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
           }),
           visitPage: async (req: BrowserVisitRequest) => {
             seen.push(req)
-            await driveWire(f => req.onCapturedFrame?.(f))
-            return {
-              ...QUIESCED_VISIT_OUTCOME,
-              status: 200,
-              finalUrl: `${APP}/`,
-              title: 't',
-              domSnippet: 'd',
-              xhrRequests: [],
-              consoleMessages: [],
-              exchangeIds: [],
-            } as unknown as BrowserVisitResult
+            return assert.fail('no visit of this test opens a page')
           },
         },
         close: async () => undefined,
@@ -552,29 +539,32 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
       signal: undefined,
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
-      scratch,
+      onCounter: () => undefined,
     }
 
-    const visited = await runtime.visitPage('owner', `${APP}/`, options)
-    assert.equal(visited.har?.frames, WIRE.length)
-    assert.match(visited.har?.path ?? '', /^\/kovo-scratch\/browser\/v[0-9a-z]+\.jsonl$/)
-    assert.equal(readJsonl(join(root, 'browser', basename(visited.har!.path))).length, WIRE.length)
-
-    const again = await runtime.visitPage('owner', `${APP}/`, options)
-    assert.equal(again.har?.frames, WIRE.length)
-    assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 2 * WIRE.length)
-    await visitLivePage(runtime, 'owner', `${APP}/`, { kind: 'scratch', scratch })
-    assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 3 * WIRE.length)
-    const files = readdirSync(join(root, 'browser')).filter(f => f.endsWith('.jsonl'))
-    const known = [visited, again].map(r => basename(r.har!.path))
-    const [livePage, ...rest] = files.filter(f => !known.includes(f))
-    assert.deepEqual(rest, [])
-    assert.equal(readJsonl(join(root, 'browser', livePage!)).length, WIRE.length)
+    const filesOf = (suffix: string) =>
+      readdirSync(join(root, 'browser')).filter(f => f.endsWith(suffix))
+    for (const pages of [1, 2, 3]) {
+      await visitLivePage(runtime, 'owner', `${APP}/`, { kind: 'scratch', scratch })
+      const counted = counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length
+      assert.equal(counted, pages * WIRE.length)
+      assert.equal(filesOf('.jsonl').length, pages, 'every page writes a file of its own')
+    }
+    for (const name of filesOf('.jsonl'))
+      assert.equal(readJsonl(join(root, 'browser', name)).length, WIRE.length)
+    const sidecars = filesOf('.meta.json').map(
+      f => JSON.parse(readFileSync(join(root, 'browser', f), 'utf8')) as HarVisitMeta,
+    )
+    for (const { har, frames } of sidecars) {
+      assert.equal(frames, WIRE.length)
+      assert.match(har, /^\/kovo-scratch\/browser\/v[0-9a-z]+\.jsonl$/)
+    }
+    assert.deepEqual(sidecars.map(m => basename(m.har)).sort(), filesOf('.jsonl').sort())
     const onDisk = readdirSync(join(root, 'browser')).join('\n')
     assert.equal(
       onDisk.split('\n').length,
       6,
-      'two visit and one live-page JSONL files + their three meta.json sidecars',
+      'three live-page JSONL files + their three meta.json sidecars',
     )
     for (const name of onDisk.split('\n')) {
       assert.equal(readFileSync(join(root, 'browser', name), 'utf8').includes(NEEDLE), false, name)

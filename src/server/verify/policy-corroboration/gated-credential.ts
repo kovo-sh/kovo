@@ -7,15 +7,16 @@
  *
  * That is what accepting a valid credential looks like, so it proves no violation. It only lets a reviewer ask where the
  * value comes from: a literal the application ships with is known to everyone who can read its source
- * (`shipped-credential-literal.ts`). Pure over the sealed facts; any doubt is `null`:
- *   - the broker attests that the probe carried no vault secret, and the value is none the run holds for its personas (a
- *     declared public client key is one of those too);
+ * (`shipped-credential-literal.ts`). Pure over the sealed facts; any doubt is `none`, and a value the run holds for its
+ * personas (a declared public client key is one of those too) is `excluded_persona_secret`:
+ *   - the broker attests that the probe carried no vault secret;
  *   - each refusal differs from the probe in this one value alone, and a throttled or failed answer is no refusal;
  *   - a value the capsule shows only as a redaction mark equals nothing, and an anti-forgery token is no credential;
  *   - a path segment may name a record instead: a number never counts, nor does one whose replacement anybody was served.
  *
  * {@link presentedCredentialCrossingOf}: whether the lead selector may take the probe for a crossing because of it.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   classifyAntiForgeryFormField,
@@ -59,6 +60,13 @@ export interface GatedCredentialReading {
   readonly refs: GatedCredentialRefs
   readonly credential: Exclude<GatedCredential, 'none'>
 }
+
+/** What the sealed probe shows of a gated credential. */
+export type GatedCredentialOutcome =
+  | { readonly kind: 'found'; readonly reading: GatedCredentialReading }
+  /** A value let the probe in, but the run holds it for a persona: whoever presents it was given it. */
+  | { readonly kind: 'excluded_persona_secret' }
+  | { readonly kind: 'none' }
 
 /** One thing a request presents: the text two requests are compared by, and the values it may hold a credential as. */
 interface Slot {
@@ -218,31 +226,29 @@ function gatedPathValuesOf(snapshot: KernelInputSnapshotV1, probe: KisFact): rea
   })
 }
 
-/** The credential the sealed probe was let in by, or `null`. `secrets`: every value the run holds for its personas. */
+/** The credential the sealed probe was let in by. `secrets`: every value the run holds for its personas. */
 export function gatedCredentialOf(
   snapshot: KernelInputSnapshotV1,
   secrets: readonly NamedSecret[],
-): GatedCredentialReading | null {
+): GatedCredentialOutcome {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || !isAnonymousKisFact(snapshot, probe) || !isVaultFree(probe))
-    return null
-  if (!outcomeIsOk(foldStatus(probe.status))) return null
+    return { kind: 'none' }
+  if (!outcomeIsOk(foldStatus(probe.status))) return { kind: 'none' }
   const gated = [...gatedSlotValuesOf(snapshot, probe), ...gatedPathValuesOf(snapshot, probe)]
   for (const { carrier, spellings: all, bare, other } of gated) {
     const [first, ...rest] = all
     if (first === undefined) continue
     const spellings = [first, ...rest] as const
     const held = new Set(secrets.flatMap(s => credentialSpellingsOf(s.value)))
-    if (spellings.some(v => held.has(v))) return null
-    return {
-      refs: {
-        ...{ probe: probe.exchangeId, carrier },
-        ...{ withoutValue: bare.exchangeId, withOtherValue: other.exchangeId },
-      },
-      credential: { spellings },
+    if (spellings.some(v => held.has(v))) return { kind: 'excluded_persona_secret' }
+    const refs = {
+      ...{ probe: probe.exchangeId, carrier },
+      ...{ withoutValue: bare.exchangeId, withOtherValue: other.exchangeId },
     }
+    return { kind: 'found', reading: { refs, credential: { spellings } } }
   }
-  return null
+  return { kind: 'none' }
 }
 
 /** The host minted the value, or an answer of the capsule showed it: whoever presents it was given it. */
@@ -262,6 +268,23 @@ function wasHandedOut(
   )
 }
 
+/** The gated credential nobody was given: neither a persona of the run nor anybody the capsule shows; `null`: none. */
+function unissuedReadingOf(
+  snapshot: KernelInputSnapshotV1,
+  secrets: readonly NamedSecret[],
+): GatedCredentialReading | null {
+  const outcome = gatedCredentialOf(snapshot, secrets)
+  switch (outcome.kind) {
+    case 'found':
+      return wasHandedOut(snapshot, outcome.reading) ? null : outcome.reading
+    case 'excluded_persona_secret':
+    case 'none':
+      return null
+    default:
+      return assertNever(outcome, 'GatedCredentialOutcome')
+  }
+}
+
 /**
  * The value that alone let an anonymous probe in, and that nobody was handed; `none`: no such value did, or the effect itself
  * shows that an issued credential crossed a boundary. Whether the source ships it decides the finding
@@ -273,8 +296,7 @@ export function unissuedGatedCredentialOf(
   { kind }: Pick<LiveEffectWitness, 'kind'>,
 ): GatedCredential {
   if (kind === 'credential_takeover' || kind === 'minted_credential_reach') return 'none'
-  const gated = gatedCredentialOf(snapshot, secrets)
-  return gated === null || wasHandedOut(snapshot, gated) ? 'none' : gated.credential
+  return unissuedReadingOf(snapshot, secrets)?.credential ?? 'none'
 }
 
 /** The credentials the script itself put on `f`; none when a vault secret or a signed-in jar's cookie rode with them. */
@@ -297,8 +319,7 @@ export function presentedCredentialCrossingOf(
   refusals: readonly KisFact[],
   secrets: readonly NamedSecret[],
 ): 'gated_credential' | 'forged_credential' | null {
-  const gated = gatedCredentialOf(snapshot, secrets)
-  if (gated?.refs.probe === probe.exchangeId && !wasHandedOut(snapshot, gated))
+  if (unissuedReadingOf(snapshot, secrets)?.refs.probe === probe.exchangeId)
     return 'gated_credential'
   const presented = callerCredentialsOf(probe)
   const isForged =

@@ -3,7 +3,8 @@
  * (see `persona-auth-pool.ts` for its single-flight refresh coordination).
  */
 
-import { isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInFailure } from './sign-in-failure.ts'
 import { signInError } from './sign-in-failure-outcome.ts'
@@ -74,6 +75,27 @@ const abortError = (signal: AbortSignal): Error =>
     : new PersonaAuthError('AUTH_FAILED', 'Run authentication aborted.')
 
 const textOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+function wordsOf(why: RenewalError): string {
+  if (why.kind === 'threw') return textOf(why.error)
+  return why.kind === 'grant_unanswered' ? why.why.message : why.message
+}
+
+/** Whether it is about somebody who gave no answer: that goes on until they are back, and is told once. */
+function saysUnreachable(why: RenewalError): boolean {
+  if (why.kind !== 'grant_unanswered')
+    return why.kind === 'unreachable' || why.kind === 'session_unchecked'
+  switch (why.why.kind) {
+    case 'not_connected':
+    case 'cut_off':
+      return true
+    case 'refused_by_policy':
+    case 'unreadable_answer':
+      return false
+    default:
+      return assertNever(why.why)
+  }
+}
 
 /** The timeline's sign-in facts. */
 const loginDetail = (
@@ -252,19 +274,20 @@ export async function startPersonaRunRefreshers(
               const why = 'was renewed, but the account holds no session: it was changed meanwhile'
               throw new PersonaAuthError('AUTH_FAILED', `The session of ${persona.handle} ${why}.`)
             }
-            /** What was said of an address that cannot be reached: once until the session is renewed, not at each request. */
-            let saidUnreachable: string | null = null
+            /** What was said of addresses that cannot be reached: once until the session is renewed, not at each request. */
+            const saidUnreachable = new Set<string>()
             const onRefreshError = (why: RenewalError) => {
               if (runController.signal.aborted) return
               if (why.kind === 'threw') {
                 const { error } = why
                 if (error instanceof KillSwitchTrippedError || isPersonaRefreshCancellation(error))
                   return
-              } else if (why.kind === 'unreachable' || why.kind === 'session_unchecked') {
-                if (saidUnreachable === why.message) return
-                saidUnreachable = why.message
               }
-              const said = why.kind === 'threw' ? textOf(why.error) : why.message
+              const said = wordsOf(why)
+              if (saysUnreachable(why)) {
+                if (saidUnreachable.has(said)) return
+                saidUnreachable.add(said)
+              }
               const safeMsg = sanitizeErrorText(said, [persona.secret])
               try {
                 storage.event(
@@ -289,7 +312,11 @@ export async function startPersonaRunRefreshers(
               const renew = accountNow()?.sessionPath === signedInFile ? renewer : undefined
               let renewed: Result<Renewal, SignInFailure> | null = null
               try {
-                renewed = renew ? await renew(runSignal, trigger) : null
+                const ended = renew ? await renew(runSignal, trigger) : null
+                if (ended === null || !isErr(ended)) renewed = ended
+                // Told like a rejected grant below, and followed by the sign-in as well.
+                else if (ended.error.kind === 'grant_unanswered') onRefreshError(ended.error)
+                else renewed = err(ended.error)
               } catch (error) {
                 // Kill-switch trips, cancellations and renewers that already ARE the login (`recovery: 'none'`)
                 // propagate: the pool emits their single persona.refresh_failed without a duplicate attempt.
@@ -310,7 +337,7 @@ export async function startPersonaRunRefreshers(
               // a credential refused here is the login itself.
               if (isErr(ended)) return ended
               if (ended.value === 'unchanged') return ok('unchanged')
-              saidUnreachable = null
+              saidUnreachable.clear()
               return ok(renewedSession())
             }
             const seeded = accountNow()?.session ?? result.session ?? null

@@ -18,6 +18,7 @@ import {
 } from '../src/server/core/ports/floor-and-load.ts'
 import { installedLabOf } from '../src/server/core/ports/universe-dial.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
+import { isErr } from '../src/server/core/fx/result.ts'
 import {
   API,
   brokerOf,
@@ -43,9 +44,10 @@ async function signInWith(origin: string, plaintext: 'local_lab' | 'https_only')
   try {
     const scope = { allowlist: [origin], plaintext }
     const target = await transport.assertCredentialTarget(`${origin}/login`, scope, 'Login URL')
+    if (isErr(target)) return target.error.message
     const init = { method: 'POST', body: PASSWORD, headers: { authorization: 'Bearer lab-token' } }
-    await transport.credentialFetch(`${origin}/login`, init, target)
-    return 'sent'
+    const answer = await transport.credentialFetch(`${origin}/login`, init, target.value)
+    return isErr(answer) ? answer.error.message : 'sent'
   } catch (err) {
     return String(err)
   }

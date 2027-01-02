@@ -173,7 +173,9 @@ function rounds(
         ASKS[ask](state)
       }
       await step.during?.(state)
-      return step.script ?? null
+      return step.script === undefined
+        ? { kind: 'completed' }
+        : { kind: 'refused', result: step.script }
     },
     settle: async () => {
       if (step.settle === 'throws') throw new Error('a bug of ours')

@@ -35,11 +35,7 @@ import type { BodyNotBuilt } from '../prove-http-body.ts'
 import { swapRecordedWireBody } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  tryParseJson,
-} from '../support/json-leaves.ts'
+import { scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
 import { noCallbackAddressError, planOobEscalation } from './carrier-mint.ts'
 import {
   OOB_EXTERNAL_BLIND_WEBHOOK_ONLY,
@@ -121,12 +117,9 @@ function probeCarriage(port: OobHostArmPort): ProbeCarriage {
 /** String / number scalar leaves of a JSON document; `null` = unreadable past the verify leaf-depth ceiling. */
 function valueLeaves(json: unknown): string[] | null {
   if (json === undefined || json === null) return []
-  try {
-    return scalarLeaves(json).flatMap(([, v]) => (typeof v === 'boolean' ? [] : [String(v)]))
-  } catch (err) {
-    if (!(err instanceof NonAuthzLeafDepthExceededError)) throw err
-    return null
-  }
+  const leaves = scalarLeaves(json)
+  if (isErr(leaves)) return null
+  return leaves.value.flatMap(([, v]) => (typeof v === 'boolean' ? [] : [String(v)]))
 }
 /**
  * Whether trigger `t` carries, as an exact decoded path segment, query value, header value or JSON body leaf, a scalar

@@ -52,10 +52,11 @@ import {
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
+import { valueOf } from './helpers/result-arms.ts'
 import { sendWarmUp } from '../src/server/verify/coding-prove/choreography/csrf-surface-custody.ts'
 import {
   releaseRoundQuiesce,
-  roundQuiesceLeaseOf,
+  roundQuiesceHoldOf,
 } from '../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
@@ -65,7 +66,7 @@ type Fn = (...a: unknown[]) => unknown
 
 /**
  * A structural round over the real round ledger primitives. `deleteIntent`: a declared tenancy `delete` claim with a
- * `victimCanary` custody premise (the pre-probe planner's inputs); the structural core carries no transport, so a
+ * `victimCanary` custody premise (the pre-probe planner's inputs); nothing listens where the structural core sends, so a
  * planned arm's send fails and the sandwich counts it (a missing control is judged fail closed by the kernel).
  */
 function roundOf(deleteIntent = false, explore = false) {
@@ -74,9 +75,13 @@ function roundOf(deleteIntent = false, explore = false) {
     runId: 'run-diff-attribution',
     targetOrigin: APP,
     personas: [testProvePersona('owner', 'tenant-a'), testProvePersona('outsider', 'tenant-b')],
+    send: async () => {
+      throw Object.assign(new Error('no target listens'), { code: 'ECONNREFUSED' })
+    },
     onCounter: name => void counters.push(name),
   })
   const state = {
+    signal: new AbortController().signal,
     round: 1,
     explore,
     session: 'r1:7',
@@ -791,7 +796,9 @@ describe('anti-forgery warm-up on an origin the round holds', () => {
     const clock = new ProveRoundClock(core.runtime)
     const round = { session: state.session, clock, caller: state.caller }
     const signal = new AbortController().signal
-    const lease = await roundQuiesceLeaseOf(core, round, APP, signal, CANONICAL_DIAL)
+    const lease = valueOf(
+      await roundQuiesceHoldOf(core, round, APP, signal, 'exclusive_prove', CANONICAL_DIAL),
+    )
     assert.equal(typeof lease, 'string')
     const hop = { url: `${APP}/form`, dial: CANONICAL_DIAL, session: 'warm-up' }
     await assert.rejects(sendWarmUp(core, state, { ...hop, headers: H({}) }), /the target is down/)

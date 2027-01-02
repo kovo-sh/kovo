@@ -15,7 +15,20 @@
  Any other identity header (`Remote-User`,
  `X-User-Id`) may look like a secret on the wire,
  so it can go to source review instead:
- send the `control` with no added header (401/403) and still show the owner value served or the write read back.",
+ send the `control` with no added header (401/403) and still show the owner value served or the write read back.
+ Shipped default credential (a literal in the application source that the target still accepts):
+ send three anonymous requests that differ only in that value:
+ (1) the bare `control` with no credential,
+ refused with 401/403;
+ (2) a plain fetch with a wrong value in its place,
+ refused the same way;
+ (3) the `probe` with the shipped value,
+ answered 2xx.
+ Show the owner value as above.
+ The target checks that value,
+ so this never confirms on the wire alone:
+ it goes to policy review,
+ which needs the source line that ships the literal.",
   "nonAuthz": false,
   "effectPlane": "state",
   "publicServe": {

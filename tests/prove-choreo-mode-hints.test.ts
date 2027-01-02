@@ -119,21 +119,24 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
       const handle = shapeCanaryFormat(format, HEX)
       const mint: ProveCanaryMint[] = [{ handle, kind: 'victimCanary', plaintext: handle, format }]
       const sent = [ex({ roleTag: 'victimSetup', usedHandles: [handle] })]
-      assert.deepEqual(missingOwnerCanaryDiagnostic(mint, sent), {
+      assert.deepEqual(missingOwnerCanaryDiagnostic(mint, sent, 'read'), {
         reasonCode: 'missing_host_victim_canary',
         hint: `missing_host_victim_canary: ${unanchoredSeedHintOf(sent, sent)}\n${NON_AUTHZ_PIVOT}`,
       })
     }
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
     const setup = { roleTag: 'victimSetup', status: 422 }
-    assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex(setup)]), {
+    assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex(setup)], 'read'), {
       reasonCode: 'victim_canary_handle_not_transmitted',
       hint: `victim_canary_handle_not_transmitted: ${READ_ONLY_PIVOT}`,
     })
-    assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex({ ...setup, usedHandles: ['h1'] })]), {
-      reasonCode: 'setup_rejected_non2xx',
-      hint: 'setup_rejected_non2xx: #1 [victimSetup] HTTP 422',
-    })
+    assert.deepEqual(
+      missingOwnerCanaryDiagnostic(seed, [ex({ ...setup, usedHandles: ['h1'] })], 'read'),
+      {
+        reasonCode: 'setup_rejected_non2xx',
+        hint: 'setup_rejected_non2xx: #1 [victimSetup] HTTP 422',
+      },
+    )
   })
 
   it('loopback: a 2xx write with a formatted slug binds it as the seed: the moved field leaves the policy open', async () => {

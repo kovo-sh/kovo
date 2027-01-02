@@ -33,7 +33,8 @@ import {
   isHttp2xxStatus,
 } from '../../core/http/next-flight.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
-import { err, ok, type Result } from '../../core/fx/result.ts'
+import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
+import { readAnswer, type CredentialUnanswered } from './credential-unanswered.ts'
 import type { Throttled } from './sign-in-failure.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { headersGivenBy, type SessionHeaderCandidates } from './issued-session-headers.ts'
@@ -232,12 +233,22 @@ export interface SessionHeaderProofInput {
   readonly tenantId: string | null
 }
 
-/** `onThrottled`: an app that throttles one replay is asked nothing more, and nothing was proved. */
-function asker(
-  input: SessionHeaderProofInput,
-  signal: AbortSignal,
-  onThrottled: (by: Throttled) => void,
-): Ask {
+/** Ends the step of a proof whose replay has no answer it can use, so that no step takes it for a refusal. */
+class ReplayEnded extends Error {
+  readonly why: CredentialUnanswered | Throttled
+
+  constructor(why: CredentialUnanswered | Throttled) {
+    super(why.message)
+    this.why = why
+  }
+}
+
+function replayed<T>(step: Result<T, CredentialUnanswered>): T {
+  if (isErr(step)) throw new ReplayEnded(step.error)
+  return step.value
+}
+
+function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
   const { deps, scope, tenantId, candidates } = input
   const known = new Map<string, Answer>()
   return async (url, sent, purpose, { cookie, fresh } = {}) => {
@@ -248,33 +259,37 @@ function asker(
     ])
     const answered = fresh ? undefined : known.get(key)
     if (answered !== undefined) return answered
-    const target = await deps.assertCredentialTarget(url, scope, 'Session header replay URL')
-    const headers = Object.fromEntries(cookie === undefined ? sent : [...sent, ['Cookie', cookie]])
-    const response = await deps.credentialFetch(
-      url,
-      { method: 'GET', headers, redirect: 'manual' },
-      target,
-      purpose,
-      signal,
-      undefined,
-      tenantId,
+    const target = replayed(
+      await deps.assertCredentialTarget(url, scope, 'Session header replay URL'),
     )
+    const headers = Object.fromEntries(cookie === undefined ? sent : [...sent, ['Cookie', cookie]])
+    const response = replayed(
+      await deps.credentialFetch(
+        url,
+        { method: 'GET', headers, redirect: 'manual' },
+        target,
+        purpose,
+        signal,
+        undefined,
+        tenantId,
+      ),
+    )
+    const bodyText = async () => replayed(await readAnswer(() => response.text()))
     const { status } = response
     const limit = rateLimitAnswer(status, response.headers, Date.now())
     if (limit !== null) {
       const request = `GET ${sanitizedOriginPath(url) ?? 'a page'}`
       const message = describeRateLimit(
-        ...(['The app', request, limit, await response.text()] as const),
+        ...(['The app', request, limit, await bodyText()] as const),
         hiddenValues([...sent.map(([, value]) => value), cookie ?? ''], [input.identifier]),
       )
       const { retryAfterSec } = limit
-      onThrottled({ kind: 'rate_limited', message, retryAfterSec, observation: null })
-      throw new Error(message)
+      throw new ReplayEnded({ kind: 'rate_limited', message, retryAfterSec, observation: null })
     }
     const responseHeaders = Object.fromEntries(response.headers)
     const isIssuer = candidates.issuers.has(url)
-    const responseBody = isIssuer ? await response.text() : undefined
-    if (!isIssuer) await response.body?.cancel()
+    const responseBody = isIssuer ? await bodyText() : undefined
+    if (!isIssuer) replayed(await readAnswer(async () => await response.body?.cancel()))
     const answer: Answer = {
       status,
       ok: isHttp2xxStatus(status),
@@ -451,17 +466,24 @@ export async function proveSessionHeaders(
   const deadline = AbortSignal.timeout(deps.timeoutMs)
   let throttled: Throttled | null = null
   const until = signal ? AbortSignal.any([signal, deadline]) : deadline
-  const ask = asker(input, until, by => (throttled = by))
+  const ask = asker(input, until)
   const entries = [...candidates.headers]
   const witnesses = new Set([...(verifyUrl === null ? [] : [verifyUrl]), ...candidates.witnesses])
   let unproven: Undecided = { kind: 'unproven', reason: 'no_private_witness' }
-  /** `step`'s outcome; null when its replays failed, and for every step after the app throttled one. */
+  /**
+   * `step`'s outcome; null when one of its replays has no answer, and for every step after the app throttled one: it is asked
+   * nothing more, and nothing was proved.
+   */
   const attempt = async <T>(step: () => Promise<T>): Promise<T | null> => {
     if (deadline.aborted || throttled !== null) return null
     try {
       return await step()
     } catch (error) {
       if (error instanceof KillSwitchTrippedError || signal?.aborted) throw error
+      // The time of the proof is over, or a replay has no answer. Anything else is no replay that failed.
+      if (error instanceof ReplayEnded) {
+        if (error.why.kind === 'rate_limited') throttled = error.why
+      } else if (error !== deadline.reason) throw error
       if (unproven.reason === 'no_private_witness')
         unproven = { ...unproven, reason: 'replay_failed' }
       return null

@@ -107,6 +107,7 @@ import {
   leadClaimOf,
   storedLeadOnOperationOf,
   type ClaimOnOperation,
+  type LeadClaim,
   type StoredLeadOnOperation,
 } from './lead-claim.ts'
 import { isPromotableRejection } from './lead-promotable.ts'
@@ -285,6 +286,7 @@ interface AnonServe {
 /** The probe-bound part of a row's projection: its operation identity and the probe scalars the selector reads. */
 interface BoundRowSummary {
   readonly op: string
+  readonly leadClaim: LeadClaim
   /** What a rejection must share to speak about this attempt. */
   readonly claim: ClaimOnOperation
   /** The stored lead it belongs to: rows are deduplicated and vetoed under it. */
@@ -425,7 +427,7 @@ function boundSummaryOf(
   const probed = probedOperationOf(s)
   if (probed === null) return null
   const { op, probe, sameOp } = probed
-  const claim = leadClaimOf(s)
+  const leadClaim = leadClaimOf(s)
   const anon = anonFactsOf(s, probe, sameOp)
   const anonymousWriteEffect = anonymousWriteEffectOf(s, probe) !== null
   const exposure = objectExposureOf(s, probe)
@@ -468,9 +470,9 @@ function boundSummaryOf(
     .map(f => f.exchangeId)
   const withheld = target.object.kind === 'args' ? target.object.key : null
   return {
-    op,
-    claim: claimOnOperationOf(op, claim),
-    storedLead: storedLeadOnOperationOf(op, claim),
+    ...{ op, leadClaim },
+    claim: claimOnOperationOf(op, leadClaim),
+    storedLead: storedLeadOnOperationOf(op, leadClaim),
     origin: op.slice(0, space),
     operationKey: op.slice(space + 1) as LeadOperationKey,
     selection: objectSelectionOf(s, probe),
@@ -680,20 +682,18 @@ function selectFromSummaries(
         !b.anonScopedOut.includes(serve.exchangeId) &&
         !(b.target.object.kind === 'args' && serve.withheld === b.target.object.key),
     )
+  const isCovered = (b: BoundRowSummary): boolean =>
+    confirmed.some(c => confirmationCovers(c, b, b.leadClaim))
   // A proof evaluates its probe under sibling oracles too (a cross-tenant one under the role oracle), and their rejected
   // capsules re-read an exchange a committed finding proved. Same exchange and contract: no second violation. The finding
   // must cover the confirmed capsule: one confirmed round of an unfinished proof proves nothing.
   const provedProbes = new Set(
     live
-      .filter(
-        ({ r, b }) =>
-          r.outcome === 'confirmed' && confirmed.some(c => confirmationCovers(c, b, r.oracle)),
-      )
+      .filter(({ r, b }) => r.outcome === 'confirmed' && isCovered(b))
       .map(({ r, b }) => provedProbeKey(r.oracle, b)),
   )
   const isProved = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
-    confirmed.some(c => confirmationCovers(c, b, r.oracle)) ||
-    provedProbes.has(provedProbeKey(r.oracle, b))
+    isCovered(b) || provedProbes.has(provedProbeKey(r.oracle, b))
   const leadKeyOf = leadKeyReaderOf(live.map(({ b }) => b))
   // One lead per (operation, object selector, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
   // as alternate witnesses, as does a retry on a kept object that adds to it (`addsWitness`); any other is a `duplicate_operation`.

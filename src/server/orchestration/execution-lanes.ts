@@ -18,9 +18,8 @@ import { registerRunPersonas } from '../boundary/custody/run-persona-registratio
 import { prefetchScanStartRepoSync } from './startup-parallel.ts'
 import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
-import { currentRunSecrets } from './run-secrets.ts'
-import { isErr } from '../core/fx/result.ts'
-import { clipHidden, hiddenText, hideSecrets, type HiddenText } from '../core/redact/hidden-text.ts'
+import { shownRunError } from './run-secrets.ts'
+import { hiddenText } from '../core/redact/hidden-text.ts'
 import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '../run-actor.ts'
 
 const defaultEngineMaxRequests = 1800
@@ -188,19 +187,6 @@ export function recordPersonasWithoutSignIn(ctx: ExecutionContext, run: Run): vo
   }
 }
 
-/** Why a sign-in failed, without the run's credentials; withheld whole when they cannot be read to redact them. */
-function shownSignInError({ storage }: ExecutionContext, run: Run, error: unknown): HiddenText {
-  const secrets = currentRunSecrets(storage, run)
-  if (isErr(secrets)) {
-    const why = hiddenText`because the run's persona credentials could not be read to redact it`
-    return hiddenText`the error is withheld, ${why}. Check the personas' saved credentials.`
-  }
-  return clipHidden(
-    hideSecrets(error instanceof Error ? error.message : String(error), secrets.value),
-    320,
-  )
-}
-
 export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run): void {
   if (ctx.runAuthInFlight.has(run.id)) return
   const key = runAuthKey(run),
@@ -244,7 +230,7 @@ export function ensureRunPersonasAuthenticated(ctx: ExecutionContext, run: Run):
         if (!ownsSlot()) return
         ctx.personaAuth.stopRunRefreshers(run.id, signal)
         if (signal.aborted) return
-        const msg = shownSignInError(ctx, run, error)
+        const msg = shownRunError(ctx.storage, run, error, 320)
         try {
           ctx.storage.transaction(() => {
             const current = ctx.storage.run(run.id)

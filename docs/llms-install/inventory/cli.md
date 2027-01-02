@@ -53,9 +53,9 @@
 
 ## Step 5: first scan
 
-- [run-first.mjs] The question: the spend cap with the provider that is paid, how long the scan takes, and the other two budgets. «Kovo is ready for the first scan of this app. It spends at most $» «also when they have named a budget before» «start nothing without a yes»
+- [run-first.mjs] The question: the spend cap with the provider that is paid, how long the scan takes, and yes or no. «Kovo is ready for the first scan of this app. It spends at most $» «Shall I start it?» «offer only yes and no» «On a no, run nothing»
 - [run-first.mjs] Say how long a scan takes. «It runs for up to » «25 minutes, and then Kovo checks what it found, which can take as long again.»
 - [run-stop.mjs] The start of a scan, and a wait that is cut off, say the same. «When the user says stop, run » «ending the wait does not end the scan, which goes on spending.»
 - [run-hold.mjs] The hold's commands (raise the cap, resume, stop keeping findings). «If the user agrees to the higher cap» «Stop the run (keeps its findings)»
-- [setup-ready.mjs] The end of setup says that `kovo scan` has the question about the budget. «Do not ask about a scan or a budget yourself» «also when they have named a budget before.»
+- [setup-ready.mjs] The end of setup says that `kovo scan` has the question, and how to pass an amount the user has named. «Do not ask about a scan or a budget yourself» «pass it as `--budget-usd <amount>`»
 - [setup-ready.mjs] The remote ready message points at the forward command. «Only if the user asks for the dashboard, give them the port-forward command in »

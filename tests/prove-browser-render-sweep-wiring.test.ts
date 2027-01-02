@@ -266,6 +266,7 @@ describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
     await loopbackRuntime.visitPage('bob', `${origin}/inbox`, {
       universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
+      onCounter: () => undefined,
       signal: undefined,
     })
     assert.equal(hits.get('POST /api/mark-read'), 1)

@@ -39,6 +39,7 @@ import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
 import { placeRun } from './helpers/place-run.ts'
 import { sourceDirOf } from './helpers/source-repo.ts'
+import { sealedClaim } from './helpers/sealed-claim.ts'
 
 /** What the run's ledger holds after confirming each class on the operation. */
 const proved = (...classes: readonly string[]) => {
@@ -51,7 +52,11 @@ const proved = (...classes: readonly string[]) => {
 const settles = (settled: ReturnType<typeof proved>, ...claimed: readonly string[]) =>
   claimed.map(oracle =>
     settled.some(c =>
-      confirmationCovers(c, { origin: c.origin, operationKey: 'GET /api/docs/:id' }, oracle),
+      confirmationCovers(
+        c,
+        { origin: c.origin, operationKey: 'GET /api/docs/:id' },
+        sealedClaim(oracle),
+      ),
     ),
   )
 

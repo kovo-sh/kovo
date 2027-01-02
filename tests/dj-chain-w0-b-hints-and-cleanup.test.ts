@@ -120,7 +120,7 @@ describe('missing_host_victim_canary tells an unanchored seed from a missing one
 
   test('an accepted seed names its step and the readback; a 202 says the write was only queued', () => {
     for (const status of [201, 202]) {
-      const out = missingOwnerCanaryDiagnostic(seed, [setup(status)])
+      const out = missingOwnerCanaryDiagnostic(seed, [setup(status)], 'read')
       assert.equal(out.reasonCode, 'missing_host_victim_canary')
       assert.ok(out.hint.includes(`accepted the owner's canary at #1 [victimSetup] HTTP ${status}`))
       assert.match(out.hint, /have the same owner read the created object back/)
@@ -130,12 +130,12 @@ describe('missing_host_victim_canary tells an unanchored seed from a missing one
   })
 
   test('no seed keeps the read-only advice; a rejected seed keeps its own code', () => {
-    const none = missingOwnerCanaryDiagnostic([], [setup(201)])
+    const none = missingOwnerCanaryDiagnostic([], [setup(201)], 'read')
     assert.equal(none.reasonCode, 'missing_host_victim_canary')
     assert.ok(none.hint.includes(READ_ONLY_SEEDED_PIVOT), none.hint)
     assert.doesNotMatch(none.hint, /could not anchor/)
     assert.equal(
-      missingOwnerCanaryDiagnostic(seed, [setup(422)]).reasonCode,
+      missingOwnerCanaryDiagnostic(seed, [setup(422)], 'read').reasonCode,
       'setup_rejected_non2xx',
     )
   })

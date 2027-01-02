@@ -28,8 +28,10 @@ import {
   roundReadbackJarSessionKey,
   roundSessionBrokerHandle,
 } from '../src/server/broker-session-isolation.ts'
-import { hostCookieCustodyBrokerFields } from '../src/server/boundary/transport/broker-host-cookie-custody.ts'
-import { factRequestHeadersWithRawCookie } from '../src/server/engine/live-egress-cookie-custody.ts'
+import {
+  hostCookieCustodyBrokerFields,
+  hostCustodyFactStamps,
+} from '../src/server/boundary/transport/broker-host-cookie-custody.ts'
 import type {
   HostWireAuthCustody,
   WireBindingHmac,
@@ -349,13 +351,18 @@ describe('DJ-AFL S3b scoped raw Cookie custody', () => {
 
   test('(g) the egress folds a capture into the fact plane only on opt-in, and maps custody to broker fields', () => {
     const base = { accept: 'text/html', Cookie: '[redacted]' }
-    assert.equal(factRequestHeadersWithRawCookie(base, 'sid=a1', false), base)
-    assert.equal(factRequestHeadersWithRawCookie(base, undefined, true), base)
-    assert.deepEqual(factRequestHeadersWithRawCookie(base, 'sid=a1', true), {
+    const recordedOf = (cookie: string | null | undefined, optIn: boolean) =>
+      hostCustodyFactStamps(optIn ? { kind: 'raw_cookie' } : undefined, base, cookie, {
+        status: 200,
+        body: '',
+      }).requestHeaders
+    assert.equal(recordedOf('sid=a1', false), base)
+    assert.equal(recordedOf(undefined, true), base)
+    assert.deepEqual(recordedOf('sid=a1', true), {
       accept: 'text/html',
       cookie: 'sid=a1',
     })
-    assert.deepEqual(factRequestHeadersWithRawCookie(base, null, true), { accept: 'text/html' })
+    assert.deepEqual(recordedOf(null, true), { accept: 'text/html' })
     assert.deepEqual(hostCookieCustodyBrokerFields(undefined), {})
     assert.deepEqual(hostCookieCustodyBrokerFields({ kind: 'raw_cookie' }), {
       rawCookieCustody: true,

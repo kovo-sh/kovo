@@ -37,6 +37,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'earlierRounds',
     'forgedSessions',
     'fork',
+    'hasArmedTimer',
     'hostClock',
     'jarRotationListeners',
     'nonceEgress',
@@ -79,6 +80,7 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
     'boot',
     'canonicalDemanded',
     'coldRestart',
+    'onEachClone',
     'raceTwins',
     'scopes',
     'send',
@@ -105,6 +107,8 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
   const sentinels = { universe: { kind: 'live' }, planted: [], readsPrePlanted: false }
   assert.deepEqual(fork.sentinels, sentinels)
+  // A listener of this ledger's own transitions, never a port: a round on the live target reaches no VM clone.
+  fork.onEachClone(cloneId => assert.fail(`no clone was dialed: ${cloneId}`))
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by
   // the post-seed `startRunForkPrewarm`, and its failure is surfaced as a run event, never swallowed.
   const prewarmed: AbortSignal[] = []

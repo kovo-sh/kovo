@@ -505,10 +505,6 @@ export async function checkoutFork(
     const { entropy } = checkout.fork
     state.fork.served.push(entropy)
     if (purpose === 'prove') countServedEntropy(core, state.round, entropy)
-    // No fork serves two rounds. On a host without VM snapshots each explore round so pays a boot: the run reports the
-    // zero, which is what accepting that cost is read from.
-    else if (entropy.kind === 'independent_boot')
-      core.onCounter?.(`${FORK_COUNTER}.explore_reused`, 0)
   }
   return checkout
 }

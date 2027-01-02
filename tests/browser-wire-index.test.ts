@@ -1,5 +1,5 @@
 /**
- * Run-shared browser wire index (`/kovo-shared/wire-index.jsonl`) + `RuntimeBrowserExchange` request templates:
+ * Run-shared browser wire index (`/kovo-shared/wire-index.jsonl`) + the captured frames' request templates:
  * every captured WireTap frame becomes one append-only index line keyed by its codec-decoded `wireTemplateIdentity`
  * (Next-Action / GraphQL ops never collapse into a bare `POST /page`), every header survives with its scrubbed value
  * (tenant selectors like `x-team-id: 42` included) except credential-bearing names (`[redacted]`), and credential
@@ -12,15 +12,12 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   openBrowserScratchVisit,
+  wireRequestTemplate,
   WIRETAP_OPS_INDEXED_COUNTER,
   type WireIndexRecord,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
-import type {
-  BrowserVisitRequest,
-  BrowserVisitResult,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
 import {
@@ -32,11 +29,8 @@ import { wireTemplateIdentity as coverageWireTemplateIdentity } from '../src/ser
 import { wireTemplateIdentity } from '../src/server/protocol/operation-key.ts'
 import { redactExactValues } from '../src/server/redact.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
-import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
 import { realGrant } from './helpers/real-grant.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
 const NEEDLE = 'kovo-persona-needle-51c0de'
@@ -176,8 +170,8 @@ describe('browser wire index: append-only shared JSONL of observed request templ
   })
 })
 
-describe('browser exchanges carry the scrubbed request template', () => {
-  test('two Server Actions on one URL keep distinct operation keys (FIFO) and the index path is returned', async t => {
+describe('captured frames carry the scrubbed request template', () => {
+  test('two Server Actions on one URL keep distinct operation keys, page after page', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-wire-index-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const frames = [nextAction(ACTION_A), nextAction(ACTION_B), graphql]
@@ -188,25 +182,7 @@ describe('browser exchanges carry the scrubbed request template', () => {
             assert.equal(capture.kind, 'scratch')
             if (capture.kind === 'scratch') for (const f of frames) capture.onCapturedFrame(f)
           }),
-          visitPage: async (req: BrowserVisitRequest) => {
-            for (const f of frames) req.onCapturedFrame?.(f)
-            return {
-              ...QUIESCED_VISIT_OUTCOME,
-              status: 200,
-              finalUrl: `${APP}/settings`,
-              title: 't',
-              domSnippet: 'd',
-              xhrRequests: frames.map(f => ({
-                method: f.method,
-                url: f.url,
-                origin: APP,
-                resourceType: 'fetch',
-                status: 200,
-              })),
-              consoleMessages: [],
-              exchangeIds: [],
-            } as unknown as BrowserVisitResult
-          },
+          visitPage: async () => assert.fail('a script opens live pages alone'),
         },
         close: async () => undefined,
       }),
@@ -235,37 +211,31 @@ describe('browser exchanges carry the scrubbed request template', () => {
       }),
       onCounter: (n: string) => void counters.push(n),
     }
-    const result = await runtime.visitPage('owner', `${APP}/settings`, {
-      signal: undefined,
-      universe: CANONICAL_LOGIN,
-      requestGuard: UNGUARDED_REQUESTS,
-      scratch,
-    })
-    assert.equal(result.har?.wireIndex, '/kovo-shared/wire-index.jsonl')
+    // An explore script's own live pages append their scrubbed operations to the one shared index.
+    const url = `${APP}/settings`
+    const operations = [
+      `POST /settings#next-action:${ACTION_A}`,
+      `POST /settings#next-action:${ACTION_B}`,
+      'POST /graphql#gql:mutation:deleteUser',
+    ]
+    await visitLivePage(runtime, 'owner', url, { kind: 'scratch', scratch })
+    const first = readIndex(root).lines
     assert.deepEqual(
-      result.exchanges.map(x => x.operationKey),
-      [
-        `POST /settings#next-action:${ACTION_A}`,
-        `POST /settings#next-action:${ACTION_B}`,
-        'POST /graphql#gql:mutation:deleteUser',
-      ],
+      first.map(l => l.operationKey),
+      operations,
     )
-    assert.equal(result.exchanges[1]!.requestHeaders?.['next-action'], ACTION_B)
-    assert.equal(result.exchanges[1]!.requestHeaders?.cookie, '[redacted]')
-    assert.equal(result.exchanges[1]!.requestHeaders?.['x-team-id'], '42')
-    assert.equal(Object.isFrozen(result.exchanges[0]!.requestHeaders), true)
-    const projected = JSON.stringify(result.exchanges)
-    for (const secret of RAW_SECRETS) assert.equal(projected.includes(secret), false, secret)
+    assert.equal(first[1]!.requestHeaders['next-action'], ACTION_B)
+    assert.equal(first[1]!.requestHeaders['cookie'], '[redacted]')
+    assert.equal(first[1]!.requestHeaders['x-team-id'], '42')
+    assert.equal(Object.isFrozen(wireRequestTemplate(frames[0]!, scrub).requestHeaders), true)
     assert.equal(counters.filter(c => c === WIRETAP_OPS_INDEXED_COUNTER).length, 3)
 
-    // An explore script's own live page appends the same scrubbed operations to the same shared index.
-    const url = `${APP}/settings`
     await visitLivePage(runtime, 'owner', url, { kind: 'scratch', scratch })
     const { raw, lines } = readIndex(root)
     assert.equal(lines.length, 6)
     assert.deepEqual(
       lines.slice(3).map(l => l.operationKey),
-      result.exchanges.map(x => x.operationKey),
+      operations,
     )
     assert.equal(lines[4]!.requestHeaders['next-action'], ACTION_B)
     assert.equal(lines[4]!.requestHeaders['cookie'], '[redacted]')

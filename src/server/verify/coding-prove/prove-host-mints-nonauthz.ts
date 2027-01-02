@@ -22,6 +22,7 @@ import {
 import { walkInRootlessUserns } from '../../runtime/lab/fs-sentinel-userns.ts'
 import { EXCHANGE_ID_HEADER } from '../../boundary/egress/gateway-headers.ts'
 import {
+  clonePlaneCapturesOf,
   evidenceFactLog,
   FS_SENTINEL_READ_ONLY,
   FS_SENTINEL_UNAVAILABLE,
@@ -263,15 +264,22 @@ export function plantFsSentinel(
 /**
  * A host-held secret joins the run's watched Plane-1 secrets (callback echoes attest digests only) until round close,
  * and (DJBLH W0-C) the run's bound lab physical sensor journal, which stamps the secret's digest on every later sensor
- * observation carrying its exact bytes. No lab sensors bound (`unavailable`): only the callback watch.
+ * observation carrying its exact bytes. Every VM clone the round dials has a journal of its own, which watches the secret
+ * too: most are minted before the first hop checks the clone out. No lab sensors bound: only the callback watch.
  */
 export function watchRunSecret(
   core: Pick<ProveHostCore, 'runId' | 'planeCaptures'>,
-  state: Pick<RoundState, 'deferred'>,
+  state: Pick<RoundState, 'deferred' | 'fork'>,
   secret: Parameters<typeof registerWatchedRunSecret>[1],
 ): void {
   state.deferred.push(registerWatchedRunSecret(core.runId, secret))
-  if (core.planeCaptures.kind === 'bound') core.planeCaptures.port.sensors.watchSecret(secret.value)
+  const run = core.planeCaptures
+  if (run.kind !== 'bound') return
+  run.port.sensors.watchSecret(secret.value)
+  state.fork.onEachClone(cloneId => {
+    const clone = clonePlaneCapturesOf(run, cloneId)
+    if (clone.kind === 'bound') clone.port.sensors.watchSecret(secret.value)
+  })
 }
 
 /** A read-only lab's pre-planted read sentinel (host secret `<hostDir>/read`); the secret joins the round's mint scrub. */

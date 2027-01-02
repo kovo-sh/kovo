@@ -425,6 +425,7 @@ function admitsTierB(step: TierBStep, att: OobAddressClassAttestation): boolean 
     case 'imds':
       return true
     case 'internal':
+      // Never as a co-hosted redirect's refusal twin: sent after round close, its grace outlives the one drain window.
       return att === DISJOINT
     default:
       return assertNever(step, 'TierBStep')

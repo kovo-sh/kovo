@@ -1,7 +1,6 @@
 // @ts-check
-// The first scan of a project costs money that nobody has agreed to yet. So an agent that names no budget gets a question for the user,
-// and nothing starts before their answer. The budget in the next command is that answer.
-import { BUDGET_PRESETS } from './scan-target.mjs'
+// The first scan of a project costs money that nobody has agreed to yet. So an agent gets one yes-or-no question for the user, and
+// nothing starts before the yes. `--yes` in the next command is that yes: an amount alone is not.
 import { kovoCommand } from './user-command.mjs'
 
 /**
@@ -9,41 +8,40 @@ import { kovoCommand } from './user-command.mjs'
  * @param {{ env: Record<string, string | undefined> }} ctx @param {Record<string, unknown>} flags
  * @param {any} project `projectData` of the app
  */
-export function asksForBudget(ctx, flags, project) {
-  if (!flags.json || ctx.env.CI) return false
-  if (flags.budget !== undefined || flags['budget-usd'] !== undefined) return false
-  return (project?.runs ?? []).length === 0
-}
-
-/** @param {string} provider who is paid */
-const question = provider =>
-  `Kovo is ready for the first scan of this app. It spends at most $${BUDGET_PRESETS.standard} on ${provider}. It runs for up to ` +
-  '25 minutes, and then Kovo checks what it found, which can take as long again. Shall I start it? ' +
-  `You can also say quick (at most $${BUDGET_PRESETS.quick}) or deep (at most $${BUDGET_PRESETS.deep}).`
+export const asksForYes = (ctx, flags, project) =>
+  Boolean(flags.json) && !ctx.env.CI && !flags.yes && (project?.runs ?? []).length === 0
 
 /**
- * The same scan with a budget. The session token is a secret, so it is not in the line.
- * @param {{ platform: string }} ctx @param {Record<string, unknown>} flags as they were typed @param {string} preset
+ * The same scan with the user's yes. The session token is a secret, so it is not in the line.
+ * @param {{ platform: string }} ctx @param {Record<string, unknown>} flags as they were typed @param {string} usd
  */
-function withBudget(ctx, flags, preset) {
-  const { json: _json, token: _token, wait, ...typed } = flags
+function withYes(ctx, flags, usd) {
+  const { json: _json, token: _token, budget: _budget, 'budget-usd': _usd, wait, ...typed } = flags
   const args = Object.entries(typed).flatMap(([name, value]) =>
     [value].flat().flatMap(one => (one === undefined ? [] : one === true ? [`--${name}`] : [`--${name}`, String(one)])))
-  return kovoCommand(['scan', ...args, '--budget', preset, ...(wait === false ? ['--no-wait'] : []), '--json'], ctx)
+  return kovoCommand(['scan', ...args, '--budget-usd', usd, '--yes', ...(wait === false ? ['--no-wait'] : []), '--json'], ctx)
 }
 
 /**
  * The answer in place of the first scan.
- * @param {{ platform: string }} ctx @param {Record<string, unknown>} flags as they were typed @param {string} provider who is paid
+ * @param {{ platform: string }} ctx @param {Record<string, unknown>} flags as they were typed
+ * @param {number} usd the most it spends @param {string} provider who is paid
  */
-export function budgetAnswer(ctx, flags, provider) {
+export function firstScanQuestion(ctx, flags, usd, provider) {
   const token = flags.token === undefined ? '' : ', with your --token again, which Kovo does not print'
-  const on = (/** @type {string} */ said, /** @type {keyof typeof BUDGET_PRESETS} */ preset) =>
-    ({ text: `If the user says ${said} (at most $${BUDGET_PRESETS[preset]})${token}`, command: withBudget(ctx, flags, preset) })
+  const cents = usd.toFixed(2)
+  const sum = Number.isInteger(usd) || Number(cents) !== usd ? usd : cents
   return {
-    message: 'No scan has started. Show the user the question in data.question word for word, also when they have named a budget before, ' +
-      'and start nothing without a yes.',
-    data: { question: question(provider) },
-    fixes: [on('yes', 'standard'), on('quick', 'quick'), on('deep', 'deep')],
+    message: 'No scan has started. Show the user the question in data.question word for word, offer only yes and no, and name no other ' +
+      'budget yourself. If the user has named another amount before, first run the same scan with `--budget-usd <amount>`: the ' +
+      'question then has it. On a no, run nothing: no scan starts, and the user can ask for it later.',
+    data: {
+      question: `Kovo is ready for the first scan of this app. It spends at most $${sum} on ${provider}. It runs for up to ` +
+        '25 minutes, and then Kovo checks what it found, which can take as long again. Shall I start it?',
+    },
+    fixes: [
+      { text: `If the user says yes${token}`, command: withYes(ctx, flags, String(usd)) },
+      { text: `Only if the user answers with another amount (in USD)${token}`, command: withYes(ctx, flags, '<amount>') },
+    ],
   }
 }

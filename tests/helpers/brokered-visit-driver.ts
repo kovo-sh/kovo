@@ -19,6 +19,7 @@ import {
   bindRecordedExchangeId,
   documentLoadOf,
 } from '../../src/server/boundary/browser/browser-session-hydration.ts'
+import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../../src/server/core/budgets/run-safety-budgets-witness.ts'
 import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'
 import type { CodingProveHostOptions } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { QUIESCED_VISIT_OUTCOME } from './browser-visit-outcome.ts'
@@ -27,6 +28,9 @@ import { withRenderedLivePages } from './rendered-live-page.ts'
 
 /** The attestation binding an executing payload calls with its nonce. */
 export const BINDING = '__kovoAttestExecution'
+
+/** The attestor counts every callback, but keeps the facts of only so many. */
+const { maxCallbackTuples } = HOST_EXECUTION_ATTESTATION_BUDGETS
 
 /** Binding calls an executing inline `<script>` makes (escaped markup never executes). */
 const bindingCalls = (html: string): string[] =>
@@ -86,7 +90,7 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
               ...{ attestedSinks: [], sinkTagsOmitted: 0 },
               frameOrigin: okCalls > 0 ? req.origin : null,
               attestedAt: okCalls > 0 ? attestedAt : null,
-              callbacks: Array.from({ length: okCalls }, () => ({
+              callbacks: Array.from({ length: Math.min(okCalls, maxCallbackTuples) }, () => ({
                 ...{ frameUrl: url, runtimeOrigin: req.origin, attestedAt },
                 channel: 'isolated_binding',
               })),

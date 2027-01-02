@@ -2,6 +2,7 @@
 import { rmSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { forgetKeyRefusal, noteKeyRefusal, withOpenRefusal } from './key-refusal.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
@@ -62,7 +63,7 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import {
   declineWaitingKey, emitRunningAndKey, keepGivenKey, keptKeyOutcome, keyAhead, keyStanding, lostKeyWarnings, modelKeyStep,
-  settleRegionWish, wantsOtherKey,
+  settleRefusalForLater, settleRegionWish, wantsOtherKey,
 } from './setup-kept-key.mjs'
 import { proxyNote } from './preflight.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
@@ -236,6 +237,8 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       flags = { ...flags, 'signin-code': '', ...(isForStep ? { 'model-key': true } : {}) }
     }
     if (KEY_WORDS.some(flag => flags[flag] !== undefined)) noteKeyWord(home)
+    if (flags['found-key'] === 'no') noteKeyRefusal(home, ctx.now())
+    if (flags['found-key'] === 'yes') forgetKeyRefusal(home)
     /** Keep the key given to a call that ends here, without a turn at setup. @returns the answer when it was not kept, else null */
     const keepWithoutTurn = async () => {
       if (!flags['key-stdin']) return null
@@ -338,10 +341,11 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       const oneCall = async () => {
         stop = null
         signIn = false
+        call = withOpenRefusal(home, call, ctx.now())
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
         const lines = { show, over: shown.over, jobTook: shown.jobTook, addNews, askMeanwhile, keyCame, broughtCode: codeEnd !== null }
         const code = await runSetup(ctx, call, deps, home, surface.kind, lines, report)
-        call = nextCallFlags(flags)
+        call = nextCallFlags(call)
         return code
       }
       for (;;) {
@@ -438,6 +442,10 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     // A browser sign-in listener an earlier call started has no one to wait for.
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
+    if (flags['found-key'] === 'no') {
+      state = settleRefusalForLater(ctx, home, state, flags)
+      flags = { ...flags, 'found-key': undefined }
+    }
     saveSetupState(home, (state = withoutAnyWish(state)))
   }
   // A key kept since is newer than a recorded "Later".
@@ -775,6 +783,8 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
   } else {
+    // The user gave the key that counts, so the no was not about that one.
+    if (flags['found-key'] === 'no' && isPassed(state.steps.model_key)) forgetKeyRefusal(home)
     // Setup goes on with the key it has saved: this yes takes back a no to that one. With an open step it still has to know whose key was
     // refused, until there is another.
     if (flags['found-key'] === 'yes' && state.steps.model_key.status === 'done' && state.declinedKeyPlace !== undefined)

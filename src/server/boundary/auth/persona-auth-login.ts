@@ -8,7 +8,8 @@
 
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
-import { err, isErr, ok, type Result } from '../../core/fx/result.ts'
+import { err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { credentialTargetError } from './credential-unanswered.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
@@ -162,12 +163,11 @@ export async function browserLoginStrategy(
     postLoginUrl?: string
   }
   const loginUrl = config.loginUrl || `${targetOrigin}/`
-  const loginTarget = await deps.assertCredentialTarget(
-    loginUrl,
-    { allowlist: persona.originAllowlist, plaintext },
-    'Browser login URL',
-    { requireResolution: false },
-  )
+  const scope = { allowlist: persona.originAllowlist, plaintext }
+  const admitted = await deps.assertCredentialTarget(loginUrl, scope, 'Browser login URL', {
+    requireResolution: false,
+  })
+  const loginTarget = unwrapOrThrow(admitted, credentialTargetError)
   const totpSeed = typeof ext.totpSeed === 'string' ? ext.totpSeed : ''
   if (totpSeed && !parseTotpSeed(totpSeed)) {
     throw new PersonaAuthError(

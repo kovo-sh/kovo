@@ -143,8 +143,13 @@ test('each pause is over after a moment, no circuit opens, and the first sign-in
 for (const [name, failure, next] of [
   [
     'an open page that reached nobody started no sign-in: no pause',
-    { kind: 'unreachable', message: 'not reached', observation: null },
+    { kind: 'unreachable', message: 'not reached', observation: null, signInTried: false },
     'failed',
+  ],
+  [
+    'a sign-in without a page that reached nobody is followed by a pause',
+    { kind: 'unreachable', message: 'not reached', observation: null, signInTried: true },
+    'paced',
   ],
   [
     'a sign-in whose turn never came is followed by a pause',

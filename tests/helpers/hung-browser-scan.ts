@@ -51,6 +51,7 @@ export function scanOf({
     emit: (kind, message, detail) => void store.event(runId, kind, message, detail),
     certifyAdvisories: async () => null,
     labSeed: { kind: 'none' },
+    stopSignal: () => null,
   }
 }
 

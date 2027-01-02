@@ -96,7 +96,6 @@ import {
   hostCookieCustodyBrokerFields,
   hostCustodyFactStamps,
 } from '../boundary/transport/broker-host-cookie-custody.ts'
-import { factRequestHeadersWithRawCookie } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import { sendEgressDispatch, wsConversationCustody } from './live-egress-dispatch.ts'
@@ -608,11 +607,8 @@ function recordV9Exchange(
     // C10V13-P0-1: the actor's declared routing headers as the broker's scrubbed outbound headers carried them.
     ...hostCustodyFactStamps(
       req.hostCookieCustody,
-      factRequestHeadersWithRawCookie(
-        factWireRequestHeaders(req, callerHeaders, plane),
-        raw?.requestCookie,
-        req.hostCookieCustody !== undefined,
-      ),
+      factWireRequestHeaders(req, callerHeaders, plane),
+      raw?.requestCookie,
       // The answer as the wire spelled it: a binary body's `factBody` masks what looks like a credential.
       { status: res.status, body: res.bodyTruncated ? '' : traceBody },
     ),

@@ -30,7 +30,7 @@ import {
   type ProxyConfig,
 } from './helpers/persona-loopback-login-lab.ts'
 import { storeAsPublicProject, storeLegacyLabScope } from './helpers/legacy-lab-scope.ts'
-import { succeeded } from './helpers/sign-in-result.ts'
+import { SignInFailed, succeeded } from './helpers/sign-in-result.ts'
 
 /** `http://127.0.0.1:<port>` → the lab service origin `http://app:<port>` (resolved by the injected lab DNS). */
 const labOrigin = (loopback: string) => `http://app:${new URL(loopback).port}`
@@ -172,8 +172,11 @@ const refusedBeforeAnyCredential = async (
   await assert.rejects(
     manager.authenticatePersona(storage, projectId, personaId).then(succeeded),
     (err: unknown) =>
-      err instanceof PersonaAuthError &&
-      err.code === 'ORIGIN_REFUSED' &&
+      err instanceof Error &&
+      // A browser sign-in that opened no page has no observation to name its failure with, and throws.
+      (adapter === 'json'
+        ? err instanceof SignInFailed && err.kind === 'origin_refused'
+        : err instanceof PersonaAuthError && err.code === 'ORIGIN_REFUSED') &&
       /^(Browser|JSON) login URL must use HTTPS; credentials are never sent over plaintext HTTP\./.test(
         err.message,
       ) &&
