@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { CredentialPlaces, KnownPlace } from '../auth/credential-place.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
+import type { NoOriginTurn } from './origin-quiesce-barrier.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { vaultCookiesAt, type VaultCookieCredential } from './broker-hop-cookie-merge.ts'
 
 /** The persona's own shared session, as {@link hopPlace} reads its cookies. */
@@ -39,6 +41,22 @@ export function hopPlace(
   const credential = { personaCookieRaw: headerCI(headers, 'cookie') || undefined, persona, login }
   if (vaultCookiesAt(credential, url.pathname).cookies.size === 0) return null
   return places.at(runKey, persona, method, url)
+}
+
+/** Whether a question that got no turn lost its asker, its hold or its run. One that waited too long still has all three. */
+export function lostItsAsker({ code }: NoOriginTurn): boolean {
+  switch (code) {
+    case 'wait_timeout':
+      return false
+    case 'aborted':
+    case 'lease_revoked':
+    case 'lease_released':
+    case 'unknown_lease':
+    case 'barrier_disposed':
+      return true
+    default:
+      return assertNever(code, 'NoOriginTurn')
+  }
 }
 
 /** One set of credential headers, so the app is asked again only when they changed. */

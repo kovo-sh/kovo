@@ -50,6 +50,7 @@ import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 const HOUR_MS = 3_600_000
@@ -157,14 +158,14 @@ describe('one virtual clock drives every host wait', () => {
     const lease = (workerId: string) =>
       barrier.acquireExclusiveLease({ origin: ORIGIN, workerId, signal: null })
     const held = await lease('w1')
-    assert.deepEqual(barrier.holdDeadlineMs(held), { kind: 'holding', deadlineMs: 3_000 })
+    assert.deepEqual(valueOf(barrier.holdDeadlineMs(held)), { kind: 'holding', deadlineMs: 3_000 })
     const waiting = assert.rejects(lease('w2'), /wait_timeout/)
     runtime.jumpWall(HOUR_MS)
     await runtime.advance(1_000)
     await waiting
-    assert.equal(barrier.snapshotLease(held).state, 'open')
+    assert.equal(valueOf(barrier.snapshotLease(held)).state, 'open')
     await runtime.advance(2_000)
-    assert.equal(barrier.snapshotLease(held).state, 'revoked')
+    assert.equal(valueOf(barrier.snapshotLease(held)).state, 'revoked')
     assert.equal(runtime.pendingTimers(), 0)
   })
 

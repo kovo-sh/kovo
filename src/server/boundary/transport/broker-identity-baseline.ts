@@ -23,9 +23,8 @@ import { cookieHeaderPairs } from './broker-hop-cookies.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
-import type { HeldBack } from './broker-errors.ts'
+import type { HeldBack, SlotRefusal } from './broker-errors.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest } from './broker-types.ts'
-import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
 import {
   type IdentityAnswer,
@@ -162,12 +161,23 @@ function record(
 
 const errorClassOf = (err: unknown): string => (err instanceof Error ? err.name : typeof err)
 
-/** A Kovo-side stop says nothing about the app, so the question stays open for the next hop. */
-const isHostStop = (err: unknown): boolean =>
-  err instanceof KillSwitchTrippedError || err instanceof OriginQuiesceError
+/**
+ * What became of one page: `failed` says no more when asked again, `held_back` was never asked to the end, and nor was
+ * `no_turn`, where no other page gets a turn now either.
+ */
+type PageOutcome = 'read' | 'failed' | 'held_back' | 'no_turn'
 
-/** What became of one page: `failed` says no more when asked again, `held_back` was never asked to the end. */
-type PageOutcome = 'read' | 'failed' | 'held_back'
+function outcomeOf({ kind }: SlotRefusal): PageOutcome {
+  switch (kind) {
+    case 'no_turn':
+      return 'no_turn'
+    case 'circuit_open':
+    case 'throttled':
+      return 'held_back'
+    default:
+      return assertNever(kind, 'SlotRefusal')
+  }
+}
 
 /** Ask one page as every caller; the answers count together or not at all. */
 async function readPage(
@@ -189,7 +199,7 @@ async function readPage(
     for (let caller = callers.shift(); caller !== undefined; caller = callers.shift()) {
       signal.throwIfAborted()
       const answer = await x.ask(baselineRequest(x, pathAndQuery, caller))
-      if (isErr(answer)) return 'held_back'
+      if (isErr(answer)) return outcomeOf(answer.error.refusal)
       const { status, body, exchange } = answer.value
       if (!isSettledStatus(status)) {
         record(x, IDENTITY_BASELINE_FAILED_EVENT, 'An identity page did not answer every caller.', {
@@ -210,7 +220,7 @@ async function readPage(
     // A run disposed meanwhile keeps nothing.
     signal.throwIfAborted()
   } catch (err) {
-    if (isHostStop(err)) throw err
+    if (err instanceof KillSwitchTrippedError) throw err
     record(x, IDENTITY_BASELINE_FAILED_EVENT, 'An identity page did not answer every caller.', {
       ...{ origin: x.origin, pathAndQuery },
       errorClass: errorClassOf(err),
@@ -273,7 +283,7 @@ export class IdentityBaselines {
     return untilAborted(known.settled, caller)
   }
 
-  /** The pages that are still open: those the broker held back, or all of `paths` when Kovo itself stopped. */
+  /** The pages that are still open: those the broker held back, or all of `paths` when Kovo stopped or got no turn. */
   async #ask(
     { handles, paths }: NonNullable<ReturnType<typeof baselinePlanOf>>,
     asked: Pick<IdentityBaselineInput, 'origin' | 'event'>,
@@ -281,6 +291,7 @@ export class IdentityBaselines {
     stop: AbortSignal,
   ): Promise<readonly string[]> {
     const held: string[] = []
+    let gotNoTurn = false
     try {
       await underDeadline(this.#runtime, BROKER_REAUTH_DEADLINE_MS, async deadline => {
         const signal = AbortSignal.any([stop, deadline])
@@ -289,6 +300,10 @@ export class IdentityBaselines {
         let read = 0
         for (const path of paths) {
           const page = await readPage(x, handles, path, signal)
+          if (page === 'no_turn') {
+            gotNoTurn = true
+            return
+          }
           if (page === 'held_back') held.push(path)
           else finished.push(path)
           if (page === 'read') read += 1
@@ -304,9 +319,9 @@ export class IdentityBaselines {
         const detail = { origin: x.origin, personas: handles.length, pages: finished.length, read }
         record(x, IDENTITY_BASELINE_EVENT, 'Identity pages read as every caller.', detail)
       })
-      return stop.aborted ? paths : held
+      return stop.aborted || gotNoTurn ? paths : held
     } catch (err) {
-      if (stop.aborted || isHostStop(err)) return paths
+      if (stop.aborted || err instanceof KillSwitchTrippedError) return paths
       record(asked, IDENTITY_BASELINE_FAILED_EVENT, 'The identity pages could not be settled.', {
         ...{ origin: asked.origin, errorClass: errorClassOf(err) },
       })

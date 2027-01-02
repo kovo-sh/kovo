@@ -21,7 +21,12 @@ import {
 } from './origin-budget-breaker.ts'
 import { loadSourceOf, type LoadSource } from './broker-fork-admission.ts'
 import { BrokerJarBase } from './broker-jar.ts'
-import { type OriginQuiesceHop, releaseHopLease } from './origin-quiesce-barrier.ts'
+import {
+  type NoOriginTurn,
+  type OriginQuiesceHop,
+  releaseHopLease,
+} from './origin-quiesce-barrier.ts'
+import { isErr, ok, type Result } from '../../core/fx/result.ts'
 import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
 import {
   BrokerCircuitOpen,
@@ -103,8 +108,8 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   /**
    * C47-MWPI: enter the run's ONE origin quiesce barrier for every origin of a hop/burst (sorted, so overlapping bursts
    * never deadlock), as a shared mutation. An explicit caller `leaseToken` is re-entered (its exclusive hold yields a
-   * reentrant grant); otherwise the broker opens and releases its own lease. Refusals (`wait_timeout` / `aborted` /
-   * `barrier_disposed` / lease mismatch) fail closed before any byte leaves and unwind every lane already entered.
+   * reentrant grant); otherwise the broker opens and releases its own lease. An `Err` comes before any byte leaves, with
+   * every lane already entered unwound.
    */
   protected async enterOriginQuiesce(input: {
     readonly runKey: string
@@ -120,7 +125,9 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       readonly reason: string
       readonly storage: SecondOrderStore | undefined
     }
-  }): Promise<{ readonly entered: readonly QuiesceEntry[]; release(): void }> {
+  }): Promise<
+    Result<{ readonly entered: readonly QuiesceEntry[]; release(): void }, NoOriginTurn>
+  > {
     const barrier = this.originQuiesce.forRun(input.runKey)
     const entered: QuiesceEntry[] = []
     const release = (): void => {
@@ -135,14 +142,20 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         const leaseToken = input.leaseToken ?? barrier.openLease({ origin, workerId })
         const ownLease = input.leaseToken === null
         const base = { origin, leaseToken, workerId, signal: input.signal }
-        let hop: OriginQuiesceHop
-        try {
-          hop = await barrier.enterHop({ ...base, mode: 'EXPLORE_MUTATION' })
-        } catch (err) {
+        const turn = await barrier.enterHop({ ...base, mode: 'EXPLORE_MUTATION' })
+        if (isErr(turn)) {
           if (ownLease) releaseHopLease(barrier, leaseToken)
-          throw err
+          release()
+          return turn
         }
-        const { lockWaitMs } = barrier.snapshotLease(leaseToken)
+        const hop = turn.value
+        const lease = barrier.snapshotLease(leaseToken)
+        if (isErr(lease)) {
+          hop.release()
+          release()
+          return lease
+        }
+        const { lockWaitMs } = lease.value
         entered.push({ origin, leaseToken, ownLease, hop, lockWaitMs })
         const { kind, from, reason, storage } = input.event
         const runId = input.runKey === 'default' ? null : input.runKey
@@ -160,7 +173,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       release()
       throw err
     }
-    return { entered: [...entered], release }
+    return ok({ entered: [...entered], release })
   }
 
   /**

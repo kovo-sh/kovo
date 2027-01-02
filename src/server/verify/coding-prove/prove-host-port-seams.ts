@@ -10,7 +10,9 @@ import type {
   TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type {
+  LeaseGone,
   OriginQuiesceHoldDeadline,
   OriginQuiesceLeaseSnapshot,
   QuiesceHoldKind,
@@ -186,13 +188,16 @@ export type ProveOriginQuiescePort =
         caller: RuntimeRoundCaller,
       ) => Promise<string>
       /** `round_end` retires the lease's own in-flight hops as uncertain first; `throttle_yield` retires nothing. */
-      readonly release: (leaseToken: string, end: QuiesceLeaseEnd) => OriginQuiesceLeaseSnapshot
+      readonly release: (
+        leaseToken: string,
+        end: QuiesceLeaseEnd,
+      ) => Result<OriginQuiesceLeaseSnapshot, LeaseGone>
       /** c111 W1: read-only window of a granted lease (its `uncertainEpoch` taints the round's quiesce proof). */
-      readonly snapshot: (leaseToken: string) => OriginQuiesceLeaseSnapshot
+      readonly snapshot: (leaseToken: string) => Result<OriginQuiesceLeaseSnapshot, LeaseGone>
       /** C93 M1: read-only revocation deadline of the lease's live exclusive hold (bounds the settlement clock). */
-      readonly holdDeadline: (leaseToken: string) => OriginQuiesceHoldDeadline
+      readonly holdDeadline: (leaseToken: string) => Result<OriginQuiesceHoldDeadline, LeaseGone>
       /** Restart that deadline for a lease on the round's private fork lane (nobody else queues there). */
-      readonly renewHold: (leaseToken: string) => OriginQuiesceHoldDeadline
+      readonly renewHold: (leaseToken: string) => Result<OriginQuiesceHoldDeadline, LeaseGone>
       /**
        * The broker assignment a round's caller sends as: its leases' barrier worker and the assignment its session jar
        * is keyed under (`kovo.http`, `user.loginAs`), so a round's live page rides that same jar on any admission.

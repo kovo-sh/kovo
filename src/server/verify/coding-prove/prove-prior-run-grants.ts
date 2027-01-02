@@ -37,6 +37,7 @@ import {
   type OriginQuiesceProof,
 } from '../../kernel/support/tenancy-window-soundness.ts'
 import { assertNever } from '../../run-status.ts'
+import { isErr } from '../../core/fx/result.ts'
 import {
   evidenceStatePlane,
   planeOriginKey,
@@ -686,7 +687,7 @@ const HOP_LEASE_WINDOW: RoundLeaseWindow = Object.freeze({ kind: 'hop_lease' })
 /**
  * The {@link RoundQuiesceScope} of one round session: every granted round lease on a domain origin, or on the own lane
  * of a fork the window's state lives in (a forked round holds that lane, never the target origin's), is snapshotted on
- * the bound quiesce port. A snapshot that throws (a torn-down run disposed its barrier) is uncertain (fail closed).
+ * the bound quiesce port. A lease that is gone (a torn-down run disposed its barrier) is uncertain (fail closed).
  */
 export function roundQuiesceScopeOf(
   core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'>,
@@ -703,19 +704,13 @@ export function roundQuiesceScopeOf(
       return inWindow && held.settled !== null ? [held.settled] : []
     })
     if (tokens.length === 0) return HOP_LEASE_WINDOW
-    try {
-      return {
-        kind: 'round_lease',
-        uncertainEpoch: tokens.some(t => port.snapshot(t).uncertainEpoch),
-        heldTokens: tokens,
-      }
-    } catch (err) {
-      const code = (err as { code?: unknown } | null)?.code
-      core.onCounter?.(
-        `coding_prove.quiesce.snapshot_failed.${typeof code === 'string' ? code : 'error'}`,
-      )
-      return { kind: 'round_lease', uncertainEpoch: true, heldTokens: tokens }
-    }
+    const uncertainEpoch = tokens.some(t => {
+      const window = port.snapshot(t)
+      if (isErr(window))
+        core.onCounter?.(`coding_prove.quiesce.snapshot_failed.${window.error.code}`)
+      return isErr(window) || window.value.uncertainEpoch
+    })
+    return { kind: 'round_lease', uncertainEpoch, heldTokens: tokens }
   }
   const signInCredit = credit === 'own' ? { kind: credit, session } : NO_SIGN_IN_CREDIT
   return { inScopeOrigins: core.allowedOrigins, leaseWindowOf, signInCredit }

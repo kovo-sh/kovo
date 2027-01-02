@@ -18,6 +18,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const NO_BROWSER = await chromiumGap()
@@ -112,14 +113,14 @@ test('the next exclusive hold waits for a write that outlives its lease, and onl
   const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('open-page-writes')
   const at = { origin: 'http://127.0.0.1:4100', signal: null, mutating: true }
   const enter = (leaseToken: string, mode: 'EXPLORE_MUTATION' | 'EXCLUSIVE_PROVE') =>
-    barrier.enterHop({ ...at, leaseToken, workerId: 'w0', mode })
+    barrier.enterHop({ ...at, leaseToken, workerId: 'w0', mode }).then(valueOf)
   const lease = () => barrier.openLease({ origin: at.origin, workerId: 'w0' })
 
   const page = lease()
   const outlives = await enter(page, 'EXPLORE_MUTATION')
   outlives.outliveLease()
   await enter(page, 'EXPLORE_MUTATION')
-  assert.equal(barrier.retireUncertainEpoch(page), 1, 'the other one ends with its lease')
+  assert.equal(valueOf(barrier.retireUncertainEpoch(page)), 1, 'the other one ends with its lease')
   barrier.releaseLease(page)
 
   let held = false

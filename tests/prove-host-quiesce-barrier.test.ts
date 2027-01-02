@@ -30,6 +30,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const WORKER = 'test:prove'
@@ -91,7 +92,7 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
       const tag = req.headers?.['x-tag']
       if (tag === undefined) return
       assert.ok(req.leaseToken, 'every proof hop carries its round lease token')
-      assert.equal(barrier.snapshotLease(req.leaseToken).holdsExclusive, true)
+      assert.equal(valueOf(barrier.snapshotLease(req.leaseToken)).holdsExclusive, true)
       assert.equal(tokens.get(tag) ?? req.leaseToken, req.leaseToken, 'one lease per round')
       tokens.set(tag, req.leaseToken)
       tags.push(tag)
@@ -165,7 +166,7 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
       ms: Date.now() - started,
       budgetMs: 500,
     })
-    assert.equal(barrier.snapshotLease(next).uncertainEpoch, true)
+    assert.equal(valueOf(barrier.snapshotLease(next)).uncertainEpoch, true)
     barrier.releaseLease(next)
     hung.resolve()
   })
@@ -173,8 +174,8 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
   test('retireUncertainEpoch is a no-op for a drained lease', () => {
     const barrier = new OriginQuiesceBarrierRegistry(liveHostRuntime).forRun('clean')
     const token = barrier.openLease({ origin: ORIGIN, workerId: WORKER })
-    assert.equal(barrier.retireUncertainEpoch(token), 0)
-    assert.equal(barrier.releaseLease(token).uncertainEpoch, false)
+    assert.equal(valueOf(barrier.retireUncertainEpoch(token)), 0)
+    assert.equal(valueOf(barrier.releaseLease(token)).uncertainEpoch, false)
   })
 
   test('explore hops carry no lease token and acquire nothing', async () => {

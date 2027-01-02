@@ -34,6 +34,7 @@ import { mintedLogin } from './helpers/isolated-mint.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { mountSourceRepo } from './helpers/source-repo.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -61,7 +62,7 @@ const read = (barrier: OriginQuiesceBarrier, workerId: string) => {
     workerId,
     signal: null,
     mode: 'PASSIVE_READ',
-  })
+  }).then(valueOf)
   return { leaseToken, hop }
 }
 
@@ -84,8 +85,8 @@ describe('exclusive_burst drains in-flight passive reads', () => {
     await tick()
     assert.equal(burst.settled, true, 'granted once the read drained')
     const token = burst.value as string
-    assert.equal(barrier.snapshotLease(token).holdsExclusive, true)
-    assert.ok(barrier.snapshotLease(token).lockWaitMs > 0, 'lock wait is measured')
+    assert.equal(valueOf(barrier.snapshotLease(token)).holdsExclusive, true)
+    assert.ok(valueOf(barrier.snapshotLease(token)).lockWaitMs > 0, 'lock wait is measured')
     assert.equal(lateHop.settled, false, 'the queued read stays parked through the burst window')
     barrier.releaseLease(token)
     await tick()
