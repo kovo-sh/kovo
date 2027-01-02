@@ -342,7 +342,7 @@ export class RunForkTemplate {
     const { runId, custody } = this.#input
     return {
       ...{ runId, custody, host, scratchBaseDir, socketBaseDir, env },
-      openRelays: vm => openRelays(relayed, vm, runId),
+      openRelays: asked => openRelays(relayed, asked, runId),
     }
   }
 
@@ -362,15 +362,15 @@ export class RunForkTemplate {
 
 function openRelays(
   relayed: RelayedServices,
-  vm: Parameters<VmRelayOpener>[0],
+  asked: Parameters<VmRelayOpener>[0],
   runId: string,
 ): ReturnType<VmRelayOpener> {
   switch (relayed.kind) {
     case 'none':
-      return openSealedVm(vm)
+      return openSealedVm(asked)
     case 'run_services': {
       const { kind: _, ...services } = relayed
-      return openCloneRelays({ ...services, ...vm, runId })
+      return openCloneRelays({ ...services, ...asked, runId })
     }
     default:
       return assertNever(relayed)

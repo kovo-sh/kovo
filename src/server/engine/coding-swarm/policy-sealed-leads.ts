@@ -23,6 +23,7 @@ import {
   proofFamiliesOf,
   routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { isAccessFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { readRejectCode } from '../../verify/leads/reject-lattice.ts'
 import { refusedPersonasOf } from './access-settlement.ts'
 import type { FrontierLease } from './active-frontier.ts'
@@ -88,7 +89,7 @@ export interface SealedOpRecord extends PolicySealFact, Pick<SealedProof, 'excha
 /** Whether every question a lead's oracle asks is access control: an untagged lead, or one of no known oracle, is none. */
 const isAccessLead = (oracle: string | null): oracle is string => {
   const families = oracle === null ? [] : proofFamiliesOf(oracle)
-  return families.length > 0 && families.every(f => f === 'authz')
+  return families.length > 0 && families.every(isAccessFamily)
 }
 
 /**
@@ -109,7 +110,7 @@ export function replayPolicySealToLead(
 /** The access-control claims a proof sealed; one recorded before the host named them speaks for its own oracle. */
 const accessClaimsOf = (outcome: ObservedProof): readonly string[] =>
   (sealedClaimsOf(outcome) ?? (outcome.oracle === undefined ? [] : [outcome.oracle])).filter(
-    claim => proofFamiliesOf(claim).includes('authz'),
+    claim => proofFamiliesOf(claim).some(isAccessFamily),
   )
 
 /** Whether an `unsettled` lead, or a row another worker holds, is on a sealed operation: else nobody is left to tell. */

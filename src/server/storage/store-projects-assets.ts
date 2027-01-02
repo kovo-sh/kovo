@@ -7,6 +7,7 @@ import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import { assetOriginForProject, shortText } from '../../domain.ts'
 import type { Candidate, projectAsset } from '../../domain.ts'
+import { hiddenText, hideSecrets } from '../core/redact/hidden-text.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
 import { ProjectsRepositorySettings } from './store-projects-settings.ts'
@@ -43,7 +44,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
         this.session.event(
           null,
           'inventory.asset_scope_updated',
-          `Approved manually added host ${candidate.origin}.`,
+          hiddenText`Approved manually added host ${hideSecrets(candidate.origin, [])}.`,
           {
             projectId: project.id,
             assetId: candidate.id,
@@ -84,7 +85,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
       this.session.event(
         null,
         'inventory.asset_scope_updated',
-        `Updated scope settings for ${asset.origin}.`,
+        hiddenText`Updated scope settings for ${hideSecrets(asset.origin, [])}.`,
         {
           projectId: project.id,
           assetId: asset.id,
@@ -173,13 +174,18 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
         }
       }
 
-      this.session.event(null, 'inventory.asset_updated', `Updated host ${nextOrigin}.`, {
-        projectId: project.id,
-        assetId: asset.id,
-        origin: nextOrigin,
-        source: nextSource,
-        thirdParty: nextThirdParty,
-      })
+      this.session.event(
+        null,
+        'inventory.asset_updated',
+        hiddenText`Updated host ${hideSecrets(nextOrigin, [])}.`,
+        {
+          projectId: project.id,
+          assetId: asset.id,
+          origin: nextOrigin,
+          source: nextSource,
+          thirdParty: nextThirdParty,
+        },
+      )
       return {
         id: asset.id,
         origin: nextOrigin,
@@ -202,7 +208,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
       this.session.event(
         null,
         'inventory.access_policy_cleared',
-        `Cleared access policy for ${asset.origin}.`,
+        hiddenText`Cleared access policy for ${hideSecrets(asset.origin, [])}.`,
         {
           projectId: project.id,
           assetId: asset.id,
@@ -237,7 +243,7 @@ export abstract class ProjectsRepositoryAssets extends ProjectsRepositorySetting
       this.session.event(
         null,
         'inventory.asset_deleted',
-        `Removed host ${asset.origin} from project inventory.`,
+        hiddenText`Removed host ${hideSecrets(asset.origin, [])} from project inventory.`,
         {
           projectId: project.id,
           assetId: asset.id,

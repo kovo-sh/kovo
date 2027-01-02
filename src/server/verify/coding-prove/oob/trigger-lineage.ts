@@ -353,8 +353,15 @@ export function pendingControlWatchMs(settled: {
  * Watch time left until the probe's first HTTP(S) callback + grace, or null when no internal hit / 3xx hop was served:
  * the kernel credits an internal hit to the probe alone only once the control stayed watched that long (its
  * control-first rule), else `oob_internal_control_overlap`. Its rule reads HTTP(S) callbacks only, never raw TCP.
+ * Null without an inert control too: the kernel rejects that round `oob_control_missing` however long the watch, and the
+ * host's brokered control and probe re-run still need the round's one drain window.
  */
-function internalSentinelWatchMs({ probe, boundary }: OobCustodyInput): number | null {
+function internalSentinelWatchMs({
+  probe,
+  boundary,
+  inertControl,
+}: OobCustodyInput): number | null {
+  if (!inertControl) return null
   const receipts = boundary?.imdsReceipts ?? []
   if (!receipts.some(r => r.receiptKind === 'internal_hit' || r.receiptKind === 'redirect_served'))
     return null

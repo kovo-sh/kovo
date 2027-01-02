@@ -96,12 +96,17 @@ function harness(t: TestContext) {
     },
     confirmAccess: (opId: string) =>
       adapter.settleProve(proveDispositionOf({ oracle: 'intra_tenant_rbac' }, confirmedOn(opId))),
-    /** Every access, input and header claim of `op` closed for `persona` (`closingVerdictOf`), its inputs declared. */
+    /** Every access, input, header and disclosure claim of `op` closed for `persona` (`closingVerdictOf`), its inputs declared. */
     settle: (op: string, ...personas: string[]) => {
       const [method = '', path = ''] = op.split(' ')
       declareClosedSchema(ledger, APP, op)
       for (const persona of personas)
-        for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract']) {
+        for (const oracle of [
+          'intra_tenant_rbac',
+          'xss_stored',
+          'header_contract',
+          'sensitive_disclosure',
+        ]) {
           const out = ledger.recordProve({
             ...{ origin: APP, method, path, persona, oracle, attestedOwners: [] },
             ...{ wireObservedServedIdParams: [], ...closingVerdictOf(oracle) },
@@ -172,21 +177,23 @@ describe('(b) untested=anonymous', () => {
     const h = harness(t)
     h.send('GET /orders', 'ada', 200)
     h.send('POST /orders', 'ada', 201)
-    const OPEN = '(authz,input_execution,header_contract) coverage=single_persona_2xx served=ada'
-    const UNASKED = `${OPEN} untested=anonymous,bob proves=0`
+    const REACH = 'coverage=single_persona_2xx served=ada'
+    const UNASKED = `(authz,input_execution,header_contract) ${REACH} untested=anonymous,bob proves=0`
+    const OPEN_READ = `(authz,input_execution,header_contract,disclosure) ${REACH}`
+    const UNASKED_READ = `${OPEN_READ} untested=anonymous,bob proves=0`
     assert.deepEqual(h.rootRows(), {
       'POST /orders': UNASKED,
-      'GET /orders': UNASKED,
+      'GET /orders': UNASKED_READ,
     })
     const shown = renderRootOpenWork(
       rootOpenWorkOf(h.adapter.tally(), [], [], NO_PROVES),
       FRESH_OPEN_WORK,
     )
-    assert.ok(shown.includes(`GET /orders ${UNASKED}`), shown)
+    assert.ok(shown.includes(`GET /orders ${UNASKED_READ}`), shown)
     h.send('GET /orders', 'anonymous', 401)
     assert.deepEqual(h.rootRows(), {
       'POST /orders': UNASKED,
-      'GET /orders': `${OPEN} untested=bob proves=0`,
+      'GET /orders': `${OPEN_READ} untested=bob proves=0`,
     })
   })
 })

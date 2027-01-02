@@ -9,6 +9,7 @@ import { desc, eq } from 'drizzle-orm'
 import { isActiveFinding } from '../../../report-summary.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { inSlices } from '../../core/async/sliced-steps.ts'
+import { hideSecrets, type HiddenText } from '../../core/redact/hidden-text.ts'
 import * as tables from '../schema.ts'
 import type { DbSession } from '../store-session.ts'
 import type { BlobLost } from '../store-session-types.ts'
@@ -88,7 +89,7 @@ function fateOf(lost: ReadonlyMap<string, BlobLost>): string {
 type Moment = 'went on' | 'ended'
 
 interface Loss {
-  readonly message: string
+  readonly message: HiddenText
   readonly detail: {
     readonly answers: number
     readonly requests: number
@@ -120,7 +121,8 @@ async function lossOf(session: DbSession, runId: string, moment: Moment): Promis
       : ` ${counted(findingIds.length, 'finding rests', 'findings rest')} on them and may not be shown again in full from the record. ` +
         `Test again before you rely on it: ${findingIds.join(', ')}.`
   return {
-    message: `When this scan ${moment}, ${answers} ${requests}${findings}`,
+    // Numbers, error codes of the disk and ids of findings.
+    message: hideSecrets(`When this scan ${moment}, ${answers} ${requests}${findings}`, []),
     detail: { answers: lost.size, requests: hit.length, findingIds },
   }
 }

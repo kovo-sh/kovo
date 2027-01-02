@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import { labForkIds, textOf } from '../src/server/core/ids/lab-ids.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { resolveLabContainerCgroup } from '../src/server/runtime/lab/lab-cgroup-resolver.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
@@ -20,6 +21,7 @@ import { labIdpConfigSchema } from '../src/server/runtime/lab/lab-idp-config.ts'
 import type { LabIdpConfig } from '../src/server/runtime/lab/lab-idp-config.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import type { LabGuestVm } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
 import {
   VM_GUEST_RELAY_PORTS,
@@ -46,6 +48,8 @@ const RUN_ID = 'run-vm-clones'
 /** Every clone's app container woke with this address. */
 const FROZEN_IP = '10.220.0.5'
 const SUN_PATH_BYTES = 107
+
+const copyOf = (forkId: string): LabGuestVm => ({ kind: 'copy', forkId: labForkIds.of(forkId) })
 
 interface Emitted {
   readonly kind: string
@@ -112,7 +116,8 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
   const sinkhole = parseLabBridgeIpv4('10.220.0.14')
   assert.ok(sinkhole.kind === 'admitted')
   const events = new Map<string, Emitted[]>()
-  const open = async (forkId: string): Promise<VmCloneRelays> => {
+  const openVm = async (vm: LabGuestVm): Promise<VmCloneRelays> => {
+    const forkId = vm.kind === 'copy' ? textOf(vm.forkId) : vm.templateId
     // As deep as a real run's fork directory.
     const overlayDir = join(dir, 'overlay-'.repeat(12), forkId)
     mkdirSync(overlayDir, { recursive: true })
@@ -120,7 +125,7 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
     events.set(forkId, seen)
     const relays = await openCloneRelays({
       runId: RUN_ID,
-      vmId: forkId,
+      vm,
       socketBaseDir,
       overlayDir,
       sinkholeIp: sinkhole.ip,
@@ -133,6 +138,7 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
     scope.defer(() => relays.close())
     return relays
   }
+  const open = async (forkId: string) => openVm(copyOf(forkId))
   const a = await open('f1')
   const b = await open('f2')
   return {
@@ -140,6 +146,7 @@ async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
     a,
     b,
     open,
+    openVm,
     events,
     extHost,
     extServices,
@@ -319,7 +326,7 @@ test('users of the lab’s Auth0 that a clone’s app changes are changed in tha
 })
 
 test('clone sockets sit in a short 0700 directory apart from the overlay and vanish on close', async t => {
-  const { a, b, open, extServices } = await openPair(t)
+  const { a, b, open, openVm, extServices } = await openPair(t)
   assert.notEqual(a.socketDir, b.socketDir)
   for (const relays of [a, b]) {
     assert.ok(Buffer.byteLength(relays.socketDir) <= 100, relays.socketDir)
@@ -331,7 +338,8 @@ test('clone sockets sit in a short 0700 directory apart from the overlay and van
     }
   }
   await assert.rejects(open('f1'), /already has external services bound for vm-fork:f1/)
-  await assert.rejects(open('../f3'), /Unsafe VM fork id/)
+  await assert.rejects(open('../f3'), /Unsafe lab fork id/)
+  await assert.rejects(openVm({ kind: 'template', templateId: '../f3' }), /Unsafe VM fork id/)
   await a.close()
   assert.equal(existsSync(a.socketDir), false)
   assert.deepEqual(extServices.planeCapturesForClone(RUN_ID, a.clone.containerId), {
@@ -351,7 +359,8 @@ test('a clone gets the streams its run has and no other', async t => {
     ['only-ext', null, ext, ['oidc', 'smtp', 'http']],
   ] as const) {
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, vmId: forkId, socketBaseDir, overlayDir: join(dir, forkId), env: {} },
+      ...{ runId: RUN_ID, vm: copyOf(forkId), socketBaseDir },
+      ...{ overlayDir: join(dir, forkId), env: {} },
       ...{
         sinkholeIp,
         ext: services,
@@ -382,7 +391,8 @@ test('a clone has no egress stream and reports none, with or without a canary re
   ] as const) {
     const seen: string[] = []
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, vmId: forkId, socketBaseDir, overlayDir: join(dir, forkId), env },
+      ...{ runId: RUN_ID, vm: copyOf(forkId), socketBaseDir },
+      ...{ overlayDir: join(dir, forkId), env },
       ...{ sinkholeIp: sinkhole.ip, ext: { host: extHost, services: extServices } },
       ...{ peers: [], peerTransports: new Map(), emit: kind => void seen.push(kind) },
     })
@@ -404,7 +414,7 @@ test('sockets inside the overlay directory, under /tmp or in a deep base are ref
   const openAt = (socketBaseDir: string) =>
     openCloneRelays({
       runId: RUN_ID,
-      vmId: 'f9',
+      vm: copyOf('f9'),
       socketBaseDir,
       overlayDir,
       sinkholeIp: sinkhole.ip,
@@ -435,7 +445,7 @@ async function podmanRelays(t: TestContext, ports: readonly number[]) {
       ...{ kind: 'podman_rootless_netns', ...bridge, gatewayIp: BRIDGE_IP, ...changed },
     }
     const relays = await openCloneRelays({
-      ...{ runId: RUN_ID, vmId: 'f1', socketBaseDir, overlayDir },
+      ...{ runId: RUN_ID, vm: copyOf('f1'), socketBaseDir, overlayDir },
       ...{ sinkholeIp: null, ext: null, emit: () => {} },
       ...{ peerTransports: new Map([[NETWORK, peerTransport]]) },
       env: { PATH: process.env.PATH, DOCKER_HOST: 'unix:///run/live.sock' },

@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
+import { labForkIds } from '../src/server/core/ids/lab-ids.ts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { ForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
@@ -337,7 +338,8 @@ describe('a live peer the sensors descriptor attests', () => {
   async function relaysTo(t: TestContext, peers: readonly ClonePeerTarget[]) {
     const [socketBaseDir, overlayDir] = [scratch(t, '/var/tmp'), scratch(t, '/var/tmp')]
     const relays = await openCloneRelays({
-      ...{ runId: 'run-peers', vmId: 'f1', socketBaseDir, overlayDir, env: {} },
+      ...{ runId: 'run-peers', vm: { kind: 'copy', forkId: labForkIds.of('f1') } },
+      ...{ socketBaseDir, overlayDir, env: {} },
       ...{ sinkholeIp: null, ext: null, peers, emit: () => {} },
       peerTransports: HOST_BRIDGE,
     })
@@ -410,7 +412,7 @@ describe('a live peer the sensors descriptor attests', () => {
     const base = scratch(t, '/var/tmp')
     const input = {
       runId: 'run-peers',
-      vmId: 'f1',
+      vm: { kind: 'copy' as const, forkId: labForkIds.of('f1') },
       socketBaseDir: base,
       overlayDir: '/var/tmp/o',
     }

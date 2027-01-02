@@ -8,6 +8,7 @@ import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
 import type { DbWriteOptions } from './storage/db-context.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
+import { hideSecrets } from './core/redact/hidden-text.ts'
 import { tryResult, type Result } from './core/fx/result.ts'
 import type { RealStore } from './core/ports/boundary-storage.ts'
 import { OobDrainCoordinator } from './core/ports/oob-drain.ts'
@@ -454,7 +455,10 @@ export class Store {
   onWake(...args: Parameters<DbSession['onWake']>) { return this.session.onWake(...args) }
   emitWake() { return this.session.emitWake() }
   chargeRequest(...args: Parameters<DbSession['chargeRequest']>) { return this.session.chargeRequest(...args) }
-  event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
+  /** Still takes plain text, and hides only what looks like a credential: the callers above the store are the next step. */
+  event(runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) {
+    return this.session.event(runId, kind, hideSecrets(message, []), detail)
+  }
   unstoredEvents(runId: string): number { return this.session.unstoredEvents(runId) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }

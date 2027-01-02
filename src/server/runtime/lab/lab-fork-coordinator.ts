@@ -96,6 +96,7 @@ import type {
   ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
 import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
+import type { LaunchedCopy } from './lab-launched-copy.ts'
 import type { LabForkSensorWatch } from './lab-runner-sensors.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
@@ -254,8 +255,7 @@ export interface LabForkCoordinatorDeps extends ForkIo {
   readonly containerHost: ContainerHost
   /** Join a fork's app container and its siblings' to the run's eBPF sensor watch (`lab-runner-sensors.ts`). */
   readonly watchForkSensors: (
-    runId: string,
-    containers: readonly [string, ...string[]],
+    copy: LaunchedCopy,
     signal: AbortSignal,
   ) => Promise<LabForkSensorWatch>
 }

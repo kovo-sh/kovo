@@ -277,7 +277,8 @@ describe('NON_AUTHZ_PROVING_PATHS', () => {
 
   it('is every registry route whose proof answers another question than access control', () => {
     const names = Object.keys(GENERATED_ROUTE_SPECS)
-    const isAuthz = (name: string): boolean => GENERATED_ROUTE_SPECS[name]?.proofFamily === 'authz'
+    const isAuthz = (name: string): boolean =>
+      ['authz', 'disclosure'].includes(GENERATED_ROUTE_SPECS[name]?.proofFamily ?? '')
     assert.deepEqual([...offered].sort(), names.filter(n => !isAuthz(n)).sort())
     assert.ok(offered.includes('header_contract'), 'a family the hand-kept list had left out')
     const registered = new Set(ORACLE_SPEC_REGISTRY.map(s => s.canonicalName))
@@ -285,7 +286,10 @@ describe('NON_AUTHZ_PROVING_PATHS', () => {
   })
 
   it('clean: names no access-control route, and each name routes to itself', () => {
-    for (const name of ['cross_tenant_read', 'cross_tenant_write', 'intra_tenant_rbac'])
+    for (const name of [
+      ...['cross_tenant_read', 'cross_tenant_write', 'intra_tenant_rbac'],
+      'sensitive_disclosure',
+    ])
       assert.ok(!offered.includes(name), name)
     for (const name of offered) assert.equal(resolveOracleRoute(name)?.canonical, name)
   })

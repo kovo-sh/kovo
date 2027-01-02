@@ -16,7 +16,7 @@ import { assertNever } from '../../../../shared/run-status.ts'
 import { listenDisposableStream } from '../../disposable-handles.ts'
 import { bindVmCloneSinkholeHost } from '../lab-net-sinkhole-sidecar.ts'
 import { vmCloneListener } from '../lab-proxy-egress-sink.ts'
-import type { VmCloneListener } from '../lab-proxy-egress-sink.ts'
+import type { LabGuestVm, VmCloneListener } from '../lab-proxy-egress-sink.ts'
 import { SINKHOLE_SOCKET_FILE } from '../lab-proxy-spec.ts'
 import type { LabExtCloneHost, LabRunExtServices } from '../lab-run-ext-services.ts'
 import { createLabSocketDir } from '../lab-socket-dir.ts'
@@ -177,8 +177,7 @@ async function servePeers(
 export async function openCloneRelays(
   input: CloneRelaySources & {
     readonly runId: string
-    /** A fork's id, or the template's while it is captured. */
-    readonly vmId: string
+    readonly vm: LabGuestVm
     /** A short directory outside {@link overlayDir} (`$XDG_RUNTIME_DIR` on most hosts). */
     readonly socketBaseDir: string
     /** The clone's disk-backed directory. */
@@ -188,7 +187,7 @@ export async function openCloneRelays(
   },
 ): Promise<VmCloneRelays> {
   const { emit } = input
-  const clone = vmCloneListener(input.runId, input.vmId)
+  const clone = vmCloneListener(input)
   assertVmHostPath(input.socketBaseDir, 'clone socket base')
   if (contains(posix.normalize(input.overlayDir), input.socketBaseDir))
     throw new Error(`Clone sockets must live outside the overlay dir ${input.overlayDir}.`)

@@ -234,7 +234,7 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     s.adapter.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/notes' }])
     assert.deepEqual(s.turn().slice(0, 3), [
       NO_PROVES_LINE,
-      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
+      '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract,disclosure) ' +
         'coverage=single_persona_2xx served=mia untested=anonymous proves=0]',
       '[host facts] unsent_mutating_ops=1 [POST /notes (sibling_acted=mia)]',
     ])

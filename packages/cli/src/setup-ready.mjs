@@ -105,8 +105,8 @@ export function readyReader(surface, state) {
 }
 
 /** The user agrees to what a scan costs only once they have read it. */
-const SCAN_ASKS = 'Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums. Show the user that ' +
-  'question, also when they have named a budget before.'
+const SCAN_ASKS = 'Do not ask about a scan or a budget yourself: `kovo scan` gives you the question. ' +
+  'If the user has named an amount, pass it as `--budget-usd <amount>`.'
 
 /** What a person setting up without an agent does next, in their terminal. */
 export const PERSON_NEXT =

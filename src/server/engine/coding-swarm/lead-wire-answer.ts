@@ -13,6 +13,7 @@ import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { isAccessFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import {
   oracleRefSettles,
   parseOracleRef,
@@ -256,7 +257,7 @@ function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRul
   const { cited } = wire
   const citedIf = (...kinds: readonly LeadWireAnswer['kind'][]) =>
     cited.some(r => kinds.includes(r.answer.kind)) ? cited : null
-  if (family === 'authz')
+  if (isAccessFamily(family))
     return {
       takes:
         'an access-control lead takes a 401 / 403 to a persona this same request never served, or its 404 beside ' +

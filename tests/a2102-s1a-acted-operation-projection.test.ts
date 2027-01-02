@@ -187,7 +187,7 @@ describe('a read served to one persona', () => {
     const s = surface()
     for (const path of ['/about', '/profile', '/help']) s.send(`GET ${path}`, 'mia', 200)
     const ALL =
-      '(authz,input_execution,header_contract) coverage=single_persona_2xx served=mia untested=anonymous,bob proves=0'
+      '(authz,input_execution,header_contract,disclosure) coverage=single_persona_2xx served=mia untested=anonymous,bob proves=0'
     assert.equal(s.named(), `GET /about ${ALL}; GET /profile ${ALL}; GET /help ${ALL}`)
     assert.equal(s.adapter.tally().openWork.unprovedReadsCount, 3)
   })

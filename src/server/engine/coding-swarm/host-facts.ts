@@ -156,7 +156,7 @@ export function renderRootProgressLegend(): string {
 const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   untriedServedWrites:
     'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
-  untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
+  untriedFamilyWrites: 'such writes with another proof family untried, and those families',
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
   unsentMutating: 'state-changing operations no request has reached',
   probedUnservedOps:
@@ -165,7 +165,7 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   unsentAllowed: 'methods a 405 / OPTIONS Allow header named that no request used on that path',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
   unprovedNonAuthzOps:
-    'operations with open input_execution, header_contract, cross_site or protocol_state: 2xx responses, writes that acted ' +
+    'operations with open input_execution, header_contract, cross_site, protocol_state or disclosure: 2xx responses, writes that acted ' +
     'and redirected, answers that issued a credential, ' +
     'and rows with a prove attempt, a marker crossing personas, or a sent request with an unsent declared parameter',
 }

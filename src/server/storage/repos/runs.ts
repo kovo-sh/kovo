@@ -31,6 +31,7 @@ import {
 } from '../../../report-summary.ts'
 import { mapResult, unwrapOrThrow, type Result } from '../../core/fx/result.ts'
 import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { NO_ATTEMPTS } from '../../../shared/unfinished-checks.ts'
 import * as tables from '../schema.ts'
@@ -156,7 +157,7 @@ export class RunsRepository extends RunsScopeRepository {
       )).run()
       return inserted
     }, { behavior: 'immediate' })
-    this.session.event(run.id, 'board.message', `@${authorHandle} posted a ${input.kind}.`, {
+    this.session.event(run.id, 'board.message', hiddenText`@${hideSecrets(authorHandle, [])} posted a ${input.kind}.`, {
       boardMessageId: message.id, seq: message.seq, authorHandle, authorRole: input.authorRole,
       kind: input.kind, mentions, refApprovalId: message.refApprovalId, tainted: false,
     })
@@ -389,7 +390,8 @@ export class RunsRepository extends RunsScopeRepository {
   claimAssignment(input: ClaimAssignmentInput): ClaimHandle | null {
     return claimAssignmentHandle({
       worker: id => this.worker(id), workerList: r => this.workerList(r), sendWorker: (id, e, n) => this.sendWorker(id, e, n),
-      event: (r, k, m, d) => this.session.event(r, k, m, d), transaction: (fn, o) => this.session.transaction(fn, o),
+      // Open until the callers above the store hide their messages: this hides only what looks like a credential.
+      event: (r, k, m, d) => this.session.event(r, k, hideSecrets(m, []), d), transaction: (fn, o) => this.session.transaction(fn, o),
     }, input)
   }
 
