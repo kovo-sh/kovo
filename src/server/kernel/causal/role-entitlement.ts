@@ -271,35 +271,18 @@ function asciiDigit(char: string): string {
   while (DIGIT.test(String.fromCodePoint(code - below - 1))) below += 1
   return String(below % 10)
 }
-/** `text` without the `0`s it starts with. */
-function dropLeadingZeros(text: string): string {
-  let start = 0
-  while (text[start] === '0') start += 1
-  return text.slice(start)
-}
 /** The letter / number runs of `text`, without case, accents, compatibility forms and digit script. */
 const tokensOf = (text: string): readonly string[] =>
   Array.from(text.normalize('NFKD').replace(MARKS, '').toUpperCase(), asciiDigit)
     .join('')
     .split(SEPARATORS)
     .filter(t => t.length > 0)
-/** The digits of a number from its first to its last nonzero one (`91,000.00` and `91K` both keep `91`). */
-function significantDigits(tokens: readonly string[]): string {
-  const digits = dropLeadingZeros(
-    Array.from(tokens.join(''))
-      .filter(c => DIGIT.test(c))
-      .join(''),
-  )
-  let end = digits.length
-  while (digits[end - 1] === '0') end -= 1
-  return digits.slice(0, end)
-}
 /**
  * Whether the actor's own leaf at the disclosed field carries the WHOLE served `value` in another format: the field is
- * then open to the actor's role. It does when neighbouring tokens of the leaf spell the value (case, accents, grouping),
- * when the leaf holds every token of the value in any order (a reordered date or name), or when the value is a number
- * and the leaf has all its significant digits. Everything else withholds something the sibling read then discloses: a
- * constant, a last-four mask, a masked email, a preview, a rounded amount.
+ * then open to the actor's role. It does when neighbouring tokens of the leaf spell the value (case, accents, grouping)
+ * or when the leaf holds every token of the value in any order (a reordered date or name). Everything else withholds
+ * something the sibling read then discloses: a constant, a last-four mask, a masked email, a preview, a rounded amount.
+ * R3-05: zeros are never folded away. `9****` for 90000, `Band 1` for 100000 and `****1234` for 000001234 each hide them.
  */
 function rendersValue(shown: CodecLeaf, value: string): boolean {
   if (shown.kind === 'null') return false
@@ -312,18 +295,12 @@ function rendersValue(shown: CodecLeaf, value: string): boolean {
     for (let j = i; j < have.length && run.length < whole.length; j += 1) run += have[j]
     if (run === whole) return true
   }
-  const left = have.map(dropLeadingZeros)
-  const held = want.every(t => {
-    const at = left.indexOf(dropLeadingZeros(t))
+  const left = [...have]
+  return want.every(t => {
+    const at = left.indexOf(t)
     if (at >= 0) left.splice(at, 1)
     return at >= 0
   })
-  if (held) return true
-  return (
-    Number.isFinite(Number(value)) &&
-    have.some(t => DIGIT.test(t)) &&
-    significantDigits(have) === significantDigits(want)
-  )
 }
 
 /** The value the served arm shows and where (`fieldKey` may be masked in the withheld projection). */
