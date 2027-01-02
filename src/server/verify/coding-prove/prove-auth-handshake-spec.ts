@@ -2,6 +2,7 @@
  * `user.loginAs` spec surface for `prove-auth-handshake.ts`: the closed `AuthHandshakeSpec` ADT and its fail-closed
  * parser (every malformed spec throws `ProveSandboxApiMisuseError`).
  */
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import type { RoundlessHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   encodeRequestBody,
@@ -11,7 +12,6 @@ import {
 } from '../../protocol/request-body-encoder.ts'
 import { normalizeFetchInit } from './prove-fetch-init.ts'
 import { carrierSearchParamsOf, realmBodyCarrierOf } from './prove-form-carriers.ts'
-import { ProveHttpBodyError } from './prove-http-body.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
@@ -120,7 +120,6 @@ function codecMisuse<T>(encode: () => T): T {
     return encode()
   } catch (err) {
     if (err instanceof RequestCarrierError) throw misuse(`step.request: ${err.problem}`)
-    if (err instanceof ProveHttpBodyError) throw misuse(`step.request: ${err.message}`)
     throw err
   }
 }
@@ -135,7 +134,10 @@ function parseRequest(raw: unknown): RoundlessHttpRequest {
   const url = str(init, 'url')
   const query = init['query'] ?? undefined
   return codecMisuse(() => {
-    const { body } = encodeRequestBody<never>(realmBodyCarrierOf(init).raw, headers, {
+    const carrier = unwrapOrThrow(realmBodyCarrierOf(init), ({ message }) =>
+      misuse(`step.request: ${message}`),
+    )
+    const { body } = encodeRequestBody<never>(carrier.raw, headers, {
       binary: () => undefined,
       searchParams: carrierSearchParamsOf,
       serializeJson: true,
