@@ -10,6 +10,7 @@ import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { RefreshTrigger } from '../auth/persona-auth-types.ts'
+import type { RequestBinaryCustody } from './broker-request-custody.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
@@ -422,6 +423,8 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   bodyBytes: number
   /** M1: canonical base64 of clean or secret-masked binary response bytes (`projectResponseBodyCustody`); else absent. */
   rawResponseBodyBase64?: string
+  /** Bytes of a `user.fetch` multipart upload with binary parts (`broker-request-custody.ts`); absent on any other request. */
+  requestBinaryCustody?: RequestBinaryCustody
   /** M3: raw `Location` lines on the final hop's wire (before parser dedupe); absent when no reader attested them. */
   locationCount?: number
   /** True when a response header value exceeded the broker header ceiling (`respHeaders` carries it clipped). */

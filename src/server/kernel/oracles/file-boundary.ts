@@ -49,8 +49,14 @@ import {
   operationRequirement,
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
+import {
+  uploadScanTexts,
+  uploadWireText,
+  type BinaryUploadReading,
+} from '../evidence-view/wire-body-custody.ts'
 import { parseZipBoundary, type ZipBoundaryEntry } from '../wire-archive-leaves.ts'
 import {
+  binaryUploadOf,
   exchangeSucceeded,
   exchangeSurface,
   isAnonymousExchange,
@@ -460,6 +466,8 @@ interface Round {
   readonly unmet: (legs: readonly (readonly [WWE, WWE])[]) => FileBoundaryOrderUnsat | null
   /** Raw body text of one plane (`null` = no body sent, or a body the view cannot show whole). */
   readonly body: (ex: WWE, plane: WirePlane) => string | null
+  /** The broker-sealed binary archive upload of a request the view shows no text for. */
+  readonly upload: (ex: WWE) => BinaryUploadReading
   /** The response is raw wire the view holds only cut (truncated / length-mismatched envelope). */
   readonly cut: (ex: WWE) => boolean
   /** The view admitted the exchange (R3-05: a status-less exchange is left out, its body reads `null`, never recorded). */
@@ -495,6 +503,7 @@ function roundView(exchanges: readonly WWE[]): Round | null {
     const r = view.ref(ex.hostWitness.signedExchangeId)
     return 'kind' in r ? null : r
   }
+  const uploads = new Map<WWE, BinaryUploadReading>()
   const order = (a: WWE, b: WWE): FileBoundaryOrder =>
     hostOrder(view, a.hostWitness.signedExchangeId, b.hostWitness.signedExchangeId)
   return {
@@ -510,6 +519,11 @@ function roundView(exchanges: readonly WWE[]): Round | null {
       const r = ref(ex)
       const t = r === null ? null : view.rawBodyText(r, plane)
       return t === null || 'kind' in t ? null : view.read(t)
+    },
+    upload: ex => {
+      const upload = uploads.get(ex) ?? binaryUploadOf(ex)
+      uploads.set(ex, upload)
+      return upload
     },
     cut: ex => {
       const r = ref(ex)
@@ -565,10 +579,14 @@ const unsealable = (mode: FileBoundaryMode): FileBoundaryVerdict =>
 const idOf = (ex: WWE): string => ex.hostWitness.signedExchangeId
 const cite = (ex: WWE): Evidence => ({ exchangeId: idOf(ex) })
 
+/** The request body as sent: its text, else a whole binary archive upload's bytes as Latin-1 (`null`: neither). */
+const requestWireText = (r: Round, ex: WWE): string | null =>
+  r.body(ex, 'request') ?? uploadWireText(r.upload(ex))
 const requestTexts = (r: Round, ex: WWE): string[] => [
   ex.path,
   headerText(ex.requestHeaders),
   r.body(ex, 'request') ?? '',
+  ...uploadScanTexts(r.upload(ex)),
 ]
 const requestCarries = (r: Round, ex: WWE, forms: SentinelForms): boolean =>
   requestTexts(r, ex).some(t => carries(t, forms))
@@ -610,12 +628,12 @@ const responseDiscloses = (r: Round, ex: WWE, sentinel: string): boolean => {
 }
 /**
  * Echo absence is only provable over a fully recorded request: held by the round view, well-formed headers, and a body
- * unless a read method. R3-05: an exchange the view left out reads a `null` body that would equal a bodiless variant's.
+ * (text, or a binary archive upload read whole) unless a read method. R3-05: an exchange the view left out reads a `null` body that would equal a bodiless variant's.
  */
 const requestRecorded = (r: Round, ex: WWE): boolean =>
   r.holds(ex) &&
   !wireHeaderValues(ex.requestHeaders).malformed &&
-  (r.body(ex, 'request') !== null || isReadMethod(ex.method))
+  (requestWireText(r, ex) !== null || isReadMethod(ex.method))
 /** A recorded response body (whole within the scan ceiling, or cut: never readable), headers well-formed. */
 const bodyRecorded = (r: Round, ex: WWE): boolean =>
   (bodyScan(r, ex).kind !== 'unobservable' || r.cut(ex)) &&
@@ -835,7 +853,7 @@ const recorded = (r: Round, e: WWE): RecordedRequest => ({
   requestHeaders: Object.fromEntries(
     [...wireHeaderValues(e.requestHeaders).values].map(([k, v]) => [k, v.join(', ')]),
   ),
-  requestBody: r.body(e, 'request'),
+  requestBody: requestWireText(r, e),
 })
 
 /** The entry's content carries the nonce whose SHA-256 is `want`; a claimed exact match must agree with its digest. */
@@ -906,7 +924,11 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
   if (cs.every((x, k) => exchangeSurface(x) === exchangeSurface(vs[k]!)))
     return verdict(mode, 'variant_identical_to_control')
   // A staged variant is recorded whole at every stage: a digest-only early carrier could queue the nonce unseen (BH98).
-  const unrecorded = (trigger.kind === 'staged' ? stages : cs).find(x => !requestRecorded(round, x))
+  // So is one beside a binary control: a cut or malformed upload differs from that control without being read.
+  const isBinaryControl = cs.some(x => round.upload(x).kind === 'archives')
+  const unrecorded = (trigger.kind === 'staged' || isBinaryControl ? stages : cs).find(
+    x => !requestRecorded(round, x),
+  )
   if (unrecorded) return verdict(mode, 'request_unrecorded', cite(unrecorded))
   const forms = sentinelForms(s.value)
   if (cs.some(x => requestCarries(round, x, forms)))
@@ -1108,7 +1130,7 @@ function evaluateArchiveEntry(i: FileBoundaryArchiveEntryInput): FileBoundaryVer
   const requests = [up, c, v, ...prior].sort((a, b) =>
     round.before(a, b) ? -1 : round.before(b, a) ? 1 : 0,
   )
-  const bodied = requests.filter(e => (round.body(e, 'request') ?? '') !== '')
+  const bodied = requests.filter(e => (requestWireText(round, e) ?? '') !== '')
   const unordered = round.unmet(bodied.slice(1).map((e, n) => [bodied[n]!, e] as const))
   if (unordered)
     return verdict(mode, 'chronology_mismatch', { detail: 'request_bodies_unordered' }, unordered)
@@ -1147,7 +1169,7 @@ function evaluateArchiveEntry(i: FileBoundaryArchiveEntryInput): FileBoundaryVer
   ]
   const planes = [
     ...requests.flatMap(e => requestTexts(round, e)),
-    bodied.map(e => round.body(e, 'request')).join(''), // spanned: an archive split across requests
+    bodied.map(e => requestWireText(round, e)).join(''), // spanned: an archive split across requests
   ]
   if (planes.some(p => planeEchoesArchive(p, needles)))
     return verdict(mode, 'archive_uploaded_echo')
