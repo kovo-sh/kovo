@@ -113,7 +113,7 @@ export const SQLITE_NAME = 'kovo.sqlite'
 const SESSIONS_DIR = 'agent-sessions'
 const SESSION_DB_SUFFIX = '.sqlite'
 /** Directory-walk depth ceiling (physical); a hit is reported as `truncated`, never silent. */
-export const WALK_DEPTH = 12
+const WALK_DEPTH = 12
 /** Directory names that hold a run's data, never its label. */
 const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
 /** Warm-farm run-stamp segment / suffix (`20261204T080347Z`, `<app>-20261204T080347Z`). */
@@ -619,7 +619,7 @@ async function readHostAndFunnel(
 }
 
 /** `kovo.sqlite` files under `root`; a run's data dir is a leaf (its `repos/`, `artifacts/` are never walked). */
-export function discoverRunDbs(root: string): { found: string[]; truncated: boolean } {
+function discoverRunDbs(root: string): { found: string[]; truncated: boolean } {
   const found: string[] = []
   let truncated = false
   const walk = (dir: string, depth: number): void => {
