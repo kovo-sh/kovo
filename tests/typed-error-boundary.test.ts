@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { isSessionLivenessError } from '../src/server/boundary/auth/session-liveness-refusal.ts'
 import { isDeletedRunRaceError } from '../src/server/core/ports/oob-drain.ts'
 import { workerSandboxStartupFailureOf } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { Store } from '../src/server/store.ts'
@@ -82,11 +81,10 @@ test('a tag matches its own class and subclasses only, and an object cannot clai
     assert.ok(!(value instanceof Base))
 })
 
-test('a missing run, a sandbox that cannot start and a dead session read as themselves when the other copy throws them', async t => {
-  const [store, sandbox, liveness] = await secondCopy<Record<string, never>>([
+test('a missing run and a sandbox that cannot start read as themselves when the other copy throws them', async t => {
+  const [store, sandbox] = await secondCopy<Record<string, never>>([
     'src/server/store.ts',
     'src/server/runtime/sandbox/worker-sandbox-startup-error.ts',
-    'src/server/boundary/auth/session-liveness.ts',
   ])
   const OtherStore = store!.Store as unknown as typeof Store
   assert.notEqual(OtherStore, Store)
@@ -100,7 +98,4 @@ test('a missing run, a sandbox that cannot start and a dead session read as them
   const refusal = Reflect.construct(Startup, ['WORKER_IMAGE_MISSING', 'no image'])
   const found = workerSandboxStartupFailureOf(new Error('worker failed', { cause: refusal }))
   assert.equal(found?.code, 'WORKER_IMAGE_MISSING')
-
-  const Dead = liveness!.SessionLivenessError as unknown as ErrorClass
-  assert.ok(isSessionLivenessError(Reflect.construct(Dead, [{ status: 'dead', reason: 'x' }])))
 })

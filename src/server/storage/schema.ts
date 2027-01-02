@@ -491,7 +491,8 @@ export const policyCorroboratedAssessments = sqliteTable('policy_corroborated_as
   pathTemplate: text('path_template').notNull(),
   operationKey: text('operation_key').notNull(),
   label: text('label').notNull(),
-  steelmanDefense: text('steelman_defense').notNull(),
+  /** The column is older than its content: rows from before confidence levels hold the defense the reviewer weighed. */
+  reasoning: text('steelman_defense').notNull(),
   citedSpansJson: text('cited_spans_json').notNull(),
   packetSha256: text('packet_sha256').notNull(),
   ciExitPolicy: integer('ci_exit_policy').default(0).notNull(),

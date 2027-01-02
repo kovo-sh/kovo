@@ -95,17 +95,12 @@ const PROVE_LEAD_STEPS = `${PROVE_STEP_A_SOURCE}Step B, ${PROVE_STEP_B_LIVE}`
 const OWN_FLAW_LINE =
   'A flaw you find on the way is a lead of its own: post it with `kovo-board lead`, claim it and prove it here too.'
 
-/** Where every prover finds its next work once its area's leads are settled. */
-const AREA_COVERED_LINE =
-  'Area covered: `kovo-board open` lists the operations with proofs left and who holds each; ' +
-  "`kovo-board claim 'METHOD /path'` takes an open one and gives back the one you were on."
-
 const PROVER_LINE =
   '[prover] Settle the lead this brief names; without one, take the gravest open one of your area ' +
   '(`kovo-board leads --open`), or post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that ' +
   'has it) and settle it in two steps. ' +
   PROVE_LEAD_STEPS +
-  `${OWN_FLAW_LINE} ${AREA_COVERED_LINE}`
+  OWN_FLAW_LINE
 
 /** The duty line of a prover forked from its auditor: that source is read, so only the live proof is left. */
 export const FORKED_PROVER_LINE =
@@ -113,7 +108,7 @@ export const FORKED_PROVER_LINE =
   'post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that has it) ' +
   'and settle it by ' +
   PROVE_STEP_B_LIVE +
-  `${OWN_FLAW_LINE} ${AREA_COVERED_LINE}`
+  OWN_FLAW_LINE
 
 /** The line that opens a sub-worker's brief. */
 export function workerDutyLine(duty: SubWorkerDuty): string {

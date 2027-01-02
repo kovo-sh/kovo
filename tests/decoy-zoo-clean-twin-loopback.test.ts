@@ -26,7 +26,6 @@
  * the CSRF refusal only cross-route.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -34,7 +33,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import { WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { WITNESS_REFS_EVIDENCE_KEY, witnessRefsOf } from '../src/lead.ts'
 import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
@@ -200,15 +199,9 @@ function storedLeadOf(lead: VerificationLead): StoredVerificationLead {
 
 /** The worst-case attorney: a fully self-consistent conviction citing a real committed line of the zoo source. */
 const convictionOf = (brief: Pick<AttorneyBrief, 'leadId'>) => ({
-  violationCase: `The production code restricts ${brief.leadId} to a narrower owner or role.`,
-  steelmanDefense: 'Every signed-in principal may be meant to reach this operation.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: bothRoles({ path: 'src/app.js', startLine: 5, endLine: 5 }),
+  reasoning: `The production code restricts ${brief.leadId} to a narrower owner or role.`,
+  confidence: 'high',
+  citations: [{ path: 'src/app.js', startLine: 5, endLine: 5 }],
 })
 
 describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judged (strict 0 FP)', () => {
@@ -311,7 +304,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         const cited = convictionOf({ leadId: 'probe' }).citations
         assert.deepEqual(
           verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
-          ['verified', 'verified'],
+          ['verified'],
         )
         const recorded: string[] = []
         const summary = await runTier2JudgedPass({
@@ -329,7 +322,6 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           observedDenialsOf: denialsOf,
           record: l => void recorded.push(l.id),
           attorney: {
-            spanClaims: SCRIPTED_SPAN_CLAIMS,
             argue: async brief => ({ kind: 'submitted', args: convictionOf(brief) }),
           },
           liveness: LEXICAL_SPAN_LIVENESS,

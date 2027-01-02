@@ -25,7 +25,9 @@ import * as tables from '../schema.ts'
 import { provenanceOriginsFor, type ScopePolicy } from '../../core/scope/policy.ts'
 import {
   TenantIsolationError,
+  filesOfRun,
   normalizeTenantId,
+  removeBlobFiles,
   type Assignment,
   type Run,
   type RunMissing,
@@ -165,7 +167,8 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
 
   /**
    * Delete a single run and all of its child rows atomically in one SQLite transaction,
-   * then remove on-disk run artifacts and worker session files. `leftOnDisk`: the paths that could not be removed.
+   * then remove on-disk run artifacts and worker session files. `leftOnDisk`: the paths that could not be removed; the storage
+   * upkeep tries them again.
    */
   deleteRun(
     runId: string,
@@ -202,22 +205,24 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
             .get(runId) as { n?: number } | undefined
           inTxPrecondition({ status: existing.status, runningAssignments: Number(live?.n ?? 0) })
         }
-        const files = this.session.deleteRunRowsInTx(runId)
+        const { sessionIds, flatArtifactIds, tenantBlobFiles } =
+          this.session.deleteRunRowsInTx(runId)
+        const files = filesOfRun(this.session.directory, runId, sessionIds, flatArtifactIds)
+        this.session.filesToRemove.add(files)
         this.session.event(null, 'run.deleted', `Deleted run ${runId}.`, {
           projectId: existing.projectId,
           runId,
         })
-        return { projectId: existing.projectId, ...files }
+        return { projectId: existing.projectId, files, tenantBlobFiles }
       },
       { behavior: 'immediate' },
     )
     if (!committed) return { deleted: false, projectId: '', runId, leftOnDisk: [] }
-    const leftOnDisk = this.session.cleanupRunFilesOnDisk(
-      runId,
-      committed.sessionIds,
-      committed.flatArtifactIds,
-      committed.tenantBlobFiles,
-    )
+    this.session.forgetFilesToForce(runId)
+    const leftOnDisk = [
+      ...this.session.filesToRemove.remove(committed.files),
+      ...removeBlobFiles(committed.tenantBlobFiles),
+    ]
     return { deleted: true, projectId: committed.projectId, runId, leftOnDisk }
   }
 

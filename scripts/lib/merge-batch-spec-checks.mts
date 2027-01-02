@@ -64,6 +64,7 @@ export interface TipCheckDeps {
   readonly stateDir: string
   readonly landingChecks: (req: LandingCheckRequest) => Promise<LandingCheckResult>
   readonly kernelReview: (req: {
+    readonly kind: 'worktree'
     readonly repo: string
     readonly worktree: string
     readonly base: string
@@ -193,7 +194,15 @@ export function createTipChecks(d: TipCheckDeps): RunTipChecks {
         repo: d.repo,
         base: baseSha,
         tip,
-        review: worktree => d.kernelReview({ repo: d.repo, worktree, base: baseSha, branch, stop }),
+        review: worktree =>
+          d.kernelReview({
+            kind: 'worktree',
+            repo: d.repo,
+            worktree,
+            base: baseSha,
+            branch,
+            stop,
+          }),
       })
     })
     await Promise.allSettled([kr, lc]) // never settle while one of them still runs

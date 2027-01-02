@@ -70,7 +70,7 @@ export interface Gate6State {
 
 /** Host-side scratch / backup workspace for one Gate-6 trial, and what the rollback must restore. */
 interface Gate6Workspace {
-  sanitizedRepoDir: string | undefined
+  sanitizedRepoDir: string
   scratchDir: string | null
   backupDir: string | null
   /** The app container before the trial: another one in its place is the patched app. */
@@ -158,11 +158,8 @@ export async function runGate6LabTrial(
   proposalId: string,
   st: Gate6State,
 ): Promise<Gate6BaselineOutcome> {
-  const sanitizedRepoDir =
-    lr.sanitizedRepoDir ??
-    lr.labRunner?.supervisor?.getActiveRun?.(lr.runId)?.handle?.sanitizedRepoDir
   const ws: Gate6Workspace = {
-    sanitizedRepoDir,
+    sanitizedRepoDir: lr.sanitizedRepoDir,
     scratchDir: null,
     backupDir: null,
     appBefore: lr.labRunner.getTarget(lr.runId)?.containerName,
@@ -239,7 +236,7 @@ async function runStoredProofGate6Trial(
  */
 async function applyPatchToLab(trial: Gate6Trial): Promise<void> {
   const { params, lr, authorOutput, ws } = trial
-  if (ws.sanitizedRepoDir && existsSync(ws.sanitizedRepoDir)) {
+  if (existsSync(ws.sanitizedRepoDir)) {
     const scratchRoot = resolveKovoTmpDir()
     ws.scratchDir = mkdtempSync(join(scratchRoot, 'kovo-patch-gate6-work-'))
     const work = copyTreeCow(ws.sanitizedRepoDir, ws.scratchDir, { sanitize: false })
@@ -375,7 +372,7 @@ async function runProveScriptGate6Trial(
   const { params, lr, st } = trial
   const deps = gate6ProveRetestDeps({
     runId: lr.runId,
-    sanitizedRepoDir: trial.ws.sanitizedRepoDir ?? null,
+    sanitizedRepoDir: trial.ws.sanitizedRepoDir,
     ...(lr.assignmentId ? { assignmentId: lr.assignmentId } : {}),
     broker: lr.broker,
     grant: lr.grant,
@@ -533,16 +530,12 @@ async function revertLabContainer(trial: Gate6Trial): Promise<string | null> {
   let lastErr: unknown = null
   try {
     await lr.labRunner.rebuildWithPatch(lr.runId, invertUnifiedDiff(authorOutput.diff), signal)
-    if (
-      !sanitizedRepoDir ||
-      !backupDir ||
-      workspaceMatchesBackupForPaths(sanitizedRepoDir, backupDir, touchedPaths)
-    )
+    if (!backupDir || workspaceMatchesBackupForPaths(sanitizedRepoDir, backupDir, touchedPaths))
       return null
   } catch (err) {
     lastErr = err
   }
-  if (sanitizedRepoDir && backupDir) {
+  if (backupDir) {
     try {
       restoreWorkspaceSnapshot(sanitizedRepoDir, backupDir)
       const idDiff = buildIdentityDiffForDir(sanitizedRepoDir, touchedPaths)
@@ -561,7 +554,7 @@ async function revertLabContainer(trial: Gate6Trial): Promise<string | null> {
 
 /** Host-workspace-only rollback (the lab was never rebuilt): restore the snapshot, or return the failure reason. */
 function restoreHostWorkspace(ws: Gate6Workspace): string | null {
-  if (!ws.sanitizedRepoDir || !ws.backupDir) return null
+  if (!ws.backupDir) return null
   try {
     restoreWorkspaceSnapshot(ws.sanitizedRepoDir, ws.backupDir)
     return null

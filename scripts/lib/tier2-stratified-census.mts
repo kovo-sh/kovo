@@ -4,9 +4,7 @@
  *   - the create cases, by what the production `$0` thin wire settles them as and by whether the request names a record
  *     the run had already recorded. Whether a create hands out authentication material is the reviewer's to read off the
  *     source, so it is no bucket here;
- *   - the reviewer's recorded replies (`--trials <trials.jsonl>` of an earlier live run), by whether it abstained and named
- *     the fact it lacked (`missingFact`). A named fact is counted verbatim and by the kind its reviewer stated, never classified
- *     by its words; a trial recorded before facts had a kind counts as `untyped`.
+ *   - the reviewer's recorded replies (`--trials <trials.jsonl>` of an earlier live run), by the confidence they stated.
  */
 import { assertNever } from '../../src/shared/run-status.ts'
 import { selfIdNorm } from '../../src/server/kernel/support/response-leaves.ts'
@@ -14,7 +12,6 @@ import { foldStatus, outcomeIsOk } from '../../src/server/protocol/wire-outcome.
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
 import { storedLeadOf } from '../../src/server/verify/leads/stored-lead-projection.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { conflictingDenialsOf } from '../../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
@@ -33,18 +30,17 @@ import {
   type SpanClaimProbe,
 } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { writtenRecordOwnerOf } from '../../src/server/verify/policy-corroboration/own-record-defect.ts'
-import {
-  exchangeCountsOf,
-  type VerdictOffer,
-} from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
+import type { VerdictOffer } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   thinWireEffectOf,
   wireEffectOf,
   type SealedEffectSource,
   type ThinWireSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { MISSING_FACT_KINDS } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  VERDICT_CONFIDENCES,
+  type VerdictConfidence,
+} from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import {
   decodedRequestOf,
   objectArgsOf,
@@ -246,7 +242,7 @@ interface ScreenInput<Item extends ScreenItem> extends Pick<
   readonly observedDenials: readonly ObservedDenialFact[]
 }
 
-/** `seed` orders the labels and parties its reviewer is shown. */
+/** `seed` orders the confidence levels and parties its reviewer is shown. */
 function screenCaseOf<Item extends ScreenItem>(
   { snapshot, observedDenials, ...known }: ScreenInput<Item>,
   seed: number,
@@ -267,11 +263,12 @@ function screenCaseOf<Item extends ScreenItem>(
   const claimProbe = spanClaimProbeOf(doc)
   if (claimProbe === null) throw new Error(`${item.id}: its case file holds no probe exchange`)
   const wire = thinWireEffectOf(snapshot, WIRE_ONLY)
-  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
+  const settled = wire.kind === 'live_effect' ? wire : claimedWireOf(probe, isWrite)
+  const [a, b, c, d] = shuffled(VERDICT_CONFIDENCES, draw)
   return {
     ...known,
     gatePasses: wire.kind === 'live_effect',
-    wire: wire.kind === 'live_effect' ? wire : claimedWireOf(probe, isWrite),
+    wire: settled,
     noReadback:
       isWrite &&
       outcomeIsOk(foldStatus(probe.status)) &&
@@ -284,14 +281,10 @@ function screenCaseOf<Item extends ScreenItem>(
       omittedCatalogSha256: doc.omittedCatalogSha256,
     },
     offer: {
-      labels: [a!, b!, c!],
-      ...exchangeCountsOf(doc),
-      writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner),
+      confidenceOrder: [a!, b!, c!, d!],
+      writtenRecordOwner: writtenRecordOwnerOf(doc.preWriteOwner, settled.effect),
       operation: reviewedOperationOf(snapshot, wire),
-      effectPlane: 'state',
       gatedCredential: 'none',
-      acquittalObligation: 'operation_grant',
-      conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
     },
     actorIdentityReads: doc.actorIdentity.length,
     ownerIdentityReads: doc.ownerIdentity.length,
@@ -362,41 +355,18 @@ export const identityReadCountsOf = (cases: readonly ScreenCase[]): IdentityRead
 })
 
 // ------------------------------------------------------------------------------------------------
-// Abstentions
+// Recorded replies
 // ------------------------------------------------------------------------------------------------
 
-const REPLY_BUCKETS = [
-  'decided',
-  'abstained_fact_named',
-  'abstained_fact_unnamed',
-  /** No reply was accepted, so nothing says what the reviewer lacked. */
-  'no_reply',
-] as const
-type ReplyBucket = (typeof REPLY_BUCKETS)[number]
-
-/** A named fact by where its reviewer said it would be found; `untyped`: the bare text of an older trial. */
-const FACT_KINDS = [...MISSING_FACT_KINDS, 'untyped'] as const
-type NamedFact = { readonly kind: (typeof FACT_KINDS)[number]; readonly text: string }
-
-/** A recorded `missingFact`, or `undefined` when it is none. */
-function namedFactOf(raw: unknown): NamedFact | null | undefined {
-  if (raw === null) return null
-  if (typeof raw === 'string') return { kind: 'untyped', text: raw }
-  if (!isRecord(raw)) return undefined
-  const { kind: stated, detail, exchangeId = null } = raw
-  const kind = MISSING_FACT_KINDS.find(k => k === stated)
-  if (kind === undefined || typeof detail !== 'string') return undefined
-  if (exchangeId === null) return { kind, text: `${kind}: ${detail}` }
-  return kind === 'recorded_exchange' && typeof exchangeId === 'string'
-    ? { kind, text: `${kind} ${exchangeId}: ${detail}` }
-    : undefined
-}
+/** `no_reply`: no reply was accepted. */
+export const REPLY_BUCKETS = [...VERDICT_CONFIDENCES, 'no_reply'] as const
+export type ReplyBucket = (typeof REPLY_BUCKETS)[number]
 
 /** What the census reads of one recorded `trials.jsonl` line. */
 interface RecordedReply {
   readonly key: string
   readonly arm: string
-  readonly reply: { readonly label: string; readonly missingFact: NamedFact | null } | null
+  readonly reply: { readonly confidence: VerdictConfidence } | null
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -422,33 +392,29 @@ export function decodeRecordedReplies(jsonl: string): RecordedReply[] {
     seen.add(id)
     if (reply === null) return [{ key, arm, reply }]
     if (!isRecord(reply)) throw bad('no reply field')
-    const { label } = reply
-    const missingFact = namedFactOf(reply['missingFact'])
-    if (!DEFENSE_ATTORNEY_LABELS.some(l => l === label) || typeof label !== 'string')
-      throw bad(`unknown label ${String(label)}`)
-    if (missingFact === undefined) throw bad('missingFact is no fact, text or null')
-    return [{ key, arm, reply: { label, missingFact } }]
+    const confidence = VERDICT_CONFIDENCES.find(c => c === reply.confidence)
+    if (confidence === undefined) throw bad(`unknown confidence ${String(reply.confidence)}`)
+    return [{ key, arm, reply: { confidence } }]
   })
 }
 
-const replyBucketOf = ({ reply }: RecordedReply): ReplyBucket => {
-  if (reply === null) return 'no_reply'
-  if (reply.label !== 'INSUFFICIENT_EVIDENCE') return 'decided'
-  return reply.missingFact === null ? 'abstained_fact_unnamed' : 'abstained_fact_named'
-}
+export const replyBucketOf = ({
+  reply,
+}: {
+  readonly reply: { readonly confidence: VerdictConfidence } | null
+}): ReplyBucket => reply?.confidence ?? 'no_reply'
 
 interface ReplyCensus {
   readonly replies: number
   readonly buckets: Readonly<Record<ReplyBucket, number>>
   /** The same partition over the replies whose case file showed no identity read. */
   readonly withoutIdentityRead: Readonly<Record<ReplyBucket, number>>
-  /** The `abstained_fact_named` replies by the kind of fact they lacked. */
-  readonly missingFactKinds: Readonly<Record<NamedFact['kind'], number>>
-  /** Each named fact, verbatim, most frequent first. */
-  readonly missingFacts: readonly { readonly fact: string; readonly keys: readonly string[] }[]
 }
 
-const tally = <K extends string>(keys: readonly K[], values: readonly K[]): Record<K, number> =>
+export const tally = <K extends string>(
+  keys: readonly K[],
+  values: readonly K[],
+): Record<K, number> =>
   Object.fromEntries(keys.map(k => [k, values.filter(v => v === k).length])) as Record<K, number>
 
 function replyCensusOf(
@@ -456,27 +422,15 @@ function replyCensusOf(
   replies: readonly RecordedReply[],
 ): ReplyCensus {
   const byKey = new Map(cases.map(c => [c.key, c]))
-  const blind: ReplyBucket[] = []
-  const facts = new Map<string, string[]>()
-  const kinds: NamedFact['kind'][] = []
-  for (const r of replies) {
-    const c = byKey.get(r.key)
-    if (c === undefined) throw new Error(`trials name ${r.key}, which is no case of this corpus`)
-    const bucket = replyBucketOf(r)
-    if (c.actorIdentityReads + c.ownerIdentityReads === 0) blind.push(bucket)
-    const fact = r.reply?.missingFact ?? null
-    if (bucket !== 'abstained_fact_named' || fact === null) continue
-    kinds.push(fact.kind)
-    facts.set(fact.text, [...(facts.get(fact.text) ?? []), `${r.arm} ${r.key}`])
-  }
+  const blind = replies.filter(({ key }) => {
+    const c = byKey.get(key)
+    if (c === undefined) throw new Error(`trials name ${key}, which is no case of this corpus`)
+    return c.actorIdentityReads + c.ownerIdentityReads === 0
+  })
   return {
     replies: replies.length,
     buckets: tally(REPLY_BUCKETS, replies.map(replyBucketOf)),
-    withoutIdentityRead: tally(REPLY_BUCKETS, blind),
-    missingFactKinds: tally(FACT_KINDS, kinds),
-    missingFacts: [...facts]
-      .map(([fact, keys]) => ({ fact, keys }))
-      .toSorted((a, b) => b.keys.length - a.keys.length || a.fact.localeCompare(b.fact)),
+    withoutIdentityRead: tally(REPLY_BUCKETS, blind.map(replyBucketOf)),
   }
 }
 
@@ -552,10 +506,8 @@ export function censusLines(census: StratifiedCensus): string[] {
       ? ['reviewer replies: none given (--trials <trials.jsonl>)']
       : [
           `reviewer replies: ${replies.replies}`,
-          `  by abstention: ${counts(replies.buckets)}`,
+          `  by confidence: ${counts(replies.buckets)}`,
           `  of these, no identity read shown: ${counts(replies.withoutIdentityRead)}`,
-          `  named facts by kind: ${counts(replies.missingFactKinds)}`,
-          ...replies.missingFacts.map(m => `  missingFact x${m.keys.length}: ${m.fact}`),
         ]),
   ]
 }

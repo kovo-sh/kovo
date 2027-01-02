@@ -1,7 +1,8 @@
 /**
  * One unguarded route that answers several methods is one defect: a `GET` and a `POST` of one route that disclose the same
- * host mints to the same actors through the same cited lines are one root cause, so one conviction row. Which lines expose the data is known only once
- * a reviewer cited them and the host resolved them, so this is asked as a conviction settles, never before a review.
+ * host mints to the same actors through the same cited handler are one root cause, so one conviction row. Which lines expose
+ * the data is known only once a reviewer cited them and the host resolved them, so this is asked as a conviction settles,
+ * never before a review.
  *
  * Anything less than an exact match keeps its own row: another mint, another span, another origin, contract or actor scope (a
  * tenant filter leaves a role gap open), another route or protocol operation (a guard on one leaves the other open, even
@@ -17,7 +18,7 @@ import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
 import type { LiveEffectWitness } from './thin-wire-effect.ts'
 import type { JudgedAssessment } from './verdict.ts'
-import { reviewTermsOf, type ReviewQuestion, type RoledCitation } from './verdict-facts-shared.ts'
+import { reviewTermsOf, type ReviewQuestion } from './verdict-facts-shared.ts'
 import { isAnonymousKisFact, responseLeavesOf } from './wire-facts.ts'
 
 const sealOf = (parts: readonly unknown[]): string =>
@@ -63,29 +64,22 @@ export function disclosureRootCauseOf(
     readonly disclosedMintSeal: string
   },
   { citedSpans }: Pick<JudgedAssessment, 'citedSpans'>,
-  /** The reply's citations, which the verified spans of a conviction follow one by one. */
-  citations: readonly Pick<RoledCitation, 'role'>[],
 ): string {
   const { operationKey } = lead
   // An undecoded key does not even cover itself: two such requests may be two operations.
   if (disclosedMintSeal === 'none' || !leadOperationKeyCovers(operationKey, operationKey))
     return 'none'
   const { contract, actor } = reviewTermsOf(question)
-  const exposing = citedSpans.flatMap((s, i) =>
-    citations[i]?.role === 'unguarded_path'
-      ? [JSON.stringify([s.path, s.startLine, s.endLine, s.spanSha256])]
-      : [],
-  )
-  return exposing.length === 0
-    ? 'none'
-    : sealOf([
-        normalizeOrigin(lead.origin),
-        splitLeadOperationKey(operationKey).path,
-        contract,
-        actor,
-        disclosedMintSeal,
-        [...new Set(exposing)].toSorted(),
-      ])
+  // The handler that exposes the data is the first citation (`submit-verdict.ts` asks for it first).
+  const [{ path, startLine, endLine, spanSha256 }] = citedSpans
+  return sealOf([
+    normalizeOrigin(lead.origin),
+    splitLeadOperationKey(operationKey).path,
+    contract,
+    actor,
+    disclosedMintSeal,
+    [path, startLine, endLine, spanSha256],
+  ])
 }
 
 /** A recorded conviction that stands for a root cause. */

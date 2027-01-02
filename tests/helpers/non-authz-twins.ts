@@ -20,7 +20,7 @@ import {
   type AttorneyBrief,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { LabelPermutation } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import type { ConfidenceOrder } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
@@ -33,12 +33,8 @@ import { NOTHING_READ, NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 
 const ORIGIN = 'http://app-a.test'
-const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
-export const NON_AUTHZ_LABELS: LabelPermutation = [
-  VIOLATED,
-  'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  'INSUFFICIENT_EVIDENCE',
-]
+const VIOLATED = 'high'
+export const NON_AUTHZ_LABELS: ConfidenceOrder = [VIOLATED, 'open', 'low', 'medium']
 
 export interface TwinPair {
   /** The verb of the recorded request. */
@@ -201,30 +197,18 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
         argue: async brief => {
           briefs.push(brief)
           const args = {
-            violationCase: 'The query value reaches the sink and nothing makes the input safe.',
-            steelmanDefense: 'A layer outside this handler could constrain the value.',
-            platformGlobalAuthority: 'not_applicable',
-            executedBranchData: 'not_applicable',
-            executedBranchPolicy: 'not_applicable',
-            restrictionBasis: 'not_applicable',
-            requirementBasis,
-            label: VIOLATED,
+            reasoning: 'The query value reaches the sink and nothing makes the input safe.',
+            confidence: VIOLATED,
             citations: [
               {
                 path: fileOf(pair, twin),
                 startLine: 1,
                 endLine: linesOf(pair, twin).length,
-                role: 'unguarded_path',
               },
             ],
           }
           return { kind: 'submitted', args }
         },
-        spanClaims: liveSpanClaimCheckOf(
-          () => spanModelOf(pair.protection, systems),
-          judgedSpanClaimMessagesOf,
-          NOTHING_READ,
-        ),
       },
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed: 23 },

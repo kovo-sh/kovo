@@ -16,8 +16,10 @@ import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import type { ReviewedTree } from './kernel-check-offload.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
+  assertNever,
   type ChildExit,
   childVerdict,
   closeExit,
@@ -134,18 +136,31 @@ function parseVerdict(stdout: string, code: number): TrainKernelReview | null {
   return outcomeExitCode(reviewOutcome(review)) === code ? review : null
 }
 
+/** `tree` as the range CLI's arguments. */
+function treeArgs(tree: ReviewedTree): string[] {
+  switch (tree.kind) {
+    case 'worktree':
+      return ['--root', tree.worktree]
+    case 'commit':
+      return ['--repo', tree.repo, '--commit', tree.commit]
+    default:
+      return assertNever(tree)
+  }
+}
+
 /**
- * The R3-05 review of `<base>..HEAD` in `worktree`, run by `cli` in a child. A child that dies, prints no verdict or
- * disagrees with its exit code is an `infra_fault`, never a pass. An aborted `stop` rejects.
+ * The R3-05 review of `<base>..HEAD` of a worktree, or of `<base>..<commit>` in a repo, run by `cli` in a child. A child
+ * that dies, prints no verdict or disagrees with its exit code is an `infra_fault`, never a pass. An aborted `stop` rejects.
  */
-export async function reviewRangeInChild(o: {
-  readonly worktree: string
-  readonly base: string
-  readonly cli: string
-  readonly stop: AbortSignal | null
-}): Promise<TrainKernelReview> {
+export async function reviewRangeInChild(
+  o: ReviewedTree & {
+    readonly base: string
+    readonly cli: string
+    readonly stop: AbortSignal | null
+  },
+): Promise<TrainKernelReview> {
   const end = await runTrainChild({
-    argv: [process.execPath, o.cli, '--root', o.worktree, '--base', o.base, '--json'],
+    argv: [process.execPath, o.cli, ...treeArgs(o), '--base', o.base, '--json'],
     cwd: process.cwd(),
     env: process.env,
     say: stderrLine,

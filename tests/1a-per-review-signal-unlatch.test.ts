@@ -25,10 +25,10 @@ import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-at
 import { releaseRepoIntake } from '../src/server/verify/policy-corroboration/intake-pin.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
+import { DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { closeScan, onPath, REVOKE, stripped } from './helpers/close-scan.ts'
 import { committedFinding } from './helpers/committed-finding.ts'
 import { backendOf, CONVICTS, type Scan } from './helpers/post-loop-close.ts'
-import { BARE_PROBE } from './helpers/review-offer.ts'
 import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -68,7 +68,7 @@ async function model(t: TestContext, hangs: (asked: Asked, nth: number) => boole
       if (hangs(one, seq)) return
       assert.ok(CONVICTS.kind === 'submitted')
       const call = one.body.includes(SPAN_CLAIM_TOOL_NAME)
-        ? { name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } }
+        ? { name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }
         : { name: 'submit_verdict', arguments: CONVICTS.args as Record<string, unknown> }
       const wire = {
         ...{ responseId: `resp_${seq}`, model: 'kovo-synth', text: '' },
@@ -103,17 +103,17 @@ test('1. a superseded streamed review leaves a later review and the close pass t
   await until('its call is cut', () => asked[0]!.cut)
 
   s.seal(onPath(stripped(), REVOKE))
-  const checked = () =>
+  const given = () =>
     eventsOf(s, 'timeline.post_loop_review').filter(e =>
-      JSON.stringify(e.detail).includes('"fact_check_ended"'),
+      JSON.stringify(e.detail).includes('"verdict_given"'),
     ).length
-  await until('the sibling is argued and checked', () => checked() === 1)
+  await until('the sibling is argued', () => given() === 1)
   assert.equal(session.closed, false)
 
   s.seal(onPath(stripped(), HISTORY)) // argued by the close pass, on the same reviewer
   session.close(DONE)
   await session.dispose()
-  assert.equal(asked.length, 5, 'the cut call, then a verdict and a check for each other operation')
+  assert.equal(asked.length, 3, 'the cut call, then one verdict for each other operation')
   const rows = s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId)
   assert.deepEqual(rows.map(r => [r.pathTemplate.split('/').at(-1), r.standing.kind]).sort(), [
     ['history', 'standing'],
@@ -172,23 +172,9 @@ describe('one bound reviewer', () => {
         AbortSignal.any([pass.signal, own]),
       )
     const check = () =>
-      bound.spanClaimsOf(judgedSpanClaimMessagesOf).verify(
-        {
-          review: { kind: 'sealed_effect', probe: BARE_PROBE },
-          ...{ violationCase: 'Any member is served.', steelmanDefense: 'None.' },
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          restrictionBasis: 'same_entity_read_restricted',
-          requirementBasis: 'executable_production_code',
-          kind: 'conviction',
-          effectDataClass: 'metadata',
-          readImpact: 'settled_by_wire',
-          citedSpans: [],
-        },
-        pass.signal,
-        UNWATCHED_FACT_CHECK,
-      )
+      bound
+        .spanClaimsOf(judgedSpanClaimMessagesOf)
+        .verify(disclaimerInputOf(), pass.signal, UNWATCHED_FACT_CHECK)
     return { asked, pass, review, check }
   }
   const isAbort = (error: unknown): boolean =>
@@ -207,7 +193,7 @@ describe('one bound reviewer', () => {
     await open
     assert.equal(await beside, 'verdict')
     assert.equal(await run.review('after'), 'verdict')
-    assert.deepEqual(await run.check(), { kind: 'consistent' })
+    assert.deepEqual(await run.check(), DISCLAIMED)
     assert.equal(run.asked.length, 4, 'the cut call is not sent again')
   })
 

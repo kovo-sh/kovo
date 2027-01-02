@@ -44,13 +44,18 @@ import {
   hostCredentialHeadersOf,
   type WsUpgradeCredentials,
 } from './broker-ws-upgrade-credentials.ts'
-import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
+import {
+  BrokerWsSession,
+  type WsLiveHooks,
+  type WsMutationGate,
+  wsBudgetErrorOf,
+  wsSendErrorOf,
+} from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import { heldBackError } from './broker-errors.ts'
 import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import {
-  type FrameLog,
   type WsCaptureAccounting,
   type WsEgress,
   type WsWireFrame,
@@ -61,6 +66,7 @@ import {
   type GraphqlWsConversationSummary,
   type GraphqlWsSubscriptionPlan,
   graphqlWsAdmissionFrames,
+  graphqlWsFrameType,
   graphqlWsSubprotocol,
   isGraphqlWsDialect,
 } from './ws-broker.ts'
@@ -245,18 +251,6 @@ const wsAbortedMessage = 'WebSocket probe aborted.'
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** GraphQL-over-WS message `type` of a JSON text frame (`connection_init` / `connection_ack` gating); else `null`. */
-function graphqlWsFrameType(text: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(text)
-    const type =
-      parsed !== null && typeof parsed === 'object' ? (parsed as { type?: unknown }).type : null
-    return typeof type === 'string' ? type : null
-  } catch {
-    return null
-  }
-}
-
 /** Recorded text view of one wire frame: UTF-8 text, or the binary payload base64-encoded. */
 export function wsFrameText(frame: Pick<WsWireFrame, 'opcode' | 'rawBytes'>): string {
   return frame.rawBytes.toString(frame.opcode === 'binary' ? 'base64' : 'utf8')
@@ -271,15 +265,6 @@ function originMatchesAttestation(
   if (attestation === undefined) return true
   if (attestation.kind === 'same_origin') return originHeader === targetOrigin
   return originHeader === attestation.canaryOrigin && originHeader !== targetOrigin
-}
-
-/** Fail-closed budget report: the dropped frames/bytes are surfaced, never silently truncated. */
-function budgetFailure(
-  log: FrameLog,
-  exhausted: 'frame_budget_exhausted' | 'byte_budget_exhausted',
-) {
-  const budget = exhausted === 'byte_budget_exhausted' ? 'byte' : 'frame'
-  return `WebSocket ${budget} budget exhausted (${log.truncatedFrames} frame(s) / ${log.truncatedBytes} byte(s) not recorded).`
 }
 
 /**
@@ -301,7 +286,8 @@ async function runRawWsScript(
   const sendAll = async (messages: readonly WsOutboundMessage[]): Promise<string | null> => {
     for (const message of messages) {
       const outcome = await session.send(outboundFrameOf(message), { kind: 'until_close' })
-      if (outcome.kind === 'budget_exhausted') return budgetFailure(log, outcome.exhausted)
+      const error = wsSendErrorOf(log, outcome)
+      if (error !== null) return error
       sent += 1
     }
     return null
@@ -328,8 +314,8 @@ async function runRawWsScript(
       if (session.socketError) return failed(session.socketError.message)
       return quietBound ? { kind: 'full_quiet_window' } : { kind: 'deadline' }
     }
-    if (outcome.kind === 'budget_exhausted') return failed(budgetFailure(log, outcome.exhausted))
-    if (outcome.kind === 'session_failed') return failed(outcome.message)
+    if (outcome.kind === 'budget_exhausted') return failed(wsBudgetErrorOf(log, outcome.exhausted))
+    if (outcome.kind === 'session_failed') return failed(outcome.failure.message)
     const message = outcome.message
     received += 1
     if (
@@ -396,7 +382,11 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
     if (connected) {
       const end = await runRawWsScript(session, options, endsAt, signal)
       if (end.kind === 'error') error = end.message
-      else stop = await wsScriptStop(session, end, endsAt, signal)
+      else {
+        const stopped = await wsScriptStop(session, end, endsAt, signal)
+        if (isErr(stopped)) error = stopped.error.message
+        else stop = stopped.value
+      }
     } else error = wsUpgradeErrorOf(handshake.verdict)
   } catch (err) {
     error = errorMessage(err)

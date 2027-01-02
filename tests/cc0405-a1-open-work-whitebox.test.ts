@@ -45,26 +45,25 @@ describe('open work with source mounted', () => {
     )
   })
 
-  it('every prover brief ends on the open rows, and an auditor is never sent to claim one', () => {
-    const covered =
-      'Area covered: `kovo-board open` lists the operations with proofs left and who holds each; ' +
-      "`kovo-board claim 'METHOD /path'` takes an open one and gives back the one you were on."
+  it('the prover head alone names the open rows, and an auditor is never sent to claim one', () => {
     for (const line of [workerDutyLine('prover'), FORKED_PROVER_LINE])
-      assert.ok(line.endsWith(` ${covered}`), line.slice(-200))
+      assert.doesNotMatch(line, /kovo-board open|Area covered/)
     for (const text of [workerDutyLine('auditor'), SESSION_STATIC_HEAD.child_auditor])
       assert.doesNotMatch(text, /kovo-board (?:open|claim)/)
   })
 
-  it('a fresh and a forked prover drain related leads, then claim open rows, then end', () => {
+  it('a fresh and a forked prover take a Root note first, then related leads, then open rows, then end', () => {
     const rules = forkedProverRules({ personas: [], kernel: { listOracles: () => [] } })
     for (const text of [SESSION_STATIC_HEAD.child_prover, rules])
       assertInOrder(text, [
+        'the newest unfinished note from the Root (coordinator) comes first',
         'run `kovo-board leads --open`',
         '`kovo-board claim <lead#>`',
         'If none looks related or the queue is empty, claim a row of `kovo-board open`',
         "`kovo-board claim 'METHOD /path'`",
+        'a new claim gives the last row back, and a row another session holds is never waited for',
         'When no row is left that you can work on, call end_task({ summary })',
       ])
-    assertInOrder(SESSION_OPENING_TAIL.child_prover, ['related open ones', '`kovo-board open`'])
+    assert.equal(SESSION_OPENING_TAIL.child_prover, 'Act on your brief now: settle its lead live.')
   })
 })

@@ -7,7 +7,6 @@
  * Correct behavior: once the drain returned and disposed the run's resources, the review is no longer running on them
  * (its signal aborted) and the close teardown (`seam.session.closed`) has landed.
  */
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -107,7 +106,6 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
 
   const bound: AbortSignal[] = []
   const port: AttorneyPort = {
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: (_brief, signal) =>
       new Promise(resolve => {
         const done = () => resolve({ kind: 'no_verdict', detail: 'aborted' })

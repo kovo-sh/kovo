@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
 import { authorityRecordOf } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import { withAuthorityGain } from '../src/server/verify/policy-corroboration/effect-upgrade.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-text.ts'
@@ -161,8 +160,6 @@ test('an already admitted same-fork delta projects the gain and the value source
   assert.ok(review?.kind === 'review')
   assert.equal(review.case.effect.kind, 'authority_gain')
   assert.equal(review.case.bearing, onWire.bearing)
-  assert.equal(review.case.premise.effectPlane, 'state')
-  assert.equal(review.case.premise.acquittalObligation, 'privilege_ceiling')
   const { doc } = review.case
   assert.ok(doc.authorityGain !== 'none' && doc.authorityGain.change === 'read_opened')
   assert.deepEqual(doc.authorityGain.before, { exchangeId: 'x4', status: 403 })
@@ -194,9 +191,7 @@ test('an already admitted same-fork delta projects the gain and the value source
   )
   assert.ok(ordinary?.kind === 'review')
   assert.equal(ordinary.case.effect.kind, 'state_delta')
-  assert.equal(ordinary.case.premise.acquittalObligation, 'operation_grant')
   assert.deepEqual(ordinary.case.doc.presentedValueSources, ['x1'])
-  assert.notEqual(sealedAcquittalKeyOf('head', review), sealedAcquittalKeyOf('head', ordinary))
 })
 
 test('a served-only write can prove authority gain without a database bracket or readback delta', () => {
@@ -267,7 +262,7 @@ test('a minted reach kept beside a no-op is never refined, and a contested flip 
   assert.deepEqual(contested?.causes, { kind: 'exchanges', ids: [competing.id] })
 })
 
-test('the live reviewer is asked once for a ceiling citation and an unsupported acquittal abstains', async t => {
+test('the live reviewer is shown the gain, and a cited open verdict settles it at once', async t => {
   const scan = await closeScan(t)
   const ids = scan.record(ROUND)
   const recorded = ROUND.map((h, i) => ({ ...h, id: ids[i]! }))
@@ -281,20 +276,15 @@ test('the live reviewer is asked once for a ceiling citation and an unsupported 
         name: 'submit_verdict',
         arguments: {
           ...(ACQUITS.args as Record<string, unknown>),
-          citations: [cite(1, 'unguarded_path')],
-          acquittalGrant: { claim: 'operation_access', decides: 'operation_access' },
+          citations: [cite(1)],
         },
       },
     ],
   }
-  const { bodies, profile } = await modelServer(t, [reply, reply])
+  const { bodies, profile } = await modelServer(t, [reply])
   await close(scan, liveBinder(profile))
-  assert.equal(bodies.length, 2)
+  assert.equal(bodies.length, 1)
   assert.ok(bodies[0]!.includes('authority gain (host-recorded)'))
-  assert.ok(bodies[1]!.includes('held (acquittal_privilege_ceiling_unverified)'))
-  assert.ok(bodies[1]!.includes('privilege_ceiling'))
-  const detail = scan.abstained().at(-1)?.detail
-  assert.equal(detail?.['reason'], 'acquittal_privilege_ceiling_unverified')
-  assert.equal(detail?.['acquittalKey'], null)
+  assert.equal(scan.abstained().at(-1)?.detail['reason'], 'label_intentionally_open')
   assert.equal(scan.storage.listPolicyCorroboratedAssessmentsForRun(scan.runId).length, 0)
 })

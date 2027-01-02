@@ -35,6 +35,8 @@ import {
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
+import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 
 const ORIGIN = 'https://app-a-retest-mints'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -146,18 +148,19 @@ const RETESTS = {
       storage.close()
       rmSync(dir, { recursive: true, force: true })
     })
-    const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
+    const { runId, projectId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
     const findingId = 'finding-mints'
     storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(h.artifact))
     await retestPersistedProveArtifact({
       spec: { kind: 'http_chain', origin: ORIGIN, steps: [] },
       ...{ broker: h.broker, grant: h.grant, signal: AbortSignal.timeout(10_000) },
       ...{ storage, runId, assignmentId: 'a1', findingId },
+      reposDir: projectReposDir(storage.directory, projectId),
     })
   },
   'Gate-6': async (h: Harness) => {
     const deps = gate6ProveRetestDeps({
-      ...{ runId: 'g6-mints', assignmentId: 'a1', sanitizedRepoDir: null },
+      ...{ runId: 'g6-mints', assignmentId: 'a1', sanitizedRepoDir: SOURCE_REPO_DIR },
       ...{ broker: h.broker, grant: h.grant, artifact: h.artifact },
     })
     await retestProveScript(h.artifact, deps)

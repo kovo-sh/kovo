@@ -12,6 +12,9 @@ import { describe, test, type TestContext } from 'node:test'
 import { resolveFleetPaths } from '../scripts/fleet-snapshot.mts'
 import { failingTestOf } from '../scripts/lib/coord-backlog-drainer-failing-test.mts'
 import { planWave, readDrainerFleet } from '../scripts/lib/coord-backlog-drainer.mts'
+import type { StartingWave } from '../scripts/lib/coord-backlog-drainer.mts'
+import { qaSerialSkip } from '../scripts/lib/coord-backlog-drainer-qa-serial.mts'
+import { REMOTE_DEMAND } from '../scripts/lib/coord-backlog-drainer-capacity.mts'
 import type { ProbedNode } from '../scripts/lib/coord-backlog-drainer-capacity.mts'
 import type { BacklogItem } from '../scripts/lib/coord-backlog.mts'
 import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
@@ -33,6 +36,10 @@ const tempDir = (t: TestContext) => {
   return dir
 }
 
+const writeBacklog = (dir: string, rows: readonly BacklogItem[]) =>
+  writeFileSync(join(dir, 'coord-backlog.jsonl'), rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+const QA = 'qa-bug-hunt-hygiene-ops'
+
 const ROWS = [
   row('systemic-p1'),
   row('unlisted-p0', { track: 'some-new-track', priority: 'p0' }),
@@ -43,13 +50,13 @@ const ROWS = [
 ]
 const STARTED = ['systemic-p1', 'unlisted-p0']
 
-function cliFixture(t: TestContext) {
+function cliFixture(t: TestContext, rows: readonly BacklogItem[] = ROWS) {
   const dir = tempDir(t)
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   const probe = `0.1 0.1 64 ${256 * GB_KB} ${240 * GB_KB} 1 1`
   writeFileSync(join(bin, 'ssh'), `#!/bin/sh\necho "${probe}"\n`, { mode: 0o700 })
-  writeFileSync(join(dir, 'coord-backlog.jsonl'), ROWS.map(r => `${JSON.stringify(r)}\n`).join(''))
+  writeBacklog(dir, rows)
   const env = {
     ...suiteStateEnv(dir),
     ...compileCacheEnv(),
@@ -87,6 +94,15 @@ describe('drainer CLI', { concurrency: true }, () => {
     assert.deepEqual(planned(await cliFixture(t).dryRun()).sort(), STARTED)
   })
 
+  test('one wave of QA rows per tick: a later lane sees what an earlier one started', async t => {
+    const started = async (source: string) => {
+      const rows = [row('first', { source, track: 'recall' }), row('second', { source })]
+      return planned(await cliFixture(t, rows).dryRun())
+    }
+    assert.deepEqual(await started(QA), ['first'])
+    assert.deepEqual(await started('recall-strategist'), ['first', 'second'])
+  })
+
   test('war room: an old settings file loads, and two waiting merges hold nothing', async t => {
     const { dir, drainer, dryRun, queue } = cliFixture(t)
     const file = join(dir, 'drainer-policy.json')
@@ -113,60 +129,66 @@ describe('drainer CLI', { concurrency: true }, () => {
   })
 })
 
-describe('rows with a failing test on a local branch', () => {
-  const BRANCH = 'agents/bh-proof-1'
-  const TEST = 'tests/widget-total.test.ts'
+const BRANCH = 'agents/bh-proof-1'
+const TEST = 'tests/widget-total.test.ts'
 
-  /** A repo whose `main` holds tests/old.test.ts, a proof branch adding TEST, and a landed branch. */
-  function repoFixture(t: TestContext) {
-    const dir = tempDir(t)
-    const repo = join(dir, 'repo')
-    mkdirSync(join(repo, 'tests'), { recursive: true })
-    mkdirSync(join(repo, 'scripts'))
-    const git = (...args: string[]) => {
-      const id = [
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@example.test',
-        '-c',
-        'commit.gpgsign=false',
-      ]
-      const r = spawnSync('git', ['-C', repo, ...id, ...args], { encoding: 'utf8' })
-      assert.equal(r.status, 0, r.stderr)
-      return r.stdout.trim()
-    }
-    const commit = (file: string) => {
-      writeFileSync(join(repo, file), 'export {}\n')
-      git('add', '-A')
-      git('commit', '-qm', `add ${file}`)
-    }
-    git('init', '-q', '-b', 'main')
-    const manifest = 'scripts/kernel-manifest.json'
-    copyFileSync(join(ROOT, manifest), join(repo, manifest))
-    commit('tests/old.test.ts')
-    git('checkout', '-qb', 'agents/landed')
-    commit('tests/landed.test.ts')
-    git('checkout', '-q', 'main')
-    git('merge', '-q', '--no-ff', '-m', 'Merge agents/landed', 'agents/landed')
-    git('checkout', '-qb', BRANCH)
-    commit(TEST)
-    git('checkout', '-q', 'main')
-    const env = { ...suiteStateEnv(dir), KOVO_POOL_LEASES_PATH: join(dir, 'leases.json') }
-    const node = {
-      ...{ name: 'w1', host: 'w1', local: false, interactive: false, online: true },
-      ...{ hasClaude: true, hasDocker: true, load1: 0, load5: 0, nproc: 64, diskAvailGb: 500 },
-      ...{ memTotalKb: 256 * GB_KB, memAvailKb: 240 * GB_KB, heavyProcs: { total: 0 } },
-    } as unknown as ProbedNode
-    const plan = async (rows: BacklogItem[], maxWip: number) => {
-      const fleet = readDrainerFleet(env, [], repo)
-      const config = { maxWip, stateDir: dir, repoDir: repo, probe: async () => [node] }
-      const decision = await planWave(rows, fleet, config)
-      assert.ok(decision.status === 'planned', JSON.stringify(decision))
-      return decision.wave
-    }
-    return { repo, sha: git('rev-parse', BRANCH), plan }
+/** A repo whose `main` holds tests/old.test.ts, a proof branch adding TEST, and a landed branch. */
+function repoFixture(t: TestContext) {
+  const dir = tempDir(t)
+  const repo = join(dir, 'repo')
+  mkdirSync(join(repo, 'tests'), { recursive: true })
+  mkdirSync(join(repo, 'scripts'))
+  const git = (...args: string[]) => {
+    const id = [
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.test',
+      '-c',
+      'commit.gpgsign=false',
+    ]
+    const r = spawnSync('git', ['-C', repo, ...id, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
   }
+  const commit = (file: string) => {
+    writeFileSync(join(repo, file), 'export {}\n')
+    git('add', '-A')
+    git('commit', '-qm', `add ${file}`)
+  }
+  git('init', '-q', '-b', 'main')
+  const manifest = 'scripts/kernel-manifest.json'
+  copyFileSync(join(ROOT, manifest), join(repo, manifest))
+  commit('tests/old.test.ts')
+  git('checkout', '-qb', 'agents/landed')
+  commit('tests/landed.test.ts')
+  git('checkout', '-q', 'main')
+  git('merge', '-q', '--no-ff', '-m', 'Merge agents/landed', 'agents/landed')
+  git('checkout', '-qb', BRANCH)
+  commit(TEST)
+  git('checkout', '-q', 'main')
+  const env = { ...suiteStateEnv(dir), KOVO_POOL_LEASES_PATH: join(dir, 'leases.json') }
+  const node = {
+    ...{ name: 'w1', host: 'w1', local: false, interactive: false, online: true },
+    ...{ hasClaude: true, hasDocker: true, load1: 0, load5: 0, nproc: 64, diskAvailGb: 500 },
+    ...{ memTotalKb: 256 * GB_KB, memAvailKb: 240 * GB_KB, heavyProcs: { total: 0 } },
+  } as unknown as ProbedNode
+  const plan = async (
+    rows: BacklogItem[],
+    maxWip: number,
+    waves: StartingWave[] = [],
+    startedThisTick?: ReadonlySet<string>,
+  ) => {
+    const fleet = readDrainerFleet(env, waves, repo, startedThisTick)
+    const config = { maxWip, stateDir: dir, repoDir: repo, probe: async () => [node] }
+    const decision = await planWave(rows, fleet, config)
+    assert.ok(decision.status === 'planned', JSON.stringify(decision))
+    return decision.wave
+  }
+  return { dir, env, repo, sha: git('rev-parse', BRANCH), plan }
+}
+
+describe('rows with a failing test on a local branch', () => {
   const proven = row('proven-p1', { summary: `Totals drift. See ${TEST} on ${BRANCH}.` })
 
   test('they start first inside their lane, after p0 recall rows', async t => {
@@ -213,5 +235,91 @@ describe('rows with a failing test on a local branch', () => {
       'tests/landed.test.ts on agents/landed',
     ])
       assert.equal(of(summary), null, summary)
+  })
+})
+
+describe('rows the QA room filed start one wave at a time', () => {
+  const qa = (id: string, over: Partial<BacklogItem> = {}) => row(id, { source: QA, ...over })
+  const WAITING = [qa('qa-p1'), qa('qa-room', { source: 'design-jam', originRooms: ['x', QA] })]
+  const UNAFFECTED = [
+    qa('qa-p0', { priority: 'p0' }),
+    qa('qa-wrong', { defect: 'wrong_confirmation' }),
+    row('strategist-p1', { source: 'recall-strategist' }),
+    row('merge-ops-p1', { source: 'merge-ops', originRooms: ['another-room'] }),
+  ]
+  const ids = (rows: readonly { id: string }[]) => rows.map(r => r.id).sort()
+
+  /** The plan over every row above while `earlier` is in the backlog, with its merge ticket and job if it has them. */
+  async function planBeside(
+    t: TestContext,
+    earlier: BacklogItem,
+    {
+      ticket,
+      starting = false,
+      started = false,
+    }: { ticket?: string; starting?: boolean; started?: boolean } = {},
+  ) {
+    const { dir, env, plan } = repoFixture(t)
+    const rows = [...WAITING, ...UNAFFECTED]
+    writeBacklog(dir, [earlier, ...rows])
+    if (ticket) {
+      const at = new Date().toISOString()
+      const claim = ticket === 'in_flight' ? { claimedBy: process.pid, claimedAt: at } : {}
+      const branch = `agents/${earlier.id}`
+      const entries = [{ branch, state: ticket, enqueuedAt: at, updatedAt: at, ...claim }]
+      const path = resolveFleetPaths({ env }).queue
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, JSON.stringify({ schema: 'kovo.merge-train-queue/v1', entries }))
+    }
+    const job = { stream: earlier.id, files: earlier.files, demand: REMOTE_DEMAND }
+    const wave = await plan(
+      rows,
+      99,
+      starting ? [{ pid: process.pid, jobs: [job] }] : [],
+      new Set(started ? [earlier.id] : []),
+    )
+    const held = wave.skippedBriefLint.filter(s => s.reason.startsWith('qa_hygiene_in_flight: '))
+    return { started: ids(wave.items), held }
+  }
+  const claimed = { status: 'claimed', claimedBy: 'coord-backlog-drainer' } as const
+  const done = { status: 'done' } as const
+
+  const holding = [
+    ['starting', qa('qa-earlier', claimed), { starting: true }],
+    ['a starting p0', qa('qa-earlier', { ...claimed, priority: 'p0' }), { starting: true }],
+    ['finished in this tick', qa('qa-earlier', done), { started: true }],
+    ['queued to land', qa('qa-earlier', done), { ticket: 'queued' }],
+    ['landing', qa('qa-earlier', done), { ticket: 'in_flight' }],
+  ] as const
+  for (const [what, earlier, work] of holding)
+    test(`they wait while an earlier one is ${what}; p0, wrong confirmation and other rooms start`, async t => {
+      const { started, held } = await planBeside(t, earlier, work)
+      assert.deepEqual(started, ids(UNAFFECTED))
+      assert.deepEqual(ids(held), ids(WAITING))
+      for (const skip of held) assert.match(skip.reason, /qa-earlier/)
+    })
+
+  const free = [
+    ['an idle drainer claim', qa('qa-earlier', claimed), {}],
+    ['an idle human claim', qa('qa-earlier', { ...claimed, claimedBy: 'operator' }), {}],
+    ['an idle p0 claim', qa('qa-earlier', { ...claimed, priority: 'p0' }), {}],
+    ['landed', qa('qa-earlier', done), { ticket: 'landed' }],
+    ['only open', qa('qa-earlier'), {}],
+    ["another room's", row('other-earlier', claimed), { ticket: 'queued', starting: true }],
+  ] as const
+  for (const [what, earlier, work] of free)
+    test(`they start together when the earlier one is ${what}`, async t => {
+      const { started, held } = await planBeside(t, earlier, work)
+      assert.deepEqual([started, held], [ids([...WAITING, ...UNAFFECTED]), []])
+    })
+
+  test('a p2 waits too, and no row waits for itself', () => {
+    const p2 = qa('qa-p2', { priority: 'p2' })
+    assert.match(
+      qaSerialSkip(p2, ['qa-earlier'])?.reason ?? '',
+      /^qa_hygiene_in_flight: qa-earlier /,
+    )
+    assert.equal(qaSerialSkip(p2, ['qa-p2']), null)
+    assert.equal(qaSerialSkip({ ...p2, priority: 'p0' }, ['qa-earlier']), null)
   })
 })

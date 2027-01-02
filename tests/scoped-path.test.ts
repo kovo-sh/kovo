@@ -130,7 +130,7 @@ test('patch application resolves through the scratch jail: every symlink compone
 
 test('artifact-store writes require custody ids and stay inside the artifact jail', t => {
   const { root, outside } = fixture(t)
-  writeArtifactFileOnDisk(root, 'run-1', 'ev-1', 'body', undefined, false)
+  writeArtifactFileOnDisk(root, 'run-1', 'ev-1', 'body')
   assert.equal(existsSync(join(root, 'artifacts', 'run-1')), true)
   for (const [runId, id, group] of [
     ['../run', 'ev-2', undefined],
@@ -138,14 +138,11 @@ test('artifact-store writes require custody ids and stay inside the artifact jai
     ['run-1', 'ev-3', '../blobs'],
     ['', 'ev-4', undefined],
   ] as const) {
-    assert.throws(
-      () => writeArtifactFileOnDisk(root, runId, id, 'x', group, false),
-      /custody token/,
-    )
+    assert.throws(() => writeArtifactFileOnDisk(root, runId, id, 'x', group), /custody token/)
   }
   symlinkSync(outside, join(root, 'artifacts', 'run-linked'))
   assert.throws(
-    () => writeArtifactFileOnDisk(root, 'run-linked', 'ev-5', 'x', undefined, false),
+    () => writeArtifactFileOnDisk(root, 'run-linked', 'ev-5', 'x'),
     /escapes the artifact store root/,
   )
 })

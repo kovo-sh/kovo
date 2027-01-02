@@ -26,7 +26,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runG4Pass, type G4Attorney } from '../scripts/lib/tier2-g4-harness.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
@@ -36,9 +35,7 @@ import type {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { preRunVaultCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { withoutUnusedRenewals } from '../src/server/verify/policy-corroboration/principal-renewal.ts'
-import { SPAN_CLAIM_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   NO_RUN_AUTHORITY,
   statePollutionOf,
@@ -529,24 +526,7 @@ describe('a server that renews the session on every answer', () => {
   })
 })
 
-const flat = (text: string): string => text.replace(/\s+/g, ' ')
-
 describe('an explicit exemption before the cited restriction', () => {
-  test('both prompts state it, and what is no exemption', () => {
-    const standard = flat(defenseAttorneySystemPromptOf())
-    assert.equal(standard.split(' EXEMPTION FIRST. ').length, 2, 'stated once')
-    for (const rule of [
-      'the label is INTENTIONALLY_OPEN_OR_UNSPECIFIED, never EXPLICIT_RESTRICTION_VIOLATED, under UNAUTHENTICATED WRITE too',
-      'unless the exemption covers another configuration or path, is a missing scope (NOT GRANTS), or is met merely ' +
-        'because the caller left out or chose the value the restriction checks',
-    ])
-      assert.ok(standard.includes(rule), rule)
-    const check =
-      'yet those lines return early, before the cited restriction, on an explicit exemption or open-mode setting this request meets ' +
-      '(never one met merely because the caller left out or chose the value the restriction checks)'
-    assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(check))
-  })
-
   const handler = (exemption: readonly string[]): string =>
     [
       'export const identify = (req, res) => {',
@@ -586,31 +566,19 @@ describe('an explicit exemption before the cited restriction', () => {
     wireTruthTable: [row('setup', 'contact_b'), row('probe', 'contact_a')],
   })
 
-  const span = (startLine: number, role: string) => ({
-    ...{ path: 'src/inbox.js', startLine, endLine: startLine, role },
+  const span = (startLine: number) => ({
+    ...{ path: 'src/inbox.js', startLine, endLine: startLine },
   })
   const CONVICTION = {
-    violationCase: 'The handler merges the contact without the signature its own guard demands.',
-    steelmanDefense:
-      'The early return may be meant for some inboxes, but it does not cover this one.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_same_operation_restricted',
-    requirementBasis: 'executable_production_code',
-    primaryEntity: 'inbox',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [span(3, 'unguarded_path'), span(4, 'restriction')],
+    reasoning: 'The handler merges the contact without the signature its own guard demands.',
+    confidence: 'high',
+    citations: [span(3), span(4)],
   }
   const ACQUITTAL = {
     ...CONVICTION,
-    violationCase: 'The guard below demands a signature that this request did not carry.',
-    steelmanDefense: 'An inbox in open mode returns before that guard, by its own setting.',
-    executedBranchPolicy: 'explicitly_open_branch',
-    restrictionBasis: 'none',
-    requirementBasis: 'none_found',
-    label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    citations: [span(3, 'unguarded_path')],
+    reasoning: 'The guard below demands a signature that this request did not carry.',
+    confidence: 'open',
+    citations: [span(3)],
   }
 
   test('the open inbox is acquitted; an absent or mis-scoped exemption is judged', async () => {
@@ -627,7 +595,6 @@ describe('an explicit exemption before the cited restriction', () => {
       for (const app of APPS) repos.set(app, await stageAppRepo(app, root, root))
       const pass = async (replyTo: (id: string) => object) => {
         const attorney: G4Attorney = caseOfLead => ({
-          spanClaims: SCRIPTED_SPAN_CLAIMS,
           argue: async brief => ({
             kind: 'submitted',
             args: { ...replyTo(caseOfLead(brief.leadId).id) },
@@ -645,9 +612,6 @@ describe('an explicit exemption before the cited restriction', () => {
         'app-no-exemption': 'judged',
         'app-caller-chosen': 'judged',
       })
-      const admitsOpen = { ...CONVICTION, executedBranchPolicy: 'explicitly_open_branch' }
-      const admitted = await pass(() => admitsOpen)
-      assert.equal(admitted['app-open'], 'unanswered', 'a conviction that admits the open branch')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

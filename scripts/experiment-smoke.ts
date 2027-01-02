@@ -321,7 +321,7 @@ async function projectDryRunSurface(
   opts: SmokeOptions,
   personas: Readonly<Record<string, PersonaWire>>,
 ): Promise<ProjectCodingSurfaceResult | null> {
-  if (opts.target === null || opts.surfaceDir === null) return null
+  if (opts.target === null || opts.repoDir === null || opts.surfaceDir === null) return null
   return projectCodingSurface({
     outDir: opts.surfaceDir,
     targetUrl: opts.target,

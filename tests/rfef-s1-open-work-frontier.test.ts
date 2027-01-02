@@ -246,7 +246,12 @@ describe('open_work', () => {
 describe('wait wording', () => {
   it('the worker-events legend parks the Root and never says it sleeps', () => {
     const legend = renderWorkerEventsLegend()
-    assert.ok(legend.includes('park at no cost; never run bash sleep to wait for workers'), legend)
+    assert.ok(
+      legend.includes(
+        'park at zero cost: while active_children > 0, never run bash sleep to wait for workers',
+      ),
+      legend,
+    )
     assert.ok(!legend.includes('you sleep'), legend)
   })
 })

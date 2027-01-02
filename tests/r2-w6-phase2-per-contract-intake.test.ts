@@ -179,7 +179,7 @@ test('a live run that left board posts alone skips the review, whatever it settl
       tier: 'judged',
       ciExitPolicy: 0,
       label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      steelmanDefense: 'none',
+      reasoning: 'none',
       citedSpans: [
         {
           ...{ spanId: 's1', path: 'src/docs.js', startLine: 1, endLine: 1 },

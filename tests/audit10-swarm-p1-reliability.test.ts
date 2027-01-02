@@ -564,11 +564,7 @@ describe('A10-13: a parked Root wakes only on what it has not read', () => {
     const wakesAtOnce = async (): Promise<boolean> => {
       const giveUp = new AbortController()
       let released = false
-      const park = events
-        .parkUntilEvent(giveUp.signal, () => ({
-          ...{ activeProvers: 1, liveMaxProvers: 2 },
-        }))
-        .then(() => void (released = true))
+      const park = events.parkUntilEvent(giveUp.signal).then(() => void (released = true))
       await new Promise(r => setImmediate(r))
       const woke = released
       giveUp.abort()

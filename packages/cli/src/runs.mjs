@@ -19,7 +19,7 @@ import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveV
 import { personaViews, planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
 import { exportedRun, exportRunToRepo, routeSurface, sarifWithoutSource } from './run-export.mjs'
-import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
+import { autoApprovedRequests, holdQuestion, nextCommands, runHold, runTurn } from './run-hold.mjs'
 import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { goneScan, hadFiles, isScanAtWork, readScan, recordScan, scanEnd, scanFiles, stoppedScan } from './scan-record.mjs'
@@ -351,7 +351,7 @@ export function cmdRunsInspect(ctx, flags, positionals) {
     if (emit) {
       const shown = shownScans(resolveHome(ctx, flags.dir), [data])
       const payload = {
-        runId, run: summary, hold, pendingApprovals: pendingApprovals(data), autoApproved, nextCommands: next, ...shown,
+        runId, run: summary, hold, autoApproved, nextCommands: next, ...shown,
         ...(link === null ? {} : { dashboardLink: link.dashboardLink }),
       }
       return emit('ok', link === null ? message : message + openResults(link), payload, next)
@@ -659,7 +659,7 @@ async function scan(ctx, typed, emit) {
     return 0
   }
 
-  // 4. Wait until it is over, or until the first hold only the user can lift (approval, budget, pause).
+  // 4. Wait until it is over, or until the first hold only the user can lift (budget, pause).
   const stopWhenLate = async latest => {
     if (ctx.now() < deadline) return
     try {
@@ -881,8 +881,8 @@ function personaHint(p) {
 }
 
 /**
- * The run is held, so the wait for it is over: `needs_human` (exit 3 of `kovo scan`) whose message carries the approval text or the
- * spent budget for the agent to relay, and whose remediation names the exact `kovo runs …` command for each answer.
+ * The run is held, so the wait for it is over: `needs_human` (exit 3 of `kovo scan`) whose message carries the spent
+ * budget or the pause for the agent to relay, and whose remediation names the exact `kovo runs …` command for each answer.
  * @param {import('./run-hold.mjs').RunHold} hold a hold other than `none`
  * @param {string} more @param {import('./dashboard-link.mjs').ShownLink} link
  */
@@ -890,8 +890,7 @@ function runHeld(ctx, emit, command, runId, data, hold, extra, more, link) {
   const question = holdQuestion(runId, hold)
   const next = nextCommands(runId, data?.run?.status, hold)
   if (emit) {
-    const pending = pendingApprovals(data)
-    const payload = { runId, ...extra, status: data?.run?.status, hold, pendingApprovals: pending, nextCommands: next, question }
+    const payload = { runId, ...extra, status: data?.run?.status, hold, nextCommands: next, question }
     return emit('needs_human', `${question}${more}${openScan(link)}`, payload, next)
   }
   ctx.err(question)

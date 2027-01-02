@@ -227,20 +227,29 @@ export type SubmittedVerdict =
 
 async function verdictText(submitted: SubmittedVerdict, signal: AbortSignal): Promise<string> {
   if (submitted.kind === 'call') return argumentsPreview(await wholeOf(submitted.arguments, signal))
-  const { label, violationCase, steelmanDefense, facts, citations } = submitted.verdict
+  const { verdict } = submitted
+  const citations = verdict.citations.map(citation => {
+    const { path, startLine, endLine, check } = citation
+    const role = 'role' in citation ? ` (${words(citation.role)})` : ''
+    const refused = check?.kind === 'rejected' ? `, not accepted: ${words(check.reason)}` : ''
+    return `Cites ${path}:${startLine}-${endLine}${role}${refused}`
+  })
+  if ('confidence' in verdict)
+    return [
+      `confidence: ${verdict.confidence}`,
+      `The argument: ${await wholeOf(verdict.reasoning, signal)}`,
+      ...citations,
+    ].join('\n')
   const [argument, defence] = await Promise.all([
-    wholeOf(violationCase, signal),
-    wholeOf(steelmanDefense, signal),
+    wholeOf(verdict.violationCase, signal),
+    wholeOf(verdict.steelmanDefense, signal),
   ])
   return [
-    words(label).toLowerCase(),
+    words(verdict.label).toLowerCase(),
     `The argument: ${argument}`,
     `The best defence: ${defence}`,
-    ...citations.map(({ path, startLine, endLine, role, check }) => {
-      const refused = check?.kind === 'rejected' ? `, not accepted: ${words(check.reason)}` : ''
-      return `Cites ${path}:${startLine}-${endLine} (${words(role)})${refused}`
-    }),
-    ...Object.entries(facts).map(([name, value]) => `${name}: ${value}`),
+    ...citations,
+    ...Object.entries(verdict.facts).map(([name, value]) => `${name}: ${value}`),
   ].join('\n')
 }
 

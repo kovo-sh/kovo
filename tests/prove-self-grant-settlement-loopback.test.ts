@@ -24,6 +24,7 @@ import {
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { replayingKis } from './helpers/self-grant-kis-replay.ts'
+import { TEST_SOURCE_REPO } from './helpers/source-repo.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
@@ -32,11 +33,6 @@ const PRINCIPAL_EPOCH_INVALIDATED = 'rbac.live_denial_ledger.principal_epoch_inv
 const BILLING = '{"plan":"enterprise","seats":40}'
 const DENIED = '{"error":"forbidden"}'
 const WRITE = { profile: { role: 'admin' } }
-
-const SOURCE = {
-  kind: 'unavailable',
-  reason: 'the premise reads the published schema alone',
-} as const
 
 type JsonSchema = Readonly<Record<string, unknown>>
 /** The published document of `method path`, whose request body is `schema`. */
@@ -258,7 +254,7 @@ function settle(obs: SelfGrantObservations): {
   const s = settleSelfRoleGrant(obs, {
     kernel: KERNEL,
     kis,
-    source: SOURCE,
+    source: TEST_SOURCE_REPO,
     denialLedger: { invalidatePrincipalEpoch: (a, o) => void invalidated.push([a, o]) },
     onCounter: c => void counters.push(c),
   })

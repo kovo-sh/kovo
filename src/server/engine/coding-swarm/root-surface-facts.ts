@@ -18,7 +18,7 @@ import {
 } from './root-finish-telemetry.ts'
 import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
-import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
+import type { SwarmBoard } from './swarm-board.ts'
 import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import { isTracedRow } from './board-frontier.ts'
@@ -138,12 +138,8 @@ export interface RootSurface {
   readonly routeCoverageFile: string | null
 }
 
-/** The footer facts over the board's `events` and one read of the surface. */
-export function rootFooterFactsOf(
-  s: RootSurface,
-  events: readonly SwarmBoardEvent[],
-  surface: RouteLedgerTally,
-): RootFooterFacts {
+/** The footer facts over the live board and one read of the surface. */
+export function rootFooterFactsOf(s: RootSurface, surface: RouteLedgerTally): RootFooterFacts {
   const { host, board } = s
   const activeChildren = host.activeChildren()
   const open = board.leads.openRows()

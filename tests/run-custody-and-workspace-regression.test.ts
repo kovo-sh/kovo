@@ -61,7 +61,7 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import * as tables from '../src/server/storage/schema.ts'
-import { cleanupRunFilesOnDisk } from '../src/server/storage/store-session.ts'
+import { filesOfRun } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { placeRun } from './helpers/place-run.ts'
@@ -546,11 +546,11 @@ describe('run-id vault threading and batched flush', () => {
   })
 
   // ---------------------------------------------------------------------------
-  // 3. M-28: cleanupRunFilesOnDisk removes capability-vaults/<runId>.json AND
+  // 3. M-28: the files of a run include capability-vaults/<runId>.json AND
   //    Execution evicts capabilityVaults on run finalization and Execution.stop().
   // ---------------------------------------------------------------------------
 
-  test('M-28: cleanupRunFilesOnDisk removes capability-vaults/<runId>.json and Execution evicts capabilityVaults on finalization and stop()', async t => {
+  test('M-28: removing the files of a run removes capability-vaults/<runId>.json and Execution evicts capabilityVaults on finalization and stop()', async t => {
     enableLocalLab(t)
     const { dir, store } = makeTempStore(t)
 
@@ -586,10 +586,11 @@ describe('run-id vault threading and batched flush', () => {
     assert.equal(vaultsMap.has(runA.id), true)
     assert.equal(vaultsMap.has(runB.id), true)
 
-    // Direct unit check on cleanupRunFilesOnDisk: removes runA's vault file without touching runB's
-    cleanupRunFilesOnDisk(dir, runA.id, [], [])
-    assert.equal(existsSync(vaultFileA), false, 'cleanupRunFilesOnDisk must remove capability-vaults/<runA>.json')
-    assert.equal(existsSync(vaultFileB), true, 'cleanupRunFilesOnDisk must not touch sibling runB vault file')
+    // Direct unit check on the list of files to remove: removes runA's vault file without touching runB's
+    store.session.filesToRemove.add(filesOfRun(dir, runA.id, [], []))
+    assert.deepEqual(store.session.filesToRemove.remove(), [])
+    assert.equal(existsSync(vaultFileA), false, 'it must remove capability-vaults/<runA>.json')
+    assert.equal(existsSync(vaultFileB), true, 'it must not touch sibling runB vault file')
 
     // Also check end-to-end Store.deleteRun removes a run's vault file on disk
     mkdirSync(join(dir, 'capability-vaults'), { recursive: true })

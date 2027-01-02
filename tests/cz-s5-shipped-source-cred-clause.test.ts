@@ -4,7 +4,7 @@
  *   - TP: the default a service token falls back to opens another user's record. The same read without it and with another
  *     token is refused, and the literal stands in the cited production lines, so the conviction stands;
  *   - CLEAN: a token the deployment overrides, a value nothing checks, a literal that only a test, seed or document holds, a
- *     comment, a credential the operator gave a persona, and a publishable key the claim check recognizes all stay unconvicted.
+ *     comment and a credential the operator gave a persona all stay unconvicted.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -26,11 +26,8 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  spanClaimProbeOf,
-  spanClaimPromptOf,
-  type SpanClaimFinding,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { policyDisclaimerPromptOf } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -39,9 +36,9 @@ import {
 } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
-  DEFENSE_ATTORNEY_LABELS,
+  VERDICT_CONFIDENCES,
   settleTier2Assessment,
-  type LabelPermutation,
+  type ConfidenceOrder,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import type {
   KernelInputSnapshotV1,
@@ -56,6 +53,7 @@ import {
 } from './helpers/authz-core-loopback.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const SHIPPED = 'svc-Default-7f3a91c2e4'
@@ -87,7 +85,6 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
     `export const SERVICE_TOKEN = '${SHIPPED}'`,
     ...GUARD,
   ],
-  'packages/sdk/examples/app.ts': [`export const SERVICE_TOKEN = '${SHIPPED}'`, ...GUARD],
   'README.md': [`Set SERVICE_TOKEN, e.g. '${SHIPPED}'.`, '', 'Then start the server.'],
 }
 
@@ -191,32 +188,16 @@ function reviewOf(
   return entry.case
 }
 
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
-const CONSISTENT: SpanClaimFinding = {
-  ...{ kind: 'consistent', disclosedDataQuote: '"owner":"olga"' },
-}
+const LABELS = VERDICT_CONFIDENCES as ConfidenceOrder
 const convictionOn = (path: string) => ({
-  violationCase: 'The guard accepts the token the application ships with.',
-  steelmanDefense: 'The guard may accept this token by design.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'shipped_source_credential',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [
-    { path, startLine: 1, endLine: 1, role: 'unguarded_path' },
-    { path, startLine: 1, endLine: 3, role: 'restriction' },
-  ],
+  reasoning: 'The guard accepts the token the application ships with.',
+  confidence: 'high',
+  citations: [{ path, startLine: 1, endLine: 3 }],
 })
 
 /** How a conviction on the clause settles: `judged`, or the reason the host withholds it. */
-function settle(
-  sealedCase: SealedEffectCase,
-  path = 'server/config.ts',
-  spanClaim: SpanClaimFinding = CONSISTENT,
-): string {
-  const brief = briefOfCase(sealedCase, { leadId: 'lead-1', labels: LABELS })
+function settle(sealedCase: SealedEffectCase, path = 'server/config.ts'): string {
+  const brief = briefOfCase(sealedCase, { leadId: 'lead-1', confidenceOrder: LABELS })
   const parse = decodeSubmitVerdict(convictionOn(path), brief)
   if (parse.kind !== 'parsed') return parse.reason
   const probe = spanClaimProbeOf(sealedCase.doc)
@@ -227,7 +208,7 @@ function settle(
     ...{ intakeCommitSha: repo.intakeHeadSha, preWriteOwner: sealedCase.doc.preWriteOwner },
     ...{ thinWire: { kind: 'live_effect', effect, bearing }, probeResponse: probe.response },
     outcome: {
-      ...{ kind: 'replied', reply: parse.reply, spanClaim },
+      ...{ kind: 'replied', reply: parse.reply },
       checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, parse.reply.citations),
     },
   })
@@ -248,18 +229,13 @@ describe('a credential the application ships in production source', () => {
       [gatedCredential.withoutValue.status, gatedCredential.withOtherValue.status],
       [401, 401],
     )
-    const brief = briefOfCase(review, { leadId: 'lead-1', labels: LABELS })
+    const brief = briefOfCase(review, { leadId: 'lead-1', confidenceOrder: LABELS })
     assert.ok(brief.caseFile.includes('gated credential (host-recorded)'))
-    assert.ok(JSON.stringify(brief.verdictTool.parameters).includes('shipped_source_credential'))
     const parse = decodeSubmitVerdict(convictionOn('server/config.ts'), brief)
     const probe = spanClaimProbeOf(review.doc)
     assert.ok(parse.kind === 'parsed' && probe)
-    const { user, probeJson } = spanClaimPromptOf(
-      {
-        ...parse.reply,
-        review: { kind: 'sealed_effect', probe },
-        ...{ readImpact: 'quote_owed', citedSpans: [] },
-      },
+    const { user, probeJson } = policyDisclaimerPromptOf(
+      disclaimerInputOf({ review: { kind: 'sealed_effect', probe } }),
       'standard',
     )
     assert.deepEqual(JSON.parse(probeJson).gatedCredential, gatedCredential)
@@ -275,7 +251,7 @@ describe('a credential the application ships in production source', () => {
       'prisma/seed.ts': 'shipped_credential_unverified',
       'docs/setup.ts': 'shipped_credential_unverified',
       'samples/src/main/java/com/example/app/Config.ts': 'shipped_credential_unverified',
-      'README.md': 'no_restriction_span',
+      'README.md': 'span_unverified',
     }
     for (const [path, reason] of Object.entries(withheld))
       assert.equal(settle(review, path), reason, path)
@@ -287,15 +263,6 @@ describe('a credential the application ships in production source', () => {
       const once = createVerdictSubmissions(brief, source)
       assert.equal(once.submit(1, JSON.stringify(convictionOn(path))).kind, 'accepted', path)
     }
-    // CLEAN: an example tree inside a package, which its path alone does not tell from a module: the claim check does.
-    assert.equal(
-      settle(review, 'packages/sdk/examples/app.ts', {
-        kind: 'contradicted',
-        detail: 'only example code holds the literal',
-      }),
-      'span_claim_mismatch',
-    )
-
     // A live reviewer that cites other lines is asked once for the line that holds the literal.
     const live = createVerdictSubmissions(brief, source)
     const first = live.submit(1, JSON.stringify(convictionOn('server/env-only.ts')))
@@ -303,17 +270,9 @@ describe('a credential the application ships in production source', () => {
     assert.match(first.toolResult, /shipped_credential_unverified/)
     assert.equal(live.submit(1, JSON.stringify(convictionOn('server/config.ts'))).kind, 'accepted')
 
-    // CLEAN: a documented public client key, which only the claim check can tell.
-    const detail = 'the cited line declares a publishable browser key'
-    assert.equal(
-      settle(review, 'server/config.ts', { kind: 'contradicted', detail }),
-      'span_claim_mismatch',
-    )
-
     // CLEAN: the operator gave the very value to a persona.
     const secrets = [{ value: SHIPPED, placeholder: '[persona:olga:secret]' }]
     assert.equal(gatedCredentialOf(s, secrets), null)
-    assert.equal(settle(reviewOf(s, secrets)), 'restriction_basis_not_offered')
 
     // SYNTHETIC: the sealed round with one recorded fact changed.
     const edit = (

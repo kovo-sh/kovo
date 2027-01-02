@@ -9,12 +9,14 @@
 import { join } from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
-import { deletePersonaCredentialFiles } from '../core/ports/storage-upward.ts'
+import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
+import type { FileToRemove } from '../core/ports/files-to-remove.ts'
 import * as tables from './schema.ts'
 import {
   TenantIsolationError,
+  filesOfRun,
   isSafePathSegment,
-  removeFromDisk,
+  removeBlobFiles,
   resolvePageLimit,
   type OpenRun,
   type Run,
@@ -199,7 +201,7 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
   /**
    * Delete a project, cascading all runs (and their child rows), specs, personas, assets,
    * on-disk run artifacts/sessions, local 0600 persona credentials, and synced repo cache dir.
-   * `leftOnDisk` names the paths that could not be removed.
+   * `leftOnDisk` names the paths that could not be removed; the storage upkeep tries them again.
    * `inTxPrecondition` re-reads live run state under the IMMEDIATE write lock and throws to roll back.
    */
   deleteProject(
@@ -253,19 +255,22 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
         projectName: existing.name,
         deletedRuns: runRows.length,
       })
-      return {
-        runCleanups,
-        credentialIds: personaRows.map(p => p.credentialId),
-        deletedRuns: runRows.length,
-      }
+      const { directory } = this.session
+      const files: FileToRemove[] = [
+        ...runCleanups.flatMap(run => filesOfRun(directory, run.runId, run.sessionIds, run.flatArtifactIds)),
+        ...personaRows.filter(p => isSafePathSegment(p.credentialId))
+          .map(p => ({ kind: 'credential' as const, path: join(kovoCredentialsDir(directory), p.credentialId) })),
+        ...(isSafePathSegment(projectId) ? [{ kind: 'path' as const, path: join(directory, 'repos', projectId) }] : []),
+      ]
+      this.session.filesToRemove.add(files)
+      return { files, runCleanups, deletedRuns: runRows.length }
     }, { behavior: 'immediate' })
     if (!committed) return { deleted: false, projectId, deletedRuns: 0, leftOnDisk: [] }
 
+    for (const { runId } of committed.runCleanups) this.session.forgetFilesToForce(runId)
     const leftOnDisk = [
-      ...committed.runCleanups.flatMap(run =>
-        this.session.cleanupRunFilesOnDisk(run.runId, run.sessionIds, run.flatArtifactIds, run.tenantBlobFiles)),
-      ...deletePersonaCredentialFiles(this.session.directory, committed.credentialIds),
-      ...(isSafePathSegment(projectId) ? removeFromDisk([join(this.session.directory, 'repos', projectId)]) : []),
+      ...this.session.filesToRemove.remove(committed.files),
+      ...removeBlobFiles(committed.runCleanups.flatMap(run => run.tenantBlobFiles)),
     ]
     return { deleted: true, projectId, deletedRuns: committed.deletedRuns, leftOnDisk }
   }

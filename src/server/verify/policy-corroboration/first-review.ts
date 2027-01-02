@@ -17,7 +17,7 @@ import {
   adjudicate,
   type Adjudication,
   type ConversationPass,
-  type ReviewTally,
+  type FaultSink,
 } from './attorney-conversation.ts'
 import {
   leadFaulted,
@@ -45,18 +45,18 @@ export const assessedReviewOf = (
   pass: ConversationPass,
   c: BriefedCase,
   outcome: Adjudication,
-  tally: ReviewTally,
+  onFault: FaultSink,
 ): AssessedReview | UnassessedReview =>
   pass.signal.aborted
     ? { kind: 'unassessed', outcome: WALL_EXHAUSTED }
-    : settledAnswerOf(pass, c, outcome, tally)
+    : settledAnswerOf(pass, c, outcome, onFault)
 
 /** The same for an answer whenever it was given: one the scan already had stands however the pass ends. */
 function settledAnswerOf(
   pass: Pick<ConversationPass, 'repo'>,
-  { lead, brief, packetSha256, effect, bearing, entry, review }: BriefedCase,
+  { lead, brief, packetSha256, effect, bearing, entry, probe }: BriefedCase,
   outcome: Adjudication,
-  { checked }: ReviewTally,
+  onFault: FaultSink,
 ): AssessedReview | UnassessedReview {
   const unassessed = (end: LeadJudgedOutcome): UnassessedReview => ({
     kind: 'unassessed',
@@ -65,7 +65,7 @@ function settledAnswerOf(
   if (outcome.kind === 'wall_exhausted') return unassessed(WALL_EXHAUSTED)
   if (outcome.kind === 'not_paid') return unassessed(NOT_PAID)
   if (outcome.kind === 'host_fault') {
-    checked(outcome)
+    onFault(outcome)
     const { stage, detail } = outcome
     return unassessed(leadFaulted({ leadId: lead.id, stage, detail }))
   }
@@ -77,7 +77,7 @@ function settledAnswerOf(
     intakeCommitSha: pass.repo.intakeHeadSha,
     thinWire: { kind: 'live_effect', effect, bearing },
     preWriteOwner: entry.case.doc.preWriteOwner,
-    probeResponse: review.probe.response,
+    probeResponse: probe.response,
   })
   return outcome.kind === 'replied'
     ? {
@@ -95,8 +95,6 @@ export interface AnsweredFirstReview {
   readonly review: AssessedReview
   /** What its conversation concluded, for the host gate to settle again on the final facts. */
   readonly outcome: Adjudication
-  /** Adds what its conversation counted to the pass that uses it. */
-  readonly countInto: (tally: ReviewTally) => void
 }
 
 export interface EarlyFirstReview {
@@ -125,23 +123,10 @@ export async function argueFirstReview(
   pass: ConversationPass,
   sealed: BriefedCase,
 ): Promise<AnsweredFirstReview | null> {
-  const counts: ((tally: ReviewTally) => void)[] = []
-  const tally: ReviewTally = {
-    checked: outcome => void counts.push(t => t.checked(outcome)),
-    sentBack: () => void counts.push(t => t.sentBack()),
-    clarified: () => void counts.push(t => t.clarified()),
-    retried: () => void counts.push(t => t.retried()),
-  }
-  const outcome = await adjudicate(pass, sealed, tally)
-  const review = assessedReviewOf(pass, sealed, outcome, tally)
-  if (review.kind === 'unassessed') return null
-  return {
-    review,
-    outcome,
-    countInto: t => {
-      for (const count of counts) count(t)
-    },
-  }
+  const outcome = await adjudicate(pass, sealed)
+  // A fault leaves no answer, so the pass argues the case again and counts what ends that review.
+  const review = assessedReviewOf(pass, sealed, outcome, () => undefined)
+  return review.kind === 'unassessed' ? null : { review, outcome }
 }
 
 type ResumedFirstReview =
@@ -157,7 +142,7 @@ export function resumeFirstReview(
   c: BriefedCase,
   sealed: BriefedCase,
   { review, outcome }: AnsweredFirstReview,
-  tally: ReviewTally,
+  onFault: FaultSink,
 ): ResumedFirstReview {
   // An answer, an acquittal included, is about the one probe its reviewer was shown.
   if (termsOf(c) !== termsOf(sealed) || c.effect.probeExchangeId !== sealed.effect.probeExchangeId)
@@ -169,7 +154,12 @@ export function resumeFirstReview(
   const identityAdded = c.shownIdentityKeys.some(key => !seenIdentity.has(key))
   if (review.verdict.tier === 'judged' ? identityAdded : factsAdded) return { kind: 'argue_again' }
   // The packet its reviewer read, under the effect and premise the final evidence settles.
-  const settled = settledAnswerOf(pass, { ...c, packetSha256: sealed.packetSha256 }, outcome, tally)
+  const settled = settledAnswerOf(
+    pass,
+    { ...c, packetSha256: sealed.packetSha256 },
+    outcome,
+    onFault,
+  )
   return settled.kind === 'assessed'
     ? { kind: 'stands', review: settled, factsAdded: false }
     : { kind: 'argue_again' }

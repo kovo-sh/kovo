@@ -3,16 +3,18 @@
  * guide states one data-scope rule.
  *   1. `spanClaimProbeOf` keeps the case file's `actor`, `counterparty` and each step's `exchangeId`: neutral tokens
  *      only, never a persona handle, tenant ref, role, host exchange id or secret;
- *   2. the rules that overturn a deliberate-open, conceded or baseless conviction are still asked of every wire review,
- *      and a report of one still decodes to `contradicted`. The model's own obedience is a live property not measured
- *      here; `pulse9-tier2-fp-p0-branch-gates` pins that a `contradicted` check is never judged;
+ *   2. a reported contradiction stands whatever verdict is filed beside it;
  *   3. a data scope inside one schema needs no role, and `config_tenant` never shows which one a persona belongs to.
  * Synthetic records API only.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -20,10 +22,7 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import {
   decodeSpanClaimReport,
   spanClaimProbeOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimPromptOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { WIRE_READING_GUIDE } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -106,20 +105,12 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
       assert.match(shown.persona, /^P\d+$/)
       assert.match(shown.tenant, /^T\d+$/)
     }
-    const message = spanClaimPromptOf(
-      {
+    const message = policyDisclaimerPromptOf(
+      disclaimerInputOf({
         review: { kind: 'sealed_effect', probe },
         violationCase: 'x2 serves the record of the counterparty.',
         steelmanDefense: 'The record may be shared.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        effectDataClass: 'metadata',
-        readImpact: 'settled_by_wire',
-        citedSpans: [],
-      },
+      }),
       'standard',
     ).user
     assert.ok(message.includes('"exchangeId": "x2"'))
@@ -128,7 +119,7 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
   })
 
   test('the prompt says how to read the three fields', () => {
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    const prompt = flat(POLICY_DISCLAIMER_SYSTEM_PROMPT)
     assert.ok(prompt.includes("each step's exchangeId, slot, party"))
     assert.ok(
       prompt.includes('actor is the party that sent the probe, counterparty the other party'),
@@ -137,40 +128,7 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
   })
 })
 
-describe('2. the overturning rules stand', () => {
-  test('deliberate-open, conceded and baseless convictions are still contradicted', () => {
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
-    for (const rule of [
-      'executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or ' +
-        'widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a ' +
-        'deliberate open override',
-      'when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a different entity or ' +
-        'only writes, or the operation is a create and no cited restriction is a create rule for that entity or container;',
-      'when restrictionBasis is same_entity_same_operation_restricted yet',
-      'every cited restriction guards a different entity, only reads, a write that covers more fields or actions than ' +
-        'the unguarded_path lines change',
-      'when restrictionBasis is cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines ' +
-        'that accept the datum as live authentication or authorization authority establish the check) yet no cited ' +
-        'restriction line accepts it as such',
-      'or that an active grant on the path both authorizes managing that target in scope and holds or dominates the ' +
-        'target principal and any granted tier;',
-      'when restrictionBasis is self_privilege_elevation (no guarded sibling is needed: cited restriction lines enforcing ' +
-        'the written role or privilege binding as higher authorization authority establish the check) yet the PROBE is a ' +
-        "read, no cited restriction line enforces that binding above the actor's current tier, or the CITED SPANS or PROBE show " +
-        'only own-account credential maintenance,',
-      'Leave to call the operation is no such concession when violationCase rests on a field, state, or higher privilege ' +
-        'tier that a cited restriction line withholds from or enforces above this actor; leave to set that field, state, ' +
-        'or tier is.',
-      'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes ' +
-        'the check',
-      'Only its factual concession that a real guard, filter, configuration, deliberate open override, or active runtime ' +
-        'grant (such as caller ownership, self-scoping, visibility/ACL or share grant) applies to the executed branch or ' +
-        'this exchange — or that the cited restriction does not apply to this operation or is satisfied by that grant — ' +
-        'contradicts the violation.',
-    ])
-      assert.ok(prompt.includes(rule), rule)
-  })
-
+describe('2. the decode', () => {
   test('a reported contradiction overturns, whatever verdict stands beside it', () => {
     const contradictions = [
       { claim: 'restricted', opposingQuote: 'open: true', line: 'src/a.js:1' },
@@ -180,22 +138,5 @@ describe('2. the overturning rules stand', () => {
         .kind
     assert.equal(decoded('contradicted'), 'contradicted')
     assert.equal(decoded('consistent'), 'contradicted')
-  })
-})
-
-describe('3. one data-scope rule for every wire review', () => {
-  const RULES = [
-    'A restriction by tenant, by a data scope inside one schema (organization, office, branch, department or team), by ' +
-      'ownership or by authentication needs no role.',
-    'config_tenant is the tenant the test harness configured for a persona.',
-    'config_tenant alone never shows which data scope a persona belongs to.',
-    'A claim with no recorded exchange has no actor to establish.',
-    // The role rule beside it is as strict as before.
-    'rank or tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE.',
-  ]
-
-  test('the guide states it, and the wire reviewer reads the guide', () => {
-    for (const rule of RULES) assert.ok(flat(WIRE_READING_GUIDE).includes(rule), rule)
-    assert.ok(defenseAttorneySystemPromptOf().includes(WIRE_READING_GUIDE))
   })
 })

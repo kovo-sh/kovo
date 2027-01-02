@@ -1,27 +1,25 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): a fact check that says `consistent` and still lists a contradiction that quotes the
  * evidence is `contradicted`. It is never asked to correct itself, because a corrected report could launder the contradiction it
- * named: the reviewer gets the one correction any contradiction earns. A listed note that quotes no evidence is asked again.
+ * named. A listed note that quotes no evidence is asked again.
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import type {
   SwarmLlmPort,
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { FactCheckPrompt } from '../src/server/observability/post-loop-verdict-records.ts'
-import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  POLICY_DISCLAIMER_TOOLS,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import {
   decodeSpanClaimReport,
-  SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
-  SPAN_CLAIM_TOOLS,
-  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 import { NOTHING_READ } from './helpers/review-offer.ts'
 
 type Report = Readonly<Record<string, unknown>>
@@ -69,7 +67,7 @@ async function checkOver(...replies: readonly (readonly Report[])[]) {
     (user: string) => ({
       system: 's',
       user,
-      tools: SPAN_CLAIM_TOOLS,
+      tools: POLICY_DISCLAIMER_TOOLS,
       quotable: () => ['  return rows'],
       decode: decodeSpanClaimReport,
     }),
@@ -118,67 +116,30 @@ test('a confirming note filed as a contradiction, or none at all, is asked again
 })
 
 describe('what the model is told', () => {
-  test('the tool schema and every prompt reserve contradictions for a contradicted verdict', () => {
+  test('the tool schema and the prompt reserve contradictions for a contradicted verdict', () => {
     const carried = new Map(
-      SPAN_CLAIM_TOOL.parameters.anyOf.map(v => [v.properties.verdict.enum[0], v]),
+      POLICY_DISCLAIMER_TOOLS[0].parameters.anyOf.map(v => [v.properties.verdict.enum[0], v]),
     )
     assert.deepEqual([...carried.keys()], ['consistent', 'contradicted', 'not_established'])
-    assert.deepEqual(Object.keys(carried.get('consistent')!.properties), ['verdict'])
+    assert.deepEqual(Object.keys(carried.get('consistent')!.properties), [
+      'verdict',
+      'disclaimedBoundaryQuote',
+    ])
     assert.deepEqual(carried.get('contradicted')!.required, ['verdict', 'contradictions'])
     for (const variant of carried.values()) assert.equal(variant.additionalProperties, false)
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
-    assert.ok(prompt.includes('consistent carries nothing else'))
-    assert.ok(prompt.includes('never bytes that confirm it'))
+    const prompt = flat(POLICY_DISCLAIMER_SYSTEM_PROMPT)
+    assert.ok(prompt.includes('consistent carries disclaimedBoundaryQuote alone'))
+    assert.ok(prompt.includes('opposingQuote (the exact bytes that refute it)'))
     assert.ok(prompt.includes('config_tenant'))
   })
 
   test('a harness tenant label is no application ID, and only the naming is excused', () => {
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    const prompt = flat(POLICY_DISCLAIMER_SYSTEM_PROMPT)
     for (const rule of [
       'a harness label for the persona, not an ID the application emitted',
       'is not contradicted by the two being different names',
       'That excuses the naming alone',
     ])
       assert.ok(prompt.includes(rule), rule)
-  })
-})
-
-describe('a scan closed for real over the provider transport', () => {
-  const reply = (name: string, args: Record<string, unknown>) => ({
-    text: '',
-    calls: [{ name, arguments: args }],
-  })
-  const VERDICT = reply('submit_verdict', (CONVICTS as { args: Record<string, unknown> }).args)
-  const settledOver = async (
-    t: TestContext,
-    first: ReturnType<typeof reply>,
-    rest: readonly ReturnType<typeof reply>[],
-  ) => {
-    const { bodies, profile } = await modelServer(t, [VERDICT, first, ...rest])
-    const s = await closeScan(t)
-    s.seal(stripped())
-    await close(s, liveBinder(profile))
-    const end = s.storage
-      .eventsAfter(s.runId, 0)
-      .find(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
-    return { bodies, outcomes: end?.detail['outcomes'] as Record<string, number> }
-  }
-
-  const QUOTED = 'res.status(403)'
-  const REFUTES = {
-    contradictions: [
-      { claim: 'line 2 has no guard', opposingQuote: QUOTED, line: 'src/keys.js:2' },
-    ],
-    verdict: 'consistent',
-  }
-
-  test('CLEAN: a reviewer that repeats the refuted call abstains, and the check is not asked again', async t => {
-    const { bodies, outcomes } = await settledOver(t, reply(SPAN_CLAIM_TOOL_NAME, REFUTES), [
-      ...[VERDICT, reply(SPAN_CLAIM_TOOL_NAME, CONSISTENT)],
-    ])
-    assert.deepEqual(outcomes, { 'abstain.span_claim_mismatch': 1 })
-    assert.equal(bodies.length, 3)
-    assert.ok(bodies[2]!.includes('rejected (span_claim_mismatch)'), 'the reviewer is told')
-    assert.ok(bodies[2]!.includes(`line 2 has no guard -> src/keys.js:2: ${QUOTED}`))
   })
 })

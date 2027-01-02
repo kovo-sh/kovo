@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { SPAN_CLAIM_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
@@ -149,62 +148,17 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
   })
 })
 
-/** Every pinned text a reviewer or its checker reads. */
-const TEXTS = [
-  defenseAttorneySystemPromptOf(),
-  JSON.stringify(submitVerdictTool(offerOf(LABELS))),
-  SPAN_CLAIM_SYSTEM_PROMPT,
-]
+/** Every pinned text a reviewer reads. */
+const TEXTS = [defenseAttorneySystemPromptOf(), JSON.stringify(submitVerdictTool(offerOf(LABELS)))]
 
 describe('reviewer contract', () => {
-  // None of these is still the text 0% FP was measured on: `system`, `tool` and the claim check changed since (the
-  // `WIRE_READING_GUIDE` data-scope and unexecuted-scope sentences, the probe's parties and exchange ids, the surplus 404
-  // note, the no-group fallback, the second unscoped sibling, the identity-read role, the unassigned record, the filled
-  // form, the probe step that refers to the top-level probe, the harness tenant label, the empty contradictions list
-  // of a consistent report, the sibling access helpers, the cited scope no steelman answers, the structured
-  // no-group answer, the redirected outcome, the owner-filtered listing, the owner identity reads, and the handler and
-  // filter branch a cited restriction applies to, the checklist layout, the optional missing fact,
-  // the same-resource owner rank, the inherited and unfiltered-option checks, and the acquittal evidence that replaced the
-  // structured no-group answer, the create that only a create rule restricts, and, in the claim check alone, the relied-on
-  // restriction a cited span has to establish and the conceded runtime grant, then the host-stated pre-write owner and wire
-  // order of the actor, why a restriction denies this actor, the isolated forks and the tagged report, the owner refused its own read, and, in `system`
-  // alone, the scoped collection that a guarded detail or admin route does not by itself contradict, and the sibling
-  // access helpers read before an INSUFFICIENT_EVIDENCE too, and the shared unassigned-record scope that such a route
-  // does not contradict either, and the live authentication material of another principal, which needs no guarded sibling, and, in
-  // the claim check alone, that an identity or setup read never exposes that material by itself, and own-account reads, and,
-  // in `system` alone, the explicitly open branch that impact, data scope and open reads honor, and the sibling filter the
-  // actor can clear, which restricts nobody, and the stored script the host saw run in another user's browser, which
-  // all three texts now name with its own basis, and, in `system` alone, the write sent without credentials that changed
-  // what a signed-in persona reads, the read sent without credentials of a record refused elsewhere, and an actor's own
-  // sign-in answer, and, in the tool, the bases another premise alone offers, which left it, and, in the claim check
-  // alone, the mail or webhook the probe caused, which the case file already stated, and, in the prompts, that leave to call
-  // an operation is not leave to set a withheld field, and that an equivalent anonymous read makes the data public, and, in
-  // `system` and the tool, what the check an acquittal cites as its grant decides, and, in all three, that a grant over live
-  // authority has to cover its target and any tier it grants, and the privilege an actor raises on its own record, which
-  // owning that record does not excuse, and, in the prompts, the create rule a request gets past, and the shared tenant
-  // that is no grant over live authority, and, in `system` and the tool, the entity a conviction under (a) to (c)
-  // states), not
-  // re-measured on held-out decoys. The data class a conviction may state, in `system` and the tool, had one live run over
-  // 14 held-out decoys: no false positive, but too few to settle the rate. The policy text an acquittal may rest on, in
-  // `system` and the tool alone, has had no live run yet: it is held for one before it merges. So is the minted credential, in
-  // `system` and the claim check alone: whose request minted the probe's token and what limits it. The privilege ceiling an
-  // acquittal may state as its grant, in the tool alone, has no live decoy run recorded either. The inherited and
-  // unfiltered-option checks are now only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
-  // The class of the cited defect a conviction may name, in `system` and the tool, had 12 live decoy reviews: no false positive,
-  // but too few to settle the rate. The credential minted above the actor's own tier, and the token an unguarded read handed the
-  // actor, which is no grant, in `system` and the claim check alone, have had no live run yet: they are held for one before they merge.
-  // The same holds for the kind of a missing fact, in the tool, and the omitted exchanges a reviewer read, in the claim check,
-  // and for the recorded response type that the claim check's PROBE guide names: no rule of that text changed with it.
-  // So does the explicit exemption or open mode that runs before the cited restriction, in `system` and the claim check.
-  // So is the inline upload of the stored-script rule, in `system` and the claim check alone. The hashes below pin both
-  // rules combined: that combined text awaits its live decoy run, and is held for it before it merges.
-  // So is the credential literal shipped in production source, which is no grant, in all three texts.
+  // These texts replaced the fact table with four confidence levels. A live run on 115 open decoys measured them: `high` alone
+  // convicted 3 (2.6%), so it alone surfaces (TIER2-CONFIDENCE-SHIP). An edit here needs that run again.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '49dd6b13590a0ef8ab51dd70c3c145e6fc302e0d870c943561f326bc5d34a092',
-      'b1ebbde3aa36e611ce784b7c12911193693811dbccd4dc6c1d79545217c7a981',
-      'ca1a15f89de45f62d87a374d4e406184e48786985044beeeb102ab2d53a8df21',
+      'da56adc004969e4679ba513237927e866c93aec8f8503d743f4942527b73e628',
+      '6e942274c6936ad2e549d8341297afa6fa7103a618194f86a5093b68e782c992',
     ])
   })
 })

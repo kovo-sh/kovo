@@ -114,8 +114,7 @@ function harness(dirs: readonly string[] = []) {
     secondsLeft: null,
     routeCoverageFile: null,
   }
-  const segments = () =>
-    rootFooterSegments(rootFooterFactsOf(surface, [], surface.host.surfaceTally()))
+  const segments = () => rootFooterSegments(rootFooterFactsOf(surface, surface.host.surfaceTally()))
   return {
     adapter,
     board,

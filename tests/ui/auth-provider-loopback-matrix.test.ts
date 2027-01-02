@@ -29,13 +29,13 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { PlaywrightStorageState } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import type { RefreshedBrowserSession } from '../../src/server/boundary/auth/browser-session-auth-types.ts'
-import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
 import { readPersonaCapture } from '../../src/server/boundary/custody/vault.ts'
 import {
   refreshBrowserSessionForTest,
   type TestRefreshBrowserSessionOptions,
 } from '../helpers/browser-session-test-factory.ts'
 import { listenDisposable } from '../helpers/disposable.ts'
+import { SignInFailed } from '../helpers/sign-in-result.ts'
 import { assertLayoutGates } from './_gates.ts'
 
 const chromiumPath = (await import('playwright-core')).chromium.executablePath()
@@ -470,10 +470,10 @@ describe(
         await assert.rejects(
           refresh(origin, '/workspace', storageState, bundlePath),
           (err: unknown) => {
-            assert.ok(err instanceof SessionLivenessError, `${mode}: ${String(err)}`)
-            assert.equal(err.code, 'SESSION_DEAD', mode)
-            assert.equal(err.verdict.reason, 'redirect_login', mode)
-            assert.equal(err.evidence?.httpStatus, httpStatus, mode)
+            assert.ok(err instanceof SignInFailed, `${mode}: ${String(err)}`)
+            assert.ok(err.failure.kind === 'session_ended', `${mode}: ${err.failure.kind}`)
+            assert.equal(err.failure.reason, 'redirect_login', mode)
+            assert.equal(err.failure.evidence.httpStatus, httpStatus, mode)
             return true
           },
         )
@@ -503,9 +503,9 @@ describe(
         await assert.rejects(
           refresh(origin, '/', storageState, bundlePath, extra),
           (err: unknown) => {
-            assert.ok(err instanceof SessionLivenessError, `${label}: ${String(err)}`)
-            assert.equal(err.code, 'SESSION_DEAD', label)
-            assert.equal(err.verdict.reason, 'redirect_login', label)
+            assert.ok(err instanceof SignInFailed, `${label}: ${String(err)}`)
+            assert.ok(err.failure.kind === 'session_ended', `${label}: ${err.failure.kind}`)
+            assert.equal(err.failure.reason, 'redirect_login', label)
             return true
           },
         )
@@ -533,9 +533,9 @@ describe(
         state.status = status
         const bundlePath = join(dir, `status-${status}.json`)
         await assert.rejects(refresh(origin, '/', storageState, bundlePath), (err: unknown) => {
-          assert.ok(err instanceof SessionLivenessError, `${status}: ${String(err)}`)
-          assert.notEqual(err.verdict.status, 'alive')
-          assert.equal(err.evidence?.httpStatus, status)
+          assert.ok(err instanceof SignInFailed, `${status}: ${String(err)}`)
+          assert.ok('evidence' in err.failure, `${status}: ${err.failure.kind}`)
+          assert.equal(err.failure.evidence.httpStatus, status)
           return true
         })
         assertCaptureNotRefreshed(bundlePath, storageState, origin, String(status))
@@ -575,8 +575,8 @@ describe(
           refresh(origin, '/dashboard', storageState, bundlePath, extra),
           (err: unknown) => {
             assert.ok(err instanceof Error, `${label}: ${String(err)}`)
-            if (err instanceof SessionLivenessError)
-              assert.notEqual(err.verdict.status, 'alive', label)
+            if (err instanceof SignInFailed)
+              assert.match(err.failure.kind, /^session_(?:ended|undecided)$/, label)
             return true
           },
         )

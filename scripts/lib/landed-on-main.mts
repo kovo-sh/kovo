@@ -333,6 +333,23 @@ function gitPorcelain(git: GitRun) {
 }
 type Porcelain = ReturnType<typeof gitPorcelain>
 
+/** Resolve an existing commit and return its SHA if it is reachable from any of the given history roots. */
+export function commitInHistory(
+  revision: string,
+  roots: readonly string[],
+  git: GitRun,
+): string | null {
+  const g = gitPorcelain(git)
+  const sha = g.resolve(revision)
+  if (sha === null) return null
+  return roots.some(ref => {
+    const root = g.resolve(ref)
+    return root !== null && g.isAncestor(sha, root)
+  })
+    ? sha
+    : null
+}
+
 export function landedOnMain(q: LandedOnMainQuery, git: GitRun): LandedOnMain {
   const g = gitPorcelain(git)
   const mains = q.mainRefs.flatMap(ref => {

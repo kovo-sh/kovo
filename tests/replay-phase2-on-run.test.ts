@@ -224,20 +224,14 @@ const call = (name: string, args: Record<string, unknown>): PromptReply => ({
   kind: 'tool_calls',
   calls: [{ name, arguments: args }],
 })
-const lines = (path: string, startLine: number, endLine: number, role: string) => ({
-  ...{ path, startLine, endLine, role },
+const lines = (path: string, startLine: number, endLine: number) => ({
+  ...{ path, startLine, endLine },
 })
 const verdict = (label: string, unguarded: ReturnType<typeof lines>): PromptReply =>
   call('submit_verdict', {
-    violationCase: 'The handler changes tenant state with no check.',
-    steelmanDefense: 'The router could verify the caller before this handler.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label,
-    citations: [unguarded, lines('src/keys.js', 5, 5, 'restriction')],
+    reasoning: 'The handler changes tenant state with no check.',
+    confidence: label,
+    citations: [unguarded, lines('src/keys.js', 5, 5)],
   })
 
 /** Convicts the one sealed effect; a source-only review would be a pass this run never opens. */
@@ -245,9 +239,9 @@ function reviewer(ctx: PromptRequest): PromptReply | undefined {
   if (ctx.toolNames.includes('report_span_check'))
     return call('report_span_check', { contradictions: [], verdict: 'consistent' })
   if (!ctx.toolNames.includes('submit_verdict')) return undefined
-  const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
+  const VIOLATED = 'high'
   assert.ok(!ctx.systemPrompt.includes('WITHOUT A PROVEN EFFECT'), 'no source-only review')
-  return verdict(VIOLATED, lines('src/keys.js', 2, 2, 'unguarded_path'))
+  return verdict(VIOLATED, lines('src/keys.js', 2, 2))
 }
 
 /** The container exec boundary: no scripted reviewer runs a shell command. */
@@ -339,19 +333,10 @@ function recordedClone(run: Recorded): string {
 const acquit = (ctx: PromptRequest): PromptReply | undefined =>
   ctx.toolNames.includes('submit_verdict')
     ? call('submit_verdict', {
-        violationCase: 'The handler changes tenant state with no check.',
-        steelmanDefense: 'Nothing in the repository restricts it.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'unspecified',
-        restrictionBasis: 'none',
-        requirementBasis: 'none_found',
-        label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+        reasoning: 'The handler changes tenant state with no check.',
+        confidence: 'open',
         // An acquittal is kept for a later close only when it read the refused sibling too.
-        citations: [
-          lines('src/keys.js', 2, 2, 'unguarded_path'),
-          lines('src/keys.js', 5, 5, 'restriction'),
-        ],
+        citations: [lines('src/keys.js', 2, 2), lines('src/keys.js', 5, 5)],
       })
     : undefined
 

@@ -3,7 +3,6 @@
  * real `Store`, sealed capsules, recorded exchanges and a git intake. Only the attorney (the external model edge) is scripted.
  */
 import { brokerHeaderFields } from '../../src/server/boundary/transport/broker-types.ts'
-import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -29,7 +28,6 @@ import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import { recordWireExchange } from '../../src/server/verify/exchange-recorder.ts'
 import type {
   AttorneyBrief,
-  AttorneyPort,
   AttorneyInvocation,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
@@ -74,15 +72,9 @@ export type RunStatus = Parameters<typeof closeRunSession>[1]['runStatus']
 export const ACQUITS: AttorneyInvocation = {
   kind: 'submitted',
   args: {
-    violationCase: 'Any signed-in member is served.',
-    steelmanDefense: 'The operation may be open to every member.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'unspecified',
-    restrictionBasis: 'none',
-    requirementBasis: 'none_found',
-    label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    citations: [{ path: 'src/keys.js', startLine: 1, endLine: 1, role: 'unguarded_path' }],
+    reasoning: 'Any signed-in member is served.',
+    confidence: 'open',
+    citations: [{ path: 'src/keys.js', startLine: 1, endLine: 1 }],
   },
 }
 
@@ -185,8 +177,6 @@ export async function closeScan(
     session: ReturnType<typeof open>,
     runStatus: RunStatus,
     argue: Argue = async () => ({ kind: 'no_verdict', detail: 'scripted abstain' }),
-    /** The default checks no source-only conviction, so none is ever stored. */
-    spanClaims: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS,
     asReviewEnds: (review: Promise<void> | null) => Promise<void> | null = review => review,
   ) => {
     const argued: string[] = []
@@ -209,7 +199,6 @@ export async function closeScan(
                 kind: 'bound',
                 model: 'scripted',
                 port: {
-                  spanClaims,
                   argue: (brief, signal) => {
                     argued.push(brief.leadId)
                     return argue(brief, signal)
@@ -283,7 +272,7 @@ export async function closeScan(
   }
   /** Closes `session` as `close` does, but the run ends paused, so a resume can review it again. */
   const closePaused = async (session: ReturnType<typeof open>, argue?: Argue) => {
-    const closed = await close(session, 'complete', argue, undefined, pauseAfter)
+    const closed = await close(session, 'complete', argue, pauseAfter)
     assert.equal(storage.run(runId).status, 'paused')
     return closed
   }

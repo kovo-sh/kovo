@@ -23,6 +23,7 @@ import {
   createTestBrowserRefreshOptions,
 } from './helpers/browser-session-test-factory.ts'
 import { asAuthBrowserDriver, browserCdpOf } from './helpers/auth-browser-driver-fake.ts'
+import { succeeded } from './helpers/sign-in-result.ts'
 
 const APP = 'https://app.example.com'
 const IDP = 'https://idp.example.net'
@@ -125,10 +126,12 @@ test('refresh and capture pin their hosts before launch, and never an unsafe res
   const resolveHost = async (host: string) =>
     host === 'app.example.com' ? [PUBLIC] : [PUBLIC, METADATA]
   const refresh = scripted()
-  await refreshBrowserSession({
-    ...refreshOptions(refresh),
-    ...{ idpOrigins: [IDP], resolveHost },
-  })
+  succeeded(
+    await refreshBrowserSession({
+      ...refreshOptions(refresh),
+      ...{ idpOrigins: [IDP], resolveHost },
+    }),
+  )
   const capture = scripted()
   const session = await startInteractiveLoginCapture({
     ...{ projectId: 'p', targetOrigin: APP, allowedOrigins: [IDP], resolveHost },
@@ -209,7 +212,7 @@ test('a refresh reads its state only after the page has answered requests and fa
       }, 700)
     },
   })
-  await refreshBrowserSession(refreshOptions(browser))
+  succeeded(await refreshBrowserSession(refreshOptions(browser)))
   assert.deepEqual(browser.log, [
     ...['token rotated', 'snapshot'],
     ...['close page', 'close context', 'close browser'],
@@ -226,13 +229,13 @@ test('a refresh waits for a request the page sends a second after it loaded', as
       }, 1_200)
     },
   })
-  await refreshBrowserSession(refreshOptions(browser, 4_000))
+  succeeded(await refreshBrowserSession(refreshOptions(browser, 4_000)))
   assert.deepEqual(browser.log.slice(0, 2), ['token rotated', 'snapshot'])
 })
 
 test('a page that never falls silent is read at the settle deadline', async () => {
   const browser = scripted({ onGoto: ({ emit }) => emit('request', pageRequest) })
-  await refreshBrowserSession(refreshOptions(browser, 200))
+  succeeded(await refreshBrowserSession(refreshOptions(browser, 200)))
   assert.equal(browser.log[0], 'snapshot')
 })
 
@@ -343,17 +346,19 @@ test('a refresh lets a paused hop leave only when its policy admits that method 
       browser.pause('no origin', 'GET', `blob:${APP}/part`)
     },
   })
-  await refreshBrowserSession(
-    createTestBrowserRefreshOptions({
-      ...{ targetOrigin: APP, verifyPath: '/me', storageState: signedIn, settleMs: 200 },
-      ...{ launchBrowser: browser.launchBrowser, resolveHost: async () => [PUBLIC] },
-      scopePolicy: buildTestBrowserRefreshScopePolicy({ targetOrigin: APP }),
-      custodyManifest: {
-        ...{ v: 1, capturedAt: Date.now(), truncated: false },
-        refreshTuples: [{ origin: APP, method: 'POST', path: '/rotate' }],
-        ...{ loginEntryRoutes: [], sessionEndRoutes: [] },
-      },
-    }),
+  succeeded(
+    await refreshBrowserSession(
+      createTestBrowserRefreshOptions({
+        ...{ targetOrigin: APP, verifyPath: '/me', storageState: signedIn, settleMs: 200 },
+        ...{ launchBrowser: browser.launchBrowser, resolveHost: async () => [PUBLIC] },
+        scopePolicy: buildTestBrowserRefreshScopePolicy({ targetOrigin: APP }),
+        custodyManifest: {
+          ...{ v: 1, capturedAt: Date.now(), truncated: false },
+          refreshTuples: [{ origin: APP, method: 'POST', path: '/rotate' }],
+          ...{ loginEntryRoutes: [], sessionEndRoutes: [] },
+        },
+      }),
+    ),
   )
   assert.deepEqual(browser.hops, [
     ['page', 'Fetch.continueRequest'],

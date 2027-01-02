@@ -290,11 +290,10 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    it as a link of its own on the last line of your reply: "Open the full results: …". Never give a second dashboard link beside
    it. In a remote session it is not this link: see "The dashboard" below.
 
-**When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused`, `paused`, or `awaiting_approval`),
-relay `data.message` to the user word for word and wait for their own answer; never raise a budget on your own. For
-`awaiting_approval`, show the user each step: they approve or deny it in the dashboard, and you never do that for
-them. Then run the matching `remediation[].command`, and `kovo wait <run-id> --json` for the rest of the scan. `kovo
-runs inspect <run-id> --json` shows the run.
+**When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused` or `paused`), relay `data.message` to
+the user word for word and wait for their own answer; never raise a budget on your own. Then run the matching
+`remediation[].command`, and `kovo wait <run-id> --json` for the rest of the scan. `kovo runs inspect <run-id> --json`
+shows the run.
 
 **The dashboard.** Setup never opens the dashboard, and you give no link to it before a scan unless the user asks: then
 run `kovo login --json` and give them the link in its `data.message`. After a scan, when the link was used, is too old or

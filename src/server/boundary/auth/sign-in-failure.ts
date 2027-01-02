@@ -29,6 +29,7 @@ import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { PersonaAuthError, type PersonaAuthErrorCode } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, pathOf, type ProviderSearch } from './provider-control.ts'
 import { loginInterstitialOf } from './session-liveness.ts'
+import type { FailedSessionCheck } from './session-liveness-refusal.ts'
 import { UnprovenSessionHeadersError } from './session-header-settlement.ts'
 import {
   blockedRequestMessage,
@@ -102,21 +103,25 @@ export type SignInFailure =
   /** The app asks for something Kovo does not have, or never gets past. */
   | ({ readonly kind: 'blocked'; readonly by: 'second_factor' | 'captcha' } & Said)
   /** Kovo's own policy kept the credentials from an address. */
-  | ({ readonly kind: 'origin_refused' } & SaidOfPage)
+  | ({ readonly kind: 'origin_refused' } & Said)
   /** The sign-in completed, and nothing proved its headers to be a session. */
   | ({ readonly kind: 'headers_unproven' } & SaidOfPage)
   /** The browser's sign-in stopped on its way: `observation.cause` says why. */
   | ({ readonly kind: 'not_completed' } & SaidOfPage)
+  /** A captured browser session, which has no sign-in to repeat, was not shown to live. */
+  | FailedSessionCheck
 
 type FailureOf<K extends SignInFailure['kind']> = Extract<SignInFailure, { kind: K }>
 export type Throttled = FailureOf<'rate_limited'>
 export type NoTurn = FailureOf<'no_turn'>
 /** What a sign-in that has its turn may end with. */
-export type FailedAttempt = Exclude<SignInFailure, NoTurn>
+export type FailedAttempt = Exclude<SignInFailure, NoTurn | FailedSessionCheck>
 /** What a sign-in that failed on an open page of its browser ends with. */
 export type FailedOnPage = FailedAttempt & { readonly observation: SignInObservation }
 /** What a renewal may end with that is no new sign-in. */
-export type FailedRenewal = FailureOf<'rate_limited' | 'unreachable' | 'credentials_refused'>
+export type FailedRenewal =
+  | FailureOf<'rate_limited' | 'unreachable' | 'credentials_refused' | 'origin_refused'>
+  | FailedSessionCheck
 
 /** What stopped a browser sign-in: a throttled answer of the app or its provider, or what a step of it threw. */
 export type StoppedBy = Throttled | { readonly kind: 'threw'; readonly error: unknown }

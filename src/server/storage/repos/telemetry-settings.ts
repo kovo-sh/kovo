@@ -48,7 +48,6 @@ export interface RunTelemetrySnapshot {
   status: string
   phase: string
   createdAt: number
-  projectId: string
   budgetStopped: boolean
   totalRuns: number
   severityCounts: Readonly<Record<string, number>>
@@ -57,8 +56,8 @@ export interface RunTelemetrySnapshot {
 
 /** Aggregate-only snapshot of one run for `kovo_run_completed`; `null` when the run does not exist. */
 export function readRunTelemetrySnapshot({ client }: StoreSettingsClient, runId: string): RunTelemetrySnapshot | null {
-  const run = client.prepare('SELECT status, phase, created_at, project_id FROM runs WHERE id = ?').get(runId) as
-    { status: string; phase: string; created_at: number; project_id: string } | undefined
+  const run = client.prepare('SELECT status, phase, created_at FROM runs WHERE id = ?').get(runId) as
+    { status: string; phase: string; created_at: number } | undefined
   if (!run) return null
   // `run.budget_paused` is the event `RunsArtifactsRepository.checkBudgetExceeded` writes when the spend/request budget stops a run.
   const budget = client.prepare(
@@ -76,7 +75,6 @@ export function readRunTelemetrySnapshot({ client }: StoreSettingsClient, runId:
     status: run.status,
     phase: run.phase,
     createdAt: Number(run.created_at),
-    projectId: run.project_id,
     budgetStopped: Number(budget?.c ?? 0) > 0,
     totalRuns: Number(total?.c ?? 0),
     severityCounts: Object.fromEntries(severities.map(row => [row.severity, Number(row.c)])),

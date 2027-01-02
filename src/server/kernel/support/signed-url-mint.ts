@@ -312,7 +312,10 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
   const isMutatingRoute =
     (prbMethod === 'POST' || prbMethod === 'PUT' || prbMethod === 'PATCH') &&
     probeExtracted.hasWriteEnvelopeHint
-  const writeUrl = nonEchoedProbeUrls.find(u => u.writeCapable || isMutatingRoute)
+  // c60-a486f5353b: a URL that signs no write itself needs a write hint of its own, never one from elsewhere in the body.
+  const writeUrl = nonEchoedProbeUrls.find(
+    u => u.writeCapable || (isMutatingRoute && u.writeReason !== null),
+  )
   if (!writeUrl) {
     return fail(
       'signed_url_not_write_capable',
@@ -337,8 +340,7 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
       probePathname: writeUrl.canonicalPathname,
       signatureParam: writeUrl.signatureParam,
       algorithm: writeUrl.algorithm,
-      writeReason:
-        writeUrl.writeReason ?? probeExtracted.writeHintReason ?? 'mutating_upload_endpoint',
+      writeReason: writeUrl.writeReason,
       unauthenticated: true,
     },
   }

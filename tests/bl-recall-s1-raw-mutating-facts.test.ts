@@ -68,7 +68,7 @@ function harness() {
     secondsLeft: null,
     routeCoverageFile: null,
   }
-  const facts = (): RootFooterFacts => rootFooterFactsOf(surface, [], surface.host.surfaceTally())
+  const facts = (): RootFooterFacts => rootFooterFactsOf(surface, surface.host.surfaceTally())
   return {
     adapter,
     surface,

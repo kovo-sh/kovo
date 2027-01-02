@@ -13,8 +13,7 @@ import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
 import { sentLeavesOf } from './record-id-handover.ts'
 import type { LiveEffectWitness } from './thin-wire-effect.ts'
-import type { WitnessedEffect } from './verdict-facts-shared.ts'
-import { isOwnAnswer, operationKeyOf } from './wire-facts.ts'
+import { operationKeyOf } from './wire-facts.ts'
 
 /** What one lead claims of the effect. */
 export type EffectClaim = Pick<StoredVerificationLead, 'vulnClass' | 'oracle'>
@@ -82,27 +81,6 @@ export function storedSinkRouteOf(
     }),
     inputFields,
     viewTemplate,
-  }
-}
-
-/**
- * What the sealed witness can back (`valueConvicts`). A disclosure in the probe's own answer shows data served and nothing
- * written, whatever its method says. One that a later read or a delivery shows rests on what the request did, so it
- * attests a write as well.
- */
-export function sealedEffectAxisOf(effect: LiveEffectWitness): WitnessedEffect {
-  switch (effect.kind) {
-    case 'stored_sink_execution':
-      return 'stored_sink_execution'
-    case 'disclosure':
-      return isOwnAnswer(effect.carrier) ? 'disclosure' : 'state'
-    case 'state_delta':
-    case 'authority_gain':
-    case 'credential_takeover':
-    case 'minted_credential_reach':
-      return 'state'
-    default:
-      return assertNever(effect, 'LiveEffectWitness')
   }
 }
 

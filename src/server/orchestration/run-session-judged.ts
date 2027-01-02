@@ -53,7 +53,6 @@ import {
 } from './jar-denial-relabel.ts'
 import { caseFundingOf, judgingPricesOf } from './judging-money.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
-import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { ReviewTimeline } from '../observability/post-loop-review.ts'
 import type { RunEvidence } from './run-evidence.ts'
@@ -72,6 +71,7 @@ import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
 import { NO_FIRST_REVIEWS, type FirstReviews } from '../verify/policy-corroboration/first-review.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
+import { VERDICT_CONFIDENCES } from '../verify/policy-corroboration/reviewer-reply.ts'
 import { sealedAbstainDetailOf } from '../verify/policy-corroboration/attorney-outcomes.ts'
 import {
   oneReviewPerProbeExchange,
@@ -202,13 +202,12 @@ export const convictedLeadIdsOf = ({ graph, run }: Tier2JudgedSession): Readonly
   new Set(graph.storage.listPolicyCorroboratedAssessmentsForRun(run.id).map(a => a.leadId))
 
 /**
- * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
- * the span-claim check reported on would-be convictions, and the rows each tier persisted.
+ * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, and
+ * the findings it surfaced, and every settled reply by the confidence it stated.
  */
 function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { trace } = session.graph
   const { state_delta, disclosure, stored_sink_execution, db_row, opaque_bytes } = summary.effects
-  const { consistent, contradicted, not_established, decode_failed } = summary.spanClaims
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
   trace.count('policy.review.effect.authority_gain', summary.effects.authority_gain)
@@ -243,13 +242,9 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
       summary.outcomes[`source_excluded.${reason}`] ?? 0,
     )
   trace.count('policy.review.peak_sandboxes', summary.peakSandboxes)
-  trace.count('policy.review.span_claim.consistent', consistent)
-  trace.count('policy.review.span_claim.contradicted', contradicted)
-  trace.count('policy.review.span_claim.not_established', not_established)
-  trace.count('policy.review.span_claim.decode_failed', decode_failed)
-  trace.count('policy.review.span_claim.sent_back', summary.spanClaimsSentBack)
-  trace.count('policy.review.insufficient.clarified', summary.insufficientClarified)
-  trace.count('policy.review.insufficient.retried', summary.insufficientRetried)
+  trace.count('policy.review.surfaced.high', summary.surfaced.high)
+  for (const level of VERDICT_CONFIDENCES)
+    trace.count(`policy.review.stated.${level}`, summary.stated[level])
   trace.count('policy.review.sibling_spans.reopened', summary.siblingReopened)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
 }
@@ -603,19 +598,15 @@ export async function startTier2JudgedPass(
         snapshot: judgedAttemptOf(storage, session.run.id, lead, effect.probeExchangeId),
       })
       storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict, cvss)
-      // The conviction's argued case and branch facts, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
+      // The conviction's confidence and reasoning, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
       // same reply fields).
       reviewEvent(session, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
         leadId: lead.id,
         operation: verdict.operation,
         packetSha256: verdict.packetSha256,
         ...{ convictionKey, claims, rootCause },
-        violationCase: verdict.violationCase,
-        platformGlobalAuthority: verdict.platformGlobalAuthority,
-        executedBranchData: verdict.executedBranchData,
-        executedBranchPolicy: verdict.executedBranchPolicy,
-        restrictionBasis: verdict.restrictionBasis,
-        requirementBasis: verdict.requirementBasis,
+        confidence: verdict.confidence,
+        reasoning: verdict.reasoning,
         effect: verdict.effect,
         effectDataClass: verdict.effectDataClass,
         verifiedCitedDefectClass: verdict.verifiedCitedDefectClass ?? null,
@@ -739,9 +730,8 @@ export async function startTier2JudgedPass(
 }
 
 /**
- * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling: a
- * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`), which a
- * conviction the span-claim check contradicts and a well-cited `INSUFFICIENT_EVIDENCE` each re-enter once.
+ * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling:
+ * one `submit_verdict` conversation per case (`verdict-submissions.ts`).
  */
 export function bindLiveAttorney(
   input: Tier2AttorneyBindInput,
@@ -764,7 +754,7 @@ export function bindLiveAttorney(
   )
   if (reviewer.kind === 'unavailable') return reviewer
   const { model, spendUsd, poolStats, close } = reviewer
-  const argue: AttorneyPort['argue'] = (brief, signal, correctionOf, exchangeRead) => {
+  const argue: AttorneyPort['argue'] = (brief, signal, exchangeRead) => {
     const submissions = createVerdictSubmissions(brief, {
       repo: input.repo,
       liveness: LEXICAL_SPAN_LIVENESS,
@@ -772,18 +762,11 @@ export function bindLiveAttorney(
     return reviewer.review<AttorneyInvocation>(
       brief,
       {
-        submit: async (turnToolCalls, raw) => {
+        submit: (turnToolCalls, raw) => {
           const checked = submissions.submit(turnToolCalls, raw)
-          if (checked.kind === 'rejected')
-            return { kind: 'rejected', toolResult: checked.toolResult }
-          const { kind, invocation } = checked
-          const correction =
-            kind === 'accepted' && invocation.kind === 'submitted'
-              ? await correctionOf(invocation.args)
-              : null
-          return correction === null
-            ? { kind: 'accepted', end: invocation }
-            : { kind: 'rejected', toolResult: correction }
+          return checked.kind === 'rejected'
+            ? { kind: 'rejected', toolResult: checked.toolResult }
+            : { kind: 'accepted', end: checked.invocation }
         },
         turnEnded: submissions.turnEnded,
         exchangeRead,
@@ -794,7 +777,7 @@ export function bindLiveAttorney(
   }
   const bound: Extract<Tier2AttorneyBinding, { kind: 'bound' }> = {
     kind: 'bound',
-    port: { argue, spanClaims: reviewer.spanClaimsOf(judgedSpanClaimMessagesOf) },
+    port: { argue },
     model,
     spendUsd,
     close,

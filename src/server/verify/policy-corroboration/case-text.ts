@@ -500,7 +500,7 @@ const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
     : [
         '',
         `state changes that may be active grants (host-recorded, none provably after the probe): ${steps.join(', ')}`,
-        '  read each of these exchanges, and state in steelmanDefense whether production code makes it admit this actor to what',
+        '  read each of these exchanges, and state in your reasoning whether production code makes it admit this actor to what',
         '  the probe obtained. If it does, it is an active runtime grant; if it concerns other records or principals, it is not.',
       ]
 

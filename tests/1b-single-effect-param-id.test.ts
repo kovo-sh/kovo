@@ -40,17 +40,11 @@ const CONVICTS: AttorneyInvocation = {
   kind: 'submitted',
   args: {
     ...(ACQUITS.args as Record<string, unknown>),
-    violationCase: 'A member rotates keys that only an owner may list.',
-    steelmanDefense: 'Rotation may be open to every member.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'restricted_or_bypassed',
-    restrictionBasis: 'same_entity_read_restricted',
-    requirementBasis: 'executable_production_code',
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    reasoning: 'A member rotates keys that only an owner may list.',
+    confidence: 'high',
     citations: [
-      { path: 'src/keys.js', startLine: 1, endLine: 1, role: 'unguarded_path' },
-      { path: 'src/keys.js', startLine: 2, endLine: 2, role: 'restriction' },
+      { path: 'src/keys.js', startLine: 1, endLine: 1 },
+      { path: 'src/keys.js', startLine: 2, endLine: 2 },
     ],
   },
 }

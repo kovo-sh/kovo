@@ -6,6 +6,7 @@
  *   - an undecided reviewer says where the fact it lacks would be found (`MissingFact`), and the abstain records it;
  *   - TP and CLEAN: the same live pass convicts on a restriction read there, and acquits on a grant read there.
  */
+import { commitPolicyText } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { judgingRequestBytes } from '../src/server/orchestration/judging-money.ts'
@@ -19,10 +20,6 @@ import {
   projectDefenseCaseFile,
   type DefenseCaseDoc,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
-import {
-  decodeFactCheckRead,
-  executeFactCheckTool,
-} from '../src/server/verify/policy-corroboration/fact-check-tools.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   NOTHING_OMITTED,
@@ -34,30 +31,12 @@ import {
   type OmittedExchangeTool,
 } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
 import { packetOf } from '../src/server/verify/policy-corroboration/review-packet.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
-} from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import {
-  decodeSpanClaimReport,
-  SPAN_CLAIM_TOOL_NAME,
-  spanClaimProbeOf,
-  withRetrievedExchanges,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
-import { quotableTextsOf } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
-import {
-  decodeSubmitVerdict,
-  exchangeCountsOf,
-  submitVerdictRejectionText,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
-import { NOTHING_READ, offerOf } from './helpers/review-offer.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 
 const LIST = 'list_recorded_exchanges'
@@ -328,137 +307,19 @@ describe('2. both tools fail closed and page what they return', () => {
   })
 })
 
-describe('3. the claim check holds r<n> to its recorded bytes like x<n>', () => {
-  const doc = docOf()
-  const bare = spanClaimProbeOf(doc)!
-  const probe = withRetrievedExchanges(bare, doc, ['r1'])
-  const reportOn = (shown: typeof probe, opposingQuote: string) => {
-    const { json } = fitProbe(shown, 0, [], 'standard')
-    const contradictions = [{ claim: 'c', opposingQuote, line: 'r1' }]
-    return decodeSpanClaimReport(JSON.stringify({ verdict: 'contradicted', contradictions }), () =>
-      quotableTextsOf([], json),
-    ).kind
-  }
-
-  test('a read exchange is one more step, with its fork and its place in the recorded order', () => {
-    assert.equal(withRetrievedExchanges(bare, doc, []), bare)
-    const step = probe.timeline.at(-1)!
-    assert.ok(step.slot === 'omitted')
-    assert.deepEqual(
-      [step.exchangeId, step.step, step.afterStep, step.fork, step.database],
-      ['r1', null, 0, 'live_target', 'isolated'],
-    )
-    assert.equal(probe.timeline.length, bare.timeline.length + 1)
-    assert.throws(() => withRetrievedExchanges(bare, doc, ['r9']), /does not hold/)
-  })
-
-  test('a quote of it stands only once it was read, and a fabricated one never does', () => {
-    assert.equal(reportOn(probe, '"id":"item-42"'), 'contradicted', 'x1')
-    assert.equal(reportOn(probe, '"limitedToUnits":true'), 'contradicted', 'r1')
-    assert.equal(reportOn(bare, '"limitedToUnits":true'), 'decode_failed', 'r1, never read')
-    assert.equal(reportOn(probe, '"limitedToUnits":false'), 'decode_failed', 'fabricated')
-  })
-
-  test('read_probe_body serves it, and refuses one that was not read', () => {
-    const bodyOf = (exchangeId: string) => {
-      const args = JSON.stringify({ exchangeId, side: 'response', offset: 0, maxChars: 4_000 })
-      const decoded = decodeFactCheckRead('read_probe_body', args)
-      assert.ok(decoded.kind === 'read')
-      return executeFactCheckTool(decoded.call, { ...NOTHING_READ(), probe })
-    }
-    assert.ok(bodyOf('r1').text.includes('unit-north') && bodyOf('x1').text.includes('item-42'))
-    const unread = bodyOf('r2')
-    assert.ok(!unread.ok && unread.error.includes('records no exchange r2'))
-  })
-
-  test('a long one is shortened before the exchanges the claim rests on', () => {
-    const long = omittedCatalogOf([withText('b'.repeat(2_000_000))])
-    const fitted = fitProbe(withRetrievedExchanges(bare, long, ['r1']), 0, [], 'standard')
-    assert.ok(fitted.kind === 'bodies_cut')
-    assert.ok(fitted.json.includes('item-42'))
-  })
-})
-
-const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
 const argsOf = (patch: object) => {
   assert.ok(ACQUITS.kind === 'submitted')
   return { ...(ACQUITS.args as object), ...patch }
 }
 
-describe('4. an undecided reviewer says where its missing fact would be found', () => {
-  const offer = { ...offerOf(LABELS), ...exchangeCountsOf(docOf()) }
-  const decode = (missingFact: unknown, label = 'INSUFFICIENT_EVIDENCE') =>
-    decodeSubmitVerdict(argsOf({ label, missingFact }), offer)
-
-  test('the offer counts the exchanges shown and left out', () => {
-    assert.deepEqual([offer.timelineCount, offer.omittedCount], [2, 2])
-  })
-
-  test('every kind decodes, and a left-out fact is none', () => {
-    for (const [sent, fact] of [
-      [
-        { kind: 'unrecorded', detail: ' its role ' },
-        { kind: 'unrecorded', detail: 'its role' },
-      ],
-      [{ kind: 'source_fact', detail: 'the policy service' }, null],
-      [{ kind: 'recorded_exchange', detail: 'the cut part', exchangeId: 'x2' }, null],
-      [{ kind: 'recorded_exchange', detail: 'the units', exchangeId: 'r2' }, null],
-      [
-        { kind: 'recorded_exchange', detail: 'the units' },
-        { kind: 'recorded_exchange', detail: 'the units', exchangeId: null },
-      ],
-    ] as const) {
-      const parse = decode(sent)
-      assert.ok(parse.kind === 'parsed', JSON.stringify(parse))
-      assert.deepEqual(parse.reply.missingFact, fact ?? sent)
-    }
-    for (const none of [undefined, null]) {
-      const parse = decode(none)
-      assert.ok(parse.kind === 'parsed' && parse.reply.missingFact === null)
-    }
-  })
-
-  test('anything else is sent back with the rule it breaks', () => {
-    for (const [sent, why] of [
-      ['its role', /string is no object/],
-      [{ kind: 'unknown', detail: 'd' }, /unknown kind "unknown"/],
-      [{ kind: 'unrecorded', detail: '  ' }, /detail is blank/],
-      [{ kind: 'unrecorded' }, /detail is blank/],
-      [{ kind: 'unrecorded', detail: 'd', exchangeId: 'x1' }, /stands beside kind unrecorded/],
-      [{ kind: 'source_fact', detail: 'd', note: 'n' }, /unexpected key note/],
-      ...['r3', 'r999', 'x3', 'x0', 'x01', 'r', 'hx-probe'].map(
-        exchangeId =>
-          [{ kind: 'recorded_exchange', detail: 'd', exchangeId }, /names no exchange/] as const,
-      ),
-    ] as const) {
-      const parse = decode(sent)
-      assert.ok(parse.kind === 'malformed', JSON.stringify(sent))
-      assert.equal(parse.reason, 'missing_fact_malformed')
-      assert.match(parse.detail, why)
-      assert.match(submitVerdictRejectionText(parse, offer), /missingFact must be \{"kind"/)
-    }
-  })
-
-  test('no other label is rejected for what it puts there', () => {
-    const parse = decode('free text', 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
-    assert.ok(parse.kind === 'parsed' && parse.reply.missingFact === null)
-  })
-})
-
 const call = (name: string, args: object) => ({
   ...{ text: '', calls: [{ name, arguments: args as Record<string, unknown> }] },
 })
 const submits = (patch: object) => call('submit_verdict', argsOf(patch))
-const convicts = (violationCase: string) => {
+const convicts = (reasoning: string) => {
   assert.ok(CONVICTS.kind === 'submitted')
-  return call('submit_verdict', { ...(CONVICTS.args as object), violationCase })
+  return call('submit_verdict', { ...(CONVICTS.args as object), reasoning })
 }
-const report = (fields: object) => call(SPAN_CLAIM_TOOL_NAME, fields)
-const CONSISTENT = report({ verdict: 'consistent' })
-const UNESTABLISHED = report({
-  verdict: 'not_established',
-  unestablished: [{ claim: 'r1 limits this actor', evidence: 'no step named r1' }],
-})
 const LISTS = call(LIST, { pathContains: 'scope' })
 const READS = call(READ, { exchangeId: 'r1' })
 const CITES_R1 = convicts(
@@ -468,6 +329,7 @@ const CITES_R1 = convicts(
 /** A run closed for real, over the provider transport, whose capsule holds one exchange nothing ties to its probe. */
 async function reviewed(t: TestContext, body: object, script: Parameters<typeof modelServer>[1]) {
   const s = await closeScan(t)
+  commitPolicyText(s)
   const base = stripped()
   const probe = base.facts.find(f => f.exchangeId === base.claims.probe)!
   const earlier: KisFact = {
@@ -495,33 +357,19 @@ async function reviewed(t: TestContext, body: object, script: Parameters<typeof 
 }
 
 describe('5. the live pass: a reviewer reads what was left out', () => {
-  test('TP: a conviction that cites the restriction it read is checked against it and judged', async t => {
-    const r = await reviewed(t, SCOPES, [LISTS, READS, CITES_R1, CONSISTENT])
-    assert.deepEqual([r.outcomes, r.bodies.length], [{ judged: 1 }, 4])
-    const [first, listed, read, check] = r.bodies
+  test('TP: a conviction that cites the restriction it read is judged', async t => {
+    const r = await reviewed(t, SCOPES, [LISTS, READS, CITES_R1])
+    assert.deepEqual([r.outcomes, r.bodies.length], [{ judged: 1 }, 3])
+    const [first, listed, read] = r.bodies
     assert.ok(first!.includes(LIST) && first!.includes(READ))
     assert.ok(!first!.includes('unit-north') && !listed!.includes('unit-north'))
     assert.ok(listed!.includes('showing 1-1 of 1 matching'))
     assert.ok(read!.includes('unit-north'))
-    assert.ok(check!.includes('unit-north') && check!.includes('afterStep'))
-  })
-
-  test('a verdict repeated after a read is another one: the check runs again and sees the exchange', async t => {
-    const script = [CITES_R1, UNESTABLISHED, READS, CITES_R1, CONSISTENT]
-    const r = await reviewed(t, SCOPES, script)
-    assert.deepEqual([r.outcomes, r.bodies.length], [{ judged: 1 }, 5])
-    assert.ok(!r.bodies[1]!.includes('unit-north') && r.bodies[4]!.includes('unit-north'))
-  })
-
-  test('CLEAN: the same verdict repeated without a read keeps what it settled', async t => {
-    const r = await reviewed(t, SCOPES, [CITES_R1, UNESTABLISHED, CITES_R1, CONSISTENT])
-    assert.deepEqual(r.outcomes, { 'abstain.span_claim_not_established': 1 })
-    assert.equal(r.bodies.length, 3)
   })
 
   test('CLEAN: a legitimate grant read there acquits, with no finding', async t => {
     const grant = { settings: { membersMayRotate: true } }
-    const acquits = submits({ steelmanDefense: 'r1 shows that members may rotate keys.' })
+    const acquits = submits({})
     const r = await reviewed(t, grant, [LISTS, READS, acquits])
     assert.deepEqual(r.outcomes, { 'abstain.label_intentionally_open': 1 })
     assert.ok(r.bodies[2]!.includes('membersMayRotate'))
@@ -531,15 +379,12 @@ describe('5. the live pass: a reviewer reads what was left out', () => {
     )
   })
 
-  test('an undecided review records the typed fact, what was left out and what was read', async t => {
-    const missingFact = {
-      kind: 'unrecorded',
-      detail: 'No exchange states the units of this actor.',
-    }
-    const hedge = submits({ label: 'INSUFFICIENT_EVIDENCE', missingFact, citations: [] })
+  test('an undecided review records its reasoning, what was left out and what was read', async t => {
+    const reasoning = 'No exchange states the units of this actor.'
+    const hedge = submits({ confidence: 'low', reasoning, citations: [] })
     const r = await reviewed(t, {}, [READS, hedge])
     assert.deepEqual(r.outcomes, { 'abstain.label_insufficient_evidence': 1 })
-    assert.deepEqual(r.abstained?.['missingFact'], missingFact)
+    assert.equal(r.abstained?.['reasoning'], reasoning)
     assert.deepEqual(r.abstained?.['retrievedExchangeIds'], ['r1'])
   })
 })

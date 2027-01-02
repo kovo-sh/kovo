@@ -4,7 +4,7 @@
  * start is one line of `ssh.log`.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 
@@ -20,8 +20,11 @@ export interface WaitingPool {
   sshStarts(): string[]
   /** `node` goes idle and the lease that filled it is released (journaled, like any placer's release). */
   free(node: string): void
-  /** From now on ssh to `node` never answers. */
+  /** From now on ssh to `node` never answers, as long as `root` is there. */
   hang(node: string): void
+  /** From now on every ssh that started (it has read the node's load by then) answers only after `answer()`. */
+  hold(): void
+  answer(): void
   /** Leases other than the ones that fill the pool: `<node> <caller>`. */
   placed(): string[]
 }
@@ -34,7 +37,7 @@ const { releasePlacementLease, transactPlacement } = (await import(
   transactPlacement(o: LeaseOpts & Record<string, unknown>): { lease: { id: string } }
 }
 
-export function waitingPool(root: string, nodeCount: number, answerMs = 100): WaitingPool {
+export function waitingPool(root: string, nodeCount: number): WaitingPool {
   const nodes = Array.from({ length: nodeCount }, (_, i) => `node-${i}`)
   const bin = join(root, 'bin')
   mkdirSync(bin, { recursive: true })
@@ -44,10 +47,10 @@ export function waitingPool(root: string, nodeCount: number, answerMs = 100): Wa
     ssh,
     `#!/bin/sh
 for a; do [ "$prev" = -- ] && host=$a; prev=$a; done
-echo "$host" >> '${log}'
-[ -e '${root}/hang.'"$host" ] && exec sleep 60
 if [ -e '${root}/free.'"$host" ]; then line='${probeLine(0)}'; else line='${probeLine(12)}'; fi
-sleep ${answerMs / 1000}
+echo "$host" >> '${log}'
+sleep 0.1
+while [ -e '${root}/hang.'"$host" ] || [ -e '${root}/hold' ]; do sleep 0.02; done
 echo "$line"
 `,
     { mode: 0o755 },
@@ -85,6 +88,8 @@ echo "$line"
       releasePlacementLease(fillers.get(node)!, { env })
     },
     hang: node => writeFileSync(join(root, `hang.${node}`), ''),
+    hold: () => writeFileSync(join(root, 'hold'), ''),
+    answer: () => rmSync(join(root, 'hold')),
     placed: () =>
       (
         JSON.parse(readFileSync(leases, 'utf8')) as { leases: { node: string; caller: string }[] }
@@ -94,9 +99,13 @@ echo "$line"
   }
 }
 
-/** A repository and the `--dag` manifest of `jobs` independent jobs: the argv of a real `kovo-dispatch.mjs`. */
+/**
+ * A repository and the `--dag` manifest of `jobs` independent jobs: the argv of a real `kovo-dispatch.mjs`. Its
+ * housekeeping was done a moment ago.
+ */
 export function dispatchArgs(root: string, env: Record<string, string>, jobs: number) {
   const repo = join(root, 'repo')
+  writeFileSync(join(env.KOVO_STATE_DIR!, 'housekeeping.last-run'), '')
   mkdirSync(join(repo, 'scripts'), { recursive: true })
   writeFileSync(join(repo, 'scripts', 'kovo-dispatch.mjs'), '// fixture\n')
   writeFileSync(join(repo, 'scripts', 'kernel-manifest.json'), '{"files":["src/kernel.ts"]}\n')

@@ -59,6 +59,7 @@ import {
   startLiveApp,
 } from './helpers/sealed-egress-lab.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
+import { valueOf } from './helpers/result-arms.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -887,15 +888,15 @@ describe('sockets of an unattended sign-in browser', () => {
     }
     const live = await dial(`${LIVEVIEW_PATH}?vsn=2.0.0`, [])
     await live.sendText(LIVEVIEW_JOIN)
-    assert.notEqual(await live.nextMessage(2_000), null)
+    assert.notEqual(valueOf(await live.nextMessage(2_000)), null)
     await live.sendText(liveViewSubmit('Renamed'))
-    assert.equal(await live.nextMessage(2_000), null)
+    assert.equal(valueOf(await live.nextMessage(2_000)), null)
     const generic = await dial(LIVEVIEW_PATH, [])
     await generic.sendText('{"type":"stop","id":"vm-7"}')
-    assert.equal(await generic.nextMessage(2_000), null)
+    assert.equal(valueOf(await generic.nextMessage(2_000)), null)
     const graphql = await dial(GRAPHQL_PATH, [GRAPHQL_SUBPROTOCOL])
     await graphql.sendText('{"type":"connection_init"}')
-    assert.match((await graphql.nextMessage(2_000))?.text ?? '', /connection_ack/)
+    assert.match(valueOf(await graphql.nextMessage(2_000))?.text ?? '', /connection_ack/)
     assert.deepEqual(
       app.upgrades.map(u => u.c2s),
       [[LIVEVIEW_JOIN], [], ['{"type":"connection_init"}']],
