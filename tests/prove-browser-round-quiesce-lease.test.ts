@@ -105,7 +105,10 @@ function pageWithMutatingDataFetch(broker: RequestBroker, grant: Grant, origin: 
       assetScope: undefined,
       pageOrigin: origin,
       persona: undefined,
-      brokerScope: { runId: RUN, forkDial: req.forkDial },
+      brokerScope: {
+        runId: RUN,
+        ...(req.universe.kind === 'fork' ? { forkDial: req.universe.dial } : {}),
+      },
       requestGuard: { kind: 'unguarded' },
       beforeWireSend: async () => undefined,
       quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,

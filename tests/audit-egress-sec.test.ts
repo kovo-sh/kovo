@@ -74,6 +74,7 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNRECORDED_WS_TAP } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
@@ -638,7 +639,10 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
 
     // Start Visit B (localLab: true) and hold it active
     const visitB = scoped.visitPage(
-      { requestGuard: UNGUARDED_REQUESTS, origin: 'http://127.0.0.1:49001', pathAndQuery: '/lab', runId: 'run-iso', persona: 'pB' },
+      {
+        ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS },
+        ...{ origin: 'http://127.0.0.1:49001', pathAndQuery: '/lab', runId: 'run-iso', persona: 'pB' },
+      },
       grantB,
       AbortSignal.timeout(10_000),
     )
@@ -646,7 +650,10 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
 
     // Start Visit A (public target, allowLocalLab: false) while Visit B is active, and hold it too
     const visitA = scoped.visitPage(
-      { requestGuard: UNGUARDED_REQUESTS, origin: 'https://public-a.example', pathAndQuery: '/home', runId: 'run-iso', persona: 'pA' },
+      {
+        ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS },
+        ...{ origin: 'https://public-a.example', pathAndQuery: '/home', runId: 'run-iso', persona: 'pA' },
+      },
       grantA,
       AbortSignal.timeout(10_000),
     )
@@ -779,7 +786,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     t.after(() => scoped.close())
 
     await scoped.visitPage(
-      { runId: null, requestGuard: UNGUARDED_REQUESTS, origin: 'https://target.example', pathAndQuery: '/app' },
+      { runId: null, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS, origin: 'https://target.example', pathAndQuery: '/app' },
       grant,
       AbortSignal.timeout(10_000),
     )

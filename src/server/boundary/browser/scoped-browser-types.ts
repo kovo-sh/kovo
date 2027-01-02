@@ -10,7 +10,7 @@ import type {
   RuntimeBrowserShortAlias,
   RuntimeBrowserSubresources,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
@@ -108,8 +108,8 @@ export interface BrowserVisitRequest {
   persona?: string
   /** The scan the visit belongs to; `null` only for a visit outside any scan. */
   runId: string | null
-  /** The one lab fork every hop of the visit dials (`BrokerHttpRequest.forkDial`); absent = the live target. */
-  forkDial?: RuntimeForkDial
+  /** The copy of the app the visit opens: the live target, or the one lab fork its hops dial. */
+  readonly universe: LoginUniverse
   /** Origin quiesce admission of every subrequest (a proof round's held leases); absent = the visit runs for no round. */
   quiesceOf?: BrowserQuiesceOf
   /** Pre-send per-request WireTap guard (a render sweep's safety fence); an unfenced visit names `unguarded`. */

@@ -292,11 +292,12 @@ describe('browser session and page C-8 options', () => {
     assert.deepEqual(seen, [
       {
         ...{ runId, origin: APP, pathAndQuery: '/app', persona: 'alice' },
-        ...{ attestationNonce, timeoutMs: 900, requestGuard: UNGUARDED_REQUESTS },
+        ...{ attestationNonce, timeoutMs: 900 },
+        ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS },
       },
       {
         ...{ runId, origin: APP, pathAndQuery: '/app', persona: 'alice' },
-        requestGuard: UNGUARDED_REQUESTS,
+        ...{ universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS },
       },
     ])
   })

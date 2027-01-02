@@ -23,6 +23,7 @@ import {
 } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
 
 const SID = 'sid-0123456789abcdef-first'
@@ -103,6 +104,7 @@ test('real Chromium: a page of the persona opens signed in on every client-reada
         persona: 'ada',
         runId: 'run-custody-ui',
       },
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
     },
     {

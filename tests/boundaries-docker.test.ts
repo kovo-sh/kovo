@@ -34,6 +34,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const exec = promisify(execFile)
@@ -527,6 +528,7 @@ test('ScopedBrowser enforces 100%-brokered third-party abort', { timeout: 30_000
   const visit = await scopedBrowser.visitPage(
     {
       runId: null,
+      universe: CANONICAL_LOGIN,
       requestGuard: UNGUARDED_REQUESTS,
       origin: northstar,
       pathAndQuery: '/vulnerable',

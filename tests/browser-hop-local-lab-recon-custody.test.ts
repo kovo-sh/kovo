@@ -15,6 +15,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { HOP_LEASE_ONLY, type WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -143,6 +144,7 @@ describe('kovo.browser page hops carry their shared explore round custody', () =
     // A shared explore round holds no lease: every page hop enters on a broker hop lease (`roundHopAdmission`).
     await scoped.visitPage(
       {
+        universe: CANONICAL_LOGIN,
         requestGuard: UNGUARDED_REQUESTS,
         origin: TARGET,
         pathAndQuery: '/items',

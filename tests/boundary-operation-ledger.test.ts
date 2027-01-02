@@ -14,6 +14,7 @@ import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard, isVerifie
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { deniesOrigin } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -373,7 +374,11 @@ describe('boundary WireTap -> Operation Ledger', () => {
     const runId = `run-${randomUUID()}`
     const signal = () => AbortSignal.timeout(5_000)
     await assert.rejects(
-      scoped.visitPage({ origin: APP, pathAndQuery: '/inspect', runId, requestGuard: UNGUARDED_REQUESTS }, grant, signal()),
+      scoped.visitPage(
+        { origin: APP, pathAndQuery: '/inspect', runId, universe: CANONICAL_LOGIN, requestGuard: UNGUARDED_REQUESTS },
+        grant,
+        signal(),
+      ),
       /stop-after-route-install/,
     )
     assert.equal(contexts.length, 1)
