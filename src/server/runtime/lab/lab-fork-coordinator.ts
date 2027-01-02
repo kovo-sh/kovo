@@ -127,6 +127,16 @@ export interface LaunchedForkUniverse {
   readonly heap: AttestedCleanS0Heap
 }
 
+/**
+ * The sensor ports of a launched fork: every property but its identity, its databases (the prove host reads those through
+ * `dbSnapshots`) and its `heap` proof. Derived by exclusion, so a new property counts as a sensor until someone says otherwise here,
+ * and `tests/fork-sensor-seam-matrix.test.ts` stops compiling until it has a case for it.
+ */
+export type ForkSensorKey = Exclude<
+  keyof LaunchedForkUniverse,
+  'forkId' | 'backend' | 'origin' | 'containerName' | 'sql' | 'heap'
+>
+
 /** A DB executor that names the engine it reaches: a clone's containers do not exist on the host's. */
 export type ForkDbExecutor = DbPlantExecutor & { readonly endpoint: EngineEndpoint }
 
