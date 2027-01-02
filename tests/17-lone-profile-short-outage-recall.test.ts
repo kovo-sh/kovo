@@ -3,6 +3,12 @@
  * (503, 429) costs the pass its backoff, never the review. Only stalls and broken streams spend the bounded re-sends
  * (`p64-5-tier2-fact-check-timeouts.test.ts` pins the stall bound itself).
  */
+import {
+  acquitsByPolicy,
+  commitPolicyText,
+  DISCLAIMS,
+  TEXT_HELD,
+} from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { after, describe, test, type TestContext } from 'node:test'
@@ -16,7 +22,7 @@ import { defaultMaxTransportRetries } from '../src/server/runtime/llm/provider-c
 import { ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer, SHELL } from './helpers/post-loop-close.ts'
+import { close, liveBinder, modelServer, SHELL } from './helpers/post-loop-close.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -35,15 +41,13 @@ after(() => env[Symbol.dispose]())
 const REFUSALS = defaultMaxTransportRetries + 3
 
 describe('the live reviewer over a lone profile with a short outage', () => {
-  const { args } = CONVICTS as { args: Record<string, unknown> }
+  const args = acquitsByPolicy().args as Record<string, unknown>
   const REPLIES = [
     { text: '', calls: [SHELL] },
     { text: '', calls: [{ name: 'submit_verdict', arguments: args }] },
     {
       text: '',
-      calls: [
-        { name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } },
-      ],
+      calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }],
     },
   ]
   /** The backoff between re-sends, at a hundredth of its length. */
@@ -56,11 +60,12 @@ describe('the live reviewer over a lone profile with a short outage', () => {
     ['503s in the middle of the conversation', 503, 1],
     ['429s without Retry-After at the span-claim check', 429, 2],
   ] as const)
-    test(`${name}: the lead is still judged`, async t => {
+    test(`${name}: the lead is still reviewed and checked`, async t => {
       const { bodies, profile } = await modelServer(t, REPLIES, request =>
         request >= from && request < from + REFUSALS ? status : null,
       )
       const s = await closeScan(t)
+      commitPolicyText(s)
       s.seal(stripped())
       const opened = s.open()
       const session = Object.create(opened, {
@@ -70,7 +75,7 @@ describe('the live reviewer over a lone profile with a short outage', () => {
       const end = s.storage
         .eventsAfter(s.runId, 0)
         .find(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
-      assert.deepEqual(end?.detail['outcomes'], { judged: 1 })
+      assert.deepEqual(end?.detail['outcomes'], TEXT_HELD)
       assert.equal(bodies.length, REPLIES.length + REFUSALS)
     })
 })

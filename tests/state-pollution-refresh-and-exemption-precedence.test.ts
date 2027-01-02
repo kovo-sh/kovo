@@ -38,7 +38,6 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { preRunVaultCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { withoutUnusedRenewals } from '../src/server/verify/policy-corroboration/principal-renewal.ts'
-import { SPAN_CLAIM_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
@@ -537,7 +536,7 @@ describe('a server that renews the session on every answer', () => {
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
 describe('an explicit exemption before the cited restriction', () => {
-  test('both prompts state it, and what is no exemption', () => {
+  test('the reviewer prompt states it, and what is no exemption', () => {
     const standard = flat(defenseAttorneySystemPromptOf())
     assert.equal(standard.split(' EXEMPTION FIRST. ').length, 2, 'stated once')
     for (const rule of [
@@ -546,10 +545,6 @@ describe('an explicit exemption before the cited restriction', () => {
         'because the caller left out or chose the value the restriction checks',
     ])
       assert.ok(standard.includes(rule), rule)
-    const check =
-      'yet those lines return early, before the cited restriction, on an explicit exemption or open-mode setting this request meets ' +
-      '(never one met merely because the caller left out or chose the value the restriction checks)'
-    assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(check))
   })
 
   const handler = (exemption: readonly string[]): string =>

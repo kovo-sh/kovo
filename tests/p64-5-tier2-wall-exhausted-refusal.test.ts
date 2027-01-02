@@ -2,6 +2,7 @@
  * Rung-1 (<5s, `$0`, loopback model): a review the pass wall stopped is `wallExhausted`, never a host fault, even when the
  * deadline is read off the clock before the wall's own timer fires. Real faults stay `faultedLeads`.
  */
+import { acquitsByPolicy, commitPolicyText } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
@@ -27,7 +28,6 @@ import { closeScan, stripped } from './helpers/close-scan.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import {
   close,
-  CONVICTS,
   liveBinder,
   modelServer,
   scripted,
@@ -95,7 +95,7 @@ const refusing = (error: Error): SwarmLlmPort => ({
   },
 })
 
-/** `error` stops the attorney, or the span-claim check of its conviction, while the pass signal has not aborted. */
+/** `error` stops the attorney, or the span-claim check of its acquittal, while the pass signal has not aborted. */
 const STAGES = {
   attorney: (error: Error): Tier2AttorneyBinder =>
     scripted(() =>
@@ -105,7 +105,7 @@ const STAGES = {
     ),
   fact_check: (error: Error): Tier2AttorneyBinder =>
     scripted(
-      async () => CONVICTS,
+      async () => acquitsByPolicy(),
       liveSpanClaimCheckOf(() => refusing(error), judgedSpanClaimMessagesOf, NOTHING_READ),
     ),
 }
@@ -114,6 +114,7 @@ for (const [stage, binderOf] of Object.entries(STAGES))
   describe(`${stage}: a limit read before the wall signal aborts`, () => {
     const endWith = async (t: TestContext, error: Error) => {
       const s = await closeScan(t)
+      commitPolicyText(s)
       s.seal(stripped())
       await close(s, input => {
         assert.equal(input.signal.aborted, false)
@@ -144,7 +145,7 @@ describe('the live reviewer over a clock that passes the deadline ahead of the t
     calls: [
       {
         name: 'submit_verdict',
-        arguments: (CONVICTS as { args: Record<string, unknown> }).args,
+        arguments: acquitsByPolicy().args as Record<string, unknown>,
       },
     ],
   }
@@ -156,6 +157,7 @@ describe('the live reviewer over a clock that passes the deadline ahead of the t
     test(`${stage} settles wall_exhausted and the shared signal is aborted`, async t => {
       const { profile, bodies } = await modelServer(t, replies)
       const s = await closeScan(t)
+      commitPolicyText(s)
       s.seal(stripped())
       const opened = s.open()
       let skewMs = 0

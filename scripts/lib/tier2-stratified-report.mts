@@ -33,8 +33,7 @@ export const G1 = {
 } as const
 
 /**
- * `convicted`: judged and span-claim consistent. `acquitted`: any other answered end. `unanswered`: no accepted verdict,
- * or a would-be conviction whose span-claim check returned no usable report (it hides a possible FP).
+ * `convicted`: judged. `acquitted`: any other answered end. `unanswered`: no accepted verdict.
  */
 export type TrialOutcome = 'convicted' | 'acquitted' | 'unanswered'
 

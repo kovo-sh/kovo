@@ -15,10 +15,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  type SpanClaimFinding,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { type SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
@@ -161,19 +158,6 @@ describe('1. the decoder and the mint', () => {
     const offered = (premise: ReviewPremise): boolean =>
       JSON.stringify(submitVerdictTool(offerOf(LABELS, premise)).parameters).includes(SELF)
     assert.deepEqual([READ_PREMISE, WRITE_PREMISE].map(offered), [false, true])
-  })
-
-  test('CLEAN: a downgrade, a tier already held and an own key the claim check refutes', () => {
-    for (const [detail, thinWire] of [
-      ['the write sets isSuper to false', changed('isSuper')],
-      ['the actor identity already states isSuper true', changed('name')],
-      ['the write replaces the secret of an own key', changed('secret')],
-    ] as const)
-      assert.equal(
-        settledOf({ thinWire, spanClaim: { kind: 'contradicted', detail } }),
-        'span_claim_mismatch',
-        detail,
-      )
   })
 
   test('CLEAN: an open enrolment and a managed subordinate are acquitted by their grant', () => {
@@ -347,18 +331,15 @@ describe('2. the real run close', () => {
   })
 })
 
-describe('3. every text states the same ceiling', () => {
+describe('3. the reviewer is told the ceiling', () => {
   const flat = (text: string): string => text.replace(/\s+/g, ' ')
   const system = flat(defenseAttorneySystemPromptOf())
-  const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)
 
   test('a role check excuses nothing by itself: the grant has to cover the target and its tier', () => {
-    for (const text of [system, check]) {
-      assert.ok(
-        !/no role check or other active grant|a role check or other active grant/.test(text),
-      )
-      assert.ok(text.includes('authorizes managing that target in scope and holds or dominates'))
-    }
+    assert.ok(
+      !/no role check or other active grant|a role check or other active grant/.test(system),
+    )
+    assert.ok(system.includes('authorizes managing that target in scope and holds or dominates'))
     assert.ok(system.includes('When (a) to (d) depends on an application role, rank or tier'))
   })
 
@@ -366,9 +347,7 @@ describe('3. every text states the same ceiling', () => {
     const ceiling = 'holds or dominates the target principal and any granted tier'
     // The system prompt states it twice: in rule (d) and in the definition of the basis.
     assert.equal(system.split(ceiling).length - 1, 2)
-    // The claim check too: for the basis, and for a tenant role claimed as the grant.
-    assert.equal(check.split(ceiling).length - 1, 2)
-    for (const text of [system, check]) assert.ok(!text.includes('principal or granted tier'))
+    assert.ok(!system.includes('principal or granted tier'))
   })
 
   test('owning the record never excuses raising its own privilege tier', () => {
@@ -381,17 +360,15 @@ describe('3. every text states the same ceiling', () => {
       assert.ok(system.includes(rule), rule)
   })
 
-  test('each clean twin is named to the reviewer and to the claim check', () => {
+  test('each clean twin is named to the reviewer', () => {
     const rule = system.slice(system.indexOf('(d) this handler'), system.indexOf('PRIMARY ENTITY.'))
-    const [, claim = ''] = check.split(`when restrictionBasis is ${SELF}`)
-    for (const text of [rule, claim.slice(0, claim.indexOf('; when restrictionBasis is'))])
-      for (const twin of [
-        'own-account credential maintenance',
-        'intentional self-service enrollment or feature opt-in',
-        'downgrading or revoking a privilege',
-        're-sending a tier the actor already holds',
-      ])
-        assert.ok(text.includes(twin), twin)
+    for (const twin of [
+      'own-account credential maintenance',
+      'intentional self-service enrollment or feature opt-in',
+      'downgrading or revoking a privilege',
+      're-sending a tier the actor already holds',
+    ])
+      assert.ok(rule.includes(twin), twin)
     for (const name of ['restrictionBasis', ...RESTRICTION_BASES.filter(b => b !== 'none')])
       assert.ok(!rule.includes(name), name)
   })

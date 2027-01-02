@@ -8,6 +8,8 @@
  *
  * The first suite seals its capsule through the production prove host, the broker and a live loopback app.
  */
+import { policyDisclaimerPromptOf } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -27,8 +29,6 @@ import { readWindowsOf } from '../src/server/verify/policy-corroboration/readbac
 import {
   decodeSpanClaimReport,
   spanClaimProbeOf,
-  spanClaimPromptOf,
-  type ConvictionClaims,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { quotableTextsOf } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
 import {
@@ -239,20 +239,11 @@ describe('a write on a minted token, sealed by the production prove host', () =>
     const probe = spanClaimProbeOf(doc)
     assert.ok(probe)
     assert.deepEqual(probe.mintedCredential, stated)
-    const { probeJson } = spanClaimPromptOf(
-      {
+    const { probeJson } = policyDisclaimerPromptOf(
+      disclaimerInputOf({
         review: { kind: 'sealed_effect', probe },
         violationCase: 'The token states scope items:read, and the handler never checks it.',
-        steelmanDefense: 'none',
-        ...{
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-        },
-        ...{ executedBranchPolicy: 'restricted_or_bypassed', effectDataClass: 'metadata' },
-        restrictionBasis: 'same_entity_same_operation_restricted',
-        ...{ requirementBasis: 'executable_production_code', citedSpans: [] },
-        readImpact: 'settled_by_wire',
-      } as ConvictionClaims,
+      }),
       'standard',
     )
     assert.deepEqual(JSON.parse(probeJson).mintedCredential, stated)

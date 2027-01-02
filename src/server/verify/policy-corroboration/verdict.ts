@@ -7,13 +7,13 @@
  *   - the shared conviction gate held (`reviewer-reply.ts#settleAdjudicatedConviction`): the convicting label
  *     and fact tuple, a non-blank case and steelman, >= 1 cited span with EVERY one
  *     resolved at the run's pinned intake commit onto executable source, a verified `restriction` span,
- *     a `consistent` span-claim check, and, on a shipped credential, the presented value found as a literal of the cited
+ *     and, on a shipped credential, the presented value found as a literal of the cited
  *     production source (`shipped-credential-literal.ts`);
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
  *     (`served_only`) never mints one, whatever the reviewer concluded;
  *   - the written record was not the actor's own where the stated basis spares its owner (`actorOwnsRestrictedRecord`), and
- *     one that was carries the verified class of its defect (`own-record-defect.ts`);
- *   - a read carries a verified quote of the restricted data it disclosed (`read-impact.ts`).
+ *     one that was carries the class of its defect (`own-record-defect.ts`);
+ *   - a read shows disclosed data in a cited executable line or the probe's own response (`read-impact.ts`).
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
@@ -67,9 +67,9 @@ export interface JudgedAssessmentFacts extends SourceReviewFacts {
   readonly citedSpans: readonly [CitedSpan, ...CitedSpan[]]
   /** The host-sealed effect the conviction is about. */
   readonly effect: LiveEffectWitness
-  /** What the effect reached, as the host attests it (`attestedDataClassOf`), never as the reviewer claims it. */
+  /** What the effect reached, as claimed beside a verified citation (`attestedDataClassOf`). */
   readonly effectDataClass: EffectDataClass
-  /** The defect class the cited source shows, as the host attests it (absent: none, and the lead's own class stands). */
+  /** The defect class proposed beside a verified citation (absent: none, and the lead's own class stands). */
   readonly verifiedCitedDefectClass?: string
   /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */
   readonly packetSha256: string
@@ -89,9 +89,9 @@ export type AbstainReason =
   | 'effect_served_only'
   /** The written record was the actor's own, and the conviction rests on whose record it was. */
   | 'actor_owns_record'
-  /** The written record was the actor's own, and no cited line was verified to show another defect than cross-user access. */
+  /** The written record was the actor's own, and the conviction names no defect of its cited lines but cross-user access. */
   | 'own_record_defect_unverified'
-  /** A read, and no quote was verified to show the restricted data it disclosed. */
+  /** A read, and neither its cited lines nor its response show any disclosed data. */
   | 'read_impact_unquoted'
   | ThinWireRefusalReason
 
@@ -118,7 +118,7 @@ export interface SettleInput {
   readonly thinWire: ThinWireSettlement
   /** Whose record a write probe changed, as the reviewed case file stated it. */
   readonly preWriteOwner: CasePreWriteOwner | 'none'
-  /** The probe's own recorded response, as the span-claim check was shown it: what a read may quote. */
+  /** The probe's own recorded response, as the case file holds it: where a read's disclosed data may stand. */
   readonly probeResponse: CaseBody
 }
 
@@ -255,12 +255,11 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     return abstain('actor_owns_record', 'the record named the actor itself before the write')
   const impactGap = readImpactGapOf(
     readImpactOf(premise, thinWire.effect),
-    spanClaim,
     checks,
     input.probeResponse,
   )
   if (impactGap !== null) return abstain('read_impact_unquoted', impactGap)
-  const verifiedCitedDefectClass = verifiedCitedDefectClassOf(reply, checks, spanClaim)
+  const verifiedCitedDefectClass = verifiedCitedDefectClassOf(reply, checks)
   if (
     owesOwnRecordDefect(writtenRecordOwnerOf(input.preWriteOwner), reply.restrictionBasis) &&
     !namesOwnRecordDefect(verifiedCitedDefectClass)
@@ -286,7 +285,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     steelmanDefense: reply.steelmanDefense,
     citedSpans: conviction.spans,
     effect: thinWire.effect,
-    effectDataClass: attestedDataClassOf(reply, checks, spanClaim),
+    effectDataClass: attestedDataClassOf(reply, checks),
     ...(verifiedCitedDefectClass === undefined ? {} : { verifiedCitedDefectClass }),
     packetSha256,
   }

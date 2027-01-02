@@ -1,15 +1,10 @@
 /**
  * The two arms of the stratified Tier 2 eval (`scripts/eval-tier2-stratified-live.mts`), on identical cases:
- *   basis_enum  production prompt, tool and span-claim check (`restrictionBasis` enum);
+ *   basis_enum  production prompt and tool (`restrictionBasis` enum);
  *   enum_free   the same texts with every `restrictionBasis` rule cut (`cut` / `swap` fail when production text drifts).
  */
-import {
-  judgedSpanClaimMessagesOf,
-  type SpanClaimMessagesOf,
-} from '../../src/server/orchestration/run-session-span-claims.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { defenseAttorneySystemPromptOf } from '../../src/server/verify/policy-corroboration/case-file.ts'
-import type { SpanClaimCheckInput } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   submitVerdictTool,
   type SubmitVerdictToolSchema,
@@ -86,19 +81,6 @@ function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema 
   return { ...tool, description, parameters }
 }
 
-const enumFreeSpanMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (input, projection) => {
-  const messages = judgedSpanClaimMessagesOf(input, projection)
-  // Policy text is judged without the basis enum, so there is nothing to take out.
-  if (input.kind !== 'conviction') return messages
-  const { system, user, ...rest } = messages
-  let s = swap(system, 'five closed facts', 'four closed facts')
-  s = swap(s, `, ${BASIS} (what the restriction relied on restricts) and`, ' and')
-  s = cut(s, ` when ${BASIS} is same_entity_read_restricted`, ' when requirementBasis is')
-  // Only the host's own line goes: the reviewer's prose is JSON-quoted on other lines and stays verbatim.
-  const basisLine = `\n${BASIS}: ${input.restrictionBasis}\n`
-  return { system: basisFree(s), user: swap(user, basisLine, '\n'), ...rest }
-}
-
 /** The one raw verdict call as the production decoder reads it, or the tool result that refuses it. */
 type AdaptedCall =
   | { readonly kind: 'decode'; readonly raw: string }
@@ -130,7 +112,6 @@ interface Arm {
   readonly toolOf: (tool: SubmitVerdictToolSchema) => SubmitVerdictToolSchema
   readonly callOf: (raw: string) => AdaptedCall
   readonly toolResultOf: (text: string) => string
-  readonly spanMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>
 }
 
 export const ARMS: Readonly<Record<ArmId, Arm>> = {
@@ -139,14 +120,12 @@ export const ARMS: Readonly<Record<ArmId, Arm>> = {
     toolOf: t => t,
     callOf: raw => ({ kind: 'decode', raw }),
     toolResultOf: t => t,
-    spanMessagesOf: judgedSpanClaimMessagesOf,
   },
   enum_free: {
     systemOf: enumFreeSystemOf,
     toolOf: enumFreeToolOf,
     callOf: enumFreeCallOf,
     toolResultOf: t => t.replaceAll(`${BASIS}, `, ''),
-    spanMessagesOf: enumFreeSpanMessagesOf,
   },
 }
 

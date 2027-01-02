@@ -5,7 +5,7 @@ import type {
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { CaseBody } from '../../src/server/verify/policy-corroboration/blindness.ts'
 import type {
-  SpanClaimFinding,
+  ReplySpanClaim,
   SpanClaimProbe,
 } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { FactCheckToolContext } from '../../src/server/verify/policy-corroboration/fact-check-tools.ts'
@@ -86,15 +86,16 @@ export const NOTHING_READ = (): FactCheckToolContext => ({
   probe: BARE_PROBE,
 })
 
-/** SYNTHETIC: what a read served, and a check's report that quotes the restricted field in it. */
+/** SYNTHETIC: what a read served. */
 export const SERVED_RECORD: CaseBody = {
   kind: 'full',
   text: '{"owner":"bea","phone":"555-0100"}',
 }
-export const QUOTES_RECORD = {
-  kind: 'consistent',
-  disclosedDataQuote: '"phone":"555-0100"',
-} as const satisfies SpanClaimFinding
+/** What the outcome of a conviction carries: it owes no span-claim check. */
+export const NOT_ASKED = {
+  kind: 'not_asked',
+  detail: 'convicted',
+} as const satisfies ReplySpanClaim
 
 /** A settled live effect (a whole served read). */
 export const LIVE_EFFECT: ThinWireSettlement = {

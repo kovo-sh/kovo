@@ -8,14 +8,20 @@ import {
   SPAN_CLAIM_OUTPUT_FLOOR_TOKENS,
   SPAN_CLAIM_OUTPUT_WINDOW_SHARE,
 } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import {
   resolveProviderRuntimePolicy,
   type ProviderCallPurpose,
 } from '../src/server/provider-runtime-policy.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
+import {
+  acquitsByPolicy,
+  commitPolicyText,
+  DISCLAIMS,
+  outcomesOf,
+  TEXT_HELD,
+} from './helpers/disclaimer-review.ts'
+import { close, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
 /** The recorded run's profile row; every cut check stopped at exactly its `maxTokens`. */
 const RECORDED_PROFILE = {
@@ -66,18 +72,18 @@ describe('the output ceiling per call purpose', () => {
 
 test('on the wire: a real close asks for the floor on the check and the stored ceiling on the review', async t => {
   const s = await closeScan(t)
+  commitPolicyText(s)
   s.seal(stripped())
-  assert.ok(CONVICTS.kind === 'submitted')
   const { bodies, profile } = await modelServer(t, [
     {
       text: '',
-      calls: [{ name: 'submit_verdict', arguments: CONVICTS.args as Record<string, unknown> }],
+      calls: [
+        { name: 'submit_verdict', arguments: acquitsByPolicy().args as Record<string, unknown> },
+      ],
     },
     {
       text: '',
-      calls: [
-        { name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } },
-      ],
+      calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: DISCLAIMS }],
     },
   ])
   await close(
@@ -98,6 +104,5 @@ test('on the wire: a real close asks for the floor on the check and the stored c
     { isCheck: false, max_output_tokens: RECORDED_PROFILE.maxTokens },
     { isCheck: true, max_output_tokens: SPAN_CLAIM_OUTPUT_FLOOR_TOKENS },
   ])
-  const end = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
-  assert.deepEqual(end?.detail['outcomes'], { judged: 1 })
+  assert.deepEqual(outcomesOf(s), TEXT_HELD)
 })

@@ -128,8 +128,9 @@ const CONVICTION = 'EXPLICIT_RESTRICTION_VIOLATED'
 
 /**
  * Whose answer a reopened case settled on. The first one was a standing conviction or acquittal, so any other settled
- * answer is the second's. One of those two is the second's only if it gave it, and a conviction only if its own fact
- * check kept it: when the second review ended without a usable answer, the first one stands.
+ * answer is the second's. One of those two is the second's only if it gave it, and a conviction only if every line it cited
+ * resolved (and, in a run that still checked convictions, its own fact check kept it): when the second review ended without a
+ * usable answer, the first one stands.
  */
 function decidedByOf(
   { result }: LeadReviewRow,
@@ -146,8 +147,13 @@ function decidedByOf(
   }
   // A close that recorded no verdicts reopened acquittals alone, so its flaw is the second's too.
   if (result.kind !== 'flaw_seen_live' || labelOf(firstRecords) !== CONVICTION) return 'second'
-  const checked = lastOf(secondRecords, 'fact_check_ended')?.outcome.kind
-  return labelOf(secondRecords) === CONVICTION && checked === 'consistent' ? 'second' : 'first'
+  const given = lastOf(secondRecords, 'verdict_given')?.verdict
+  const checked = lastOf(secondRecords, 'fact_check_ended')?.outcome.kind ?? 'consistent'
+  const stands =
+    given?.label === CONVICTION &&
+    given.citations.every(({ check }) => check?.kind === 'verified') &&
+    checked === 'consistent'
+  return stands ? 'second' : 'first'
 }
 
 /**

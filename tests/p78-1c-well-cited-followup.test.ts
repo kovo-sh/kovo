@@ -9,7 +9,6 @@ import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judg
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { MISSING_FACT_QUESTION } from '../src/server/verify/policy-corroboration/insufficient-evidence-followup.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
 import {
   cite,
@@ -28,10 +27,6 @@ const submits = (invocation: AttorneyInvocation) => {
 }
 const hedge = (citations: readonly object[]) =>
   submits(verdict({ label: 'INSUFFICIENT_EVIDENCE', citations }))
-const CONSISTENT = {
-  ...{ text: '' },
-  calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } }],
-}
 const PATH = cite(1, 'unguarded_path')
 const RESTRICTION = cite(2, 'restriction')
 const HELD = 'held (missing_fact)'
@@ -40,7 +35,7 @@ const HELD = 'held (missing_fact)'
 async function reviewed(t: TestContext, script: Parameters<typeof modelServer>[1]) {
   const s = await closeScan(t)
   s.seal(stripped())
-  const { bodies, profile } = await modelServer(t, [...script, submits(CONVICTS), CONSISTENT])
+  const { bodies, profile } = await modelServer(t, [...script, submits(CONVICTS)])
   const session = s.open()
   await close(s, liveBinder(profile), { session })
   const settled = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
@@ -64,10 +59,10 @@ describe('a verified unguarded path earns the one question', () => {
     ['one of two unguarded paths verified', [cite(40, 'unguarded_path'), PATH]],
   ] as const
   for (const [name, citations] of EARNS) {
-    test(`TP: ${name}: the checked conviction that follows is judged`, async t => {
-      const { bodies, end } = await reviewed(t, [hedge(citations), submits(CONVICTS), CONSISTENT])
+    test(`TP: ${name}: the conviction that follows is judged`, async t => {
+      const { bodies, end } = await reviewed(t, [hedge(citations), submits(CONVICTS)])
       assert.deepEqual(end, {
-        ...{ outcomes: { judged: 1 }, persisted: 1, requests: 3 },
+        ...{ outcomes: { judged: 1 }, persisted: 1, requests: 2 },
         ...{ clarified: 1, retried: 0 },
       })
       assert.ok(!bodies[0]!.includes(HELD) && bodies[1]!.includes(HELD))

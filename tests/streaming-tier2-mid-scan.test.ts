@@ -25,7 +25,6 @@ import type {
   AttorneyBrief,
   AttorneyInvocation,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   closeScan,
   onPath,
@@ -279,11 +278,6 @@ const submits = (reply: AttorneyInvocation) => {
   const args = reply.args as Record<string, unknown>
   return { text: '', calls: [{ name: 'submit_verdict', arguments: args }] }
 }
-const CONSISTENT = {
-  text: '',
-  calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } }],
-}
-
 describe('2. a late Tier 1 confirmation is the one verdict', () => {
   const finding = (path: string, vulnClass?: string) =>
     committedFinding({ path, exchangeIds: ['elsewhere'], ...(vulnClass ? { vulnClass } : {}) })
@@ -323,19 +317,17 @@ describe('2. a late Tier 1 confirmation is the one verdict', () => {
 
   test('it voids a conviction already given (live session, production binder)', async t => {
     const s = await closeScan(t)
-    const { bodies, profile } = await modelServer(t, [submits(CONVICTS), CONSISTENT])
+    const { bodies, profile } = await modelServer(t, [submits(CONVICTS)])
     const session = s.open('ahead', undefined, { ...EDGES, profiles: [profile] })
     session.tier2Stream.start()
     s.seal(stripped())
     const turns = () => eventsOf(s, 'timeline.post_loop_review').map(e => JSON.stringify(e.detail))
-    await until('the conviction is checked', () =>
-      turns().some(d => d.includes('"fact_check_ended"')),
-    )
-    assert.equal(bodies.length, 2)
+    await until('the conviction is given', () => turns().some(d => d.includes('"verdict_given"')))
+    assert.equal(bodies.length, 1)
     const { findingId } = session.findingSink.confirm(finding(ROTATE))
     session.close(DONE)
     await session.dispose()
-    assert.equal(bodies.length, 2)
+    assert.equal(bodies.length, 1)
     assert.deepEqual(rows(s), [])
     assert.equal(s.leads()[0]?.supersededByFindingId, findingId)
     assert.equal(s.storage.run(s.runId).status, 'complete')

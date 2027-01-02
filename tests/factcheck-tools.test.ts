@@ -1,10 +1,9 @@
 /**
- * Rung 1 (<5s, `$0`, loopback only): the fact check of a conviction may read what its message leaves out.
+ * Rung 1 (<5s, `$0`, loopback only): the fact check of an acquittal on policy text may read what its message leaves out.
  *   1. a read is path-jailed, at the pinned commit, masked, and from the recorded probe alone;
- *   2. over the real close, reviewer, provider transport and store: a conviction stands after a read of adjacent lines, and
+ *   2. over the real close, reviewer, provider transport and store: an acquittal stands after a read of adjacent lines, and
  *      one an omitted body refutes is withheld; the recorded timeline keeps every read;
- *   3. the conversation only grows, an identical read ends it, and a report that did not wait for its read is not taken;
- *   4. the system prompt keeps the rules a recorded bank of cases showed it needs.
+ *   3. the conversation only grows, an identical read ends it, and a report that did not wait for its read is not taken.
  * Whether the live model reads when it should is a live property, not measured here.
  */
 import assert from 'node:assert/strict'
@@ -23,7 +22,6 @@ import {
   judgedSpanClaimMessagesOf,
   liveSpanClaimCheckOf,
 } from '../src/server/orchestration/run-session-span-claims.ts'
-import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import {
   decodeFactCheckRead,
   executeFactCheckTool,
@@ -35,7 +33,6 @@ import {
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
   SPAN_CLAIM_TOOL_NAME,
   type SpanClaimCheckInput,
   type SpanClaimProbe,
@@ -43,7 +40,16 @@ import {
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer, served } from './helpers/post-loop-close.ts'
+import {
+  acquitsByPolicy,
+  commitPolicyText,
+  DISCLAIMED,
+  DISCLAIMS,
+  disclaimerInputOf,
+  TEXT_HELD,
+  TEXT_REFUSED,
+} from './helpers/disclaimer-review.ts'
+import { close, liveBinder, modelServer, served } from './helpers/post-loop-close.ts'
 import { BARE_PROBE } from './helpers/review-offer.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
@@ -186,25 +192,18 @@ const call = (name: string, args: object) => ({
   ...{ text: '', calls: [{ name, arguments: args as Record<string, unknown> }] },
 })
 const readOf = ({ name, ...args }: FactCheckToolCall) => call(name, args)
-const CONSISTENT = { verdict: 'consistent' }
-const CONSISTENT_FINDING = { kind: 'consistent' }
 const refutedBy = (opposingQuote: string) => ({
   verdict: 'contradicted',
   contradictions: [{ claim: 'the reply holds a salary', opposingQuote, line: 'probe' }],
 })
 
-describe('2. a conviction whose check reads, over the real close', () => {
-  const convicts = (violationCase: string) => {
-    assert.ok(CONVICTS.kind === 'submitted')
-    return call('submit_verdict', { ...(CONVICTS.args as object), violationCase })
-  }
+describe('2. an acquittal whose check reads, over the real close', () => {
+  const acquits = (violationCase: string) =>
+    call('submit_verdict', acquitsByPolicy({ violationCase }).args as object)
   /** One run over the committed `SOURCE`, its probe answered with `PAGE`; the model gives `replies` in order. */
   async function reviewed(t: TestContext, replies: Parameters<typeof modelServer>[1]) {
     const s = await closeScan(t)
-    const root = projectReposDir(s.storage.directory, s.storage.run(s.runId).projectId)
-    const repo = join(root, 'acme', 'app')
-    writeFileSync(join(repo, 'src/keys.js'), `${SOURCE}\n`)
-    git(repo, 'commit', '-qam', 'source')
+    commitPolicyText(s, { 'src/keys.js': `${SOURCE}\n` })
     const sealed = stripped()
     s.seal({
       ...sealed,
@@ -228,7 +227,6 @@ describe('2. a conviction whose check reads, over the real close', () => {
     return {
       bodies,
       outcomes: settled?.detail['outcomes'],
-      judged: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
       reads: records.flatMap(r => (r.kind === 'fact_check_asked' ? (r.prompt?.reads ?? []) : [])),
       ended: records.filter(r => r.kind === 'fact_check_ended').map(r => r.outcome),
     }
@@ -236,11 +234,11 @@ describe('2. a conviction whose check reads, over the real close', () => {
 
   test('TP: a check that read the lines beside a cited span upholds it, and the read is recorded', async t => {
     const run = await reviewed(t, [
-      convicts('Rotate has no owner check, while list has one.'),
+      acquits('Rotate has no owner check, while list has one.'),
       readOf(lines('src/keys.js', 1, 3)),
-      call(SPAN_CLAIM_TOOL_NAME, CONSISTENT),
+      call(SPAN_CLAIM_TOOL_NAME, DISCLAIMS),
     ])
-    assert.deepEqual([run.outcomes, run.judged, run.bodies.length], [{ judged: 1 }, 1, 3])
+    assert.deepEqual([run.outcomes, run.bodies.length], [TEXT_HELD, 3])
     const [first, second] = [run.bodies[1]!, run.bodies[2]!]
     assert.ok(first.includes('read_pinned_lines') && !first.includes('requireRole'))
     assert.ok(second.includes('requireRole') && second.includes('[masked]'))
@@ -250,19 +248,17 @@ describe('2. a conviction whose check reads, over the real close', () => {
       [['read_pinned_lines', true]],
     )
     assert.match(run.reads[0]!.result, /^=== src\/keys\.js:1-3\n1\| export const rotate/)
-    assert.deepEqual(run.ended, [CONSISTENT_FINDING])
+    assert.deepEqual(run.ended, [DISCLAIMED])
   })
 
-  test('CLEAN: a claim the omitted end of the body refutes convicts nothing', async t => {
+  test('CLEAN: a claim the omitted end of the body refutes acquits nothing', async t => {
     const read = readOf(bodyRead({ offset: PAGE.length - 40, maxChars: 40 }))
     const report = call(SPAN_CLAIM_TOOL_NAME, refutedBy(SALARY))
     const run = await reviewed(t, [
-      ...[convicts('The reply discloses a salary.'), read, report],
-      ...[convicts('The reply shows what a colleague earns.'), read, report],
-      ...[convicts('Pay data is served.'), read, report],
+      ...[acquits('The reply discloses a salary.'), read, report],
+      acquits('The reply shows what a colleague earns.'),
     ])
-    assert.equal(run.judged, 0)
-    assert.deepEqual(run.outcomes, { 'abstain.span_claim_mismatch': 1 })
+    assert.deepEqual(run.outcomes, TEXT_REFUSED)
     assert.ok(!run.bodies[1]!.includes('compensation'), 'the first message omits it')
     assert.ok(run.bodies[2]!.includes('compensation'))
     assert.ok(run.reads.length > 0 && run.reads.every(r => r.ok && r.result.includes(SALARY)))
@@ -276,22 +272,15 @@ interface Filed {
 const filed = ({ name, ...args }: FactCheckToolCall): Filed => ({ name, args })
 const report = (args: object): Filed => ({ name: SPAN_CLAIM_TOOL_NAME, args })
 
-const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput => ({
-  review: { kind: 'sealed_effect', probe },
-  violationCase: 'The reply holds a salary.',
-  steelmanDefense: 'It may be shared.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  kind: 'conviction',
-  effectDataClass: 'metadata',
-  readImpact: 'settled_by_wire',
-  citedSpans: [
-    { path: 'src/keys.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: 'rotate' },
-  ],
-})
+const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput =>
+  disclaimerInputOf({
+    review: { kind: 'sealed_effect', probe },
+    violationCase: 'The reply holds a salary.',
+    steelmanDefense: 'It may be shared.',
+    citedSpans: [
+      { path: 'src/keys.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: 'rotate' },
+    ],
+  })
 
 /** The production check over a scripted model edge; an unscripted call throws. */
 async function checked(
@@ -355,8 +344,8 @@ describe('3. the conversation of a check that reads', () => {
   })
 
   test('an identical read is answered with a call to report, and the next reply is the last', async t => {
-    const reported = await checked(t, [[TAIL], [TAIL], [report(CONSISTENT)]])
-    assert.deepEqual(reported.finding, CONSISTENT_FINDING)
+    const reported = await checked(t, [[TAIL], [TAIL], [report(DISCLAIMS)]])
+    assert.deepEqual(reported.finding, DISCLAIMED)
     assert.match(
       lastOf(reported.requests[2]),
       /already made this exact read.*report_span_check now/,
@@ -371,7 +360,7 @@ describe('3. the conversation of a check that reads', () => {
   })
 
   test('a consistent report beside a read is not taken; a contradiction is', async t => {
-    const early = await checked(t, [[report(CONSISTENT), TAIL], [report(refutedBy(SALARY))]])
+    const early = await checked(t, [[report(DISCLAIMS), TAIL], [report(refutedBy(SALARY))]])
     assert.equal(early.finding.kind, 'contradicted')
     const answers = early.requests[1]!.messages.filter(m => m.role === 'tool')
     assert.equal(answers.length, 2, 'every call has its result')
@@ -383,8 +372,8 @@ describe('3. the conversation of a check that reads', () => {
   test('CLEAN: after a repeated read, a consistent report beside a new read settles nothing', async t => {
     const unread = filed(lines('src/keys.js', 1, 1))
     for (const last of [
-      [unread, report(CONSISTENT)],
-      [report(CONSISTENT), unread],
+      [unread, report(DISCLAIMS)],
+      [report(DISCLAIMS), unread],
     ]) {
       const cycle = [[TAIL], [TAIL], last]
       const { finding, requests } = await checked(t, [...cycle, ...cycle, ...cycle])
@@ -396,10 +385,10 @@ describe('3. the conversation of a check that reads', () => {
     }
     // The re-asked check may still settle the claim with a report that stands alone.
     const retried = await checked(t, [
-      ...[[TAIL], [TAIL], [unread, report(CONSISTENT)]],
-      [report(CONSISTENT)],
+      ...[[TAIL], [TAIL], [unread, report(DISCLAIMS)]],
+      [report(DISCLAIMS)],
     ])
-    assert.deepEqual([retried.finding, retried.requests.length], [CONSISTENT_FINDING, 4])
+    assert.deepEqual([retried.finding, retried.requests.length], [DISCLAIMED, 4])
   })
 
   test('TP: after a repeated read, a report that withholds stands beside a new read', async t => {
@@ -416,25 +405,10 @@ describe('3. the conversation of a check that reads', () => {
     const text = 'z'.repeat(SPAN_CLAIM_REQUEST_MAX_BYTES)
     const { finding, requests } = await checked(
       t,
-      [[filed(bodyRead({ maxChars: text.length }))], [report(CONSISTENT)]],
+      [[filed(bodyRead({ maxChars: text.length }))], [report(DISCLAIMS)]],
       { ...PROBE, response: { kind: 'full', text } },
     )
-    assert.deepEqual(finding, CONSISTENT_FINDING)
+    assert.deepEqual(finding, DISCLAIMED)
     assert.match(lastOf(requests[1]), /^read_probe_body read nothing: the result takes \d+ bytes/)
   })
-})
-
-test('4. the system prompt keeps the duty of cited spans and its contradiction rules', () => {
-  const prompt = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
-  for (const rule of [
-    'Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be ' +
-      'established in executable lines of at least one cited restriction span.',
-    'it calls a role-gated list or filter option an access restriction',
-    'holds only non-sensitive lookup labels, static defaults or metadata',
-    'a write that covers more fields or actions than the unguarded_path lines change',
-    'the cited lines show an intentional HTML, CMS, widget or template editor',
-  ])
-    assert.ok(prompt.includes(rule), rule)
-  assert.ok(!prompt.includes('Whether the policy should restrict the access'))
-  assert.ok(!prompt.includes('you do not judge them'))
 })

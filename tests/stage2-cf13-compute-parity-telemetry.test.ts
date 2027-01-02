@@ -8,6 +8,7 @@
  *   4. the turn driver and the stop gate end on USD, deadline or abort, never on a turn count;
  *   5. the real `wave-forensics-summary.mjs` process reads evaluated leads from `v9.lead.settled`.
  */
+import { POLICY_DISCLAIMER_TOOLS } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
@@ -37,7 +38,6 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import {
   decodeSpanClaimReport,
   SPAN_CLAIM_TOOL_NAME,
-  SPAN_CLAIM_TOOLS,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -239,7 +239,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
       (user: string) => ({
         system: 's',
         user,
-        tools: SPAN_CLAIM_TOOLS,
+        tools: POLICY_DISCLAIMER_TOOLS,
         quotable: () => ['line 3 has no guard'],
         decode: decodeSpanClaimReport,
       }),

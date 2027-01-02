@@ -3,6 +3,15 @@
  * real LLM). The real `closeRunSession` over the real `Store`, git intake and review pass; the reviewer and the fact
  * checker are scripted, or the real live binder against a loopback model server.
  */
+import {
+  acquitsByPolicy,
+  commitPolicyText,
+  DISCLAIMED,
+  DISCLAIMS,
+  outcomesOf,
+  POLICY_BOUNDARY,
+  TEXT_HELD,
+} from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -44,20 +53,12 @@ const NEW_KINDS = `json_extract(detail, '$.body.kind') IN ('lead_origins', 'verd
 
 assert.ok(CONVICTS.kind === 'submitted')
 const CONVICTING = CONVICTS.args as Record<string, unknown>
+const ACQUITTING = acquitsByPolicy().args as Record<string, unknown>
 const submits = (args: Record<string, unknown>, text = '') => ({
   ...{ text, calls: [{ name: 'submit_verdict', arguments: args }] },
 })
-const reports = (contradictions: readonly object[] = [], text = '') => ({
-  text,
-  calls: [
-    {
-      name: 'report_span_check',
-      arguments: {
-        contradictions,
-        verdict: contradictions.length === 0 ? 'consistent' : 'contradicted',
-      },
-    },
-  ],
+const reports = (report: Record<string, unknown> = DISCLAIMS, text = '') => ({
+  ...{ text, calls: [{ name: 'report_span_check', arguments: report }] },
 })
 
 /** The review page behind the first lead of the last close, through the API. */
@@ -78,20 +79,19 @@ const recordedFactCheck = ({ factCheck }: PostLoopReviewPage) => {
   return factCheck
 }
 
-test('a flaw seen live keeps its corrected verdict, its fact check and its origin', async t => {
+test('a review keeps its corrected verdict, its fact check and its origin', async t => {
   const model = await modelServer(t, [
     submits({}),
-    submits(CONVICTING, 'The handler never checks a role.'),
+    submits(ACQUITTING, 'The policy text allows it.'),
     { text: 'I forgot the report.', calls: [] },
     reports(),
   ])
   const s = await closeScan(t)
+  commitPolicyText(s)
   const attempt = s.seal(onPath(stripped(), REVOKE))
   await close(s, liveBinder(model.profile))
   const { row, page, last } = await reviewed(s)
-  assert.deepEqual(row.result, { kind: 'flaw_seen_live' }, JSON.stringify(page))
-  assert.equal(row.advisoryFlaw, 'source_and_live_traffic')
-  assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
+  assert.deepEqual(row.result, { kind: 'no_violation' }, JSON.stringify(page))
   assert.deepEqual(last.review, { kind: 'succeeded' })
   assert.ok(row.startedAt! > 0 && row.durationMs! >= 0)
 
@@ -105,18 +105,18 @@ test('a flaw seen live keeps its corrected verdict, its fact check and its origi
   const answered = model.bodies[1]!
   assert.ok(answered.includes(JSON.stringify(back.reason).slice(1, -1)), 'the text the model got')
   assert.ok(page.verdict && 'label' in page.verdict)
-  assert.equal(page.verdict.label, 'EXPLICIT_RESTRICTION_VIOLATED')
-  assert.equal(page.verdict.violationCase, CONVICTING['violationCase'])
+  assert.equal(page.verdict.label, 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
+  assert.equal(page.verdict.violationCase, ACQUITTING['violationCase'])
   assert.deepEqual(
     page.verdict.citations.map(({ startLine, role, check }) => [startLine, role, check]),
     [
       [1, 'unguarded_path', { kind: 'verified' }],
-      [2, 'restriction', { kind: 'verified' }],
+      [3, 'policy_text', { kind: 'verified' }],
     ],
   )
 
   const check = recordedFactCheck(page)
-  assert.deepEqual(check.outcome, { kind: 'consistent' })
+  assert.deepEqual(check.outcome, DISCLAIMED)
   assert.ok(check.startedAt > 0 && check.durationMs! >= 0)
   assert.equal(check.citations.length, 2)
   assert.equal(model.bodies.length, 4)
@@ -144,7 +144,7 @@ test('a flaw seen live keeps its corrected verdict, its fact check and its origi
 })
 
 test('a rejected attempt is named for the team, and no model message carries it', async t => {
-  const model = await modelServer(t, [submits(CONVICTING), reports()])
+  const model = await modelServer(t, [submits(CONVICTING)])
   const s = await closeScan(t)
   // The whole round is recorded, so every fact of the capsule names an exchange of the run.
   const sealed = stripped()
@@ -170,33 +170,45 @@ test('a rejected attempt is named for the team, and no model message carries it'
     agent: 'worker-seven',
     from: { kind: 'rejected_attempts', kisSnapshotIds: [attempt] },
   })
-  assert.deepEqual(recordedFactCheck(page).outcome, { kind: 'consistent' })
-  assert.equal(model.bodies.length, 2)
+  assert.equal(page.factCheck, null, 'a conviction asks no second model')
+  assert.equal(model.bodies.length, 1)
   for (const body of model.bodies)
     for (const secret of ['worker-seven', attempt]) assert.equal(body.includes(secret), false)
 })
 
-test('a verdict the fact check drops keeps the exact reason, without a planted credential', async t => {
+test('an acquittal the fact check refuses keeps the exact reason, without a planted credential', async t => {
   const model = await modelServer(t, [
-    submits({ ...CONVICTING, violationCase: `No check. Seen with ${SECRET}.` }),
+    submits({ ...ACQUITTING, violationCase: `No check. Seen with ${SECRET}.` }),
     reports(
-      [{ claim: `no guard for ${SECRET}`, opposingQuote: 'req.user.role', line: 'keys.js:2' }],
+      {
+        verdict: 'contradicted',
+        contradictions: [
+          {
+            claim: `no guard for ${SECRET}`,
+            ...{ opposingQuote: POLICY_BOUNDARY, line: 'SECURITY.md:3' },
+          },
+        ],
+      },
       `See ${SECRET}`,
     ),
+    submits({ ...ACQUITTING, violationCase: `No check. Seen with ${SECRET}.` }),
   ])
   const s = await closeScan(t, {
     personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
   })
+  commitPolicyText(s)
   s.seal(onPath(stripped(), REVOKE))
   await close(s, liveBinder(model.profile))
   const { row, page, events, timeline } = await reviewed(s)
-  assert.ok(row.result.kind === 'verdict_dropped', JSON.stringify(row.result))
-  assert.equal(row.result.reason, 'span_claim_mismatch')
+  assert.deepEqual(row.result, { kind: 'not_enough_evidence' }, JSON.stringify(row.result))
   assert.equal(row.advisoryFlaw, null)
   const { outcome } = recordedFactCheck(page)
   assert.ok(outcome.kind === 'contradicted')
-  assert.match(outcome.detail, /^no guard for .+ -> keys\.js:2: req\.user\.role$/)
-  assert.equal(outcome.detail, row.result.detail)
+  assert.match(
+    outcome.detail,
+    /^no guard for .+ -> SECURITY\.md:3: Key rotation by any signed-in member is intentional$/,
+  )
+  assert.equal(outcome.detail.includes(SECRET), false)
   assert.ok(page.verdict && 'violationCase' in page.verdict)
   assert.match(page.verdict.violationCase, /^No check\. Seen with /)
 
@@ -213,6 +225,7 @@ test('a fact check cut off by the budget or the time limit says so', async t => 
   const prompt = { system: 'Check the claims.', user: 'CLAIMS' }
   const cutOff = async (run: () => Promise<never>, wallMs?: number) => {
     const s = await closeScan(t)
+    commitPolicyText(s)
     s.seal(onPath(stripped(), REVOKE))
     const spanClaims: AttorneyPort['spanClaims'] = {
       verify: (_input, _signal, watch) => watch(prompt, run),
@@ -220,7 +233,7 @@ test('a fact check cut off by the budget or the time limit says so', async t => 
     const limits = wallMs === undefined ? {} : { wallMs }
     await close(
       s,
-      scripted(async () => CONVICTS, spanClaims),
+      scripted(async () => acquitsByPolicy(), spanClaims),
       limits,
     )
     assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 0)
@@ -247,19 +260,20 @@ test('a fact check cut off by the budget or the time limit says so', async t => 
   assert.deepEqual([late.check.prompts, late.check.answers], [[prompt], []])
 })
 
-const consistent: AttorneyPort['spanClaims'] = { verify: async () => ({ kind: 'consistent' }) }
+const disclaimed: AttorneyPort['spanClaims'] = { verify: async () => DISCLAIMED }
 
 test('a run without these records reads as not recorded', async t => {
   const s = await closeScan(t)
+  commitPolicyText(s)
   s.seal(onPath(stripped(), REVOKE))
   await close(
     s,
-    scripted(async () => CONVICTS, consistent),
+    scripted(async () => acquitsByPolicy(), disclaimed),
   )
   s.storage.client.exec(`DELETE FROM events WHERE ${NEW_KINDS}`)
   const { row, page } = await reviewed(s)
-  assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
-  assert.deepEqual(row.factCheck, { kind: 'consistent' }, 'an older run kept the finding alone')
+  assert.deepEqual(row.result, { kind: 'no_violation' })
+  assert.deepEqual(row.factCheck, DISCLAIMED, 'an older run kept the finding alone')
   assert.deepEqual(row.teamOnly.origin, NOT_RECORDED)
   assert.deepEqual(
     [page.sentBack, page.verdict, page.factCheck],
@@ -269,6 +283,7 @@ test('a run without these records reads as not recorded', async t => {
 
 test('lost trace writes are counted and change nothing about the review', async t => {
   const s = await closeScan(t)
+  commitPolicyText(s)
   s.seal(onPath(stripped(), REVOKE))
   s.storage.client.exec(
     `CREATE TRIGGER refuse BEFORE INSERT ON events WHEN ${NEW_KINDS.replace('(detail', '(NEW.detail')}
@@ -276,7 +291,7 @@ test('lost trace writes are counted and change nothing about the review', async 
   )
   await close(
     s,
-    scripted(async () => CONVICTS, consistent),
+    scripted(async () => acquitsByPolicy(), disclaimed),
   )
   const { timeline, row } = await reviewed(s)
   assert.equal(
@@ -284,19 +299,20 @@ test('lost trace writes are counted and change nothing about the review', async 
     4,
     'the origins, the verdict, and the start and end of its check',
   )
-  assert.deepEqual(row.result, { kind: 'flaw_seen_live' })
-  assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
+  assert.deepEqual(row.result, { kind: 'no_violation' })
+  assert.deepEqual(outcomesOf(s), TEXT_HELD)
   assert.equal(s.storage.run(s.runId).status, 'complete')
 })
 
 test('every message to a reviewer and the fact checker is byte-identical with recording on and off', async t => {
   const model = await modelServer(t, [
     submits({}),
-    submits(CONVICTING),
+    submits(ACQUITTING),
     { text: '', calls: [] },
     reports(),
   ])
   const s = await closeScan(t)
+  commitPolicyText(s)
   const snapshot = onPath(stripped(), REVOKE)
   s.seal(snapshot)
   await s.close(s.open(), 'budget_paused')
@@ -336,7 +352,7 @@ test('every message to a reviewer and the fact checker is byte-identical with re
       ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 7 }, signal },
     })
     await binding.close()
-    assert.equal(summary.judged, 1)
+    assert.deepEqual(summary.outcomes, TEXT_HELD)
     return { bodies: model.bodies.slice(from), summary }
   }
   const off = await passWith(UNRECORDED_REVIEW)

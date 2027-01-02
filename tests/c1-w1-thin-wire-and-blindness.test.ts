@@ -17,7 +17,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { NOTHING_OMITTED } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
-import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -696,17 +695,17 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
   const lead = leadOf(violation.id, snapshot)
   const repo = await stageAppRepo(violation.app, scratch)
   const citations = violation.truthCitations.flatMap(bothRoles)
-  const attorney = (finding: SpanClaimFinding['kind']): AttorneyPort => ({
+  const attorney: AttorneyPort = {
     argue: async () => ({ kind: 'submitted', args: conviction({ citations }) }),
-    spanClaims: { verify: async () => ({ kind: finding, detail: 'why' }) },
-  })
-  const served = await passOver(repo, [lead], snapshot, attorney('consistent'))
+    spanClaims: { verify: async () => assert.fail('a conviction asks no second check') },
+  }
+  const served = await passOver(repo, [lead], snapshot, attorney)
   assert.equal(served.summary.argued, 0)
   assert.deepEqual([served.summary.judged, served.recorded], [0, []])
   assert.deepEqual(served.summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
 
   const effects = SENSOR_SAW_MUTATION
-  const attested = await passOver(repo, [lead], snapshot, attorney('consistent'), { effects })
+  const attested = await passOver(repo, [lead], snapshot, attorney, { effects })
   assert.deepEqual(attested.recorded, [lead.id])
   assert.deepEqual(attested.summary.effects, {
     state_delta: 1,
@@ -720,18 +719,6 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
     opaque_bytes: 0,
     sealed_delivery: 0,
   })
-
-  for (const [finding, reason] of [
-    ['contradicted', 'span_claim_mismatch'],
-    ['not_established', 'span_claim_not_established'],
-    ['decode_failed', 'span_claim_decode_failed'],
-  ] as const) {
-    const { summary, recorded } = await passOver(repo, [lead], snapshot, attorney(finding), {
-      effects,
-    })
-    assert.equal(summary.abstentions[0]?.assessment.reason, reason)
-    assert.deepEqual(recorded, [])
-  }
 })
 
 test('lanes: 25 live-effect leads never open more than 4 conversations, all are argued, and the wall leaves the rest', async () => {

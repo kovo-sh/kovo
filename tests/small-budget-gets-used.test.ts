@@ -35,7 +35,6 @@ import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { CallInput, mostInputTokens, wirePartsOf } from '../src/server/runtime/llm/counted-input.ts'
 import type { Store } from '../src/server/store.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { driverOn, DUST_USD, profile, runWith } from './helpers/billing-provider.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
@@ -428,16 +427,14 @@ describe('what is kept for judging is what judgings use', () => {
     await isKept(0.04 + 0.02 + 0.02 + 0.02 / 3)
   })
 
-  test('a case found when the main part is over is judged and its claims are checked, at $0.15', async t => {
+  test('a case found when the main part is over is judged, at $0.15', async t => {
     const s = await closeScan(t)
     const budgetUsd = 0.15
     s.storage.client.prepare('UPDATE runs SET budget_usd = ? WHERE id = ?').run(budgetUsd, s.runId)
     assert.ok(CONVICTS.kind === 'submitted')
     const verdict = CONVICTS.args as Record<string, unknown>
-    const consistent = { contradictions: [], verdict: 'consistent' }
     const { profile: loopback, bodies } = await modelServer(t, [
       { text: '', calls: [{ name: 'submit_verdict', arguments: verdict }] },
-      { text: '', calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: consistent }] },
     ])
     const judgeProfile = flash({ endpoint: loopback.endpoint, key: loopback.key })
     const graph = s.compose('ahead', undefined, {
@@ -461,7 +458,7 @@ describe('what is kept for judging is what judgings use', () => {
     assert.ok(main.bill.usd > 0.1, `the main part spent $${main.bill.usd} of $${budgetUsd}`)
     const end = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(end?.detail['outcomes'], { judged: 1 })
-    assert.equal(bodies.length, 2, 'the judging and its check')
+    assert.equal(bodies.length, 1, 'the judging alone')
     assert.equal(s.storage.run(s.runId).status, 'complete')
     assert.ok(totalOf(s.storage, s.runId) <= budgetUsd + DUST_USD)
   })

@@ -48,7 +48,6 @@ import {
   type ObservedDenialFact,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   pinRepoIntake,
@@ -171,19 +170,17 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   const { repo } = await pinnedRepo(t)
   const wall = new AbortController()
   const recorded: string[] = []
-  let checks = 0
+  let given = 0
   const attorney: AttorneyPort = {
-    spanClaims: {
-      verify: (...claim) => {
-        checks += 1
-        // Both convictions are given, and wait for the hanging sibling, when the wall comes.
-        if (checks === 2) setImmediate(() => wall.abort(new Error('wall')))
-        return SCRIPTED_SPAN_CLAIMS.verify(...claim)
-      },
-    },
+    spanClaims: SCRIPTED_SPAN_CLAIMS,
     // `hang` ignores its signal entirely: the pass must still settle at the wall.
-    argue: brief =>
-      brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
+    argue: brief => {
+      if (brief.leadId === 'hang') return new Promise(() => undefined)
+      given += 1
+      // Both convictions are given, and wait for the hanging sibling, when the wall comes.
+      if (given === 2) setImmediate(() => wall.abort(new Error('wall')))
+      return Promise.resolve(violation)
+    },
   }
   const pass = runTier2JudgedPass({
     timeline: UNRECORDED_REVIEW,

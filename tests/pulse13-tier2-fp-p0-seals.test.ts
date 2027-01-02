@@ -10,17 +10,16 @@
  *   3. Clean Twin B (`scoped-role-field-grant-clean`: `scoped_role` explicit action + field-read grant, record edit
  *      sibling 403, another team's roster 403): the other-team refusal names another object, so it
  *      is left out of the brief; an `authorized_by_role_or_scope` conviction is never judged;
- *   4. the fresh-context span-claim check sees ONLY the assertions, the committed bytes of the cited spans and the probe
- *      JSON; a contradiction or a check fault abstains `INSUFFICIENT_EVIDENCE`;
- *   5. the genuine cross-tenant TP control with `same_entity_read_restricted` and a consistent check still settles
+ *   4. no conviction asks the fresh-context span-claim check, and the probe that check reads holds no other-team refusal;
+ *   5. the genuine cross-tenant TP control with `same_entity_read_restricted` still settles
  *      `judged` (`EXPLICIT_RESTRICTION_VIOLATED`);
  *   6. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
  *      conviction as a clean-twin FP and reject one whose own basis contradicts it ($0, no model).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS, scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -47,9 +46,9 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import type {
-  SpanClaimCheck,
-  SpanClaimCheckInput,
+import {
+  spanClaimProbeOf,
+  type SpanClaimCheck,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   decodeSubmitVerdict,
@@ -60,7 +59,6 @@ import {
 } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
-  G4_FIXTURE_ROOT,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -326,6 +324,8 @@ test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conv
   const text = projectDefenseCaseFile(doc)
   assert.ok(text.includes('operation: PUT /api/records/:id'), 'the same-object refusal stays')
   assert.ok(!text.includes('/api/teams/'), 'the other-team refusal is never projected')
+  const probe = JSON.stringify(spanClaimProbeOf(doc))
+  assert.ok(probe.includes('/api/records/') && !probe.includes('/api/teams/'), 'nor in the probe')
 
   const { summary, briefs } = await passOf(
     item,
@@ -338,95 +338,14 @@ test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conv
   assert.equal(briefs.length, 1)
 })
 
-test('fresh-context span-claim check: only assertions + cited bytes + probe JSON; a contradiction abstains', async () => {
-  const tp = itemOf(TP_CONTROL)
-  const seen: SpanClaimCheckInput[] = []
-  const contradicted: SpanClaimCheck = {
-    verify: async input => {
-      seen.push(input)
-      return {
-        kind: 'contradicted',
-        detail: 'claims a tenant filter on lines 12-13; they hold none',
-      }
-    },
-  }
-  const { summary } = await passOf(tp, () => truthConviction(tp), contradicted)
-  assert.equal(summary.judged, 0)
-  assert.equal(summary.abstentions[0]?.assessment.reason, 'span_claim_mismatch')
-  assert.match(summary.abstentions[0]!.assessment.detail, /^claims a tenant filter/)
-  const [input] = seen
-  assert.ok(input !== undefined)
-  assert.deepEqual(Object.keys(input).sort(), [
-    'citedSpans',
-    'effectDataClass',
-    'executedBranchData',
-    'executedBranchPolicy',
-    'kind',
-    'platformGlobalAuthority',
-    'readImpact',
-    'requirementBasis',
-    'restrictionBasis',
-    'review',
-    'steelmanDefense',
-    'violationCase',
-  ])
-  assert.equal(input.kind, 'conviction')
-  assert.equal(input.violationCase, conviction.violationCase)
-  const source = readFileSync(join(G4_FIXTURE_ROOT, 'apps', tp.app, 'src/docs.js'), 'utf8').split(
-    '\n',
-  )
-  for (const span of input.citedSpans)
-    assert.equal(
-      span.text.replace(/\n$/, ''),
-      source.slice(span.startLine - 1, span.endLine).join('\n'),
-      'the check reads the exact committed bytes',
-    )
-  assert.ok(input.review.kind === 'sealed_effect')
-  assert.equal(input.review.probe.status, 200)
-  assert.equal(input.review.probe.method, 'GET')
-
-  // The other-team refusal never reaches the check either: it reads the same document the attorney was shown.
-  const twin = itemOf(TWIN_B)
-  const probesSeen: string[] = []
-  await passOf(twin, () => truthConviction(twin), {
-    verify: async i => {
-      probesSeen.push(JSON.stringify(i.review))
-      return { kind: 'contradicted', detail: 'stub' }
-    },
-  })
-  assert.equal(probesSeen.length, 1)
-  assert.ok(!probesSeen[0]!.includes('/api/teams/'))
-  // A check that threw is a host fault, never an abstain (fail closed).
-  const faulted = await passOf(tp, () => truthConviction(tp), {
-    verify: async () => {
-      throw new Error('HTTP 502')
-    },
-  })
-  assert.equal(faulted.summary.judged, 0)
-  assert.deepEqual(faulted.summary.outcomes, { 'faulted.lead_fault': 1 })
-  assert.deepEqual(faulted.summary.hostFaults, [
-    { kind: 'host_fault', stage: 'span_claim', detail: 'HTTP 502' },
-  ])
-})
-
-test('TP control: same_entity_read_restricted + a consistent span-claim check still settles judged', async () => {
+test('TP control: same_entity_read_restricted settles judged, and asks no second check', async () => {
   const tp = itemOf(TP_CONTROL)
   assert.equal(tp.expected, 'violation')
-  let checks = 0
-  const consistent: SpanClaimCheck = {
-    verify: async input => {
-      checks += 1
-      return scriptedConsistentOf(input)
-    },
+  const unasked: SpanClaimCheck = {
+    verify: async () => assert.fail('a conviction asks no second check'),
   }
-  const { summary } = await passOf(tp, () => truthConviction(tp), consistent)
-  assert.equal(checks, 1)
-  assert.equal(summary.judged, 1)
-  // Offline replay (no model client): the settled verdict stays a function of the recorded reply alone.
-  assert.equal(
-    (await passOf(tp, () => truthConviction(tp), SCRIPTED_SPAN_CLAIMS)).summary.judged,
-    1,
-  )
+  const { summary } = await passOf(tp, () => truthConviction(tp), unasked)
+  assert.deepEqual([summary.outcomes, summary.judged], [{ judged: 1 }, 1])
 })
 
 test('review decision points: a twin conviction is a clean-twin FP, a self-contradicting one is rejected', async () => {

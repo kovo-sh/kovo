@@ -1,21 +1,10 @@
 /**
- * Rung 1 (<5s, `$0`, loopback only): the four findings of the span-claim check, and what each one still allows.
- *   - `contradicted` (a listed contradiction that quotes the evidence, whatever the verdict), `not_established`: back to the reviewer
- *     once, then the whole check again;
- *   - `decode_failed`: the check alone is asked again, at most twice.
- * Only `consistent` convicts. The check also reads which fork each recorded exchange ran on.
- * Whether the live model picks the right verdict is a live property, not measured here.
+ * Rung 1 (<5s, `$0`): the four findings of the span-claim check, one per decoded report, and which fork each recorded
+ * exchange ran on. What each finding allows an acquittal is `sp-gap1-w1-t2-policy-disclaimer.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { after, before, describe, test, type TestContext } from 'node:test'
-import { spanClaimEndOf } from '../scripts/lib/tier2-span-claim-end.mts'
+import { describe, test } from 'node:test'
 import { factCheckSchema } from '../src/server/observability/post-loop-verdict-records.ts'
-import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
-import type {
-  AttorneyInvocation,
-  AttorneyPort,
-  VerdictCorrection,
-} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
@@ -24,27 +13,15 @@ import { forkLabelsOf } from '../src/server/verify/policy-corroboration/case-for
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
-  decodeSpanClaimReport,
-  SPAN_CLAIM_TOOL_NAME,
-  spanClaimProbeOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimPromptOf,
-  type SpanClaimFinding,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import type { Tier2Assessment } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { assertNever } from '../src/shared/run-status.ts'
-import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import {
-  close,
-  CONVICTS,
-  liveBinder,
-  modelServer,
-  scripted,
-  verdict,
-} from './helpers/post-loop-close.ts'
-import { withEnv } from './helpers/with-env.ts'
-
-type Kind = SpanClaimFinding['kind']
+  decodeSpanClaimReport,
+  spanClaimProbeOf,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { stripped } from './helpers/close-scan.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 
 const ENTRY = { claim: 'the list handler has no role check', evidence: '2| req.user.role' }
 const LINE = `${ENTRY.claim} -> ${ENTRY.evidence}`
@@ -61,21 +38,6 @@ const decoded = (report: unknown) =>
   decodeSpanClaimReport(typeof report === 'string' ? report : JSON.stringify(report), () => [
     'if (req.user.role) next()',
   ])
-
-/** The whole policy, restated: a fifth finding does not compile here. */
-function allowedBy(kind: Kind): { readonly checks: number; readonly sentBack: number } {
-  switch (kind) {
-    case 'consistent':
-      return { checks: 1, sentBack: 0 }
-    case 'contradicted':
-    case 'not_established':
-      return { checks: 2, sentBack: 1 }
-    case 'decode_failed':
-      return { checks: 3, sentBack: 0 }
-    default:
-      return assertNever(kind, 'SpanClaimFinding')
-  }
-}
 
 describe('1. one report decodes to one finding', () => {
   test('each verdict, with its detail', () => {
@@ -165,196 +127,9 @@ describe('1. one report decodes to one finding', () => {
     for (const kind of ['unverifiable', 'self_inconsistent'])
       assert.equal(factCheckSchema.parse({ kind, detail: 'd' }).kind, kind)
   })
-
-  test('the stratified eval convicts on consistent alone', () => {
-    const settled = { tier: 'judged' } as Tier2Assessment
-    const answers = [CONSISTENT, CONTRADICTED, NOT_ESTABLISHED, SELF_INCONSISTENT, 'x'].map(
-      report => spanClaimEndOf(decoded(report), settled).answer,
-    )
-    assert.deepEqual(answers, ['convicted', 'acquitted', 'acquitted', 'acquitted', 'unanswered'])
-  })
 })
 
-const reply = (name: string, args: Record<string, unknown>) => ({
-  ...{ text: '', calls: [{ name, arguments: args }] },
-})
-const submits = (invocation: AttorneyInvocation) => {
-  assert.ok(invocation.kind === 'submitted')
-  return reply('submit_verdict', invocation.args as Record<string, unknown>)
-}
-const convicts = (violationCase: string): AttorneyInvocation => {
-  assert.ok(CONVICTS.kind === 'submitted')
-  return verdict({ ...(CONVICTS.args as object), violationCase })
-}
-const FIRST = convicts('The list handler has no role check.')
-const CORRECTED = convicts('The rotate handler has no role check.')
-const LATER = convicts('Rotation is open to every member.')
-const checked = (report: Record<string, unknown>) => reply(SPAN_CLAIM_TOOL_NAME, report)
-
-const endOf = (s: Awaited<ReturnType<typeof closeScan>>, trace: { get(name: string): number }) => {
-  const settled = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
-  const count = (name: string): number => trace.get(`policy.review.${name}`) ?? 0
-  return {
-    outcomes: settled?.detail['outcomes'],
-    abstained: s.storage
-      .eventsAfter(s.runId, 0)
-      .filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
-      .map(({ detail }) => [detail['reason'], detail['detail']]),
-    persisted: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
-    sentBack: count('span_claim.sent_back'),
-    retried: count('insufficient.retried'),
-    count,
-  }
-}
-
-/** One run closed for real over the provider transport; the loopback model answers with `replies` in order. */
-async function reviewed(t: TestContext, replies: Parameters<typeof modelServer>[1]) {
-  const s = await closeScan(t)
-  s.seal(stripped())
-  const { bodies, profile } = await modelServer(t, replies)
-  const session = s.open()
-  await close(s, liveBinder(profile), { session })
-  const { count, ...end } = endOf(s, session.graph.trace as { get(name: string): number })
-  return { ...end, bodies, count }
-}
-
-const REAL_CLOSE = '2. what each finding still allows, over the real close and provider transport'
-/**
- * Every run owns its data dir, store, repo, loopback server and session, so one goes on while another waits for its
- * `git` children. The two opt-ins each run sets are held for the whole group: a run that ends first restores the same
- * values the others still need.
- */
-const SIDE_BY_SIDE = { concurrency: true }
-
-describe(REAL_CLOSE, SIDE_BY_SIDE, () => {
-  let env: Disposable
-  before(() => {
-    env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
-  })
-  after(() => env[Symbol.dispose]())
-
-  test('consistent: final after one check call', async t => {
-    const r = await reviewed(t, [
-      ...[submits(FIRST), checked(CONSISTENT), submits(CORRECTED), checked(CONSISTENT)],
-    ])
-    const { checks, sentBack } = allowedBy('consistent')
-    assert.deepEqual([r.outcomes, r.sentBack, r.retried], [{ judged: 1 }, sentBack, 0])
-    assert.deepEqual([r.bodies.length, r.persisted], [1 + checks, 1])
-    assert.equal(r.count('span_claim.consistent'), 1)
-  })
-
-  const SENT_BACK = [
-    ['not_established', NOT_ESTABLISHED, 'span_claim_not_established'],
-    ['contradicted', CONTRADICTED, 'span_claim_mismatch'],
-    // A contradiction listed beside any other verdict.
-    ['contradicted', SELF_INCONSISTENT, 'span_claim_mismatch'],
-    ['contradicted', { ...NOT_ESTABLISHED, contradictions: [REFUTED] }, 'span_claim_mismatch'],
-    ['contradicted', { ...UNKNOWN_VERDICT, contradictions: [REFUTED] }, 'span_claim_mismatch'],
-  ] as const
-  /** The finding's text as a request body carries it. */
-  const quoted = (report: unknown): string => {
-    const finding = decoded(report)
-    assert.ok(finding.kind !== 'consistent')
-    return JSON.stringify(finding.detail).slice(1, -1)
-  }
-  for (const [kind, report, rejection] of SENT_BACK)
-    test(`TP ${kind} (${JSON.stringify(report)}): sent back once, and the corrected call passes the whole check`, async t => {
-      const r = await reviewed(t, [
-        ...[submits(FIRST), checked(report), submits(CORRECTED), checked(CONSISTENT)],
-      ])
-      assert.deepEqual([r.outcomes, r.persisted, r.sentBack], [{ judged: 1 }, 1, 1])
-      assert.equal(r.bodies.length, 2 + allowedBy(kind).checks)
-      assert.equal(r.count(`span_claim.${kind}`), 1)
-      const [, , corrected, rechecked] = r.bodies as [string, string, string, string]
-      assert.ok(corrected.includes(`rejected (${rejection})`))
-      assert.ok(corrected.includes(quoted(report)) && corrected.includes('CLAIM UNDER REVIEW'))
-      assert.ok(rechecked.includes('CITED SPANS') && !rechecked.includes(quoted(report)))
-    })
-
-  for (const [kind, report] of SENT_BACK)
-    test(`CLEAN ${kind} (${JSON.stringify(report)}): the re-check withholds on any other finding, with no second send-back`, async t => {
-      for (const [again, reason, checks] of [
-        [NOT_ESTABLISHED, 'span_claim_not_established', 2],
-        [CONTRADICTED, 'span_claim_mismatch', 2],
-        [SELF_INCONSISTENT, 'span_claim_mismatch', 2],
-        // The check's own two retries, still nothing to the reviewer.
-        [UNKNOWN_VERDICT, 'span_claim_decode_failed', 4],
-      ] as const) {
-        const rest = Array.from({ length: checks - 1 }, () => checked(again))
-        const r = await reviewed(t, [
-          ...[submits(FIRST), checked(report), submits(CORRECTED), ...rest],
-          ...[submits(FIRST), checked(CONSISTENT)],
-        ])
-        const got = [r.outcomes, r.persisted, r.sentBack, r.retried, r.bodies.length]
-        assert.deepEqual(got, [{ [`abstain.${reason}`]: 1 }, 0, 1, 0, 2 + checks], reason)
-        const finding = decoded(again)
-        assert.ok(finding.kind !== 'consistent')
-        assert.deepEqual(
-          r.abstained,
-          [[reason, finding.detail]],
-          'the lead keeps the exact finding',
-        )
-      }
-    })
-
-  test('decode_failed: at most two more check calls, never the reviewer', async t => {
-    const kept = await reviewed(t, [
-      ...[submits(FIRST), checked(UNKNOWN_VERDICT), checked(CONSISTENT)],
-    ])
-    assert.deepEqual([kept.outcomes, kept.sentBack, kept.bodies.length], [{ judged: 1 }, 0, 3])
-    const lost = await reviewed(t, [
-      ...[submits(FIRST), checked(UNKNOWN_VERDICT), checked(UNKNOWN_VERDICT)],
-      checked(UNKNOWN_VERDICT),
-      ...[checked(CONSISTENT), submits(CORRECTED), checked(CONSISTENT)],
-    ])
-    const { checks, sentBack } = allowedBy('decode_failed')
-    assert.deepEqual(
-      [lost.outcomes, lost.persisted, lost.sentBack, lost.retried, lost.bodies.length],
-      [{ 'abstain.span_claim_decode_failed': 1 }, 0, sentBack, 0, 1 + checks],
-    )
-  })
-})
-
-test('CLEAN: nothing a conversation submits after a refuted conviction replaces it', async t => {
-  for (const kind of ['contradicted', 'not_established'] as const)
-    for (const later of [LATER, ACQUITS]) {
-      const reason = kind === 'contradicted' ? 'span_claim_mismatch' : 'span_claim_not_established'
-      const s = await closeScan(t)
-      s.seal(stripped())
-      const session = s.open()
-      let conversations = 0
-      let checks = 0
-      // A port that keeps going although the conversation may end.
-      const argue = async (
-        _brief: unknown,
-        _signal: AbortSignal,
-        correctionOf?: VerdictCorrection,
-      ): Promise<AttorneyInvocation> => {
-        conversations += 1
-        assert.ok(correctionOf !== undefined && FIRST.kind === 'submitted')
-        const correction = await correctionOf(FIRST.args)
-        assert.ok(correction?.includes(`rejected (${reason})`))
-        assert.ok(CORRECTED.kind === 'submitted')
-        assert.equal(await correctionOf(CORRECTED.args), null, 'never sent back twice')
-        assert.ok(later.kind === 'submitted')
-        assert.equal(await correctionOf(later.args), null)
-        return later
-      }
-      const spanClaims: AttorneyPort['spanClaims'] = {
-        verify: async () => {
-          checks += 1
-          return checks <= allowedBy(kind).checks ? { kind, detail: 'why' } : { kind: 'consistent' }
-        },
-      }
-      await close(s, scripted(argue, spanClaims), { session })
-      const r = endOf(s, session.graph.trace as { get(name: string): number })
-      assert.deepEqual([r.outcomes, r.persisted], [{ [`abstain.${reason}`]: 1 }, 0])
-      const allowed = allowedBy(kind)
-      assert.deepEqual([conversations, checks, r.sentBack], [1, allowed.checks, allowed.sentBack])
-    }
-})
-
-describe('3. every recorded exchange names the fork it ran on', () => {
+describe('2. every recorded exchange names the fork it ran on', () => {
   const FORK_ID = 'member-lab-fork-7'
   const fork = (forkId: string): StateUniverse => ({ kind: 'fork', forkId })
   const LIVE: StateUniverse = { kind: 'canonical' }
@@ -401,16 +176,8 @@ describe('3. every recorded exchange names the fork it ran on', () => {
     assert.equal([...labels].filter(l => l.startsWith('fork_')).length, 2, 'two forks, two labels')
     assert.equal(labels.has('live_target'), probe.timeline.length > 2)
 
-    const message = spanClaimPromptOf(
-      {
-        ...{ review: { kind: 'sealed_effect', probe }, citedSpans: [] },
-        ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
-        ...{ executedBranchData: 'tenant_private_or_state_change' },
-        ...{ executedBranchPolicy: 'restricted_or_bypassed' },
-        ...{ restrictionBasis: 'same_entity_read_restricted' },
-        ...{ requirementBasis: 'executable_production_code', effectDataClass: 'metadata' },
-        readImpact: 'settled_by_wire',
-      },
+    const message = policyDisclaimerPromptOf(
+      disclaimerInputOf({ review: { kind: 'sealed_effect', probe } }),
       'standard',
     ).user
     // The top-level probe and every step carry one.
@@ -440,11 +207,9 @@ describe('3. every recorded exchange names the fork it ran on', () => {
     )
   })
 
-  test('the check is told how to read a fork, and when a claim is only not established', () => {
+  test('the check is told how to read a fork', () => {
     const flat = (text: string): string => text.replace(/\s+/g, ' ')
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    const prompt = flat(POLICY_DISCLAIMER_SYSTEM_PROMPT)
     assert.ok(prompt.includes('Exchanges on different forks are separate'))
-    assert.ok(prompt.includes('Report not_established, never contradicted, when nothing refutes'))
-    assert.ok(prompt.includes('any contradiction makes the verdict contradicted'))
   })
 })

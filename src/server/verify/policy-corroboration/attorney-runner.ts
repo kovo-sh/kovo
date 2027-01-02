@@ -12,8 +12,8 @@
  *   3. hands the brief to ONE attorney conversation, and to at most one more, fresh and isolated, under one narrow
  *      rule: the first ended `label_insufficient_evidence` although it cited both an `unguarded_path` and a
  *      `restriction`, even after it was asked once, in the conversation, which fact is missing (`insufficient-
- *      evidence-followup.ts`). No other end earns either: not an acquittal, not an uncited `INSUFFICIENT_EVIDENCE`,
- *      and no conversation whose conviction the span-claim check withheld for good. The second runs the whole of steps 4
+ *      evidence-followup.ts`). No other end earns either: not an acquittal, nor an uncited `INSUFFICIENT_EVIDENCE`.
+ *      The second runs the whole of steps 4
  *      and 5; what it answers settles the case, and when it answers nothing the first answer stands. The caller sizes
  *      `lanes` to the cases it can pay for, and the live provider's health paces how many are open within it
  *      (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists; the pass ends at the caller's `signal`
@@ -28,14 +28,9 @@
  *      ran takes that answer as its first review (`first-review.ts`);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
- *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
- *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
- *      a claim the evidence contradicts (any report that lists a contradiction, whatever its verdict) or does not establish
- *      goes back once, word for word, into the still open conversation, and the whole check runs again
- *      on the corrected call; a second such finding abstains (`span_claim_mismatch`, `span_claim_not_established`). An
- *      unreadable report is asked of the check again, never of the reviewer (`span_claim_decode_failed`). The mint
- *      requires its finding, so no conviction settles unchecked. An acquittal that rests on the repository's own policy
- *      text passes the same seam first (`policy-disclaimer-claim.ts`).
+ *   5. settles a conviction on that evidence and the sealed wire alone: no second model is asked about it. An acquittal that
+ *      rests on the repository's own policy text or answers for an observed increase in access passes the port's fresh-context
+ *      check first (`span-claim-check.ts`, `policy-disclaimer-claim.ts`, `privilege-ceiling-check.ts`).
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
@@ -195,16 +190,16 @@ export function checkSubmitVerdictCall(
 
 /**
  * Asked once a conversation has a decodable verdict and before it ends: the text that sends the verdict back into the same
- * conversation, or `null` when the conversation may end with it. A conversation sends back at most one conviction with a
- * contradicted or unestablished claim and one well-cited `INSUFFICIENT_EVIDENCE`.
+ * conversation, or `null` when the conversation may end with it. A conversation sends back at most one well-cited
+ * `INSUFFICIENT_EVIDENCE`, and an acquittal whose policy text or ceiling does not hold.
  */
 export type VerdictCorrection = (args: unknown) => Promise<string | null>
 
 /**
  * The injected attorney: every `argue` call is one fresh, isolated conversation. One that ends without asking `correctionOf`
  * is checked all the same after it ended, and then nothing is sent back. `spanClaims` is the fresh-context
- * check every would-be conviction passes (an offline replay injects its own explicit one). `exchangeRead` is told of each omitted
- * exchange the conversation reads, before the verdict that may rest on it.
+ * check an acquittal on policy text or a ceiling passes (an offline replay injects its own explicit one).
+ * `exchangeRead` is told of each omitted exchange the conversation reads, before the verdict that may rest on it.
  */
 export interface AttorneyPort {
   readonly argue: (
@@ -306,10 +301,8 @@ export interface Tier2JudgedSummary {
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
-  /** What the fresh-context span-claim check reported on would-be convictions and on the policy text or ceiling an acquittal rests on. */
+  /** What the fresh-context span-claim check reported on the policy text or ceiling an acquittal rests on. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
-  /** Convictions with a contradicted or unestablished claim that went back to their reviewer (at most one per review). */
-  readonly spanClaimsSentBack: number
   /** Well-cited `INSUFFICIENT_EVIDENCE` verdicts asked which fact is missing (at most one per conversation). */
   readonly insufficientClarified: number
   /** Reviews that opened their one fresh conversation because the first still ended there. */
@@ -343,7 +336,7 @@ export type BriefedCase = ReviewPacket & {
   readonly brief: AttorneyBrief
   /** The intake decision behind the case. */
   readonly entry: Extract<ReviewIntake, { readonly kind: 'review' }>
-  /** What the span-claim check compares a conviction with (never part of the brief itself). */
+  /** What the span-claim check of an acquittal reads the probe from (never part of the brief itself). */
   readonly review: SpanClaimReview
   readonly lead: StoredVerificationLead
   readonly route: CaseRoute
@@ -571,13 +564,11 @@ export async function runTier2JudgedPass(
     signal: pass.signal,
   })
   const checked: SpanClaimOutcome[] = []
-  let spanClaimsSentBack = 0
   let insufficientClarified = 0
   let insufficientRetried = 0
   let siblingReopened = 0
   const tally: ReviewTally = {
     checked: outcome => void checked.push(outcome),
-    sentBack: () => void (spanClaimsSentBack += 1),
     clarified: () => void (insufficientClarified += 1),
     retried: () => void (insufficientRetried += 1),
   }
@@ -748,7 +739,6 @@ export async function runTier2JudgedPass(
       not_established: claimsOf('not_established'),
       decode_failed: claimsOf('decode_failed'),
     },
-    spanClaimsSentBack,
     insufficientClarified,
     insufficientRetried,
     siblingReopened,

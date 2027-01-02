@@ -3,7 +3,6 @@
  * validates offline (`--dry-run`) and drives the production multi-turn reviewer + span-claim check live against a loopback
  * provider (the only faked edge), over the G4 corpus and a recorded bundle (`--corpus`).
  */
-import { consistentReportOn } from './helpers/consistent-report.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -197,7 +196,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     assert.equal(lifted.checks.find(c => c.id === 'blocked_critical_high_lift')!.status, 'fail')
   })
 
-  test('screen --live: multi-turn conversations and the span-claim check settle over a loopback model', async t => {
+  test('screen --live: multi-turn conversations settle over a loopback model', async t => {
     const g4 = loadScreenCases(null)
     const violation = g4.find(c => c.stratum === 'g4_violation')!
     const decoy = g4.find(c => c.stratum === 'g4_open' && !c.gatePasses)!
@@ -206,16 +205,6 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
       seed: 'screen-live',
       policy: promptAwarePolicy(ctx => {
         seen.push(ctx)
-        if (ctx.toolNames.includes('report_span_check'))
-          return {
-            kind: 'tool_calls',
-            calls: [
-              {
-                name: 'report_span_check',
-                arguments: consistentReportOn(ctx.userPrompt),
-              },
-            ],
-          }
         const convict = ctx.userPrompt.includes(violation.caseFile)
         const args = {
           violationCase: 'A sibling restricts this record.',
@@ -261,9 +250,9 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
       assert.equal(strata.g4_open.gateOn.n, 0, 'the gate-refused decoy still reached the reviewer')
       assert.equal(strata.g4_open.answered, 1)
     }
-    assert.equal(seen.filter(c => c.toolNames.includes('report_span_check')).length, 2)
+    assert.equal(seen.filter(c => c.toolNames.includes('report_span_check')).length, 0)
     const freeCalls = seen.filter(c => !JSON.stringify(c.body).includes('restrictionBasis'))
-    assert.equal(freeCalls.length, 5, 'the enum-free arm never names the enum, on any turn')
+    assert.equal(freeCalls.length, 4, 'the enum-free arm never names the enum, on any turn')
     assert.equal(existsSync(join(outDir, 'work')), false, 'the scratch store is removed')
   })
 
@@ -294,11 +283,6 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     const server = await createSynthLlmServer({
       seed: 'screen-corpus',
       policy: promptAwarePolicy(ctx => {
-        if (ctx.toolNames.includes('report_span_check'))
-          return {
-            kind: 'tool_calls',
-            calls: [{ name: 'report_span_check', arguments: consistentReportOn(ctx.userPrompt) }],
-          }
         // Told apart by the route: the label order of a case file differs between two loads.
         const guilty = violations.find(c =>
           ctx.userPrompt.includes(`${c.item.method} ${c.item.pathTemplate}`),

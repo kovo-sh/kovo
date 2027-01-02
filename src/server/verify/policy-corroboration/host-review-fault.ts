@@ -5,7 +5,7 @@
  */
 export type HostReviewFault = {
   readonly kind: 'host_fault'
-  /** The step that threw: the attorney's conversation, or the span-claim check of its conviction. */
+  /** The step that threw: the attorney's conversation, or the span-claim check of its acquittal. */
   readonly stage: 'attorney' | 'span_claim'
   readonly detail: string
 }

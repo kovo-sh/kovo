@@ -25,7 +25,6 @@ import {
   verifyCitedSpans,
   type SpanVerification,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { secondAnswerOf } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
 import { exclusionDetailOf } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -127,17 +126,6 @@ const convicts = (restrictionLine: number, over: Record<string, unknown> = {}) =
     ...over,
   })
 }
-const CONSISTENT = call(SPAN_CLAIM_TOOL_NAME, { verdict: 'consistent', contradictions: [] })
-const CONTRADICTED = call(SPAN_CLAIM_TOOL_NAME, {
-  verdict: 'contradicted',
-  contradictions: [
-    {
-      claim: 'View finds any record.',
-      opposingQuote: 'find(req.params.id)',
-      line: 'src/keys.js:1',
-    },
-  ],
-})
 const ITEM = { primaryEntity: 'Item' }
 const HELD = 'rejected (entity_unnamed)'
 
@@ -167,25 +155,25 @@ describe('2. a conviction is held to the entity it states', () => {
   const DROPPED = { outcomes: { 'abstain.entity_unnamed': 1 }, persisted: 0 }
 
   test('TP: a scope on another read of the same entity is judged with no question', async t => {
-    const { bodies, end } = await reviewed(t, [convicts(3, ITEM), CONSISTENT])
-    assert.deepEqual(end, { ...JUDGED, requests: 2 })
+    const { bodies, end } = await reviewed(t, [convicts(3, ITEM)])
+    assert.deepEqual(end, { ...JUDGED, requests: 1 })
     assert.ok(!bodies.join('').includes(HELD))
   })
 
   test('TP: the one correction cites the scope of that entity, and is judged', async t => {
-    const { bodies, end } = await reviewed(t, [convicts(2, ITEM), convicts(3, ITEM), CONSISTENT])
-    assert.deepEqual(end, { ...JUDGED, requests: 3 })
+    const { bodies, end } = await reviewed(t, [convicts(2, ITEM), convicts(3, ITEM)])
+    assert.deepEqual(end, { ...JUDGED, requests: 2 })
     assert.ok(bodies[1]!.includes(HELD))
   })
 
   test('TP: a conviction that states no entity is not checked for one', async t => {
-    const { end } = await reviewed(t, [convicts(3), CONSISTENT])
-    assert.deepEqual(end, { ...JUDGED, requests: 2 })
+    const { end } = await reviewed(t, [convicts(3)])
+    assert.deepEqual(end, { ...JUDGED, requests: 1 })
   })
 
   test('CLEAN: the scope of another entity is sent back once, then dropped; a comment names nothing', async t => {
     const again = convicts(2, { ...ITEM, violationCase: 'View finds any item at all.' })
-    const { bodies, end, events } = await reviewed(t, [convicts(2, ITEM), again, CONSISTENT])
+    const { bodies, end, events } = await reviewed(t, [convicts(2, ITEM), again])
     assert.deepEqual(end, { ...DROPPED, requests: 2 })
     assert.ok(bodies[1]!.includes(HELD))
     const abstained = events.find(e => e.detail['reason'] === 'entity_unnamed')
@@ -193,28 +181,15 @@ describe('2. a conviction is held to the entity it states', () => {
   })
 
   test('CLEAN: leaving the entity out of the correction takes nothing back', async t => {
-    const { end } = await reviewed(t, [convicts(2, ITEM), convicts(2), CONSISTENT])
+    const { end } = await reviewed(t, [convicts(2, ITEM), convicts(2)])
     assert.deepEqual(end, { ...DROPPED, requests: 2 })
   })
 
   test('TP: a corrected citation is judged on its own when the correction leaves the entity out', async t => {
-    const { bodies, end } = await reviewed(t, [convicts(2, ITEM), convicts(3), CONSISTENT])
-    assert.deepEqual(end, { ...JUDGED, requests: 3 })
+    const { bodies, end } = await reviewed(t, [convicts(2, ITEM), convicts(3)])
+    assert.deepEqual(end, { ...JUDGED, requests: 2 })
     assert.ok(bodies[1]!.includes(HELD))
   })
-
-  for (const [name, line, settles, requests] of [
-    ['TP: a later conviction without the entity settles on its own citations', 3, JUDGED, 5],
-    ['CLEAN: a later conviction without the entity is still held to it', 2, DROPPED, 4],
-  ] as const)
-    test(name, async t => {
-      const last = convicts(line, { violationCase: 'View applies no team filter to the record.' })
-      const { bodies, end } = await reviewed(t, [
-        ...[convicts(2, ITEM), convicts(3, ITEM), CONTRADICTED, last, CONSISTENT],
-      ])
-      assert.deepEqual(end, { ...settles, requests })
-      assert.ok(bodies[1]!.includes(HELD))
-    })
 
   test('a second review that ends there leaves a first conviction standing', () => {
     const second = {

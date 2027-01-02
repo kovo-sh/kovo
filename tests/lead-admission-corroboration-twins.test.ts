@@ -8,6 +8,7 @@
  *   old stores    the source-evidence table widens without losing a row.
  * The two reviews of an untyped claim are pinned in `tsfn-review-question-adt.test.ts` and the board intake tests.
  */
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,7 +25,7 @@ import {
   MASKED_SOURCE_MARK,
   STRING_LITERAL_MARK,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { spanClaimPromptOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { policyDisclaimerPromptOf } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {
@@ -33,7 +34,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import { BARE_PROBE, NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const ORIGIN = 'http://app-a.test'
 const ITEM = '/api/items/7'
@@ -387,20 +388,12 @@ describe('triple-quoted strings', () => {
 
   test('the claim check is told how to read a tagged line, and only then', () => {
     const message = (text: string) =>
-      spanClaimPromptOf(
-        {
-          review: { kind: 'sealed_effect', probe: BARE_PROBE },
-          ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          restrictionBasis: 'same_entity_read_restricted',
-          requirementBasis: 'executable_production_code',
-          effectDataClass: 'metadata',
-          readImpact: 'settled_by_wire',
+      policyDisclaimerPromptOf(
+        disclaimerInputOf({
           citedSpans: [
             { path: 'app/db.py', startLine: 1, endLine: 1, role: 'unguarded_path', text },
           ],
-        },
+        }),
         'standard',
       ).user
     const tagged = shown('run("""SELECT %s""", (q,))').join('\n')

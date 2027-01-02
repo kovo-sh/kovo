@@ -6,6 +6,10 @@
  *   4. an exchange on another fork is marked an isolated database.
  * Whether the live model applies the prompt rules is a live property, not measured here.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  POLICY_DISCLAIMER_TOOLS,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -20,9 +24,7 @@ import type { StateUniverse } from '../src/server/verify/policy-corroboration/fo
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   decodeSpanClaimReport,
-  SPAN_CLAIM_TOOL,
   spanClaimProbeOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   settleTier2Assessment,
@@ -268,8 +270,8 @@ describe('1. whether the written record was the actor own', () => {
           },
         },
         checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),
-        // A conviction on the actor's own record names its defect (`own-record-defect.ts`); no other one is read for it.
-        spanClaim: { kind: 'consistent', citedDefectQuote: '!isAdmin(user)' },
+        // A conviction on the actor's own record names its defect (`own-record-defect.ts`): the reply's `citedDefectClass`.
+        spanClaim: { kind: 'not_asked', detail: 'convicted' },
       },
     })
     return settled.tier === 'judged' ? 'judged' : settled.reason
@@ -489,7 +491,7 @@ describe('3. one report union tagged by its verdict', () => {
   const entry = { claim: 'c', opposingQuote: 'q', line: 'src/a.ts:3' }
 
   test('only the contradicted variant can list contradictions, and it lists at least one', () => {
-    const { anyOf, ...root } = SPAN_CLAIM_TOOL.parameters
+    const { anyOf, ...root } = POLICY_DISCLAIMER_TOOLS[0].parameters
     assert.deepEqual(root, {
       ...{ type: 'object', required: ['verdict'] },
       properties: {
@@ -505,7 +507,7 @@ describe('3. one report union tagged by its verdict', () => {
       additionalProperties: false,
     })
     assert.deepEqual(shapes, [
-      closedOn('consistent'),
+      closedOn('consistent', 'disclaimedBoundaryQuote'),
       closedOn('contradicted', 'contradictions'),
       closedOn('not_established', 'unestablished'),
     ])
@@ -564,7 +566,7 @@ describe('4. another fork is an isolated database', () => {
   })
 
   test('the check is told never to cite it against the proved fork', () => {
-    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    const prompt = flat(POLICY_DISCLAIMER_SYSTEM_PROMPT)
     for (const rule of [
       'Every other fork is an isolated database universe',
       'NEVER cite an exchange of an isolated database as contradicting what the probe',
@@ -574,7 +576,7 @@ describe('4. another fork is an isolated database', () => {
   })
 })
 
-test('5. a violation explains why the restriction denies this actor, and the check tests it', () => {
+test('5. a violation explains why the restriction denies this actor', () => {
   const standard = flat(defenseAttorneySystemPromptOf())
   assert.ok(standard.includes('violationCase also states why that restriction denies THIS actor'))
   const { parameters } = submitVerdictTool({
@@ -587,8 +589,4 @@ test('5. a violation explains why the restriction denies this actor, and the che
     ...WRITE_PREMISE,
   })
   assert.ok(JSON.stringify(parameters).includes("why that restriction denies this actor's role"))
-  const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)
-  assert.ok(
-    check.includes("denies this actor's role, and the cited lines of that restriction admit"),
-  )
 })

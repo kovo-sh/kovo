@@ -58,6 +58,7 @@ import {
   type ReviewPremise,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
+import { DISCLAIMED, DISCLAIMS, disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import {
   NOTHING_READ,
   BARE_PROBE,
@@ -79,22 +80,15 @@ const paged = (text: string): SpanClaimProbe => ({
   hostMints: [MINT],
 })
 
-const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput => ({
-  review: { kind: 'sealed_effect', probe },
-  violationCase: `The reply holds ${CITED}, a record of the other tenant.`,
-  steelmanDefense: 'The report may be shared.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  kind: 'conviction',
-  effectDataClass: 'metadata',
-  readImpact: 'settled_by_wire',
-  citedSpans: [
-    { path: 'src/a.js', startLine: 3, endLine: 3, role: 'unguarded_path', text: 'return rows\n' },
-  ],
-})
+const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput =>
+  disclaimerInputOf({
+    review: { kind: 'sealed_effect', probe },
+    violationCase: `The reply holds ${CITED}, a record of the other tenant.`,
+    steelmanDefense: 'The report may be shared.',
+    citedSpans: [
+      { path: 'src/a.js', startLine: 3, endLine: 3, role: 'unguarded_path', text: 'return rows\n' },
+    ],
+  })
 
 interface ShownCut {
   readonly kind: 'cut'
@@ -376,8 +370,6 @@ describe('3. the offered bases follow the premise', () => {
 })
 
 type Scripted = readonly [finish: 'length' | 'tool_calls', report: object | string | null]
-const CONSISTENT = { verdict: 'consistent' }
-const CONSISTENT_FINDING = { kind: 'consistent' }
 const CUT = '{"verdict": "consis'
 
 /** The production check over a scripted model edge. */
@@ -426,7 +418,7 @@ describe('4. a report that settles nothing', () => {
       const { finding, prompts } = await checked(
         paged(PAGE),
         ['tool_calls', report],
-        ['tool_calls', CONSISTENT],
+        ['tool_calls', DISCLAIMS],
       )
       assert.deepEqual([finding.kind, prompts.length], ['consistent', 2])
       assert.match(prompts[1]!.user, /REPLY FORMAT/)
@@ -436,15 +428,15 @@ describe('4. a report that settles nothing', () => {
   for (const [name, cut] of [
     ['no report', null],
     ['half a report', CUT],
-    ['a consistent report', CONSISTENT],
+    ['a consistent report', DISCLAIMS],
   ] as const)
     test(`TP: ${name} at the output ceiling is re-asked on a shorter probe`, async () => {
       const { finding, prompts } = await checked(
         paged(PAGE),
         ['length', cut],
-        ['tool_calls', CONSISTENT],
+        ['tool_calls', DISCLAIMS],
       )
-      assert.deepEqual(finding, CONSISTENT_FINDING)
+      assert.deepEqual(finding, DISCLAIMED)
       const [first, second] = prompts as [FactCheckPrompt, FactCheckPrompt]
       assert.equal(prompts.length, 2)
       assert.ok(second.user.length < first.user.length)
@@ -463,7 +455,7 @@ describe('4. a report that settles nothing', () => {
       paged(PAGE),
       ['length', null],
       ['length', null],
-      ['tool_calls', CONSISTENT],
+      ['tool_calls', DISCLAIMS],
     )
     assert.equal(twice.prompts.length, 2)
     assert.ok(twice.finding.kind === 'decode_failed')

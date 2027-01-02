@@ -1,9 +1,14 @@
 /**
  * A host error of a review (a thrown sandbox, provider or budget fault) settles `faulted.lead_fault`, never an abstain the
- * model gave; and the span-claim check always reads the probe its review rests on.
+ * model gave; a conviction never asks the span-claim check, and what that check reads always holds the probe. Its own fault is
+ * `1-span-claim-probe-size-and-fault.test.ts`.
  */
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
+import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,12 +24,12 @@ import {
 import { hostReviewFaultOf } from '../src/server/verify/policy-corroboration/host-review-fault.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimPromptOf,
-  type ConvictionClaims,
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import {
+  spanClaimProbeOf,
   type SpanClaimCheckInput,
-  type SpanClaimFinding,
-  type SpanClaimProbe,
   type SpanClaimReview,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -63,8 +68,6 @@ const submits: AttorneyPort['argue'] = async () => ({ kind: 'submitted', args: C
 /** One production pass over that case: its summary, what the span-claim check read, and the persisted verdicts. */
 async function passOf(
   argue: AttorneyPort['argue'],
-  verify: (input: SpanClaimCheckInput) => Promise<SpanClaimFinding> = async input =>
-    scriptedConsistentOf(input),
   signal: AbortSignal = new AbortController().signal,
   patch: Partial<Pick<Tier2JudgedPass, 'snapshotOf'>> = {},
 ) {
@@ -87,7 +90,7 @@ async function passOf(
       spanClaims: {
         verify: input => {
           checked.push(input)
-          return verify(input)
+          return SCRIPTED_SPAN_CLAIMS.verify(input, signal, UNWATCHED_FACT_CHECK)
         },
       },
     },
@@ -103,50 +106,33 @@ const throws = async (): Promise<never> => {
 }
 
 describe('HostReviewFault', () => {
-  test('a thrown conversation or claim check is a lead fault, never an abstain', async () => {
-    for (const [stage, run] of [
-      ['attorney', () => passOf(throws)],
-      ['span_claim', () => passOf(submits, throws)],
-    ] as const) {
-      const { summary, persisted, abstained } = await run()
-      assert.deepEqual(summary.outcomes, { 'faulted.lead_fault': 1 }, stage)
-      assert.equal(summary.faulted, 1)
-      assert.deepEqual(summary.hostFaults, [
-        { kind: 'host_fault', stage, detail: 'run budget exhausted' },
-      ])
-      assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
-      assert.deepEqual(summary.spanClaims, {
-        ...{ consistent: 0, contradicted: 0 },
-        ...{ not_established: 0, decode_failed: 0 },
-      })
-    }
+  test('a thrown conversation is a lead fault, never an abstain', async () => {
+    const { summary, persisted, abstained } = await passOf(throws)
+    assert.deepEqual(summary.outcomes, { 'faulted.lead_fault': 1 })
+    assert.equal(summary.faulted, 1)
+    assert.deepEqual(summary.hostFaults, [
+      { kind: 'host_fault', stage: 'attorney', detail: 'run budget exhausted' },
+    ])
+    assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
+    assert.deepEqual(summary.spanClaims, {
+      ...{ consistent: 0, contradicted: 0 },
+      ...{ not_established: 0, decode_failed: 0 },
+    })
   })
 
-  test('a model that gives no verdict or no usable report still abstains', async () => {
-    const silent = await passOf(async () => ({ kind: 'no_verdict', detail: 'ended' }))
-    const unread = await passOf(submits, async () => ({
-      kind: 'decode_failed',
-      detail: 'no report',
+  test('a model that gives no verdict still abstains', async () => {
+    const { summary, persisted } = await passOf(async () => ({
+      kind: 'no_verdict',
+      detail: 'ended',
     }))
-    for (const [{ summary, persisted }, reason] of [
-      [silent, 'attorney_failed'],
-      [unread, 'span_claim_decode_failed'],
-    ] as const) {
-      assert.deepEqual(summary.outcomes, { [`abstain.${reason}`]: 1 })
-      assert.deepEqual([summary.faulted, summary.hostFaults, persisted], [0, [], []])
-    }
+    assert.deepEqual(summary.outcomes, { 'abstain.attorney_failed': 1 })
+    assert.deepEqual([summary.faulted, summary.hostFaults, persisted], [0, [], []])
   })
 
-  test('a consistent conviction is judged; a contradicted one never is', async () => {
+  test('a conviction is judged without a check', async () => {
     const convicted = await passOf(submits)
     assert.deepEqual(convicted.persisted, ['judged'], JSON.stringify(convicted.summary.outcomes))
-    assert.equal(convicted.summary.faulted, 0)
-    const refuted = await passOf(submits, async () => ({
-      kind: 'contradicted',
-      detail: 'd',
-    }))
-    assert.deepEqual(refuted.summary.outcomes, { 'abstain.span_claim_mismatch': 1 })
-    assert.deepEqual(refuted.persisted, [])
+    assert.deepEqual([convicted.summary.faulted, convicted.checked], [0, []])
   })
 
   test('a fault the attorney port reports itself settles the same way', async () => {
@@ -157,32 +143,27 @@ describe('HostReviewFault', () => {
 
   test('a conversation the wall cut is unsettled, not a fault', async () => {
     const wall = new AbortController()
-    const cut = await passOf(
-      async () => {
-        wall.abort(new Error('wall'))
-        throw new Error('aborted')
-      },
-      undefined,
-      wall.signal,
-    )
+    const cut = await passOf(async () => {
+      wall.abort(new Error('wall'))
+      throw new Error('aborted')
+    }, wall.signal)
     assert.deepEqual(cut.summary.outcomes, { 'unsettled.wall_exhausted': 1 })
     assert.deepEqual([cut.summary.faulted, cut.summary.hostFaults], [0, []])
   })
 })
 
 describe('the probe of a span-claim check', () => {
-  const messagesOf = (input: ConvictionClaims) => ({
-    system: SPAN_CLAIM_SYSTEM_PROMPT,
-    user: spanClaimPromptOf(input, 'standard').user,
-  })
-
-  test('a review over recorded exchanges always carries its probe, and reads how to use it', async () => {
-    const [input] = (await passOf(submits)).checked
-    assert.ok(input?.kind === 'conviction' && input.review.kind === 'sealed_effect')
-    assert.equal(input.review.probe.status, 200)
-    const { system, user } = messagesOf(input)
-    assert.match(system, /PROBE: the recorded HTTP exchange under review/)
-    assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
+  test('a review over recorded exchanges always carries its probe, and reads how to use it', () => {
+    const doc = defenseCaseDocOf({
+      lead: { method: item.method, pathTemplate: item.pathTemplate },
+      ...{ snapshot: live, secrets: [], observedDenials: [] },
+      draw: hostDrawOf({ kind: 'seeded', seed: 7 }),
+    })
+    const probe = spanClaimProbeOf(doc)
+    assert.equal(probe?.status, 200)
+    const input = disclaimerInputOf({ review: { kind: 'sealed_effect', probe } })
+    const { user } = policyDisclaimerPromptOf(input, 'standard')
+    assert.match(POLICY_DISCLAIMER_SYSTEM_PROMPT, /PROBE: the recorded HTTP exchange under review/)
     const {
       hostMints: _own,
       credentialSignIn,
@@ -190,16 +171,15 @@ describe('the probe of a span-claim check', () => {
       gatedCredential,
       authorityGain,
       ...shown
-    } = input.review.probe
+    } = probe
     for (const unrecorded of [credentialSignIn, mintedCredential, gatedCredential, authorityGain])
       assert.equal(unrecorded, 'none')
     assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(shown, null, 2)}`))
-    assert.match(system, /literally contradicted by the CITED SPANS or the PROBE:\n/)
   })
 
   test('a recorded case whose capsule holds no probe exchange is never argued', async () => {
     const facts = live.facts.filter(f => f.exchangeId !== live.claims.probe)
-    const run = await passOf(submits, undefined, undefined, {
+    const run = await passOf(submits, undefined, {
       snapshotOf: () => ({ ...live, facts }),
     })
     assert.deepEqual([run.summary.argued, run.checked, run.persisted], [0, [], []])

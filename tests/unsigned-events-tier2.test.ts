@@ -7,6 +7,11 @@
  *   TWIN      a route open by design whose effect looks the same on the wire (a contact form, a mailed code) is admitted
  *             with neutral facts alone, for the reviewer to acquit from source; without such an effect it is dropped.
  */
+import {
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test, type TestContext } from 'node:test'
@@ -26,9 +31,7 @@ import {
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimProbeOf,
-  spanClaimPromptOf,
   type SpanClaimSpan,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type {
@@ -412,7 +415,7 @@ describe('what is no change made by an anonymous write', () => {
   })
 })
 
-describe('the check of a conviction’s claims', { concurrency: true }, () => {
+describe('what the span-claim check is shown', { concurrency: true }, () => {
   const FIXTURES = new URL('./fixtures/service-event-pairs/', import.meta.url)
   /** The committed lines of `path` from the one that holds `first` to the next one that holds `last`. */
   const spanOf = (
@@ -464,20 +467,13 @@ describe('the check of a conviction’s claims', { concurrency: true }, () => {
       assert.equal(slotOf(probe.anonymousWrite.probe), 'probe')
       for (const { exchangeId } of [before, after]) assert.ok(slotOf(exchangeId), exchangeId)
 
-      const message = spanClaimPromptOf(
-        {
+      const message = policyDisclaimerPromptOf(
+        disclaimerInputOf({
           review: { kind: 'sealed_effect', probe },
           violationCase: 'The handler applies the event without checking who sent it.',
           steelmanDefense: 'The route may be meant for anyone.',
-          platformGlobalAuthority: 'none',
-          executedBranchData: 'tenant_private_or_state_change',
-          executedBranchPolicy: 'restricted_or_bypassed',
-          restrictionBasis: 'same_entity_same_operation_restricted',
-          requirementBasis: 'executable_production_code',
-          effectDataClass: 'metadata',
-          readImpact: 'settled_by_wire',
           citedSpans: [spanOf('unguarded_path', handler), spanOf('restriction', guard)],
-        },
+        }),
         'standard',
       ).user
       const order = [
@@ -496,41 +492,14 @@ describe('the check of a conviction’s claims', { concurrency: true }, () => {
     })
 
   const flat = (text: string): string => text.replace(/\s+/g, ' ')
-  const clause = /When anonymousWrite is not none, ([^]*?) steelmanDefense is a required/.exec(
-    flat(SPAN_CLAIM_SYSTEM_PROMPT),
-  )?.[1]
 
-  test('a guard that only reads the changed state is no contradiction', () => {
+  test('both readers are told what it is, and the reviewer which basis it states', () => {
     assert.ok(
-      flat(SPAN_CLAIM_SYSTEM_PROMPT).includes('anonymousWrite (none when the host recorded'),
+      flat(POLICY_DISCLAIMER_SYSTEM_PROMPT).includes('anonymousWrite (none when the host recorded'),
     )
-    for (const rule of [
-      'no guarded sibling write or create rule is needed',
-      'a read or access guard on that state included, establish the restriction',
-      'This is consistent: the rules above on guards that cover only reads, another entity or another kind of operation ' +
-        'do not contradict it',
-    ])
-      assert.ok(clause?.includes(rule), rule)
-    const basis =
-      'when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or, '
-    assert.ok(
-      flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(
-        `${basis}while anonymousWrite is none, every cited restriction guards a different entity, only reads`,
-      ),
-    )
-    // The reviewer is told to state the very basis the check accepts.
     const standard = /UNAUTHENTICATED WRITE\.([^]*?)STORED SCRIPT\./.exec(
       flat(defenseAttorneySystemPromptOf()),
     )?.[1]
     assert.ok(standard?.includes('(restrictionBasis same_entity_same_operation_restricted, '))
-  })
-
-  test('DECOY: a checked sender, an open route or an unrelated guard still is one', () => {
-    for (const rule of [
-      'Report contradicted when the cited handler lines check a signature, a secret, the caller',
-      'or show that anyone is meant to send the request',
-      'or when every cited restriction guards state other than what changed',
-    ])
-      assert.ok(clause?.includes(rule), rule)
   })
 })

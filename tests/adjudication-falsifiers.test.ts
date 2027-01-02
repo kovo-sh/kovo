@@ -500,14 +500,11 @@ const INTAKE = 'a'.repeat(40)
 interface Tier2Case {
   readonly reply?: reviewerReply.DefenseAttorneyReply
   readonly commitSha?: string
-  readonly spanClaim?:
-    | { readonly kind: 'consistent' }
-    | { readonly kind: 'contradicted'; readonly detail: string }
 }
 /** One direct call of the pure Tier 2 mint on a live effect. */
 function tier2Of(c: Tier2Case): string {
   const reply = c.reply ?? REPLY
-  const spanClaim = c.spanClaim ?? { kind: 'consistent' as const }
+  const spanClaim = { kind: 'not_asked' as const, detail: 'convicted' }
   const span = {
     ...CITE,
     spanId: 's',
@@ -522,7 +519,6 @@ function tier2Of(c: Tier2Case): string {
     span,
     executableText: span.text,
   }))
-  // Not a fresh literal at the call: the mint reads the span claim from `outcome`.
   const input = {
     operation: 'PATCH /api/members/:id',
     packetSha256: '',
@@ -532,12 +528,11 @@ function tier2Of(c: Tier2Case): string {
     probeResponse: { kind: 'none' as const },
     premise: WRITE_PREMISE,
     intakeCommitSha: INTAKE,
-    spanClaim,
   }
   return settleTier2Assessment(input).tier
 }
 
-test('G3 TP: a whole, consistent conviction on a live effect settles judged', () => {
+test('G3 TP: a whole conviction on a live effect settles judged', () => {
   assert.equal(tier2Of({}), 'judged')
 })
 
@@ -551,10 +546,6 @@ const UNSOUND: readonly (readonly [string, Tier2Case])[] = [
     { reply: { ...REPLY, citations: [{ ...CITE, role: 'unguarded_path' }] } },
   ],
   ['a span resolved at another commit', { commitSha: 'b'.repeat(40) }],
-  [
-    'a contradicted span claim',
-    { spanClaim: { kind: 'contradicted', detail: 'the cited line shows a guard' } },
-  ],
 ]
 for (const [name, unsound] of UNSOUND)
   lands('conviction_core', `G3: the pure Tier 2 mint abstains on ${name}`, () => {

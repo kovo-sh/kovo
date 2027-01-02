@@ -200,7 +200,7 @@ export const convictedLeadIdsOf = ({ graph, run }: Tier2JudgedSession): Readonly
 
 /**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
- * the span-claim check reported on would-be convictions, and the rows each tier persisted.
+ * the span-claim check reported on acquittals, and the rows each tier persisted.
  */
 function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { trace } = session.graph
@@ -244,7 +244,6 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.span_claim.contradicted', contradicted)
   trace.count('policy.review.span_claim.not_established', not_established)
   trace.count('policy.review.span_claim.decode_failed', decode_failed)
-  trace.count('policy.review.span_claim.sent_back', summary.spanClaimsSentBack)
   trace.count('policy.review.insufficient.clarified', summary.insufficientClarified)
   trace.count('policy.review.insufficient.retried', summary.insufficientRetried)
   trace.count('policy.review.sibling_spans.reopened', summary.siblingReopened)
@@ -735,8 +734,8 @@ export async function startTier2JudgedPass(
 
 /**
  * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling: a
- * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`), which a
- * conviction the span-claim check contradicts and a well-cited `INSUFFICIENT_EVIDENCE` each re-enter once.
+ * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`), which an
+ * acquittal whose check fails and a well-cited `INSUFFICIENT_EVIDENCE` each re-enter once.
  */
 export function bindLiveAttorney(
   input: Tier2AttorneyBindInput,

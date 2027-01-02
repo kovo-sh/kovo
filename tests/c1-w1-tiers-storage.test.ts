@@ -38,7 +38,7 @@ import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { QUOTES_RECORD, SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { NOT_ASKED, SERVED_RECORD, LIVE_EFFECT } from './helpers/review-offer.ts'
 import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -114,7 +114,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         },
         executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
       })),
-      spanClaim: QUOTES_RECORD,
+      spanClaim: NOT_ASKED,
     },
   })
   assert.equal(verdict.tier, 'judged')

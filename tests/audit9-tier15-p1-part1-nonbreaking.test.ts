@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { bothRoles, offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
@@ -44,12 +45,11 @@ import {
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  decodeSpanClaimReport,
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimPromptOf,
-  type ConvictionClaims,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { quotableTextsOf } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  policyDisclaimerPromptOf,
+} from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { decodeSpanClaimReport } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { shownCodeOf } from '../src/server/verify/policy-corroboration/span-claim-review.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
@@ -165,10 +165,9 @@ const conviction = {
 const snapshot = (): KernelInputSnapshotV1 =>
   JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
 
-/** One lead through the real judged pass: the checker's input, and how the lead settled. */
-async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, report: string) {
-  const seen: ConvictionClaims[] = []
-  const summary = await runTier2JudgedPass({
+/** One lead through the real judged pass. A conviction asks no second model. */
+async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation) {
+  return await runTier2JudgedPass({
     timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
@@ -195,13 +194,7 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     attorney: {
       argue: async () => invocation,
       spanClaims: {
-        verify: async input => {
-          assert.ok(input.kind === 'conviction')
-          seen.push(input)
-          return decodeSpanClaimReport(report, () =>
-            quotableTextsOf(input.citedSpans, spanClaimPromptOf(input, 'standard').probeJson),
-          )
-        },
+        verify: async () => assert.fail('no second check of a conviction'),
       },
     },
     liveness: LEXICAL_SPAN_LIVENESS,
@@ -209,12 +202,9 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
     secrets: [],
     signal: new AbortController().signal,
   })
-  return { summary, input: seen[0]! }
 }
 
-const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
-
-test('F14: a consistent report that names a contradiction verifies nothing', async t => {
+test('F14: a report that names a contradiction verifies nothing; a cited conviction is judged without one', async t => {
   const naming = (claim: string) => [{ claim, opposingQuote: 'req.user.role', line: 'keys.js:2' }]
   const decode = (contradictions: unknown, verdict: string): string =>
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }), () => [KEYS_JS]).kind
@@ -226,16 +216,8 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const submitted = { kind: 'submitted', args: conviction } as const
-  const mixed = JSON.stringify({
-    contradictions: naming('line 2 checks tenancy'),
-    verdict: 'consistent',
-  })
-  const { summary } = await judgedWith(repo, submitted, mixed)
-  assert.equal(summary.judged, 0)
-  const { reason, detail } = summary.abstentions[0]!.assessment
-  assert.equal(reason, 'span_claim_mismatch')
-  assert.equal(detail, 'line 2 checks tenancy -> keys.js:2: req.user.role')
-  assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
+  const summary = await judgedWith(repo, submitted)
+  assert.equal(summary.judged, 1)
 })
 
 test('F15: a verdict beside any other tool call never settles and admits nothing; a sole admission stands', async t => {
@@ -458,20 +440,19 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
     '',
   ].join('\n')
   const repo = await pinned(t, committed(dir, { 'keys.js': source }), join(dir, 'pins'))
-  const args = {
-    ...conviction,
-    citations: bothRoles({ path: 'keys.js', startLine: 2, endLine: 5 }),
-  }
-  const { summary, input } = await judgedWith(repo, { kind: 'submitted', args }, CONSISTENT)
-  assert.equal(summary.judged, 1)
-  const lines = input.citedSpans[0]!.text.split('\n')
+  const span = { path: 'keys.js', startLine: 2, endLine: 5 }
+  const [check] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [span])
+  assert.ok(check?.kind === 'verified')
+  const pass = { repo, liveness: LEXICAL_SPAN_LIVENESS }
+  const citedSpans = shownCodeOf(pass, [{ span: check.span, role: 'restriction' }])
+  const lines = citedSpans[0]!.text.split('\n')
   assert.equal(lines.length, 4, 'line numbers are preserved')
   assert.match(lines[0]!, /^ +rotate\(\) \[masked\]$/, 'a comment opened above the span is masked')
   assert.deepEqual(lines.slice(1), [`${GUARD} [masked]`, '[masked]', '}'])
-  const message = spanClaimPromptOf(input, 'standard').user
+  const message = policyDisclaimerPromptOf(disclaimerInputOf({ citedSpans }), 'standard').user
   for (const prose of ['and stop', 'approved by security', 'only owners'])
     assert.ok(!message.includes(prose), prose)
-  for (const prompt of [defenseAttorneySystemPromptOf(), SPAN_CLAIM_SYSTEM_PROMPT])
+  for (const prompt of [defenseAttorneySystemPromptOf(), POLICY_DISCLAIMER_SYSTEM_PROMPT])
     assert.equal(prompt.split(UNTRUSTED_DATA_RULE).length, 2)
 })
 

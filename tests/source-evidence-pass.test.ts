@@ -571,9 +571,9 @@ describe('Wave-0 falsification cases through the production close', () => {
       },
     })
     assert.equal(run.judged.length, 1)
-    // One conversation (two turns), one claim check; the reviewer read the pinned export, never the live checkout.
+    // One conversation (two turns), and no second check of its conviction; the reviewer read the pinned export, never the live checkout.
     assert.equal(run.reviews.length, 2)
-    assert.equal(run.spanChecks.length, 1)
+    assert.equal(run.spanChecks.length, 0)
     assert.ok(run.mounts.length > 0 && run.mounts.every(m => m.includes('intake-pins')))
     const [first, second] = run.tier2
     assert.match(second!.lastToolOutput, /keys\.rotate/)
@@ -589,15 +589,13 @@ describe('Wave-0 falsification cases through the production close', () => {
       'no check',
     ])
       assert.ok(!first!.userPrompt.includes(hidden), hidden)
-    // The claim check reads only claims and masked spans.
-    assert.ok(run.spanChecks[0]!.userPrompt.includes('=== role=restriction src/accounts.js:3-3'))
     const [started] = run.detailOf(TIER2_JUDGED_EVENT.started)
     assert.deepEqual([started!['leads'], started!['boardLeads'], started!['lanes']], [1, 2, 1])
     assert.equal(started!['maxWallMs'], resolveTier2JudgedWallMs(60_000, 1))
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(settled!['outcomes'], { judged: 1 })
     const counters = run.counters()
-    assert.equal(counters['policy.review.span_claim.consistent'], 1)
+    assert.equal(counters['policy.review.span_claim.consistent'], 0)
     assert.equal(counters['policy.review.candidates_argued'], 1)
     assert.equal(counters['policy.tier2_live_verified.persisted'], 1)
     assert.equal(counters['policy.review.excluded.unwitnessed_source_only'] ?? 0, 0)
@@ -678,7 +676,7 @@ describe('Wave-0 falsification cases through the production close', () => {
       assert.equal(run.spanChecks.length, 0)
     })
 
-  test('TN-2: a live span that does not carry the claim, and crawl serves no round sealed, persist nothing', async t => {
+  test('TN-2: an acquitted effect, and crawl serves no round sealed, persist nothing', async t => {
     const run = await closeScan(t, {
       leads: scan => {
         sealsLive(scan)
@@ -716,9 +714,7 @@ describe('Wave-0 falsification cases through the production close', () => {
         get('/api/invoices/7/audit', 'editor_a', 200)
       },
       model: {
-        tier2: () =>
-          sourceVerdict(VIOLATED, [{ path: 'src/webhooks.js', startLine: 1, endLine: 1 }]),
-        spans: () => spanReport("import { accounts } from './db.js'"),
+        tier2: () => openVerdict(),
       },
     })
     assert.equal(
@@ -732,18 +728,9 @@ describe('Wave-0 falsification cases through the production close', () => {
       1,
       'only the sealed effect is reviewed',
     )
-    // A contradiction goes back to its reviewer once; the same call repeated keeps the finding, with no second check.
-    assert.equal(run.tier2.length, 2)
-    assert.match(run.tier2[1]!.lastToolOutput, /rejected \(span_claim_mismatch\)/)
-    assert.equal(run.spanChecks.length, 1)
+    assert.deepEqual([run.tier2.length, run.spanChecks.length], [1, 0])
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
-    const outcomes = settled!['outcomes'] as Record<string, number>
-    assert.equal(outcomes['abstain.span_claim_mismatch'], 1)
-    assert.equal(
-      Object.values(outcomes).reduce((a, b) => a + b, 0),
-      1,
-    )
-    assert.equal(run.counters()['policy.review.span_claim.contradicted'], 1)
+    assert.deepEqual(settled!['outcomes'], { 'abstain.label_intentionally_open': 1 })
   })
 })
 

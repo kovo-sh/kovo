@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { buildReviewPage } from '../src/server/observability/post-loop-review-page.ts'
 import { leadRows } from '../src/server/observability/post-loop-passes.ts'
 import {
@@ -147,6 +146,17 @@ describe('3. TP: a conviction given in time is never lost to its second review',
     }
   })
 
+  test('a second conviction on a line that does not exist leaves it standing', async t => {
+    const nowhere: Cite = ['src/docs.js', 900, 901, 'restriction']
+    const run = await passOf(t, DOC, {
+      held: { route, review: (_b, nth) => (nth === 1 ? CONVICTS : convictsOn(READ, nowhere)) },
+      sibling: { route: HISTORY, review: () => acquits(AUTHZ) },
+    })
+    assert.equal(run.reviews['held'], 2)
+    assert.deepEqual(run.judged, ['held'])
+    assert.equal(decidedBy(run), 'first')
+  })
+
   test('the wall during its second review leaves it standing', async t => {
     const wall = new AbortController()
     const run = await passOf(
@@ -176,21 +186,20 @@ describe('3. TP: a conviction given in time is never lost to its second review',
       t,
       DOC,
       {
-        held: { route, review: () => CONVICTS },
+        held: {
+          route,
+          review: () => {
+            // After the first review has settled, while its sibling is still open.
+            setImmediate(() => wall.abort(new Error('run wall')))
+            return CONVICTS
+          },
+        },
         sibling: {
           route: HISTORY,
           review: () => new Promise(() => undefined),
         },
       },
-      {
-        wall,
-        spanClaims: {
-          verify: (...claim) => {
-            setImmediate(() => wall.abort(new Error('run wall')))
-            return SCRIPTED_SPAN_CLAIMS.verify(...claim)
-          },
-        },
-      },
+      { wall },
     )
     assert.deepEqual([run.reviews, run.judged], [{ held: 1, sibling: 1 }, ['held']])
     assert.equal(run.summary.wallExhausted, 1)

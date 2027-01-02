@@ -1,6 +1,6 @@
 /**
- * The live binder's fresh-context span-claim check (`span-claim-check.ts`): one short model conversation per would-be
- * Tier 2 `judged` verdict, on the reviewer's own model pool (the run's configured scan
+ * The live binder's fresh-context span-claim check (`span-claim-check.ts`): one short model conversation per
+ * acquittal that rests on policy text or a ceiling, on the reviewer's own model pool (the run's configured scan
  * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the
  * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label.
  *
@@ -9,8 +9,8 @@
  * the pass, or when the same read is asked twice: the check is then told to report, and a reply that does not is
  * `decode_failed`. A `consistent` filed beside a read did not see its result, so it is not taken.
  *
- * An acquittal that claims a policy disclaimer is asked its own question the same way (`policy-disclaimer-check.ts`), and
- * so is one of an observed increase in access, from the cited lines alone (`privilege-ceiling-check.ts`).
+ * An acquittal that claims a policy disclaimer is asked about that text (`policy-disclaimer-check.ts`), and
+ * one of an observed increase in access, about its cited lines alone (`privilege-ceiling-check.ts`).
  *
  * A reply no single report can be read from, or whose contradiction quotes neither the cited lines nor the probe
  * (`decode_failed`), settled nothing, so the same claims are asked again in a
@@ -57,12 +57,7 @@ import {
   privilegeCeilingPromptOf,
 } from '../verify/policy-corroboration/privilege-ceiling-check.ts'
 import {
-  decodeConvictionReport,
-  owedQuotesOf,
-  SPAN_CLAIM_SYSTEM_PROMPT,
   SPAN_CLAIM_TOOL_NAME,
-  spanClaimPromptOf,
-  spanClaimToolsOf,
   type SpanClaimCheckEnd,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
@@ -92,7 +87,7 @@ const toolDefsOf = (tools: SpanClaimTools): readonly SwarmLlmToolDef[] =>
 export interface SpanClaimMessages {
   readonly system: string
   readonly user: string
-  /** What the check may call (`spanClaimToolsOf`). */
+  /** What the check may call. */
   readonly tools: SpanClaimTools
   /** The evidence texts a reported contradiction must quote (`quotableTextsOf`): read by the host, never sent. */
   readonly quotable: () => readonly string[]
@@ -100,28 +95,18 @@ export interface SpanClaimMessages {
   readonly decode: typeof decodeSpanClaimReport
 }
 
-/** States the claims of `input`, with as much of each recorded body as `projection` shows. */
+/** States the question about `input`, with as much of each recorded body as `projection` shows. */
 export type SpanClaimMessagesOf<Input> = (
   input: Input,
   projection: ProbeProjection,
 ) => SpanClaimMessages
 
-/** The check's messages over the attorney's argued facts, or over the policy text or ceiling its acquittal rests on. */
+/** The check's messages over the policy text or ceiling its acquittal rests on. */
 export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (
   input,
   projection,
 ) => {
   switch (input.kind) {
-    case 'conviction': {
-      const { user, probeJson } = spanClaimPromptOf(input, projection)
-      return {
-        system: SPAN_CLAIM_SYSTEM_PROMPT,
-        user,
-        tools: spanClaimToolsOf(input.effectDataClass, input.citedDefectClass, owedQuotesOf(input)),
-        quotable: () => quotableTextsOf(input.citedSpans, probeJson),
-        decode: decodeConvictionReport(input),
-      }
-    }
     case 'policy_disclaimer_acquittal': {
       const { citedSpans, policySpans } = input
       const { user, probeJson } = policyDisclaimerPromptOf(input, projection)

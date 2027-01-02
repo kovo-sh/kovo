@@ -25,10 +25,7 @@ import {
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import type { CitedSpan } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimProbeOf,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
@@ -406,22 +403,7 @@ test('decoy pin: an escaping basis never convicts an access-control review, read
   }
 })
 
-test('the claim check asks no guarded sibling of an escaping defect, and is told of the execution', () => {
-  const check = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
-  const clause =
-    /when restrictionBasis is unescaped_stored_sink ([^]*?); when requirementBasis is/.exec(
-      check,
-    )?.[1]
-  assert.ok(clause)
-  assert.match(clause, /no guarded access-control sibling is needed/)
-  assert.match(clause, /never public_lookup_or_form_defaults/)
-  assert.match(clause, /or that serve an untrusted upload inline on the application's own origin/)
-  assert.match(clause, /yet storedExecution is none, or the cited lines show an intentional HTML/)
-  assert.match(clause, /or an HTML or SVG author or preview handler/)
-  assert.match(
-    clause,
-    /or dispatch the differing paths of its view and control to different handlers/,
-  )
+test('the reviewer is told that an intentional editor is no stored sink', () => {
   assert.match(
     defenseAttorneySystemPromptOf().replace(/\s+/g, ' '),
     /never an intentional HTML, CMS, widget or template editor/,

@@ -173,11 +173,8 @@ describe('1. TP: a line that only admits the caller is no ceiling, whatever the 
     })
 
   test('the reviewer may convict after the finding, and the finding is kept', async t => {
-    const r = await reviewed(t, [
-      ...[acquitsOn(1), admitsOnly(1)],
-      ...[submits(CONVICTS), CONSISTENT],
-    ])
-    assert.deepEqual(settledAs(r), [null, false, 1, 4])
+    const r = await reviewed(t, [...[acquitsOn(1), admitsOnly(1)], submits(CONVICTS)])
+    assert.deepEqual(settledAs(r), [null, false, 1, 3])
   })
 
   test('the same call again is not checked twice', async t => {
@@ -218,11 +215,15 @@ test('the run timeline reads back every quote a check can report', () => {
   // `Required`: a quote field added to the finding fails to compile here until it is listed, and then must parse.
   // `verifiedCeiling` is minted after the check is recorded, so no record carries it.
   const finding: Required<Omit<Consistent, 'verifiedCeiling'>> = {
-    ...{ kind: 'consistent', sensitiveQuote: 's', citedDefectQuote: 'd' },
-    disclosedDataQuote: 'r',
-    ...{ disclaimedBoundaryQuote: 'b', ceilingQuote: 'c' },
+    ...{ kind: 'consistent', disclaimedBoundaryQuote: 'b', ceilingQuote: 'c' },
   }
   assert.deepEqual(factCheckSchema.parse(finding), finding)
+  // The quotes of runs recorded while a conviction was checked too: none is written any more, and each still reads.
+  const older = {
+    ...{ kind: 'consistent', sensitiveQuote: 's', citedDefectQuote: 'd' },
+    disclosedDataQuote: 'r',
+  }
+  assert.deepEqual(factCheckSchema.parse(older), older)
 })
 
 describe('3. policy text and a ceiling are both owed', () => {

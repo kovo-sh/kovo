@@ -128,7 +128,6 @@ export async function argueFirstReview(
   const counts: ((tally: ReviewTally) => void)[] = []
   const tally: ReviewTally = {
     checked: outcome => void counts.push(t => t.checked(outcome)),
-    sentBack: () => void counts.push(t => t.sentBack()),
     clarified: () => void counts.push(t => t.clarified()),
     retried: () => void counts.push(t => t.retried()),
   }

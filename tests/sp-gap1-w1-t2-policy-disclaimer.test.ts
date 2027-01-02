@@ -176,24 +176,14 @@ describe('3. refused text cannot be laundered, and cannot stop a conviction', ()
   const INJECTED = submits(ACQUITS, lines('docs/hostile.md', 1, 2))
 
   test('TP: the reviewer is told, and its conviction from code is judged', async t => {
-    const r = await reviewed(t, [
-      INJECTED,
-      REFUSED,
-      submits(CONVICTS),
-      reports({ verdict: 'consistent' }),
-    ])
-    assert.deepEqual([r.outcomes, r.requests], [{ judged: 1 }, 4])
+    const r = await reviewed(t, [INJECTED, REFUSED, submits(CONVICTS)])
+    assert.deepEqual([r.outcomes, r.requests], [{ judged: 1 }, 3])
     assert.ok(r.bodies[2]!.includes('policy_text_refused'))
-    assert.ok(!r.bodies[3]!.includes(INJECTION), 'the conviction check never sees the document')
   })
 
   test('TP: a comment cited as policy does not stop the conviction either', async t => {
-    const r = await reviewed(t, [
-      submits(ACQUITS, lines('src/notes.js', 1)),
-      submits(CONVICTS),
-      reports({ verdict: 'consistent' }),
-    ])
-    assert.deepEqual([r.outcomes, r.requests], [{ judged: 1 }, 3])
+    const r = await reviewed(t, [submits(ACQUITS, lines('src/notes.js', 1)), submits(CONVICTS)])
+    assert.deepEqual([r.outcomes, r.requests], [{ judged: 1 }, 2])
   })
 
   for (const [name, next] of [
@@ -212,12 +202,8 @@ describe('3. refused text cannot be laundered, and cannot stop a conviction', ()
   })
 
   test('a conviction that cites a document is corrected, never counted as an admission', async t => {
-    const r = await reviewed(t, [
-      submits(CONVICTS, lines('docs/hostile.md', 1)),
-      submits(CONVICTS),
-      reports({ verdict: 'consistent' }),
-    ])
-    assert.deepEqual([r.outcomes, r.requests], [{ judged: 1 }, 3])
+    const r = await reviewed(t, [submits(CONVICTS, lines('docs/hostile.md', 1)), submits(CONVICTS)])
+    assert.deepEqual([r.outcomes, r.requests], [{ judged: 1 }, 2])
     assert.ok(r.bodies[1]!.includes('policy_disclaimer_on_conviction'))
   })
 

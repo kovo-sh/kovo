@@ -155,7 +155,7 @@ export function settleWaveOne(
 export type SecondAnswer =
   | { readonly kind: 'acquitted' }
   | { readonly kind: 'convicted' }
-  /** It convicted on claims that its own facts, the span-claim check or the host's evidence do not bear out. */
+  /** It convicted on claims that its own facts or the host's evidence do not bear out. */
   | { readonly kind: 'contradicted' }
   /** It decided nothing; `no_reply`: it gave no usable answer at all. */
   | { readonly kind: 'undecided'; readonly reason: ReplyGapReason | 'no_reply' }
@@ -185,18 +185,14 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
       return { kind: 'undecided', reason }
     case 'blank_argument':
       return { kind: 'undecided', reason: 'empty_steelman' }
-    // No restriction line resolved or names the entity, or no report on the cited lines could be read: they verify nothing
-    // either way.
+    // No restriction line resolved or names the entity: the cited lines verify nothing either way.
     case 'no_restriction_span':
     case 'entity_unnamed':
     case 'shipped_credential_unverified':
-    case 'span_claim_decode_failed':
     case 'own_record_defect_unverified':
     case 'read_impact_unquoted':
       return { kind: 'undecided', reason: 'span_unverified' }
     case 'fact_rejected':
-    case 'span_claim_mismatch':
-    case 'span_claim_not_established':
     case 'actor_owns_record':
     case 'effect_served_only':
     case 'probe_unrecorded':

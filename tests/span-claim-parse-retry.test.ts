@@ -12,13 +12,20 @@ import type {
 import type { FactCheckPrompt } from '../src/server/observability/post-loop-verdict-records.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
+import { POLICY_DISCLAIMER_TOOLS } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import {
   decodeSpanClaimReport,
   SPAN_CLAIM_TOOL_NAME,
-  SPAN_CLAIM_TOOLS,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
-import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
+import { close, liveBinder, modelServer } from './helpers/post-loop-close.ts'
+import {
+  acquitsByPolicy,
+  commitPolicyText,
+  DISCLAIMS,
+  TEXT_HELD,
+  TEXT_REFUSED,
+} from './helpers/disclaimer-review.ts'
 import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const REAL = { claim: 'line 3 is guarded', opposingQuote: 'return rows', line: 'src/a.js:3' }
@@ -62,7 +69,7 @@ async function checkOver(
     (user: string) => ({
       system: 's',
       user,
-      tools: SPAN_CLAIM_TOOLS,
+      tools: POLICY_DISCLAIMER_TOOLS,
       quotable: () => ['  return rows'],
       decode: decodeSpanClaimReport,
     }),
@@ -170,7 +177,7 @@ describe('a scan closed for real over the provider transport', () => {
     calls: [
       {
         name: 'submit_verdict',
-        arguments: (CONVICTS as { args: Record<string, unknown> }).args,
+        arguments: acquitsByPolicy().args as Record<string, unknown>,
       },
     ],
   }
@@ -183,6 +190,7 @@ describe('a scan closed for real over the provider transport', () => {
       })),
     ])
     const s = await closeScan(t)
+    commitPolicyText(s)
     s.seal(stripped())
     await close(s, liveBinder(profile))
     const end = s.storage
@@ -191,18 +199,18 @@ describe('a scan closed for real over the provider transport', () => {
     return { requests: bodies.length, outcomes: end?.detail['outcomes'] }
   }
 
-  test('TP: malformed bytes on the wire, then a consistent report, judge the lead', async t => {
+  test('TP: malformed bytes on the wire, then a consistent report, settle the lead', async t => {
     for (const garbled of [[CUT], [CUT, CUT]])
-      assert.deepEqual(await settledOver(t, ...garbled, CONSISTENT), {
+      assert.deepEqual(await settledOver(t, ...garbled, JSON.stringify(DISCLAIMS)), {
         requests: 2 + garbled.length,
-        outcomes: { judged: 1 },
+        outcomes: TEXT_HELD,
       })
   })
 
-  test('CLEAN: malformed three times abstains span_claim_decode_failed after three checker calls', async t => {
-    assert.deepEqual(await settledOver(t, CUT, CUT, CUT, CONSISTENT), {
+  test('CLEAN: malformed three times leaves the text unverified after three checker calls', async t => {
+    assert.deepEqual(await settledOver(t, CUT, CUT, CUT, JSON.stringify(DISCLAIMS)), {
       requests: 4,
-      outcomes: { 'abstain.span_claim_decode_failed': 1 },
+      outcomes: TEXT_REFUSED,
     })
   })
 })

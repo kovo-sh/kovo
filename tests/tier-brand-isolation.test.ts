@@ -408,18 +408,8 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
       reason(replied({}, [verified(span('src/routes/hook.ts', 'd'.repeat(40))), restriction])),
       'span_unverified',
     )
-    assert.equal(
-      reason(replied({}, undefined, { kind: 'contradicted', detail: 'x' })),
-      'span_claim_mismatch',
-    )
-    assert.equal(
-      reason(replied({}, undefined, { kind: 'not_established', detail: 'x' })),
-      'span_claim_not_established',
-    )
-    assert.equal(
-      reason(replied({}, undefined, { kind: 'decode_failed', detail: 'x' })),
-      'span_claim_decode_failed',
-    )
+    // A conviction owes no second-model check, so what such a check says decides nothing about it.
+    assert.equal(reason(replied({}, undefined, { kind: 'contradicted', detail: 'x' })), 'convicted')
   })
 })
 

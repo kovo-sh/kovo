@@ -709,7 +709,7 @@ function runChain(
         reply: parse.reply,
         checks: verifiedChecks(parse.reply.citations),
         // Every world carries a held quote, so no clean one passes only for want of it.
-        spanClaim: { kind: 'consistent', disclosedDataQuote: 'return deny()' },
+        spanClaim: { kind: 'not_asked', detail: 'convicted' },
       }
       break
     default:

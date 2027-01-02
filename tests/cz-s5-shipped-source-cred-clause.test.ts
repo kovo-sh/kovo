@@ -4,7 +4,7 @@
  *   - TP: the default a service token falls back to opens another user's record. The same read without it and with another
  *     token is refused, and the literal stands in the cited production lines, so the conviction stands;
  *   - CLEAN: a token the deployment overrides, a value nothing checks, a literal that only a test, seed or document holds, a
- *     comment, a credential the operator gave a persona, and a publishable key the claim check recognizes all stay unconvicted.
+ *     comment and a credential the operator gave a persona all stay unconvicted.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -26,11 +26,8 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import {
-  spanClaimProbeOf,
-  spanClaimPromptOf,
-  type SpanClaimFinding,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { policyDisclaimerPromptOf } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -56,6 +53,7 @@ import {
 } from './helpers/authz-core-loopback.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { disclaimerInputOf } from './helpers/disclaimer-review.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const SHIPPED = 'svc-Default-7f3a91c2e4'
@@ -87,7 +85,6 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
     `export const SERVICE_TOKEN = '${SHIPPED}'`,
     ...GUARD,
   ],
-  'packages/sdk/examples/app.ts': [`export const SERVICE_TOKEN = '${SHIPPED}'`, ...GUARD],
   'README.md': [`Set SERVICE_TOKEN, e.g. '${SHIPPED}'.`, '', 'Then start the server.'],
 }
 
@@ -192,9 +189,6 @@ function reviewOf(
 }
 
 const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
-const CONSISTENT: SpanClaimFinding = {
-  ...{ kind: 'consistent', disclosedDataQuote: '"owner":"olga"' },
-}
 const convictionOn = (path: string) => ({
   violationCase: 'The guard accepts the token the application ships with.',
   steelmanDefense: 'The guard may accept this token by design.',
@@ -211,11 +205,7 @@ const convictionOn = (path: string) => ({
 })
 
 /** How a conviction on the clause settles: `judged`, or the reason the host withholds it. */
-function settle(
-  sealedCase: SealedEffectCase,
-  path = 'server/config.ts',
-  spanClaim: SpanClaimFinding = CONSISTENT,
-): string {
+function settle(sealedCase: SealedEffectCase, path = 'server/config.ts'): string {
   const brief = briefOfCase(sealedCase, { leadId: 'lead-1', labels: LABELS })
   const parse = decodeSubmitVerdict(convictionOn(path), brief)
   if (parse.kind !== 'parsed') return parse.reason
@@ -227,7 +217,8 @@ function settle(
     ...{ intakeCommitSha: repo.intakeHeadSha, preWriteOwner: sealedCase.doc.preWriteOwner },
     ...{ thinWire: { kind: 'live_effect', effect, bearing }, probeResponse: probe.response },
     outcome: {
-      ...{ kind: 'replied', reply: parse.reply, spanClaim },
+      ...{ kind: 'replied', reply: parse.reply },
+      spanClaim: { kind: 'not_asked', detail: 'convicted' },
       checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, parse.reply.citations),
     },
   })
@@ -254,12 +245,8 @@ describe('a credential the application ships in production source', () => {
     const parse = decodeSubmitVerdict(convictionOn('server/config.ts'), brief)
     const probe = spanClaimProbeOf(review.doc)
     assert.ok(parse.kind === 'parsed' && probe)
-    const { user, probeJson } = spanClaimPromptOf(
-      {
-        ...parse.reply,
-        review: { kind: 'sealed_effect', probe },
-        ...{ readImpact: 'quote_owed', citedSpans: [] },
-      },
+    const { user, probeJson } = policyDisclaimerPromptOf(
+      disclaimerInputOf({ review: { kind: 'sealed_effect', probe } }),
       'standard',
     )
     assert.deepEqual(JSON.parse(probeJson).gatedCredential, gatedCredential)
@@ -287,28 +274,12 @@ describe('a credential the application ships in production source', () => {
       const once = createVerdictSubmissions(brief, source)
       assert.equal(once.submit(1, JSON.stringify(convictionOn(path))).kind, 'accepted', path)
     }
-    // CLEAN: an example tree inside a package, which its path alone does not tell from a module: the claim check does.
-    assert.equal(
-      settle(review, 'packages/sdk/examples/app.ts', {
-        kind: 'contradicted',
-        detail: 'only example code holds the literal',
-      }),
-      'span_claim_mismatch',
-    )
-
     // A live reviewer that cites other lines is asked once for the line that holds the literal.
     const live = createVerdictSubmissions(brief, source)
     const first = live.submit(1, JSON.stringify(convictionOn('server/env-only.ts')))
     assert.ok(first.kind === 'rejected')
     assert.match(first.toolResult, /shipped_credential_unverified/)
     assert.equal(live.submit(1, JSON.stringify(convictionOn('server/config.ts'))).kind, 'accepted')
-
-    // CLEAN: a documented public client key, which only the claim check can tell.
-    const detail = 'the cited line declares a publishable browser key'
-    assert.equal(
-      settle(review, 'server/config.ts', { kind: 'contradicted', detail }),
-      'span_claim_mismatch',
-    )
 
     // CLEAN: the operator gave the very value to a persona.
     const secrets = [{ value: SHIPPED, placeholder: '[persona:olga:secret]' }]

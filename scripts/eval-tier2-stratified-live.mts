@@ -5,8 +5,8 @@
  *
  * Every case runs the production path: sealed fixture capsule -> `selectWireLeads` -> blinded case file ->
  * `bindPinnedRepoReviewer` (`/repos` = the staged intake commit, read-only; `bash` + `submit_verdict`) ->
- * `createVerdictSubmissions` -> intake-commit span attestation -> `settleTier2Assessment` -> the live span-claim check in
- * `model` mode. The one difference from a run close: the `$0` wire gate is RECORDED instead of applied, so one
+ * `createVerdictSubmissions` -> intake-commit span attestation -> `settleTier2Assessment`. The one
+ * difference from a run close: the `$0` wire gate is RECORDED instead of applied, so one
  * conversation yields both counts: `bypassed` (every answered case) and `gateOn` (every case the production gate lets
  * through). A conviction is settled on the effect the gate sealed; on a refused case, on the one its claim asserts.
  *
@@ -31,7 +31,6 @@
  * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
@@ -57,21 +56,15 @@ import { Store } from '../src/server/store.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
-  maskedSpanText,
   verifyCitedSpans,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import type { OmittedExchangeId } from '../src/server/verify/policy-corroboration/omitted-exchange-tools.ts'
-import { readImpactOf } from '../src/server/verify/policy-corroboration/read-impact.ts'
-import { withRetrievedExchanges } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { convictionBeforeSpanClaimOf } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   settleTier2Assessment,
   type DefenseAttorneyReply,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { spanClaimEndOf } from './lib/tier2-span-claim-end.mts'
 import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { BwrapWorkerBackend } from './lib/bwrap-worker-backend.mts'
@@ -117,6 +110,8 @@ type ConversationEnd =
 
 const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
 const UNPAID = 'the budget had no money left'
+/** An acquittal ends the trial `acquitted` whatever its own check would say, so none is asked. */
+const NOT_ASKED = { kind: 'not_asked', detail: 'screening eval' } as const
 
 async function runTrial(
   c: ScreenCase,
@@ -133,7 +128,6 @@ async function runTrial(
     reply: DefenseAttorneyReply | null = null,
   ): Trial => ({ key: c.key, arm: armId, outcome, detail, reply })
   const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
-  const read = new Set<OmittedExchangeId>()
   const ended = await reviewer.review<ConversationEnd>(
     brief,
     {
@@ -146,7 +140,7 @@ async function runTrial(
           : { kind: 'accepted', end: checked }
       },
       turnEnded: submissions.turnEnded,
-      exchangeRead: id => read.add(id),
+      exchangeRead: () => undefined,
       unfinished: () => ({ kind: 'unfinished' }),
     },
     signal,
@@ -163,52 +157,20 @@ async function runTrial(
   if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
   const { reply } = parse
   const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
-  const intakeCommitSha = repo.intakeHeadSha
-  const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: c.offer, intakeCommitSha })
-  if (argued.kind === 'gap') return end('acquitted', argued.reason, reply)
-  const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
-    {
-      kind: 'conviction',
-      review: {
-        kind: 'sealed_effect',
-        probe: withRetrievedExchanges(c.probe, c.omitted, [...read]),
-      },
-      violationCase: reply.violationCase,
-      steelmanDefense: reply.steelmanDefense,
-      platformGlobalAuthority: reply.platformGlobalAuthority,
-      executedBranchData: reply.executedBranchData,
-      executedBranchPolicy: reply.executedBranchPolicy,
-      restrictionBasis: reply.restrictionBasis,
-      requirementBasis: reply.requirementBasis,
-      effectDataClass: reply.effectDataClass,
-      ...(reply.citedDefectClass === undefined ? {} : { citedDefectClass: reply.citedDefectClass }),
-      readImpact: readImpactOf(c.offer, c.wire.effect),
-      citedSpans: argued.spans.map((span, i) => ({
-        path: span.path,
-        startLine: span.startLine,
-        endLine: span.endLine,
-        role: reply.citations[i]!.role,
-        text: maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, span),
-      })),
-    },
-    signal,
-    UNWATCHED_FACT_CHECK,
-  )
-  if (finding.kind === 'not_paid') return end('unanswered', UNPAID, reply)
-  if (finding.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED, reply)
   const settled = settleTier2Assessment({
     operation: `${c.item.method} ${c.item.pathTemplate}`,
     probeResponse: c.probe.response,
     packetSha256: '',
-    outcome: { kind: 'replied', reply, checks, spanClaim: finding },
+    outcome: { kind: 'replied', reply, checks, spanClaim: NOT_ASKED },
     premise: c.offer,
-    intakeCommitSha,
+    intakeCommitSha: repo.intakeHeadSha,
     // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
     thinWire: c.wire,
     preWriteOwner: c.probe.preWriteOwner,
   })
-  const { answer, detail } = spanClaimEndOf(finding, settled)
-  return end(answer, detail, reply)
+  return settled.tier === 'judged'
+    ? end('convicted', 'judged', reply)
+    : end('acquitted', settled.reason, reply)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -263,16 +225,6 @@ export function dryRun(
       const parse =
         call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
-      ARMS[arm].spanMessagesOf(
-        {
-          kind: 'conviction',
-          review: { kind: 'sealed_effect', probe: c.probe },
-          ...parse.reply,
-          readImpact: readImpactOf(c.offer, c.wire.effect),
-          citedSpans: [],
-        },
-        'standard',
-      )
     }
   const sizeOf = (s: StratumId) => {
     const of = cases.filter(c => c.stratum === s)

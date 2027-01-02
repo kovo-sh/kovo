@@ -6,6 +6,13 @@
  *   - an undecided reviewer says where the fact it lacks would be found (`MissingFact`), and the abstain records it;
  *   - TP and CLEAN: the same live pass convicts on a restriction read there, and acquits on a grant read there.
  */
+import {
+  acquitsByPolicy,
+  commitPolicyText,
+  DISCLAIMS,
+  TEXT_HELD,
+  TEXT_REFUSED,
+} from './helpers/disclaimer-review.ts'
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { judgingRequestBytes } from '../src/server/orchestration/judging-money.ts'
@@ -453,12 +460,6 @@ const convicts = (violationCase: string) => {
   assert.ok(CONVICTS.kind === 'submitted')
   return call('submit_verdict', { ...(CONVICTS.args as object), violationCase })
 }
-const report = (fields: object) => call(SPAN_CLAIM_TOOL_NAME, fields)
-const CONSISTENT = report({ verdict: 'consistent' })
-const UNESTABLISHED = report({
-  verdict: 'not_established',
-  unestablished: [{ claim: 'r1 limits this actor', evidence: 'no step named r1' }],
-})
 const LISTS = call(LIST, { pathContains: 'scope' })
 const READS = call(READ, { exchangeId: 'r1' })
 const CITES_R1 = convicts(
@@ -468,6 +469,7 @@ const CITES_R1 = convicts(
 /** A run closed for real, over the provider transport, whose capsule holds one exchange nothing ties to its probe. */
 async function reviewed(t: TestContext, body: object, script: Parameters<typeof modelServer>[1]) {
   const s = await closeScan(t)
+  commitPolicyText(s)
   const base = stripped()
   const probe = base.facts.find(f => f.exchangeId === base.claims.probe)!
   const earlier: KisFact = {
@@ -495,28 +497,34 @@ async function reviewed(t: TestContext, body: object, script: Parameters<typeof 
 }
 
 describe('5. the live pass: a reviewer reads what was left out', () => {
-  test('TP: a conviction that cites the restriction it read is checked against it and judged', async t => {
-    const r = await reviewed(t, SCOPES, [LISTS, READS, CITES_R1, CONSISTENT])
-    assert.deepEqual([r.outcomes, r.bodies.length], [{ judged: 1 }, 4])
-    const [first, listed, read, check] = r.bodies
+  test('TP: a conviction that cites the restriction it read is judged', async t => {
+    const r = await reviewed(t, SCOPES, [LISTS, READS, CITES_R1])
+    assert.deepEqual([r.outcomes, r.bodies.length], [{ judged: 1 }, 3])
+    const [first, listed, read] = r.bodies
     assert.ok(first!.includes(LIST) && first!.includes(READ))
     assert.ok(!first!.includes('unit-north') && !listed!.includes('unit-north'))
     assert.ok(listed!.includes('showing 1-1 of 1 matching'))
     assert.ok(read!.includes('unit-north'))
-    assert.ok(check!.includes('unit-north') && check!.includes('afterStep'))
   })
 
-  test('a verdict repeated after a read is another one: the check runs again and sees the exchange', async t => {
-    const script = [CITES_R1, UNESTABLISHED, READS, CITES_R1, CONSISTENT]
-    const r = await reviewed(t, SCOPES, script)
-    assert.deepEqual([r.outcomes, r.bodies.length], [{ judged: 1 }, 5])
-    assert.ok(!r.bodies[1]!.includes('unit-north') && r.bodies[4]!.includes('unit-north'))
+  const acquitsCitingR1 = call(
+    'submit_verdict',
+    acquitsByPolicy({ steelmanDefense: 'r1 states limitedToUnits true for this actor.' })
+      .args as object,
+  )
+  const UNESTABLISHED = call(SPAN_CLAIM_TOOL_NAME, {
+    verdict: 'not_established',
+    unestablished: [{ claim: 'r1 limits this actor', evidence: 'no step named r1' }],
   })
 
-  test('CLEAN: the same verdict repeated without a read keeps what it settled', async t => {
-    const r = await reviewed(t, SCOPES, [CITES_R1, UNESTABLISHED, CITES_R1, CONSISTENT])
-    assert.deepEqual(r.outcomes, { 'abstain.span_claim_not_established': 1 })
-    assert.equal(r.bodies.length, 3)
+  test('the check of an acquittal sees the exchange its reviewer read, and no other', async t => {
+    const run = (script: Parameters<typeof reviewed>[2]) => reviewed(t, SCOPES, script)
+    const read = await run([READS, acquitsCitingR1, call(SPAN_CLAIM_TOOL_NAME, DISCLAIMS)])
+    assert.deepEqual([read.outcomes, read.bodies.length], [TEXT_HELD, 3])
+    assert.ok(read.bodies[2]!.includes('unit-north') && read.bodies[2]!.includes('afterStep'))
+    const unread = await run([acquitsCitingR1, UNESTABLISHED, acquitsCitingR1])
+    assert.deepEqual([unread.outcomes, unread.bodies.length], [TEXT_REFUSED, 3])
+    assert.ok(!unread.bodies[1]!.includes('unit-north'))
   })
 
   test('CLEAN: a legitimate grant read there acquits, with no finding', async t => {

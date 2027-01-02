@@ -6,7 +6,6 @@
  */
 import { isCrossUserClass } from '../judged-lead-class.ts'
 import type { CasePreWriteOwner } from './case-doc.ts'
-import { CITED_DEFECT_QUOTE_KEY } from './cited-defect-class.ts'
 import type { RestrictionBasis } from './verdict-facts-shared.ts'
 
 /** Whose record the write changed: `actor` only where the host settled that it named the actor before the write. */
@@ -33,11 +32,3 @@ export const OWN_RECORD_DEFECT_TEXT =
   "reaches a restricted field, or broken function-level authorization for an operation withheld from the owner's role), and " +
   'never a cross-user class. ' +
   'When the lines show no such defect, that label is wrong.'
-
-/** Added to the check's question on the class of such a conviction, which rests on the answer. */
-export const OWN_RECORD_DEFECT_QUESTION = `\
-OWN RECORD: preWriteOwner.actor is is_owner, so here the violation rests on that defect, and citedDefectClass is a claim like
-the others. A consistent report must carry ${CITED_DEFECT_QUOTE_KEY}: the exact bytes, more than one word, of the one executable
-line of the CITED SPANS that shows it best (for a field the request should not set, the line that writes it or that withholds it;
-for an operation withheld from a role, the line that checks the role). When no cited line shows that defect, report
-not_established and list citedDefectClass.`

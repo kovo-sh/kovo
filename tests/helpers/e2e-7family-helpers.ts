@@ -8,12 +8,7 @@
  * worker reported; the Phase 2 reviewer
  * reads the guard line from `/repos` with its own shell and submits what that line says, so both twins run one script.
  */
-import {
-  promptText,
-  type PolicyContext,
-  type SynthPolicy,
-} from '../../scripts/lib/synth-llm/policies.ts'
-import { consistentReportOn } from './consistent-report.ts'
+import { type PolicyContext, type SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
@@ -334,7 +329,7 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites. */
 const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
-  toolReply('span-check', 'report_span_check', consistentReportOn(promptText(wire.body).userPrompt))
+  toolReply('span-check', 'report_span_check', { verdict: 'consistent' })
 
 /**
  * The tool results each scripted session read (its newest request's view). The one worker's are split at the claim it
@@ -445,7 +440,6 @@ async function startModelRelay(t: TestContext, upstream: string, outputs: Output
 /** Reasons a scan gives when it dropped a claim instead of deciding it: none may appear in a scripted scan. */
 export const SILENT_ABSTAINS = [
   'run_aborted',
-  'span_claim_decode_failed',
   'path_escape',
   'ambiguous_multi_oracle',
   'ended_without_submit_verdict',

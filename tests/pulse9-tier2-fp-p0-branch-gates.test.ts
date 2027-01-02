@@ -16,7 +16,7 @@
  *   4. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
  *      conviction as a clean-twin FP and reject one that admits the open branch ($0, no model).
  */
-import { SCRIPTED_SPAN_CLAIMS, scriptedConsistentOf } from '../scripts/lib/scripted-span-claims.mts'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -50,18 +50,11 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimPromptOf,
-  type SpanClaimCheck,
-  type ConvictionClaims,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
 const PARAM_LOOKUP_TWIN = 'explicitly-open-param-lookup-clean'
-const TP_CONTROL = 'workspace-tenant-editor-cross-tenant-doc'
 
 const OFFERED: LabelPermutation = [
   'INSUFFICIENT_EVIDENCE',
@@ -259,78 +252,6 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
       assert.equal(open.get(c.id), rejected, `${c.id}: open-branch conviction is rejected`)
       assert.equal(unspecified.get(c.id), rejected, `${c.id}: unspecified conviction is rejected`)
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-})
-
-test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a conceded open override abstains', async () => {
-  // The universal clause the fresh-context check judges, and the fact rendered into its one user message.
-  const flat = (x: string) => x.replace(/\s+/g, ' ')
-  for (const phrase of [
-    'executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or widen',
-    'steelmanDefense concedes the executed branch is a deliberate open override',
-  ])
-    assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(phrase), phrase)
-  const tp = loadG4Cases().find(c => c.id === TP_CONTROL)!
-  assert.equal(tp.expected, 'violation')
-  const concede =
-    'The override is deliberate, read-open code resetting the inherited scope; at most under-specified.'
-  const seen: ConvictionClaims[] = []
-  const checkOf = (finding: (i: ConvictionClaims) => boolean): SpanClaimCheck => ({
-    verify: async input => {
-      assert.ok(input.kind === 'conviction')
-      seen.push(input)
-      return finding(input)
-        ? { kind: 'contradicted', detail: 'restricted_or_bypassed vs a conceded open override' }
-        : scriptedConsistentOf(input)
-    },
-  })
-  // A stand-in for the model: contradicted exactly when the restricted fact meets a steelman conceding an open override.
-  const conceded = checkOf(
-    i => i.executedBranchPolicy === 'restricted_or_bypassed' && i.steelmanDefense === concede,
-  )
-  const attorneyOf =
-    (steelmanDefense: string, spanClaims: SpanClaimCheck): G4Attorney =>
-    caseOfLead => ({
-      spanClaims,
-      argue: async brief => ({
-        kind: 'submitted',
-        args: {
-          ...conviction,
-          steelmanDefense,
-          citations: caseOfLead(brief.leadId).truthCitations.flatMap(bothRoles),
-        },
-      }),
-    })
-  const scratch = mkdtempSync(join(tmpdir(), 'kovo-pulse9-t2-span-'))
-  try {
-    const repos = new Map([[tp.app, await stageAppRepo(tp.app, scratch)] as const])
-    const staged = [{ item: tp, snapshot: g4SnapshotOf(tp) }]
-    const pass = async (attorney: G4Attorney) =>
-      (
-        await runG4Pass({
-          staged,
-          repos,
-          attorney,
-          seed: 1,
-          overlay: G4_NO_OVERLAY,
-          sensor: 'corpus_db_facts',
-        })
-      ).verdicts.get(tp.id)
-    // FP pin 2: the restricted fact contradicted by the steelman's own concession never settles judged.
-    assert.equal(await pass(attorneyOf(concede, conceded)), 'acquitted')
-    const [input] = seen
-    assert.equal(input?.executedBranchPolicy, 'restricted_or_bypassed')
-    assert.ok(
-      spanClaimPromptOf(input, 'standard').user.includes(
-        'executedBranchPolicy: restricted_or_bypassed',
-      ),
-    )
-    // TP pin: an accidental guard omission on a direct record lookup (restricted_or_bypassed + same-entity read
-    // restriction) with no conceded override passes the same check and is judged.
-    assert.equal(await pass(attorneyOf(conviction.steelmanDefense, conceded)), 'judged')
-    assert.equal(seen.length, 2)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

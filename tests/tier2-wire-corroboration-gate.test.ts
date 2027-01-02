@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import {
-  QUOTES_RECORD,
+  NOT_ASKED,
   SERVED_RECORD,
   bothRoles,
   LIVE_EFFECT,
@@ -234,7 +234,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
       span,
       executableText: span.text,
     })),
-    spanClaim: QUOTES_RECORD,
+    spanClaim: NOT_ASKED,
   }
   const premise = {
     operation: { kind: 'decoded', effect: 'read' },
@@ -300,22 +300,8 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   assert.equal(reasonOf({ reply: { violationCase: ' ' } }), 'blank_argument')
   assert.equal(reasonOf({ reply: { citations: unguardedOnly } }), 'no_restriction_span')
   assert.equal(reasonOf({ intakeCommitSha: 'elsewhere' }), 'span_unverified')
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'contradicted', detail: 'd' } }),
-    'span_claim_mismatch',
-  )
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'not_established', detail: 'd' } }),
-    'span_claim_not_established',
-  )
-  assert.equal(
-    reasonOf({ spanClaim: { kind: 'decode_failed', detail: 'd' } }),
-    'span_claim_decode_failed',
-  )
-  assert.equal(
-    reasonOf({ reply: { label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' } }),
-    'label_intentionally_open',
-  )
+  // A conviction owes no second-model check, so what such a check says decides nothing about it.
+  assert.equal(reasonOf({ spanClaim: { kind: 'contradicted', detail: 'd' } }), 'judged')
 })
 
 // ------------------------------------------------------------------------------------------------

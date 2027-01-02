@@ -11,7 +11,6 @@ import { buildReviewPage } from '../src/server/observability/post-loop-review-pa
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { MISSING_FACT_QUESTION } from '../src/server/verify/policy-corroboration/insufficient-evidence-followup.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { ADJUDICATION_FACT_SPECS } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
 import {
@@ -40,7 +39,6 @@ const convicts = (violationCase: string): AttorneyInvocation => {
   assert.ok(CONVICTS.kind === 'submitted')
   return verdict({ ...(CONVICTS.args as object), violationCase })
 }
-const WRONG = convicts('The list handler has no role check.')
 const RIGHT = convicts('The rotate handler has no role check.')
 
 const submits = (invocation: AttorneyInvocation) => {
@@ -48,17 +46,6 @@ const submits = (invocation: AttorneyInvocation) => {
   const args = invocation.args as Record<string, unknown>
   return { text: '', calls: [{ name: 'submit_verdict', arguments: args }] }
 }
-const report = (verdictOf: string, contradictions: readonly object[] = []) => ({
-  ...{ text: '' },
-  calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions, verdict: verdictOf } }],
-})
-const CONSISTENT = report('consistent')
-const REFUTED = report('contradicted', [
-  { claim: 'no role check', opposingQuote: 'req.user.role', line: 'src/keys.js:2' },
-])
-const UNESTABLISHED = report('not_established')
-const UNREADABLE = report('maybe')
-
 function endOf(s: Scan, session: Session) {
   const settled = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
   assert.ok(settled !== undefined, 'the pass settled')
@@ -101,9 +88,9 @@ const HELD = 'held (missing_fact)'
 const INSUFFICIENT = { 'abstain.label_insufficient_evidence': 1 }
 
 describe('1. a cited INSUFFICIENT_EVIDENCE is asked once which fact is missing', () => {
-  test('TP: the reviewer that had every fact decides in the same conversation, and the check runs', async t => {
-    const r = await reviewed(t, [submits(hedge()), submits(RIGHT), CONSISTENT])
-    assert.deepEqual([r.outcomes, r.persisted, r.bodies.length], [{ judged: 1 }, 1, 3])
+  test('TP: the reviewer that had every fact decides in the same conversation', async t => {
+    const r = await reviewed(t, [submits(hedge()), submits(RIGHT)])
+    assert.deepEqual([r.outcomes, r.persisted, r.bodies.length], [{ judged: 1 }, 1, 2])
     assert.deepEqual([r.clarified, r.retried], [1, 0])
     assert.ok(!r.bodies[0]!.includes(HELD))
     assert.ok(r.bodies[1]!.includes(HELD) && r.bodies[1]!.includes('CLAIM UNDER REVIEW'))
@@ -148,22 +135,13 @@ describe('1. a cited INSUFFICIENT_EVIDENCE is asked once which fact is missing',
 })
 
 describe('2. a conversation that still ends there earns one fresh one', () => {
-  test('TP: the retry shares nothing with the first conversation and its checked conviction is judged', async t => {
-    const r = await reviewed(t, [submits(hedge()), submits(NAMED), submits(RIGHT), CONSISTENT])
-    assert.deepEqual([r.outcomes, r.persisted, r.bodies.length], [{ judged: 1 }, 1, 4])
+  test('TP: the retry shares nothing with the first conversation and its conviction is judged', async t => {
+    const r = await reviewed(t, [submits(hedge()), submits(NAMED), submits(RIGHT)])
+    assert.deepEqual([r.outcomes, r.persisted, r.bodies.length], [{ judged: 1 }, 1, 3])
     assert.deepEqual([r.clarified, r.retried], [1, 1])
     const [first, , fresh] = r.bodies.map(body => JSON.parse(body) as Record<string, unknown>)
     assert.deepEqual(fresh!['input'], first!['input'], 'the same brief, and nothing else')
     assert.equal(new Set(r.page.turns.map(({ transcript }) => transcript.branch)).size, 2)
-  })
-
-  test('CLEAN: a retry whose conviction the check contradicts twice abstains, and nothing after counts', async t => {
-    const r = await reviewed(t, [
-      ...[submits(hedge()), submits(NAMED), submits(WRONG), REFUTED, submits(RIGHT), REFUTED],
-      ...[submits(CONVICTS), CONSISTENT],
-    ])
-    assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
-    assert.deepEqual([r.bodies.length, r.retried], [6, 1])
   })
 
   test('CLEAN: two conversations are the most a case ever gets', async t => {
@@ -189,16 +167,6 @@ describe('2. a conversation that still ends there earns one fresh one', () => {
     ])
     assert.deepEqual([faulted.outcomes, faulted.detail['faulted']], [INSUFFICIENT, 0])
     assert.match(JSON.stringify(faulted.detail['hostFaults']), /provider refused/)
-  })
-
-  test('CLEAN: a conviction with an unestablished claim withdrawn is asked and retried once, and abstains', async t => {
-    const r = await reviewed(t, [
-      ...[submits(WRONG), UNESTABLISHED, submits(hedge()), submits(NAMED)],
-      ...[submits(hedge()), submits(NAMED), submits(CONVICTS), CONSISTENT],
-    ])
-    assert.deepEqual([r.outcomes, r.persisted], [INSUFFICIENT, 0])
-    assert.deepEqual([r.bodies.length, r.clarified, r.retried], [6, 2, 1])
-    assert.equal(typeof r.abstained?.['acquittalKey'] === 'string', false)
   })
 
   test('no retry opens once the run is aborted', async t => {
@@ -229,14 +197,12 @@ describe('3. no other end is asked or retried', () => {
       [hedge({ citations: [cite(40, 'unguarded_path'), BOTH[1]] })],
       'label_insufficient_evidence',
     ],
-    ['an unusable check', [RIGHT, UNREADABLE, UNREADABLE, UNREADABLE], 'span_claim_decode_failed'],
-    ['a conviction refuted twice', [WRONG, REFUTED, RIGHT, REFUTED], 'span_claim_mismatch'],
   ] as const
   for (const [name, script, reason] of cases)
     test(`CLEAN: ${name}`, async t => {
-      const replies = script.map(reply => ('calls' in reply ? reply : submits(reply)))
+      const replies = script.map(submits)
       // A request past the script would convict.
-      const r = await reviewed(t, [...replies, submits(CONVICTS), CONSISTENT])
+      const r = await reviewed(t, [...replies, submits(CONVICTS)])
       assert.deepEqual([r.outcomes, r.persisted], [{ [`abstain.${reason}`]: 1 }, 0])
       assert.deepEqual([r.bodies.length, r.clarified, r.retried], [replies.length, 0, 0])
       const acquitted = reason === 'label_intentionally_open'

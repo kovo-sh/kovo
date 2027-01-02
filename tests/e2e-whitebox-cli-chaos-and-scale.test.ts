@@ -16,12 +16,7 @@
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
  * one script.
  */
-import {
-  promptText,
-  type PolicyContext,
-  type SynthPolicy,
-} from '../scripts/lib/synth-llm/policies.ts'
-import { consistentReportOn } from './helpers/consistent-report.ts'
+import { type PolicyContext, type SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -257,7 +252,7 @@ const reviewer: Brain = v => {
 
 /** The host's fresh-context check of a conviction's claims against the lines it cites: the claims above quote them. */
 const spanCheckOn = ({ wire }: PolicyContext): PlannedSynthReply =>
-  toolReply('span-check', 'report_span_check', consistentReportOn(promptText(wire.body).userPrompt))
+  toolReply('span-check', 'report_span_check', { verdict: 'consistent' })
 
 /** The Root plays `turns` in order, then `last` for as long as it is asked. */
 const rootOf =

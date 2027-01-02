@@ -9,7 +9,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { entityGapOf, entityGapText, type PrimaryEntity } from './primary-entity.ts'
 import { shippedCredentialGapOf } from './shipped-credential-literal.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
-import type { SpanClaimFinding } from './span-claim-check.ts'
+import type { ReplySpanClaim } from './span-claim-check.ts'
 import {
   nonConvictingKeyOf,
   restsOnGrant,
@@ -70,11 +70,11 @@ export type MissingFact =
 
 /**
  * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its
- * structured facts (`SourceReviewFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
+ * structured facts (`SourceReviewFacts`) are kept whole: a
  * `judged` verdict persists each for post-run audit.
  */
 export interface DefenseAttorneyReply extends SourceReviewFacts {
-  /** For a violation, also why the cited restriction denies this actor's role or class; the span-claim check tests it. */
+  /** For a violation, also why the cited restriction denies this actor's role or class. */
   readonly violationCase: string
   readonly steelmanDefense: string
   /** Each names a refusal its case file offered (`[]`: none was offered, or the call answered none). */
@@ -137,15 +137,15 @@ export type AttorneyOutcome =
       readonly checks: readonly SpanVerification[]
     }
 
-/** What the Tier 2 mint settles: a reply carries the independent check of its cited spans, never optionally. */
+/** What the Tier 2 mint settles: a reply carries the check its acquittal owed, or says that it owed none, never optionally. */
 export type AdjudicatedOutcome =
   | Exclude<AttorneyOutcome, { kind: 'replied' }>
   | (Extract<AttorneyOutcome, { kind: 'replied' }> & {
       /**
-       * `consistent` is the only finding that keeps a conviction, or an acquittal that claims a policy disclaimer or answers
-       * for an observed increase in access.
+       * `consistent` is the only finding that keeps an acquittal that claims a policy disclaimer or answers for an observed
+       * increase in access. No conviction reads it.
        */
-      readonly spanClaim: SpanClaimFinding
+      readonly spanClaim: ReplySpanClaim
     })
 
 /** Why a reply convicts nothing on its own (the mint abstains with this code). */
@@ -322,12 +322,6 @@ export type ConvictionGapReason =
   | 'entity_unnamed'
   /** A conviction on a shipped credential whose value the host did not find in the cited production source. */
   | 'shipped_credential_unverified'
-  /** The fresh-context check found the argued facts contradicted by the cited lines or the probe. */
-  | 'span_claim_mismatch'
-  /** It found a claim neither the cited lines nor the probe establish. */
-  | 'span_claim_not_established'
-  /** That check returned no readable report, or none ran. */
-  | 'span_claim_decode_failed'
 
 export interface ConvictionInput {
   readonly reply: DefenseAttorneyReply
@@ -341,11 +335,8 @@ export type ConvictionSettlement =
   | { readonly kind: 'gap'; readonly reason: ConvictionGapReason; readonly detail: string }
   | { readonly kind: 'convicted'; readonly spans: readonly [CitedSpan, ...CitedSpan[]] }
 
-/**
- * Every condition of a conviction except the span-claim check (pure), so the review pass asks that check only about a
- * conviction nothing else already refuses.
- */
-export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionSettlement {
+/** Every condition of a conviction on the reply and its citations (pure). */
+export function arguedConvictionOf(input: ConvictionInput): ConvictionSettlement {
   const { reply, checks, premise, intakeCommitSha } = input
   const gapOf = (reason: ConvictionGapReason, detail: string): ConvictionSettlement => ({
     kind: 'gap',
@@ -398,7 +389,7 @@ function settleAcquittal(
     reply: { policyDisclaimerCitations },
     premise: { acquittalObligation },
     spanClaim,
-  }: ConvictionInput & { readonly spanClaim: SpanClaimFinding },
+  }: ConvictionInput & { readonly spanClaim: ReplySpanClaim },
 ): ConvictionSettlement {
   if (
     acquittalObligation === 'privilege_ceiling' &&
@@ -426,22 +417,10 @@ function settleAcquittal(
 
 /** The ONE conviction gate (pure) the Tier 2 mint settles behind: `convicted` only on every condition above it. */
 export function settleAdjudicatedConviction(
-  input: ConvictionInput & { readonly spanClaim: SpanClaimFinding },
+  input: ConvictionInput & { readonly spanClaim: ReplySpanClaim },
 ): ConvictionSettlement {
-  const argued = convictionBeforeSpanClaimOf(input)
-  const { spanClaim } = input
-  if (argued.kind === 'gap')
-    return argued.reason === 'label_intentionally_open' ? settleAcquittal(argued, input) : argued
-  switch (spanClaim.kind) {
-    case 'consistent':
-      return argued
-    case 'contradicted':
-      return { kind: 'gap', reason: 'span_claim_mismatch', detail: spanClaim.detail }
-    case 'not_established':
-      return { kind: 'gap', reason: 'span_claim_not_established', detail: spanClaim.detail }
-    case 'decode_failed':
-      return { kind: 'gap', reason: 'span_claim_decode_failed', detail: spanClaim.detail }
-    default:
-      return assertNever(spanClaim, 'SpanClaimFinding')
-  }
+  const argued = arguedConvictionOf(input)
+  return argued.kind === 'gap' && argued.reason === 'label_intentionally_open'
+    ? settleAcquittal(argued, input)
+    : argued
 }

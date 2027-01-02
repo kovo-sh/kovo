@@ -5,7 +5,7 @@
  *   2. one run closed for real over a changed API key, and over the actor's own key;
  *   3. every text a reviewer reads names the same convicting bases, read from the one table.
  * Whether the live model tells a masked value or a managed account apart is a live property, not measured here: the clean
- * twins below assert what the host does once the reviewer or the claim check states it.
+ * twins below assert what the host does once the reviewer states it.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -15,10 +15,6 @@ import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import {
-  SPAN_CLAIM_SYSTEM_PROMPT,
-  type SpanClaimFinding,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
@@ -39,7 +35,6 @@ import { repoPath } from './helpers/branded-seams.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, scripted, verdict } from './helpers/post-loop-close.ts'
 import {
-  QUOTES_RECORD,
   SERVED_RECORD,
   bothRoles,
   LIVE_EFFECT,
@@ -79,12 +74,11 @@ interface Case {
   readonly args?: Record<string, unknown>
   readonly premise?: ReviewPremise
   readonly thinWire?: ThinWireSettlement
-  readonly spanClaim?: SpanClaimFinding
   readonly owner?: Exclude<SettleInput['preWriteOwner'], 'none'>['actor']
 }
 
 /** One submitted call through the production decoder and mint: `judged`, or why it is none. */
-function settledOf({ args, premise = READ_PREMISE, thinWire, spanClaim, owner }: Case): string {
+function settledOf({ args, premise = READ_PREMISE, thinWire, owner }: Case): string {
   const parse = decodeSubmitVerdict({ ...CONVICTION, ...args }, offerOf(LABELS, premise))
   if (parse.kind !== 'parsed') return parse.reason
   const span = {
@@ -105,7 +99,7 @@ function settledOf({ args, premise = READ_PREMISE, thinWire, spanClaim, owner }:
         span,
         executableText: span.text,
       })),
-      spanClaim: spanClaim ?? QUOTES_RECORD,
+      spanClaim: { kind: 'not_asked', detail: 'convicted' },
     },
   })
   return settled.tier === 'judged' ? 'judged' : settled.reason
@@ -158,15 +152,6 @@ describe('1. the decoder and the mint', () => {
     assert.equal(
       settledOf({ args: { platformGlobalAuthority: 'checked_and_held' }, premise: WRITE_PREMISE }),
       'restriction_contradicts_platform_global_authority',
-    )
-  })
-
-  test('CLEAN: a masked value the claim check refutes, or leaves open', () => {
-    const detail = 'the serializer writes the last four characters alone'
-    assert.equal(settledOf({ spanClaim: { kind: 'contradicted', detail } }), 'span_claim_mismatch')
-    assert.equal(
-      settledOf({ spanClaim: { kind: 'not_established', detail } }),
-      'span_claim_not_established',
     )
   })
 
@@ -258,16 +243,13 @@ test('3. every text names the convicting bases of the one table', () => {
   const flat = (text: string): string => text.replace(/\s+/g, ' ')
   const system = flat(defenseAttorneySystemPromptOf())
   const tool = submitVerdictTool(offerOf(LABELS)).description
-  const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)
   for (const text of [system, tool])
     assert.ok(text.includes(`restrictionBasis other than ${CONVICTING_BASES_TEXT}, and`))
   for (const [basis, { convicts, means }] of Object.entries(
     ADJUDICATION_FACT_SPECS.restrictionBasis.values,
   )) {
     assert.equal(CONVICTING_BASES_TEXT.includes(basis), convicts !== 'never', basis)
-    if (convicts !== 'never') assert.ok(check.includes(`when restrictionBasis is ${basis}`), basis)
     assert.ok(system.includes(`${basis} (${flat(means)})`), basis)
   }
   assert.ok(system.includes("[redacted] in the case file is the host's own mark"))
-  assert.ok(check.includes("[redacted] in the PROBE is the host's own mark"))
 })

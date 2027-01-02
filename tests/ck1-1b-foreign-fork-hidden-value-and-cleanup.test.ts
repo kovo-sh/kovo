@@ -10,10 +10,7 @@ import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  contradictedCorrectionOf,
-  unestablishedCorrectionOf,
-} from '../src/server/verify/policy-corroboration/span-claim-review.ts'
+import { ceilingCorrectionOf } from '../src/server/verify/policy-corroboration/privilege-ceiling-check.ts'
 import {
   NO_RUN_AUTHORITY,
   statePollutionOf,
@@ -365,10 +362,9 @@ describe('3. one review per argued probe, whatever else the leads recorded', () 
 })
 
 test('4. a correction asks for a fresh decision and steers toward no label', () => {
-  for (const text of [contradictedCorrectionOf('L'), unestablishedCorrectionOf('L')]) {
-    assert.ok(text.includes('choose the label'))
-    assert.doesNotMatch(text, /another label|same\s+violation|reworded/)
-  }
+  const text = ceilingCorrectionOf('L')
+  assert.ok(text.includes('choose the label'))
+  assert.doesNotMatch(text, /another label|same\s+violation|reworded/)
 })
 
 describe('5. the production close over a real store', () => {

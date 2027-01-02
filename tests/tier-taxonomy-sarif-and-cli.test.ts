@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { QUOTES_RECORD, SERVED_RECORD, bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
+import { NOT_ASKED, SERVED_RECORD, bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
 import {
   buildCliTierSummary,
   determineExitCodeFromSarif,
@@ -145,7 +145,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         },
         executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
       })),
-      spanClaim: QUOTES_RECORD,
+      spanClaim: NOT_ASKED,
     },
   })
   assert.equal(verdict.tier, 'judged')

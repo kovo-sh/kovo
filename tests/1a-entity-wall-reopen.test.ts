@@ -17,7 +17,6 @@ import {
   resolveTier2JudgedWallMs,
   TIER2_JUDGED_WALL_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 import {
@@ -42,13 +41,7 @@ describe('1. a restriction binds the entity the probe touched', () => {
     'One on that entity counts wherever production code enforces it.',
     'or on an unrelated child record embedded in the response, does not.',
   ]
-  const CHECK_RULES = [
-    'or a sub-resource of it that a refusal in the PROBE denied',
-    'are a different entity. A same-entity sibling read, query or policy does',
-  ]
   const VIEW = 'export const view = (req, res) => res.json(find(req.params.id))'
-  const OTHER_FORM =
-    'export const invoiceForm = (req, res) => res.json({ owners: users.filter(u => u.team === req.user.team) })'
   const SAME_ENTITY =
     'export const list = (req, res) => res.json(keys.filter(k => k.team === req.user.team))'
   const CLAIM = 'View finds any key, while a sibling limits keys to the team.'
@@ -62,7 +55,7 @@ describe('1. a restriction binds the entity the probe touched', () => {
   }
 
   /** One run whose handler (line 1) is convicted on `restriction` (line 2), closed for real over the provider transport. */
-  async function reviewed(t: TestContext, restriction: string, report: Record<string, unknown>) {
+  async function reviewed(t: TestContext, restriction: string) {
     const s = await closeScan(t)
     const root = projectReposDir(s.storage.directory, s.storage.run(s.runId).projectId)
     const repo = join(root, 'acme', 'app')
@@ -70,42 +63,20 @@ describe('1. a restriction binds the entity the probe touched', () => {
     const identity = ['-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa']
     execFileSync('git', ['-C', repo, ...identity, 'commit', '-qam', 'source'], { stdio: 'ignore' })
     s.seal(stripped())
-    const checked = call(SPAN_CLAIM_TOOL_NAME, report)
-    const replies = [conviction(), checked, conviction(), checked]
-    const { bodies, profile } = await modelServer(t, replies)
+    const { bodies, profile } = await modelServer(t, [conviction()])
     await close(s, liveBinder(profile), { session: s.open() })
     const events = s.storage.eventsAfter(s.runId, 0)
     const settled = events.find(e => e.kind === TIER2_JUDGED_EVENT.settled)
     const persisted = s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length
-    const [attorney, check] = bodies
-    assert.ok(attorney !== undefined && check !== undefined)
+    const [attorney] = bodies
+    assert.ok(attorney !== undefined)
     for (const rule of ATTORNEY_RULES) assert.ok(flat(attorney).includes(rule), rule)
-    for (const rule of CHECK_RULES) assert.ok(flat(check).includes(rule), rule)
-    assert.ok(check.includes(restriction))
-    const order = ['CLAIMS\\nviolationCase', 'CITED SPANS\\n===', 'PROBE\\n{'].map(h =>
-      check.indexOf(h),
-    )
-    assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, order.join())
-    return { outcomes: settled?.detail['outcomes'], persisted }
+    return { outcomes: settled?.detail['outcomes'], persisted, requests: bodies.length }
   }
 
-  test("CLEAN: the scope of another model's form choices convicts nothing", async t => {
-    const end = await reviewed(t, OTHER_FORM, {
-      verdict: 'contradicted',
-      contradictions: [
-        {
-          claim: 'a sibling limits keys to the team',
-          opposingQuote: 'users.filter(u => u.team === req.user.team)',
-          line: 'src/keys.js:2',
-        },
-      ],
-    })
-    assert.deepEqual(end, { outcomes: { 'abstain.span_claim_mismatch': 1 }, persisted: 0 })
-  })
-
   test('TP: a scope on another read of the same entity convicts', async t => {
-    const end = await reviewed(t, SAME_ENTITY, { verdict: 'consistent' })
-    assert.deepEqual(end, { outcomes: { judged: 1 }, persisted: 1 })
+    const end = await reviewed(t, SAME_ENTITY)
+    assert.deepEqual(end, { outcomes: { judged: 1 }, persisted: 1, requests: 1 })
   })
 })
 

@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { cite, close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
@@ -24,10 +23,6 @@ const submits = (args: Args): Replies[number] => ({
   calls: [{ name: 'submit_verdict', arguments: args }],
 })
 const citing = (...citations: readonly unknown[]) => submits({ ...VALID, citations })
-const REPORT: Replies[number] = {
-  text: '',
-  calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } }],
-}
 const reordered = (args: Args): Args => Object.fromEntries(Object.entries(args).reverse())
 
 async function review(t: TestContext, replies: Replies) {
@@ -67,21 +62,21 @@ const LANES = [
 for (const { name, first, partial, rejection, unfinished } of LANES)
   describe(name, () => {
     test('TP: a partial correction with the same rejection text goes on, and the full one judges', async t => {
-      const { bodies, ...end } = await review(t, [first, partial, submits(VALID), REPORT])
-      assert.deepEqual(end, { calls: 4, outcomes: { judged: 1 }, persisted: 1 })
+      const { bodies, ...end } = await review(t, [first, partial, submits(VALID)])
+      assert.deepEqual(end, { calls: 3, outcomes: { judged: 1 }, persisted: 1 })
       assert.equal(bodies[2]!.split(rejection).length - 1, 2, 'both calls got the same text')
     })
 
     test('clean twin: the same arguments again end the review unfinished', async t => {
       const args = first.calls[0]!.arguments as Args
       for (const again of [first, submits(reordered(args))]) {
-        const { bodies: _bodies, ...end } = await review(t, [first, again, submits(VALID), REPORT])
+        const { bodies: _bodies, ...end } = await review(t, [first, again, submits(VALID)])
         assert.deepEqual(end, { calls: 2, outcomes: { [unfinished]: 1 }, persisted: 0 })
       }
     })
 
     test('clean twin: a partial correction repeated unchanged persists nothing', async t => {
-      const replies = [first, partial, partial, submits(VALID), REPORT]
+      const replies = [first, partial, partial, submits(VALID)]
       const { bodies: _bodies, ...end } = await review(t, replies)
       assert.deepEqual(end, { calls: 3, outcomes: { [unfinished]: 1 }, persisted: 0 })
     })

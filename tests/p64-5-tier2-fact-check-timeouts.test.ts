@@ -3,6 +3,7 @@
  * The fact check gets a judge's windows, a lone profile's re-sends are bounded, sibling drivers share what they learn, a
  * cooldown wait keeps the registered pool bound, the probe's bodies are sent once, and zero progress ends a conversation.
  */
+import { POLICY_DISCLAIMER_TOOLS } from '../src/server/verify/policy-corroboration/policy-disclaimer-check.ts'
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { after, describe, test, type TestContext } from 'node:test'
@@ -30,7 +31,6 @@ import { ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
-  SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
   spanClaimProbeOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -135,7 +135,7 @@ describe('the declared purpose decides the windows', () => {
     const r = await rig(t, { only: () => STALL })
     const driver = createV9TurnDriver({
       ...r.shared,
-      ...{ tools: [SPAN_CLAIM_TOOL], purpose: 'dedupe-judge', maxTransportRetries: 0 },
+      ...{ tools: [POLICY_DISCLAIMER_TOOLS[0]], purpose: 'dedupe-judge', maxTransportRetries: 0 },
     })
     const from = r.runtime.monotonicNow()
     await assert.rejects(
@@ -284,12 +284,6 @@ describe('a verdict sent back again with nothing read in between', () => {
       },
     ],
   }
-  const REPORT = {
-    text: '',
-    calls: [
-      { name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'consistent' } },
-    ],
-  }
   const outcomesOver = async (t: TestContext, replies: Parameters<typeof modelServer>[1]) => {
     const { bodies, profile } = await modelServer(t, replies)
     const s = await closeScan(t)
@@ -310,14 +304,14 @@ describe('a verdict sent back again with nothing read in between', () => {
 
   test('two verdict calls in one turn are one rejection, not a repeat', async t => {
     const twice = { text: '', calls: [...MALFORMED.calls, ...MALFORMED.calls] }
-    assert.deepEqual(await outcomesOver(t, [twice, VALID, REPORT]), {
-      calls: 3,
+    assert.deepEqual(await outcomesOver(t, [twice, VALID]), {
+      calls: 2,
       outcomes: { judged: 1 },
     })
   })
 
   test('TP twin: a read in between is progress, and the corrected verdict still judges', async t => {
-    const replies = [MALFORMED, READS, MALFORMED, READS, VALID, REPORT]
-    assert.deepEqual(await outcomesOver(t, replies), { calls: 6, outcomes: { judged: 1 } })
+    const replies = [MALFORMED, READS, MALFORMED, READS, VALID]
+    assert.deepEqual(await outcomesOver(t, replies), { calls: 5, outcomes: { judged: 1 } })
   })
 })
