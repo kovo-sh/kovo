@@ -223,6 +223,7 @@ async function proveSentinelEgress(
   const ports = proveHostTestPorts()
   const host = createCodingProveHost({
     runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
+    accountStanding: { kind: 'incomplete', why: 'no_set_up_record' },
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
     runtime: liveHostRuntime,
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },

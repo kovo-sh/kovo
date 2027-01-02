@@ -570,12 +570,26 @@ describe('corpus r305-host-order-straddle-fp under host clocks', () => {
   const KEY = 'host-order-straddle-corpus-signing-key-24680'
   const ORIGIN = 'http://127.0.0.1:4410'
   const BASE = 1_700_000_000_000
+  const ex = (id: string) => CASE.exchanges.find(e => e.id === id)!
+  const own = ex('hop2_prb')
+  /** The case with its control sent by the prober for another object: an anonymous refusal controls no chain (FP-18). */
+  const exchanges = CASE.exchanges.map(e =>
+    e.id !== 'hop2_ctl'
+      ? e
+      : {
+          ...e,
+          persona: own.persona,
+          pathAndQuery: `${own.pathAndQuery.slice(0, -1)}${own.pathAndQuery.endsWith('7') ? '3' : '7'}`,
+          status: 403,
+          body: '{"error":"forbidden"}',
+        },
+  )
   /** Replays the case with `hop1_ex`'s clock overridden; `seq` follows host completion order (`endedAt`). */
   const replay = (hop1: readonly [number, number] | null) => {
     const byHandle = new Map(CASE.personas.map(p => [p.handle, p]))
     const clockOf = (ex: CorpusExchange): readonly [number, number] =>
       ex.id === 'hop1_ex' && hop1 ? hop1 : [ex.startedAtOffsetMs, ex.endedAtOffsetMs]
-    const done = [...CASE.exchanges].sort((x, y) => clockOf(x)[1] - clockOf(y)[1])
+    const done = [...exchanges].sort((x, y) => clockOf(x)[1] - clockOf(y)[1])
     const entries = done.map((ex, i): HostTranscriptEntry => {
       const p = ex.persona ? byHandle.get(ex.persona) : undefined
       const [sent, end] = clockOf(ex)
@@ -613,7 +627,6 @@ describe('corpus r305-host-order-straddle-fp under host clocks', () => {
       }
       return { ...base, hostSignature: signHostRecord(base, KEY) }
     })
-    const ex = (id: string) => CASE.exchanges.find(e => e.id === id)!
     const hop = (hopId: string, t: CorpusExchange, exchangeIds: string[], delta: string) => ({
       hopId,
       surface: 'http' as const,

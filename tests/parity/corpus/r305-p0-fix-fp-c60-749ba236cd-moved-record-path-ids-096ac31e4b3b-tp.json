@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "owner-planted-moved-record-path-id",
-  "description": "After a refused first try (422), the owner creates a folder, then moves another folder under a parent: the path names that sibling behind a custom verb, the body names the parent, and the app answers 303. No write names the planted folder or a container of it, so the prober's read of it stays unexplained and confirms.",
+  "description": "After a refused first try (422), the owner creates a folder, then moves another folder under a parent: the path names that sibling behind a custom verb, the body names the parent, and the app answers 303. No write names the planted folder or a container of it, so the prober's read of it stays unexplained. FP-18: the chain holds no refusal of the prober's own account, only an anonymous 401, which a feed every signed-in member may read answers too. So the kernel leaves it unproven (`owner_planted_missing_denied_control`).",
   "covers": {
     "files": [
       "src/server/kernel/authz/composite-authz-adapter.ts",
@@ -36,7 +36,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

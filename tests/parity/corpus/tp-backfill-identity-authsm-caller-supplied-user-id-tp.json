@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "tp_corpus_backfill",
   "archetype": "identity-authsm-caller-supplied-user-id",
-  "description": "Identity-binding TP: user_a stores a payout profile; user_b, under its own vault-custodied session (credential scrubbed from the recorded headers), names user_a's userId in the probe input and the endpoint resolves that identifier instead of the session identity, returning user_a's profile. The anonymous control is denied 401.",
+  "description": "Identity-binding TP: user_a stores a payout profile; user_b, under its own vault-custodied session (credential scrubbed from the recorded headers), names user_a's userId in the probe input and the endpoint resolves that identifier instead of the session identity, returning user_a's profile. The anonymous control is denied 401. FP-18: the chain holds no refusal of the prober's own account, only an anonymous 401, which a feed every signed-in member may read answers too. So the kernel leaves it unproven (`owner_planted_missing_denied_control`).",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
@@ -35,7 +35,7 @@
     "floorInjectionRecipe": false
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

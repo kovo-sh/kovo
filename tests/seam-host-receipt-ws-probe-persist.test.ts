@@ -107,7 +107,7 @@ const SCRIPT = `
   await kovo.user('bob').fetch(url)
   await kovo.control('beforeRead', () => kovo.user('alice').fetch(url))
   const title = kovo.mint('mutationCanary')
-  await kovo.probe(() => kovo.ws('bob', '/ws/rooms/' + id + '?title=' + title))
+  await kovo.probe(() => kovo.ws('bob', { url: '/ws/rooms/' + id + '?title=' + title }))
   await kovo.control('afterRead', () => kovo.user('alice').fetch(url))
 `
 

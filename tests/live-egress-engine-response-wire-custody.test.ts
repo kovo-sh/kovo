@@ -20,6 +20,7 @@ import type { BrokerExchangeResult } from '../src/server/boundary/transport/brok
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
 import { watchedRun } from './helpers/watched-run.ts'
+import { answering } from './helpers/result-arms.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -62,7 +63,7 @@ test('engine response projects broker header custody and never the binary body c
     return res
   }
   const { transport } = realSeamRun(watched)
-  const res = await transport({
+  const res = await answering(transport)({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,

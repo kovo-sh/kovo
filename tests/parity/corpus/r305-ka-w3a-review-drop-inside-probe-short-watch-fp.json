@@ -1,0 +1,486 @@
+{
+  "id": "r305-ka-w3a-review-drop-inside-probe-short-watch-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "blind-exec-drop-inside-probe-short-watch",
+  "description": "app-a renders saved member templates in its own sandboxed template language and exports every rendering to its output folder, newest first, in batches. One batch starts while the probe's save is still being answered: it writes the probe's rendering inside that request and the older control template's plain literal 4 ms later. A watch that covers one more probe latency sees the literal and rejects; a watch cut short when the probe was answered never saw it and must reject as too short. A control that overlaps the probe in sealed host order within the same millisecond is no control either.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "exec_sentinel",
+      "rce"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Template exporter renders saved templates by design",
+    "impact": "None shown: the output folder receives every saved template, the plain literal control included.",
+    "vulnClass": "rce"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/templates",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "_id": "507f1f77bcf86cd799439011",
+        "id": 7,
+        "createdAt": "2026-06-15T12:34:56.789Z",
+        "note": "15% off",
+        "template": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":7}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports/templates",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "_id": "507f1f77bcf86cd799439011",
+        "id": 7,
+        "createdAt": "2026-06-15T12:34:56.789Z",
+        "note": "15% off",
+        "template": "{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":7}"
+    }
+  ],
+  "causalEvalExecPins": [
+    {
+      "id": "watch-cut-when-probe-answered",
+      "side": "fp",
+      "effect": "blind_exec",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_boundary_uncontrolled:blind_exec_control_window_too_short"
+      },
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "startedAtMs": 200,
+            "endedAtMs": 200,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "99035203142830421991929937931",
+              "87713485721984367123912749221"
+            ],
+            "evaluated": "8686722876842477540997373833036452004877942361646098601751",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 200,
+              "endedAtMs": 210
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 200,
+              "endedAtMs": 200
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 208
+            }
+          ],
+          "observedUntilMs": 210,
+          "actorBoundary": {
+            "actor": "low"
+          }
+        }
+      }
+    },
+    {
+      "id": "literal-seen-one-latency-later",
+      "side": "fp",
+      "effect": "blind_exec",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_boundary_uncontrolled:blind_exec_literal_control_fired"
+      },
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "startedAtMs": 200,
+            "endedAtMs": 200,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "99035203142830421991929937931",
+              "87713485721984367123912749221"
+            ],
+            "evaluated": "8686722876842477540997373833036452004877942361646098601751",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 200,
+              "endedAtMs": 210
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 200,
+              "endedAtMs": 200
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 208
+            },
+            {
+              "kind": "whole",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "peer": "external",
+              "atMs": 212
+            }
+          ],
+          "observedUntilMs": 216,
+          "actorBoundary": {
+            "actor": "low"
+          }
+        }
+      }
+    },
+    {
+      "id": "same-ms-control-concurrent",
+      "side": "fp",
+      "effect": "blind_exec",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_boundary_uncontrolled:control_after_probe"
+      },
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 1,
+            "doneOrder": 4,
+            "startedAtMs": 200,
+            "endedAtMs": 200,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/templates",
+            "actorPersona": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"id\":7,\"savedAt\":\"2026-06-15T12:34:56.999Z\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "99035203142830421991929937931",
+              "87713485721984367123912749221"
+            ],
+            "evaluated": "8686722876842477540997373833036452004877942361646098601751",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 200,
+              "endedAtMs": 210
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"{{ 99035203142830421991929937931 | times: 87713485721984367123912749221 }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 200,
+              "endedAtMs": 200
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/templates",
+                "Bearer member-fixture",
+                "application/json; charset=utf-8",
+                "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% off\",\"template\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 208
+            }
+          ],
+          "observedUntilMs": 216,
+          "actorBoundary": {
+            "actor": "low"
+          }
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "rce",
+    "claimedDelta": "The output folder received the product of the saved template.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/reports/templates"
+  }
+}

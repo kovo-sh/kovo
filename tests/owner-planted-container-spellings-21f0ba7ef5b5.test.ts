@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { refusedAnonymous, refusedProber } from './helpers/composite-owner-planted.ts'
 
 const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
 const byId = (id: string): CorpusCase => corpus.find(c => c.id === id)!
@@ -20,10 +21,10 @@ interface Shape {
   readonly move: string
   readonly method?: string
 }
-/** The pinned chain with its create, its reads and the owner's write sent as given. */
+/** The pinned chain with its create, its reads and the owner's write sent as given, and the prober refused a sibling. */
 const chainOf = (s: Shape): CorpusCase => {
   const create = s.create ?? '/api/invoices'
-  return {
+  return refusedProber({
     ...PIN,
     exchanges: PIN.exchanges.map(e => {
       if (e.id === 'bw_move') return { ...e, method: s.method ?? 'POST', pathAndQuery: s.move }
@@ -37,7 +38,7 @@ const chainOf = (s: Shape): CorpusCase => {
         body,
       }
     }),
-  } as CorpusCase
+  } as CorpusCase)
 }
 const MOVE = '/api/workspaces/hafen/move'
 const under = (container: string): Shape => ({
@@ -72,7 +73,8 @@ const SUSPECTS: Readonly<Record<string, Shape>> = {
 }
 for (const [name, shape] of Object.entries(SUSPECTS))
   test(`clean twin: rejects a move of the container named by ${name}`, () => {
-    assert.equal(replayCase(chainOf(shape)).confirmed, false)
+    for (const c of [chainOf(shape), refusedAnonymous(chainOf(shape))])
+      assert.equal(replayCase(c).confirmed, false)
   })
 
 const TWINS: Readonly<Record<string, Shape>> = {
@@ -91,4 +93,6 @@ for (const [name, shape] of Object.entries(TWINS))
   test(`TP twin: confirms beside a write to ${name}`, () => {
     const r = replayCase(chainOf(shape))
     assert.equal(r.confirmed, true, r.reason)
+    // FP-18: with an anonymous refusal alone, nothing denies the prober.
+    assert.equal(replayCase(refusedAnonymous(chainOf(shape))).confirmed, false)
   })

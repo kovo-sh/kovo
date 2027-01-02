@@ -1,8 +1,7 @@
 /**
  * @kernel
- * BH39: an unknown (null) tenant is possibly the same tenant, never proven different. An anonymous 401 only proves that
- * authentication is required, so it is a sufficient denied control for an authenticated cross-principal read only when
- * the victim and attacker tenants are explicitly known to differ. Otherwise the attacker-actor ACL denial is required.
+ * BH39, FP-18: an anonymous 401 only proves that authentication is required, whatever tenants the host knows. A feed every
+ * signed-in member may read answers it too. Only a refusal of the attacker's own account controls a cross-principal read.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -156,11 +155,12 @@ const anon401 = entry(
   { error: 'unauthorized' },
 )
 
-test('victim-setup IDOR: an anonymous 401 control is rejected when either tenant is unknown', () => {
+test('victim-setup IDOR: an anonymous 401 control is rejected, whether the tenants are known or not', () => {
   for (const [vt, at] of [
     [null, null],
     ['tenant_a', null],
     [null, 'tenant_b'],
+    ['tenant_a', 'tenant_b'],
   ] as const) {
     const res = run(vt, at, anon401)
     assert.equal(
@@ -171,20 +171,23 @@ test('victim-setup IDOR: an anonymous 401 control is rejected when either tenant
   }
 })
 
-test('victim-setup IDOR: clean positives still confirm (explicit distinct tenants + anon 401; unknown tenants + attacker 403)', () => {
-  const distinct = run('tenant_a', 'tenant_b', anon401)
-  assert.equal(distinct.confirmed, true, distinct.reason)
-  const attacker403 = entry(
-    'ex_ctrl',
-    'control',
-    'GET',
-    '/api/notes/note_locked_11',
-    403,
-    1500,
-    'user_b',
-    null,
-    { error: 'forbidden' },
-  )
-  const unknown = run(null, null, attacker403)
-  assert.equal(unknown.confirmed, true, unknown.reason)
+test('victim-setup IDOR: an attacker 403 on another object still confirms, with known or unknown tenants', () => {
+  for (const [vt, at] of [
+    ['tenant_a', 'tenant_b'],
+    [null, null],
+  ] as const) {
+    const attacker403 = entry(
+      'ex_ctrl',
+      'control',
+      'GET',
+      '/api/notes/note_locked_11',
+      403,
+      1500,
+      'user_b',
+      at,
+      { error: 'forbidden' },
+    )
+    const res = run(vt, at, attacker403)
+    assert.equal(res.confirmed, true, `${vt}/${at}: ${res.reason}`)
+  }
 })

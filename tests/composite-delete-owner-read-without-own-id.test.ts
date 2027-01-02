@@ -44,15 +44,11 @@ for (const [name, served, changed] of SHAPES) {
     const own = String(exOf(deletion([served]), 'hop2_prb').pathAndQuery)
     const sibling = `${own.slice(0, -1)}${own.endsWith('7') ? '3' : '7'}`
     const refusal = { status: 403, body: '{"error":"forbidden"}' }
+    const anonymous = { persona: null, status: 401, body: '{"error":"unauthorized"}' }
     const controls: readonly (readonly [string, Partial<Ex>])[] = [
-      [
-        'anon 401',
-        { persona: null, pathAndQuery: own, status: 401, body: '{"error":"unauthorized"}' },
-      ],
       ['sibling 403', { persona: 'user_b', pathAndQuery: sibling, ...refusal }],
       ['own 403', { persona: 'user_b', pathAndQuery: own, ...refusal }],
     ]
-    // An anonymous refusal speaks for the prober only across tenants.
     const chainOf = (reads: readonly Partial<Ex>[], control: Partial<Ex>): CorpusCase => {
       const c = patched(deletion(reads), 'hop2_ctl', control)
       const personas = c.personas.map(p =>
@@ -60,6 +56,10 @@ for (const [name, served, changed] of SHAPES) {
       )
       return { ...c, personas }
     }
+    // FP-18: an anonymous refusal never speaks for the prober, across tenants either.
+    const unproven = chainOf([served, served], { ...anonymous, pathAndQuery: own })
+    assert.equal(read(unproven), 'not_claimed:owner_planted_missing_denied_control')
+    assert.equal(replayCase(unproven).confirmed, false)
     for (const [label, control] of controls) {
       const twice = chainOf([served, served], control)
       assert.equal(read(twice), 'qualified', label)

@@ -20,8 +20,13 @@ export function circuitOutcomeOfFact(
 ): BrokerCircuitOutcome | null {
   const gap = fact?.['kind'] === 'control_or_budget_gap' ? fact['gap'] : null
   if (typeof gap !== 'object' || gap === null) return null
-  const { gap: kind, scope, sentState } = gap as Readonly<Record<string, unknown>>
-  if (kind !== 'broker_circuit_open') return null
+  return (gap as { gap?: unknown }).gap === 'broker_circuit_open' ? readCircuitOutcome(gap) : null
+}
+
+/** `value` as a circuit outcome; `null` when it is none. */
+export function readCircuitOutcome(value: unknown): BrokerCircuitOutcome | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { scope, sentState } = value as Readonly<Record<string, unknown>>
   if (scope !== 'origin' && scope !== 'route') return null
   if (sentState !== 'unsent' && sentState !== 'in_flight_or_sent') return null
   return { scope, sentState }

@@ -96,6 +96,7 @@ import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
+import { type KnownMemberRefusal, knownMemberRefusal } from './prove-known-member.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -564,6 +565,7 @@ export type DbRowDiffUnarmedReason =
   | 'db_bracket_owner_unresolved'
   | 'db_bracket_actor_identity_unresolved'
   | 'db_bracket_outsider_control_missing'
+  | KnownMemberRefusal
   | `tenancy_${TenancyCustodyMiss}`
   | Extract<AutoReplayDbDiffWindowAdmission, { readonly kind: 'refused' }>['reason']
   | Extract<SealedRoundLedger, { readonly kind: 'unarmed' }>['reason']
@@ -658,6 +660,8 @@ export async function armDbRowDiffRequest(
   if (ownerPersona === undefined) return { kind: 'unarmed', reason: 'db_bracket_owner_unresolved' }
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
+  const member = knownMemberRefusal(core, probe.actorPersona, ownerPersona.id)
+  if (member !== null) return { kind: 'unarmed', reason: member }
   const first = opened.find(x => x.phase === 's0PreControl')
   // CE-2 / CE-8: an actor the live plane cannot pin to one identity row may be linked to the row unseen.
   if (first === undefined || actorUnresolved(first.plane, probe.actorPersona))
