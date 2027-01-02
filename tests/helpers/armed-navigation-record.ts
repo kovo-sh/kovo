@@ -13,10 +13,8 @@ import {
   type LiveWitnessSelection,
 } from '../../src/server/verify/coding-prove/prove-browser-exec-live-witness.ts'
 import { sweptRecordOf } from '../../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
-import {
-  scopedRenderSweepPort,
-  type RenderSweepVisit,
-} from '../../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { scopedRenderSweepPort } from '../../src/server/verify/coding-prove/prove-browser-render-sweep-port.ts'
+import { type RenderSweepVisit } from '../../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
 import type {
   BrowserAttestationRecord,
   RoundState,

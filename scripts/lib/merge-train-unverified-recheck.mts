@@ -13,6 +13,9 @@
  *   2. its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
+ *        - a check whose container suites alone gave way to a landing's makes it `containers_left`: it batches too, and no
+ *          pass re-checks it again (nor one enqueued with that fact), because a pending ticket cannot be claimed. With a
+ *          failure on the branch's record (pre-enqueue-deferral.mts) it stays `unverified` until the containers passed;
  *        - no verdict again (no host) leaves it `unverified`: it gates alone when it leads, as before;
  *        - a host fault (`host-deps`, `node-runtime`) is no verdict on the branch either: it stays `unverified`, so the
  *          orphan repair sweep never spends the ticket's repair on a clean head;
@@ -28,7 +31,7 @@
  *          on the `--status` dispatch-rejection ledger. No dispatcher waits on such a ticket, so it settles under a
  *          status the orphan repair sweep owns (`refusedStatus`).
  * No timer and no cap: the re-check's own outcome decides; the next landing (or a new unverified head) re-runs it.
- * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
+ * One `PRE_ENQUEUE_RECHECK start|verified|containers_left|refused|still_unverified branch=… sha=…` line per transition.
  */
 import { dirname } from 'node:path'
 import { bootIdentity } from './boot-safe-lock.mts'
@@ -38,10 +41,11 @@ import { hostFaultPreEnqueueReason, wholeTreePreEnqueueReason } from './kovo-dis
 import type { MainHealth } from './main-health-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { awaitsRecheck } from './merge-train-batch-size.mts'
+import { awaitsRecheck, earlierHeadFailedGate } from './merge-train-batch-size.mts'
 import { markFailed } from './merge-train-settlement.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
+  afterGateFailure,
   deferredResult,
   type PreEnqueueFact,
   preEnqueueStanding,
@@ -69,6 +73,7 @@ export type RecheckFlake = (head: RecheckHead, failed: PreEnqueueResult) => Flak
 export interface RecheckTally {
   readonly started: number
   readonly verified: number
+  readonly containersLeft: number
   readonly refused: number
   readonly stillUnverified: number
   /** Settled nowhere: the ticket was claimed, dropped or re-enqueued at a new head meanwhile. */
@@ -92,6 +97,8 @@ interface QueueEntry {
   state: string
   stream?: unknown
   preEnqueue?: unknown
+  failure?: unknown
+  requeues?: unknown
   priority?: unknown
   laneAdmission?: unknown
 }
@@ -116,13 +123,21 @@ function startRechecks(file: string, pid: number, since: string): RecheckHead[] 
   })
 }
 
-/** CAS: the fact lands only on the same head still queued (a claim / new head meanwhile is left alone). */
-function settleFact(file: string, head: RecheckHead, fact: PreEnqueueFact): boolean {
+/**
+ * CAS: the fact lands only on the same head still queued (a claim / new head meanwhile is left alone: null). Returns the
+ * fact as it landed: after a gate failure of an earlier head, containers that gave way again prove nothing new.
+ */
+function settleFact(
+  file: string,
+  head: RecheckHead,
+  outcome: PreEnqueueFact,
+): PreEnqueueFact | null {
   return withQueue(file, q => {
     const e = q.entries.find(x => x.branch === head.branch)
-    if (!e || e.sha !== head.sha || e.state !== 'queued') return false
+    if (!e || e.sha !== head.sha || e.state !== 'queued') return null
+    const fact = earlierHeadFailedGate(e, head.sha) ? afterGateFailure(outcome) : outcome
     e.preEnqueue = fact
-    return true
+    return fact
   })
 }
 
@@ -186,7 +201,8 @@ export async function recheckUnverifiedTickets(o: {
   const now = o.now ?? (() => new Date())
   const queueDir = dirname(o.file)
   const heads = startRechecks(o.file, o.pid ?? process.pid, now().toISOString())
-  const tally = { started: heads.length, verified: 0, refused: 0, stillUnverified: 0, skipped: 0 }
+  const ended = { verified: 0, containersLeft: 0, refused: 0, stillUnverified: 0, skipped: 0 }
+  const tally = { started: heads.length, ...ended }
   for (const head of heads) o.say(`${TAG} start ${at(head)} was=${JSON.stringify(head.diagnostic)}`)
   for (const head of heads) {
     const result = await runCheck(o.check, o.mainHealth, head)
@@ -215,13 +231,16 @@ export async function recheckUnverifiedTickets(o: {
         break
       }
       case 'verified':
+      case 'containers_left':
       case 'still_unverified': {
         const settled = settleFact(o.file, head, outcome.fact)
         if (!settled) tally.skipped++
-        else if (outcome.kind === 'verified') tally.verified++
+        else if (settled.kind === 'verified') tally.verified++
+        else if (settled.kind === 'containers_left') tally.containersLeft++
         else tally.stillUnverified++
+        const kind = settled?.kind === 'unverified' ? 'still_unverified' : outcome.kind
         const tail = settled ? '' : ' settled=skipped (claimed or re-enqueued meanwhile)'
-        o.say(`${TAG} ${outcome.kind} ${at(head)}${tail}`)
+        o.say(`${TAG} ${kind} ${at(head)}${tail}`)
         break
       }
       default:

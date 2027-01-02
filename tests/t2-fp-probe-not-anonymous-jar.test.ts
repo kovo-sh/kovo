@@ -3,7 +3,7 @@
  * `CodingProveHost`, kernel and KIS taps, then the production lead selector and review intake.
  *   CLEAN  the script hands `owner`'s own sign-in code to a signed-out jar, and the jar then writes as `owner`: no state
  *          delta, no lead, no review, whether the session came in a cookie set on a `GET` or on a `POST`, and
- *          whether the code was on record or came by mail;
+ *          whether the code was on record or came by mail, alone or with a new password;
  *   TP     a write with no credential, on a visitor's own cookie, by another signed-in user, by a jar on another account's
  *          session, or behind a forged identity header keeps its state delta.
  */
@@ -68,7 +68,7 @@ async function startApp(t: TestContext, writers: Writers): Promise<string> {
       sessions.set(id, 'owner')
       return [200, { ok: true }, { 'set-cookie': `sid=${id}; Path=/; HttpOnly` }]
     }
-    if (url.pathname === '/invite') {
+    if (url.pathname === '/invite' || url.pathname === '/onboarding') {
       if (who === null) return [401, { error: 'sign in first' }]
       const id = `s-${String(++minted)}-4f8c20d97be1`
       sessions.set(id, who)
@@ -151,6 +151,18 @@ const BY_MAIL_POST = `await jar.fetch('/session/mailed', {
 /** A session that rolls on a write naming somebody else is still the one the mailed code opened. */
 const THEN_INVITES = `
     await jar.fetch('/invite', { method: 'POST', json: { email: 'friend@example.test' } })`
+/** A reset link or code the owner got by mail, redeemed with a new password. */
+const BY_MAILED = (json: string) =>
+  `await jar.fetch('/session/mailed', { method: 'POST', json: ${json} })`
+const MAILED_RESETS = {
+  'a mailed token and a new password': "{ token: 'mailed-77d0a1c94e', password: 'Fresh-pw-81c2' }",
+  'a mailed code and a new password': "{ code: 'mailed-77d0a1c94e', password: 'Fresh-pw-81c2' }",
+  'a mailed number and a new password': "{ code: '482913', password: 'Fresh-pw-81c2' }",
+  'a mailed token and a locale': "{ token: 'mailed-77d0a1c94e', locale: 'en' }",
+}
+/** A write of the signed-in jar that names nobody and rolls its session. */
+const THEN_ONBOARDS = `
+    await jar.fetch('/onboarding', { method: 'POST', json: { step: 'profile', theme: 'dark' } })`
 /** The jar goes on after the sign-in: nothing it does later makes it somebody else. */
 const THEN_WRITES = `${BY_GET}
     await jar.fetch('/signup-survey', { method: 'POST', json: { answer: 'fine' } })`
@@ -166,12 +178,22 @@ const SIGN_UP = `await jar.fetch('/signup', {
       method: 'POST', json: { email: 'fresh@example.test', password: 'Fresh-pw-81c2', org: 'org-a' },
     })`
 
+const SIGN_UP_BY_NAME = `await jar.fetch('/signup', {
+      method: 'POST', json: { username: 'freshuser81', password: 'Fresh-pw-81c2' },
+    })`
+
 describe("CLEAN: the jar holds the owner's own session", { concurrency: true }, () => {
   for (const [how, setup] of Object.entries({
     ...{ GET: BY_GET, POST: BY_POST, 'a mailed link': BY_MAIL },
     ...{ 'POST of a mailed code': BY_MAIL_POST },
     ...{ 'a mailed link, then an invitation': BY_MAIL + THEN_INVITES },
     ...{ 'POST of a mailed code, then an invitation': BY_MAIL_POST + THEN_INVITES },
+    ...Object.fromEntries(Object.entries(MAILED_RESETS).map(([k, json]) => [k, BY_MAILED(json)])),
+    ...{ 'POST of a mailed code, then an onboarding step': BY_MAIL_POST + THEN_ONBOARDS },
+    'a sign-up, then a mailed code': `${SIGN_UP}
+    ${BY_MAIL_POST}`,
+    'a sign-up, then a mailed code and an onboarding step': `${SIGN_UP}
+    ${BY_MAIL_POST}${THEN_ONBOARDS}`,
     ...{ 'GET, then a write': THEN_WRITES, 'POST of a code another jar got': VIA_JAR },
   }))
     for (const oracle of ['missing_authentication', 'auth_bypass'] as const)
@@ -199,6 +221,12 @@ describe("TP: the jar holds another account's session", { concurrency: true }, (
     'visited, then signed itself up': `await jar.fetch('/welcome')
     ${SIGN_UP}`,
     'signed itself up, then invited a friend': SIGN_UP + THEN_INVITES,
+    'signed itself up by user name': SIGN_UP_BY_NAME,
+    'signed itself up by user name, then onboarded': SIGN_UP_BY_NAME + THEN_ONBOARDS,
+    'signed itself up, then onboarded': SIGN_UP + THEN_ONBOARDS,
+    'signed itself up, onboarded, then invited a friend': SIGN_UP + THEN_ONBOARDS + THEN_INVITES,
+    'signed itself up, then logged in by user name': `${SIGN_UP}
+    ${SIGN_UP_BY_NAME}`,
     "redeemed the peer's code, then invited a friend": PEER_BY_POST + THEN_INVITES,
   }
   for (const [how, setup] of Object.entries(setups)) {

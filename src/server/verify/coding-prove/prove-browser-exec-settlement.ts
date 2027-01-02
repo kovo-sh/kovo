@@ -77,9 +77,9 @@ import { roundBrowserOf } from './prove-round-browser.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { phaseRemainingMs } from './prove-settlement-clock.ts'
+import { scopedRenderSweepPort } from './prove-browser-render-sweep-port.ts'
 import {
   failedManualNavigationUrls,
-  scopedRenderSweepPort,
   sweepCrossPrincipalRenders,
   type RenderSweepBrowserPort,
   type RenderSweepBudget,

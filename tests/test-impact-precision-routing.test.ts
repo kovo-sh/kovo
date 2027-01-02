@@ -946,6 +946,20 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
  * the always-run list, because it bounded every path that the test reads or starts, has a link to each of those files, and
  * whatever the picker follows or chooses, the search for the guilty change follows or reaches too.
  */
+// Tests that hand the bare name of their program to a path helper.
+for (const [script, own] of [
+  ['scripts/council-to-wave-ledger.mts', 'tests/council-to-wave-ledger.test.ts'],
+  [
+    'scripts/lib/merge-train-queued-recheck.mts',
+    'tests/merge-train-unverified-recheck-red-main.test.ts',
+  ],
+] as const)
+  test(`real repo: an edit to ${script} picks the test that uses it`, () => {
+    const pick = computeImpactedTests(REPO_ROOT, [script], { env: {}, graphs })
+    assert.equal(pick.mode, 'scoped', pick.reason)
+    assert.ok(pick.closureTests.includes(own), `${own} is not among them: ${pick.reason}`)
+  })
+
 describe('real repo: one set of links', () => {
   readsHostCache()
 

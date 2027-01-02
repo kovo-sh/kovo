@@ -4,15 +4,20 @@
  * redeemed a third persona's code, is somebody else. Pure over the sealed facts, and any doubt is "may be the reader": a
  * jar is somebody else only on what a hop of it positively says (`HolderReading`), never because a hop was a write.
  *
- * Not told apart: a sign-up that names no mailbox (a bare user name looks like a mailed code) reads as the reader, and a
- * mailbox of the reader's that neither the host attests nor the reader's own traffic shows reads as somebody else's.
+ * The hops are read in order (`isAnotherAfter`): one that could not have redeemed a code leaves the jar whoever it was.
+ *
+ * Not told apart: a sign-up by name beside a value that may be a code (a long user name, an anti-forgery token) reads as
+ * the reader; a login of the reader's that neither the host attests nor the reader's own traffic shows, and a password
+ * reset by a short code that names no account, read as somebody else's.
  */
 import { assertNever } from '../../run-status.ts'
+import { cookieCredentialValue } from '../../boundary/auth/credential-values.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { mailbox } from '../../kernel/support/tenancy-grant-scalars.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { isScrubPlaceholder } from '../replay/kis-fingerprint.ts'
 import { custodyOf, isCredentialFree } from './credential-free.ts'
 import { headerValuesOf } from './fork-universe-scope.ts'
 import {
@@ -46,6 +51,32 @@ function passedValuesOf(hop: KisFact, probe: KisFact): readonly string[] | null 
   ].flatMap(v => (v.trim() === '' ? [] : [v.trim().toLowerCase()]))
 }
 
+/**
+ * `value` may be a sign-in code: one unspaced run long enough to be a credential (every sealed one is), a bare number, or
+ * a value the capsule hides. A shorter code is guessable, so a server asks for the account beside it.
+ */
+const mayBeCode = (value: string): boolean =>
+  cookieCredentialValue(value) !== null ||
+  [...value].every(c => c >= '0' && c <= '9') ||
+  isScrubPlaceholder(value)
+
+/**
+ * `hop` passed one password beside a name, and nothing that may be a code: a sign-up, or a login with a password of its
+ * own. Only the `password` member (RFC 6749 §4.3.2) is one a caller chooses; any other secret may have been mailed.
+ */
+function signsInByName(hop: KisFact, passed: readonly string[]): boolean {
+  const scalars = scalarsWithinCeiling(objectArgsOf(hop, decodedRequestOf(hop))) ?? []
+  const passwords = new Set(
+    scalars.flatMap(([keys, v]) =>
+      typeof v === 'string' && String(keys.at(-1)).toLowerCase().endsWith('password')
+        ? [v.trim().toLowerCase()]
+        : [],
+    ),
+  )
+  const beside = passed.filter(v => !passwords.has(v))
+  return passwords.size === 1 && beside.length > 0 && !beside.some(mayBeCode)
+}
+
 /** The answer of `f` as folded text. */
 const answerTextOf = (f: KisFact): string =>
   [
@@ -63,12 +94,13 @@ const showsValue = (text: string, value: string): boolean =>
 /**
  * Who one hop says its jar acts as:
  *   - `redeems_anothers`: it passed a value that another signed-in account was shown;
- *   - `names_another`: a write that passed a mailbox not known as the reader's: a sign-up, or an invitation sent by whoever
- *     the jar already was;
+ *   - `names_another`: a write that passed a mailbox, or a name and a password, not known as the reader's: a sign-up, or
+ *     an invitation sent by whoever the jar already was;
+ *   - `keeps_holder`: it passed nothing that may be a code (an onboarding step), so a signed-in jar stays who it was;
  *   - `unclear`: it passed something of the reader's, or something nobody can read;
  *   - `unsaid`: it tells nothing. A code the reader got off the record (a mail) looks like this, by any method.
  */
-type HolderReading = 'redeems_anothers' | 'names_another' | 'unclear' | 'unsaid'
+type HolderReading = 'redeems_anothers' | 'names_another' | 'keeps_holder' | 'unclear' | 'unsaid'
 
 /** The anonymous `probe` rode an issued session that may be the one of the principal who sent `read`. */
 export function mayRideSessionOfReader(
@@ -135,38 +167,59 @@ export function mayRideSessionOfReader(
     if (earlier.some(f => isOtherJar(f) && isGivenBy(f))) return 'unclear'
     if (earlier.some(f => !isSignedOutOrJar(f) && isGivenBy(f))) return 'redeems_anothers'
     // A read signs nobody up.
-    if (decodedRequestOf(hop).isReadOperation || !passed.some(mailbox)) return 'unsaid'
-    return isWithheld ? 'unclear' : 'names_another'
+    const isNaming =
+      !decodedRequestOf(hop).isReadOperation && (passed.some(mailbox) || signsInByName(hop, passed))
+    if (isNaming) return isWithheld ? 'unclear' : 'names_another'
+    return passed.some(mayBeCode) ? 'unsaid' : 'keeps_holder'
   }
   const readings = new Map(hops.map(hop => [hop, readingOf(hop)]))
   if ([...readings.values()].includes('unclear')) return true
-  /** `hop` tells nothing, and may have signed the jar in. */
   const maySignIn = (hop: KisFact): boolean =>
-    readings.get(hop) === 'unsaid' &&
-    (!decodedRequestOf(hop).isReadOperation || setCookiesOf(hop).length > 0)
-  const showsAnother = (hop: KisFact): boolean => {
-    const reading = readings.get(hop) ?? 'unsaid'
-    switch (reading) {
-      case 'redeems_anothers':
-        return true
-      case 'names_another':
-        // A jar that may already be the reader stays the reader when it names somebody.
-        return !hops.some(f => f !== hop && !precedes(hop, f) && maySignIn(f))
-      case 'unclear':
-      case 'unsaid':
-        return false
-      default:
-        return assertNever(reading, 'HolderReading')
+    !decodedRequestOf(hop).isReadOperation || setCookiesOf(hop).length > 0
+  /** The hops after which the jar is shown to be somebody else, each judged on the ones that surely ended before it. */
+  const shown = new Map<KisFact, boolean>()
+  const isAnotherAfter = (hop: KisFact, reading: HolderReading): boolean => {
+    const known = shown.get(hop)
+    if (known !== undefined) return known
+    const isAnother = (): boolean => {
+      const settled = [...readings].flatMap(([f, r]) =>
+        precedes(f, hop) && isAnotherAfter(f, r) ? [f] : [],
+      )
+      // A hop that may have signed the reader in, and that no later one overrides.
+      const isInDoubt = hops.some(
+        f =>
+          f !== hop &&
+          !precedes(hop, f) &&
+          maySignIn(f) &&
+          !settled.some(g => g === f || precedes(f, g)),
+      )
+      switch (reading) {
+        case 'redeems_anothers':
+          return true
+        case 'names_another':
+          return !isInDoubt
+        case 'keeps_holder':
+          return !isInDoubt && settled.length > 0 && (sentCredentialsOf(hop)?.size ?? 0) > 0
+        case 'unclear':
+        case 'unsaid':
+          return false
+        default:
+          return assertNever(reading, 'HolderReading')
+      }
     }
+    const result = isAnother()
+    shown.set(hop, result)
+    return result
   }
-  const isJarAnother = hops.some(showsAnother)
+  const verdicts = new Map(
+    [...readings].map(([hop, reading]) => [hop, isAnotherAfter(hop, reading)]),
+  )
+  const isJarAnother = [...verdicts.values()].includes(true)
   const isAnothersCredential = (v: string): boolean => {
     if (snapshot.facts.some(f => !isSignedOutOrJar(f) && holds(f, v))) return true
     const issuers = snapshot.facts.filter(f => isSignedOutOrJar(f) && isIssuerOf(f, v))
     // A page visit is no hop: the cookie it set is whoever the jar became.
-    return (
-      issuers.length > 0 && isJarAnother && issuers.every(f => !readings.has(f) || showsAnother(f))
-    )
+    return issuers.length > 0 && isJarAnother && issuers.every(f => verdicts.get(f) ?? true)
   }
   return !issued.every(isAnothersCredential)
 }

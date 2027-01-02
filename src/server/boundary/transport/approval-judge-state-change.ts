@@ -65,8 +65,8 @@ export interface StateChangeApprovalContext {
 
 /**
  * Host-stamped custody of every broker hop: a prove-host {@link HopCustody}, or `host_choreography` = a host-owned
- * operator/remediation send outside any agent round (operator-declared world setup or teardown, a patch-retest replay
- * of a confirmed proof), unrestricted in local-lab like a prove round. Required on every broker request, so an
+ * operator/remediation send outside any proof round (operator-declared world setup or teardown, a patch trial's own
+ * lab requests), unrestricted in local-lab like a prove round. Required on every broker request, so an
  * unstamped hop (which would skip the local-lab recon guard) is a compile error.
  */
 export type BrokerHopCustody = HopCustody | 'host_choreography'

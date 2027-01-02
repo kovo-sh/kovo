@@ -23,7 +23,7 @@ description: >-
 ## Each cycle
 
 1. Pick the top breach or bottleneck and record its measured number (before).
-2. Ship at most 1–2 host-only speedup PRs (scripts, CLI, gate plumbing; no kernel files) via `scripts/kovo-dispatch.mjs`, each with a `<5s` worker-gate guard test ([sprint defaults](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults)).
+2. Ship at most 1–2 host-only speedup PRs (scripts, CLI, gate plumbing) via `scripts/kovo-dispatch.mjs`, each with a `<5s` worker-gate guard test ([sprint defaults](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults)).
 3. Re-measure on the next digest; revert or iterate when the gain is not there.
 
 ## Escalate, never change here

@@ -24,6 +24,8 @@ import {
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
+import type { HopRide } from './prove-auth-jar-account.ts'
+import type { HostPersonaRide } from './prove-host-persona-sessions.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 
 /** A recorded probe: its fact-log exchange id, actor persona, and script request headers (absent reads as empty). */
@@ -89,6 +91,58 @@ export function scriptAnonReplayHeaders(
   const routing = personaInfoOf(core, actorPersona).routingHeaders
   return preWireAnonReplayHeaders(headers, AUTH_OR_BYPASS_HEADER_RE, routing)
 }
+
+function assertNever(value: never): never {
+  throw new TypeError(`unhandled host persona ride: ${JSON.stringify(value)}`)
+}
+
+/** Whether the broker lays a configured persona's own frame, routing headers included, under a host sign-in's hops. */
+function ridesVaultFrame(ride: HostPersonaRide): boolean {
+  switch (ride.kind) {
+    case 'vault_persona':
+      return true
+    case 'anonymous_jar':
+    case 'carrier_isolated':
+      return false
+    default:
+      return assertNever(ride)
+  }
+}
+
+/** Whether a hop as `persona` leaves as the anonymous principal, so no vault frame routes it. */
+function ridesNoVaultFrame(core: ProveHostCore, persona: string, ride: HopRide): boolean {
+  if (ride.kind === 'jar' || !personaInfoOf(core, persona).authenticated) return true
+  const slot = core.hostPersonaSessions.get(persona)
+  return slot?.kind === 'registered' && !ridesVaultFrame(slot.rides)
+}
+
+/**
+ * {@link anonTargetRoutingHeaders} of the run's configured personas for one host-sent URL. Host sign-ins (`loginAs`,
+ * `kovo.jar()` accounts) declare no routing of their own, so they never count as a persona that lacks a header. Empty on
+ * any origin but the target's: an IdP is no party to the target's routing.
+ */
+export function targetRoutingHeaders(
+  core: ProveHostCore,
+  url: string,
+  scriptHeaderNames: Iterable<string>,
+): ReadonlyMap<string, string> {
+  if (!URL.canParse(url, core.targetOrigin)) return new Map()
+  if (new URL(url, core.targetOrigin).origin !== core.targetOrigin) return new Map()
+  const configured = [...core.personaMap.values()].filter(p => !core.hostPersonaSessions.has(p.id))
+  return anonTargetRoutingHeaders(configured, scriptHeaderNames)
+}
+
+/** {@link targetRoutingHeaders} of a prepared hop: empty when the broker's own persona frame routes it. */
+export const hopRoutingHeaders = (
+  core: ProveHostCore,
+  persona: string,
+  ride: HopRide,
+  url: string,
+  scriptHeaderNames: Iterable<string>,
+): ReadonlyMap<string, string> =>
+  ridesNoVaultFrame(core, persona, ride)
+    ? targetRoutingHeaders(core, url, scriptHeaderNames)
+    : new Map()
 
 /**
  * The target-wide routing headers an unauthenticated hop (`kovo.users.anon`, `kovo.jar()`) carries: each vault-declared

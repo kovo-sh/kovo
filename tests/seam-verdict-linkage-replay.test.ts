@@ -57,7 +57,7 @@ async function settledRun(t: TestContext, cohort: string, attempts: readonly boo
     assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
     assert.deepEqual(judgeRecordedTenancy(input), before, 'nor the input it was judged from')
     const settled = verdictOf(confirmed, verdict.rejectedBy ?? null)
-    const judged = { kind: 'kernel', probeExchangeId: probe } as const
+    const judged = { kind: 'kernel', probeExchangeId: probe, proofExchanges: [] } as const
     reportSeamVerdict(sink, 'two_round', 'agent_prove', settled, judged, UNATTRIBUTED)
   }
   const unrouted = verdictOf(false, 'oracle_not_routable')

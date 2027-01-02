@@ -220,7 +220,7 @@ describe('2. an excluded lead keeps what polluted it', () => {
     const { entry, pollution, decision } = pollutionOf([sharedOn(LIVE)])
     assert.deepEqual(pollution, [
       {
-        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [SHARED], forkScope: [] },
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [SHARED] },
         scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['g'] },
       },
@@ -249,7 +249,7 @@ describe('2. an excluded lead keeps what polluted it', () => {
     const { pollution } = pollutionOf([attempt()], authority)
     assert.deepEqual(pollution, [
       {
-        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event] },
         scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['w'] },
       },
