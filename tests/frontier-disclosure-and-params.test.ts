@@ -265,7 +265,7 @@ describe('names sent where nothing declares any', () => {
     const s = surface()
     s.serve(WRITE)
     s.sendParams(WRITE, ['note', 'ada@example.test'], true)
-    const known = { kind: 'undeclared', sentCount: 2, unreadRequests: 1 }
+    const known = { kind: 'undeclared', sentCount: 2, unreadRequests: 1, triedInputOracles: [] }
     assert.deepEqual(s.row(WRITE).params, known)
     assert.match(s.claim(WRITE), / params=undeclared\(sent=2\)/)
     assert.ok(!s.claim(WRITE).includes('ada@example.test'))
@@ -274,7 +274,12 @@ describe('names sent where nothing declares any', () => {
   it('clean twin: no name was sent, so the row says nothing', () => {
     const s = surface()
     s.serve(WRITE)
-    assert.deepEqual(s.row(WRITE).params, { kind: 'undeclared', sentCount: 0, unreadRequests: 0 })
+    assert.deepEqual(s.row(WRITE).params, {
+      kind: 'undeclared',
+      sentCount: 0,
+      unreadRequests: 0,
+      triedInputOracles: [],
+    })
     assert.ok(!s.claim(WRITE).includes('params='))
   })
 })

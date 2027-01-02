@@ -146,7 +146,7 @@ const refusedRow: OpenWorkRow = {
   ...{
     proberOwnerPairs: [],
     servedOwners: [],
-    params: { kind: 'undeclared', sentCount: 0, unreadRequests: 0 },
+    params: { kind: 'undeclared', sentCount: 0, unreadRequests: 0, triedInputOracles: [] },
   },
   ...{ outstandingProofFamilies: ['authz'], untriedProofFamilies: ['authz'] },
   ...{ siblingActedPersonas: [], siblingReadOwners: [], siblingWrites: [] },

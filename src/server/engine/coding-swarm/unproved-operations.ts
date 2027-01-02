@@ -29,7 +29,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
-import type { ParamKnowledge, ParamFrontier, ProvedParam } from './param-frontier.ts'
+import type { JudgedInputs, ParamKnowledge, ParamFrontier } from './param-frontier.ts'
 import {
   accessJudgeOf,
   type AccessOpenFact,
@@ -240,7 +240,7 @@ function judgedVariantsOf(
 }
 
 /** What this run's verdicts settled on one operation. */
-interface SettledCoverage {
+interface SettledCoverage extends JudgedInputs {
   /** Who was answered `2xx` there while no access-control verdict settled, first-seen order (`[]` once one did). */
   readonly unjudgedPersonas: readonly string[]
   /** {@link OpenOperationRow.outstandingProofFamilies}. */
@@ -249,8 +249,6 @@ interface SettledCoverage {
   readonly untried: readonly AskedProofFamily[]
   /** {@link OpenOperationRow.accessOpen} (`[]`: left out there). */
   readonly accessOpen: readonly AccessOpenFact[]
-  /** Each parameter a settling verdict tested and its oracle, once per family that verdict answers. */
-  readonly provedParams: readonly ProvedParam[]
 }
 
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
@@ -272,6 +270,8 @@ function settledCoverageOf(
       ? probedInput.params.map(param => ({ param, family, oracle }))
       : [],
   )
+  const inputVerdicts = settling.filter(s => s.family === 'input_execution')
+  const triedInputOracles = [...new Set(inputVerdicts.map(s => s.proof.oracle))]
   const isJudged = accessJudgeOf(
     claims.flatMap(c => (c.scope === 'object' ? [c] : [])),
     servedIdParamsOfVariant(o.key),
@@ -292,7 +292,7 @@ function settledCoverageOf(
   })
   const outstanding = asked.filter(family => !closed.has(family))
   const untried = outstanding.filter(family => !tried.has(family))
-  return { unjudgedPersonas, outstanding, untried, accessOpen, provedParams }
+  return { unjudgedPersonas, outstanding, untried, accessOpen, provedParams, triedInputOracles }
 }
 
 /**
@@ -598,8 +598,7 @@ export function openOperationsOf(
   const open = new Map<string, OpenOperationRow>()
   for (const listed of listedVariantsOf(operations, mounts, roster)) {
     const { origin, at, variant, declaredBy } = listed
-    const { provedParams } = variant.settled
-    const knowledge = params.coverageOn(declaredBy, origin, at.key, provedParams)
+    const knowledge = params.coverageOn(declaredBy, origin, at.key, variant.settled)
     const row = openRowOf(origin, at, variant, knowledge, listed)
     if (row !== null) open.set(rowKeyOf({ op: openOpOf(row), ...row }), row)
   }

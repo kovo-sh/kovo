@@ -758,7 +758,7 @@ describe('planStoredSinkArm: the reject code is read before the write', () => {
     assert.deepEqual(plan('clean_twin_not_viewer', 'script_page'), notRearmable)
   })
 
-  it('a socket write is never rendered again: it has no HTTP status the kernel could read', () => {
+  it('a socket write is rendered as each other principal, like an HTTP one', () => {
     const rendered = (method: string) => {
       const write = { ...oobExchange('w', '', 'alice'), method }
       const plan = planStoredSinkArm({
@@ -768,8 +768,8 @@ describe('planStoredSinkArm: the reject code is read before the write', () => {
       })
       return plan.kind === 'steps' ? plan.steps.map(s => s.persona) : plan.reason
     }
-    assert.equal(rendered('WS'), 'write_has_no_http_status')
-    assert.deepEqual(rendered('POST'), ['bob', 'carol'])
+    for (const method of ['WS', 'POST'])
+      assert.deepEqual(rendered(method), ['bob', 'carol'], method)
   })
 })
 

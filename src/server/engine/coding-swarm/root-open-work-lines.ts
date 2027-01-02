@@ -216,22 +216,42 @@ function coverageFactsOf(row: OpenWorkRow): string {
   ].join(' ')
 }
 
-/** `answered=ada:403/404 untested=anonymous,bob`, by the name of each operation sent to and never served. */
+/** `redirectsTo=/sign-in,/orders/:id`: the distinct routes the row's redirects pointed at (`[]`: none). */
+const redirectCells = ({ redirectLocations }: OpenWorkRow): string[] =>
+  redirectLocations.length === 0
+    ? []
+    : [`redirectsTo=${redirectLocations.map(to => inertText(to, '')).join(',')}`]
+
+/** `answered=ada:302/404 untested=anonymous,bob redirectsTo=/sign-in`, by the name of each operation sent to and never served. */
 export function probedUnservedOf(rows: RouteLedgerTally['probedUnserved']): NamedRows {
   const factsOf = (r: OpenWorkRow): string =>
-    `answered=${answeredOf(r, Object.keys(r.answeringPersonas))} ${untestedOf(r)}`
+    [
+      `answered=${answeredOf(r, Object.keys(r.answeringPersonas))}`,
+      untestedOf(r),
+      ...redirectCells(r),
+    ].join(' ')
   return new Map(opNamesOf(namedOpenRowsOf(rows)).map((name, i) => [name, factsOf(rows[i]!)]))
 }
 
 /**
  * `unsentParams=body:q explored_only=query:sort testedBy=query_differential(query:id)`: the declared inputs of a row, as
  * `kovo-board open` prints them. The names are the target's own text. Where nothing declares any,
- * `params=undeclared(sent=2)` counts the distinct names sent there (`[]`: none was).
+ * `params=undeclared(sent=2)` counts the distinct names sent there (`[]`: none was). `triedInputOracles=xss_stored`: each
+ * input oracle a verdict settled there that no `testedBy` names, its input being undeclared or unknown to the host.
  */
 const inputCells = ({ params }: OpenWorkRow): string[] => {
+  const named = new Set(params.kind === 'declared' ? params.tested.flatMap(p => p.testedBy) : [])
+  const unnamed = params.triedInputOracles.filter(oracle => !named.has(oracle))
+  const tried = unnamed.length === 0 ? [] : [`triedInputOracles=${unnamed.join(',')}`]
   if (params.kind === 'undeclared')
-    return params.sentCount > 0 ? [`params=undeclared(sent=${params.sentCount})`] : []
-  return paramCells(params).map(cell => cell.replace(LINE_BREAKING, found => inertText(found, '')))
+    return [
+      ...(params.sentCount > 0 ? [`params=undeclared(sent=${params.sentCount})`] : []),
+      ...tried,
+    ]
+  const cells = paramCells(params).map(cell =>
+    cell.replace(LINE_BREAKING, found => inertText(found, '')),
+  )
+  return [...cells, ...tried]
 }
 
 /** `at=src/a.ts:12,src/b.ts:4`: where the operation's handlers were registered (`[]`: nobody registered one). */

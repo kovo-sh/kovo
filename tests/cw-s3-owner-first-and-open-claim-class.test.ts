@@ -222,11 +222,15 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     judge('POST /uploads', 'alice', 'cors', 'public_operation_veto')
     // Nothing declares the upload's inputs, so one tested input does not close them.
     const REACH = 'coverage=single_persona_2xx served=alice untested=anonymous,bob'
-    assert.equal(await claims(), `1 [POST /uploads (authz,input_execution) ${REACH} proves=2]`)
+    const TRIED = 'triedInputOracles=browser_exec'
+    assert.equal(
+      await claims(),
+      `1 [POST /uploads (authz,input_execution) ${REACH} proves=2 ${TRIED}]`,
+    )
     judge('POST /uploads', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.equal(
       await claims(),
-      `1 [POST /uploads (input_execution) ${REACH} proves=3]`,
+      `1 [POST /uploads (input_execution) ${REACH} proves=3 ${TRIED}]`,
       'an access verdict clears that claim alone',
     )
   })
