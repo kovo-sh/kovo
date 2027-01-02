@@ -162,6 +162,7 @@ const turn = (
   answerOf(
     agentTurn({
       ...job,
+      runId: 'run-role-routing',
       spend: unlimitedSpend(),
       secrets: [],
       directory,

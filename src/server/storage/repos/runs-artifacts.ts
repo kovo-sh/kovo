@@ -16,6 +16,7 @@ import {
   type FindingSubject,
   type FixPhase,
 } from '../../../shared/worker-subject.ts'
+import { hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { type Assignment, type Run, type ThreatModel } from '../store-session.ts'
@@ -123,10 +124,11 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
         if (current.status !== 'running') return
         this.setStatus(current, 'budget_paused')
         const { spentUsd, reservedUsd, budgetUsd } = current
+        const usd = (amount: number) => hideSecrets(amount.toFixed(2), []) // an amount holds no secret
         const reason =
           limit === 'usd'
-            ? `USD spend budget reached ($${spentUsd.toFixed(2)} / $${budgetUsd.toFixed(2)}).`
-            : `Broker request budget reached (${current.spentRequests} / ${current.budgetRequests}).`
+            ? hiddenText`USD spend budget reached ($${usd(spentUsd)} / $${usd(budgetUsd)}).`
+            : hiddenText`Broker request budget reached (${current.spentRequests} / ${current.budgetRequests}).`
         this.session.event(
           runId,
           'run.budget_paused',
@@ -144,7 +146,7 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
           runId,
           current.coordinatorId,
           'kovo',
-          `Run paused: ${reason} A partial report has been saved. Raise the budget to resume.`,
+          hiddenText`Run paused: ${reason} A partial report has been saved. Raise the budget to resume.`,
         )
         this.writeReport(this.run(runId), true)
       },

@@ -6,7 +6,7 @@
  *
  *   node scripts/flash-dx-eval.mts --spec <file.json|file.mts> [--trials 2] [--concurrency 6] [--budget-usd 1]
  *     [--out <report.json|report.md>] [--dump-dir <dir>] [--timeout-ms 180000] [--min-pass-rate 0..1]
- *     [--if-changed <git-base>] [--dry-run] [--help]
+ *     [--if-changed <git-base>] [--model-preset <name>] [--dry-run] [--help]
  *
  * Spec (JSON, or a `.mts` whose default export is the same object; `grader` may then be a function):
  *   { "arms": [{ "id", "label", "systemPrompt"?, "promptCard", "role"?, "replyFormat"?, "tools"? }],
@@ -29,6 +29,8 @@
  * `tools` as native provider tools; the model never sees arm ids. It goes through the one live eval gateway
  * (`lib/open-live-eval-provider.mts`): always the locked production model, under the operator's own OpenRouter profile in
  * `$KOVO_DATA_DIR` (default `~/guardian-data`) with that profile's limits, and never inside a merge gate.
+ * `--model-preset <name>` calls the first profile of that preset of `$KOVO_DATA_DIR/model-presets.json` instead, and the
+ * report names both; no environment variable does this. A spec's `provider` is then refused unless that profile is at OpenRouter.
  * With `provider.only` / `provider.ignore`, a reply whose serving provider is unnamed or not allowed is never graded: the
  * trial fails as `provider_not_attested` and the eval is incomplete. The report counts replies per serving provider.
  * Outputs are checked for truncation (`finish_reason !== 'stop'`, `length` = truncated), unclosed code fences, tool calls the
@@ -264,7 +266,8 @@ async function runEval(
   })
   const spent = gateway.report()
   return {
-    model: DEFAULT_PROVIDER.model,
+    model: spent.model ?? 'injected replies',
+    modelPreset: spent.modelPreset,
     trials: opts.trials,
     arms: spec.arms.map((a, i) => ({ id: a.id, label: a.label, letter: armLetter(i) })),
     scenarioIds: spec.scenarios.map(s => s.id),
@@ -347,12 +350,19 @@ function estimateOf(spec: EvalSpec, trials: number) {
 }
 
 /** Plan a run without a key, a data dir or a socket. */
-function dryRunText(spec: EvalSpec, trials: number, budgetUsd: number): string {
+function dryRunText(
+  spec: EvalSpec,
+  trials: number,
+  budgetUsd: number,
+  modelPreset: string | null,
+): string {
   const { calls, inputTokens, outputTokens, worstUsd } = estimateOf(spec, trials)
   const withTools = spec.arms.filter(arm => arm.tools.length > 0)
   return [
     `dry-run: spec OK (${sizeOf(spec, trials)})`,
-    `model: ${DEFAULT_PROVIDER.model} (locked)`,
+    modelPreset === null
+      ? `model: ${DEFAULT_PROVIDER.model} (locked)`
+      : `model preset: ${modelPreset} (not read by a dry run; the estimate is for ${DEFAULT_PROVIDER.model})`,
     ...withTools.map(arm => `native tools of ${arm.id}: ${arm.tools.map(t => t.name).join(', ')}`),
     `calls: ${calls} (0 sent)`,
     `estimated input tokens: ~${inputTokens}; output ceiling: ${outputTokens}`,
@@ -420,6 +430,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         'budget-usd': { type: 'string', default: '1' },
         'min-pass-rate': { type: 'string' },
         'if-changed': { type: 'string' },
+        'model-preset': { type: 'string' },
         'dry-run': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -457,16 +468,19 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         ? null
         : unitInterval(values['min-pass-rate'], '--min-pass-rate')
     const budgetUsd = positiveUsd(values['budget-usd'], '--budget-usd')
+    const presetName = values['model-preset'] ?? null
     if (values['dry-run']) {
-      io.stdout(dryRunText(spec, opts.trials, budgetUsd))
+      io.stdout(dryRunText(spec, opts.trials, budgetUsd, presetName))
       return 0
     }
     const dataDir = io.env.KOVO_DATA_DIR || join(homedir(), 'guardian-data')
     const opened = await openLiveEvalProvider(
       {
         mode: {
-          ...{ kind: 'production_locked_flash', dataDir, budgetUsd },
-          routing: spec.provider,
+          ...(presetName === null
+            ? { kind: 'production_locked_flash' }
+            : { kind: 'preset', presetName }),
+          ...{ dataDir, budgetUsd, routing: spec.provider },
         },
         trigger: { kind: 'always' }, // `--if-changed` above also covers the dry run
         ...{ env: io.env, print: io.stdout },

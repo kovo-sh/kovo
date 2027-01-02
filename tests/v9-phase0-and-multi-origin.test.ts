@@ -22,6 +22,7 @@ import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
+import { approvedOriginsSet } from '../src/server/orchestration/execution-grants.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -80,7 +81,7 @@ describe('ExecReconPlanner.runPhase0IfNeeded (pre-v9 Phase-0)', () => {
     assert.equal(planner.phase0SkipReason(fresh), null, 'unseeded local-lab black-box run must map its surface before v9')
 
     const task = { controller: new AbortController(), goalRevision: fresh.goalRevision, scopeRevision: fresh.scopeRevision }
-    await planner.runPhase0IfNeeded(fresh, task)
+    await planner.runPhase0IfNeeded(fresh, task, approvedOriginsSet(fresh))
     const after = storage.run(run.id)
     assert.ok(after.phase0CompletedAt, 'Phase-0 must persist phase0CompletedAt')
     assert.ok(requests > 0, 'Phase-0 must actually probe the approved origin')
@@ -92,7 +93,7 @@ describe('ExecReconPlanner.runPhase0IfNeeded (pre-v9 Phase-0)', () => {
     const requestsAfterFirst = requests
     const workersAfterFirst = listRunWorkers(storage, run.id).length
     const started = Date.now()
-    await planner.runPhase0IfNeeded(storage.run(run.id), task)
+    await planner.runPhase0IfNeeded(storage.run(run.id), task, approvedOriginsSet(storage.run(run.id)))
     assert.equal(requests, requestsAfterFirst, 'second Phase-0 call must not re-probe')
     assert.equal(listRunWorkers(storage, run.id).length, workersAfterFirst, 'second Phase-0 call must not claim a worker')
     assert.equal(storage.run(run.id).phase0CompletedAt, after.phase0CompletedAt)
@@ -151,13 +152,13 @@ describe('phase0SkipReason on white-box + authenticated scans (dyad.sh 8de9d638)
     assert.equal(planner.phase0SkipReason(storage.run(run.id)), null, 'linked repos/specs must not skip the live Phase-0 crawl')
 
     const task = { controller: new AbortController(), goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
-    const prepared = await planner.prepareRunForV9(storage.run(run.id), task)
+    const prepared = await planner.prepareRunForV9(storage.run(run.id), task, approvedOriginsSet(storage.run(run.id)))
     assert.ok(prepared.phase0CompletedAt, 'white-box Phase-0 must persist phase0CompletedAt')
     assert.ok(requests > 0, 'white-box Phase-0 must probe the live origin')
 
     const requestsAfterFirst = requests
     assert.equal(planner.phase0SkipReason(prepared), 'already_mapped', 'Phase-0 must not re-run once phase0CompletedAt is set')
-    const again = await planner.prepareRunForV9(prepared, task)
+    const again = await planner.prepareRunForV9(prepared, task, approvedOriginsSet(prepared))
     assert.equal(requests, requestsAfterFirst, 'second prepareRunForV9 must not re-probe')
     assert.equal(again.phase0CompletedAt, prepared.phase0CompletedAt)
   })
@@ -198,7 +199,7 @@ describe('phase0SkipReason on white-box + authenticated scans (dyad.sh 8de9d638)
     const env = withEnv({ KOVO_PHASE0_ORIGIN_CONCURRENCY: '1' })
     t.after(() => env[Symbol.dispose]())
     const task = { controller: new AbortController(), goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
-    const prepared = await planner.prepareRunForV9(storage.run(run.id), task)
+    const prepared = await planner.prepareRunForV9(storage.run(run.id), task, approvedOriginsSet(storage.run(run.id)))
     assert.ok(prepared.phase0CompletedAt)
     assert.equal(order[0], personaOrigin, 'persona-allowlisted origin must be crawled first within the Phase-0 pool')
     assert.deepEqual(new Set(order), new Set(origins), 'every approved origin is still crawled')

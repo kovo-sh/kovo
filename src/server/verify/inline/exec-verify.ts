@@ -15,6 +15,8 @@ import {
   type ExecReviewInput,
 } from './exec-verify-exchange.ts'
 import { proofReceiptMode } from '../../kernel/support/replay-envelope-guard.ts'
+import { hiddenText, hideSecrets, type HiddenText } from '../../core/redact/hidden-text.ts'
+import { isErr, type Result } from '../../core/fx/result.ts'
 import { type NamedSecret } from '../../redact.ts'
 import { responseReview } from '../../response-checks.ts'
 import { assessmentAssignments, type Assignment, type Run } from '../../store.ts'
@@ -34,16 +36,17 @@ export interface ExecVerifyHost extends ExecCoreServices {
     run: Run,
     permittedAtAdmission: ReadonlySet<string>,
   ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
+  /** The secrets of the run's accounts as they are now; an error when they cannot be read. */
+  runSecrets: (run: Run) => Result<NamedSecret[], { readonly errorName: string }>
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
   isCanaryDnsConfigured: () => boolean
   isCanaryListenerConfigured: () => boolean
   completeWorker: (
     worker: Assignment,
     run: Run,
-    outcome: string,
+    outcome: HiddenText,
     evidenceIds: string[],
     checks?: CheckCoverage[],
-    secrets?: readonly NamedSecret[],
   ) => void
 }
 
@@ -62,11 +65,24 @@ export function effectiveProofReceiptMode(
 }
 
 export class ExecVerifier extends ExecVerifierReplay {
+  /** A reason may quote the saved observation, so it is shown only when the secrets to hide in it can be read. */
+  private inconclusiveOutcome(run: Run, reason: string): HiddenText {
+    const secrets = this.host.runSecrets(run)
+    return isErr(secrets)
+      ? hiddenText`Inconclusive: the reason is withheld, because the run's persona credentials could not be read to redact it.`
+      : hideSecrets(`Inconclusive: ${reason}`, secrets.value)
+  }
+
   async verifyBaselineJob(job: Active) {
     const run = this.host.check(job)
     const asset = run.candidates.find(c => c.id === job.assignment.assetId)
     if (!asset) {
-      this.host.completeWorker(job.assignment, run, 'Host is no longer in run inventory.', [])
+      this.host.completeWorker(
+        job.assignment,
+        run,
+        hiddenText`Host is no longer in run inventory.`,
+        [],
+      )
       return
     }
     const { analysis } = assessmentAssignments(
@@ -165,8 +181,8 @@ export class ExecVerifier extends ExecVerifierReplay {
     const assessed = checks.filter(check => check.status === 'met' || check.status === 'gap').length
     const gaps = checks.filter(check => check.status === 'gap').length
     const outcome = assessed
-      ? `${assessed} checks verified · ${gaps === 1 ? '1 gap' : gaps + ' gaps'}`
-      : 'Inconclusive: ' + (checks[0]?.reason ?? 'No checks evaluated.')
+      ? hiddenText`${assessed} checks verified · ${gaps} ${gaps === 1 ? hiddenText`gap` : hiddenText`gaps`}`
+      : this.inconclusiveOutcome(current, checks[0]?.reason ?? 'No checks evaluated.')
 
     this.storage.transaction(
       () => {

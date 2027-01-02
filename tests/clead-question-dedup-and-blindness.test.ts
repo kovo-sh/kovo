@@ -39,6 +39,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 const ROUTE = 'GET /api/orders/{id}'
 const OPERATION = 'GET /api/orders/:id'
@@ -141,7 +142,12 @@ test('the live run argues no board post, whichever actors it names, and stores n
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
   const board = bindSwarmLeadPersistence(storage, storage.run(runId), session.secrets)
   for (const oracle of ['bola', 'intra_tenant_rbac', null])
     board({

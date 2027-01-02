@@ -285,7 +285,7 @@ test('a stopped run on this host leaves no worktree', async () => {
       `reviewCandidateRange({ ...${JSON.stringify(opts)}, isSpecial: () => false })\n`,
   )
   const stop = new AbortController()
-  const range = { kind: 'commit', repo, commit: kernel, base } as const
+  const range = { kind: 'commit', repo, commit: kernel, base, alsoKernel: [] } as const
   const answer = reviewRangeInChild({ ...range, cli, stop: stop.signal })
   const rejected = assert.rejects(answer, /stopped by the test/)
   const wrote = () => existsSync(started) && readFileSync(started, 'utf8') !== ''

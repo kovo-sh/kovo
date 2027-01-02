@@ -7,7 +7,7 @@
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { createHash, createHmac, createPublicKey } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
-import { bearerToken68 } from '../../core/http/auth-credentials.ts'
+import { HostDerivedJws } from '../../core/ports/host-derived-jws.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import {
   type IsolatedSessionCache,
@@ -39,7 +39,7 @@ import { HostRequest } from './broker-host-request.ts'
 import type { NoOriginTurn } from './origin-quiesce-barrier.ts'
 import { BrokerAdmissionBase } from './broker-admission.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
-import { parseCookieHeaderPairs, type SessionJar } from './broker-jar.ts'
+import type { SessionJar } from './broker-jar.ts'
 import { canonicalizeCallerHeaders } from './broker-helpers.ts'
 import {
   admissionViewOf,
@@ -51,6 +51,9 @@ import {
   assertJkuCanaryUrlAllowed,
   decodeJwtSegmentJson,
   encodeJwtJson,
+  flippedSignature,
+  headerWithJwt,
+  personaJwtOf,
 } from './broker-jwt-mutation.ts'
 import { admitCacheBuster } from './broker-cache-buster.ts'
 import { isBrokerDenied } from './broker-denial.ts'
@@ -107,6 +110,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     /** Pool generation `resolvedPersonaHeaders` was built from (stamped in the same tick). */
     servedGeneration: CredentialGeneration
     syntheticAuthHeader?: { name: string; value: string }
+    /** The JWT `authMutation` put in place of the persona's own one (absent: none did). */
+    derivedJws?: HostDerivedJws
     cleanHeaders: Record<string, string>
     ephemeralObservedAuth: boolean
     preparedBody: string | Buffer | undefined
@@ -508,7 +513,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     grant: Grant,
     signal: AbortSignal,
   ): Promise<void> {
-    if (!req.authMutation) return
+    // A retry re-sends the request already mutated: a second `bad_sig` would flip the real signature back.
+    if (!req.authMutation || prepared.derivedJws) return
     const mutation = req.authMutation
     const deny: (reason: string) => never = (reason: string): never => {
       this.auditDenied(
@@ -559,39 +565,9 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     if (!prepared.resolvedPersonaHeaders) return
     const hdrs = prepared.resolvedPersonaHeaders
 
-    // Locate JWT in Authorization: Bearer <jwt> or Cookie header value
-    let jwtSource:
-      | { kind: 'header'; key: string }
-      | { kind: 'cookie'; key: string; cookieName: string }
-      | null = null
-    let originalJwt = ''
-    for (const [k, v] of Object.entries(hdrs)) {
-      if (k.toLowerCase() === 'authorization') {
-        const bearer = bearerToken68(v)
-        if (bearer !== null && bearer.split('.').length === 3) {
-          jwtSource = { kind: 'header', key: k }
-          originalJwt = bearer
-          break
-        }
-      }
-    }
-    if (!jwtSource) {
-      for (const [k, v] of Object.entries(hdrs)) {
-        if (k.toLowerCase() === 'cookie') {
-          for (const [cName, cVal] of parseCookieHeaderPairs(v).entries()) {
-            if (cVal.split('.').length === 3 && cVal.startsWith('eyJ')) {
-              jwtSource = { kind: 'cookie', key: k, cookieName: cName }
-              originalJwt = cVal
-              break
-            }
-          }
-        }
-        if (jwtSource) break
-      }
-    }
-    if (!jwtSource || !originalJwt) {
-      deny('authMutation requires a persona with a 3-segment JWT credential.')
-    }
+    const held = personaJwtOf(hdrs)
+    if (!held) deny('authMutation requires a persona with a 3-segment JWT credential.')
+    const originalJwt = held.token
 
     const parts = originalJwt.split('.')
     const [headerB64, payloadB64, sigB64] = parts
@@ -636,6 +612,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       mutatedJwt = `${encodeJwtJson(nextHeader)}.${payloadB64}.`
     } else if (mutation.kind === 'strip_signature') {
       mutatedJwt = `${headerB64}.${payloadB64}.`
+    } else if (mutation.kind === 'bad_sig') {
+      mutatedJwt = `${headerB64}.${payloadB64}.${flippedSignature(sigB64, deny)}`
     } else if (mutation.kind === 'expired_replay') {
       const nowSec = Math.floor(Date.now() / 1000)
       const skew = Math.max(1, Math.min(mutation.skewSeconds ?? 3600, 31_536_000))
@@ -733,8 +711,12 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       mutatedJwt = `${headerB64}.${encodeJwtJson(nextPayload)}.${sigB64}`
     }
 
+    // An unchanged token is the persona's real credential: sent as a forgery, its acceptance would prove nothing.
+    if (!this.wireAuthCustody.registerDerivedJws(authRunKey, mutatedJwt, originalJwt))
+      deny(
+        `authMutation ${mutation.kind} leaves this persona's JWT unchanged; no request was sent.`,
+      )
     this.registerSecret(authRunKey, `jwt:mutated:${mutation.kind}`, mutatedJwt, authStorage)
-    this.wireAuthCustody.registerDerivedJws(authRunKey, mutatedJwt, originalJwt)
     const mutatedParts = mutatedJwt.split('.')
     if (mutatedParts.length >= 2 && mutatedParts[0] && mutatedParts[1]) {
       this.registerSecret(
@@ -752,13 +734,10 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         )
       }
     }
-    if (jwtSource.kind === 'header') {
-      hdrs[jwtSource.key] = `Bearer ${mutatedJwt}`
-    } else {
-      const pairs = parseCookieHeaderPairs(hdrs[jwtSource.key] ?? '')
-      pairs.set(jwtSource.cookieName, mutatedJwt)
-      hdrs[jwtSource.key] = [...pairs.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
-    }
+    hdrs[held.headerKey] = headerWithJwt(held, mutatedJwt)
+    prepared.derivedJws = new HostDerivedJws(held.carrier, mutatedJwt, originalJwt, value =>
+      this.wireAuthCustody.bind(authRunKey, value),
+    )
   }
 
   protected async runPipeline(

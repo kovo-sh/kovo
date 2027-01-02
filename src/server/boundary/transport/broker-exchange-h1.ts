@@ -21,6 +21,7 @@ import {
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
   maxRedirects,
+  normalizeHeaders,
   stageOutboundHeaders,
 } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
@@ -765,6 +766,10 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
         s.response = httpResponse(ctx)
         this.checkH1Hop(s, req, grant)
         this.observeExchangeResponse(s, req, grant)
+        this.graphqlEndpoints.note(this.resolveScopeRunKey(req, grant), {
+          ...{ url: s.url, method: s.activeMethod, body: s.hopBody },
+          ...{ headers: normalizeHeaders(s.outboundHeaders), response: s.response },
+        })
       },
       'session-refresh': async ctx => {
         // The refusal of a hop that left a credential out says nothing about the persona's own session.

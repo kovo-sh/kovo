@@ -588,7 +588,6 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
     disposable: () => {
       throw new Error('unused')
     },
-    disposableUser: () => undefined,
   })
   const byId = (id: string) => users.all.find(u => u.id === id)!
   return { owner: byId('owner'), outsider: byId('outsider') }

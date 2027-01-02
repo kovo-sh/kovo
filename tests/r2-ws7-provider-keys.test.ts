@@ -505,6 +505,7 @@ describe('H-8: Live model-boundary secret scrubbing picks up secrets rotated mid
     const port = (server.address() as AddressInfo).port
 
     const turn = agentTurn({
+      runId: 'run-live-scrub',
       spend: unlimitedSpend(),
       directory: dir,
       sessionId: 'ws7-live-scrub-session',

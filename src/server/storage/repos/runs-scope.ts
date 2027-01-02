@@ -16,6 +16,7 @@ import {
   type RunCommand,
 } from '../../../domain.ts'
 import { workerSubjectOf } from '../../../shared/worker-subject.ts'
+import { hiddenText } from '../../core/redact/hidden-text.ts'
 import { redact } from '../../redact.ts'
 import { availableReviewChecks } from '../../review-plan.ts'
 import * as tables from '../schema.ts'
@@ -62,7 +63,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       run.id,
       worker.id,
       'worker',
-      `Recorded ${inventory.length} candidates from supplied project records.`,
+      hiddenText`Recorded ${inventory.length} candidates from supplied project records.`,
       undefined,
       [initial.id],
     )
@@ -79,7 +80,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       run.id,
       run.coordinatorId,
       'kovo',
-      'Review the candidate hosts, capability tier, and personas before approving assessment.',
+      hiddenText`Review the candidate hosts, capability tier, and personas before approving assessment.`,
     )
   }
 
@@ -370,11 +371,12 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         added,
       },
     )
+    const hosts = approved.length === 1 ? hiddenText`host` : hiddenText`hosts`
     this.session.message(
       run.id,
       run.coordinatorId,
       'kovo',
-      `Scope revision ${scopeRevision} approved for ${approved.length} ${approved.length === 1 ? 'host' : 'hosts'} at Tier ${capabilityTier}.`,
+      hiddenText`Scope revision ${scopeRevision} approved for ${approved.length} ${hosts} at Tier ${capabilityTier}.`,
     )
   }
 
@@ -388,7 +390,7 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         run.id,
         run.coordinatorId,
         'kovo',
-        'This goal was superseded by a revision.',
+        hiddenText`This goal was superseded by a revision.`,
         run.reviewPlan.goalMessageId,
       )
     }

@@ -5,6 +5,7 @@
  * The last test drives the real run session: sink -> ledger -> store -> `startPostLoopReview`, over a run that left board
  * posts alone: nothing is argued, and no reviewer is bound.
  */
+import { storedFindingIdOf } from '../src/server/core/ids/finding-id.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -37,6 +38,7 @@ import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import { confirmationCovers } from '../src/server/verify/leads/confirmed-operation.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** What the run's ledger holds after confirming each class on the operation. */
 const proved = (...classes: readonly string[]) => {
@@ -122,7 +124,12 @@ test('a live run that left board posts alone skips the review, whatever it settl
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
 
   // Tier 1 proved access control on `/api/docs/7`, through the run's own sink.
   const factLog = new HostFactLog({ runId })
@@ -165,7 +172,7 @@ test('a live run that left board posts alone skips the review, whatever it settl
     runId,
     ORIGIN,
     'GET /api/files/:id',
-    ref.findingId,
+    storedFindingIdOf({ id: ref.findingId }),
     () => true,
   )
   // An earlier close corroborated this access-control lead (SYNTHETIC verdict).

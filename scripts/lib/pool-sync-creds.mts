@@ -5,6 +5,7 @@
  * digested so a key-free check runs first; key bytes are re-read only for the profiles a node is missing.
  * Remote side: `REMOTE_CREDS_PROGRAM`, a self-contained program (serialized with `Function#toString`) that reads
  * the JSON body from ssh STDIN and mirrors `MIRRORED_ROW_FIELDS` + credential files through the product Store.
+ * The operator's `model-presets.json` (profile names only, no secret) goes along and is mirrored into the node's data dir.
  * Credentials named `*.pat` / `github*`, or under ~/.config/guardian-git, are structurally refused on both sides.
  * Per-node CLI sign-in roots are local-only: Google/Antigravity (`agy`: `~/.gemini/**`, `~/.config/antigravity/**`)
  * and Codex (`~/.codex/**`, incl. `~/.codex/auth.json`). Any data dir / credential path resolving into them (lexically
@@ -20,6 +21,7 @@ import { homedir } from 'node:os'
 import * as nodePath from 'node:path'
 import { join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { MODEL_PRESETS_FILENAME, readModelPresetsFile } from './model-presets-file.mts'
 
 export const CREDS_RESULT_MARKER = '__KOVO_POOL_CREDS__='
 const SAFE_CREDENTIAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -176,7 +178,10 @@ export type LocalProfile = { row: ProfileRow; credPath: string; sha256: string }
 export type LocalProfiles = {
   profiles: LocalProfile[]
   skipped: Array<{ name: string; reason: string }>
+  /** `<dataDir>/model-presets.json` (`null`: there is none, and a node's own is left alone). */
+  modelPresets: ModelPresetsFile | null
 }
+export type ModelPresetsFile = { readonly b64: string; readonly sha256: string }
 type RemoteProfileState = { name: string; row: string; cred: string; applied: string[] }
 type RemoteLoad = { enabledRows: number; loaded: number; errors: unknown[] }
 export type CredsResult = {
@@ -184,12 +189,16 @@ export type CredsResult = {
   code?: string
   store?: 'ok' | 'missing'
   profiles?: RemoteProfileState[]
+  /** The node's model-presets.json: `skip` (none was sent), `ok`, or what is wrong with it. */
+  presets?: string
   load?: RemoteLoad | null
 }
 export type CredsState = {
   state: 'ok' | 'synced' | 'drift' | 'error'
   profiles: RemoteProfileState[]
   load: RemoteLoad | null
+  /** `null`: the node did not get as far as reporting it. */
+  presets: string | null
   error: string | null
 }
 
@@ -198,7 +207,11 @@ export type CredsState = {
  * JSON body from stdin; prints exactly one `<marker>{json}` line with structured states and NEVER echoes
  * body bytes, key material, or raw exception messages.
  */
-async function remoteCredsMain(marker: string, fields: readonly string[]): Promise<void> {
+async function remoteCredsMain(
+  marker: string,
+  fields: readonly string[],
+  presetsFilename: string,
+): Promise<void> {
   const emit = (o: object): void => void process.stdout.write(`${marker}${JSON.stringify(o)}\n`)
   try {
     const { createHash: digest, randomBytes } = await import('node:crypto')
@@ -220,6 +233,12 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
       return emit({ error: 'payload_unparseable' }) // the parser message could quote body bytes
     }
     if (!payload || !Array.isArray(payload.profiles)) return emit({ error: 'payload_invalid' })
+    const sentPresets = payload.modelPresets
+    if (sentPresets === undefined) return emit({ error: 'payload_invalid' })
+    const sha256Of = (bytes: Buffer): string => digest('sha256').update(bytes).digest('hex')
+    const presetsBytes = sentPresets && Buffer.from(String(sentPresets.b64), 'base64')
+    if (sentPresets && sha256Of(presetsBytes) !== sentPresets.sha256)
+      return emit({ error: 'model_presets_corrupt' })
     if (mode !== 'apply' && !fs.existsSync(joinPath(dataDir, 'kovo.sqlite')))
       return emit({ store: 'missing', profiles: [], load: null })
     const imp = (rel: string) => import(toUrl(joinPath(process.cwd(), rel)).href)
@@ -235,8 +254,7 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
         !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) ||
         /\.pat$/i.test(id) ||
         /github/i.test(id)
-      const credState = (id: string, want: string) => {
-        const p = joinPath(credDir, id)
+      const fileState = (p: string, want: string) => {
         let st
         try {
           st = fs.lstatSync(p)
@@ -246,9 +264,18 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
         }
         if (st.isSymbolicLink() || !st.isFile()) return 'unsafe'
         if ((st.mode & 0o777) !== 0o600) return `mode_${(st.mode & 0o777).toString(8)}`
-        return digest('sha256').update(fs.readFileSync(p)).digest('hex') === want
-          ? 'ok'
-          : 'mismatch'
+        return sha256Of(fs.readFileSync(p)) === want ? 'ok' : 'mismatch'
+      }
+      const credState = (id: string, want: string) => fileState(joinPath(credDir, id), want)
+      const replaceFile = (dest: string, bytes: Buffer) => {
+        const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+        try {
+          fs.writeFileSync(tmp, bytes, { mode: 0o600, flag: 'wx' })
+          fs.chmodSync(tmp, 0o600)
+          fs.renameSync(tmp, dest)
+        } finally {
+          fs.rmSync(tmp, { force: true })
+        }
       }
       const out = []
       for (const p of payload.profiles) {
@@ -290,15 +317,7 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
         if (mode === 'apply') {
           const before = credState(r.credentialId, p.sha256)
           if (before !== 'ok' && before !== 'unsafe' && typeof p.keyB64 === 'string') {
-            const dest = joinPath(credDir, r.credentialId)
-            const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-            try {
-              fs.writeFileSync(tmp, Buffer.from(p.keyB64, 'base64'), { mode: 0o600, flag: 'wx' })
-              fs.chmodSync(tmp, 0o600)
-              fs.renameSync(tmp, dest)
-            } finally {
-              fs.rmSync(tmp, { force: true })
-            }
+            replaceFile(joinPath(credDir, r.credentialId), Buffer.from(p.keyB64, 'base64'))
             applied.push('cred')
           }
           if (
@@ -356,11 +375,16 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
         const cred = credState(r.credentialId, p.sha256)
         out.push({ name: r.name, row: rowState(), cred, applied })
       }
+      const presetsPath = joinPath(dataDir, presetsFilename)
+      const presetsState = () => (sentPresets ? fileState(presetsPath, sentPresets.sha256) : 'skip')
+      if (mode === 'apply' && !['skip', 'ok', 'unsafe'].includes(presetsState()))
+        replaceFile(presetsPath, presetsBytes)
       const load = settings.inspectModelProfileLoad(storage)
       const { enabledRows, errors } = load // load.profiles carries key material: only its count leaves
       emit({
         store: 'ok',
         profiles: out,
+        presets: presetsState(),
         load: { enabledRows, loaded: load.profiles.length, errors },
       })
     } finally {
@@ -372,7 +396,9 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
   }
 }
 
-const REMOTE_ARGS = [CREDS_RESULT_MARKER, MIRRORED_ROW_FIELDS].map(a => JSON.stringify(a)) // Array#toString joins with ','
+const REMOTE_ARGS = [CREDS_RESULT_MARKER, MIRRORED_ROW_FIELDS, MODEL_PRESETS_FILENAME].map(a =>
+  JSON.stringify(a),
+) // Array#toString joins with ','
 export const REMOTE_CREDS_PROGRAM = `${nodeAuthRootHit.toString()}\nawait (${remoteCredsMain.toString()})(${REMOTE_ARGS})\n`
 
 export function parseCredsResult(stdout: string): CredsResult {
@@ -389,20 +415,25 @@ export function parseCredsResult(stdout: string): CredsResult {
 
 /** Remote result -> component state. Drift outranks load errors: a drifted credential also fails the load. */
 export function classifyCreds(res: CredsResult, { changed }: { changed: boolean }): CredsState {
-  if (res.error) return { state: 'error', profiles: [], load: null, error: res.error }
-  if (res.store === 'missing')
-    return { state: 'drift', profiles: [], load: null, error: 'remote_store_missing' }
+  const none = { profiles: [], load: null, presets: null }
+  if (res.error) return { ...none, state: 'error', error: res.error }
+  if (res.store === 'missing') return { ...none, state: 'drift', error: 'remote_store_missing' }
   const profiles = res.profiles ?? []
   const load = res.load ?? null
+  const presets = res.presets ?? null
+  const seen = { profiles, load, presets }
   const bad = profiles.find(p => p.row === 'refused' || p.cred === 'unsafe' || p.cred === 'refused')
   if (bad) {
     const error = `profile_${bad.cred === 'ok' ? bad.row : bad.cred}`
-    return { state: 'error', profiles, load, error }
+    return { ...seen, state: 'error', error }
   }
-  if (profiles.some(p => p.row !== 'ok' || p.cred !== 'ok'))
-    return { state: 'drift', profiles, load, error: null }
-  if (load?.errors?.length) return { state: 'error', profiles, load, error: 'load_errors' }
-  return { state: changed ? 'synced' : 'ok', profiles, load, error: null }
+  if (presets === null || presets === 'unsafe')
+    return { ...seen, state: 'error', error: `model_presets_${presets ?? 'unreported'}` }
+  const presetsDrift = presets !== 'ok' && presets !== 'skip'
+  if (presetsDrift || profiles.some(p => p.row !== 'ok' || p.cred !== 'ok'))
+    return { ...seen, state: 'drift', error: null }
+  if (load?.errors?.length) return { ...seen, state: 'error', error: 'load_errors' }
+  return { ...seen, state: changed ? 'synced' : 'ok', error: null }
 }
 
 // --------------------------------------------------------------------------------------------- local credentials
@@ -480,7 +511,19 @@ export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): L
     const sha256 = createHash('sha256').update(readFileSync(credPath)).digest('hex')
     profiles.push({ row, credPath, sha256 })
   }
-  return { profiles, skipped }
+  return { profiles, skipped, modelPresets: readLocalModelPresets(dataDir) }
+}
+
+function readLocalModelPresets(dataDir: string): ModelPresetsFile | null {
+  let bytes: Buffer | null
+  try {
+    bytes = readModelPresetsFile(dataDir)
+  } catch (err) {
+    throw new PoolSyncError('model_presets_unreadable', (err as Error).message)
+  }
+  if (bytes === null) return null
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  return { b64: bytes.toString('base64'), sha256 }
 }
 
 function readKeyB64(credPath: string): string {
@@ -491,7 +534,7 @@ function readKeyB64(credPath: string): string {
 
 /** Stdin document. `withKeys` (Set of profile ids) selects which profiles carry key bytes; null = digest-only. */
 export function buildCredsPayload(
-  local: Pick<LocalProfiles, 'profiles'>,
+  local: Pick<LocalProfiles, 'profiles' | 'modelPresets'>,
   withKeys: ReadonlySet<string> | null = null,
 ): string {
   const profiles = local.profiles.map(p => {
@@ -500,5 +543,5 @@ export function buildCredsPayload(
     const key = withKeys?.has(p.row.id) ? { keyB64: readKeyB64(p.credPath) } : {}
     return { row: p.row, sha256: p.sha256, ...key }
   })
-  return JSON.stringify({ profiles })
+  return JSON.stringify({ profiles, modelPresets: local.modelPresets })
 }

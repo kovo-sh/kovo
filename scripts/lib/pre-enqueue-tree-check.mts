@@ -349,13 +349,12 @@ function typecheck(
 /**
  * worker-gate.sh's lane for `main...HEAD` of the merged tree (`--print-plan` JSON), so a docs-only diff takes
  * the gate's docs lane here too. Null when the plan is unavailable: the check then runs the full tsc + graph
- * selection (fail closed to the heavier lane). `fastTestMode` feeds the enqueue's gate-lane hint
- * (merge-train-lane-hint.mts `gateLaneHintOfPlan`).
+ * selection (fail closed to the heavier lane).
  */
 export function gateLane(
   main: string,
   run: (cmd: string, args: string[], env: Env) => SpawnSyncReturns<string>,
-): { mode: string; reason: string; fastTestMode: unknown; runStrictScope: boolean } | null {
+): { mode: string; reason: string; runStrictScope: boolean } | null {
   const r = run('bash', [GATE, '--print-plan'], { KOVO_GATE_BASE_REF: main })
   if (r.status !== 0) return null
   let plan: unknown
@@ -365,19 +364,16 @@ export function gateLane(
     return null // off-contract plan output: no lane, the full check runs
   }
   if (!plan || typeof plan !== 'object') return null
-  const { mode, reason, fastTestMode, runStrictScope } = plan as Record<string, unknown>
+  const { mode, reason, runStrictScope } = plan as Record<string, unknown>
   // Only the plan's explicit `false` skips the strict-scope phase (worker-gate.sh RUN_STRICT_SCOPE=0).
   return typeof mode === 'string' && typeof reason === 'string'
-    ? { mode, reason, fastTestMode, runStrictScope: runStrictScope !== false }
+    ? { mode, reason, runStrictScope: runStrictScope !== false }
     : null
 }
 
-/** Is `plan` (gateLane) the gate's docs-only lane? */
-export const isDocsPlan = (plan: { readonly mode: string } | null): boolean =>
-  plan?.mode === DOCS_LANE
-
+/** Is `main...HEAD` the gate's docs-only lane? */
 export function isDocsLane(main: string, run: Parameters<typeof gateLane>[1]): boolean {
-  return isDocsPlan(gateLane(main, run))
+  return gateLane(main, run)?.mode === DOCS_LANE
 }
 
 /**

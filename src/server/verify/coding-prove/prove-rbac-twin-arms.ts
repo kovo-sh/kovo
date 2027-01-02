@@ -60,7 +60,7 @@ export function rbacTwinProbeArms(
   state: RoundState,
   hop: TwinProbeHop,
   decoded: DecodedHop,
-  anonArm: () => CausalArm,
+  anonArm: () => readonly CausalArm[],
 ): CausalArm[] {
   if (decoded.transport !== 'rest' || decoded.isReadOperation) return []
   if (canonicalMethod(hop.method) !== 'POST') return []
@@ -78,7 +78,7 @@ export function rbacTwinProbeArms(
   if (control === undefined || slot === null || slot === undefined) return []
   const twinSeg = pathSegs(control.path)[slot]!,
     targetSeg = probePath[slot]!
-  return [...twinDisposalRead(state, control, twinSeg, targetSeg), anonArm()]
+  return [...twinDisposalRead(state, control, twinSeg, targetSeg), ...anonArm()]
 }
 
 /** The `beforeRead` anchored on `targetSeg` (exactly one literal segment, never `twinSeg`) replayed on the twin. */

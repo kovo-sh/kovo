@@ -1,6 +1,7 @@
 /**
  * Model and key custody of every live eval: operator profile ROWS read through a `VACUUM INTO` copy, keys read in place
- * from the operator's `credentials/` dir and never copied, and the one profile a live eval may call (the locked model).
+ * from the operator's `credentials/` dir and never copied, and the profiles a live eval may call: the locked model, or
+ * those of the preset its `--model-preset` names.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,9 +11,19 @@ import {
   CREDENTIALS_DIR_ENV,
   resolveCredentialsDir,
 } from '../../src/server/runtime/llm/model-settings-credentials.ts'
-import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
+import type {
+  ModelProfileLoadResult,
+  ResolvedModelProfile,
+} from '../../src/server/runtime/llm/model-settings.ts'
 import type { ModelProfileRow } from '../../src/server/storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../src/server/storage/repos/model-providers.ts'
+import {
+  assertPresetKeys,
+  type ModelPreset,
+  ModelPresetError,
+  readModelPreset,
+  resolvePresetRows,
+} from './model-presets.mts'
 
 type SeedProfile = {
   readonly id: string
@@ -36,10 +47,14 @@ export interface ModelCustody {
  * Read the operator store's enabled profile rows through a read-only `VACUUM INTO` copy under `scratchRoot` (a live
  * server may hold the store lock), removed at once. Keys stay in `KOVO_CREDENTIALS_DIR` when it is set, else in
  * `<dataDir>/credentials` (the scan's own resolver). Fails closed without that dir or any enabled profile.
+ *
+ * With `modelPreset`, the rows are that preset's profiles instead, enabled or not in the operator store, and it fails closed
+ * unless each of them has a usable key file.
  */
 export async function operatorModelCustody(
   dataDir: string,
   scratchRoot: string,
+  { modelPreset = null }: { readonly modelPreset?: string | null } = {},
 ): Promise<ModelCustody> {
   const db = join(dataDir, 'kovo.sqlite')
   if (!existsSync(db))
@@ -49,6 +64,7 @@ export async function operatorModelCustody(
     throw new Error(
       `operator data dir ${dataDir} has no credentials/ (pass --data-dir or set KOVO_CREDENTIALS_DIR)`,
     )
+  const preset = modelPreset === null ? null : readModelPreset(dataDir, modelPreset)
   mkdirSync(scratchRoot, { recursive: true, mode: 0o700 })
   const copyDir = mkdtempSync(join(scratchRoot, 'operator-profiles-'))
   try {
@@ -63,7 +79,10 @@ export async function operatorModelCustody(
     let rows: ModelProfileRow[]
     let providerRows: ModelProviderRow[]
     try {
-      rows = copy.modelProfileRows.list({ enabledOnly: true })
+      rows =
+        preset === null
+          ? copy.modelProfileRows.list({ enabledOnly: true })
+          : presetRowsOf(preset, copy.modelProfileRows.list())
       providerRows = copy.modelProviderRows
         .list()
         .filter(provider => rows.some(row => row.providerId === provider.id))
@@ -71,6 +90,18 @@ export async function operatorModelCustody(
       copy.close()
     }
     if (!rows.length) throw new Error(`operator store ${db} has no enabled model profile`)
+    if (preset !== null) {
+      const keys = new Map(providerRows.map(({ id, credentialId }) => [id, credentialId]))
+      const members = rows.map(({ name, providerId }) => {
+        const credentialId = keys.get(providerId)
+        if (credentialId === undefined)
+          throw new ModelPresetError(
+            `model preset "${preset.name}": the provider of "${name}" is missing`,
+          )
+        return { name, credentialId }
+      })
+      assertPresetKeys(preset, members, credentialsDir)
+    }
     const profiles = rows.map(({ id, workspaceId: _ws, ...values }) => ({
       id,
       values: { ...values, healthState: 'closed' as const, cooldownUntil: null, lastError: null },
@@ -84,6 +115,9 @@ export async function operatorModelCustody(
     rmSync(copyDir, { recursive: true, force: true })
   }
 }
+
+const presetRowsOf = (preset: ModelPreset, rows: readonly ModelProfileRow[]): ModelProfileRow[] =>
+  resolvePresetRows(preset, rows).map(row => ({ ...row, enabled: true }))
 
 export async function seedScanStore(custody: ModelCustody, storeDir: string): Promise<void> {
   mkdirSync(storeDir, { recursive: true, mode: 0o700 })
@@ -127,6 +161,42 @@ export async function lockedFlashProfile(
     const skipped = errors.length === 0 ? '' : ` (skipped: ${errors.join('; ')})`
     throw new Error(
       `operator data dir ${dataDir} has no usable OpenRouter profile of ${DEFAULT_PROVIDER.model}${skipped}`,
+    )
+  } finally {
+    rmSync(storeDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The profiles of a store seeded from a preset's custody, first choice first. Throws when one did not load: a scan would
+ * silently go on without it, and the run would not be the preset it is named after.
+ */
+export function everyPresetProfile(
+  { profiles, errors }: ModelProfileLoadResult,
+  custody: ModelCustody,
+  presetName: string,
+): ResolvedModelProfile[] {
+  if (errors.length > 0 || profiles.length !== custody.profiles.length)
+    throw new ModelPresetError(
+      `model preset "${presetName}" loaded ${profiles.length} of ${custody.profiles.length} profiles: ${errors.join('; ')}`,
+    )
+  return profiles.toSorted((a, b) => b.priority - a.priority)
+}
+
+/** Every profile of the preset with its key, first choice first, whatever the operator store has enabled. */
+export async function presetProfiles(
+  dataDir: string,
+  scratchRoot: string,
+  presetName: string,
+): Promise<ResolvedModelProfile[]> {
+  const custody = await operatorModelCustody(dataDir, scratchRoot, { modelPreset: presetName })
+  const storeDir = mkdtempSync(join(scratchRoot, 'preset-'))
+  try {
+    await seedScanStore(custody, storeDir)
+    return everyPresetProfile(
+      await loadProfiles(storeDir, custody.credentialsDir),
+      custody,
+      presetName,
     )
   } finally {
     rmSync(storeDir, { recursive: true, force: true })

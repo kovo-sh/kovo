@@ -149,18 +149,21 @@ function treeArgs(tree: ReviewedTree): string[] {
 }
 
 /**
- * The R3-05 review of `<base>..HEAD` of a worktree, or of `<base>..<commit>` in a repo, run by `cli` in a child. A child
+ * The R3-05 review of `<base>..HEAD` of a worktree, or of `<base>..<commit>` in a repo, run by `cli` in a child.
+ * `alsoKernel`: changed files reviewed as kernel files whatever the range's own manifests say. A child
  * that dies, prints no verdict or disagrees with its exit code is an `infra_fault`, never a pass. An aborted `stop` rejects.
  */
 export async function reviewRangeInChild(
   o: ReviewedTree & {
     readonly base: string
+    readonly alsoKernel: readonly string[]
     readonly cli: string
     readonly stop: AbortSignal | null
   },
 ): Promise<TrainKernelReview> {
+  const also = o.alsoKernel.flatMap(path => ['--also-kernel', path])
   const end = await runTrainChild({
-    argv: [process.execPath, o.cli, ...treeArgs(o), '--base', o.base, '--json'],
+    argv: [process.execPath, o.cli, ...treeArgs(o), '--base', o.base, '--json', ...also],
     cwd: process.cwd(),
     env: process.env,
     say: stderrLine,

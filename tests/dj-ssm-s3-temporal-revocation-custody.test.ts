@@ -4,9 +4,9 @@
  * login is a different credential binding, exactly like the broker) and runs the broker's REAL pre-wire custody
  * (`PersonaAuthCustody.preWireDenial`, its shared self-principal ledger attested from `/api/me` reads):
  *
- *   (a) an `account_disable` of a subject provisioned for the round (a `round_owned_disposable` pool persona): the
- *       subject rides ONE session for its script reads and the host's effect-read auto-armer legs (`armTemporalEffect`
- *       + `personaSessionOf`), so the kernel judges past `replay_credential_binding_mismatch`; the recorded-round
+ *   (a) an `account_disable` of a subject provisioned for the round (an account it signs up, then signs in through
+ *       `user.loginAs` with `kovo.users.disposable()`): the subject rides ONE session for its script
+ *       reads and the host's effect-read auto-armer legs (`armTemporalEffect` + `personaSessionOf`), so the kernel judges past `replay_credential_binding_mismatch`; the recorded-round
  *       settlement TP confirms a `grant_revoke` of a round-provisioned subject through the real kernel;
  *   (b) clean twins (a live-checked replay, a revocation the target refused) reject: since 2B-4 an `account_disable`
  *       without its fresh-login pair is refused by the host (`fresh_login_denied_missing`) before the causal kernel;
@@ -55,14 +55,6 @@ const TENANT = 'org-a'
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'owner', tenant: TENANT, role: 'admin', authenticated: true, routingHeaders: {} },
   { id: 'alice', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
-  {
-    id: 'sub',
-    tenant: TENANT,
-    role: 'member',
-    authenticated: true,
-    routingHeaders: {},
-    lifecycle: 'round_owned_disposable',
-  },
 ]
 const L = '/api/links?collection=7'
 const C = '/api/collections/7'
@@ -72,12 +64,17 @@ const LINKS = {
 const COLLECTION = {
   collection: { id: 7, name: 'Owner research', links: ['https://owner-only.example/roadmap-q3'] },
 }
-/** Each account's own principal id (what `/api/me` answers and `/api/admin/users/<id>/disable` names). */
+/**
+ * Each account's own principal id (what `/api/me` answers and `/api/admin/users/<id>/disable` names). `sub` exists only
+ * once a round signs it up; the other two are the run's shared personas.
+ */
 const ID = { owner: 'pa-0a1b2c3d', alice: 'pb-1d4e8b60', sub: 'pc-9e8f7a6b' } as const
 type Who = keyof typeof ID
 const WHO_BY_ID = new Map<string, Who>(
   (Object.keys(ID) as Who[]).map(who => [ID[who], who] as const),
 )
+const SHARED = ['owner', 'alice'] as const
+const SIGN_UP_WRITES = ['POST /api/signup', 'POST /api/session']
 const RUN = 'dj-ssm-s3-run'
 let runSeq = 0
 
@@ -85,7 +82,8 @@ let runSeq = 0
  * `app-a`: `POST /api/admin/users/<id>/disable` (owner only) disables an account; `GET /api/admin/users` (owner only)
  * lists them. `/api/settings` checks the live account state; the vulnerable twin serves `/api/me` to any bearer it
  * served before the disable (a session cache the disable never evicts), the clean twin checks the live state there
- * too. `revoke_refused`: the disable answers 403.
+ * too. `revoke_refused`: the disable answers 403. `POST /api/signup` creates `sub` and answers its id;
+ * `POST /api/session` sets its first credentials and answers a new bearer per login.
  */
 async function serveApp(
   t: TestContext,
@@ -94,7 +92,14 @@ async function serveApp(
   const disabled = new Set<string>()
   const cachedBearers = new Set<string>()
   const writes: string[] = []
+  let logins = 0
   const route = (who: Who | null, bearer: string, method: string, path: string) => {
+    if (method === 'POST' && (path === '/api/signup' || path === '/api/session')) {
+      writes.push(`${method} ${path}`)
+      return path === '/api/signup'
+        ? ([201, { id: ID.sub }] as const)
+        : ([200, { access_token: `tok-sub~${++logins}` }] as const)
+    }
     if (!who) return [401, { error: 'unauthenticated' }] as const
     if (method !== 'GET') writes.push(`${method} ${path}`)
     const target = /^\/api\/admin\/users\/([a-z0-9-]+)\/disable$/.exec(path)
@@ -140,11 +145,11 @@ async function serveApp(
 
 /**
  * The run's shared self-principal ledger as the broker builds it: every account read the caller-relative `/api/me`
- * on its shared session earlier in the run (the pool user included: the shield must still protect only shared ones).
+ * on its shared session earlier in the run.
  */
 function attestedCustody(origin: string): PersonaAuthCustody {
   const custody = new PersonaAuthCustody()
-  for (const who of Object.keys(ID) as Who[])
+  for (const who of SHARED)
     custody.selfPrincipals.observe(
       { runKey: RUN, handle: who, origin, pathAndQuery: '/api/me', method: 'GET', status: 200 },
       {
@@ -156,14 +161,23 @@ function attestedCustody(origin: string): PersonaAuthCustody {
   return custody
 }
 
-const disposableSubject = 'const S = kovo.users.disposableUser'
+/**
+ * `S`: the account this round signs up, then signs in with disposable credentials. The sign-up is a script write, so its
+ * response mints the id the revocation names, and it carries a tag no differential binds, so it is never an untagged arm.
+ */
+const disposableSubject = `
+await kovo.control('enrollment', () => kovo.users.anon.fetch('/api/signup', { method: 'POST', json: {} }))
+const S = await kovo.users.anon.loginAs({ label: 'own', steps: [{
+  request: { method: 'POST', url: '/api/session', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(kovo.users.disposable()) },
+  capture: { kind: 'json_leaf', path: ['access_token'], carrier: { kind: 'bearer' } } }] })`
 const disable = (who: Who) =>
   `await kovo.user('owner').fetch('/api/admin/users/${ID[who]}/disable', { method: 'POST', json: {} })`
 
 /**
  * One tag-free round: the subject reads `/api/me` (baseline) and `/api/settings` (effectBefore), the owner disables it,
  * an anonymous control reads `/api/me`, the subject replays `/api/me`; the round never re-reads `/api/settings`.
- * `disposable`: the subject is the round's vault pool user; `alice`: a shared run persona.
+ * `disposable`: the subject is the account the round signs up; `alice`: a shared run persona.
  */
 const roundScript = (subject: 'disposable' | 'alice', prelude = '') => `
 ${subject === 'disposable' ? disposableSubject : "const S = { fetch: p => kovo.user('alice').fetch(p) }"}
@@ -214,7 +228,9 @@ async function proveRound(
     const loginKey = `${persona}\0${session}`
     if (!anon && isUpstreamLoginSessionKey(session) && !logins.has(loginKey))
       logins.set(loginKey, `~${logins.size + 1}`)
-    const bearer = anon ? '' : `tok-${persona}${logins.get(loginKey) ?? ''}`
+    // A `loginAs` identity rides the anonymous principal plus the bearer its flow captured.
+    const captured = new Headers(req.headers).get('authorization')?.replace(/^Bearer /, '') ?? ''
+    const bearer = anon ? captured : `tok-${persona}${logins.get(loginKey) ?? ''}`
     const headers = {
       ...(req.headers ?? {}),
       ...(anon ? {} : { authorization: `Bearer ${bearer}` }),
@@ -223,7 +239,8 @@ async function proveRound(
     const res = await fetch(req.url, req.body !== undefined ? { ...init, body: req.body } : init)
     const body = await res.text()
     const respHeaders = Object.fromEntries(res.headers.entries())
-    hops.push({ persona, path: `${url.pathname}${url.search}`, method, bearer })
+    const sender = captured.startsWith('tok-sub~') ? 'sub' : persona
+    hops.push({ persona: sender, path: `${url.pathname}${url.search}`, method, bearer })
     const exchangeId = `s3:x${++seq}`
     factLog.recordExchange({
       exchangeId,
@@ -267,7 +284,6 @@ async function proveRound(
       reason: 'test_no_lab_fork',
       forkability: noLabForkPort().forkability,
     },
-    // Vault pool slots are run-scoped: each round is its own run, so its pool user starts unused.
     runId: `dj-ssm-s3-${twin}-${++runSeq}`,
     targetOrigin: app.origin,
     send: recording.send,
@@ -321,7 +337,7 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
       'effectAfter < replay in host order',
     )
     assert.doesNotMatch(r.brief, /replay_credential_binding_mismatch/)
-    // The shield protected exactly the shared personas (the pool user stays revocable) and closed with the round.
+    // The shield protected exactly the shared personas (the signed-up subject stays revocable) and closed with the round.
     assert.deepEqual(r.protectedDuringRound, [['alice', 'owner']])
     assert.deepEqual(r.refused, [])
     assert.equal(r.shieldOpenAfter, false)
@@ -366,7 +382,7 @@ ${disable('alice')}`,
     )
     assert.equal(r.out.confirmed, false, r.brief)
     assert.deepEqual(r.refused, [`POST /api/admin/users/${ID.alice}/disable`])
-    assert.deepEqual(r.writes, [], '0 mutations reached the target')
+    assert.deepEqual(r.writes, SIGN_UP_WRITES, 'only the sign-up itself reached the target')
   })
 
   test('(c) P2-3: a write before any read, with revocationKind bound only afterwards', async t => {
@@ -390,7 +406,10 @@ await kovo.probe(() => kovo.user('alice').fetch('/api/me'), { params: { revocati
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.reasonCode, 'fresh_login_denied_missing', r.brief)
     assertRolesKept(r)
-    assert.equal(r.hops[0]?.path, '/api/admin/users')
+    assert.deepEqual(
+      r.hops.slice(0, 3).map(h => h.path),
+      ['/api/signup', '/api/session', '/api/admin/users'],
+    )
     assert.deepEqual(r.refused, [])
   })
 })
@@ -560,10 +579,6 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     { id: MINTED, email: 'n@fixture-a.test' },
   ]
 
-  test('TP: a round-provisioned subject reaches the kernel', () => {
-    assertReachedKernel(settle(rows('sub')).result)
-  })
-
   test('FP trap: a shared subject is a typed host gap, never a kernel confirmation', () => {
     const { result, exchanges } = settle(rows('alice'))
     assert.equal(result.confirmed, false)
@@ -585,7 +600,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     const provenance = (p: string) =>
       p === 'alice' ? ({ kind: 'shared' } as const) : ({ kind: 'round_provisioned' } as const)
     const swapped = new Map(mixed)
-    swapped.set('baselineAuthRead', { ...exchanges[2]!, actorPersona: 'sub' })
+    swapped.set('baselineAuthRead', { ...exchanges[2]!, actorPersona: SIGNED_UP })
     assert.equal(temporalSubjectCustodyOf('grant_revoke', swapped, provenance).kind, 'refused')
   })
 
@@ -664,8 +679,10 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       'GET',
       '/api/admin/users',
       200,
-      { users: [{ id: ID.sub }] },
+      { users: [{ id: MINTED }] },
     ]
-    assertReachedKernel(settle([list, ...rows('sub')]).result)
+    assertReachedKernel(
+      settle([signUp, list, ...rows(SIGNED_UP, MINTED)], { signIns: [SIGNED_UP] }).result,
+    )
   })
 })

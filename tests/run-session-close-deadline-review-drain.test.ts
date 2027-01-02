@@ -39,6 +39,7 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { placeRun } from './helpers/place-run.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 test('stop-path drain on a deadline_stop review: review aborted and close teardown landed', async t => {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -99,7 +100,12 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
     },
     storage.run(runId),
   )
-  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  const session = openRunSession(
+    graph,
+    storage.run(runId),
+    createLlmTurnSource(),
+    sourceDirOf(storage, runId),
+  )
   drainGraph = () => graph.scope.drainAndDispose()
   assert.ok(session.repoDir !== null)
   assert.ok(session.graph.runtime.wallNow() >= session.deadlineMs, 'Phase 1 ran out its deadline')

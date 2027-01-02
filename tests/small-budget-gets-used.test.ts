@@ -20,7 +20,11 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SESSION_STATIC_HEAD } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { CODING_SWARM_CHILD_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { LiveRunSessionClose } from '../src/server/engine/live-adapters.ts'
 import {
   judgingAccount,
@@ -42,6 +46,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { backendOf, CONVICTS, modelServer } from './helpers/post-loop-close.ts'
 import { granted } from './helpers/unlimited-spend.ts'
 import { isErr } from '../src/server/core/fx/result.ts'
+import { sourceDirOf } from './helpers/source-repo.ts'
 
 /** The prices and ceilings of the model scans run on. */
 const FLASH = {
@@ -452,16 +457,21 @@ describe('what is kept for judging is what judgings use', () => {
       ...{ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1, partialReport: true },
       ...{ runStatus: 'complete', threatModel: null, sweep: null },
     }
-    await runRunSession(graph, s.storage.run(s.runId), {
-      kind: 'llm',
-      worker: { title: 'scan', objective: 'scan' },
-      prepare: (_graph, run) => run,
-      drive: async session => {
-        await talk(driverOn(s.storage, s.runId, main.seams, [flash()]).say)
-        s.seal(stripped())
-        session.close(done)
+    await runRunSession(
+      graph,
+      s.storage.run(s.runId),
+      {
+        kind: 'llm',
+        worker: { title: 'scan', objective: 'scan' },
+        prepare: (_graph, run) => run,
+        drive: async session => {
+          await talk(driverOn(s.storage, s.runId, main.seams, [flash()]).say)
+          s.seal(stripped())
+          session.close(done)
+        },
       },
-    })
+      sourceDirOf(s.storage, s.runId),
+    )
     assert.ok(main.bill.usd > 0.1, `the main part spent $${main.bill.usd} of $${budgetUsd}`)
     const end = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(end?.detail['outcomes'], { judged: 1 })
@@ -634,7 +644,37 @@ describe('a budget that is too small is named before the scan spends anything', 
     dearest.cachedInputCostPerMtok,
     dearest.outputCostPerMtok,
   ]
+  /** Well above $1 and well below $10, so that no edit of a prompt moves it past a budget. */
+  const DEARER: Prices = [10, 1, 50]
   const BUDGETS_USD = [0.05, 0.15, 1, 10]
+
+  const { maxTokens } = DEFAULT_PROVIDER
+  /** The first requests as they are now: a fixed amount would be wrong after every edit of a prompt. */
+  const firstRequestBytes = (content: readonly unknown[]): number => 4_096 + bytesOf(content)
+  const ROOT_BYTES = firstRequestBytes([
+    SESSION_STATIC_HEAD.root_solo,
+    renderRootBrief({ target: '', maxChildren: 0, wireIndex: { path: '' } }),
+    ROOT_SESSION_TOOLS,
+  ])
+  const WORKER_BYTES = firstRequestBytes([
+    SESSION_STATIC_HEAD.child_prover,
+    CODING_SWARM_CHILD_TOOLS,
+  ])
+  /** One judging and one check as recorded, then the first call of the Root and of each worker at its most; in whole cents. */
+  const aboutOf = ([input, cached, output]: Prices, workers: number): string => {
+    const { judge, check } = RECORDED_JUDGING_USE
+    const keptMicroUsd = [judge, check].reduce(
+      (sum, use) =>
+        sum +
+        use.uncachedInputTokens * input +
+        use.cachedInputTokens * cached +
+        use.outputTokens * output,
+      0,
+    )
+    const callsMicroUsd =
+      (ROOT_BYTES + workers * WORKER_BYTES) * input * 1.25 + (1 + workers) * maxTokens * output
+    return `$${(Math.ceil((keptMicroUsd + callsMicroUsd) / 1e4) / 100).toFixed(2)}`
+  }
 
   const CASES: readonly (readonly [
     model: string,
@@ -642,9 +682,9 @@ describe('a budget that is too small is named before the scan spends anything', 
     about: string | null,
     tooSmall: readonly number[],
   ])[] = [
-    ['vendor/standard', STANDARD, '$0.06', [0.05]],
-    [dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
-    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.73', [0.05, 0.15, 1]],
+    ['vendor/standard', STANDARD, aboutOf(STANDARD, 0), [0.05]],
+    [dearest.model, DEAREST, aboutOf(DEAREST, 0), [0.05, 0.15]],
+    ['vendor/dearer-than-any', DEARER, aboutOf(DEARER, 1), [0.05, 0.15, 1]],
     ['vendor/without-a-price', null, null, []],
     ['vendor/free', [0, 0, 0], null, []],
   ]
@@ -658,7 +698,6 @@ describe('a budget that is too small is named before the scan spends anything', 
       execution: () => execution as unknown as ReturnType<ActionContext['execution']>,
       vcs: { authStatus: () => ({ configured: false }) } as unknown as ActionContext['vcs'],
     })
-    const { maxTokens } = DEFAULT_PROVIDER
     for (const [model, prices, about, tooSmall] of CASES) {
       storage.client.exec('UPDATE model_profiles SET enabled = 0')
       await seedEnabledModelProfile(storage, { name: model, model, prices, maxTokens })

@@ -27,7 +27,6 @@ import {
   firstDeltaOf,
   flipped,
   readWindowsOf,
-  stateLeavesOf,
   type ReadbackChange,
   type ReadWindow,
 } from './readback-delta.ts'
@@ -40,6 +39,7 @@ import {
   outcomeExchangeOf,
   publicServeRefutes,
   servesProbeAnonymously,
+  stateLeavesOf,
 } from './wire-facts.ts'
 
 export interface AnonymousWriteEffect extends ReadbackChange {
@@ -83,7 +83,9 @@ function flipOf(
 ): AnonymousWriteEffect | null {
   const { before, after } = window
   const effectOf = (kind: 'unlocked' | 'deleted', served: KisFact): AnonymousWriteEffect | null => {
-    const [first, ...rest] = (stateLeavesOf(served) ?? []).map(([path]) => path.join('.'))
+    const shown = stateLeavesOf(served)
+    if (shown.kind !== 'state') return null
+    const [first, ...rest] = shown.leaves.map(([path]) => path.join('.'))
     return first === undefined ? null : { kind, before, after, changed: [first, ...rest] }
   }
   if (flipped(window, isForbidden, isServed)) return effectOf('unlocked', after)

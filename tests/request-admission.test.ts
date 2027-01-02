@@ -115,10 +115,7 @@ test('RequestAdmissionEngine enforces scope, origin roles, ports, and destructiv
 test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly without regex bypasses', () => {
   const engine = new RequestAdmissionEngine({ env: {} })
   const confirmedGraphqlEndpoints = ['/api/graphql', '/graphql']
-  const labGrant = makeGrant({
-    scopePolicy: makeScope({ confirmedGraphqlEndpoints }),
-    isStateChangeApproved: tier3ApprovalRequired,
-  })
+  const labGrant = makeGrant({ scopePolicy: makeScope(), isStateChangeApproved: tier3ApprovalRequired })
   const readBody = JSON.stringify({ query: 'query Viewer { viewer { id } }', operationName: 'Viewer', variables: {} })
 
   // Genuine GraphQL read-only query allowed without approval on a host-confirmed endpoint
@@ -128,20 +125,20 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
     pathAndQuery: '/api/graphql',
     headers: { 'Content-Type': 'application/json' },
     body: readBody,
+    confirmedGraphqlEndpoints,
   }, labGrant)
   assert.equal(gqlRead.outcome, 'allow')
   assert.equal(gqlRead.reasonCode, 'allowed_graphql_readonly')
   assert.equal(gqlRead.classification?.kind, 'graphql_readonly_query')
 
   // Cold start (no confirmed endpoint): the same read on a conventional mount path fails closed as a write.
-  const coldGrant = makeGrant({ scopePolicy: makeScope(), isStateChangeApproved: tier3ApprovalRequired })
   const coldRead = engine.admit({
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/graphql',
     headers: { 'Content-Type': 'application/json' },
     body: readBody,
-  }, coldGrant)
+  }, labGrant)
   assert.equal(coldRead.outcome, 'require_approval')
   assert.equal(coldRead.classification?.kind, 'graphql_mutation_or_unverified')
 
@@ -152,6 +149,7 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
     pathAndQuery: '/graphql',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query: 'query { a: viewer { id } }' }),
+    confirmedGraphqlEndpoints,
   }, labGrant)
   assert.equal(aliasRead.outcome, 'allow')
 
@@ -172,6 +170,7 @@ test('RequestAdmissionEngine classifies GraphQL (H-3) and JSON-RPC strictly with
       pathAndQuery: tc.path,
       headers: { 'Content-Type': 'application/json' },
       body: tc.body,
+      confirmedGraphqlEndpoints,
     }, labGrant)
     assert.equal(dec.outcome, 'require_approval', `Expected an approval question for ${tc.path} ${tc.body}`)
   }
