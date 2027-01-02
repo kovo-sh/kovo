@@ -222,7 +222,8 @@ test('the same scan starts when the keys can be read', async t => {
 test('a store that cannot be read is no answer about models: the run is left as it was', async t => {
   const { storage, id } = await investigation(t, ['First'], 'readable')
   // A write makes the next look read the table again, and it is not there.
-  for (const { id } of storage.modelProfileRows.list()) storage.modelProfileRows.update(id, { priority: 1 })
+  for (const { id } of storage.modelProfileRows.list())
+    storage.modelProfileRows.update(id, { priority: 1 })
   storage.client.exec('ALTER TABLE model_profiles RENAME TO model_profiles_gone')
   class NeverLaunched extends Execution {
     override startThreatModel(): void {
