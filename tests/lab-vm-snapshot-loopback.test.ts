@@ -10,8 +10,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
@@ -39,6 +39,7 @@ import { openCloneRelays } from '../src/server/runtime/lab/vm/vm-clone-relays.ts
 import { createGuestDbExecutor } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import type { VmGuestEngine, VmHostPorts } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { VM_GUEST_PORTS } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
+import { guestImageOf } from '../src/server/runtime/lab/vm/vm-image-stage.ts'
 import { openVmGuestWitness } from '../src/server/runtime/lab/vm/vm-guest-witness.ts'
 import type { ServingClone } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { witnessMountsOn } from '../src/server/runtime/lab/lab-fork-witness-mount.ts'
@@ -322,6 +323,82 @@ test(
     assert.equal(await dbDigest(again.engine, signal), frozen)
     await again.dispose()
     await captured.dispose()
+    assert.deepEqual(left(), [])
+    assert.equal(record(), null)
+  },
+)
+
+test(
+  'a capture on an image layer loads nothing, and its clone serves a file of the image',
+  { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' },
+  async t => {
+    const scope = new RunScope()
+    t.after(() => scope.dispose())
+    const { signal } = scope
+    const { ports: shared, agentKey, left, record } = await hostPorts(scope)
+    // Layers lie beside the guest image: a second name of it keeps those of this test out of the shared cache.
+    const { guestImage } = shared.host
+    const path = join(shared.scratchBaseDir, 'guest.qcow2')
+    linkSync(guestImage.path, path)
+    const ports = { ...shared, host: { ...shared.host, guestImage: { ...guestImage, path } } }
+    const builds = published(t, 'lab.fork.vm_image_layer_build')
+    const refused = published(t, 'lab.fork.vm_image_layer_refused')
+    const captures = published(t, 'lab.fork.vm_template_captured')
+    const served = '/etc/alpine-release'
+    const expected = await docker([
+      ...['run', '--rm', '--network=none', '--cap-drop=ALL', '--user=65534:65534'],
+      ...['--security-opt=no-new-privileges', '--entrypoint=cat', DB_IMAGE, served],
+    ])
+    assert.notEqual(expected, '')
+    const binding = { s0Epoch: 'epoch-1', s0State: testS0State('digest-1') }
+    const target = { healthTimeoutMs: 180_000 }
+    const capture = async () => {
+      const captured = await captureTemplate({
+        ...{ ports, binding, target, images: [DB_IMAGE], cachedImages: [], signal },
+        guest: {
+          shape: kvmGuestShape(ports.host.arch, { cpus: 2, memoryMiB: 1536 }),
+          ...{ ...VM_GUEST_PORTS, agentKey },
+        },
+        bringUpS0: async (engine, on, guestImages) => {
+          const before = await docker(['ps', '--all', '--quiet'], engine.env)
+          assert.equal(before, '', 'no container ever ran on this disk')
+          const head = 'HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n'
+          const serve = `while :; do { printf '${head}'; cat ${served}; } | nc -l -p ${APP_PORT}; done`
+          const image = guestImageOf(guestImages, DB_IMAGE)
+          const of = ['--network=none', '--name=app-a', '--entrypoint=sh', image, '-c', serve]
+          await docker(['run', '--detach', ...of], engine.env)
+          const state = ['inspect', '--format', '{{.State.Pid}}', 'app-a']
+          const pid = Number(await docker(state, engine.env))
+          await engine.routeApp({ pid, ip: '127.0.0.1', port: APP_PORT }, on)
+        },
+      })
+      assert.ok(captured.kind === 'captured', JSON.stringify(captured))
+      scope.defer(captured.dispose)
+      const { captureMs, stepMs, imageSource, imageStages } = captures.at(-1) ?? {}
+      t.diagnostic(JSON.stringify({ imageSource, captureMs, stepMs, imageStages }))
+      return { ...captured, imageSource }
+    }
+    const loaded = await capture()
+    assert.deepEqual(loaded.imageSource, { kind: 'loaded' })
+    while (builds.length === 0) await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(builds[0]?.['outcome'], 'built')
+    const layersDir = join(shared.scratchBaseDir, 'layers')
+    const [layer = '', ...others] = readdirSync(layersDir).filter(name => !name.endsWith('.lock'))
+    assert.deepEqual(others, [])
+    const { size, blocks } = statSync(join(layersDir, layer, 'layer.qcow2'))
+    t.diagnostic(`built in ${builds[0]?.['buildMs']} ms, ${size} bytes, ${blocks * 512} on disk`)
+    await loaded.dispose()
+
+    const { template, imageSource, dispose } = await capture()
+    assert.deepEqual(imageSource, { kind: 'layer' })
+    assert.deepEqual(refused, [])
+    const restored = await restoreClone({ ports, template, binding, forkId: 'f1', target, signal })
+    assert.ok(restored.kind === 'restored', JSON.stringify(restored))
+    scope.defer(restored.clone.dispose)
+    const clone = await openCloneIngress(await restored.clone.gate(signal), signal)
+    assert.equal((await (await fetch(clone.appOrigin)).text()).trim(), expected)
+    await clone.dispose()
+    await dispose()
     assert.deepEqual(left(), [])
     assert.equal(record(), null)
   },

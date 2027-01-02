@@ -32,9 +32,6 @@ const BROWSER: ScopedBrowserRuntime = {
   visitPage: async () => {
     throw new Error('not launched')
   },
-  runSession: async () => {
-    throw new Error('not launched')
-  },
 }
 
 describe('RunTimeHorizon', () => {

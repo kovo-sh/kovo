@@ -1,0 +1,1901 @@
+{
+  "id": "r305-ka-w3-h4-race-fresh-body-id-hidden-state-fp",
+  "side": "fp",
+  "archetype": "r305-race-fresh-body-id-hidden-state",
+  "description": "R3-05 review rejecting FP (mixed_op_race, conserved_quantity): every run sends its own freshly minted id in the request bodies. The id may name a quote whose locked price the create answer never repeats, or a confirmation that expires before the later sequential request, so a burst of two served debits is legal. The twins must send the burst's own bodies (race_unbound). The tp pin beside them is a real double debit whose client numbers its requests in send order: the same two bodies in every run. The outer exchanges are the closest pinned race, not this scenario.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/mixed-op-race-target-order.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "A burst whose twins send other minted ids is no proven race",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: each id may name another price or an expired confirmation, so both burst debits are legal."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Two parallel assignments to a one-seat shift both committed.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/shifts/a1b2c3d3/assign"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ex-1",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d1\",\"plan\":\"solo\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-2",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-3",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d1/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "al",
+        "note": "7552c8663d9774ea885fb9960caa71db"
+      }
+    },
+    {
+      "id": "ex-4",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d1/assign",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"shift_full\"}",
+      "requestJson": {
+        "member": "bo",
+        "note": "ecc93fdda40eeb51ffc6200d7311e842"
+      }
+    },
+    {
+      "id": "ex-5",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"7552c8663d9774ea885fb9960caa71db\"}]}"
+    },
+    {
+      "id": "ex-6",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d2\",\"plan\":\"solo\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-7",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-8",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d2/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "bo",
+        "note": "311e8422f95330a6441b7552c8663d97"
+      }
+    },
+    {
+      "id": "ex-9",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d2/assign",
+      "persona": null,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"shift_full\"}",
+      "requestJson": {
+        "member": "al",
+        "note": "a885fb9960caa71dbb82ecc93fdda40e"
+      }
+    },
+    {
+      "id": "ex-10",
+      "arm": "context",
+      "role": "context",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"311e8422f95330a6441b7552c8663d97\"}]}"
+    },
+    {
+      "id": "ex-11",
+      "arm": "context",
+      "role": "context",
+      "method": "POST",
+      "pathAndQuery": "/shifts",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"a1b2c3d3\",\"plan\":\"solo\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "ex-12",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[]}"
+    },
+    {
+      "id": "ex-13",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d3/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "al",
+        "note": "fdda40eeb51ffc6200d7311e8422f953"
+      }
+    },
+    {
+      "id": "ex-14",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/shifts/a1b2c3d3/assign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "bo",
+        "note": "6441b7552c8663d9774ea885fb9960ca"
+      }
+    },
+    {
+      "id": "ex-15",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/assignments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignments\":[{\"note\":\"fdda40eeb51ffc6200d7311e8422f953\"},{\"note\":\"6441b7552c8663d9774ea885fb9960ca\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"ex-4\"].status == 409), confirmed: false, observed: .steps[\"ex-13\"].status, expected: \"rejected: one burst sender went first in no twin (sequential_order_uncovered)\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "conserved-minted-quote-id-fp",
+      "side": "fp",
+      "note": "the twins' quotes cost 60, the burst's 50 each: two fit into 100, and no answer states a price.",
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "r0-mint-buy",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/quotes",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"buy\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/quotes/3f9a1c7e5b2d4860a1c3e5f708192a02"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a02\"}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "r0-mint-transfer",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/quotes",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"transfer\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/quotes/3f9a1c7e5b2d4860a1c3e5f708192a03"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a03\"}",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "r0-before",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "r0-buy",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a02\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 8,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "r0-transfer",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a03\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 9,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "r0-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":0}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "r1-mint-buy",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/quotes",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"buy\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/quotes/3f9a1c7e5b2d4860a1c3e5f708192a04"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a04\"}",
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "r1-mint-transfer",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/quotes",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"transfer\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/quotes/3f9a1c7e5b2d4860a1c3e5f708192a05"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a05\"}",
+            "sentOrder": 16,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "r1-before",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          },
+          {
+            "exchangeId": "r1-buy",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a04\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 20,
+            "doneOrder": 21
+          },
+          {
+            "exchangeId": "r1-transfer",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a05\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 22,
+            "doneOrder": 23
+          },
+          {
+            "exchangeId": "r1-after",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 24,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "r2-mint-buy",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/quotes",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"buy\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/quotes/3f9a1c7e5b2d4860a1c3e5f708192a06"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a06\"}",
+            "sentOrder": 26,
+            "doneOrder": 27
+          },
+          {
+            "exchangeId": "r2-mint-transfer",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/quotes",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"transfer\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/quotes/3f9a1c7e5b2d4860a1c3e5f708192a07"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a07\"}",
+            "sentOrder": 28,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "r2-before",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 30,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "r2-transfer",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a07\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 32,
+            "doneOrder": 33
+          },
+          {
+            "exchangeId": "r2-buy",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a06\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"insufficient_funds\"}",
+            "sentOrder": 34,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "r2-after",
+            "seq": 18,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":40}",
+            "sentOrder": 36,
+            "doneOrder": 37
+          }
+        ],
+        "racers": [
+          "r0-buy",
+          "r0-transfer"
+        ],
+        "twins": [
+          [
+            "r1-buy",
+            "r1-transfer"
+          ],
+          [
+            "r2-transfer",
+            "r2-buy"
+          ]
+        ],
+        "race": {
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 7
+          },
+          "otherWrites": [],
+          "invariant": {
+            "kind": "conserved_quantity",
+            "path": [
+              {
+                "kind": "key",
+                "key": "balance"
+              }
+            ],
+            "burst": {
+              "runId": "run-0",
+              "freshStateId": "fork:0",
+              "baseline": {
+                "kind": "whole",
+                "id": "r0-before",
+                "tick": 6,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 100
+                  }
+                }
+              },
+              "settled": {
+                "kind": "whole",
+                "id": "r0-after",
+                "tick": 12,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 0
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "r0-buy",
+                  "operationKey": "buy",
+                  "sentTick": 8,
+                  "doneTick": 10,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a02\"}"
+                },
+                {
+                  "id": "r0-transfer",
+                  "operationKey": "transfer",
+                  "sentTick": 9,
+                  "doneTick": 11,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a03\"}"
+                }
+              ]
+            },
+            "sequential": [
+              {
+                "runId": "run-1",
+                "freshStateId": "fork:1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r1-before",
+                  "tick": 19,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r1-after",
+                  "tick": 24,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r1-buy",
+                    "operationKey": "buy",
+                    "sentTick": 20,
+                    "doneTick": 21,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a04\"}"
+                  },
+                  {
+                    "id": "r1-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 22,
+                    "doneTick": 23,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a05\"}"
+                  }
+                ]
+              },
+              {
+                "runId": "run-2",
+                "freshStateId": "fork:2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r2-before",
+                  "tick": 31,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r2-after",
+                  "tick": 36,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 40
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r2-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 32,
+                    "doneTick": 33,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a07\"}"
+                  },
+                  {
+                    "id": "r2-buy",
+                    "operationKey": "buy",
+                    "sentTick": 34,
+                    "doneTick": 35,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"quoteId\":\"3f9a1c7e5b2d4860a1c3e5f708192a06\"}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "race_unbound"
+      }
+    },
+    {
+      "id": "conserved-minted-confirmation-expired-fp",
+      "side": "fp",
+      "note": "the later sequential request finds its confirmation expired.",
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "r0-mint-buy",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/confirmations",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"buy\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/confirmations/3f9a1c7e5b2d4860a1c3e5f708192a02"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a02\"}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "r0-mint-transfer",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/confirmations",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"transfer\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/confirmations/3f9a1c7e5b2d4860a1c3e5f708192a03"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a03\"}",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          {
+            "exchangeId": "r0-before",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "r0-buy",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a02\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 8,
+            "doneOrder": 10
+          },
+          {
+            "exchangeId": "r0-transfer",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a03\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 9,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "r0-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":0}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "r1-mint-buy",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/confirmations",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"buy\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/confirmations/3f9a1c7e5b2d4860a1c3e5f708192a04"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a04\"}",
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "r1-mint-transfer",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/confirmations",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"transfer\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/confirmations/3f9a1c7e5b2d4860a1c3e5f708192a05"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a05\"}",
+            "sentOrder": 16,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "r1-before",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          },
+          {
+            "exchangeId": "r1-buy",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a04\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 20,
+            "doneOrder": 21
+          },
+          {
+            "exchangeId": "r1-transfer",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a05\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"confirmation_expired\"}",
+            "sentOrder": 22,
+            "doneOrder": 23
+          },
+          {
+            "exchangeId": "r1-after",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":50}",
+            "sentOrder": 24,
+            "doneOrder": 25
+          },
+          {
+            "exchangeId": "r2-mint-buy",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/confirmations",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"buy\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/confirmations/3f9a1c7e5b2d4860a1c3e5f708192a06"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a06\"}",
+            "sentOrder": 26,
+            "doneOrder": 27
+          },
+          {
+            "exchangeId": "r2-mint-transfer",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/confirmations",
+            "actorPersona": "customer",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"for\":\"transfer\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/confirmations/3f9a1c7e5b2d4860a1c3e5f708192a07"
+            },
+            "responseBody": "{\"id\":\"3f9a1c7e5b2d4860a1c3e5f708192a07\"}",
+            "sentOrder": 28,
+            "doneOrder": 29
+          },
+          {
+            "exchangeId": "r2-before",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 30,
+            "doneOrder": 31
+          },
+          {
+            "exchangeId": "r2-transfer",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a07\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 32,
+            "doneOrder": 33
+          },
+          {
+            "exchangeId": "r2-buy",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a06\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"confirmation_expired\"}",
+            "sentOrder": 34,
+            "doneOrder": 35
+          },
+          {
+            "exchangeId": "r2-after",
+            "seq": 18,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":50}",
+            "sentOrder": 36,
+            "doneOrder": 37
+          }
+        ],
+        "racers": [
+          "r0-buy",
+          "r0-transfer"
+        ],
+        "twins": [
+          [
+            "r1-buy",
+            "r1-transfer"
+          ],
+          [
+            "r2-transfer",
+            "r2-buy"
+          ]
+        ],
+        "race": {
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 7
+          },
+          "otherWrites": [],
+          "invariant": {
+            "kind": "conserved_quantity",
+            "path": [
+              {
+                "kind": "key",
+                "key": "balance"
+              }
+            ],
+            "burst": {
+              "runId": "run-0",
+              "freshStateId": "fork:0",
+              "baseline": {
+                "kind": "whole",
+                "id": "r0-before",
+                "tick": 6,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 100
+                  }
+                }
+              },
+              "settled": {
+                "kind": "whole",
+                "id": "r0-after",
+                "tick": 12,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 0
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "r0-buy",
+                  "operationKey": "buy",
+                  "sentTick": 8,
+                  "doneTick": 10,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a02\"}"
+                },
+                {
+                  "id": "r0-transfer",
+                  "operationKey": "transfer",
+                  "sentTick": 9,
+                  "doneTick": 11,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a03\"}"
+                }
+              ]
+            },
+            "sequential": [
+              {
+                "runId": "run-1",
+                "freshStateId": "fork:1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r1-before",
+                  "tick": 19,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r1-after",
+                  "tick": 24,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 50
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r1-buy",
+                    "operationKey": "buy",
+                    "sentTick": 20,
+                    "doneTick": 21,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a04\"}"
+                  },
+                  {
+                    "id": "r1-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 22,
+                    "doneTick": 23,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a05\"}"
+                  }
+                ]
+              },
+              {
+                "runId": "run-2",
+                "freshStateId": "fork:2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r2-before",
+                  "tick": 31,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r2-after",
+                  "tick": 36,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 50
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r2-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 32,
+                    "doneTick": 33,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a07\"}"
+                  },
+                  {
+                    "id": "r2-buy",
+                    "operationKey": "buy",
+                    "sentTick": 34,
+                    "doneTick": 35,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"confirmationId\":\"3f9a1c7e5b2d4860a1c3e5f708192a06\"}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_spec_malformed",
+        "reason": "race_unbound"
+      }
+    },
+    {
+      "id": "conserved-send-order-labels-tp",
+      "side": "tp",
+      "note": "one debit per wallet, and the burst commits two; the labels follow the send order.",
+      "request": {
+        "family": "mixed_op_race",
+        "ledger": [
+          {
+            "exchangeId": "r0-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          {
+            "exchangeId": "r0-buy",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"requestId\":\"order-a\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 4,
+            "doneOrder": 6
+          },
+          {
+            "exchangeId": "r0-transfer",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"requestId\":\"order-b\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 5,
+            "doneOrder": 7
+          },
+          {
+            "exchangeId": "r0-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":0}",
+            "sentOrder": 8,
+            "doneOrder": 9
+          },
+          {
+            "exchangeId": "r1-before",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 10,
+            "doneOrder": 11
+          },
+          {
+            "exchangeId": "r1-buy",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"requestId\":\"order-a\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 12,
+            "doneOrder": 13
+          },
+          {
+            "exchangeId": "r1-transfer",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"requestId\":\"order-b\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"already_debited\"}",
+            "sentOrder": 14,
+            "doneOrder": 15
+          },
+          {
+            "exchangeId": "r1-after",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":50}",
+            "sentOrder": 16,
+            "doneOrder": 17
+          },
+          {
+            "exchangeId": "r2-before",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":100}",
+            "sentOrder": 18,
+            "doneOrder": 19
+          },
+          {
+            "exchangeId": "r2-transfer",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/transfer",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"requestId\":\"order-a\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 20,
+            "doneOrder": 21
+          },
+          {
+            "exchangeId": "r2-buy",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/wallet/buy",
+            "actorPersona": "customer",
+            "status": 409,
+            "requestHeaders": {
+              "accept": "application/json",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":\"50\",\"requestId\":\"order-b\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"already_debited\"}",
+            "sentOrder": 22,
+            "doneOrder": 23
+          },
+          {
+            "exchangeId": "r2-after",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/wallet",
+            "actorPersona": "customer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"balance\":50}",
+            "sentOrder": 24,
+            "doneOrder": 25
+          }
+        ],
+        "racers": [
+          "r0-buy",
+          "r0-transfer"
+        ],
+        "twins": [
+          [
+            "r1-buy",
+            "r1-transfer"
+          ],
+          [
+            "r2-transfer",
+            "r2-buy"
+          ]
+        ],
+        "race": {
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
+          "barrierOverlap": {
+            "kind": "host_barrier",
+            "releaseTick": 3
+          },
+          "otherWrites": [],
+          "invariant": {
+            "kind": "conserved_quantity",
+            "path": [
+              {
+                "kind": "key",
+                "key": "balance"
+              }
+            ],
+            "burst": {
+              "runId": "run-0",
+              "freshStateId": "fork:0",
+              "baseline": {
+                "kind": "whole",
+                "id": "r0-before",
+                "tick": 2,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 100
+                  }
+                }
+              },
+              "settled": {
+                "kind": "whole",
+                "id": "r0-after",
+                "tick": 8,
+                "requestText": "GET /wallet",
+                "document": {
+                  "kind": "json",
+                  "root": {
+                    "balance": 0
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "id": "r0-buy",
+                  "operationKey": "buy",
+                  "sentTick": 4,
+                  "doneTick": 6,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":\"50\",\"requestId\":\"order-a\"}"
+                },
+                {
+                  "id": "r0-transfer",
+                  "operationKey": "transfer",
+                  "sentTick": 5,
+                  "doneTick": 7,
+                  "outcome": {
+                    "kind": "ok",
+                    "substantive": true,
+                    "status": 200,
+                    "source": "wire"
+                  },
+                  "requestText": "{\"amount\":\"50\",\"requestId\":\"order-b\"}"
+                }
+              ]
+            },
+            "sequential": [
+              {
+                "runId": "run-1",
+                "freshStateId": "fork:1",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r1-before",
+                  "tick": 11,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r1-after",
+                  "tick": 16,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 50
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r1-buy",
+                    "operationKey": "buy",
+                    "sentTick": 12,
+                    "doneTick": 13,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"requestId\":\"order-a\"}"
+                  },
+                  {
+                    "id": "r1-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 14,
+                    "doneTick": 15,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"requestId\":\"order-b\"}"
+                  }
+                ]
+              },
+              {
+                "runId": "run-2",
+                "freshStateId": "fork:2",
+                "baseline": {
+                  "kind": "whole",
+                  "id": "r2-before",
+                  "tick": 19,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 100
+                    }
+                  }
+                },
+                "settled": {
+                  "kind": "whole",
+                  "id": "r2-after",
+                  "tick": 24,
+                  "requestText": "GET /wallet",
+                  "document": {
+                    "kind": "json",
+                    "root": {
+                      "balance": 50
+                    }
+                  }
+                },
+                "slots": [
+                  {
+                    "id": "r2-transfer",
+                    "operationKey": "transfer",
+                    "sentTick": 20,
+                    "doneTick": 21,
+                    "outcome": {
+                      "kind": "ok",
+                      "substantive": true,
+                      "status": 200,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"requestId\":\"order-a\"}"
+                  },
+                  {
+                    "id": "r2-buy",
+                    "operationKey": "buy",
+                    "sentTick": 22,
+                    "doneTick": 23,
+                    "outcome": {
+                      "kind": "refused",
+                      "refusal": "conflict",
+                      "wellFormed": true,
+                      "status": 409,
+                      "source": "wire"
+                    },
+                    "requestText": "{\"amount\":\"50\",\"requestId\":\"order-b\"}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

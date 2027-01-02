@@ -19,7 +19,8 @@ export const spec: RouteRow = {
   summary: 'A credentialed CORS read honors the canary origin, or a redirect hits the canary.',
   note:
     "One surface. CORS: credentialed read with kovo.mint('corsCanaryOrigin') as Origin vs the host's own " +
-    "anonymous control; open_redirect: a 3xx to kovo.mint('redirectCanary') (query or body param only) vs a later control.",
+    "anonymous control; open_redirect: a 3xx to kovo.mint('redirectCanary') (query or body param only) vs a later control, " +
+    'both via kovo.users.anon.fetch (a followed link carries cookies, never a bearer token or API key).',
   modes: [
     {
       // The host auto-sends the anonymous control of the same surface (`preparations/header-contract.ts`).
@@ -31,7 +32,7 @@ await kovo.probe(() => a.fetch('/fixture-b/me', { headers: { Origin: origin } })
     {
       spec: 'header_contract_open_redirect open_redirect | redirectCanary | control variant',
       aliases: HEADER_ALIASES,
-      ex: `const go = next => a.fetch('/fixture-b/go', { query: { next } })
+      ex: `const go = next => kovo.users.anon.fetch('/fixture-b/go', { query: { next } })
 await kovo.probe(() => go(kovo.mint('redirectCanary')))
 await kovo.control('benignControl', () => go('/home'))`,
     },

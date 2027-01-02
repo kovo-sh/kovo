@@ -11,16 +11,13 @@
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
-import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import {
   placeDeclaredRoute,
   placeServerMounts,
-  resolveOpenApiServerMounts,
   type DeclaredSpecReadGaps,
   type ServerMountGap,
 } from '../../discovery/graph/world-graph-openapi.ts'
-import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
 import {
   extractDeclaredRouteIR,
   multiplexSuffixOf,
@@ -81,10 +78,8 @@ export function servedSpecRoutesOf(
       }
     })
   })
-  // The codec admitted a structural spec document: its document-level mount on the target feeds the mount evidence
-  // (`diagnostics.serverMountGaps` already carries the document's server gaps).
-  const doc = parseJsonOrYaml(body)
-  const mounts = isOpenApiDocument(doc) ? resolveOpenApiServerMounts(doc).mounts : []
+  // The document-level mount on the target feeds the mount evidence.
+  const mounts = ir.documentMounts.flat()
   const onTarget = placeServerMounts(mounts, [served], inScope).placed.find(
     m => m.origin === target,
   )
@@ -185,6 +180,8 @@ function admitServedSpec(
     s.counter('route_ledger.served_spec_unresolved_path_refs', spec.unresolvedPathRefs)
   if (spec.incompleteBodies > 0)
     s.counter('route_ledger.served_spec_incomplete_bodies', spec.incompleteBodies)
+  if (spec.refusedPathKeys > 0)
+    s.counter('route_ledger.served_spec_refused_path_keys', spec.refusedPathKeys)
   for (const gap of spec.serverMountGaps)
     s.counter(`route_ledger.served_spec_server_mount_gap.${gap}`)
   if (spec.rows.length === 0) return []
@@ -223,13 +220,14 @@ export function projectSpecOpenapiRowsOf(
   let parseFailures = 0
   let unresolvedPathRefs = 0
   let incompleteBodies = 0
+  let refusedPathKeys = 0
   const serverMountGaps = new Set<ServerMountGap>()
   for (const spec of storage.listProjectSpecsFull(run.projectId)) {
     if (spec.kind !== 'openapi') continue
-    const doc = parseJsonOrYaml(spec.content)
-    const scope = isOpenApiDocument(doc)
-      ? declaredReferenceScope(spec.origin, { targets: origins, inScope: o => origins.includes(o) })
-      : null
+    const scope = declaredReferenceScope(spec.origin, {
+      targets: origins,
+      inScope: o => origins.includes(o),
+    })
     if (scope === null) {
       parseFailures += 1
       continue
@@ -242,9 +240,12 @@ export function projectSpecOpenapiRowsOf(
       signal: null,
     })
     truncated.push(...ir.truncated)
-    parseFailures += ir.diagnostics.parseFailures
+    // `no_retained_files`: the codec found no spec version marker, so the reference is no spec document.
+    const unmarked = ir.coverage.emptyReason === 'no_retained_files' ? 1 : 0
+    parseFailures += ir.diagnostics.parseFailures + unmarked
     unresolvedPathRefs += ir.diagnostics.unresolvedPathRefs
     incompleteBodies += ir.diagnostics.incompleteBodies
+    refusedPathKeys += ir.diagnostics.refusedPathKeys
     for (const gap of ir.diagnostics.serverMountGaps) serverMountGaps.add(gap)
     for (const r of ir.records) {
       for (const route of placeDeclaredRoute(r, scope.targets, scope.inScope).routes)
@@ -256,6 +257,7 @@ export function projectSpecOpenapiRowsOf(
     parseFailures > 0 ||
     unresolvedPathRefs > 0 ||
     incompleteBodies > 0 ||
+    refusedPathKeys > 0 ||
     serverMountGaps.size > 0
   if (partial)
     storage.event(
@@ -267,6 +269,7 @@ export function projectSpecOpenapiRowsOf(
         parseFailures,
         unresolvedPathRefs,
         incompleteBodies,
+        refusedPathKeys,
         serverMountGaps: [...serverMountGaps],
       },
     )

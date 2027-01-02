@@ -138,7 +138,8 @@ export async function sha256OfFile(path: string, signal: AbortSignal): Promise<s
   return hash.digest('hex')
 }
 
-async function inodeSeal(path: string): Promise<string> {
+/** What the inode of a sealed file answers until something writes to it, or puts another file in its place. */
+export async function inodeSeal(path: string): Promise<string> {
   const { dev, ino, size, ctimeNs } = await stat(path, { bigint: true })
   return [dev, ino, size, ctimeNs].join(':')
 }

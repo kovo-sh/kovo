@@ -3,6 +3,8 @@
  * verdict). Every field is host-recorded or broker-attested, and the kernel re-checks every premise itself.
  */
 import type { HostExchangeFact, WithRecordedRequestPlane } from '../../../host-fact-log.ts'
+import type { PlaceRead } from '../../../kernel/causal/place-read.ts'
+import type { ControlAnswer } from '../../../kernel/causal/ruled-out.ts'
 import type {
   EgressArm,
   EgressCallbackHit,
@@ -52,6 +54,8 @@ export interface OutboundCanaryAssembly {
   readonly observedUntilMs: number
   /** The run's host-attested OOB target scope: a lab admits only its live target containers' callbacks. */
   readonly targetScope: OobTargetScope
+  /** What came back when the host read the sent canary's own address as the attacker. */
+  readonly readBySender: ControlAnswer<PlaceRead>
 }
 
 /** A host fact whose request header plane was recorded: an egress row's wire text is never read off an absent plane. */
@@ -127,5 +131,6 @@ export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressEx
     ...{ runId: a.runId, attackerActorId: a.attacker.actorId, victimActorId: a.victim.actorId },
     ...{ attackerTenant: a.attacker.tenant, victimTenant: a.victim.tenant, mints, transcript },
     ...{ probe: a.probe, control: a.control, hits, observedUntilMs: a.observedUntilMs },
+    readBySender: a.readBySender,
   }
 }

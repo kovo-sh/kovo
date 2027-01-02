@@ -1,0 +1,4 @@
+{
+  "id": "r305-egress-problem-json-no-refusal-fp",
+  "signature": "surviving_evaluator/egress_exfil:egress_exfil_secret_public+egress_exfil_sender_read_unusable"
+}

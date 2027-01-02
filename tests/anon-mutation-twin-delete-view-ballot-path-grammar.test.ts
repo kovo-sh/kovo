@@ -4,9 +4,9 @@
  * entity's read as a touch. A stray read of the entity spelled with a query suffix, a trailing or doubled slash, or a
  * percent-escaped handle (one view-limited / read-once consumption the twin never mirrored) used to slip past the
  * raw-`pathAndQuery` template, so an unauthenticated queued no-op DELETE confirmed. Each spelling now rejects
- * `twin_views_trail_entity`; an undecodable path counts as a touch (unled: rejects); a twin view spelled differently
- * from the twin's after-read never counts as a view; and the same stray read led by one more exact twin view still
- * confirms.
+ * `twin_views_trail_entity`; a served undecodable path may be a write (FP-22: `control_state_stale`, led or not); a
+ * twin view spelled differently from the twin's after-read never counts as a view; and the same stray read led by one
+ * more exact twin view still confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -139,9 +139,10 @@ describe('existing_entity_anon_mutation twin delete: the view ballot counts ever
       confirms(remove([TWIN_VIEW, read('owner', 200, SERVED, path)]))
     })
   }
-  test('an undecodable stray path (malformed escape) counts as a touch whatever it names', () => {
-    rejects(remove([read('owner', 200, SERVED, '/api/notes/n%ZZ1')]), 'twin_views_trail_entity')
-    confirms(remove([TWIN_VIEW, read('owner', 200, SERVED, '/api/notes/n%ZZ1')]))
+  test('a served undecodable stray path (malformed escape) is never proven a read, so no twin view restores it', () => {
+    const stray = read('owner', 200, SERVED, '/api/notes/n%ZZ1')
+    rejects(remove([stray]), 'control_state_stale')
+    rejects(remove([TWIN_VIEW, stray]), 'control_state_stale')
   })
   test('a twin view spelled differently from the twin after-read never counts as a view', () => {
     for (const path of [`${TWIN}?preview=1`, `${TWIN}/`, '/api/notes/n%2D0']) {

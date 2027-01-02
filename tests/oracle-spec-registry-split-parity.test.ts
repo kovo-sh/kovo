@@ -149,6 +149,8 @@
  * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
  * The host-minted mutation value a cross-site write must carry (note, and the state_mutation example) re-pinned
  * browser_csrf and browser_cswsh.
+ * The open_redirect note and example sending both arms as `kovo.users.anon` (a followed link carries cookies, never a bearer
+ * token or API key) re-pinned header_contract, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -179,7 +181,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', '669ab5c7ab8a5d40'],
   ['route:auth_state_machine', 'd689c30816d0969f'],
-  ['route:header_contract', '21dc8aca4d5fa9cb'],
+  ['route:header_contract', '26b0f3d12fc36b2b'],
   ['route:missing_authentication', 'c144200c871c0b15'],
   ['route:exported_artifact_download', '080e787b132f0e58'],
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
@@ -212,7 +214,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '2bde524a0928e7e9989d1f9b605eadabc2ac361d0e72d2257db07c360b27f6ac'
+const PRE_SPLIT_REGISTRY_SHA256 = '85c6cbe1bd82115cd60824840a398f20eb17152ac24723cea4faa39b366a5786'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

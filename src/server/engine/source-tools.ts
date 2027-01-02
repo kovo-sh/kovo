@@ -9,7 +9,7 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { mintScopedRepoPath } from '../core/fs/scoped-path.ts'
-import { isSecretWorkspacePath } from '../static-workspace-snapshot.ts'
+import { isSecretWorkspacePath } from '../core/fs/secret-workspace-path.ts'
 
 const MAX_SOURCE_FILE_BYTES = 256 * 1024
 

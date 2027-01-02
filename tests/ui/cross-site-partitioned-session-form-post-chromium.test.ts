@@ -123,9 +123,6 @@ function hostFor(app: App, cookies: PersonaCookieRecord[]) {
       visitPage: async () => {
         throw new Error('unused in cross-site test')
       },
-      runSession: async () => {
-        throw new Error('unused in cross-site test')
-      },
       openLivePage: async () => {
         throw new Error('unused in cross-site test')
       },

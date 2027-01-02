@@ -51,7 +51,6 @@ export interface AgentTurnJob {
   roleAffinity: RoleAffinity
   secrets?: SecretSource
   record?: CallRecorder
-  beforeCall?: () => void
   /** The money meter of the run this turn belongs to. */
   spend: LlmSpendMeter
   onUsage?: UsageCallback
@@ -103,13 +102,8 @@ export function turnLimitFinalText<Id>(
 ): string {
   const start = inputEntry === undefined ? -1 : entries.findIndex(entry => entry.id === inputEntry)
   if (start < 0) return ''
-  for (let i = entries.length - 1; i > start; i--) {
-    const msgs = entries[i].model ?? []
-    for (let j = msgs.length - 1; j >= 0; j--) {
-      if (msgs[j].role === 'assistant') return assistantText([msgs[j]])
-    }
-  }
-  return ''
+  const final = entries.slice(start + 1).flatMap(entry => entry.model ?? []).findLast(msg => msg.role === 'assistant')
+  return final === undefined ? '' : assistantText([final])
 }
 
 /** Race `pending` against the caller's abort signal (the durable submission keeps running otherwise). */
@@ -154,15 +148,14 @@ export async function agentTurn(job: AgentTurnJob): Promise<Result<string, Unans
 
   const providerOpts: ProviderOptions = {
     signal: job.signal,
-    record: job.record,
+    ...(job.record !== undefined ? { record: job.record } : {}),
     secrets: liveSecrets,
     thinkingLevel,
     roleAffinity: role,
-    beforeCall: job.beforeCall,
     spend: job.spend,
-    onUsage: job.onUsage,
-    onProfileSuccess: job.onProfileSuccess,
-    onProfileFailure: job.onProfileFailure,
+    ...(job.onUsage !== undefined ? { onUsage: job.onUsage } : {}),
+    ...(job.onProfileSuccess !== undefined ? { onProfileSuccess: job.onProfileSuccess } : {}),
+    ...(job.onProfileFailure !== undefined ? { onProfileFailure: job.onProfileFailure } : {}),
     timeouts: defaultExplicitProviderTimeouts,
   }
   const { models, model, lastCallFailure } = providerPool(profiles, job.scenario, providerOpts)
