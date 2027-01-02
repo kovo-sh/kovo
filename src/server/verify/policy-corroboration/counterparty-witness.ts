@@ -27,10 +27,11 @@
  * Under a claim of a foreign read, another handle of the actor's own account is no other principal (`ownDataHandlesOf`).
  */
 import { isDeepStrictEqual } from 'node:util'
+import { isErr, type Result } from '../../core/fx/result.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import {
-  NonAuthzLeafDepthExceededError,
+  type BodyTooDeep,
   scalarLeaves,
   type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
@@ -95,28 +96,28 @@ export function clockOf(text: string | undefined): number | null {
   return Number.isNaN(instant) ? null : instant
 }
 
-/** The scalars a request sent; none past the leaf depth ceiling. */
-function sentLeavesOf(f: KisFact): readonly ScalarLeaf[] {
-  try {
-    return scalarLeaves(decodedRequestOf(f).args)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return []
-    throw err
-  }
-}
+/** The scalars a request sent, or that it nests too deep to be read by field. */
+const sentLeavesOf = (f: KisFact): Result<readonly ScalarLeaf[], BodyTooDeep> =>
+  scalarLeaves(decodedRequestOf(f).args)
 
 interface WrittenString {
   readonly path: ScalarLeaf[0]
   readonly text: string
 }
 
-/** The strings a request wrote. A value with no letter (a count, a date) may recur in any generated body. */
-const writtenStringsOf = (f: KisFact): readonly WrittenString[] =>
-  sentLeavesOf(f).flatMap(([path, value]) => {
+/**
+ * The strings a request wrote. A value with no letter (a count, a date) may recur in any generated body. A request too
+ * deep to read did write something, but no string of it can be told by its field: it witnesses nothing.
+ */
+function writtenStringsOf(f: KisFact): readonly WrittenString[] {
+  const sent = sentLeavesOf(f)
+  if (isErr(sent)) return []
+  return sent.value.flatMap(([path, value]) => {
     if (typeof value !== 'string') return []
     const text = value.trim().split(/\s+/).join(' ').toLowerCase()
     return hasLetter(text) && text !== 'true' && text !== 'false' ? [{ path, text }] : []
   })
+}
 
 /** The record a field path belongs to, array positions left out: every row of a batch is the same record shape. */
 const recordShapeOf = (path: ScalarLeaf[0]): string =>
@@ -124,12 +125,15 @@ const recordShapeOf = (path: ScalarLeaf[0]): string =>
 
 /**
  * Every record of that shape a write sent states the field at `path` itself, as text. A field it left out (or blank) is
- * one the server may have filled with a default, which can equal what another principal wrote there.
+ * one the server may have filled with a default, which can equal what another principal wrote there. A write too deep to
+ * read may have left it out.
  */
 function statesField(write: KisFact, path: ScalarLeaf[0]): boolean {
+  const sent = sentLeavesOf(write)
+  if (isErr(sent)) return false
   const shape = recordShapeOf(path)
   const stated = new Map<string, boolean>()
-  for (const [sentPath, value] of sentLeavesOf(write)) {
+  for (const [sentPath, value] of sent.value) {
     if (recordShapeOf(sentPath) !== shape) continue
     const record = JSON.stringify(sentPath.slice(0, -1))
     const states =

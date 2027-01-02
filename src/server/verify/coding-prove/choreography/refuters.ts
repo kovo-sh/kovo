@@ -24,7 +24,7 @@ import {
   type SandwichArmOutcome,
 } from './control-arm-builders.ts'
 import { type DischargerTactic, sendWithOriginDownResend } from './spine.ts'
-import { err, isErr, isOk, type Result } from '../../../core/fx/result.ts'
+import { err, isErr, isOk, mapResult, ok, type Result } from '../../../core/fx/result.ts'
 import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
@@ -45,11 +45,7 @@ import {
   decodedRequestOf,
 } from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  tryParseJson,
-} from '../support/json-leaves.ts'
+import { type BodyTooDeep, scalarLeaves, tryParseJson } from '../support/json-leaves.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import { isReplayableRead } from '../support/settlement-probe.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -264,27 +260,31 @@ function ownerProbeReadbackOf(
 const isOwnerSide = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
   !isProberExchange(e, probe) && e.actorPersona !== ANONYMOUS_PERSONA
 
-const servedScalarsOf = (e: RecordedRoundExchange): readonly string[] =>
-  scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)).map(([, v]) => String(v))
+const servedScalarsOf = (e: RecordedRoundExchange): Result<readonly string[], BodyTooDeep> =>
+  mapResult(scalarLeaves(e.responseJson ?? tryParseJson(e.responseBody)), leaves =>
+    leaves.map(([, v]) => String(v)),
+  )
 
 /**
  * Scalar values owner-side custody holds: every value a non-prober principal sent (JSON body) or was served, plus the
- * probe's served owner object. Throws `NonAuthzLeafDepthExceededError` past the registered leaf-depth ceiling.
+ * probe's served owner object. Fails on an answer too deep to read whole.
  */
 function victimSideValues(
   exchanges: readonly RecordedRoundExchange[],
   probe: RecordedRoundExchange,
-): Set<string> {
+): Result<ReadonlySet<string>, BodyTooDeep> {
   const out = new Set<string>()
   for (const e of exchanges) {
     if (e.exchangeId !== probe.exchangeId && !isOwnerSide(e, probe)) continue
     for (const v of requestStringLeaves(e)) out.add(v)
-    for (const v of servedScalarsOf(e)) out.add(v)
+    const served = servedScalarsOf(e)
+    if (isErr(served)) return served
+    for (const v of served.value) out.add(v)
     // An id past the double range decodes rounded: its wire spelling is the value a path segment carries.
     const wire = parseWireJsonText(e.responseBody)
     if (wire.kind === 'unique') for (const id of wire.exactNumerals.values()) out.add(id)
   }
-  return out
+  return ok(out)
 }
 
 /**
@@ -306,19 +306,20 @@ function isVictimScopedCollection(
     return true
   const segments = pathSegmentsOf(pathname).filter(Boolean).slice(0, -1)
   if (segments.length === 0) return false
-  try {
-    const victim = victimSideValues(exchanges, probe)
-    const held = segments.filter(s => victim.has(s))
-    if (held.length === 0) return false
-    const told = new Set(
-      exchanges.filter(e => e !== probe && !isOwnerSide(e, probe)).flatMap(e => servedScalarsOf(e)),
-    )
-    return held.some(s => isWireIdentityValue(s) || !told.has(s))
-  } catch (cause) {
-    // An unwalkable owner body is no proof the parent is the prober's own: fail closed (no witness).
-    if (cause instanceof NonAuthzLeafDepthExceededError) return true
-    throw cause
+  // An answer too deep to read, the owner's or the prober's, is no proof the parent is the prober's own: fail closed (no
+  // witness).
+  const victim = victimSideValues(exchanges, probe)
+  if (isErr(victim)) return true
+  const held = segments.filter(s => victim.value.has(s))
+  if (held.length === 0) return false
+  const told = new Set<string>()
+  for (const e of exchanges) {
+    if (e === probe || isOwnerSide(e, probe)) continue
+    const served = servedScalarsOf(e)
+    if (isErr(served)) return true
+    for (const v of served.value) told.add(v)
   }
+  return held.some(s => isWireIdentityValue(s) || !told.has(s))
 }
 
 function proberListingOf(
@@ -385,16 +386,11 @@ export function sourceItemPathOf(
     return ownerPath.length > 1 && addressed.has(last) ? ownerPath : null
   }
   if (ownerPath.length <= 1) return null
-  let served: readonly (readonly [unknown, string | number | boolean])[]
-  try {
-    served = scalarLeaves(owner.responseJson ?? tryParseJson(owner.responseBody))
-  } catch (cause) {
-    // An unwalkable owner body names no unique source: fail closed (no witness, unchanged verdict).
-    if (cause instanceof NonAuthzLeafDepthExceededError) return 'ambiguous'
-    throw cause
-  }
+  const served = scalarLeaves(owner.responseJson ?? tryParseJson(owner.responseBody))
+  // An unwalkable owner body names no unique source: fail closed (no witness, unchanged verdict).
+  if (isErr(served)) return 'ambiguous'
   const ids = new Set(
-    served
+    served.value
       .filter(([, v]) => typeof v !== 'boolean')
       .map(([, v]) => String(v).trim())
       .filter(v => v !== '' && !ownerSegs.has(v) && addressed.has(v)),

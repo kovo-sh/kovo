@@ -96,6 +96,8 @@ export const OOB_REJECT_CODES: OracleRejectCodes = {
     oob_drain_window_shortfall: 'inconclusive',
     // The target has no route to the round's callback base (no lab egress relay, or a loopback base): the kernel never ran.
     oob_callback_base_unroutable: 'inconclusive',
+    // A request body past the verify leaf ceiling holds a round address: no field can be named as its carrier.
+    payload_leaf_depth_exceeded: 'inconclusive',
     // OOB custody settlement relay without a kernel machine code (`prove-host-settlement.ts`): never judged, never refuted.
     oob_custody_rejected: 'inconclusive',
   },

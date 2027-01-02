@@ -8,6 +8,7 @@
  */
 import { isSensitiveHttpHeaderName, REDACTED } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { htmlFormScopes, htmlWireValues } from '../../core/http/html-wire-codec.ts'
@@ -26,10 +27,7 @@ import { percentDecode } from '../../kernel/support/tenancy-grant-scope-helpers.
 import { shortItemId } from '../../kernel/support/tenancy-handover-planes.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-} from '../coding-prove/support/json-leaves.ts'
+import { scalarLeaves } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { KisProberIdentity } from '../replay/kernel-input-custody-codec.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
@@ -143,14 +141,9 @@ export function headerValuesOf(value: string): string[] {
 
 /** The strings and numbers of a decoded JSON value, folded. `null`: past the registered walk budget. */
 function jsonScalarsOf(value: unknown): readonly string[] | null {
-  try {
-    return scalarLeaves(value).flatMap(([, v]) =>
-      typeof v === 'boolean' ? [] : [String(v).toLowerCase()],
-    )
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
+  const leaves = scalarLeaves(value)
+  if (isErr(leaves)) return null
+  return leaves.value.flatMap(([, v]) => (typeof v === 'boolean' ? [] : [String(v).toLowerCase()]))
 }
 
 /** Every value a multipart form presents, a field that holds a JSON document read as one too. `null`: `formPartsOf`. */
