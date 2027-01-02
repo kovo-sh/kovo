@@ -82,8 +82,7 @@ const WIRE_FAILURE_KINDS: readonly WireFailureKind[] = [
   'body_cut',
   'unreadable_body',
 ]
-/** What a time limit is called that ran out in a phase. */
-export const PHASE_TIMEOUT: Readonly<Record<WirePhase, WireFailureKind>> = {
+const PHASE_TIMEOUT: Readonly<Record<WirePhase, WireFailureKind>> = {
   connect: 'connect_timeout',
   headers: 'headers_timeout',
   body: 'body_timeout',

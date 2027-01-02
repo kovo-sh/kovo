@@ -41,7 +41,7 @@ import type {
 } from './gateway-types.ts'
 import { openPullWireReadableStream, readWireBody } from './wire-body-reader.ts'
 import type { WireBodyRead } from './wire-body-reader.ts'
-import { PHASE_TIMEOUT, stampWireFailure, withEgressFloor } from './wire-stream.ts'
+import { stampWireFailure, withEgressFloor } from './wire-stream.ts'
 import type { WirePhase } from './wire-stream.ts'
 import type { EgressPolicy, EgressRawHttp1Options } from './gateway.ts'
 
@@ -290,17 +290,25 @@ interface PinnedFetchDial extends PinnedHttp1Dial {
   readonly release: () => void
 }
 
+/** What the time limit of a dial is called that runs out in each of its phases. */
+const TIME_LIMIT_IN = {
+  connect: 'connect_timeout',
+  tls_handshake: 'connect_timeout',
+  headers: 'headers_timeout',
+  settled: 'body_timeout',
+} as const
+
 /** Dial once and resolve at the response head; the body is a pull-driven stream of the decoded bytes. */
 function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promise<Response> {
   const { body, method, timeoutMs, maxResponseBytes, release } = dial
   const clock = new AbortController()
   const signal = AbortSignal.any([dial.signal, clock.signal])
   return new Promise<Response>((resolve, reject) => {
-    let settled = false
-    let phase: WirePhase | 'tls_handshake' = 'connect'
+    /** `settled`: the dial failed, or its answer is handed out and only the body is still to come. */
+    let phase: 'connect' | 'tls_handshake' | 'headers' | 'settled' = 'connect'
     const fail = (err: unknown) => {
-      if (settled) return
-      settled = true
+      if (phase === 'settled') return
+      phase = 'settled'
       signal.removeEventListener('abort', onAbort)
       release()
       req.destroy()
@@ -309,8 +317,7 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
     const onAbort = () =>
       fail(signal.reason instanceof Error ? signal.reason : new Error('Egress request aborted.'))
     const onResponse = (res: IncomingMessage) => {
-      if (settled) return void res.destroy()
-      phase = 'body'
+      if (phase === 'settled') return void res.destroy()
       try {
         const status = res.statusCode ?? 0
         assertPinnedPeer(res.socket, dial.addresses)
@@ -318,7 +325,7 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
         const headers = responseHeadersFromRawHeaders(res.rawHeaders)
         const head = { status, statusText: res.statusMessage ?? '', headers }
         const settle = (response: Response) => {
-          settled = true
+          phase = 'settled'
           signal.removeEventListener('abort', onAbort)
           resolve(response)
         }
@@ -354,9 +361,12 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
     const req = requestPinnedHttp1(host, dial, onResponse)
     const isHttps = dial.url.protocol === 'https:'
     req.once('socket', socket => {
-      if (isHttps) socket.once('connect', () => (phase = 'tls_handshake'))
+      if (isHttps)
+        socket.once('connect', () => {
+          if (phase === 'connect') phase = 'tls_handshake'
+        })
       socket.once(isHttps ? 'secureConnect' : 'connect', () => {
-        phase = 'headers'
+        if (phase !== 'settled') phase = 'headers'
         dial.onConnected()
       })
     })
@@ -366,7 +376,7 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
     )
     req.setTimeout(timeoutMs, () => {
       const late = new Error(`Egress request timed out after ${timeoutMs}ms.`)
-      clock.abort(stampWireFailure(late, PHASE_TIMEOUT[phase === 'tls_handshake' ? 'connect' : phase]))
+      clock.abort(stampWireFailure(late, TIME_LIMIT_IN[phase]))
     })
     if (signal.aborted) return onAbort()
     signal.addEventListener('abort', onAbort, { once: true })
