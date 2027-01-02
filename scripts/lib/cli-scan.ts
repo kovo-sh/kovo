@@ -582,7 +582,9 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       )
     }
     const stopped = onCliStopSignal(signal => {
-      console.error(`[kovo] ${signal}: stopping the scan. A second signal ends it at once, without a report.`)
+      console.error(
+        `[kovo] ${signal}: stopping the scan. A second signal ends it at once, without a report.`,
+      )
       try {
         stopRun()
         engine.wake()

@@ -23,35 +23,43 @@ const PROGRAM = `
   setInterval(() => {}, 1000)
   console.log('ready')`
 
-describe('the first signal stops the scan, the second ends the process', { concurrency: true }, () => {
-  for (const [first, second] of [
-    ['SIGTERM', 'SIGTERM'],
-    ['SIGINT', 'SIGINT'],
-    ['SIGHUP', 'SIGTERM'],
-  ] as const)
-    test(`${first}, then ${second}`, async t => {
-      const args = ['--input-type=module-typescript', '-e', PROGRAM]
-      const { child, output } = startForTest(t, process.execPath, args, {
-        cwd: import.meta.dirname,
-        env: process.env,
-      })
-      const exited = once(child, 'exit')
-      const until = async (line: string) => {
-        while (!output().includes(`${line}\n`)) {
-          assert.equal(child.exitCode ?? child.signalCode, null, output())
-          await delay(10)
+describe(
+  'the first signal stops the scan, the second ends the process',
+  { concurrency: true },
+  () => {
+    for (const [first, second] of [
+      ['SIGTERM', 'SIGTERM'],
+      ['SIGINT', 'SIGINT'],
+      ['SIGHUP', 'SIGTERM'],
+    ] as const)
+      test(`${first}, then ${second}`, async t => {
+        const args = ['--input-type=module-typescript', '-e', PROGRAM]
+        const { child, output } = startForTest(t, process.execPath, args, {
+          cwd: import.meta.dirname,
+          env: process.env,
+        })
+        const exited = once(child, 'exit')
+        const until = async (line: string) => {
+          while (!output().includes(`${line}\n`)) {
+            assert.equal(child.exitCode ?? child.signalCode, null, output())
+            await delay(10)
+          }
         }
-      }
-      await until('ready')
-      child.kill(first)
-      await until(`stop ${first} ${first}`)
-      assert.match(output(), /^ready\nreaped\nstop /, 'the containers go in the same turn, before the stop')
-      await delay(50)
-      assert.equal(child.exitCode ?? child.signalCode, null, 'the scan may write its report')
-      child.kill(second)
-      assert.deepEqual(await exited, [null, second])
-    })
-})
+        await until('ready')
+        child.kill(first)
+        await until(`stop ${first} ${first}`)
+        assert.match(
+          output(),
+          /^ready\nreaped\nstop /,
+          'the containers go in the same turn, before the stop',
+        )
+        await delay(50)
+        assert.equal(child.exitCode ?? child.signalCode, null, 'the scan may write its report')
+        child.kill(second)
+        assert.deepEqual(await exited, [null, second])
+      })
+  },
+)
 
 for (const [name, signal, expected] of [
   ['a whole scan', null, { exitCode: 2, isScored: true }],
@@ -67,9 +75,6 @@ for (const [name, signal, expected] of [
       stopSignal: () => signal,
     })
     const summary = join(fixture.outDir, 'summary.json')
-    assert.deepEqual(
-      { exitCode, isScored: readLiveSummary(summary, exitCode) !== null },
-      expected,
-    )
+    assert.deepEqual({ exitCode, isScored: readLiveSummary(summary, exitCode) !== null }, expected)
     assert.equal(filesIn(fixture.outDir).summary['exitCode'], exitCode)
   })
