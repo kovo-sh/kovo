@@ -397,6 +397,12 @@ test('a file with one line beside comments and no long run is a pass phrase; any
     `# ${phrase}\n`,
     // What the rule misses is at least refused when the file holds nothing else.
     'correct-horse-battery-staple\n',
+    // A setting that was emptied, or one whose short value cannot be looked for.
+    'API_KEY=""\n',
+    'PASSWORD=\n',
+    '{"token":""}\n',
+    '[default]\n',
+    'DB_PASSWORD=Xk9!pQ2zR#7\n',
     // Latin-1: no text would ever match what is read of it.
     Buffer.from('caf\u00e9 staple 9!\n', 'latin1'),
   ]) {
@@ -408,6 +414,13 @@ test('a file with one line beside comments and no long run is a pass phrase; any
       `${content}`,
     )
   }
+})
+
+test('a key between NUL bytes, as `env -0` writes them, is found', t => {
+  const r = pushRig(t)
+  r.secret({ 'keys/a.key': `HOME=/x\0SERVICE_TOKEN=${KEY}\0LANG=C\0` })
+  const commit = r.commit({ 'a.ts': `const k = '${KEY}'\n` })
+  assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 1, ...keyAt(1, 2) }])
 })
 
 test('a key is found in UTF-16, in the credential file and in the pushed file', t => {

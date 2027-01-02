@@ -204,9 +204,12 @@ function loadKeys(file: SourcesFile, pathOf: (p: string) => string, names: NameM
       const name = `${label} ${n + 1}`
       files++
       try {
-        const content = withoutNul(readable(name, () => readFileSync(path))).toString()
-        const found = keyValues(content, notSecret.get(path) ?? [])
-        if (found.size === 0) throw new Unusable(`${name} holds no key`)
+        const content = readable(name, () => readFileSync(path))
+        // A NUL stands beside each letter in UTF-16, and between two settings in an environment (`env -0`).
+        const texts = [withoutNul(content).toString()]
+        if (content.includes(0)) texts.push(content.toString().replaceAll('\0', '\n'))
+        const found = texts.flatMap(text => [...keyValues(text, notSecret.get(path) ?? [])])
+        if (found.length === 0) throw new Unusable(`${name} holds no key`)
         for (const [v, line] of found) if (!values.has(v)) values.set(v, `${name}, line ${line}`)
       } catch (err) {
         if (!(err instanceof Unusable)) throw err

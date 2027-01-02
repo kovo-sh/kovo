@@ -15,7 +15,8 @@
  *     public key counts), and the header of a JWT, the same for every JWT of that kind;
  *   - a part of a text that `notSecret` lists for the file (private-sources.mts).
  *
- * A file whose one line beside comments has no such run is a pass phrase: the whole line is the key.
+ * A file whose one line beside comments has no such run, and none of `= : { } [ ]`, is a pass phrase: the whole line is the
+ * key. With one of these signs it can be a setting that was emptied, so the file gives no key and is refused.
  *
  * What this misses: a pass phrase of plain words joined by `-` or `_` and a code in groups that all look like words (both
  * read as a name; a file that holds nothing else is refused, not skipped); a secret of fewer than 20 characters beside
@@ -34,8 +35,9 @@ const PRIVATE_BLOCK = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*
 const PEM_LINE = /[A-Za-z0-9+/]{20,}/g
 const JWT_HEADER = /\beyJ[\w-]*(?=\.[\w-]*\.)/g
 const COMMENT = /^#(?:\s|$)/
-/** A pass phrase shorter than this (`{}`, `true`) would match ordinary text everywhere. */
+/** A pass phrase shorter than this (`true`) would match ordinary text everywhere. */
 const PHRASE_MIN = 8
+const SETTING = /[=:{}[\]]/
 
 const isName = (text: string): boolean =>
   NAME.test(text) && /[a-z]/i.test(text) && [text.toLowerCase(), text.toUpperCase()].includes(text)
@@ -94,8 +96,8 @@ export function keyValues(
   if (only === undefined || more.length > 0) return keys
   const { row, line } = only
   // U+FFFD: bytes that are no UTF-8. No text would ever match them, so the file is refused instead.
-  const phrase = row.length >= PHRASE_MIN && runsIn(row).length === 0 && !row.includes('\uFFFD')
-  if (phrase && isKey(row.replace(/=+$/, ''))) add(row, line)
+  const isPhrase = row.length >= PHRASE_MIN && !SETTING.test(row) && !row.includes('\uFFFD')
+  if (isPhrase && runsIn(row).length === 0 && isKey(row)) add(row, line)
   return keys
 }
 
