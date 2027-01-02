@@ -473,7 +473,7 @@ function attributionOf(
   // Only a write ambiguity: two jars stay refused whatever the round minted.
   const staged =
     slot.kind === 'refused' && slot.refusal.kind === 'ambiguous_writes'
-      ? resolveFileBoundaryReadPhaseArm(writes, { hasFsSentinel, returned })
+      ? resolveFileBoundaryReadPhaseArm(writes, { hasFsSentinel, returned: returned ?? null })
       : null
   const resolved: typeof slot = staged === null ? slot : { kind: 'resolved', exchange: staged }
   if (id !== undefined) {

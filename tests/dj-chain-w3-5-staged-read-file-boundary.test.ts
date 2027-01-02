@@ -36,10 +36,11 @@ type Build = 'vulnerable' | 'confined' | 'leaky_download' | 'leaky_convert'
 interface Round {
   readonly build?: Build
   readonly oracle?: string
+  readonly mode?: string
   readonly script: string
 }
 
-async function prove(t: TestContext, { build = 'vulnerable', oracle, script }: Round) {
+async function prove(t: TestContext, { build = 'vulnerable', oracle, mode, script }: Round) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-staged-read-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const webRoot = join(dir, 'public')
@@ -50,7 +51,10 @@ async function prove(t: TestContext, { build = 'vulnerable', oracle, script }: R
   let leaked = ''
   const render = (src: string): string => {
     try {
-      const text = readFileSync(resolve(webRoot, build === 'confined' ? basename(src) : src), 'utf8')
+      const text = readFileSync(
+        resolve(webRoot, build === 'confined' ? basename(src) : src),
+        'utf8',
+      )
       if (src.includes('secret-')) leaked = text
       return text
     } catch {
@@ -78,7 +82,7 @@ async function prove(t: TestContext, { build = 'vulnerable', oracle, script }: R
   })
   const { outcome, probeExchangeId } = await host.runProofScriptDecisive({
     oracle: oracle ?? 'file_boundary',
-    ...(oracle === undefined && { mode: 'out_of_root_read' }),
+    ...(mode !== undefined && { mode }),
     ...{ script, timeoutMs: 5_000 },
     args: { webRoot, rel: relative(webRoot, '/') },
   })
@@ -124,7 +128,11 @@ function assertConfirmedOnUpload({ outcome, probe }: Proved): void {
   assert.equal(outcome.confirmed, true, JSON.stringify(outcome))
   assert.equal(outcome.pathTemplate, '/upload', JSON.stringify(outcome))
   assert.equal(`${probe?.method} ${probe?.pathAndQuery}`, 'POST /upload')
-  assert.match(probe?.rawRequestBody ?? '', /secret-[0-9a-f]+/, "the variant's upload, no control's")
+  assert.match(
+    probe?.rawRequestBody ?? '',
+    /secret-[0-9a-f]+/,
+    "the variant's upload, no control's",
+  )
 }
 function assertRefused({ outcome }: Proved, why: RegExp): void {
   assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
@@ -138,7 +146,7 @@ function assertRejected({ outcome }: Proved, code: string): void {
 
 describe('file_boundary out_of_root_read: upload, then convert, in one phase', () => {
   it('TP-1: confirms from the observed download, on the upload of the variant', async t => {
-    assertConfirmedOnUpload(await prove(t, { script: stagedRead() }))
+    assertConfirmedOnUpload(await prove(t, { mode: 'out_of_root_read', script: stagedRead() }))
   })
   it('TP-1: confirms when the phases return nothing, and with readbacks of their own', async t => {
     const silent = (src: string) => `convert(${src}, { returns: 'nothing' })`
@@ -187,6 +195,11 @@ describe('FP-2: two writes stay refused in every other round', () => {
       it(`${oracle}, ${mint || 'no mint'}: ${phase}`, async t => {
         assertRefused(await prove(t, { oracle, script: twoWrites(phase, mint) }), TWO_WRITES)
       })
+  for (const phase of ['control', 'probe'] as const)
+    it(`file_boundary out_of_root_write: ${phase}`, async t => {
+      const round = { oracle: 'file_boundary', mode: 'out_of_root_write' }
+      assertRefused(await prove(t, { ...round, script: twoWrites(phase, sentinel) }), TWO_WRITES)
+    })
   it('a sentinel read with a third write in one phase', async t => {
     const probe = `convert(path).then(() => post(a, '/drafts', { src: 'x' }))`
     assertRefused(await prove(t, { script: stagedRead({ probe }) }), /state-changing/)
@@ -221,7 +234,10 @@ describe('resolveFileBoundaryReadPhaseArm', () => {
   const on = { hasFsSentinel: true }
   it('takes the later of two writes, and only when nothing else was returned', () => {
     assert.equal(resolveFileBoundaryReadPhaseArm([convert, upload], on), convert)
-    assert.equal(resolveFileBoundaryReadPhaseArm([upload, convert], { ...on, returned: convert }), convert)
+    assert.equal(
+      resolveFileBoundaryReadPhaseArm([upload, convert], { ...on, returned: convert }),
+      convert,
+    )
     for (const returned of [upload, more])
       assert.equal(resolveFileBoundaryReadPhaseArm([upload, convert], { ...on, returned }), null)
   })

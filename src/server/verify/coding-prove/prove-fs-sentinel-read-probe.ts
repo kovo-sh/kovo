@@ -28,17 +28,21 @@ export function probeReadsFsSentinel(state: RoundState): boolean {
   return carriesCanaryBytes(sent, posix.basename(rec.path)) && !carriesCanaryBytes(sent, rec.nonce)
 }
 
+const isSentinelAlone = (mintKinds: Iterable<string>): boolean =>
+  [...mintKinds].every(kind => kind === 'fsSentinel')
+
 /**
- * Whether the round can only settle as an `out_of_root_read` of a sentinel it already minted: the call names that oracle
- * and mode, or names none and `fsSentinel` is the round's one mint kind. Any other oracle, mode or mint reads `false`.
+ * Whether the round can only settle as a read of a sentinel it already minted: the mode it was called for (the route's
+ * default when it names none) requires the `fsSentinel` mint alone, as its route row declares (a write mode requires
+ * listings too); a call that names no oracle minted nothing else. Any other oracle, mode or mint reads `false`.
  */
 export function settlesSentinelRead(
   state: RoundState,
-  { oracle, mode }: Pick<ProofScriptInput, 'oracle' | 'mode'>,
+  { oracle, mode }: Partial<Pick<ProofScriptInput, 'oracle' | 'mode'>>,
 ): boolean {
-  if (nonAuthzMintLedgerOf(state).fsSentinels.length === 0) return false
-  if (mode !== undefined && mode !== 'out_of_root_read') return false
-  return isUniversalProveOracle(oracle)
-    ? [...roundMintKindsOf(state)].every(kind => kind === 'fsSentinel')
-    : resolveOracleRoute(oracle)?.settlement === 'file_boundary'
+  if (oracle === undefined || nonAuthzMintLedgerOf(state).fsSentinels.length === 0) return false
+  if (isUniversalProveOracle(oracle)) return isSentinelAlone(roundMintKindsOf(state))
+  const route = resolveOracleRoute(oracle)
+  const called = route?.dialects.find(d => d.mode === (mode ?? route.defaultMode))
+  return called !== undefined && called.mintKinds.length > 0 && isSentinelAlone(called.mintKinds)
 }
