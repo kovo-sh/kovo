@@ -4,9 +4,9 @@
  * decoys and violations, on the DeepSeek Flash scan profile. It is a screening eval, never a merge gate.
  *
  * Every case runs the production path: sealed fixture capsule -> `selectWireLeads` -> blinded case file ->
- * `bindPinnedRepoReviewer` (`/repos` = the staged intake commit, read-only; `bash` + `submit_verdict`) ->
- * `createVerdictSubmissions` -> intake-commit span attestation -> `settleTier2Assessment`. The one
- * difference from a run close: the `$0` wire gate is RECORDED instead of applied, so one
+ * `bindPinnedRepoReviewer` (`/repos` = the staged intake commit, read-only; `bash` + `submit_verdict`) -> `argueVerdict`
+ * inside `reviewCase`, the functions a real scan argues and settles each case with. A case is argued once: no second
+ * review on its siblings' citations. The `$0` wire gate is RECORDED instead of applied, so one
  * conversation yields both counts: `bypassed` (every answered case) and `gateOn` (every case the production gate lets
  * through). A conviction is settled on the effect the gate sealed; on a refused case, on the one its claim asserts.
  *
@@ -54,16 +54,21 @@ import {
 } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import {
+  argueVerdict,
+  invocationOf,
+  type VerdictConversationEnd,
+} from '../src/server/orchestration/verdict-conversation.ts'
+import type { LeadJudgedOutcome } from '../src/server/verify/policy-corroboration/attorney-outcomes.ts'
+import {
+  checkSubmitVerdictCall,
+  type AttorneyPort,
+} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { reviewCase } from '../src/server/verify/policy-corroboration/first-review.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { packetOf } from '../src/server/verify/policy-corroboration/review-packet.ts'
+import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  verifyCitedSpans,
-  type PinnedRepo,
-} from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
-import {
-  settleTier2Assessment,
   VERDICT_CONFIDENCES,
   type ReviewerReply,
   type VerdictConfidence,
@@ -106,13 +111,14 @@ import {
 // One conversation
 // ------------------------------------------------------------------------------------------------
 
-type ConversationEnd =
-  | { readonly kind: 'accepted'; readonly invocation: AttorneyInvocation }
-  /** No accepted verdict: the reviewer ran out of turns, or the model repeated a rejected call verbatim. */
-  | { readonly kind: 'unfinished' }
-
 const WALL_ENDED = 'the run refused another LLM turn: the review wall is exhausted'
 const UNPAID = 'the budget had no money left'
+
+/** Why production got no answer out of a review. */
+function unansweredDetailOf(outcome: LeadJudgedOutcome): string {
+  if (outcome.kind === 'faulted') return outcome.fault.detail
+  return outcome.kind === 'unsettled' && outcome.reason === 'not_paid' ? UNPAID : WALL_ENDED
+}
 
 /** The arguments of a decoded `medium` call, restated at the level production surfaces. */
 const raisedToHigh = (args: unknown): unknown => ({ ...(args as object), confidence: 'high' })
@@ -125,59 +131,48 @@ async function runTrial(
   signal: AbortSignal,
 ): Promise<Trial> {
   const brief = briefOf(c, armId)
-  const end = (
+  const { lead, probe, sealed } = c
+  const { effect, bearing } = sealed
+  const reviewable = {
+    ...packetOf(brief),
+    brief,
+    lead,
+    probe,
+    effect,
+    bearing,
+    entry: { case: sealed },
+  }
+  const source = { repo, liveness: LEXICAL_SPAN_LIVENESS }
+  const reviewedBy = async (argue: AttorneyPort['argue']) => {
+    const pass = { ...source, attorney: { argue }, timeline: UNRECORDED_REVIEW, signal }
+    return (await reviewCase(pass, reviewable, () => undefined)).review
+  }
+  const ends: VerdictConversationEnd[] = []
+  const review = await reviewedBy(async (...call) => {
+    const end = await argueVerdict(reviewer, source, ...call)
+    ends.push(end)
+    return invocationOf(end)
+  })
+  const [end] = ends
+  const trial = (
     outcome: TrialOutcome,
     detail: string,
     reply: ReviewerReply | null = null,
   ): Trial => ({ key: c.key, arm: armId, outcome, detail, reply })
-  const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
-  const ended = await reviewer.review<ConversationEnd>(
-    brief,
-    {
-      submit: (turnToolCalls, raw) => {
-        const checked = submissions.submit(turnToolCalls, raw)
-        return checked.kind === 'rejected'
-          ? { kind: 'rejected', toolResult: checked.toolResult }
-          : { kind: 'accepted', end: checked }
-      },
-      turnEnded: submissions.turnEnded,
-      exchangeRead: () => undefined,
-      unfinished: () => ({ kind: 'unfinished' }),
-    },
-    signal,
-  )
-  if (ended.kind === 'not_paid') return end('unanswered', UNPAID)
-  if (ended.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
-  if (ended.kind === 'unfinished') return end('unanswered', 'ended_without_submit_verdict')
-  if (ended.invocation.kind === 'no_verdict') return end('unanswered', ended.invocation.detail)
-  if (ended.invocation.kind === 'not_paid') return end('unanswered', UNPAID)
-  if (ended.invocation.kind === 'wall_exhausted') return end('unanswered', WALL_ENDED)
-  if (ended.invocation.kind === 'host_fault') return end('unanswered', ended.invocation.detail)
-  const parse = decodeSubmitVerdict(ended.invocation.args, c.offer)
-  if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
-  const { reply } = parse
-  const checks = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations)
-  const settledAs = (stated: ReviewerReply) =>
-    settleTier2Assessment({
-      operation: `${c.item.method} ${c.item.pathTemplate}`,
-      probeResponse: c.probe.response,
-      packetSha256: '',
-      outcome: { kind: 'replied', reply: stated, checks },
-      premise: c.offer,
-      intakeCommitSha: repo.intakeHeadSha,
-      // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
-      thinWire: c.wire,
-      preWriteOwner: c.probe.preWriteOwner,
-    })
-  const settled = settledAs(reply)
-  if (settled.tier === 'judged') return end('convicted', 'judged', reply)
+  if (review.kind === 'unassessed') return trial('unanswered', unansweredDetailOf(review.outcome))
+  const { verdict, reply } = review
+  // Production settles a rejected last call too. Here it is no answer: nothing was accepted.
+  if (end?.kind !== 'accepted' || end.invocation.kind !== 'submitted' || reply === null)
+    return trial('unanswered', 'ended_without_submit_verdict')
+  if (verdict.tier === 'judged') return trial('convicted', 'judged', reply)
   if (reply.confidence === 'medium') {
-    // The `high + medium` point: the same call, decoded and settled as if its level surfaced.
-    const raised = decodeSubmitVerdict(raisedToHigh(ended.invocation.args), c.offer)
-    if (raised.kind === 'parsed' && settledAs(raised.reply).tier === 'judged')
-      return end('held_medium', settled.reason, reply)
+    // The `high + medium` point: the same call, settled by the same function as if its level surfaced.
+    const args = raisedToHigh(end.invocation.args)
+    const raised = await reviewedBy(async () => ({ kind: 'submitted', args }))
+    if (raised.kind === 'assessed' && raised.verdict.tier === 'judged')
+      return trial('held_medium', verdict.reason, reply)
   }
-  return end('acquitted', settled.reason, reply)
+  return trial('acquitted', verdict.reason, reply)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -218,10 +213,12 @@ export function dryRun(
       const keys = Object.keys(args)
       if (required.length !== keys.length || !required.every(k => keys.includes(k)))
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
-      const ownRecord = c.offer.writtenRecordOwner === 'actor' ? { citedDefectClass: 'bfla' } : {}
-      for (const confidence of VERDICT_CONFIDENCES)
-        if (decodeSubmitVerdict({ ...args, ...ownRecord, confidence }, c.offer).kind !== 'parsed')
+      const ownRecord = brief.writtenRecordOwner === 'actor' ? { citedDefectClass: 'bfla' } : {}
+      for (const confidence of VERDICT_CONFIDENCES) {
+        const call = JSON.stringify({ ...args, ...ownRecord, confidence })
+        if (checkSubmitVerdictCall(brief, call).kind !== 'accepted')
           throw new Error(`${brief.leadId}: its ${confidence} verdict does not decode`)
+      }
     }
   const sizeOf = (s: StratumId) => {
     const of = cases.filter(c => c.stratum === s)

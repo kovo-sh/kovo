@@ -3,8 +3,11 @@
  * at the pinned intake commit (`attorney-runner.ts` states the rule and settles what comes out).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ReviewPacket } from '../../observability/post-loop-review.ts'
 import type { VerdictCard } from '../../observability/post-loop-verdict-records.ts'
+import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { AttorneyInvocation, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
+import type { DefenseCaseDoc } from './case-doc.ts'
 import {
   hostReviewFaultOf,
   type HostReviewFault,
@@ -20,6 +23,13 @@ export type ConversationPass = Pick<
   Tier2JudgedPass,
   'repo' | 'attorney' | 'liveness' | 'timeline' | 'signal'
 >
+
+/** What arguing and settling one case reads of it. Every {@link BriefedCase} is one. */
+export type ReviewableCase = ReviewPacket &
+  Pick<BriefedCase, 'brief' | 'probe' | 'effect' | 'bearing'> & {
+    readonly lead: Pick<StoredVerificationLead, 'id' | 'method' | 'pathTemplate'>
+    readonly entry: { readonly case: { readonly doc: Pick<DefenseCaseDoc, 'preWriteOwner'> } }
+  }
 
 /** Told of each host error that ended a conversation. */
 export type FaultSink = (fault: HostReviewFault) => void
@@ -57,7 +67,7 @@ const verdictCardOf = (
 /** The review of one case: one conversation, and no retry of it, for that would re-roll a verdict. */
 export async function adjudicate(
   pass: ConversationPass,
-  sealed: BriefedCase,
+  sealed: ReviewableCase,
 ): Promise<Adjudication> {
   const { brief, packetSha256, leadId } = sealed
   const read = new Set<OmittedExchangeId>()
