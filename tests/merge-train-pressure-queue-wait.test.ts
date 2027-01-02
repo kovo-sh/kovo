@@ -263,7 +263,12 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
       ticket('agents/low-old', 117, 'queued', { priority: 'low' }),
       ticket('agents/low-new', 60, 'queued', { priority: 'low' }),
     ]
-    const hold = { branch: 'agents/held', untilLanded: 'agents/q0', reason: 'r', at: iso(Date.now()) }
+    const hold = {
+      branch: 'agents/held',
+      untilLanded: 'agents/q0',
+      reason: 'r',
+      at: iso(Date.now()),
+    }
     const { env } = sandbox(t, [...entries, ...[20, 33, 35].map((m, i) => landed(i, m))], [hold])
     const r = await spawnAsync(t, process.execPath, [PRESSURE, 'status'], {
       cwd: REPO_ROOT,
