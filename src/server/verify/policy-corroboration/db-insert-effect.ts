@@ -9,7 +9,9 @@
  *
  * Fail closed (`null`: no fact, so the recorded wire stands alone): a bracket of another probe, reads that are unsigned,
  * cut, out of order or of two scopes, an origin not quiesced, a signed-in create or an owner read that is missing or was
- * not served, a table that also moved outside the two creates, and an owner page an anonymous caller is served too.
+ * not served, a table that also moved outside the two creates, a row an anonymous caller is shown or may have been shown
+ * in an answer that cannot be read, and, when no refused sibling write is cited, a probe that left no row in some table
+ * the signed-in create wrote (its side row alone is not the resource).
  * Pure over the sealed facts.
  */
 import { createHash } from 'node:crypto'
@@ -134,8 +136,16 @@ function insertedBetween(x: IndexedSnapshot, y: IndexedSnapshot): readonly DbMut
   return bracketMutationsOf(before, after).filter(r => r.mutation === 'inserted')
 }
 
-/** The durable rows of the probe alone, in a table the signed-in create wrote and nothing else moved. */
-function probeRowsOf({ warm0, warm1, s0, s1, s2, s3, s4 }: InsertReads): readonly DbMutatedRow[] {
+/**
+ * The durable rows of the probe alone, in a table the signed-in create wrote and nothing else moved. With no refused
+ * sibling write cited (`hasGuard` false) nothing shows which rows any request leaves, so the probe must have left a new
+ * durable row in every table the signed-in create inserted into. A table every request writes counts there as well: it
+ * is never the row returned, but a create that skipped it is not the same create.
+ */
+function probeRowsOf(
+  { warm0, warm1, s0, s1, s2, s3, s4 }: InsertReads,
+  hasGuard: boolean,
+): readonly DbMutatedRow[] {
   const quiet = [
     [warm0, warm1],
     [warm1, s0],
@@ -147,13 +157,16 @@ function probeRowsOf({ warm0, warm1, s0, s1, s2, s3, s4 }: InsertReads): readonl
   const noisy = new Set(moved.flatMap(tables => tables ?? []))
   const created = new Set(insertedBetween(s0, s1).map(r => r.table))
   const unstable = new Set(bracketMutationsOf(after, persisted).map(r => rowKey(r.table, r.pk)))
-  return insertedBetween(s2, s3).filter(({ table, pk }) => {
+  const durable = insertedBetween(s2, s3).filter(({ table, pk }) => {
     const key = rowKey(table, pk)
     const isKnown = [warm0, warm1, s0, s1].some(
       read => read.rows.get(key)?.row.presence === 'present',
     )
-    return created.has(table) && !noisy.has(table) && !isKnown && !unstable.has(key)
+    return !isKnown && !unstable.has(key)
   })
+  const probed = new Set(durable.map(r => r.table))
+  if (!hasGuard && ![...created].every(table => probed.has(table))) return []
+  return durable.filter(({ table }) => created.has(table) && !noisy.has(table))
 }
 
 /** Whether a whole answer shows `id`; `null`: the answer cannot be read, so it says nothing either way. */
@@ -164,15 +177,17 @@ function shows(f: KisFact, id: string): boolean | null {
 
 /** The owner's page gained this very row: an id of its own that no earlier read held and no stranger is shown. */
 function isOwnersNewRow(
-  { facts }: KernelInputSnapshotV1,
+  snapshot: KernelInputSnapshotV1,
   { probe, ownerBefore, ownerAfter }: InsertArms,
   { warm0, warm1, s0, s1, s2 }: InsertReads,
   row: DbMutatedRow,
 ): boolean {
   const held = [warm0, warm1, s0, s1, s2].flatMap(read => [...read.rows.values()].flatMap(textOf))
-  const strangers = facts.filter(
-    f => f.exchangeId !== probe.exchangeId && (f.isAnonymous === true || f.actorPersona === null),
+  const strangers = snapshot.facts.filter(
+    f => f.exchangeId !== probe.exchangeId && isAnonymousKisFact(snapshot, f) && isServed(f),
   )
+  // An unreadable answer hides nothing only when it surely ended before the probe made the row.
+  const mayShow = (f: KisFact, id: string): boolean => shows(f, id) ?? !inOrder([f, probe])
   return row.changedCells.some(({ after }) => {
     if (after.kind !== 'text' || !isValidBaselineObjectId(after.spelling)) return false
     const id = after.spelling
@@ -180,7 +195,7 @@ function isOwnersNewRow(
       shows(ownerAfter, id) === true &&
       shows(ownerBefore, id) === false &&
       !held.some(text => carriesToken(text, id)) &&
-      !strangers.some(f => shows(f, id) === true)
+      !strangers.some(f => mayShow(f, id))
     )
   })
 }
@@ -195,7 +210,8 @@ export function dbInsertEffectOf(
   if (causal.mutation?.kind !== 'create' || causal.mutation.bracket?.kind !== 'db_row_insert')
     return null
   if (causal.probe !== probe.exchangeId || claims.probe !== probe.exchangeId) return null
-  const { bracket, create, ownerBefore: before, ownerAfter: after } = causal.mutation
+  const { bracket, create, ownerBefore: before, ownerAfter: after, siblingGuard } = causal.mutation
+  const hasGuard = siblingGuard !== '' && bracket.negControlExchangeId !== ''
   const cited = (id: string): KisFact | undefined => facts.find(f => f.exchangeId === id)
   const [authCreate, ownerBefore, ownerAfter] = [cited(create), cited(before), cited(after)]
   const anonRead = cited(causal.control.anonRead)
@@ -208,7 +224,7 @@ export function dbInsertEffectOf(
   const window = [ownerBefore, warm0, warm1, s0, authCreate, s1, s2, probe, s3, s4]
   if (!inOrder([...window, ownerAfter]) || !inOrder([s4, anonRead])) return null
   if (!ranAlone(snapshot, probe, reads)) return null
-  const row = probeRowsOf(reads).find(r => isOwnersNewRow(snapshot, arms, reads, r))
+  const row = probeRowsOf(reads, hasGuard).find(r => isOwnersNewRow(snapshot, arms, reads, r))
   const [first, ...rest] = (row?.changedCells ?? []).map(c => c.column)
   if (row === undefined || first === undefined) return null
   return {

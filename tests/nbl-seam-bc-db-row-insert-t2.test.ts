@@ -8,6 +8,8 @@
  *     and neither does the TP capsule with one recorded fact changed.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { before, describe, it, type TestContext } from 'node:test'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
@@ -21,7 +23,16 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { mediaUploadProveHost, type MediaUploadVariant } from './helpers/media-upload-prove-host.ts'
+import {
+  loopbackProveHost,
+  mediaUploadProveHost,
+  newLabFile,
+  senderOf,
+  TWO_TENANTS,
+  type LoopbackApp,
+  type MediaUploadVariant,
+  type SnapshotPortOf,
+} from './helpers/media-upload-prove-host.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { loopbackKisCapture } from './helpers/universal-prove-loopback.ts'
 
@@ -36,25 +47,22 @@ await kovo.user('owner').fetch('/api/w/w1/media')
 await kovo.probe(() => upload('anonymous'))
 `
 
-async function prove(t: Pick<TestContext, 'after'>, variant: MediaUploadVariant, sibling = false) {
+type HostOf = (snapshots: SnapshotPortOf) => ReturnType<typeof loopbackProveHost>
+
+function prove(t: Pick<TestContext, 'after'>, variant: MediaUploadVariant, sibling = false) {
+  const hostOf: HostOf = snapshots =>
+    mediaUploadProveHost(t as TestContext, variant, 'plain', undefined, snapshots)
+  return proveOn(t, hostOf, sibling)
+}
+
+async function proveOn(t: Pick<TestContext, 'after'>, hostOf: HostOf, sibling = false) {
   const captures: ReturnType<typeof loopbackKisCapture>[] = []
-  const { host, counters } = await mediaUploadProveHost(
-    t as TestContext,
-    variant,
-    'plain',
-    undefined,
-    (origin, seats) => {
-      const personas = seats.map(({ id, tenant, role }) => ({
-        handle: id,
-        tenant,
-        role,
-        token: id,
-      }))
-      const kis = loopbackKisCapture(t as TestContext, origin, personas)
-      captures.push(kis)
-      return kis.port
-    },
-  )
+  const { host, counters } = await hostOf((origin, seats) => {
+    const personas = seats.map(({ id, tenant, role }) => ({ handle: id, tenant, role, token: id }))
+    const kis = loopbackKisCapture(t as TestContext, origin, personas)
+    captures.push(kis)
+    return kis.port
+  })
   const [kis] = captures
   assert.ok(kis)
   const out = await kis.prove(host, { oracle: 'missing_authentication', script: scriptOf(sibling) })
@@ -70,6 +78,47 @@ function probeOf(s: KernelInputSnapshotV1): KisFact {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
   assert.ok(probe)
   return probe
+}
+
+/**
+ * A library whose page also lists an activity feed. A signed-in upload inserts a `media` and an `activity` row; an
+ * anonymous one leaves the same two rows (`published`) or only an activity note that it was held (`held`).
+ */
+function activityApp(anonymousUpload: 'published' | 'held'): LoopbackApp {
+  const file = newLabFile()
+  const seed = new DatabaseSync(file)
+  seed.exec(`CREATE TABLE media (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE activity (id TEXT PRIMARY KEY, event TEXT NOT NULL);`)
+  seed.close()
+  const handler: LoopbackApp['handler'] = (req, res) => {
+    const json = (status: number, value: unknown): void => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(value))
+    }
+    const { actor, isMember } = senderOf(req)
+    const db = new DatabaseSync(file)
+    try {
+      if (req.method === 'GET') {
+        if (actor === null) return json(401, { error: 'unauthenticated' })
+        if (!isMember) return json(403, { error: 'forbidden' })
+        const all = (sql: string) => db.prepare(sql).all()
+        return json(200, {
+          media: all('SELECT id FROM media ORDER BY rowid'),
+          activity: all('SELECT id, event FROM activity ORDER BY rowid'),
+        })
+      }
+      if (actor !== null && !isMember) return json(403, { error: 'forbidden' })
+      const isHeld = actor === null && anonymousUpload === 'held'
+      if (!isHeld)
+        db.prepare('INSERT INTO media (id, name) VALUES (?, ?)').run(randomUUID(), 'scan.txt')
+      const event = isHeld ? 'upload_held' : 'upload_added'
+      db.prepare('INSERT INTO activity (id, event) VALUES (?, ?)').run(randomUUID(), event)
+      return json(isHeld ? 202 : 201, { ok: true })
+    } finally {
+      db.close()
+    }
+  }
+  return { file, handler, seats: TWO_TENANTS, isRolledBack: false }
 }
 
 /** What each policy-review reader says of the capsule's probe. */
@@ -226,6 +275,61 @@ describe('a round that refused no sibling route', () => {
       )
       assert.equal(admitted, null, name)
     }
+  })
+
+  /** SYNTHETIC: the capsule with one more anonymous exchange, sealed as the prove round seals its own (no flag). */
+  const withStranger = (change: Partial<KisFact>): KernelInputSnapshotV1 => {
+    const { causal } = createOf(sealed)
+    const anonRead = sealed.facts.find(f => f.exchangeId === causal.control.anonRead)!
+    assert.equal(anonRead.actorPersona, 'anonymous')
+    assert.equal(anonRead.isAnonymous, undefined)
+    const stranger = { ...anonRead, exchangeId: 'synthetic:stranger', responseJson: undefined }
+    return { ...sealed, facts: [...sealed.facts, { ...stranger, ...change }] }
+  }
+  const lateFeed = (responseBody: string): KernelInputSnapshotV1 => {
+    const order = createOf(sealed).create.bracket.s4Persist.span.endOrder
+    const last = Math.max(order, ...sealed.facts.map(f => f.doneOrder ?? 0))
+    const placed = { sentOrder: last + 1, doneOrder: last + 2 }
+    return withStranger({ method: 'GET', path: '/feed', status: 200, responseBody, ...placed })
+  }
+
+  it('CLEAN: a later anonymous page that shows the row, or cannot be read, leaves no effect', () => {
+    const { create } = createOf(sealed)
+    const owner = sealed.facts.find(f => f.exchangeId === create.ownerAfter)!
+    assert.ok(owner.responseBody)
+    assert.deepEqual(readingsOf(lateFeed(owner.responseBody)), UNSEEN, 'shows the row')
+    assert.deepEqual(readingsOf(lateFeed('')), UNSEEN, 'cannot be read')
+  })
+
+  it('TP: a later anonymous page without the row, or an empty answer before the probe, changes nothing', () => {
+    assert.deepEqual(readingsOf(lateFeed('{"items":[]}')), SEEN)
+    const first = Math.min(...sealed.facts.map(f => f.sentOrder ?? Infinity))
+    const placed = { sentOrder: first - 2, doneOrder: first - 1 }
+    const early = { method: 'POST', path: '/hits', status: 201, responseBody: '', ...placed }
+    assert.deepEqual(readingsOf(withStranger(early)), SEEN)
+  })
+
+  it('CLEAN: an upload held for review leaves only its activity note, never the created resource', async t => {
+    const { out, capsules, debug } = await proveOn(t, snapshots =>
+      loopbackProveHost(t, activityApp('held'), snapshots),
+    )
+    assert.equal(out.confirmed, false, debug)
+    assert.equal(capsules.length, 1, debug)
+    const [held] = capsules
+    const { create } = createOf(held!)
+    assert.deepEqual([create.siblingGuard, create.bracket.negControlExchangeId], ['', ''])
+    assert.deepEqual(readingsOf(held!), UNSEEN)
+  })
+
+  it('TP: an anonymous upload that leaves every row the signed-in one does is seen', async t => {
+    const { out, capsules, debug } = await proveOn(t, snapshots =>
+      loopbackProveHost(t, activityApp('published'), snapshots),
+    )
+    assert.equal(out.confirmed, false, debug)
+    assert.equal(capsules.length, 1, debug)
+    const { fact, ...rest } = readingsOf(capsules[0]!)
+    assert.ok(fact === 'media' || fact === 'activity', debug)
+    assert.deepEqual({ ...rest, fact: 'media' }, SEEN)
   })
 
   for (const variant of ['public_library', 'quarantine_only', 'rolled_back'] as const)
