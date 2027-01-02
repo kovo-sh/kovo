@@ -49,8 +49,12 @@
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
 #                            verify-flip-gates.sh --layer1 in parallel with the gate (scripts/lib/merge-early-layer1.sh)
-#   --push                   After a PASS fast-forward of <base>: `git push origin <base>` (non-fatal warning
-#                            on failure; the local landing stands). Never on --dry-run or a failed gate.
+#   --push                   After a PASS fast-forward of <base>: push <base> to origin through lib/public-push.mts
+#                            (non-fatal warning on failure; the local landing stands). Never on --dry-run or a failed
+#                            gate. Implies --check-push.
+#   --check-push             <base> is pushed after this landing: read its new commits for private content before <base>
+#                            moves. A find is PRIVATE_CONTENT (exit 1), a check that cannot run PRIVATE_UNCHECKED
+#                            (exit 75: no verdict on the branch); either way <base> stays where it is.
 #   --sync-warm-farm         After a PASS fast-forward: `bash scripts/sync-warm-farm.sh --ref <base>` (blocking,
 #                            incremental bundle; offline host / sync failure = non-fatal warning)
 #   --json                   Emit machine-readable JSON summary to stdout
@@ -260,6 +264,7 @@ GATE_CMD="$DEFAULT_GATE_CMD"
 GH_BIN="${KOVO_GH_BIN:-gh}"
 AUTO_PUSH="${KOVO_MERGE_AUTO_PUSH:-0}"
 [[ "$AUTO_PUSH" == "1" ]] || AUTO_PUSH=0
+CHECK_PUSH=0
 AUTO_SYNC_FARM="${KOVO_MERGE_AUTO_SYNC_FARM:-0}"
 [[ "$AUTO_SYNC_FARM" == "1" ]] || AUTO_SYNC_FARM=0
 # Consumed: never let the gate, child tests, or hermetic temp-repo merge-streams inherit the opt-ins.
@@ -357,6 +362,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --push)
       AUTO_PUSH=1
+      shift
+      ;;
+    --check-push)
+      CHECK_PUSH=1
       shift
       ;;
     --sync-warm-farm)
@@ -1696,6 +1705,21 @@ stamp_merge_gate_note() {
   git -C "$REPO_ROOT" ${id_args[@]+"${id_args[@]}"} notes --ref=refs/notes/merge-gate add -f -m "merge-gate: PASS ${digest} ${tree_sha}" "$merged_sha" >/dev/null 2>&1
 }
 
+# check_push <new_sha>: may the commit that is about to become BASE_REF be pushed? Asked before BASE_REF moves, so a
+# refused commit never stays on it, where it would stop every later landing. Sets FF_STATUS / FF_REASON.
+check_push() {
+  local rc=0
+  (( AUTO_PUSH == 1 || CHECK_PUSH == 1 )) || return 0
+  node "${SCRIPT_DIR}/lib/public-push-cli.mts" --repo "$REPO_ROOT" --branch "$BASE_REF" --check "$1" >&2 || rc=$?
+  (( rc == 0 )) && return 0
+  if (( rc == 3 )); then
+    FF_STATUS="PRIVATE_CONTENT"; FF_REASON="private content in the commits to push (log: LANDING_PUSH_BLOCKED); '${BASE_REF}' untouched, nothing pushed"
+  else
+    FF_STATUS="PRIVATE_UNCHECKED"; FF_REASON="private content not checked, no verdict on the branch (rc=${rc}, log: LANDING_PUSH_BLOCKED); '${BASE_REF}' untouched, nothing pushed"
+  fi
+  return 1
+}
+
 # fast_forward_base <old_sha> <new_sha> <label>: CAS fast-forward of refs/heads/BASE_REF.
 # On failure sets FF_STATUS / FF_REASON and returns 1.
 FF_STATUS=""
@@ -1708,6 +1732,7 @@ fast_forward_base() {
   local old_sha="$1" new_sha="$2" label="$3" lock_fd="" rc=0
   FF_STATUS=""; FF_REASON=""
   [[ "$new_sha" == "$old_sha" ]] && return 0
+  check_push "$new_sha" || return 1
   if [[ -n "$REF_LOCK_FILE" ]] && command -v flock >/dev/null 2>&1; then
     { exec {lock_fd}>>"$REF_LOCK_FILE"; } 2>/dev/null || lock_fd=""
     if [[ -n "$lock_fd" ]] && ! flock -w "${KOVO_REF_LOCK_WAIT_SEC:-10}" "$lock_fd"; then
@@ -1996,12 +2021,16 @@ post_landing_hooks() {
   (( AUTO_PUSH == 1 || AUTO_SYNC_FARM == 1 )) || return 0
   release_merge_lock  # BASE_REF already landed: never hold peers' merge lock across a push / ssh round-trip
   if (( AUTO_PUSH == 1 )); then
-    if git -C "$REPO_ROOT" push origin "$BASE_REF" >&2; then
+    if node "${SCRIPT_DIR}/lib/public-push-cli.mts" --repo "$REPO_ROOT" --branch "$BASE_REF" >&2; then
       HOOK_NOTES+=" push=ok"
     else
       rc=$?
       HOOK_NOTES+=" push=failed"
-      hook_warn "--push: git push origin ${BASE_REF} failed (rc=${rc}); '${BASE_REF}' landed locally — push manually"
+      if (( rc == 3 || rc == 75 )); then
+        hook_warn "--push: refused before the push, private content or no usable sources (log: LANDING_PUSH_BLOCKED); '${BASE_REF}' landed locally — never push it by hand"
+      else
+        hook_warn "--push: push of ${BASE_REF} to origin failed (rc=${rc}); '${BASE_REF}' landed locally — push manually"
+      fi
     fi
   fi
   if (( AUTO_SYNC_FARM == 1 )); then
@@ -2240,6 +2269,12 @@ if (( TRAIN == 1 )); then
   # single-branch invariants). Returns 0 on PASS.
   verify_tip() {
     local label="$1" build_rc=0 gate_target="" rg_rc=0 ran_remote=0 check_rc=0
+    # Private content fails the subset like a failed gate, before one runs for it: bisected, and the branch is ejected.
+    if (( DRY_RUN == 0 )) && ! check_push "$BUILT_TIP"; then
+      echo "TRAIN_CHECK_PUSH ${FF_STATUS} [${label}] (${FF_REASON})" >&2
+      [[ "$FF_STATUS" == "PRIVATE_CONTENT" ]] || { TRAIN_ABORT_STATUS="$FF_STATUS"; TRAIN_ABORT_REASON="$FF_REASON"; }
+      return 1
+    fi
     TRAIN_GATE_RUNS=$(( TRAIN_GATE_RUNS + 1 ))
     gate_log_begin
     resolve_local_gate_state
@@ -2416,7 +2451,7 @@ if (( TRAIN == 1 )); then
     train_status="TRAIN_ABORTED"
     train_ok=false
     train_rc=1
-    [[ "$TRAIN_ABORT_STATUS" != "GATE_UNAVAILABLE" ]] || train_rc=75 # no verdict: retriable, never a failure
+    [[ ! "$TRAIN_ABORT_STATUS" =~ ^(GATE_UNAVAILABLE|PRIVATE_UNCHECKED)$ ]] || train_rc=75 # no verdict: retriable, never a failure
   elif (( not_landed == 0 )); then
     train_status="$([[ $DRY_RUN -eq 1 ]] && echo TRAIN_PASS_DRY_RUN || echo TRAIN_PASS)"
     train_ok=true
@@ -2641,6 +2676,7 @@ if ! fast_forward_base "$BASE_SHA" "$MERGED_SHA" "${STREAM_REF:-$BASE_REF}"; the
   retry_on_base_moved
   elapsed=$(( $(date +%s) - t0 ))
   emit_result "$FF_STATUS" "false" "$FF_REASON" "$BASE_SHA" "$MERGED_SHA" "$elapsed" "false"
+  [[ "$FF_STATUS" != "PRIVATE_UNCHECKED" ]] || exit 75
   exit 1
 fi
 

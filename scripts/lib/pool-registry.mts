@@ -116,7 +116,13 @@ export function envLayoutPath(key: LayoutKey, env: Env = process.env): string {
 type Env = Record<string, string | undefined>
 
 /** Named host merge/review/gate state locations (resolved by scripts/lib/kovo-state-dir.mts). */
-export type KovoStateLocation = 'gate' | 'ciHeal' | 'reviewQueue' | 'warmFarmState' | 'labState'
+export type KovoStateLocation =
+  | 'gate'
+  | 'ciHeal'
+  | 'reviewQueue'
+  | 'warmFarmState'
+  | 'labState'
+  | 'privateSources'
 
 export interface KovoStateLocationSpec {
   /** Historical per-location override env. */
@@ -150,6 +156,11 @@ export const KOVO_STATE_LOCATIONS: Readonly<Record<KovoStateLocation, KovoStateL
       followsStateRoot: true,
     },
     labState: { env: 'KOVO_LAB_STATE_DIR', rel: 'lab-state', followsStateRoot: true },
+    privateSources: {
+      env: 'KOVO_PRIVATE_SOURCES',
+      rel: 'private-sources.json',
+      followsStateRoot: false,
+    },
   })
 
 /** Env that points the state root and every location override into `dir` (each at its fallback path). */
