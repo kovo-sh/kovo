@@ -114,7 +114,11 @@ describe('C53-PMR-STEPUP-ELEVATION login-stage step-up bypass (@kernel)', () => 
       'secret_rotation',
       'identity_rebind',
     ] as const) {
-      const verdict = evaluateStepUpFactorBypass({ ...loginInput(), effect })
+      const verdict = evaluateStepUpFactorBypass({
+        ...loginInput(),
+        effect,
+        guardedFactorless: null,
+      })
       assert.equal(verdict.confirmed, false, effect)
       assert.equal(verdict.rejectedBy, 'step_up_bypass_session_custody', effect)
     }

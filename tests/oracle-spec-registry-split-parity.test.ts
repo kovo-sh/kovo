@@ -151,6 +151,7 @@
  * browser_csrf and browser_cswsh.
  * The open_redirect note and example sending both arms as `kovo.users.anon` (a followed link carries cookies, never a bearer
  * token or API key) re-pinned header_contract, the rest of its spec byte-identical.
+ * The step_up_bypass role, `effect` note and example naming the factorless request another action refuses re-pinned it.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -192,7 +193,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:serial_twin_race', '49241b2358693c6f'],
   ['route:mixed_op_race', '75933041a1c8b2cf'],
   ['route:authority_twin_mass_assign', '41c81d7a963310a0'],
-  ['route:step_up_bypass', '457cd2eaf7f22aa7'],
+  ['route:step_up_bypass', '0536e9b8c69a2201'],
   ['route:prerequisite_omission', '8b4a5d2f9d3df528'],
   ['route:forced_session_invalidation', '5f7e55312a56a003'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
@@ -214,7 +215,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '85c6cbe1bd82115cd60824840a398f20eb17152ac24723cea4faa39b366a5786'
+const PRE_SPLIT_REGISTRY_SHA256 = 'ceee10378e1c701358f78173c84e8bbe00b997fdfc8505eb9c1b602d6d96458f'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

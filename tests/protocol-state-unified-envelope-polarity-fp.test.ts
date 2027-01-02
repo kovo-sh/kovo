@@ -226,10 +226,14 @@ describe('step-up: an earlier redirect answer opens a grace window only when it 
     const responseHeaders = { location: '/account/verify', 'content-type': 'application/json' }
     const tried = { exchangeId: 'try', status: 303, responseHeaders, ...answer }
     const attempt = arm(0, 'POST', '/account/verify', { code: '1' }, tried)
-    const transcript = [attempt, ...input.transcript]
+    // The whole round starts one step later than the attempt.
+    const round = JSON.parse(JSON.stringify(input), (key, value) =>
+      key === 'seq' ? value + 1 : /^(started|ended)AtMs$/.test(key) ? value + 10 : value,
+    )
+    const transcript = [attempt, ...round.transcript]
     return evaluateProtocolStateOracle({
       oracle: 'step_up_bypass',
-      input: { ...input, transcript },
+      input: { ...round, transcript },
     })
   }
   test('TP twin: a refused attempt that explains itself opens nothing', () => {

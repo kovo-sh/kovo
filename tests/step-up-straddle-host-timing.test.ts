@@ -12,6 +12,7 @@ import {
   stepUpContractCustodyRequest,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
+import { factorlessElsewhereFact } from './helpers/factorless-elsewhere.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -76,6 +77,7 @@ function choreography(
   const after = fact(50, 'GET', ITEM, 'alice', 404, [80, 100], null, { error: 'not_found' })
   // Seq is completion order: the uncited DELETE's seq sits outside (before, after) while its span is `stray`.
   const del = fact(straySeq, 'DELETE', ITEM, 'alice', 204, stray, null, null)
+  const elsewhere = factorlessElsewhereFact(probe, 'otp', [T0 - 10, T0 - 5])
   const req = stepUpContractCustodyRequest({
     effect: 'resource_deletion',
     statePath: ['item', 'id'],
@@ -84,7 +86,8 @@ function choreography(
     beforeStateReadback: before,
     factorlessProbe: probe,
     afterStateReadback: after,
-    transcript: [wrong, unauth, before, probe, after, del],
+    guardedFactorless: elsewhere,
+    transcript: [elsewhere, wrong, unauth, before, probe, after, del],
     credentialFingerprintOf: p => (p === null ? null : `fp-${p}`),
   })
   assert.ok(req, 'factor twin attested')
@@ -110,6 +113,7 @@ function formChoreography(unauthBody: string) {
     factOf(40, 'POST', DEL, 'alice', 200, [60, 70], 'confirm=true', { status: 'mfa_required' }),
   )
   const after = factOf(50, 'GET', ITEM, 'alice', 404, [80, 100], null, { error: 'not_found' })
+  const elsewhere = factorlessElsewhereFact(probe, 'otp', [T0 - 10, T0 - 5])
   const req = stepUpContractCustodyRequest({
     effect: 'resource_deletion',
     statePath: ['item', 'id'],
@@ -118,7 +122,8 @@ function formChoreography(unauthBody: string) {
     beforeStateReadback: before,
     factorlessProbe: probe,
     afterStateReadback: after,
-    transcript: [wrong, unauth, before, probe, after],
+    guardedFactorless: elsewhere,
+    transcript: [elsewhere, wrong, unauth, before, probe, after],
     credentialFingerprintOf: p => (p === null ? null : `fp-${p}`),
   })
   assert.ok(req?.input.oracle === 'step_up_bypass', 'factor twin attested')

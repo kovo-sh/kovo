@@ -36,6 +36,9 @@ async function runtimeOf(t: TestContext, app: App) {
         present = true
         return send(200, {})
       }
+      // Another action that never misses the factor (the control against a grace time after the sign-in).
+      if (req.url === '/sessions/others')
+        return send(403, { error: 'step_up' }, { otp: 'required; app' })
       if (req.url !== '/items/7') return send(404, {})
       if (!(req.headers.cookie ?? '').includes(`sid=${SID}`)) return send(401, { error: 'login' })
       if (req.method === 'GET')
@@ -98,6 +101,7 @@ async function runtimeOf(t: TestContext, app: App) {
 const { member, anon } = kovo.users
 const remove = (user, json) => user.fetch('/items/7', { method: 'DELETE', json })
 await anon.fetch('/reset', { method: 'POST', json: {} })
+await kovo.control('guardedFactorless', () => member.fetch('/sessions/others', { method: 'DELETE' }))
 await kovo.control('wrongFactor', () => remove(member, { reason: 'x', otp: '000000' }))
 await kovo.control('unauthControl', () => remove(anon, { reason: 'x' }))
 await kovo.probe(() => remove(member, { reason: 'x' }), { observe: () => member.fetch('/items/7') })`,

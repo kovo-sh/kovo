@@ -3,6 +3,7 @@
  * credited step-up effect must last (`c60-ab03efb01b`, `c60-4a5f456bee`). Synthetic app only.
  */
 import type { StepUpFactorBypassInput } from '../../src/server/kernel/oracles/protocol-state.ts'
+import { withFactorlessElsewhere } from './factorless-elsewhere.ts'
 import { PRE_W1_ARM_IDENTITY } from './pre-w1-arm-identity.ts'
 
 type Extra = Readonly<Record<string, unknown>>
@@ -73,10 +74,11 @@ export function stepUpInput(r: StepUpRound, later: readonly Arm[]): StepUpFactor
     }),
     afterStateReadback: r.after,
   }
-  return {
+  const round = {
     effect: r.effect,
     statePath: r.statePath,
     ...cited,
     transcript: [...Object.values(cited), ...later],
-  } as unknown as StepUpFactorBypassInput
+  }
+  return withFactorlessElsewhere(round, 'code') as StepUpFactorBypassInput
 }

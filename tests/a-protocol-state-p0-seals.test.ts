@@ -26,6 +26,7 @@ import {
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { stepUpContractCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
+import { withFactorlessElsewhere } from './helpers/factorless-elsewhere.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -189,8 +190,8 @@ function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
   const before = arm('before', 4, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":true}}')
   const probe = arm('probe', 5, 'POST', '/2fa/remove', 200, 'fay', '{}', '{"ok":true}', 'omitted')
   const after = arm('after', 6, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":false}}')
-  return {
-    effect: 'factor_removal',
+  const round = {
+    effect: 'factor_removal' as const,
     statePath: ['user', 'mfa'],
     wrongFactorControl: wrong,
     unauthControl: unauth,
@@ -199,6 +200,7 @@ function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
     afterStateReadback: after,
     transcript: [...prior, wrong, unauth, before, probe, after],
   }
+  return withFactorlessElsewhere(round, 'code')
 }
 const sudo = (status: number, tag?: Tag) =>
   arm(
@@ -269,6 +271,7 @@ const challenged = (f: HostExchangeFact): HostExchangeFact => ({
 function hostRequest(prior: readonly StepUpArm[]) {
   const i = stepUpInput(prior)
   const f = (x: StepUpArm | null | undefined) => fact(x!, x!.seq * 10)
+  const elsewhere = challenged(f(i.guardedFactorless))
   const req = stepUpContractCustodyRequest({
     effect: 'factor_removal',
     statePath: ['user', 'mfa'],
@@ -277,7 +280,8 @@ function hostRequest(prior: readonly StepUpArm[]) {
     beforeStateReadback: f(i.beforeStateReadback),
     factorlessProbe: f(i.factorlessProbe),
     afterStateReadback: f(i.afterStateReadback),
-    transcript: i.transcript.map(f),
+    guardedFactorless: elsewhere,
+    transcript: i.transcript.map(x => (x === i.guardedFactorless ? elsewhere : f(x))),
     credentialFingerprintOf: p => (p === null ? null : `fp-${p}`),
   })
   assert.ok(req, 'factor twin attested')
@@ -290,6 +294,7 @@ describe('W2A P0-2 step_up_bypass host shaper (@kernel)', () => {
     assert.ok(req.family === 'protocol_state' && req.input.oracle === 'step_up_bypass')
     const tags = req.input.input.transcript.map(x => [x?.exchangeId, x?.stepUpFactor ?? null])
     assert.deepEqual(tags, [
+      ['guarded-factorless', 'omitted'],
       ['wrong', 'invalid'],
       ['unauth', null],
       ['before', null],
