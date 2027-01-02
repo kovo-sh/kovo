@@ -4,11 +4,10 @@
  * A tenant or object identity reaches the confirmation kernel through one of two kinds of arm:
  *   - bindable arms carry a branded id minted only here: a tenant attested by the host's persona / login custody
  *     (`host_attested`), or an object id principal_b's setup response minted on the wire (`victim_private`);
- *   - undecidable arms never bind and never compare: a worker / LLM `worker_claim`, a `public_literal` anyone could
- *     have named, or an `absent` (blank) value.
- * Relations over two handles are three-valued: any undecidable side makes the relation `undecidable`, so a blank,
- * unmarked, claimed, or public handle can never read as "same principal" or "distinct tenant". No function here mints
- * a proof token, and no claim ever selects among wire markers: the binding key of a claim is always `null`.
+ *   - undecidable arms never bind: a worker / LLM `worker_claim`, a `public_literal` anyone could have named, or an
+ *     `absent` (blank) value.
+ * No function here mints a proof token, and no claim ever selects among wire markers: the binding key of a claim is
+ * always `null`.
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import type { AttestedObjectId, AttestedTenantId } from '../../../shared/brands.ts'
@@ -32,8 +31,6 @@ export type BindableObjectHandle =
   | ObjectHandle
   | { readonly kind: 'db_planted'; readonly id: AttestedObjectId }
 
-export type HandleRelation = 'same' | 'distinct' | 'undecidable'
-
 const ABSENT = Object.freeze({ kind: 'absent' as const })
 
 /**
@@ -42,22 +39,6 @@ const ABSENT = Object.freeze({ kind: 'absent' as const })
  */
 export function foldIdentityText(raw: string | null | undefined): string | null {
   return (raw ?? '').trim().toLowerCase() || null
-}
-
-/**
- * The tenant the host resolved for an exchange (persona grant / login-capability custody), never a worker-asserted
- * value. A blank tenant is `absent`: possibly the same tenant as any other, never proven different.
- */
-export function hostTenantHandle(hostTenant: string | null | undefined): TenantHandle {
-  const text = foldIdentityText(hostTenant)
-  if (text === null) return ABSENT
-  return { kind: 'host_attested', id: text as AttestedTenantId }
-}
-
-/** `same` / `distinct` only when both tenants are host-attested; every other pairing is `undecidable`. */
-export function sameAttestedTenant(a: TenantHandle, b: TenantHandle): HandleRelation {
-  if (a.kind !== 'host_attested' || b.kind !== 'host_attested') return 'undecidable'
-  return a.id === b.id ? 'same' : 'distinct'
 }
 
 /** A fresh object id leaf principal_b's setup response minted on the wire (validated non-blank, case-folded). */
