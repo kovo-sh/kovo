@@ -279,7 +279,7 @@ export function readBacklog(file: string): BacklogItem[] {
 // Whole-file publishes (store rewrites, DAG manifests, briefs) go through the shared leaf; re-exported for callers.
 export { writeFileAtomic }
 
-/** Read-modify-write under `<file>.lock`; `fn` returning `items: null` leaves the file untouched. */
+/** Read-modify-write under `<file>.lock`. `items: null`, or a row no reader would accept, leaves the file untouched. */
 export function mutateBacklog<T>(
   file: string,
   fn: (items: BacklogItem[]) => { items: BacklogItem[] | null; result: T },
@@ -288,7 +288,12 @@ export function mutateBacklog<T>(
     file,
     () => {
       const { items, result } = fn(readBacklog(file))
-      if (items) writeFileAtomic(file, items.map(i => `${JSON.stringify(i)}\n`).join(''))
+      if (items) {
+        const text = items.map(i => `${JSON.stringify(i)}\n`).join('')
+        // A script outside tsc can hand back something that is no row: one such line stops every reader.
+        parseBacklogJsonl(text, `${file} (not written)`)
+        writeFileAtomic(file, text)
+      }
       return result
     },
     LOCK_OPTS,
