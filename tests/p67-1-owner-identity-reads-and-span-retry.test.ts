@@ -111,6 +111,10 @@ function shownOf(hits: readonly Hit[], round: readonly Hit[] = [READ]) {
   }
 }
 
+/** The reads shown as the owner's: an account that nothing ties to the record is shown apart. */
+const statedOwnersOf = ({ doc }: ReturnType<typeof shownOf>) =>
+  doc.ownerIdentity.filter(r => r.relationToProbedObject === undefined)
+
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
 describe('1. identity reads of the persona a reference of the probed record names', () => {
@@ -145,7 +149,9 @@ describe('1. identity reads of the persona a reference of the probed record name
       doc.ownerIdentity.map(r => r.references),
       [[{ name: 'user', value: '1' }]],
     )
-    assert.deepEqual(shownOf(EVERYONE, [moved]).doc.ownerIdentity, [], 'nothing before is recorded')
+    const unknown = shownOf(EVERYONE, [moved])
+    assert.deepEqual(statedOwnersOf(unknown), [], 'nothing before is recorded')
+    assert.equal(unknown.doc.ownerIdentity.length, 2, 'the two other accounts, tied to nothing')
   })
 
   test('TP: each persona a reference names is shown apart, under the name that states it', () => {
@@ -156,24 +162,27 @@ describe('1. identity reads of the persona a reference of the probed record name
     assert.equal(new Set(doc.ownerIdentity.map(r => r.party.persona)).size, 2)
   })
 
-  test('CLEAN: nothing is shown when no recorded persona is certain', () => {
-    const cases: readonly (readonly [string, readonly Hit[], Hit?])[] = [
-      ['nobody read its own record', []],
-      ['only others did', [me(ACTOR), me(PEER)]],
-      ['the record states no reference', EVERYONE, ownedBy({})],
-      ['an unrecorded owner', EVERYONE, ownedBy({ user: { id: 9 } })],
-      ['the actor owns it', EVERYONE, ownedBy({ user: { id: 2 } })],
-      ['one answer for everyone', [ACTOR, OWNER].map(who => ({ ...me(OWNER), who }))],
-      ['two personas state the id', [me(OWNER), me(ACTOR), me(PEER, { id: 1 })]],
-      ['a listing', [{ ...me(OWNER), body: [me(OWNER).body] }]],
+  test('CLEAN: nobody is shown as the owner when no recorded persona is certain', () => {
+    // Beside each case: how many other accounts are shown instead, tied to nothing.
+    const cases: readonly (readonly [string, number, readonly Hit[], Hit?])[] = [
+      ['nobody read its own record', 0, []],
+      ['only others did', 1, [me(ACTOR), me(PEER)]],
+      ['the record states no reference', 2, EVERYONE, ownedBy({})],
+      ['an unrecorded owner', 2, EVERYONE, ownedBy({ user: { id: 9 } })],
+      ['the actor owns it', 2, EVERYONE, ownedBy({ user: { id: 2 } })],
+      ['one answer for everyone', 0, [ACTOR, OWNER].map(who => ({ ...me(OWNER), who }))],
+      ['two personas state the id', 2, [me(OWNER), me(ACTOR), me(PEER, { id: 1 })]],
+      ['a listing', 0, [{ ...me(OWNER), body: [me(OWNER).body] }]],
     ]
-    for (const [name, hits, probe] of cases) {
+    for (const [name, others, hits, probe] of cases) {
       // The peer reads another route where two personas state one id, so neither record is a shared answer.
       const read = hits.map(h =>
         h.who === PEER && hits.length === 3 ? { ...h, path: '/session' } : h,
       )
-      const { doc, text } = shownOf(read, probe === undefined ? undefined : [probe])
-      assert.deepEqual(doc.ownerIdentity, [], name)
+      const shown = shownOf(read, probe === undefined ? undefined : [probe])
+      const { doc, text } = shown
+      assert.deepEqual(statedOwnersOf(shown), [], name)
+      assert.equal(doc.ownerIdentity.length, others, name)
       assert.ok(!text.includes('owner identity reads'), name)
     }
   })

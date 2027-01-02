@@ -290,7 +290,11 @@ describe('actor identity reads', () => {
     const files = priorExchangeBodiesOf(doc)
     const shown = `${text}\n${JSON.stringify(span)}\n${files.map(f => f.text).join('\n')}`
     assert.ok(shown.includes(`${ACTOR}-tier`), 'the raw application bytes are shown')
-    assert.ok(!shown.includes(`${OWNER}-tier`), "another persona's answer is not")
+    assert.ok(!JSON.stringify(doc.actorIdentity).includes(`${OWNER}-tier`), 'only its own')
+    const [other, ...rest] = doc.ownerIdentity
+    assert.ok(other !== undefined && rest.length === 0)
+    assert.match(JSON.stringify(other.response), new RegExp(`${OWNER}-tier`))
+    assert.equal(other.relationToProbedObject, 'none_recorded', "another persona's is set apart")
     for (const withheld of ['short-key-value', SECRET, 'configured-rank-9', 'withheld', 'tenant-a'])
       assert.ok(!shown.includes(withheld), withheld)
     const { response: _raw, ...harness } = read
@@ -344,11 +348,15 @@ describe('actor identity reads', () => {
     assert.equal(pick('f3', on('f2')), 'f2')
   })
 
-  test('its acquittal key moves with the answer and with nothing else', () => {
+  test('its acquittal keys move with an answer shown and with nothing else', () => {
     const keysOf = (...hits: readonly Hit[]) => shownOf(hits).keys
     const base = keysOf(profile(ACTOR), profile(OWNER))
-    assert.equal(base.length, 1)
-    assert.deepEqual(keysOf(profile(OWNER, { x: 1 }), profile(ACTOR), profile(ACTOR)), base)
+    assert.equal(base.length, 2, 'the actor own one, and the other account beside it')
+    assert.deepEqual(keysOf(profile(OWNER), profile(ACTOR), profile(ACTOR)), base)
+    const [own, other] = base
+    const [sameOwn, changed] = keysOf(profile(OWNER, { x: 1 }), profile(ACTOR))
+    assert.equal(sameOwn, own, 'the answer of another account never moves the actor own key')
+    assert.notEqual(changed, other)
     assert.notDeepEqual(keysOf(profile(ACTOR, { tier: 'raised' }), profile(OWNER)), base)
   })
 
@@ -395,7 +403,11 @@ describe('a run closed for real', () => {
     assert.equal(await closed(1), 1)
     assert.match(briefs[0]!.caseFile, /actor identity reads \(/)
     assert.match(briefs[0]!.caseFile, /GET \/api\/me status=200/)
-    assert.ok(briefs[0]!.caseFile.includes('basic') && !briefs[0]!.caseFile.includes('"full'))
+    const [actorPart, otherPart, ...rest] = briefs[0]!.caseFile.split(
+      'other account identity reads (',
+    )
+    assert.ok(actorPart!.includes('basic') && !actorPart!.includes('full\\"'))
+    assert.ok(otherPart!.includes('full\\"') && !otherPart!.includes('basic') && rest.length === 0)
     assert.equal(await closed(0), 0, 'unchanged evidence is never argued again')
     s.record([{ ...me('member_a', 'x'), path: '/api/session' }])
     assert.equal(await closed(2), 1, 'a new identity read is new evidence')
