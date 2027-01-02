@@ -3,11 +3,13 @@
  *  - `scripts/check-tp-scenarios.ts`: demoting / unlinking / dropping a base-`active` scenario fails without a
  *    `Verdict-flip:` trailer, passes once committed with one, and an unresolvable `--base` fails closed (exit 2);
  *  - `scripts/check-zero-contention-registries.ts` composes that gate: clean summary line, and a mutant tree fails with
- *    both the vocabulary (`R2`) and floor (`R4`) codes without ever echoing the mutant value.
+ *    both the vocabulary (`R2`) and floor (`R4`) codes without ever echoing the mutant value; its tree scan reports a
+ *    violation from the per-file findings cache too, and never serves a file whose imported constant changed.
  * Both CLIs run in-process (`runCliInProcess`); the base repo is one cached `git fast-import` history
  * (`fastImportRepo`), so this file starts no subprocess of its own.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +19,7 @@ import { main as registries } from '../scripts/check-zero-contention-registries.
 import { bodyHash16, serializeCanonical, type TpScenario } from '../scripts/lib/tp-scenario.ts'
 import { fastImportRepo, fixtureCommit } from './helpers/git-fixture-template.ts'
 import { runCliInProcess, type CliMain } from './helpers/run-cli-in-process.ts'
+import { cacheDelta } from './helpers/static-check-cache-delta.ts'
 
 const DIR = 'tests/parity/tp-scenarios'
 const SUBSTRATES = 'tests/helpers/quirk-kit/substrates'
@@ -151,5 +154,47 @@ describe('TP scenario active floor', () => {
       /FAIL \[R2:not_in_vocabulary\] tests\/parity\/tp-scenarios\/0123456789abcdef\.json at \$\.pk/,
     )
     assert.match(mutant.out, /FAIL \[R4:active_floor_regression\]/)
+  })
+
+  it('check-zero-contention-registries reports a cached violation, and re-judges a file whose imported constant changed', async t => {
+    const root = fixture(t)
+    const dir = 'src/server/verify/coding-prove'
+    mkdirSync(join(root, dir), { recursive: true })
+    const put = (name: string, text: string): void =>
+      writeFileSync(join(root, dir, name), `${text}// ${randomUUID()}\n`)
+    const kinds = (a: string, b: string): void =>
+      put('kinds.ts', `export const A = '${a}'\nexport const B = '${b}'\n`)
+    put(
+      'oracle-spec-compile.ts',
+      "export const SETTLEMENT_KINDS = ['tenancy', 'terminal'] as const\n",
+    )
+    const hub = (b: string): void =>
+      put(
+        'hub.ts',
+        `import { A, B } from './kinds.ts'\nexport function f(kind: string): number {\n  switch (kind) {\n` +
+          `    case A:\n      return 1\n    case ${b}:\n      return 2\n    default:\n      return 0\n  }\n}\n`,
+      )
+    const check = () => cacheDelta(() => run(registries, ['--root', root, '--base', 'main']))
+    const violation = `FAIL switch_case_arms:${dir}/hub.ts 2/0`
+
+    kinds('tenancy', 'terminal')
+    hub('B')
+    const first = await check()
+    assert.ok(first.misses > 0)
+    assert.ok(first.result.out.includes(violation), first.result.out)
+    const second = await check()
+    assert.equal(second.misses, 0)
+    assert.ok(second.hits > 0)
+    assert.deepEqual(second.result, first.result)
+
+    kinds('red', 'blue')
+    assert.ok(!(await check()).result.out.includes(violation))
+    kinds('tenancy', 'terminal')
+    assert.ok((await check()).result.out.includes(violation))
+
+    hub("'other'")
+    const edited = await check()
+    assert.ok(edited.hits > 0 && edited.misses > 0)
+    assert.ok(!edited.result.out.includes(violation))
   })
 })

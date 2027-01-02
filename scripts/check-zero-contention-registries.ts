@@ -46,7 +46,6 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import ts from 'typescript-v6'
 import { checkTpScenarios } from './check-tp-scenarios.ts'
 import {
   ceilingDiffOk,
@@ -55,6 +54,8 @@ import {
   ROUTE_BRANCH_DEBT,
 } from './lib/zero-contention-ceilings.mts'
 import {
+  countLiteralEntries,
+  type CountOutcome,
   implicitBranchCeiling,
   ROUTE_BRANCH_KINDS,
   scanZeroContentionTree,
@@ -191,7 +192,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: 'scripts/static-invariants/static-check-findings-cache.mts',
     kind: 'array_literal_elements',
     anchor: 'FINDINGS_CACHE_DEBT',
-    ceiling: 29,
+    ceiling: 25,
     remediation:
       'route the per-file scan through the findings cache (StaticCheckContext.findings) instead of pinning new debt',
   },
@@ -251,99 +252,6 @@ type RegistryReport =
       readonly error: string
     }
 
-type CountOutcome =
-  | { readonly kind: 'counted'; readonly count: number }
-  | { readonly kind: 'uncountable'; readonly error: string }
-
-function findNode<T extends ts.Node>(sf: ts.SourceFile, match: (n: ts.Node) => n is T): T[] {
-  const out: T[] = []
-  const visit = (n: ts.Node): void => {
-    if (match(n)) out.push(n)
-    n.forEachChild(visit)
-  }
-  sf.forEachChild(visit)
-  return out
-}
-
-/** `...Object.fromEntries([ 'a', 'b' ].map(...))` → 2; any other spread shape is uncountable. */
-function fromEntriesSpreadIds(spread: ts.SpreadAssignment): number | null {
-  const call = spread.expression
-  if (!ts.isCallExpression(call) || call.arguments.length !== 1) return null
-  if (
-    !ts.isPropertyAccessExpression(call.expression) ||
-    call.expression.getText() !== 'Object.fromEntries'
-  )
-    return null
-  const mapped = call.arguments[0]!
-  if (!ts.isCallExpression(mapped) || !ts.isPropertyAccessExpression(mapped.expression)) return null
-  if (
-    mapped.expression.name.text !== 'map' ||
-    !ts.isArrayLiteralExpression(mapped.expression.expression)
-  )
-    return null
-  const ids = mapped.expression.expression.elements
-  return ids.every(e => ts.isStringLiteralLike(e)) ? ids.length : null
-}
-
-function countObjectLiteralEntries(sf: ts.SourceFile, name: string): CountOutcome {
-  const decls = findNode(sf, ts.isVariableDeclaration).filter(
-    d => ts.isIdentifier(d.name) && d.name.text === name,
-  )
-  if (decls.length !== 1)
-    return {
-      kind: 'uncountable',
-      error: `expected exactly one \`${name}\` declaration, found ${decls.length}`,
-    }
-  const init = decls[0]!.initializer
-  if (!init || !ts.isObjectLiteralExpression(init))
-    return { kind: 'uncountable', error: `\`${name}\` is not initialized by an object literal` }
-  let count = 0
-  for (const prop of init.properties) {
-    if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) count += 1
-    else if (ts.isSpreadAssignment(prop)) {
-      const ids = fromEntriesSpreadIds(prop)
-      if (ids === null) {
-        const { line } = sf.getLineAndCharacterOfPosition(prop.getStart(sf))
-        return {
-          kind: 'uncountable',
-          error: `line ${line + 1}: spread entry is not \`...Object.fromEntries([<string ids>].map(...))\``,
-        }
-      }
-      count += ids
-    } else {
-      const { line } = sf.getLineAndCharacterOfPosition(prop.getStart(sf))
-      return {
-        kind: 'uncountable',
-        error: `line ${line + 1}: unsupported \`${name}\` member kind ${ts.SyntaxKind[prop.kind]}`,
-      }
-    }
-  }
-  return { kind: 'counted', count }
-}
-
-function countArrayLiteralElements(sf: ts.SourceFile, name: string): CountOutcome {
-  const decls = findNode(sf, ts.isVariableDeclaration).filter(
-    d => ts.isIdentifier(d.name) && d.name.text === name,
-  )
-  if (decls.length !== 1)
-    return {
-      kind: 'uncountable',
-      error: `expected exactly one \`${name}\` declaration, found ${decls.length}`,
-    }
-  const init = decls[0]!.initializer
-  if (!init || !ts.isArrayLiteralExpression(init))
-    return { kind: 'uncountable', error: `\`${name}\` is not initialized by an array literal` }
-  const spread = init.elements.find(e => ts.isSpreadElement(e) || ts.isOmittedExpression(e))
-  if (spread) {
-    const { line } = sf.getLineAndCharacterOfPosition(spread.getStart(sf))
-    return {
-      kind: 'uncountable',
-      error: `line ${line + 1}: \`${name}\` element is a spread or hole`,
-    }
-  }
-  return { kind: 'counted', count: init.elements.length }
-}
-
 /** Route-identity branch specs: every `ROUTE_BRANCH_DEBT` tuple at its frozen ceiling. */
 function routeBranchSpecs(): RegistrySpec[] {
   return ROUTE_BRANCH_DEBT.map(([file, kind, ceiling]) => ({
@@ -377,12 +285,10 @@ function countRegistry(root: string, spec: RegistrySpec, scan: TreeScan): CountO
       error: `cannot read ${spec.file}: ${err instanceof Error ? err.message : String(err)}`,
     }
   }
-  const sf = ts.createSourceFile(spec.file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   switch (spec.kind) {
     case 'object_literal_entries':
-      return countObjectLiteralEntries(sf, spec.anchor)
     case 'array_literal_elements':
-      return countArrayLiteralElements(sf, spec.anchor)
+      return countLiteralEntries(spec.kind, spec.anchor, spec.file, text)
     default: {
       const never: never = spec.kind
       throw new Error(`unhandled registry kind ${String(never)}`)
