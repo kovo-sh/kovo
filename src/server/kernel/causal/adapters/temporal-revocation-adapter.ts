@@ -953,8 +953,11 @@ function scopeGate(
         return revocationMiss(
           deniedOnWire(p, login) ? 'fresh_login_denied' : 'sibling_grant_unserved',
         )
-      // FP-22: G1's request only observes; one that writes, or hands G0 out again, may itself have restored G0.
-      if (!decodedRead(p, login) || mayReissue(p, login, e.postRevokeReplay))
+      // FP-22: G1's request only observes; one that writes, or hands G0 out again, may itself have restored G0. A part
+      // of G0 replayed alone is the grant: a cookie beside it that every visitor is sent (`theme=dark`) is no G0.
+      const c = e.credentialAblation
+      const g0 = c.kind === 'isolated_subset' ? c.replaySubset : e.postRevokeReplay
+      if (!decodedRead(p, login) || mayReissue(p, login, g0))
         return revocationMiss('sibling_grant_unserved')
       return obligationGate(
         p,

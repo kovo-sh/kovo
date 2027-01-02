@@ -34,6 +34,7 @@ import {
   read,
   readRound,
   subset,
+  subsetHops,
   write,
   writeRound,
 } from './helpers/temporal-ablation-round.ts'
@@ -176,6 +177,24 @@ describe('FP-22: a re-login cited as loginRepeat only observes', () => {
   test('TP: a rolling session re-sends its own unchanged cookie on that read', () => {
     const rolling = g1({ setCookie: 'sid=alice-again-sid; Path=/; HttpOnly; Max-Age=3600' })
     assert.equal(settle(rolling), 'confirmed')
+  })
+})
+
+describe('FP-22: a new login read beside a session cookie replayed alone', () => {
+  const settle = (setCookie: string): string => {
+    const [before, after] = subsetHops(['sid'])
+    const login = read('login', ME, 200, ['sid'], { who: 'alice-again', setCookie })
+    const hops = revokeSets(readRound(JAR, [...after, login], before), CLEARED)
+    return verdict({
+      ...ablationRequest(hops, subset()),
+      revocationScope: { kind: 'credential_revoke', revocation: 'logout', loginRepeat: 'login' },
+    })
+  }
+  test('TP: it sends a cookie of the old jar the replay never needed', () => {
+    assert.equal(settle('csrftoken=alice-csrftoken; Path=/'), 'confirmed')
+  })
+  test('FP: it hands out the session cookie that was replayed', () => {
+    assert.equal(settle('sid=alice-sid; Path=/'), 'sibling_grant_unserved')
   })
 })
 
