@@ -10,7 +10,7 @@ import type { LicenseOptions, LicenseState } from '../../license.ts'
 import { DEFAULT_GITHUB_API_BASE_URL, GITHUB_VCS_PROVIDER } from '../../remediation/index.ts'
 import type { PollGithubDeviceFlowResult, VcsProvider } from '../../remediation/index.ts'
 import { githubEndpoint } from '../../remediation/github-endpoints.ts'
-import type { GithubIdentity, WorkspaceRole } from '../../storage/repos/team-auth.ts'
+import type { GithubIdentity, TeamMember, WorkspaceRole } from '../../storage/repos/team-auth.ts'
 import type { AppendTenantAuditLogInput } from '../../storage/store-session-types.ts'
 import type { Store } from '../../store.ts'
 import { createActionContext, currentRequestScope } from '../action-context.ts'
@@ -81,6 +81,19 @@ function actorName(actor: RequestActor): string {
 
 function audit(store: Store, actor: RequestActor, entry: AuditEntry): void {
   store.appendTenantAuditLog({ tenantId: TENANT, actor: actorName(actor), ...entry })
+}
+
+/**
+ * A member, by Kovo user id. Older `team.sign_in` rows hold the GitHub number under this kind; they stay, because the
+ * hash chain covers them.
+ */
+function userResource(member: TeamMember) {
+  return { resourceKind: 'user', resourceId: member.userId }
+}
+
+/** A GitHub account that is not a member, by GitHub's number. */
+function githubAccountResource(identity: GithubIdentity) {
+  return { resourceKind: 'github_account', resourceId: String(identity.githubUserId) }
 }
 
 function cookieValue(header: string | undefined, name: string): string | null {
@@ -337,20 +350,15 @@ function completeSignIn(
   now: number,
   startSession: (token: string) => void,
 ): PollGithubDeviceFlowResult {
-  const { githubLogin, githubUserId } = identity
-  const entry = {
-    tenantId: TENANT,
-    actor: githubLogin,
-    action: 'team.sign_in',
-    resourceKind: 'user',
-    resourceId: String(githubUserId),
-  }
+  const { githubLogin } = identity
+  const entry = { tenantId: TENANT, actor: githubLogin, action: 'team.sign_in' }
   const token = store.transaction(
     () => {
       const result = store.teamAuth.signIn(identity, now)
       if (result.kind === 'not_invited') {
         store.appendTenantAuditLog({
           ...entry,
+          ...githubAccountResource(identity),
           outcome: 'denied',
           detail: { reason: 'not_invited' },
         })
@@ -359,6 +367,7 @@ function completeSignIn(
       const { via, member } = result
       store.appendTenantAuditLog({
         ...entry,
+        ...userResource(member),
         outcome: 'allowed',
         detail: { via, role: member.role },
       })
@@ -527,8 +536,7 @@ function signOut({ store }: ActionContext) {
   if (actor.kind === 'member') {
     audit(db, actor, {
       action: 'team.sign_out',
-      resourceKind: 'user',
-      resourceId: actor.member.userId,
+      ...userResource(actor.member),
       outcome: 'allowed',
     })
   }
