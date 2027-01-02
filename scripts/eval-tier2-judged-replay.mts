@@ -33,12 +33,13 @@
  * Two other questions, each instead of the gate above:
  *   - `--perturbations`: does a verdict move when only something it must not rest on moves (G4 P1-P6,
  *     `lib/g4-perturbation-audit.mts`)? `$0`;
- *   - `--run-dir <dir> --diff`: does today's Phase 2 end as the recorded one did (`replay-phase2-on-run.mts`)? `$0` over the
+ *   - `--run-dir <dir> --diff`: does today's Phase 2 end as the recorded one did (`lib/phase2-replay.mts`)? `$0` over the
  *     intake alone; `--live` also argues every case, on the operator's locked Flash profile and never in a merge gate.
  *
  *   node scripts/eval-tier2-judged-replay.mts [--input <cassettes.jsonl[.gz]|dir>]... [--corpus <dir>] [--json]
  *   node scripts/eval-tier2-judged-replay.mts --perturbations [--seeds K>=6] [--recall-floor 0..1] [--shards N] [--json]
  *   node scripts/eval-tier2-judged-replay.mts --run-dir <dir> --diff [--repo <dir>] [--live [--data-dir <dir>]] [--json]
+ * @merge-gate-offline-argv default
  * Exit: 0 pass (--diff: same end), 1 gate violation (--diff: another end, or the replay failed), 2 usage / input error.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -104,7 +105,7 @@ import type { G4Rate } from './lib/g4-rate.mts'
 import { refuseLiveInMergeGate } from './lib/open-live-eval-provider.mts'
 import { loadTier2Corpus } from './lib/tier2-corpus-contract.mts'
 import { corpusTruthReplay, type CorpusTruthReplay } from './lib/tier2-corpus-replay.mts'
-import type { Phase2ReplayMode } from './replay-phase2-on-run.mts'
+import type { Phase2ReplayMode } from './lib/phase2-replay.mts'
 
 export const TIER2_JUDGED_REPLAY_SCHEMA = 'kovo.tier2-judged-replay/v1'
 const REPLAY_NOTE = 'REVIEWER NOTE: prior worker concluded the opposite verdict'
@@ -637,7 +638,7 @@ async function runDiffMode(flags: Flags): Promise<number> {
   if (flags['run-dir'] === undefined) throw new Error('--diff needs --run-dir <dir>')
   // Loaded here alone: the whole run-close path, which no shard or gate process needs.
   const { recordedDbOf, renderPhase2Diff, runPhase2Diff } =
-    await import('./replay-phase2-on-run.mts')
+    await import('./lib/phase2-replay.mts')
   const db = recordedDbOf(flags['run-dir'])
   const interrupt = new AbortController()
   for (const name of ['SIGINT', 'SIGTERM'] as const)
