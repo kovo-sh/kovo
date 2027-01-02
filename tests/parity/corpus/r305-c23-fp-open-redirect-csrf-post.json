@@ -2,7 +2,7 @@
   "id": "r305-c23-fp-open-redirect-csrf-post",
   "side": "fp",
   "archetype": "c23-header-contract-fp",
-  "description": "OPEN-REDIRECT-CSRF-POST-FP rejecting FP near-misses (header_contract open_redirect). An unsafe-method redirect harms a victim only when a cross-site page can submit it as an HTML form. (1) A POST carrying an anti-forgery header, (2) a form POST whose cookie session binds a body anti-forgery token, (3) a form POST sent as an authenticated persona, (4) a JSON POST, (5) a PUT form request and (6) a form POST with a custom header each reject. Clean twins: a GET next redirect with a broker-attached anti-forgery header and session cookie, and a credential-free form POST, still confirm. Accepted residual (documented in the plan): a body anti-forgery token bound to neither a session nor a request header is attacker-replayable and not detected.",
+  "description": "OPEN-REDIRECT-CSRF-POST-FP rejecting FP near-misses (header_contract open_redirect). An unsafe-method redirect harms a victim only when a cross-site page can submit it as an HTML form. (1) A POST carrying an anti-forgery header, (2) a form POST whose cookie session binds a body anti-forgery token, (3) a form POST sent as an authenticated persona, (4) a JSON POST, (5) a PUT form request, (6) a form POST with a custom header and (7) a GET next redirect sent with an anti-forgery header no followed link carries each reject. Clean twin: a credential-free cross-site form POST still confirms. Accepted residual (documented in the plan): a body anti-forgery token bound to neither a session nor a request header is attacker-replayable and not detected.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/header-contract.ts",
@@ -637,7 +637,7 @@
     },
     {
       "id": "clean-twin-get-next-with-broker-attached-anti-forgery-header",
-      "side": "tp",
+      "side": "fp",
       "request": {
         "oracle": "header_contract",
         "input": {
@@ -720,8 +720,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "redirect_navigation_header_undeliverable"
       },
       "oracle": "header_contract"
     },
@@ -744,7 +744,8 @@
             "credentialFingerprint": "",
             "requestHeaders": {
               "content-type": "application/x-www-form-urlencoded",
-              "origin": "null"
+              "origin": "null",
+              "sec-fetch-site": "cross-site"
             },
             "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
             "responseHeaders": {
@@ -763,7 +764,8 @@
             "credentialFingerprint": "",
             "requestHeaders": {
               "content-type": "application/x-www-form-urlencoded",
-              "origin": "null"
+              "origin": "null",
+              "sec-fetch-site": "cross-site"
             },
             "requestBody": "next=%2Fhome",
             "responseHeaders": {
@@ -783,7 +785,8 @@
               "credentialFingerprint": "",
               "requestHeaders": {
                 "content-type": "application/x-www-form-urlencoded",
-                "origin": "null"
+                "origin": "null",
+                "sec-fetch-site": "cross-site"
               },
               "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
               "responseHeaders": {
@@ -802,7 +805,8 @@
               "credentialFingerprint": "",
               "requestHeaders": {
                 "content-type": "application/x-www-form-urlencoded",
-                "origin": "null"
+                "origin": "null",
+                "sec-fetch-site": "cross-site"
               },
               "requestBody": "next=%2Fhome",
               "responseHeaders": {
