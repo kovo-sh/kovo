@@ -63,12 +63,4 @@ describe('local-lab default approvals honour hopCustody', () => {
       'shared_recon_destructive_refused',
     )
   })
-
-  test('tier 2: a route the operator allowlisted is the operator decision, not the default', () => {
-    const sandboxWriteAllowlist = [
-      { origin: ORIGIN, pathPattern: DESTRUCTIVE },
-    ] as unknown as NonNullable<AdmissionGrant['sandboxWriteAllowlist']>
-    const decision = post(DESTRUCTIVE, 'shared_explore', { tier: 2, sandboxWriteAllowlist })
-    assert.equal(decision.reasonCode, 'allowed_sandbox_allowlist')
-  })
 })

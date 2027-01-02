@@ -151,7 +151,6 @@ export function buildV9Grant(
     // live, so routes a mid-run `kovo lab boot` re-registers (a new gate address or CA) apply to the next visit.
     get labVendorRoutes(): LabVendorRoutes { return projectLabVendorRoutes(host.storage, project.id) },
     get labGateway(): LabGateway { return projectLabGateway(host.storage, project.id) },
-    ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
     scopePolicy: host.storage.scopePolicy(run),
     mintCanary: (purpose, origin) => { const m = host.canaryBroker.mintCanary(run.id, purpose, origin, { storage: host.storage, assignmentId }); return { httpUrl: m.httpUrl, url: m.url } },

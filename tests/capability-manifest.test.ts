@@ -181,7 +181,6 @@ async function emitBackendSnapshot(
       requestId: randomUUID(),
       name: `Manifest ${profile}`,
       seeds: [origin],
-      sandboxWriteAllowlist: [{ origin, method: 'POST', pathPattern: '/api/safe/*' }],
     })
     const { id: runId } = storage.createRun({
       requestId: randomUUID(),
@@ -216,7 +215,6 @@ async function emitBackendSnapshot(
       'getMaxRpsPerOrigin',
       'isStateChangeApproved',
       'mintCanary',
-      'sandboxWriteAllowlist',
       'scopePolicy',
     ].filter(key => grantRecord[key] !== undefined && grantRecord[key] !== null).sort()
 
