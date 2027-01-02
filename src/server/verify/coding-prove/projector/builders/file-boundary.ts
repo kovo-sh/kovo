@@ -50,7 +50,11 @@ import {
   type KernelWitnessedVerdict,
 } from '../../../../kernel/index.ts'
 import type { PreparedSettlementContext, TranscriptRound } from '../../oracle-module-contract.ts'
-import { type DropListing, singleArmSplitOf, stageSplitOf } from '../../prove-file-boundary-staged.ts'
+import {
+  type DropListing,
+  singleArmSplitOf,
+  stageSplitOf,
+} from '../../prove-file-boundary-staged.ts'
 import type { VfsReadArm, VfsReadRun, VfsReadSources } from '../../prove-file-boundary-vfs.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
