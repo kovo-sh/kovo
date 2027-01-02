@@ -5,6 +5,7 @@
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import { inertText } from './inert-line-text.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 
 export interface PolicySealFact {
@@ -38,10 +39,10 @@ const sealsText = (seals: readonly PolicySealFact[]): string => {
 export const sealedCells = (seals: readonly PolicySealFact[]): string[] =>
   seals.length === 0 ? [] : [`sealed=${sealsText(seals)}`]
 
-/** The board line of a seal, its number left out. */
+/** The board line of a seal, its number left out; the operation is target text, so it is spelled inert. */
 export function policySealedLine(seal: PolicySealFact): string {
   const { origin, operationKey, workerId } = seal
-  const on = anchoredRouteOf({ origin, route: operationKey })
+  const on = inertText(anchoredRouteOf({ origin, route: operationKey }) ?? operationKey, ' ')
   return `policy_sealed access control on ${on} by ${workerId}: ${sealsText([seal])}`
 }
 
