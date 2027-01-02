@@ -19,13 +19,7 @@ import {
 import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.ts'
 
 /** One arm of a seed: `client` is the address before the fixed tail, `remaining` what is left of its quota. */
-const armOf = (
-  egressIp: string,
-  id: string,
-  order: number,
-  client: string,
-  remaining: number,
-) => ({
+const armOf = (egressIp: string, id: string, order: number, client: string, remaining: number) => ({
   signedExchangeId: id,
   origin: 'https://app.example.test',
   method: 'GET',

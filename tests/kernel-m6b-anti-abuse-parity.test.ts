@@ -95,9 +95,13 @@ describe('Anti-Abuse Parity Oracle (v11 Move 6b, @kernel)', () => {
 
   it('FP negative control: a confirming anti-abuse burst is never relabeled as an XFF rate-limit bypass', () => {
     const tpBurst = makeBaselineInput(15)
-    assert.equal(evaluateAntiAbuseParity(tpBurst).confirmed, true)
     assertXffCaseUnconfirmable({ antiAbuseParity: tpBurst })
     assertXffCaseUnconfirmable({ baseline: [], antiAbuseParity: tpBurst })
+  })
+
+  it('TP twin: the same anti-abuse burst confirms through its own facade', () => {
+    const res = evaluateAntiAbuseParityViaIndex(makeBaselineInput(15))
+    assert.equal(res.confirmed, true, res.reason)
   })
 
   it('TP #1: confirms 15+ distinct invalid guesses (401) + post-burst succeeding valid control (200)', () => {

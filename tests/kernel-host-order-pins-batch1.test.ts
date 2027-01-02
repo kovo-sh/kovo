@@ -195,12 +195,7 @@ describe('the conservation window gives an equal untimed stamp no order', () => 
 // --- 3. xff_ratelimit_bypass sequence --------------------------------------------------------------------------------
 
 const NOW_MS = Date.UTC(2026, 5, 1, 12, 0, 0)
-const xffEx = (
-  id: string,
-  sent: number,
-  remaining: number,
-  o: Record<string, unknown> = {},
-) => ({
+const xffEx = (id: string, sent: number, remaining: number, o: Record<string, unknown> = {}) => ({
   hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
   origin: 'https://api.example.test',
   method: 'POST',
@@ -219,9 +214,7 @@ const spoof = { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.1
 const span = (sent: number, done: number) => ({ startedAt: NOW_MS + sent, endedAt: NOW_MS + done })
 
 /** baseline 99/98/97, spoofed 99, follow-up 98, control 96; `spans` (by role) layers host spans over the send stamps. */
-function xffInput(
-  spans: Partial<Record<'b1' | 'b2' | 'b3' | 's1' | 's2' | 'c1', Span>> = {},
-){
+function xffInput(spans: Partial<Record<'b1' | 'b2' | 'b3' | 's1' | 's2' | 'c1', Span>> = {}) {
   return {
     baseline: [
       xffEx('b1', 0, 99, spans.b1),

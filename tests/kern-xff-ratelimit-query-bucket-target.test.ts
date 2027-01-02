@@ -10,13 +10,7 @@ import { assertXffCaseUnconfirmable } from './helpers/unregistered-xff-pointer.t
 const T0 = Date.UTC(2026, 5, 1, 12, 0, 0)
 const XFF = { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.100.42' }
 
-function exchange(
-  id: string,
-  ts: number,
-  path: string,
-  remaining: number,
-  spoof = false,
-) {
+function exchange(id: string, ts: number, path: string, remaining: number, spoof = false) {
   return {
     hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
     ts,
@@ -33,11 +27,7 @@ function exchange(
   }
 }
 
-function sequence(
-  baselinePath: string,
-  spoofPath: string,
-  controlPath: string,
-) {
+function sequence(baselinePath: string, spoofPath: string, controlPath: string) {
   return {
     baseline: [
       exchange('qb-b1', T0, baselinePath, 9),

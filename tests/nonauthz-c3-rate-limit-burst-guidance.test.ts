@@ -138,7 +138,11 @@ describe('an attested 429 burst never confirms and goes to policy review', () =>
     ['a held burst', [PASS, PASS, THROTTLED, THROTTLED], 'leftmost_hop'],
     ['a held burst, socket-keyed clean twin', [PASS, PASS, THROTTLED, THROTTLED], 'socket'],
     ['a throttle that let a later baseline through', [PASS, PASS, THROTTLED, PASS], 'leftmost_hop'],
-    ['a bucket already drained at the first baseline', [BARE_429, BARE_429, BARE_429], 'leftmost_hop'],
+    [
+      'a bucket already drained at the first baseline',
+      [BARE_429, BARE_429, BARE_429],
+      'leftmost_hop',
+    ],
   ] as const)
     it(name, async t => {
       const res = await settle(t, scripted(script, keying), script.length)

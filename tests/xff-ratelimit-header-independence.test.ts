@@ -14,13 +14,7 @@ interface Arm {
   readonly headers: Record<string, string>
 }
 
-function exchange(
-  id: string,
-  ts: number,
-  status: number,
-  remaining: number,
-  arm: Arm,
-) {
+function exchange(id: string, ts: number, status: number, remaining: number, arm: Arm) {
   return {
     hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
     ts,
@@ -68,5 +62,6 @@ describe('rate-limit header rotation has no Tier-1 evaluator, whatever the heade
     it(name, () =>
       assertXffCaseUnconfirmable(
         trace({ headers: { [name]: fixed } }, { headers: { [name]: rotated } }),
-      ))
+      ),
+    )
 })

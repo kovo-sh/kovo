@@ -38,9 +38,7 @@ const ROLE_ARITY = {
 } as const satisfies Record<'baseline' | (typeof SINGLE_ROLES)[number], RoleArity>
 
 type HostFactLog = Extract<ProveHostCore['evidence'], { kind: 'recorded' }>['factLog']
-type ArmBinding =
-  | { readonly kind: 'bound' }
-  | { readonly kind: 'unattested'; readonly why: string }
+type ArmBinding = { readonly kind: 'bound' } | { readonly kind: 'unattested'; readonly why: string }
 
 /**
  * Whether the broker's projected wire-auth custody attests an arm with no principal fingerprint as anonymous: a wire with
