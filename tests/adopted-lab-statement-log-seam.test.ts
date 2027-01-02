@@ -101,7 +101,8 @@ async function adoptedLab(t: TestContext) {
     if (args[0] === 'run' && script >= 0) {
       // Run the tap's own program on loopback ports, its container path mapped back to the host folder.
       const mount = args.find(arg => arg.includes(',target=/kovo-proxy')) ?? ''
-      const sensorDir = /source=([^,]+)/.exec(mount)?.[1] ?? assert.fail(`no sensor mount: ${mount}`)
+      const sensorDir =
+        /source=([^,]+)/.exec(mount)?.[1] ?? assert.fail(`no sensor mount: ${mount}`)
       const sock = (args[script + 4] ?? '').replace('/kovo-proxy', sensorDir)
       const argv = [String(tapPort), '127.0.0.1', String(dbPort), sock]
       spawnDisposable(t, process.execPath, ['-e', LAB_DB_TAP_SCRIPT, ...argv], {
