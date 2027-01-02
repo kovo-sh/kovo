@@ -632,7 +632,7 @@ export function labFolder(ctx, home, project) {
  * Stop every running lab of this Kovo (`kovo down`), and note that they have to come back. None waits for its turn any more.
  * @param {Clock} ctx @param {Engine} engine @param {string} home
  * @param {boolean} ownEngine nobody else has labs in this Docker; else only a lab this Kovo has written down is its own, or is starting
- * @returns {Promise<{ kind: 'done', labs: StoppedLab[], unsure: string | null } | { kind: 'failed', reason: string }>}
+ * @returns {Promise<({ kind: 'done', labs: StoppedLab[] } | { kind: 'failed', reason: string }) & { unsure: string | null }>}
  *   `unsure`: why the job that starts labs in turn got no signal
  */
 export async function stopRunningLabs(ctx, engine, home, ownEngine) {
@@ -640,7 +640,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
   let { unsure } = first
   const waited = new Set(first.repos)
   const running = await findLabs(ctx, engine, home, 'running')
-  if (running.kind === 'failed') return running
+  if (running.kind === 'failed') return { ...running, unsure }
   /** @type {StoppedLab[]} */
   const labs = []
   const stuck = new Set()

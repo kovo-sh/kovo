@@ -614,7 +614,7 @@ const unsureText = (name, { pid, progress }) =>
  *   | { kind: 'outlived', record: RunningRecord, unsure: string | null }>} `unsure`: why it got no signal ({@link unsureText})
  */
 export async function endJob(home, name, port, reasonOf, said) {
-  const until = port.now() + JOB_WAIT_MS
+  let until = port.now() + JOB_WAIT_MS
   for (;;) {
     const view = viewJob(home, name)
     if (view.kind !== 'running') {
@@ -633,11 +633,14 @@ export async function endJob(home, name, port, reasonOf, said) {
     }
     try {
       if (!isSameRecord(storedJob(home, name), record)) continue
+      const asked = port.now()
       if (!isSurelyJob(home, name, record, port)) {
         // It may have ended by itself meanwhile.
         if (!port.isAlive(record.pid)) continue
         return { kind: 'outlived', record, unsure: unsureText(name, record) }
       }
+      // A system that answers slowly takes nothing off the time that the job has to end.
+      until += port.now() - asked
       signalJob(record.pid, port.kill)
       while (port.isAlive(record.pid)) {
         if (port.now() >= until) return { kind: 'outlived', record, unsure: null }
@@ -688,6 +691,8 @@ export function stopAllJobs(home, port, reason) {
     try {
       if (!isSurelyJob(home, name, view.record, port)) {
         if (port.isAlive(view.record.pid)) jobs.unsure.push(unsureText(name, view.record))
+        // It has ended by itself meanwhile.
+        else rmSync(jobPath(home, name), { force: true })
         continue
       }
       signalJob(view.record.pid, port.kill)

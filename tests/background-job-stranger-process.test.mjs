@@ -2,7 +2,6 @@
 // say which program it is (no `ps`, a PowerShell that fails), Kovo must leave that program alone.
 // Windows and macOS are played here by the answer of their own question program; the records, programs and signals are real.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
@@ -10,7 +9,7 @@ import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { signalJob } from '../packages/cli/src/background-job.mjs'
-import { startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
 const MODULE = pathToFileURL(
   join(dirname(fileURLToPath(import.meta.url)), '../packages/cli/src/background-job.mjs'),
@@ -19,27 +18,31 @@ const MODULE = pathToFileURL(
 /** Runs in its own process, because the CLI reads the platform once, when it is loaded. */
 const COMMAND = `
 const [platform, ending, home, pid, identity] = process.argv.slice(1)
+import { readFileSync } from 'node:fs'
 const real = process.platform
 Object.defineProperty(process, 'platform', { value: platform })
 await import(new URL('./process-identity.mjs', ${JSON.stringify(MODULE)}))
 Object.defineProperty(process, 'platform', { value: real })
 const jobs = await import(${JSON.stringify(MODULE)})
 const isAlive = target => { try { process.kill(target, 0); return true } catch { return false } }
-let now = Date.now()
+const began = Date.now()
+let slept = 0
+// Each answer of the system that says so took 15 seconds.
+const slow = () => { try { return readFileSync(process.env.HOME + '/slow', 'utf8').length * 15_000 } catch { return 0 } }
+const now = () => began + slept + slow()
 const signalled = []
 const port = {
-  isAlive, now: () => now, sleep: async ms => { now += ms * 50; await new Promise(done => setTimeout(done, 20)) },
+  isAlive, now, sleep: async ms => { slept += ms; await new Promise(done => setTimeout(done, 20)) },
   kill: target => { process.kill(target, 'SIGTERM'); signalled.push(Math.abs(target)) },
 }
 jobs.publishJob(home, 'start', {
   schema: jobs.JOB_SCHEMA, kind: 'running', pid: Number(pid), identity, task: { kind: 'start' },
-  startedAt: now - 60_000, progress: { label: 'starting Kovo', step: 1, steps: 2 },
+  startedAt: began - 60_000, progress: { label: 'starting Kovo', step: 1, steps: 2 },
 })
-const before = now
 const answer = ending === 'one job'
   ? await jobs.endJob(home, 'start', port, () => 'The user stopped it.', 'told')
   : jobs.stopAllJobs(home, port, 'Kovo was removed.')
-process.stdout.write(JSON.stringify({ signalled, answer, waited: now - before, left: jobs.readJob(home, 'start')?.kind ?? null }))
+process.stdout.write(JSON.stringify({ signalled, answer, waited: slept, left: jobs.readJob(home, 'start')?.kind ?? null }))
 `
 
 const SYSTEMS = {
@@ -55,8 +58,8 @@ const groupRuns = pid => {
   }
 }
 
-/** Ends the recorded job on `platform` and says which programs got a signal. */
-function signalledBy(t, { platform, ending, answer, recorded, late = '' }) {
+/** Ends the recorded job on `platform` and says which programs got a signal. `late`: what the system does before it answers. */
+async function signalledBy(t, { platform, ending, answer, recorded, late = () => '' }) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-stranger-'))
   // With a program of its own, as a job has docker and compose.
   const own = { cwd: tmpdir(), env: process.env }
@@ -67,7 +70,7 @@ function signalledBy(t, { platform, ending, answer, recorded, late = '' }) {
     asks,
     answer === null
       ? '#!/bin/sh\necho "not available" >&2\nexit 1\n'
-      : `#!/bin/sh\n${late}\necho "${answer}"\n`,
+      : `#!/bin/sh\n${late(program.pid)}\necho "${answer}"\n`,
   )
   chmodSync(asks, 0o700)
   const args = [
@@ -82,7 +85,7 @@ function signalledBy(t, { platform, ending, answer, recorded, late = '' }) {
     recorded,
   ]
   const env = { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, HOME: dir }
-  const run = spawnSync(process.execPath, args, { encoding: 'utf8', env })
+  const run = await spawnAsync(t, process.execPath, args, { cwd: dir, env, signal: t.signal })
   assert.equal(run.status, 0, run.stderr)
   return { ...JSON.parse(run.stdout), pid: program.pid }
 }
@@ -93,13 +96,14 @@ for (const [platform, { started, earlier }] of Object.entries(SYSTEMS))
       test('the own process of the job gets the signal', async t => {
         const own = { platform, ending, answer: started, recorded: started }
         // A system that answers late answers.
-        const { signalled, pid, answer } = signalledBy(t, { ...own, late: 'sleep 0.3' })
+        const { signalled, pid, answer } = await signalledBy(t, { ...own, late: () => 'sleep 0.3' })
         assert.deepEqual(signalled, [pid])
         if (ending === 'all jobs') assert.deepEqual(answer, { stopped: ['start'], unsure: [] })
+        else assert.equal(answer.kind, 'ended')
         while (groupRuns(pid)) await delay(5, undefined, { signal: t.signal })
       })
-      test('another program that has the pid now is left alone when the system says so', t => {
-        const { signalled } = signalledBy(t, {
+      test('another program that has the pid now is left alone when the system says so', async t => {
+        const { signalled } = await signalledBy(t, {
           platform,
           ending,
           answer: started,
@@ -107,8 +111,8 @@ for (const [platform, { started, earlier }] of Object.entries(SYSTEMS))
         })
         assert.deepEqual(signalled, [])
       })
-      test('another program that has the pid now is left alone when the system does not answer', t => {
-        const { signalled, answer, waited, left } = signalledBy(t, {
+      test('another program that has the pid now is left alone when the system does not answer', async t => {
+        const { signalled, answer, waited, left } = await signalledBy(t, {
           platform,
           ending,
           answer: null,
@@ -125,6 +129,25 @@ for (const [platform, { started, earlier }] of Object.entries(SYSTEMS))
         assert.match(String(answer.unsure), /the system does not say whose process that is/)
       })
     })
+
+const MAC = { platform: 'darwin', answer: SYSTEMS.darwin.started, recorded: SYSTEMS.darwin.started }
+
+test('a system that takes 15 s for each answer leaves the job its time to end', async t => {
+  const late = () => 'printf x >> "$HOME/slow"'
+  const { signalled, pid, answer } = await signalledBy(t, { ...MAC, ending: 'one job', late })
+  assert.deepEqual([signalled, answer.kind], [[pid], 'ended'])
+})
+
+test('a job that ends while the system is asked leaves no record for the next install', async t => {
+  const late = pid => `if [ -e "$HOME/asked" ]; then
+  kill -- -${pid}
+  while kill -0 ${pid} 2>/dev/null; do sleep 0.02; done
+  exit 1
+fi
+: > "$HOME/asked"`
+  const { signalled, answer, left } = await signalledBy(t, { ...MAC, ending: 'all jobs', late })
+  assert.deepEqual([signalled, answer, left], [[], { stopped: [], unsure: [] }, null])
+})
 
 test('a signal goes to the process group of a job, and on Windows, which has none, to its process', t => {
   const { platform } = process

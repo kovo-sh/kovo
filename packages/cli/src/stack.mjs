@@ -303,12 +303,12 @@ function nextStartText(ctx, home, repo) {
  */
 async function stopLabsToo(ctx, config) {
   const stopped = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
-  if (stopped.kind === 'failed') return [`the labs, because Docker did not list them (${redactText(stopped.reason)})`]
   const failures = []
   if (stopped.unsure !== null) {
     failures.push('the background job that starts the labs')
     ctx.err(`[kovo] ${capital(redactText(stopped.unsure))}.`)
   }
+  if (stopped.kind === 'failed') return [...failures, `the labs, because Docker did not list them (${redactText(stopped.reason)})`]
   for (const { name, repo, stop } of stopped.labs) {
     if (stop.kind === 'failed' && 'isUnsure' in stop) {
       failures.push(`the lab of ${name}`)
