@@ -6,6 +6,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { jwsIn } from '../../kernel/support/jwt-wire-carrier.ts'
+import { hostHopOf } from './prove-host-hop.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   minted,
@@ -31,7 +32,7 @@ type ProtocolClaim =
  *   - `unshaped`: it declares `protocol_state`, and its facts show none of the shapes below. No route claims it;
  *   - `readback_race` / `effect_race` / `prerequisite_runs`: host-run twins, or the slots and params of script-run ones;
  *   - `guarded_effect` / `authority_write`: the param only that route's kernel reads;
- *   - `forged_token`: an anonymous probe that carries a JWS;
+ *   - `forged_token`: an anonymous probe that carries a JWS, or a user's probe whose JWT the broker changed;
  *   - `signed_in_write`: a signed-in account's probe that writes (by its decoded operation, or by the canary it carries).
  */
 export type ProtocolRoundShape =
@@ -71,6 +72,7 @@ const carriesJws = (ex: RecordedProveExchange): boolean =>
 function probeShapeOf(f: SealedRoundFacts): ProtocolRoundShape {
   const probe = soleArm(f, 'probe')
   if (probe === null || f.probe.kind !== 'one') return { kind: 'unshaped' }
+  if (hostHopOf(probe)?.derivedJws) return { kind: 'forged_token' }
   if (isUnauthenticatedPersonaId(probe.actorPersona))
     return { kind: carriesJws(probe) ? 'forged_token' : 'unshaped' }
   // A GET that changes state decodes as a read: the canary it carries names the write.
