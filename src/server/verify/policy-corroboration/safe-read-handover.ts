@@ -128,17 +128,3 @@ export function safeReadHandoverOf(
     ? { kind: 'inert_listing_record_ids' }
     : { kind: 'issued_capability_handover' }
 }
-
-/** Whether the handover alone ties the read to the probe. */
-export function handsOverCapability(handover: SafeReadHandover): boolean {
-  switch (handover.kind) {
-    case 'none':
-    case 'form_or_non_capability':
-    case 'inert_listing_record_ids':
-      return false
-    case 'issued_capability_handover':
-      return true
-    default:
-      return assertNever(handover, 'SafeReadHandover')
-  }
-}

@@ -12,17 +12,15 @@ import {
   isGrantOnWire,
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { priorRunExchangesOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
   sanitizeKernelInputSnapshot,
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf, settledBesideGrants } from './helpers/earlier-grants.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
@@ -61,7 +59,7 @@ function recordedBeside(share: KisFact): KernelInputSnapshotV1 {
   return recordedReadsCapsuleOf(id => facts.find(f => f.exchangeId === id) ?? null, rows, [PROBE])
 }
 const readingsOf = (share: KisFact) => ({
-  sealed: statePollutionOf(sealedBeside(share), NO_RUN_AUTHORITY)?.code ?? null,
+  sealed: grantFactOf(sealedBeside(share), NO_RUN_AUTHORITY)?.code ?? null,
   shown: priorRunExchangesOf(sealedBeside(share)).touching.map(f => f.exchangeId),
   recorded: recordedBeside(share).claims.priorRunGrants ?? [],
 })
@@ -104,19 +102,18 @@ describe('the settled effect of a read a higher-ranked peer is refused', () => {
     const s = exportSnapshotOf([share, PROBE, peer, ...ranks], 'probe')
     const claims = { ...s.claims, transcript: ['probe', 'peer'], priorRunGrants: ['share'] }
     const round = { ...s, oracle: 'intra_tenant_rbac', claims } as KernelInputSnapshotV1
-    const settled = thinWireEffectOf(round, WIRE_ONLY)
-    return settled.kind === 'refused' ? settled.reason : settled.kind
+    return settledBesideGrants(round)
   }
 
   test('clean twin: it stands beside a share of another record', () => {
     assert.equal(settledBeside(ownerPost('/api/docs/share', { id: 8, ...TEAM })), 'live_effect')
   })
-  test('control: it is refused beside a share that names the record by an id key', () => {
+  test('control: it is read beside a share that names the record by an id key', () => {
     const share = ownerPost('/api/docs/share', { docId: 7, ...TEAM })
-    assert.equal(settledBeside(share), 'intervening_state_pollution')
+    assert.equal(settledBeside(share), 'live_effect+shown')
   })
-  test('it is refused beside a share that names the record by a bare id', () => {
+  test('it is read beside a share that names the record by a bare id', () => {
     const share = ownerPost('/api/docs/share', { id: 7, ...TEAM })
-    assert.equal(settledBeside(share), 'intervening_state_pollution')
+    assert.equal(settledBeside(share), 'live_effect+shown')
   })
 })

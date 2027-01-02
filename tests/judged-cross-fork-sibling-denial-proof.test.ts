@@ -133,13 +133,13 @@ describe('a refusal on another fork than the probe', () => {
     assert.deepEqual(reviewAfter([REFUSED, SERVED, revoke]), SHOWN)
   })
 
-  test('CLEAN: a grant on the proof fork before the probe sends the lead to no reviewer', () => {
+  test('TP: a grant on the proof fork before the probe takes no refusal from the reviewer', () => {
     for (const [path, sent] of [
       [`${DOC}/shares`, { to: ACTOR }],
       ['/api/teams/1/members', { user: ACTOR }],
     ] as const) {
       const grant = hit('g', OWNER, 'POST', path, 201, PROOF, sent)
-      assert.equal(reviewAfter([REFUSED, SERVED], [grant]), 'state_pollution', path)
+      assert.deepEqual(reviewAfter([REFUSED, SERVED], [grant]), SHOWN, path)
     }
   })
 })

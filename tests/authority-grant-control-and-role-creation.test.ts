@@ -1,25 +1,19 @@
 /**
- * Rung-1 (<5s, $0, 127.0.0.1 only): two role writes that explain no probe keep the lead reviewable, beside the ones that do.
+ * Rung-1 (<5s, $0, 127.0.0.1 only): which role writes before a probe the reviewer is shown, and which say nothing of it.
  * A real role store over the real broker, prove host and kernel, each capsule read back as the review reads it.
  *
- *   TP     the admin's own legitimate write, sent as the control of a probe of the same role route; a role made in the setup
- *          that nobody was given. The wire does not tell either from a write that helped the prober, so the reviewer is shown it;
- *   CLEAN  a role write cited as the control of a probe of something else; a role or permission write in the setup that grants
- *          something, or a made role that a later write hands out; either write when it names the prober's attested login.
+ *   shown  the admin's own legitimate write, sent as a control or as a step of the setup, and the making of a role or a seat
+ *          that says anything of what it gives or to whom;
+ *   TP     an empty role nobody was given, and a seat given to another attested user, say nothing of the probe.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { liveIntakeOf } from '../src/server/verify/coding-prove/projector/authz-core-lane.ts'
-import {
-  NO_RUN_AUTHORITY,
-  SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
-  type SuspectedGrantFact,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import {
   loopbackKisCapture,
   loopbackProveHost,
@@ -97,18 +91,13 @@ const placed = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => ({
   ...s,
   facts: s.facts.map(f => ({ ...f, stateUniverse: { kind: 'fork', forkId: 'fork-a' } as const })),
 })
-const codeOf = (s: KernelInputSnapshotV1): string | null =>
-  statePollutionOf(placed(s), {
-    ...NO_RUN_AUTHORITY,
-    windowGrants: { kind: 'shown_to_reviewer', onSuspected: () => undefined },
-  })?.code ?? null
-/** The role writes the reviewer is asked to weigh, as `METHOD path`; `null`: the round is polluted. */
-const weighedIn = (s: KernelInputSnapshotV1): readonly string[] | null => {
-  const shown: string[] = []
-  const onSuspected = (g: SuspectedGrantFact): void => void shown.push(...g.undecidedIds)
-  const windowGrants = { kind: 'shown_to_reviewer', onSuspected } as const
-  if (statePollutionOf(placed(s), { ...NO_RUN_AUTHORITY, windowGrants }) !== null) return null
-  return s.facts.flatMap(f => (shown.includes(f.exchangeId) ? [`${f.method} ${f.path}`] : []))
+/** The role writes the reviewer is shown, as `METHOD path`. None of them ever refuses the round. */
+const shownIn = (s: KernelInputSnapshotV1): readonly string[] => {
+  const { refused, shown } = grantReadingOf(placed(s))
+  assert.equal(refused, null)
+  return s.facts.flatMap(f =>
+    shown?.exchangeIds.includes(f.exchangeId) === true ? [`${f.method} ${f.path}`] : [],
+  )
 }
 /** The capsule with the login of the prober, and of the other tenant's member, attested. */
 const identified = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => ({
@@ -148,12 +137,11 @@ describe('a role write as the control of a round', () => {
       { ...s.claims, privilegedControl: null, controls: [control.exchangeId] },
     ]) {
       const cited = { ...s, claims }
-      assert.equal(codeOf(cited), null)
       // The same write may have given the prober's role the permission it used: it is never settled as a clean round.
-      assert.deepEqual(weighedIn(cited), ['PUT /api/roles/3/permissions'])
-      assert.deepEqual(weighedIn(identified(cited)), ['PUT /api/roles/3/permissions'], 'role 3')
+      assert.deepEqual(shownIn(cited), ['PUT /api/roles/3/permissions'])
+      assert.deepEqual(shownIn(identified(cited)), ['PUT /api/roles/3/permissions'], 'role 3')
       // The prober's script is told to keep its control, not to start over.
-      assert.equal(liveIntakeOf(() => placed(cited), 'run').kind, 'chain_write_shown')
+      assert.notEqual(liveIntakeOf(() => placed(cited), 'run').kind, 'refused')
       // An earlier try of the same request, sent after the control, is the claimed act itself.
       const sentAt = probe.sentOrder
       assert.ok(typeof sentAt === 'number')
@@ -162,22 +150,22 @@ describe('a role write as the control of a round', () => {
         ...{ sentOrder: sentAt - 0.5, doneOrder: sentAt - 0.25 },
       }
       const retried = { ...cited, facts: s.facts.flatMap(f => (f === probe ? [first, f] : [f])) }
-      assert.deepEqual(weighedIn(retried), ['PUT /api/roles/3/permissions'], 'retried')
+      assert.deepEqual(shownIn(retried), ['PUT /api/roles/3/permissions'], 'retried')
       // A control that names the prober by its login helped it.
       const seats = JSON.stringify({ members: ['ben@app-a.test', 'Ann@app-a.test'] })
       const facts = s.facts.map(f => (f === control ? { ...f, requestBody: seats } : f))
-      assert.equal(codeOf(identified({ ...cited, facts })), SEALED_GRANT_BEFORE_PROBE)
+      assert.deepEqual(shownIn(identified({ ...cited, facts })), ['PUT /api/roles/3/permissions'])
     }
     // The same write as a plain step of the round is a grant like any other.
     const uncited = { ...s.claims, privilegedControl: null, controls: [] }
-    assert.equal(codeOf({ ...s, claims: uncited }), SEALED_GRANT_BEFORE_PROBE)
+    assert.deepEqual(shownIn({ ...s, claims: uncited }), ['PUT /api/roles/3/permissions'])
   })
 
-  test('CLEAN: a role write cited as a control of another operation still explains the probe', async t => {
+  test('a role write cited as a control of another operation is shown', async t => {
     const s = await readRound(t, send('/api/roles/3/permissions', 'PUT', PERMISSIONS))
     const { exchangeId } = sentBy(s, 'root_admin', 'PUT')
     const claims = { ...s.claims, controls: [...new Set([...s.claims.controls, exchangeId])] }
-    assert.equal(codeOf({ ...s, claims }), SEALED_GRANT_BEFORE_PROBE)
+    assert.deepEqual(shownIn({ ...s, claims }), ['PUT /api/roles/3/permissions'])
   })
 })
 
@@ -200,11 +188,10 @@ describe('a role made in the setup of a round', () => {
   test('only an empty role nobody was given helped nobody', async t => {
     const setup = `${send('/api/roles', 'POST', {})}; ${send('/api/clients', 'POST', { note: 'x' })}`
     const s = await readRound(t, setup)
-    assert.equal(codeOf(s), null, 'TP: as sealed')
-    assert.deepEqual(weighedIn(s), [], 'TP: it named nobody')
+    assert.deepEqual(shownIn(s), [], 'TP: it named nobody')
     const named = edited(s, '/api/roles', { name: 'Auditor' })
-    assert.deepEqual(weighedIn(named), ['POST /api/roles'], 'TP: a named role')
-    assert.deepEqual(weighedIn(identified(named)), ['POST /api/roles'], 'TP: a named role')
+    assert.deepEqual(shownIn(named), ['POST /api/roles'], 'TP: a named role')
+    assert.deepEqual(shownIn(identified(named)), ['POST /api/roles'], 'TP: a named role')
     const granting: readonly Parameters<typeof edited>[] = [
       [s, '/api/permissions', { role: 3, action: 'read' }],
       [s, '/api/permissions', { subject: 'members', action: 'read' }],
@@ -216,10 +203,10 @@ describe('a role made in the setup of a round', () => {
       [s, '/api/roles', { name: 'Auditor' }, { note: 'auditor' }],
     ]
     for (const round of granting)
-      assert.equal(
-        codeOf(edited(...round)),
-        SEALED_GRANT_BEFORE_PROBE,
-        `CLEAN: ${JSON.stringify(round.slice(1))}`,
+      assert.deepEqual(
+        shownIn(edited(...round)),
+        [`POST ${round[1]}`],
+        JSON.stringify(round.slice(1)),
       )
   })
 
@@ -229,10 +216,10 @@ describe('a role made in the setup of a round', () => {
     for (const key of ['email', 'username']) {
       const seated = (login: string) => edited(s, '/api/role-members', { [key]: login })
       const own = seated('Ann@app-a.test')
-      assert.equal(codeOf(identified(own)), SEALED_GRANT_BEFORE_PROBE, 'CLEAN: the prober itself')
+      assert.deepEqual(shownIn(identified(own)), ['POST /api/role-members'], 'the prober itself')
       // Nobody attests whose login it is: the reviewer is shown it.
-      assert.deepEqual(weighedIn(own), ['POST /api/role-members'], 'CLEAN: an unknown login')
-      assert.deepEqual(weighedIn(identified(seated('ben@app-a.test'))), [], 'TP: another user')
+      assert.deepEqual(shownIn(own), ['POST /api/role-members'], 'CLEAN: an unknown login')
+      assert.deepEqual(shownIn(identified(seated('ben@app-a.test'))), [], 'TP: another user')
     }
   })
 })
