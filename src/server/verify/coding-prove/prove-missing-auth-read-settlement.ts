@@ -54,12 +54,18 @@ async function settleAnonymousRead(
       return assertNever(selected, 'SettlementProbeSelection')
   }
   const { probe } = selected
-  if (!isAnonExchange(probe) || probe.credentialFingerprint !== null) {
+  // Name each condition that failed, never the fingerprint itself: a credentialed persona of no named tenant fails only the second.
+  const carriers = [
+    ...(isAnonExchange(probe) ? [] : ['a non-anonymous actorPersona']),
+    ...(probe.credentialFingerprint === null ? [] : ['a non-null credentialFingerprint']),
+  ]
+  if (carriers.length > 0) {
     return rejectedSettlement(
       pathTemplate,
       'probe_not_anonymous',
-      `missing_authentication --mode read judges only a credential-free anonymous probe (probe actor ` +
-        `${probe.actorPersona ?? 'unknown'}); an authenticated other-tenant read is kovo-run --prove cross_tenant_read`,
+      `missing_authentication --mode read judges only a credential-free anonymous probe; this probe (actor ` +
+        `${probe.actorPersona ?? 'unknown'}) has ${carriers.join(' and ')}; an authenticated other-tenant read is ` +
+        `kovo-run --prove cross_tenant_read`,
       'missing_authentication',
     )
   }
