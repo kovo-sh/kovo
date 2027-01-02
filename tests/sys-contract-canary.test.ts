@@ -392,6 +392,8 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
     isOwnerCanary: () => false,
     isSinkHandle: () => false,
     isBlindExecHandle: () => false,
+    readsFsSentinel: () => false,
+    onStagedSentinelRead: () => {},
     afterControl: async () => {},
     observesBeforeProbe: () => true,
     afterProbe: async () => {},
@@ -2297,7 +2299,7 @@ test('Check 33: the Web Response surface is ONE contract across the runtime view
 test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.ts and the enrolled-run facts', () => {
   const [host, sdk] = [SDK_MINT_SPECS.stepUpFactor, SDK_SURFACE_SPEC.mints.stepUpFactor]
   assert.equal(host.returns, 'handle')
-  assert.deepEqual([sdk.opts, sdk.optsRequired], ['{ persona: string; decoy?: boolean }', true])
+  assert.deepEqual([sdk.opts, sdk.optsRequired], ['{ persona: KovoUser | KovoPersonaId; decoy?: boolean }', true])
   assert.deepEqual([...host.optionKeys], [...sdk.opts.matchAll(/(\w+)\??:/g)].map(m => m[1]))
   assert.ok(renderKovoSdkDts().includes(`stepUpFactor: { opts: ${sdk.opts}; returns: KovoMintHandle }`))
   const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
@@ -2377,6 +2379,7 @@ test('Check 36b: the one-sided cross-site refusal shows a script kovo.d.ts accep
     {
       run: async () => ran,
       attribute: () => exchange,
+      isStagedProbe: () => false,
       misuse: problem => new Error(problem),
       ledger: newRoundPhaseLedger(),
     },
