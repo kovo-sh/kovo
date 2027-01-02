@@ -427,7 +427,6 @@ export function createSeamSend(
     hold?: V9QuiesceHold,
   ): Promise<RuntimeHttpResponse> => {
     const url = new URL(req.url)
-    if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
     // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
     const follow = proveHop && req.followRedirects === true
     // A path the target may read differently than the host goes out verbatim, on one hop (`admitted-request-target.ts`).

@@ -1347,7 +1347,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-ws' })
     const script = `
       await kovo.user('victim').fetch('/api/me') // the broker attests victim's credential; a WS upgrade attests none
-      const r = await kovo.ws({ persona: 'victim', url: '/ws/events', subscribeMessage: 'ping' })
+      const r = await kovo.ws('victim', { url: '/ws/events', subscribeMessage: 'ping' })
       return { connected: r.connected, frames: r.frames.map(f => f.data) }
     `
     const out = await bridge.runtime.kernel.runExploreScript({

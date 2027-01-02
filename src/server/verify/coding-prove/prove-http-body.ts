@@ -1,7 +1,7 @@
 /**
  * In-memory `kovo.http` request bodies for `CodingProveHost` (`layer: verify`): `multipart` form-data and
- * `bodyBase64`. Strictly in-memory: part values come only from the script (`value` / `content` text or `base64` /
- * `contentBase64` bytes); a `filePath` key fails closed as `sandbox_api_misuse` and the host
+ * `bodyBase64`. Strictly in-memory: part values come only from the script (`value` text or `base64`
+ * bytes); a `filePath` key fails closed as `sandbox_api_misuse` and the host
  * filesystem is never read (an `@/path` text value is sent verbatim).
  *
  * Every shape is bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes` and parsed through one path
@@ -23,15 +23,13 @@ import { restoreHandleCase } from './prove-handle-subst.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
 /**
- * One `multipart` part: text `value` (alias `content`) XOR binary `base64` (alias `contentBase64`), optional
- * `filename` / `contentType`. A `filePath` key fails closed; an `@/path` text value is literal bytes.
+ * One `multipart` part: text `value` XOR binary `base64`, optional `filename` / `contentType`. A `filePath` key fails
+ * closed; an `@/path` text value is literal bytes.
  */
 export interface ProveMultipartPart {
   readonly name: string
   readonly value?: string
-  readonly content?: string
   readonly base64?: string
-  readonly contentBase64?: string
   readonly filename?: string
   readonly contentType?: string
 }
@@ -46,20 +44,10 @@ export class ProveHttpBodyError extends TypeError {
   }
 }
 
-const TEXT_KEYS = ['value', 'content'] as const
-const BYTE_KEYS = ['base64', 'contentBase64'] as const
-type PartKey =
-  | 'name'
-  | (typeof TEXT_KEYS)[number]
-  | (typeof BYTE_KEYS)[number]
-  | 'filename'
-  | 'contentType'
-const PART_KEYS: Readonly<Record<PartKey, true>> = {
+const PART_KEYS: Readonly<Record<keyof ProveMultipartPart, true>> = {
   name: true,
   value: true,
-  content: true,
   base64: true,
-  contentBase64: true,
   filename: true,
   contentType: true,
 }
@@ -130,23 +118,19 @@ function parsePart(raw: unknown, index: number): ParsedPart {
     }
   }
   const name = headerText(raw['name'], `${at}.name`, 'refused')
-  const given = [...TEXT_KEYS, ...BYTE_KEYS].filter(k => raw[k] !== undefined)
-  if (given.length !== 1) {
+  const { value, base64 } = raw
+  const isText = value !== undefined
+  if (isText === (base64 !== undefined)) {
     throw new ProveHttpBodyError(
       'invalid_multipart',
-      `${at} needs exactly one of "value" | "content" (text) or "base64" | "contentBase64" (bytes)`,
+      `${at} needs exactly one of "value" (text) or "base64" (bytes)`,
     )
   }
-  const key = given[0]!
-  const isText = (TEXT_KEYS as readonly string[]).includes(key)
-  let text: string | undefined
-  if (isText) {
-    if (typeof raw[key] !== 'string') {
-      throw new ProveHttpBodyError('invalid_multipart', `${at}.${key} must be a string`)
-    }
-    text = raw[key] as string
-  }
-  const bytes = isText ? Buffer.from(text!, 'utf8') : decodeStrictBase64(raw[key], `${at}.${key}`)
+  if (isText && typeof value !== 'string')
+    throw new ProveHttpBodyError('invalid_multipart', `${at}.value must be a string`)
+  const text = isText ? value : undefined
+  const bytes =
+    text !== undefined ? Buffer.from(text, 'utf8') : decodeStrictBase64(base64, `${at}.base64`)
   // `filename=""` is a real wire value (a file input with no file chosen): kept, never dropped.
   const filename =
     raw['filename'] !== undefined
