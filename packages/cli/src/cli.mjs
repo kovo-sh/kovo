@@ -374,9 +374,9 @@ local repo Kovo booted, the readable results (report.md, findings.json, findings
 
 Kovo scans only apps in a lab that it booted (\`kovo lab boot\`). Any other origin is refused (exit 8).
 
-While waiting, the scan also stops with needs_human (exit 3) when the run waits for the user: a step to approve
-in the dashboard, a spent budget (\`kovo runs budget --resume\`) or a pause
-(\`kovo runs resume\`). The envelope names the exact command for each answer; the run keeps waiting meanwhile.
+While waiting, the scan also stops with needs_human (exit 3) when the run waits for the user: a spent budget
+(\`kovo runs budget --resume\`) or a pause (\`kovo runs resume\`). The envelope names the exact
+command for each answer; the run keeps waiting meanwhile.
 
 Options:
   --origin <url>        Origin in the lab to scan (repeatable). It says which lab: a scan covers every address of its project
@@ -396,8 +396,8 @@ Options:
   --url, --token        Server and session (default: saved session / KOVO_URL / KOVO_TOKEN)
 
 Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified findings >= --fail-on ·
-            1 error, timeout, auth failure, or incomplete run · 3 the run waits for the user (approval,
-            budget, pause) · 8 an origin outside Kovo's labs, unknown --budget, or --budget with --budget-usd`,
+            1 error, timeout, auth failure, or incomplete run · 3 the run waits for the user (budget,
+            pause) · 8 an origin outside Kovo's labs, unknown --budget, or --budget with --budget-usd`,
   },
   runs: {
     subcommands: {
@@ -445,9 +445,8 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
   kovo runs stop|pause|resume <run-id> [--json]
   kovo runs budget <run-id> --budget-usd <n> [--resume] [--json]
 
-inspect: status, findings, what holds the run (hold: awaiting_approval | budget_paused | paused | none), its
-pending approvals, the requests Kovo approved itself (autoApproved, with decidedBy and risk), and nextCommands (the
-exact commands that move it on).
+inspect: status, findings, what holds the run (hold: budget_paused | paused | none), the requests
+Kovo approved itself (autoApproved, with decidedBy and risk), and nextCommands (the exact commands that move it on).
 export: (re)write the readable results into <repo>/.kovo/runs/<run-id>/: report.md, findings.json,
 findings.sarif (SARIF 2.1.0) and run.json, secrets redacted; <repo>/.kovo/.gitignore keeps runs/ out of git.
 Without --repo, Kovo writes to the local repo it booted for the run's project and skips URL apps.

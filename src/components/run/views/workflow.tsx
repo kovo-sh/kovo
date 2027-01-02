@@ -1,7 +1,7 @@
 // Workflow view (Agent W): execution trace in graph and list modes.
 // Graph mode: phase columns of worker cards, handoff + causal edges, stacks,
 // lineage highlight, camera, minimap, phase nav, replay. List mode, failure-first:
-// a pinned "Needs attention" lane (failed workers grouped by signature, approvals,
+// a pinned "Needs attention" lane (failed workers grouped by signature,
 // stalled workers), "Active now" capped at 6 rows, then grouped worker rows (each
 // worker listed once). Inspectors: worker, stack, queued steps, step.
 import { useRouterState } from '@tanstack/react-router'
@@ -286,13 +286,13 @@ function GroupMenu() {
 
 // ---------------------------------------------------------------- list mode
 
-const ATTENTION_ICON: Record<AttentionGroup['kind'], 'alert' | 'shield' | 'pause'> = { failed: 'alert', approval: 'shield', stalled: 'pause' }
+const ATTENTION_ICON: Record<AttentionGroup['kind'], 'alert' | 'pause'> = { failed: 'alert', stalled: 'pause' }
 
-/** "4 failed · 1 awaiting approval · 1 stalled" for the Needs-attention header. */
+/** "4 failed · 1 stalled" for the Needs-attention header. */
 function attentionBreakdown(groups: readonly AttentionGroup[]): string {
-  const n = { failed: 0, approval: 0, stalled: 0 }
+  const n = { failed: 0, stalled: 0 }
   for (const g of groups) n[g.kind] += g.workers.length
-  return [n.failed && `${fmtN(n.failed)} failed`, n.approval && `${fmtN(n.approval)} awaiting approval`, n.stalled && `${fmtN(n.stalled)} stalled`].filter(Boolean).join(' · ')
+  return [n.failed && `${fmtN(n.failed)} failed`, n.stalled && `${fmtN(n.stalled)} stalled`].filter(Boolean).join(' · ')
 }
 
 function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean; terminal: boolean }) {
