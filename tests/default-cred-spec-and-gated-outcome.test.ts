@@ -44,10 +44,13 @@ async function serveApp(): Promise<AppCopy> {
     req.on('end', () => {
       const isLetIn =
         USERS.has(req.headers.authorization ?? '') || req.headers['x-service-token'] === SHIPPED
-      if (isLetIn && req.method === 'PUT') note = String((JSON.parse(raw) as { note: unknown }).note)
+      if (isLetIn && req.method === 'PUT')
+        note = String((JSON.parse(raw) as { note: unknown }).note)
       res
         .writeHead(isLetIn ? 200 : 401, { 'content-type': 'application/json' })
-        .end(JSON.stringify(isLetIn ? { id: 17, owner: 'olga', note } : { error: 'unauthenticated' }))
+        .end(
+          JSON.stringify(isLetIn ? { id: 17, owner: 'olga', note } : { error: 'unauthenticated' }),
+        )
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
