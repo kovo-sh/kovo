@@ -225,7 +225,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
 
   await start()
   assert.deepEqual(await running(), SERVICES)
-  const [ids, policies] = [await each('{{.Id}}'), await each(POLICY)]
+  const [ids, policies] = [await each('{{.ID}}'), await each(POLICY)]
   const [limits, data] = [await each(LIMITS), await kept()]
   if (again === null) assert.equal(limits['stopped'], '268435456:314572800')
   const idle = ['--entrypoint', 'node', image, '-e', 'setInterval(() => {}, 1000)']
@@ -312,7 +312,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     const nets = Object.values<string>(await each('{{json .NetworkSettings.Networks}}'))
     const locks = nets.map(text => JSON.parse(text)[KOVO_STARTS_IT]?.NetworkID)
     assert.deepEqual([swaps, locks], [SERVICES.map(() => '1'), SERVICES.map(() => '')], how)
-    assert.deepEqual([await each('{{.Id}}'), await starts()], [ids, atRest], `kept after ${how}`)
+    assert.deepEqual([await each('{{.ID}}'), await starts()], [ids, atRest], `kept after ${how}`)
     leadsElsewhere()
     const before = listing(elsewhere)
     const byHand = async () => {
@@ -346,7 +346,7 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
       assert.deepEqual([...new Set(Object.values(await each(POLICY)))], ['unless-stopped:0'])
       await setPolicies(own)
     }
-    assert.deepEqual([await each('{{.Id}}'), await each(POLICY)], [ids, policies])
+    assert.deepEqual([await each('{{.ID}}'), await each(POLICY)], [ids, policies])
     // -1 is no limit too.
     const now = Object.values<string>(await each(LIMITS)).map(one => one.replace(/^0:-1$/, '0:0'))
     assert.deepEqual(now, Object.values(limits))

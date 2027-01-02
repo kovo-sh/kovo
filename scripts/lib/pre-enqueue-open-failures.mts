@@ -13,8 +13,7 @@
  * replaces the first one, and says nothing about the containers. While it stands, a check whose container suites gave way
  * to a landing's does not let the branch share a group (`preEnqueueStanding`).
  *
- * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts: the reader sits in the gate selector's
- * static closure (`gateSelectorFiles`).
+ * A leaf (node builtins only) on purpose, like merge-train-failure-ledger.mts.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

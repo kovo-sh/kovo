@@ -1,9 +1,8 @@
-#!/usr/bin/env node
 /**
- * URL / `pathToFileURL` / named-barrel edge analyzer for the test-impact graph (c89 W0-S6, Move M4 / Edge E8).
+ * URL / `pathToFileURL` edge analyzer for the test-impact graph (c89 W0-S6, Move M4 / Edge E8).
  *
- * `scripts/lib/test-impact.ts` marks every file with a non-literal `import(expr)` OPAQUE (every fast test reaching
- * it always runs). Most such sites are compile-time constants its regex scanner cannot fold:
+ * `scripts/lib/test-impact-graph.ts` marks every file with a non-literal `import(expr)` OPAQUE (the graph lacks an
+ * edge there). Most such sites are compile-time constants its regex scanner cannot fold:
  * `new URL('<lit>', import.meta.url)` held in a const, `pathToFileURL(resolve(HERE, '<lit>'))`, local loader helpers
  * (`const lib = rel => import(new URL(rel, import.meta.url).href)`), cache-busting queries. This module folds each
  * site with the parser-only `SpecifierFolder` (`./test-impact-url-fold.mts`) and classifies it fail-closed:
@@ -14,23 +13,10 @@
  *     `DYNAMIC_IMPORT_RESOLUTIONS`, now derived structurally instead of listed by hand;
  *   - `opaque`: any other runtime value (env, I/O, unknown calls). One opaque site keeps the file opaque.
  *
- * Named barrels: `narrowedDependents` answers "which candidates observe a change" through the one symbol-level
- * narrowing engine (`test-impact-barrel-symbols.mts`, also wired into `test-impact.ts`): named imports narrow through
- * declaration-only barrels, facades, and `export *`; namespace imports, dynamic loads, effectful top levels,
- * re-export cycles, and unresolved names fail closed.
- *
  * Runtime counterpart (shadow coverage / zero-escape audit): `scripts/lib/test-import-trace.mts`.
- *
- * CLI (exit 0: no script/src dynamic opaque source remains; 1: some remain):
- *   node scripts/lib/test-impact-url-barrel.mts [--root <dir>] [--json]
- *   node scripts/lib/test-impact-url-barrel.mts [--root <dir>] --changed <file> --candidates <a,b,...> [--base <ref>]
  */
 import { resolve as resolvePath } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
 import ts from 'typescript-v6'
-import { buildImportGraph, buildReverseEdges, listFastTests } from './test-impact.ts'
-import { type ChangeBase, symbolObservers } from './test-impact-barrel-symbols.mts'
 import { alts, SpecifierFolder, type SpecifierResolution } from './test-impact-url-fold.mts'
 
 export type { SpecifierResolution } from './test-impact-url-fold.mts'
@@ -119,109 +105,3 @@ export function resolveUrlAndBarrelEdges(
 ): ReadonlyMap<string, FileEdges> {
   return new Map(files.map(f => [f, edgesOf(root, f)]))
 }
-
-/**
- * The `candidates` whose runtime module closure observes `changed` (sorted), narrowed per imported symbol through
- * declaration-only barrels and facades by the one narrowing engine (`test-impact-barrel-symbols.mts`).
- */
-export function narrowedDependents(
-  root: string,
-  candidates: readonly string[],
-  changed: string,
-  base: ChangeBase,
-): string[] {
-  const graph = buildImportGraph(root, candidates)
-  const observers = symbolObservers(root, graph, [changed], base, new Set([changed]))
-  return candidates.filter(c => observers.has(c)).sort()
-}
-
-export interface OpaqueSourceAudit {
-  /** Files `test-impact.ts` marks opaque for a non-literal dynamic import. */
-  readonly opaqueDynamicSources: readonly string[]
-  /** Of those, non-test (`scripts/**`, `src/**`, …) files this analyzer still cannot resolve. */
-  readonly remainingScriptSources: ReadonlyArray<{
-    readonly file: string
-    readonly reasons: readonly string[]
-  }>
-  /** Test-side helpers this analyzer still cannot resolve. */
-  readonly remainingTestSources: readonly string[]
-  /** Fast tests reaching any opaque file today, and once the resolved dynamic sources stop being opaque. */
-  readonly opaqueTestsBefore: number
-  readonly opaqueTestsAfter: number
-}
-
-/** Rebuild the live `test-impact.ts` graph and report which of its dynamic opaque sources this analyzer resolves. */
-export function auditOpaqueSources(root: string): OpaqueSourceAudit {
-  const { universe } = listFastTests(root)
-  const graph = buildImportGraph(root, universe)
-  const { reverse, reverseImport } = buildReverseEdges(graph)
-  const fast = new Set(universe)
-  const reachedTests = (file: string): string[] => {
-    const rev = file.startsWith('tests/') ? reverseImport : reverse
-    const seen = new Set([file])
-    const queue = [file]
-    for (let f = queue.pop(); f !== undefined; f = queue.pop())
-      for (const r of rev.get(f) ?? [])
-        if (!seen.has(r)) {
-          seen.add(r)
-          queue.push(r)
-        }
-    return [...seen].filter(f => fast.has(f))
-  }
-  const sources = [...graph.opaque].filter(f => graph.dynamicFiles.has(f)).sort()
-  const edges = resolveUrlAndBarrelEdges(root, sources)
-  const unresolved = new Set(sources.filter(f => edges.get(f)?.opaque !== false))
-  const opaqueTests = (files: readonly string[]): number =>
-    new Set(files.flatMap(reachedTests)).size
-  const reasons = (file: string): string[] =>
-    (edges.get(file)?.dynamicSites ?? []).flatMap(s =>
-      s.resolutions.flatMap(r => (r.kind === 'opaque' ? [`line ${s.line}: ${r.reason}`] : [])),
-    )
-  return {
-    opaqueDynamicSources: sources,
-    remainingScriptSources: [...unresolved]
-      .filter(f => !f.startsWith('tests/'))
-      .map(file => ({ file, reasons: reasons(file) })),
-    remainingTestSources: [...unresolved].filter(f => f.startsWith('tests/')),
-    opaqueTestsBefore: opaqueTests([...graph.opaque]),
-    opaqueTestsAfter: opaqueTests(
-      [...graph.opaque].filter(f => !graph.dynamicFiles.has(f) || unresolved.has(f)),
-    ),
-  }
-}
-
-function main(argv: readonly string[]): number {
-  const { values } = parseArgs({
-    args: [...argv],
-    options: {
-      root: { type: 'string' },
-      json: { type: 'boolean' },
-      changed: { type: 'string' },
-      candidates: { type: 'string' },
-      base: { type: 'string' },
-    },
-  })
-  const root = resolvePath(values.root ?? resolvePath(fileURLToPath(import.meta.url), '../../..'))
-  if (values.changed !== undefined) {
-    const candidates = (values.candidates ?? '').split(',').filter(Boolean)
-    const base: ChangeBase =
-      values.base === undefined ? { kind: 'unknown' } : { kind: 'git', ref: values.base }
-    const dependents = narrowedDependents(root, candidates, values.changed, base)
-    process.stdout.write(`${JSON.stringify({ changed: values.changed, dependents })}\n`)
-    return 0
-  }
-  const audit = auditOpaqueSources(root)
-  if (values.json) process.stdout.write(`${JSON.stringify(audit, null, 2)}\n`)
-  else {
-    process.stdout.write(
-      `test-impact-url-barrel: ${audit.opaqueDynamicSources.length} dynamic opaque sources; ` +
-        `${audit.remainingScriptSources.length} script/src + ${audit.remainingTestSources.length} test-side unresolved; ` +
-        `opaque tests ${audit.opaqueTestsBefore} -> ${audit.opaqueTestsAfter}\n`,
-    )
-    for (const r of audit.remainingScriptSources)
-      process.stdout.write(`  OPAQUE ${r.file}: ${r.reasons.join('; ')}\n`)
-  }
-  return audit.remainingScriptSources.length === 0 ? 0 : 1
-}
-
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))

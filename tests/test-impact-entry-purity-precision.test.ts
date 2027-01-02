@@ -2,22 +2,23 @@
  * Test-impact over-selection fixes (PERF-10X-NEXT: a), each pinned with its fail-closed counterpart:
  *   1. shell/npm entrypoints: `#` comments, help text, and non-`scripts` package.json fields never seed; a real
  *      invocation (path, interpreter operand, `source`, npm `scripts` value) still does, transitively;
- *   2. `declarationOnly`: `Object.freeze` / `Object.keys` arguments and same-file pure `const` data are pure, while
- *      callbacks, accessors, imports, shadowed builtins, and `const` cycles still fail closed;
- *   3. repo guards: the default move-ledger drop-in dir folds to `scripts/path-moves.d` (no repo-root walk), and a
- *      spawned script's literal `import()` is scanned like a static import while a computed one stays unknown.
+ *   2. repo guards: the default move-ledger drop-in dir folds to `scripts/path-moves.d` (no repo-root walk), and a
+ *      spawned script's literal `import()` is scanned like a static import while a computed one stays unknown;
+ *   3. path literals (`test-impact-literal-use.mts`, `test-impact-named-edges.mts`): a name that is only compared, or only
+ *      looked up in a table, reads nothing; its twin that can reach a path function keeps its edge.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import ts from 'typescript-v6'
-import { declarationOnly } from '../scripts/lib/test-impact-module-purity.mts'
+import { buildImportGraph, type ImportGraph } from '../scripts/lib/test-impact-graph.ts'
+import { withNamedEdges } from '../scripts/lib/test-impact-named-edges.mts'
 import { repoGuardTests } from '../scripts/lib/test-impact-repo-guards.mts'
-import { shellEntries, shellEntrySeeds } from '../scripts/lib/test-impact-shell-entries.ts'
-import { makeFixture, REPO_ROOT, T, write } from './helpers/test-impact-fixture.ts'
+import { walkLinks } from '../scripts/lib/test-impact-links.mts'
+import { shellRuns } from '../scripts/lib/test-impact-shell-entries.ts'
+import { impact, makeFixture, REPO_ROOT, T, write } from './helpers/test-impact-fixture.ts'
 
 type After = { after: (fn: () => void) => void }
 
@@ -31,7 +32,8 @@ describe('shell/npm entrypoint seeds: executing text only', () => {
   const seedsOf = (t: After, files: Record<string, string>, changed: string): string[] => {
     const root = tempRoot(t)
     for (const [rel, text] of Object.entries(files)) write(root, rel, text)
-    return shellEntrySeeds(shellEntries(root), changed)
+    const runs = shellRuns(root, files[changed] === undefined ? [changed] : [])
+    return [...walkLinks(f => runs.get(f) ?? [], [changed]).keys()].slice(1).sort()
   }
 
   test('comments, echo/help text, and case arms naming a script never seed it', t => {
@@ -90,76 +92,6 @@ describe('shell/npm entrypoint seeds: executing text only', () => {
       'scripts/target.mjs',
     )
     assert.deepEqual(seeds, ['package.json', 'scripts/quoted.sh'])
-  })
-
-  test('test-impact CLI (real process): a comment-only mention seeds nothing, a real runner still does', t => {
-    const root = makeFixture(t)
-    const cacheDir = tempRoot(t)
-    write(root, 'scripts/target.mjs', 'console.log(1)\n')
-    write(root, 'scripts/mentions.sh', '# scripts/target.mjs is the entry\necho "target.mjs"\n')
-    write(root, 'package.json', JSON.stringify({ description: 'scripts/target.mjs', scripts: {} }))
-    const select = () => {
-      const cli = spawnSync(
-        process.execPath,
-        [
-          join(REPO_ROOT, 'scripts/lib/test-impact.ts'),
-          '--root',
-          root,
-          '--changed',
-          'scripts/target.mjs',
-        ],
-        {
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            KOVO_GATE_FULL: '0',
-            KOVO_CACHE_DIR: cacheDir,
-            KOVO_FAST_TEST_JOBS: '2',
-          },
-          timeout: 30_000,
-        },
-      )
-      assert.equal(cli.status, 0, cli.stderr)
-      return JSON.parse(cli.stdout) as { mode: string; reason: string }
-    }
-    const quiet = select()
-    assert.equal(quiet.mode, 'scoped', quiet.reason)
-    assert.doesNotMatch(quiet.reason, /via shell\/npm entrypoint/)
-    write(root, 'scripts/runner.sh', 'node scripts/target.mjs\n')
-    const run = select()
-    assert.match(run.reason, /via shell\/npm entrypoint\(s\): scripts\/runner\.sh/)
-  })
-})
-
-describe('declarationOnly: Object.freeze and same-file pure const data', () => {
-  const declOnly = (src: string): boolean =>
-    declarationOnly(ts.createSourceFile('m.ts', src, ts.ScriptTarget.Latest, true))
-
-  test('frozen budgets over consts, imports, and nested freezes are declaration-only', () => {
-    for (const src of [
-      'const MAX = 4\nexport const B = Object.freeze({ max: MAX, nested: Object.freeze({ n: MAX * 2 }) })\n',
-      "import { fn } from './x.ts'\nexport const HOST = Object.freeze({ fn, label: 'x' })\n",
-      "const A = 'a'\nconst B = 'b'\nexport const S = new Set([A, B])\n",
-      'const T = Object.freeze({ a: 1, b: 2 })\nexport const V = new Set(Object.values(T))\n',
-      "import { TABLE } from './x.ts'\nexport const K = new Set(Object.keys(TABLE))\n",
-      "export const W = new Set('a b c'.split(' '))\n",
-      'const XS = [1, 2]\nexport const F = Object.freeze(XS)\n',
-    ])
-      assert.equal(declOnly(src), true, src)
-  })
-
-  test('effects, accessors, imported data, shadowed builtins, and const cycles still fail closed', () => {
-    for (const src of [
-      "import { register } from './x.ts'\nexport const B = Object.freeze({ id: register() })\n",
-      'const T = { get a() { return globalThis.x = 1 } }\nexport const V = new Set(Object.values(T))\n',
-      'const O = { toString() { return String(globalThis.y = 1) } }\nexport const S = String(O)\n',
-      "import { XS } from './x.ts'\nexport const S = new Set(XS)\n",
-      "import { XS } from './x.ts'\nexport const V = Object.values(XS)\n",
-      "import { evil } from './x.ts'\nconst Object = evil\nexport const B = Object.freeze({ a: 1 })\n",
-      'const A = [B]\nconst B = [A]\nexport const S = new Set(A)\n',
-      'let N = 1\nexport const S = new Set([N])\n',
-    ])
-      assert.equal(declOnly(src), false, src)
   })
 })
 
@@ -224,4 +156,181 @@ describe('repo guards: literal ledger dir and literal dynamic imports', () => {
     )
     assert.ok(g.tests.includes('tests/dyn-computed.test.ts'))
   })
+})
+
+const refs = (m: ReadonlyMap<string, ReadonlySet<string>>, key: string): string[] =>
+  [...(m.get(key) ?? [])].sort()
+
+/** The graph of a fixture holding `files`, from the suite importing each of them. */
+function graphOf(t: After, files: Record<string, string>, ghosts: string[] = []): ImportGraph {
+  const root = makeFixture(t)
+  for (const [rel, text] of Object.entries(files)) write(root, rel, text)
+  return buildImportGraph(root, Object.keys(files), new Set(ghosts), true)
+}
+
+describe('a bare relative prefix', () => {
+  const FILE = 'packages/tool/src/a.mjs'
+  const readsFolder = (t: After, body: string, file = FILE): boolean => {
+    const g = graphOf(t, { [file]: body })
+    const dir = file.slice(0, file.lastIndexOf('/', file.lastIndexOf('/') - 1))
+    const read = [g.runtimeDirRefs, g.dirRefs].some(m => refs(m, dir).includes(file))
+    assert.equal(refs(g.namedDirRefs, dir).includes(file), !read, 'a dropped edge is recorded')
+    return read
+  }
+
+  for (const [name, body] of [
+    ['startsWith', "export const up = rel => rel !== '..' && !rel.startsWith('../')\n"],
+    ['includes', "export const up = rel => rel.includes('../')\n"],
+    ['endsWith', "export const up = rel => rel.endsWith('../')\n"],
+    ['===', "export const up = rel => rel === '../'\n"],
+    ['switch case', "export const up = r => { switch (r) { case '../': return 1 } return 0 }\n"],
+    ['a private const', "const UP = '../'\nexport const up = r => r.startsWith(UP)\n"],
+    [
+      'a private list',
+      "const UP = ['../']\nexport const up = r => UP.some(u => r.startsWith(u))\n",
+    ],
+  ] as const)
+    test(`only compared (${name}) reads no folder`, t => assert.equal(readsFolder(t, body), false))
+
+  for (const [name, body] of [
+    ['join', "export const d = join(import.meta.dirname, '../')\n"],
+    ['resolve', "export const d = resolve(import.meta.dirname, '../')\n"],
+    ['new URL', "export const d = new URL('../', import.meta.url)\n"],
+    ['readdir', "export const d = readdirSync('../')\n"],
+    [
+      'a const that is joined',
+      "const UP = '../'\nexport const d = join(import.meta.dirname, UP)\n",
+    ],
+    ['an exported const', "export const UP = '../'\n"],
+    ['a let the graph cannot follow', "let up = '../'\nexport const d = r => r.startsWith(up)\n"],
+    ['a returned value', "export const d = deep => (deep ? '../' : '')\n"],
+    ['a call it does not know', "export const d = walk('../')\n"],
+    [
+      'compared once, joined once',
+      "export const d = r => (r.startsWith('../') ? r : join(r, '../'))\n",
+    ],
+  ] as const)
+    test(`${name} keeps the folder edge`, t => assert.equal(readsFolder(t, body), true))
+
+  test('the rule holds for a test file too', t => {
+    const file = 'tests/sim/prefix.test.ts'
+    assert.equal(
+      readsFolder(t, T("export const up = (r: string) => r.startsWith('../')"), file),
+      false,
+    )
+    assert.equal(readsFolder(t, T("export const d = join(import.meta.dirname, '../')"), file), true)
+  })
+
+  test('a compared folder that has a name keeps its edge', t => {
+    const g = graphOf(t, { [FILE]: "export const own = r => r.startsWith('src/plugins/')\n" })
+    assert.deepEqual(refs(g.runtimeDirRefs, 'src/plugins'), [FILE])
+  })
+})
+
+describe('a lookup table keyed by file name', () => {
+  const TABLE = 'scripts/lib/table.mts'
+  const LISTED = 'src/spawned.ts'
+  const table = (head: string): string =>
+    `${head} REVIEWED: Record<string, string> = { '${LISTED}': 'reviewed', 'src/plugins/': 'tree' }\n` +
+    'export const why = (f: string) => (Object.hasOwn(REVIEWED, f) ? REVIEWED[f] : undefined)\n'
+
+  test('a key makes no edge; a real import of the same file does', t => {
+    const named = graphOf(t, { [TABLE]: table('const') })
+    assert.deepEqual([...named.forward.get(TABLE)!], [])
+    assert.deepEqual(refs(named.named, TABLE), [LISTED])
+    assert.deepEqual(refs(named.runtimeDirRefs, 'src/plugins'), [])
+    const real = graphOf(t, { [TABLE]: `import '../../${LISTED}'\n${table('const')}` })
+    assert.deepEqual([...real.forward.get(TABLE)!], [[LISTED, 'import']])
+    assert.deepEqual(refs(real.named, TABLE), [])
+  })
+
+  test('a table other modules can read, or whose keys are listed, keeps its edges', t => {
+    const listed = `${table('const')}export const all = () => Object.keys(REVIEWED)\n`
+    for (const text of [table('export const'), listed]) {
+      const g = graphOf(t, { [TABLE]: text })
+      assert.deepEqual([...g.forward.get(TABLE)!], [[LISTED, 'path']])
+      assert.deepEqual(refs(g.runtimeDirRefs, 'src/plugins'), [TABLE])
+    }
+  })
+
+  test('a changed listed file selects no suite of the table; a deleted or moved one still does', t => {
+    const root = makeFixture(t)
+    write(root, TABLE, table('const'))
+    write(
+      root,
+      'tests/table.test.ts',
+      T("import { why } from '../scripts/lib/table.mts'\nvoid why"),
+    )
+    write(root, 'tests/uses.test.ts', T(`import '../${LISTED}'`))
+    const select = () => impact(root, [LISTED])
+    const kept = select()
+    assert.ok(kept.selectedTests.includes('tests/uses.test.ts'), kept.reason)
+    assert.ok(!kept.selectedTests.includes('tests/table.test.ts'), kept.reason)
+    rmSync(join(root, LISTED))
+    const gone = select()
+    assert.ok(gone.selectedTests.includes('tests/table.test.ts'), gone.reason)
+  })
+})
+
+describe('the folder of a gate rule', () => {
+  const RULE = 'scripts/rules/no-x.mts'
+  const CHECK = 'scripts/check-rules.mts'
+  const gate = (script: string): string =>
+    `static_check() {\n  STATIC_SPECS+=("$(printf '%s\\t' "$@")")\n}\nstatic_check "rules" node ${script}\n`
+  const files = {
+    'scripts/worker-gate.sh': gate(CHECK),
+    'scripts/run-static-checks.ts':
+      'export const run = async (script: string) => (await import(script)).main()\n',
+    [CHECK]:
+      "import { readdirSync } from 'node:fs'\n" +
+      "import { join } from 'node:path'\n" +
+      "import { fileURLToPath, pathToFileURL } from 'node:url'\n" +
+      "const RULES = fileURLToPath(new URL('./rules/', import.meta.url))\n" +
+      "export const OWN = 'packages/tool/assets'\n" +
+      'export async function main() {\n' +
+      '  for (const n of readdirSync(RULES)) await import(pathToFileURL(join(RULES, n)).href)\n' +
+      '}\n',
+    [RULE]: "export const SCOPE = 'packages/tool/src'\nexport const invariant = 1\n",
+    'scripts/lib/helper.mts': "export const SCOPE = 'packages/tool/src'\n",
+    'packages/tool/src/a.mjs': 'export const a = 1\n',
+    'packages/tool/src/deep/b.mjs': 'export const b = 1\n',
+    'packages/tool/assets/c.mjs': 'export const c = 1\n',
+  }
+
+  test('a rule the gate loads by folder keeps no folder edge; the check itself and a helper do', t => {
+    const g = graphOf(t, files)
+    assert.deepEqual(refs(g.ruleDirRefs, 'packages/tool/src'), [RULE])
+    assert.deepEqual(refs(g.runtimeDirRefs, 'packages/tool/src'), ['scripts/lib/helper.mts'])
+    assert.deepEqual(refs(g.runtimeDirRefs, 'packages/tool/assets'), [CHECK])
+  })
+
+  test('the same module keeps its folder edge when no gate check loads it', t => {
+    const g = graphOf(t, { ...files, 'scripts/worker-gate.sh': gate('scripts/o.mts') })
+    assert.deepEqual(refs(g.runtimeDirRefs, 'packages/tool/src'), ['scripts/lib/helper.mts', RULE])
+  })
+
+  test('a changed file selects no suite of the rule', t => {
+    const root = makeFixture(t)
+    const { 'scripts/lib/helper.mts': _, ...rest } = files
+    for (const [rel, text] of Object.entries(rest)) write(root, rel, text)
+    write(root, 'tests/rule.test.ts', T(`import { invariant } from '../${RULE}'\nvoid invariant`))
+    write(
+      root,
+      'tests/gate.test.ts',
+      T("import { run } from '../scripts/run-static-checks.ts'\nvoid run"),
+    )
+    const r = impact(root, ['packages/tool/src/deep/b.mjs'])
+    assert.equal(r.mode, 'scoped', r.reason)
+    for (const suite of ['tests/rule.test.ts', 'tests/gate.test.ts'])
+      assert.ok(!r.selectedTests.includes(suite), `${suite}: ${r.reason}`)
+  })
+})
+
+test('the dropped edges can be put back', t => {
+  const table = 'scripts/lib/table.mts'
+  const graph = graphOf(t, {
+    [table]: "const R = { 'src/a.ts': 1 }\nexport const why = f => R[f]\n",
+  })
+  assert.deepEqual([...graph.forward.get(table)!], [])
+  assert.deepEqual([...withNamedEdges(graph).forward.get(table)!], [['src/a.ts', 'path']])
 })

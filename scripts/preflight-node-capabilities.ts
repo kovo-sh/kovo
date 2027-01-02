@@ -92,6 +92,7 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { engineImageId } from '../src/server/runtime/sandbox/worker-backend-owner.ts'
 import { GIT_MIN_VERSION } from './lib/git-floor.mts'
 import { guestImageGaps } from './lib/guest-image-gaps.mts'
 import type { SnapshotGap } from './lib/guest-image-gaps.mts'
@@ -664,7 +665,7 @@ async function main(argv: readonly string[]): Promise<number> {
   )
   mkdirSync(tmpRoot, { recursive: true })
   const image = process.env.KOVO_WORKER_IMAGE?.trim() || 'kovo-worker:v4'
-  const inspect = opts.docker ? docker(['image', 'inspect', '--format', '{{.Id}}', image]) : null
+  const inspect = opts.docker ? docker(['image', 'inspect', '--format', '{{.ID}}', image]) : null
   const runRoot = mkdtempSync(join(tmpRoot, 'kovo-preflight-'))
   const umask = process.umask(0o077)
   const ctx: Ctx = {
@@ -672,7 +673,7 @@ async function main(argv: readonly string[]): Promise<number> {
     tmpRoot,
     image,
     sharedGid: resolveWorkerSharedGid(process.env),
-    imageId: inspect?.ok ? inspect.stdout.trim() : null,
+    imageId: inspect?.ok ? engineImageId(inspect.stdout) : null,
     imageDetail: inspect?.detail ?? '',
     umask,
     runRoot,

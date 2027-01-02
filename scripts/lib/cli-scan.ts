@@ -510,7 +510,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     })
     scanSentinel.attach(runId)
     const runScope = labRunAttachScope(labHandle !== undefined, validatedOrigins[0] ?? '') // booted lab, else attached origin
-    // Adopt before any bind: the run's sensors watch the adopted CLI-booted lab's containers (`labLogRunIdFor`).
+    // Adopt before any bind: the run's sensors watch the adopted CLI-booted lab's containers (`LabRunner.labOf`).
     if (labHandle) labRunner.adoptLabTarget(runId, labHandle.runId) // `kovo.targetLogs` reads the CLI-booted lab directly
     // The attach-mode engine read is bounded by the operator discovery budget and the registered probe timeout.
     if (sensorsHandoff.kind === 'opened') {

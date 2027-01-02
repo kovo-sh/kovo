@@ -285,7 +285,7 @@ test('real engine: a fork of front holds the rows of its backend, and none of it
   assert.notEqual(conn.container, backend)
   assert.equal(
     await inspect('{{.HostConfig.NetworkMode}}'),
-    `container:${await raw('inspect', '--format', '{{.Id}}', fork.containerName)}`,
+    `container:${await raw('inspect', '--format', '{{.ID}}', fork.containerName)}`,
   )
   const [cloned] = JSON.parse(await inspect('{{json .Mounts}}')) as { Name: string }[]
   assert.ok(cloned && cloned.Name !== volume)

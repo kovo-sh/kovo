@@ -93,8 +93,6 @@ export interface PromotableGateFailures {
 /** A history the coordinator already resolved for the checked branch. */
 export interface SentGateFailures extends PromotableGateFailures {
   readonly kind: 'sent'
-  /** The checked branch has an open merge-gate failure of its own (`hasOpenGateFailure`); absent: it has none. */
-  readonly ownGateFailed?: true
 }
 
 export type GateFailureHistory = LocalGateFailures | SentGateFailures | { readonly kind: 'none' }
@@ -107,7 +105,6 @@ export type CheckedStream =
   | { readonly kind: 'branch'; readonly branch: string }
 
 const SHA_RE = /^[0-9a-f]{40}$/
-/** Local: a shared helper module would join the gate selector's static closure (`gateSelectorFiles`). */
 function assertNever(v: never): never {
   throw new Error(`unexpected gate failure history: ${JSON.stringify(v)}`)
 }
@@ -230,26 +227,6 @@ export function readGateFailureHistory(
     others.unreadable
   const records = [...tickets.records, ...failedChecks.records]
   return { kind: 'local', ...others, records, unreadable }
-}
-
-/**
- * Whether a merge gate failed the stream of `branch` and that failure is still open (module doc). Unlike a record it needs
- * no changed files, and a failed pre-enqueue check does not count.
- */
-export function hasOpenGateFailure(env: Env, branch: string): boolean {
-  const { entries } = readQueue(
-    join(resolveMergeTrainQueueDir({ ...env }), 'merge-train-queue.json'),
-  )
-  const landedAt = landedStreams(entries)
-  const stream = streamKeyOf(branch)
-  return entries.some(
-    e =>
-      isObj(e) &&
-      (e.branch === branch || streamOf(e) === stream) &&
-      isOpenFailure(e, landedAt) &&
-      isObj(e.failure) &&
-      e.failure.status === 'GATE_FAILED',
-  )
 }
 
 interface QueueState {

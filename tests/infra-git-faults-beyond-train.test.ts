@@ -390,6 +390,13 @@ test('runPlacedPreEnqueueCheck: the fanout request and the tree command carry th
   assert.ok(!optedOut.remote.includes('--gate-failures'), optedOut.remote)
 })
 
+test('runPlacedPreEnqueueCheck: a forced full check tells the one worker that picks the tests', t => {
+  const command = (extra: Record<string, string>) => placedCheck(t, () => reply(''), extra).remote
+  for (const name of ['KOVO_GATE_FULL', 'KOVO_GATE_FORCE_FULL'])
+    assert.match(command({ [name]: '1' }), /KOVO_GATE_FULL=1 .*pre-enqueue-check\.mts tree /)
+  assert.doesNotMatch(command({}), /KOVO_GATE_FULL/)
+})
+
 test('a slow test file the branch adds: one warning line under the result, and no other difference', t => {
   const receipt = (slowTests: object) => {
     const stats = { elapsedMs: 9, selected: 2, deferredBuild: 0, selection: 'scoped' }

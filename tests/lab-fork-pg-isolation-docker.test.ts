@@ -66,7 +66,7 @@ import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 /** The engine's id of `network`, by which a closed stack names it. */
 const networkIdOf = async (docker: DockerRunner, network: string, signal: AbortSignal) =>
-  (await docker(['network', 'inspect', '--format', '{{.Id}}', network], signal)).trim()
+  (await docker(['network', 'inspect', '--format', '{{.ID}}', network], signal)).trim()
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (

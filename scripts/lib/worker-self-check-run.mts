@@ -67,7 +67,7 @@ function reachedByFastTests(root: string, changed: readonly string[]): string[] 
   if (universe.length === 0 && changed.some(isCodeFile))
     throw new Error('no fast test found in this checkout, but the change touches code')
   const deleted = new Set(changed.filter(f => !existsSync(resolve(root, f))))
-  const { forward } = buildImportGraph(root, universe, false, deleted)
+  const { forward } = buildImportGraph(root, universe, deleted)
   const targets = new Set(changed)
   const seen = new Set(universe)
   // A Set iterates over entries added while it is walked: this is the breadth-first queue.

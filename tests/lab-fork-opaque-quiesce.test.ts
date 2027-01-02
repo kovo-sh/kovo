@@ -212,7 +212,7 @@ async function rig(t: TestContext): Promise<Rig> {
   }
   const closing = async (of: string, id: string) => {
     const [engineId = '', name = ''] = (
-      await raw(['inspect', '--type', 'container', '--format', '{{.Id}} {{.Name}}', of])
+      await raw(['inspect', '--type', 'container', '--format', '{{.ID}} {{.Name}}', of])
     )
       .trim()
       .split(' ')
@@ -277,7 +277,7 @@ async function rig(t: TestContext): Promise<Rig> {
       const sources = clonedOrThrow(await cloneStackSources(io, stack, copies, signal))
       const ledger: ForkLedger = { runId, created: [] }
       cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
-      const networkId = (await raw(['network', 'inspect', '--format', '{{.Id}}', network])).trim()
+      const networkId = (await raw(['network', 'inspect', '--format', '{{.ID}}', network])).trim()
       const bridges = mirroredBridges([{ networkName: networkId, bridge: forkNetwork }])
       const start = { siblings: s0.siblings, bridges, sources, helperImage: IMAGE, env: {} }
       const { clones } = await startOpaqueSiblingClones(
@@ -431,7 +431,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
           ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
           ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
           sources: cloneStackSources(io, fork, copies, signal),
-          appNetworks: [(await raw(['network', 'inspect', '-f', '{{.Id}}', r.network])).trim()],
+          appNetworks: [(await raw(['network', 'inspect', '-f', '{{.ID}}', r.network])).trim()],
         },
         ledger,
       ),
@@ -961,7 +961,7 @@ await freezeStackS0(
 
     const io = r.io()
     const attested = { externalBridgePeerIds: new Set([mailId]) }
-    const webId = (await raw(['inspect', '-f', '{{.Id}}', web])).trim()
+    const webId = (await raw(['inspect', '-f', '{{.ID}}', web])).trim()
     const { signal } = t
     const close = async () => {
       const closure = await closeStack(io.exec, {
