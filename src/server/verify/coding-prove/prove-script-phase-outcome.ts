@@ -9,7 +9,7 @@ import { assertNever } from '../../run-status.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { XSS_STORED } from './prove-browser-exec-judged-class.ts'
 import { noncePlantingHopsOf } from './prove-chain-browser-pivot.ts'
-import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { everyModeMints } from './prove-oracle-routing.ts'
 import { postProbeMutationOf } from './prove-round-lifecycle.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { TappedCausalEvaluation } from './prove-settlement-tenancy-tap.ts'
@@ -34,10 +34,10 @@ export type SettlementDue =
     }
   | { readonly kind: 'unsettled'; readonly result: RoundExecutionResult }
 
-/** `input` narrowed to its `xss_stored` claim (`null`: it makes no such claim). */
+/** `input` narrowed to what a stored browser nonce can settle (`null`: it claims something else). */
 function storedClaimOf(input: ProofScriptInput): ProofScriptInput | null {
   if (!isUniversalProveOracle(input.oracle))
-    return resolveOracleRoute(input.oracle)?.settlement === 'browser_exec' ? input : null
+    return everyModeMints(input.oracle, 'browserExecNonce') ? input : null
   const called = input.onlyClaims ?? [
     { oracle: XSS_STORED, settledAs: { kind: 'mode', mode: null } } as const,
   ]

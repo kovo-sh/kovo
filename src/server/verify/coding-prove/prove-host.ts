@@ -225,8 +225,6 @@ async function runRoundScriptPhase(
   const filename = `kovo-prove-r${round}.js`
   // Counted after the read: a read that fails, or runs out of time, past such a code still counts it.
   let unregisteredMisuse = false
-  // Set once the failure was read: one whose read fails or runs out of time stays a refusal.
-  let isScriptFault = false
   try {
     const { script } = compileProveScript(input.script, filename, false)
     const runScript = (): unknown => script.runInContext(vmContext, { timeout: timeoutMs })
@@ -287,20 +285,22 @@ async function runRoundScriptPhase(
     const refusal = quietWindowRefusalOf(core, state.session) ?? withheldPageWriteOf(state)
     const read = refusal === null ? own : () => scriptFailureOf(refusal)
     if (read === null) return { kind: 'completed' }
-    const failure = await readRoundFailureInRealm(
+    // Settled once the failure was read: one whose read fails or runs out of time stays a refusal.
+    let kind: 'refused' | 'script_fault' = 'refused'
+    const result = await readRoundFailureInRealm(
       scope,
       state.clock,
       timeoutMs,
       () => {
-        const result = read()
-        isScriptFault = refusal === null && thrown !== null && !isHostRefusal(thrown.err)
-        return result
+        const failure = read()
+        if (refusal === null && thrown !== null && !isHostRefusal(thrown.err)) kind = 'script_fault'
+        return failure
       },
       () => inferPathTemplate(input, state),
       core.onCounter,
     )
     if (unregisteredMisuse) core.onCounter?.('coding_prove.misuse_code_unregistered')
-    return { kind: isScriptFault ? 'script_fault' : 'refused', result: failure }
+    return { kind, result }
   }
 
   /** T2/T3: a script write to the probed route after its probe (a `finally` restore) fails closed before settlement. */
