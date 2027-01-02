@@ -308,18 +308,19 @@ async function heldLeaseOf(
 export const PAGE_VISIT_ACCEPT = 'text/html,application/xhtml+xml,*/*;q=0.8'
 
 /** The script's own framing of an API call: on a page visit an app answers it with a JSON refusal and no pair. */
-const API_CALL_FRAMING: ReadonlySet<string> = new Set(['accept', 'x-requested-with'])
+const framesApiCall = (name: string): boolean => {
+  const lower = name.trim().toLowerCase()
+  return lower === 'accept' || lower === 'x-requested-with'
+}
 
 /**
  * The warm-up's request headers: the hop's own credential-free replay plane asked as a page visit, so minus the script's
- * API framing ({@link API_CALL_FRAMING}), its body framing (`Content-*`: a `GET` carries no content) and its foreign
+ * API framing ({@link framesApiCall}), its body framing (`Content-*`: a `GET` carries no content) and its foreign
  * anti-forgery carriers (the broker's anti-forgery headers, attested custody placeholders). The persona's declared
  * routing headers always ride, whatever their name: the target rejects every request without them.
  */
 function warmUpHeadersOf(core: ProveHostCore, hop: CsrfSurfaceHop): RawCallerHeaders {
-  const kept = Object.entries(hop.resolvedHeaders).filter(
-    ([name]) => !API_CALL_FRAMING.has(name.trim().toLowerCase()),
-  )
+  const kept = Object.entries(hop.resolvedHeaders ?? {}).filter(([name]) => !framesApiCall(name))
   const replay = scriptAnonReplayHeaders(core, hop.persona, Object.fromEntries(kept))
   const page = Object.entries(replay).filter(([raw, value]) => {
     const name = raw.trim().toLowerCase()

@@ -48,7 +48,10 @@ interface Hop {
   readonly token: string | undefined
 }
 
-const TOKENS = { 'Bearer tok-member': 'member', 'Bearer tok-peer': 'peer' } as const
+const SIGNED_IN = new Map<string | undefined, Hop['who']>([
+  ['Bearer tok-member', 'member'],
+  ['Bearer tok-peer', 'peer'],
+])
 /** The token the app hands everyone who signed in: foreign to a guest. */
 const MEMBER_TOKEN = 'csrf-of-the-member-5d0e7ab914'
 const COUNTER = 'coding_prove.auto_armer.csrf_surface_'
@@ -67,7 +70,7 @@ async function prove(t: TestContext, app: App, oracle: string, script: string) {
     let raw = ''
     req.on('data', c => (raw += String(c)))
     req.on('end', () => {
-      const who = TOKENS[req.headers.authorization as keyof typeof TOKENS] ?? 'anon'
+      const who = SIGNED_IN.get(req.headers.authorization) ?? 'anon'
       const method = req.method ?? 'GET'
       const path = new URL(req.url ?? '/', 'http://loopback').pathname
       const xrw = req.headers['x-requested-with']?.toString()
@@ -84,7 +87,11 @@ async function prove(t: TestContext, app: App, oracle: string, script: string) {
         const pair = who === 'anon' ? `csrf-guest-${issued.size}-0123456789abcdef` : MEMBER_TOKEN
         if (who === 'anon') issued.add(pair)
         const html = `<html><head><meta name="csrf-token" content="${pair}"></head></html>`
-        return send(200, html, app.pair === 'cookie' ? { 'set-cookie': `csrftoken=${pair}; Path=/` } : {})
+        return send(
+          200,
+          html,
+          app.pair === 'cookie' ? { 'set-cookie': `csrftoken=${pair}; Path=/` } : {},
+        )
       }
       if (method === 'GET') {
         const isApiCall = accept?.includes('application/json') === true || xrw !== undefined
@@ -98,7 +105,8 @@ async function prove(t: TestContext, app: App, oracle: string, script: string) {
       }
       const cookie = /(?:^|;\s*)csrftoken=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
       // Where no page hands a guest a pair, the app takes the token it handed out to everyone else.
-      const good = app.pairOn === 'nowhere' ? [MEMBER_TOKEN] : app.pair === 'token' ? [...issued] : [cookie]
+      const good =
+        app.pairOn === 'nowhere' ? [MEMBER_TOKEN] : app.pair === 'token' ? [...issued] : [cookie]
       const isTokenOk = token !== undefined && good.includes(token)
       if (who === 'anon' && !app.tokenFree.includes(path) && !isTokenOk)
         return send(403, '{"error":"csrf"}')
@@ -165,7 +173,7 @@ const CREATES = {
 
 describe('W1-13: the anonymous warm-up is a page visit', { concurrency: true }, () => {
   for (const [name, { app, script }] of Object.entries(CREATES)) {
-    it(`vulnerable, ${name}: the pair is acquired and the open create confirms`, async t => {
+    it(`vulnerable twin, ${name}: the pair is acquired and the open create confirms`, async t => {
       const r = await prove(t, app, UNIVERSAL_PROVE_ORACLE, script)
       assert.ok(r.count('acquired') > 0, r.debug)
       assert.equal(r.count('unarmed'), 0, r.debug)
@@ -211,9 +219,12 @@ describe('W1-13: the anonymous warm-up is a page visit', { concurrency: true }, 
   })
 })
 
-describe('W1-13: a page the round already read hands the guest its pair', { concurrency: true }, () => {
-  /** The peer overwrites the member's record with the token its own page handed it. */
-  const peerWrite = `
+describe(
+  'W1-13: a page the round already read hands the guest its pair',
+  { concurrency: true },
+  () => {
+    /** The peer overwrites the member's record with the token its own page handed it. */
+    const peerWrite = `
     const member = kovo.user('member')
     const peer = kovo.user('peer')
     await peer.fetch('/signup')
@@ -223,49 +234,65 @@ describe('W1-13: a page the round already read hands the guest its pair', { conc
     const headers = { 'x-csrf-token': '${MEMBER_TOKEN}' }
     const json = { title: kovo.mint('mutationCanary') }
     await kovo.probe(() => peer.fetch(url, { method: 'PUT', headers, json }), { observe: () => member.fetch(url) })`
-  const controls = (r: Run): readonly Hop[] =>
-    r.wire.filter(w => w.who === 'anon' && w.method === 'PUT')
+    const controls = (r: Run): readonly Hop[] =>
+      r.wire.filter(w => w.who === 'anon' && w.method === 'PUT')
 
-  it('the start page hands out none, so the warm-up asks the observed page next', async t => {
-    const app: App = { ...TOKEN_APP, pairOn: 'signup', open: [] }
-    const r = await prove(t, app, UNIVERSAL_PROVE_ORACLE, peerWrite)
-    assert.ok(r.count('acquired') > 0, r.debug)
-    const gets = r.wire.filter(w => w.who === 'anon' && w.method === 'GET').map(w => w.path)
-    assert.deepEqual(gets.slice(0, 3), ['/', '/login', '/signup'], r.debug)
-    assert.ok(controls(r).length > 0 && controls(r).every(w => w.status === 401), r.debug)
-  })
+    it('the start page hands out none, so the warm-up asks the observed page next', async t => {
+      const app: App = { ...TOKEN_APP, pairOn: 'signup', open: [] }
+      const r = await prove(t, app, UNIVERSAL_PROVE_ORACLE, peerWrite)
+      assert.ok(r.count('acquired') > 0, r.debug)
+      const gets = r.wire.filter(w => w.who === 'anon' && w.method === 'GET').map(w => w.path)
+      assert.deepEqual(gets.slice(0, 3), ['/', '/login', '/signup'], r.debug)
+      assert.ok(controls(r).length > 0 && controls(r).every(w => w.status === 401), r.debug)
+    })
 
-  it('no page hands a guest a pair: a public write keeps the foreign token, counted, 0 FP', async t => {
-    const r = await prove(t, { ...TOKEN_APP, pairOn: 'nowhere' }, UNIVERSAL_PROVE_ORACLE, peerWrite)
-    assert.ok(r.count('unarmed') > 0, r.debug)
-    assert.equal(r.count('acquired'), 0, r.debug)
-    assert.ok(r.count('unarmed.foreign_token_kept') > 0, r.debug)
-    const sent = controls(r)
-    assert.ok(sent.length > 0, r.debug)
-    assert.ok(sent.every(w => w.token === MEMBER_TOKEN && w.status === 200), r.debug)
-    assert.equal(r.out.confirmed, false, r.debug)
-  })
-})
+    it('no page hands a guest a pair: a public write keeps the foreign token, counted, 0 FP', async t => {
+      const r = await prove(
+        t,
+        { ...TOKEN_APP, pairOn: 'nowhere' },
+        UNIVERSAL_PROVE_ORACLE,
+        peerWrite,
+      )
+      assert.ok(r.count('unarmed') > 0, r.debug)
+      assert.equal(r.count('acquired'), 0, r.debug)
+      assert.ok(r.count('unarmed.foreign_token_kept') > 0, r.debug)
+      const sent = controls(r)
+      assert.ok(sent.length > 0, r.debug)
+      assert.ok(
+        sent.every(w => w.token === MEMBER_TOKEN && w.status === 200),
+        r.debug,
+      )
+      assert.equal(r.out.confirmed, false, r.debug)
+    })
+  },
+)
 
-describe('W1-13: no warm-up before a write that claims no AuthZ flaw', { concurrency: true }, () => {
-  const write = (mint: string): string => `
+describe(
+  'W1-13: no warm-up before a write that claims no AuthZ flaw',
+  { concurrency: true },
+  () => {
+    const write = (mint: string): string => `
     const value = JSON.stringify(kovo.mint('${mint}'))
     await kovo.probe(() => kovo.user('member').fetch('/api/admin/records', { method: 'POST', json: { value } }))`
-  const APP: App = { ...COOKIE_APP, open: [] }
+    const APP: App = { ...COOKIE_APP, open: [] }
 
-  it('a round that minted only a math challenge never warms', async t => {
-    const r = await prove(t, APP, UNIVERSAL_PROVE_ORACLE, write('mathChallenge'))
-    assert.ok(r.wire.some(w => w.who === 'member' && w.method === 'POST'), r.debug)
-    assert.deepEqual(guestHops(r, 'GET', '/'), [], r.debug)
-    assert.equal(r.count('acquired') + r.count('unarmed'), 0, r.debug)
-    assert.equal(r.out.confirmed, false, r.debug)
-  })
+    it('a round that minted only a math challenge never warms', async t => {
+      const r = await prove(t, APP, UNIVERSAL_PROVE_ORACLE, write('mathChallenge'))
+      assert.ok(
+        r.wire.some(w => w.who === 'member' && w.method === 'POST'),
+        r.debug,
+      )
+      assert.deepEqual(guestHops(r, 'GET', '/'), [], r.debug)
+      assert.equal(r.count('acquired') + r.count('unarmed'), 0, r.debug)
+      assert.equal(r.out.confirmed, false, r.debug)
+    })
 
-  it('a round that minted a write canary warms before the write', async t => {
-    const r = await prove(t, APP, UNIVERSAL_PROVE_ORACLE, write('mutationCanary'))
-    const at = (who: Hop['who'], method: string) =>
-      r.wire.findIndex(w => w.who === who && w.method === method)
-    assert.ok(at('anon', 'GET') >= 0 && at('anon', 'GET') < at('member', 'POST'), r.debug)
-    assert.ok(r.count('acquired') > 0, r.debug)
-  })
-})
+    it('a round that minted a write canary warms before the write', async t => {
+      const r = await prove(t, APP, UNIVERSAL_PROVE_ORACLE, write('mutationCanary'))
+      const at = (who: Hop['who'], method: string) =>
+        r.wire.findIndex(w => w.who === who && w.method === method)
+      assert.ok(at('anon', 'GET') >= 0 && at('anon', 'GET') < at('member', 'POST'), r.debug)
+      assert.ok(r.count('acquired') > 0, r.debug)
+    })
+  },
+)
