@@ -12,6 +12,9 @@
  *
  * An installed lab that lost its private copies for the rest of the run adds one event with the same words as the next one.
  *
+ * Each distinct reason a drop tree could not be walked in the user namespace adds one event. The walk serves the whole process
+ * and names no run, so every run being recorded gets it.
+ *
  * Each reason an installed lab got no private copy is one `coverage.precondition_unmet` event: the coverage gaps of the
  * report repeat its words (`coverage-gaps.ts`).
  */
@@ -21,6 +24,7 @@ import {
   LAB_COPIES_LOST,
   LAB_COPIES_REFUSED,
 } from '../runtime/lab/lab-fork-adapter-installed.ts'
+import { USERNS_WALK_FAILED } from '../runtime/lab/fs-sentinel-userns.ts'
 import { LAB_STANDS_STILL, LAB_STOOD_STILL } from '../runtime/lab/lab-copy-standstill.ts'
 import {
   FORK_LAUNCH_SETTLED,
@@ -89,6 +93,7 @@ type LabCopiesFrozen = {
 }
 type LabStandsStill = { readonly runId: string }
 type LabStoodStill = { readonly runId: string; readonly stoodMs: number | null }
+type UsernsWalkFailed = { readonly error: unknown }
 type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
 
 /** Record `runId`'s launches and VM snapshot steps until the answered function is called. */
@@ -135,9 +140,21 @@ export function recordRunForkLaunches(
     if (of === runId) write(LAB_COPIES_LOST, noCopyText(reason), () => ({}))
   }
   subscribe(LAB_COPIES_LOST, onCopiesLost)
+  const walkFailures = new Set<string>()
+  const onWalkFailed = (raw: unknown): void => {
+    const { error } = raw as UsernsWalkFailed // the channel's one publisher
+    const reason = error instanceof Error ? error.message : String(error)
+    if (walkFailures.has(reason)) return // a proof lists one tree many times
+    walkFailures.add(reason)
+    write(USERNS_WALK_FAILED, 'A drop tree could not be read in the user namespace.', () => ({
+      reason,
+    }))
+  }
+  subscribe(USERNS_WALK_FAILED, onWalkFailed)
   const stops = [
     () => void unsubscribe(LAB_COPIES_REFUSED, onCopiesRefused),
     () => void unsubscribe(LAB_COPIES_LOST, onCopiesLost),
+    () => void unsubscribe(USERNS_WALK_FAILED, onWalkFailed),
     record<ForkLaunchSettled>(
       FORK_LAUNCH_SETTLED,
       'fork_launch.settled',
