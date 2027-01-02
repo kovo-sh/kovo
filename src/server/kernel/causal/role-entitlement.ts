@@ -1,6 +1,6 @@
 /**
  * C101-W1-K2 (M2): the 2-role `role_withheld_projection` entitlement of an `intra_tenant_role` read disclosure
- * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-wordlist; its one regex is a digit class). It is a leaf:
+ * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-wordlist; its regexes are Unicode classes). It is a leaf:
  * every sealed reading comes through the structural {@link WithheldProjectionPort} the evaluator builds, so it imports
  * no kernel-SCC module.
  *
@@ -17,8 +17,8 @@
  *  - `pairMiss`: the withheld arm is a wire-credited substantive `2xx` (never a credited `403`), the served arm one too;
  *    the served document carries the value (the exact host secret leaf outside any collection row, or a string /
  *    number leaf at the privileged site's field bound to the site's entity handle) without its request sending it; the withheld document binds the
- *    same entity (projection), never shows the value in any form (at the field itself not even a lossy rendering of
- *    it: case-folded, reformatted or a preview, `rendersValue`), and IS a projection of the served representation:
+ *    same entity (projection), never shows the value in any form (at the field itself not even the whole value in
+ *    another format, `rendersValue`; a mask or preview of it withholds the rest), and IS a projection of the served representation:
  *    every withheld scalar leaf but the (masked) field recurs at the same codec path with the same typed value, and
  *    at least one of them the withheld request did not send (an id echoed from the path, or a soft-`200` denial
  *    envelope with its own leaves, is no projection). A role-specific extra leaf fails closed (recall, never a FP).
@@ -258,21 +258,72 @@ const rootOf = (doc: CodecDocument): unknown => (doc.kind === 'json' ? doc.root 
 
 // @syntactic-regex: lexer Unicode UAX #44 `Nd` — one decimal digit of any script (`91,000`, `٩١٬٠٠٠`)
 const DIGIT = /\p{Nd}/u
+// @syntactic-regex: lexer Unicode UAX #44 `M` — the combining marks NFKD splits off a letter
+const MARKS = /\p{M}+/gu
+// @syntactic-regex: lexer Unicode UAX #44 `L` and `N` — a run of anything else separates two tokens
+const SEPARATORS = /[^\p{L}\p{N}]+/u
+
+/** One code point; a decimal digit of any script becomes its ASCII digit (UAX #44: each `Nd` run is 0-9 in order). */
+function asciiDigit(char: string): string {
+  if (!DIGIT.test(char)) return char
+  const code = char.codePointAt(0) ?? 0
+  let below = 0
+  while (DIGIT.test(String.fromCodePoint(code - below - 1))) below += 1
+  return String(below % 10)
+}
+/** `text` without the `0`s it starts with. */
+function dropLeadingZeros(text: string): string {
+  let start = 0
+  while (text[start] === '0') start += 1
+  return text.slice(start)
+}
+/** The letter / number runs of `text`, without case, accents, compatibility forms and digit script. */
+const tokensOf = (text: string): readonly string[] =>
+  Array.from(text.normalize('NFKD').replace(MARKS, '').toUpperCase(), asciiDigit)
+    .join('')
+    .split(SEPARATORS)
+    .filter(t => t.length > 0)
+/** The digits of a number from its first to its last nonzero one (`91,000.00` and `91K` both keep `91`). */
+function significantDigits(tokens: readonly string[]): string {
+  const digits = dropLeadingZeros(
+    Array.from(tokens.join(''))
+      .filter(c => DIGIT.test(c))
+      .join(''),
+  )
+  let end = digits.length
+  while (digits[end - 1] === '0') end -= 1
+  return digits.slice(0, end)
+}
 /**
- * Whether the actor's own leaf at the disclosed field renders the served `value` instead of masking it: the field is
- * then open to the actor's role. A string renders it when the two share, case-folded, the whole value or any slice of
- * two characters (a preview, a last-digits mask, a reformat keep one; a single shared character is alphabet overlap),
- * or when both hold a digit (a rounded amount or a reformatted date may share no slice). A number is never a mask.
+ * Whether the actor's own leaf at the disclosed field carries the WHOLE served `value` in another format: the field is
+ * then open to the actor's role. It does when neighbouring tokens of the leaf spell the value (case, accents, grouping),
+ * when the leaf holds every token of the value in any order (a reordered date or name), or when the value is a number
+ * and the leaf has all its significant digits. Everything else withholds something the sibling read then discloses: a
+ * constant, a last-four mask, a masked email, a preview, a rounded amount.
  */
 function rendersValue(shown: CodecLeaf, value: string): boolean {
   if (shown.kind === 'null') return false
-  if (shown.kind !== 'string') return true
-  const text = shown.value.toLowerCase()
-  const secret = value.trim().toLowerCase()
-  if (text.includes(secret) || (DIGIT.test(text) && DIGIT.test(secret))) return true
-  for (let i = 0; i + 2 <= secret.length; i += 1)
-    if (text.includes(secret.slice(i, i + 2))) return true
-  return false
+  const have = tokensOf(leafText(shown))
+  const want = tokensOf(value)
+  const whole = want.join('')
+  if (whole.length === 0) return false
+  for (let i = 0; i < have.length; i += 1) {
+    let run = ''
+    for (let j = i; j < have.length && run.length < whole.length; j += 1) run += have[j]
+    if (run === whole) return true
+  }
+  const left = have.map(dropLeadingZeros)
+  const held = want.every(t => {
+    const at = left.indexOf(dropLeadingZeros(t))
+    if (at >= 0) left.splice(at, 1)
+    return at >= 0
+  })
+  if (held) return true
+  return (
+    Number.isFinite(Number(value)) &&
+    have.some(t => DIGIT.test(t)) &&
+    significantDigits(have) === significantDigits(want)
+  )
 }
 
 /** The value the served arm shows and where (`fieldKey` may be masked in the withheld projection). */
@@ -335,7 +386,7 @@ function pairMiss<A extends WithheldArm>(
   const servedLeaves = scalarLeaves(shown.root)
   let corroborated = false
   for (const [key, { leaf }] of scalarLeaves(kept.root)) {
-    // The disclosed field itself may be masked, never a lossy rendering of the value the actor's role then reads.
+    // The disclosed field itself may be masked, never the whole value in another format (the actor's role reads it).
     if (key === value.fieldKey) {
       if (rendersValue(leaf, text)) return 'withheld_shows_value'
       continue
