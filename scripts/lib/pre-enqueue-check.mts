@@ -179,7 +179,13 @@ export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
   | ({ ok: true; skipped?: string; tsc: string; ran?: string[] } & PreEnqueueStats)
   /** A deferral of the container suites only: all else passed (pre-enqueue-deferral.mts `containersLeftResult`). */
-  | ({ ok: true; skipped: string; tsc: string; ran?: string[]; left: 'containers' } & PreEnqueueStats)
+  | ({
+      ok: true
+      skipped: string
+      tsc: string
+      ran?: string[]
+      left: 'containers'
+    } & PreEnqueueStats)
   | ({ ok: false } & PreEnqueueFailure & PreEnqueueStats)
 export interface PreEnqueueFailure {
   reason: PreEnqueueFailReason

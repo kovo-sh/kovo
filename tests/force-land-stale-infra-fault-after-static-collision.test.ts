@@ -13,7 +13,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type ForceLandTicket, checkForceLand } from '../scripts/lib/merge-train-force-land.mts'
 import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
 import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
-import { containersLeftResult, recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
+import {
+  containersLeftResult,
+  recordPreEnqueueVerdict,
+} from '../scripts/lib/pre-enqueue-deferral.mts'
 import { forceLandFixture } from './helpers/force-land-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')

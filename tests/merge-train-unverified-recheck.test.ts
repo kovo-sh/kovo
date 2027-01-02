@@ -168,7 +168,8 @@ test('a ticket whose container suites alone gave way is never re-checked, and a 
   const pass = async () => {
     const checked: string[] = []
     const check = ({ branch }: { readonly branch: string }) => (
-      checked.push(branch), CONTAINERS_LEFT
+      checked.push(branch),
+      CONTAINERS_LEFT
     )
     const at = { file, mainHealth: GREEN_MAIN, mainSha: MAIN, say: () => {}, flake: NO_FLAKE }
     return { tally: await recheckUnverifiedTickets({ ...at, check }), checked }

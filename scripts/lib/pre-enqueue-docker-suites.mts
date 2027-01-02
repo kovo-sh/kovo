@@ -36,7 +36,11 @@ import {
   verdictExits,
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
-import { containersLeftResult, deferredResult, preEnqueueDeferral } from './pre-enqueue-deferral.mts'
+import {
+  containersLeftResult,
+  deferredResult,
+  preEnqueueDeferral,
+} from './pre-enqueue-deferral.mts'
 import { addPhaseMs } from './pre-enqueue-phase-ms.mts'
 
 const MERGE_STREAM = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-stream.sh')
@@ -72,7 +76,7 @@ export interface DockerSuitesFailure {
   /** The `log=` field: where all the suites printed is kept, or why it is not. */
   readonly log: string
 }
-/** How the suites ended, when nothing but a landing that went first kept them from an end. */
+/** How the lane ended, when a fault did not end it. */
 export type DockerSuitesEnd =
   /** None failed, or none was triggered. */
   | { readonly kind: 'passed' }
