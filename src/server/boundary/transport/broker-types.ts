@@ -553,7 +553,6 @@ export type BrokerLoadEventKind =
   | 'broker.target_throttled'
   | 'broker.origin_breaker_open'
   | 'broker.route_breaker_open'
-  | 'broker.quiesce.race_exclusive_grants'
   | 'broker.quiesce.ws_gated'
   | OriginBudgetEventKind
 

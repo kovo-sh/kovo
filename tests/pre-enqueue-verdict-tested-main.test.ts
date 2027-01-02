@@ -164,7 +164,11 @@ for (const [label, final, fact] of [
   test(`a ${label} flake recheck is ledgered against the tested main after main moved`, t => {
     const fx = fixture(t)
     const head = { branch: 'feature', sha: fx.head }
-    recordPreEnqueueVerdict(fx.queueDir, { ...head, result: fastTestFail(fx.m1) })
+    recordPreEnqueueVerdict(fx.queueDir, {
+      ...head,
+      result: fastTestFail(fx.m1),
+      askedAt: new Date().toISOString(),
+    })
     assert.equal(preEnqueueStanding(fx.queueDir, head.branch, head.sha).kind, 'refused')
     fx.land()
     assert.equal(fx.mainNow(), fx.m2, 'the train landed M2 during the recheck')

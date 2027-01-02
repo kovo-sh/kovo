@@ -6,6 +6,8 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { scanTargetRefusal } from '../../domain/project-inputs.ts'
 import { isFixTrial } from '../../domain.ts'
+import { assertNever } from '../../shared/run-status.ts'
+import { workerSubjectOf, type WorkerSubject } from '../../shared/worker-subject.ts'
 import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run, Store } from '../store.ts'
@@ -243,6 +245,22 @@ export function currentCoordinator(
   )
 }
 
+/** What a worker was doing, for the audit record of an approval. */
+function workNameOf(subject: WorkerSubject): string {
+  switch (subject.kind) {
+    case 'plan_step':
+      return `step "${subject.stepId}"`
+    case 'finding':
+      return `the fix check of finding "${subject.findingId}"`
+    case 'stored_proof':
+      return `the replay of stored proof "${subject.replaySpecId}"`
+    case 'none':
+      return 'step "step"'
+    default:
+      return assertNever(subject, 'Unhandled WorkerSubject')
+  }
+}
+
 /** Tier-3 state-change approver bound into a worker grant (`R3-03` single-use fingerprint / local-lab). */
 export function grantStateChangeApprover(
   ctx: ExecutionContext,
@@ -278,7 +296,7 @@ export function grantStateChangeApprover(
         method,
         pathAndQuery,
         personaHandle: context?.personaHandle ?? null,
-        rationale: `Local-lab Tier-3 state change during step "${job.assignment.stepId ?? 'step'}"`,
+        rationale: `Local-lab Tier-3 state change during ${workNameOf(workerSubjectOf(job.assignment))}`,
         decision: 'approved',
         decidedBy: 'auto-review:local-lab',
         riskLevel: 'medium',

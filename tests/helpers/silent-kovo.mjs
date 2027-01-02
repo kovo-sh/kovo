@@ -4,8 +4,8 @@ import { resolveStackConfig } from '../../packages/cli/src/stack.mjs'
 import { createContext } from '../../packages/cli/src/util.mjs'
 
 export const COMMANDS = [
-  { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo' },
-  { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo' },
+  { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo', keeps: true },
+  { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', keeps: false },
 ]
 
 export const noAnswer = code => async () => {

@@ -208,9 +208,28 @@ describe('algebraic_eval lower-tier replay bounced to a login sink', () => {
   test('FP pin: a redirect elsewhere is no lower-tier reachability either', () => {
     assert.equal(replayed('/search?q=other'), 'privileged_actor_arithmetic_only')
   })
-  test('TP twin: a lower-tier replay served ok confirms', () => {
+  test('FP pin (FP-12): a lower-tier replay served ok without the product is no reachability', () => {
     const b = planeRound('location_302')
     respond(addLowerReplay(b.round, { kind: 'truncated' }), { status: 200 })
+    assert.equal(settled(b), 'privileged_actor_arithmetic_only')
+  })
+  // Boundary crossed: the viewer's own request is evaluated; an admin-only template feature never computes it for them.
+  test('TP: a lower-tier replay served ok that shows the product confirms, whatever plane the admin was answered on', () => {
+    const b = planeRound('location_302')
+    respond(addLowerReplay(b.round, { kind: 'truncated' }), {
+      status: 200,
+      body: `<p>${b.answers[1]}</p>`,
+    })
+    assert.equal(settled(b), 'confirmed')
+  })
+  test('TP twin: a lower-tier replay that solves the challenge on the same plane confirms', () => {
+    const b = planeRound('location_302')
+    const sent = b.round.challenges[1]!.delivery
+    assert.ok(sent.kind === 'same_exchange')
+    addLowerReplay(
+      b.round,
+      structuredClone(b.round.ledger.find(a => a.exchangeId === sent.arm)!.response),
+    )
     assert.equal(settled(b), 'confirmed')
   })
 })

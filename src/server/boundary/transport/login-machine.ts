@@ -61,7 +61,7 @@ type Fence =
 
 const login = live<LoginFacts>('began')
 
-export const Login = states({
+export const Login = states('boundary.transport.login.Login', {
   /** No login was announced here, and none was seen at work. */
   SigningIn: {},
   SignedIn: { login },
@@ -76,7 +76,7 @@ export const Login = states({
 export type Login = AnyOf<typeof Login>
 type In<K extends Login['kind']> = Extract<Login, { kind: K }>
 
-export const On = events({
+export const On = events('boundary.transport.login.On', {
   /** An answer to a request that rode it arrived. */
   Seen: {},
   /** The account signed in again, whoever asked for it. `generation`: what the session pool calls the login, or `0`. */

@@ -67,11 +67,12 @@ interface KovoCrossSiteForm {
   method?: 'POST' | 'GET'
   /** Default urlencoded, or multipart when there are \`files\`. */
   enctype?: 'application/x-www-form-urlencoded' | 'multipart/form-data' | 'text/plain'
-  fields: Readonly<Record<string, string>>
+  /** Default: an empty form. A number or boolean is sent as its text. */
+  fields?: Readonly<Record<string, string | number | boolean>>
   /** Chromium reports no file bytes, so a \`browser_csrf\` proof confirms only on a form without \`files\`. */
   files?: readonly { name: string; filename: string; contentType?: string; content: string }[]
-  /** Longest wait for the target's answer, in ms (default 30000). */
-  waitMs?: number
+  /** Longest wait for the target's answer, in ms above 0 (default 30000). */
+  timeout?: number
 }
 interface KovoCrossSiteWsRequest {
   /** Target url (\`ws(s):\`, \`http(s):\` or relative to \`kovo.origin\`). */
@@ -79,10 +80,10 @@ interface KovoCrossSiteWsRequest {
   protocol?: string | readonly string[]
   /** Text frames sent once the socket opens. */
   messages?: readonly string[]
-  /** Close after this many received frames (default: when the server closes or \`timeoutMs\` is up). */
+  /** Close after this many received frames (default: when the server closes or \`timeout\` is up). */
   waitMessages?: number
-  /** Default 10000. */
-  timeoutMs?: number
+  /** Longest the socket stays open, in ms above 0 (default 10000). */
+  timeout?: number
 }
 /** \`kovo.crossSite\`: call it for an origin of your own, or use a one-call transport. */
 interface KovoCrossSiteApi {

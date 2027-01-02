@@ -220,7 +220,7 @@ const blind = (
   observed: boolean,
   planes: readonly string[] = [`{"t":"${FRAGMENT}"}`],
 ): BlindExecEffectInput => ({
-  channel: { kind: 'oob_listener' },
+  channel: { kind: 'fs_sentinel_drop', mount: { kind: 'writable' } },
   challenge: {
     kind: 'host_minted',
     fragments: [FRAGMENT],
@@ -241,6 +241,7 @@ const blind = (
     ? [{ kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: 205 }]
     : [],
   observedUntilMs: 400,
+  actorBoundary: { actor: 'low' },
 })
 
 describe('evaluateCausalProof: effect_controlled oob_callback / blind_exec', () => {

@@ -69,6 +69,8 @@ export interface AppShape {
   readonly anonymousWrites?: 'refused' | 'accepts_and_ignores'
   /** `unresolved`: the host holds no login identity of alice, so the lab DB pins her to no user row. */
   readonly aliceIdentity?: 'resolved' | 'unresolved'
+  /** The oracle the proof names (absent: `tenancy_canary`). */
+  readonly oracle?: string
   /** Tables of the app's own beside its records, seeded in every universe, and what each served write does to them. */
   readonly beside?: Beside
 }
@@ -103,6 +105,7 @@ export async function prove(
     carolOwnWrites = 'served',
     anonymousWrites = 'refused',
     aliceIdentity = 'resolved',
+    oracle = 'tenancy_canary',
     beside,
   }: AppShape = {},
 ) {
@@ -232,9 +235,10 @@ export async function prove(
   const attested = HANDLES.filter(h => h !== 'alice' || aliceIdentity === 'resolved')
   bindProberIdentityPort(factLog, new Map(attested.map(h => [h, [emailOf(h)]])))
   const out = await kis.prove(host, {
-    ...{ oracle: 'tenancy_canary', mode, script: script(bob.pk) },
+    ...{ oracle, mode, script: script(bob.pk) },
   })
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
+  const kisCount = (name: string): number => kis.counters.get(`kis.${name}`) ?? 0
   const first = universes[0] ?? []
   /** The first round's writes up to and including the probe (alice's one write). */
   const toProbe = first.slice(0, first.findIndex(w => w.who === 'alice') + 1)
@@ -246,11 +250,19 @@ export async function prove(
     return settled.kind === 'live_effect' ? settled.effect.kind : settled.kind
   })
   const dump = JSON.stringify([
-    ...[out.confirmed, out.reasonCode, out.hint, universes, httpEffects, [...counters]],
+    ...[
+      out.confirmed,
+      out.reasonCode,
+      out.hint,
+      universes,
+      httpEffects,
+      [...counters],
+      [...kis.counters],
+    ],
   ])
   assert.deepEqual(live.writes, [], dump)
   assert.equal(toProbe.at(-1)?.who, 'alice', dump)
-  return { out, count, toProbe, universes, httpEffects, dump }
+  return { out, count, kisCount, toProbe, universes, httpEffects, dump }
 }
 
 export const CREATED = `

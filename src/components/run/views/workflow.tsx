@@ -8,6 +8,7 @@ import { useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
+import { workerSubjectOf } from '../../../shared/worker-subject.ts'
 import { Dropdown, FilterBox, Tabs } from '../controls.tsx'
 import { useRun, useRunModel } from '../data.tsx'
 import { EmptyState, Kbd, KbdGroup, Seg, Tag } from '../display.tsx'
@@ -326,7 +327,8 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
     if (group === 'none') return null
     const by = new Map<string, Assignment[]>()
     for (const a of restItems) {
-      const k = group === 'phase' ? a.phase : group === 'status' ? a.status : a.stepId ?? '_none'
+      const subject = workerSubjectOf(a)
+      const k = group === 'phase' ? a.phase : group === 'status' ? a.status : subject.kind === 'plan_step' ? subject.stepId : '_none'
       by.set(k, [...(by.get(k) ?? []), a])
     }
     const keys = [...by.keys()]

@@ -471,6 +471,20 @@ describe('timeouts go to repair, other unrelated flakes re-merge unchanged once'
     assert.doesNotMatch(plain.briefs[0]!, /[Ss]low test|SLOW_TEST/)
   })
 
+  it('a test file that is refused as too slow reaches the repair brief with the line that refused it', async () => {
+    const file = 'tests/mine.test.ts'
+    const line =
+      `PRE_ENQUEUE_TEST_TOO_SLOW file=${file} check=61.0s alone=59.1s limit=55.0s main=56.2s ` +
+      'Too much processor time: make it faster or split it.'
+    const pre = { ...preFail(line), failedFiles: [file], firstError: line }
+    const merge = results.preEnqueueMerge('s', pre)
+    assert.equal(classify(merge), 'fast-test')
+    const { briefs, calls } = await repairLoop({ ...preRow(line), merge })
+    assert.deepEqual(calls, { remerge: 0, redispatch: 1 })
+    assert.ok(briefs[0]!.includes(`| ${line}\n`), briefs[0])
+    assert.match(briefs[0]!, /may pass already: it needs too much processor time/)
+  })
+
   it('a GATE_FAILED timeout is not re-merged: the gate already retried it on another host', async () => {
     const merge = gateMerge(timeoutTail())
     assert.equal(classify(merge), 'fast-test')

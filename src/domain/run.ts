@@ -97,7 +97,8 @@ export type WorkerPhase =
   | 'retest'
   | 'patch_trial'
 /** The check of the user's fix, and the trial of a patch Kovo proposes: both also run on a completed run. */
-export const isFixTrial = (phase: string): boolean => phase === 'retest' || phase === 'patch_trial'
+export const isFixTrial = (phase: string): phase is 'retest' | 'patch_trial' =>
+  phase === 'retest' || phase === 'patch_trial'
 export type WorkerStatus =
   | 'queued'
   | 'running'

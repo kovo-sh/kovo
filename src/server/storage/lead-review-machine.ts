@@ -35,7 +35,7 @@ const findingId: Field<string> = {
   },
 }
 
-export const Review = states({
+export const Review = states('storage.lead-review.Review', {
   Open: {},
   Decided: { decision },
   /** A confirmed finding covers the same operation. */
@@ -43,7 +43,7 @@ export const Review = states({
 })
 export type Review = AnyOf<typeof Review>
 
-export const OnReview = events({
+export const OnReview = events('storage.lead-review.OnReview', {
   Decide: { decision },
   Replace: { findingId },
 })

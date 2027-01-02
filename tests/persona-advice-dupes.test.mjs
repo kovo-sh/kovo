@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { computeCredentialFingerprint } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { computeCredentialFingerprint } from '../src/server/boundary/transport/credential-fingerprint.ts'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')

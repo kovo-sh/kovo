@@ -1,6 +1,6 @@
 /**
  * Which recorded reads show who the application says a persona is (the probe's actor, the persona a reference of the
- * probed record names, or a counterparty the capsule attests): a profile, a session bootstrap, a settings document. Selected by structure and value alone, never by a route or a field name: a whole served read that names no
+ * probed record names, a counterparty the capsule attests, or, with neither, any other recorded account): a profile, a session bootstrap, a settings document. Selected by structure and value alone, never by a route or a field name: a whole served read that names no
  * object (`isSelectorlessRead`) answering one document (a JSON record, never a listing, or any other text, e.g. a
  * server-rendered page), where either
  *   - it states one of the persona's attested identities (JSON: in a standalone record) and no other persona read it, or
@@ -128,12 +128,18 @@ export const actorIdentityReadsOf = (
 }
 
 /**
- * A recorded persona on the other side of the probed record, and the reads that show it to itself: one whose own self record
- * states an id the record held, or one the capsule attests as its counterparty (`counterpartiesOf`).
+ * What ties a shown persona to the probed record:
+ *   - `referenced`: its own self record states an id the record held;
+ *   - `attested_counterparty`: the capsule attests it as the record's counterparty (`counterpartiesOf`);
+ *   - `none_recorded`: nothing does. It is another account of the run, shown beside the actor for contrast alone.
  */
+export type OwnerIdentityRelation = 'referenced' | 'attested_counterparty' | 'none_recorded'
+
+/** A recorded persona other than the actor, what ties it to the probed record, and the reads that show it to itself. */
 export interface OwnerIdentityFact {
   readonly persona: string
-  /** Every reference of the probed record that states this persona's id; empty: the capsule's attestation alone names it. */
+  readonly relation: OwnerIdentityRelation
+  /** Every reference of the probed record that states this persona's id; empty unless it is `referenced`. */
   readonly references: readonly OwnerReference[]
   readonly reads: readonly KisFact[]
 }
@@ -184,6 +190,9 @@ function namedHandlesOf(holder: IdHolder): readonly string[] {
  *
  * Each of the `counterparties` no reference named follows, once per account. Its self-reads are taken from the capsule's own
  * exchanges too: a claim may have recorded them in its round alone.
+ *
+ * When neither shows anybody, every other recorded account with a self-read follows, once each, as `none_recorded`: a
+ * record with no single owner (an admin operation) still has accounts the application tells apart from the actor.
  */
 export function ownerIdentityFactsOf(
   snapshot: KernelInputSnapshotV1,
@@ -209,7 +218,7 @@ export function ownerIdentityFactsOf(
     const own = identityReadsOf(snapshot, probe, persona, ownIds, reads)
     if (own.length === 0) return []
     for (const reference of mine) shown.add(reference)
-    return [{ persona, references: mine, reads: own }]
+    return [{ persona, relation: 'referenced', references: mine, reads: own }]
   })
   const everyRead = [...reads, ...snapshot.facts.filter(f => !isAnonymousKisFact(snapshot, f))]
   const facts = [...referenced]
@@ -221,9 +230,30 @@ export function ownerIdentityFactsOf(
       const ownIds = principalIds.get(persona) ?? new Set<string>()
       const own = identityReadsOf(snapshot, probe, persona, ownIds, everyRead)
       if (own.length === 0) continue
-      facts.push({ persona, references: [], reads: own })
+      facts.push({ persona, relation: 'attested_counterparty', references: [], reads: own })
       break
     }
+  }
+  return facts.length > 0 ? facts : contrastFactsOf(snapshot, probe, principalIds, everyRead)
+}
+
+/** Every recorded account but the actor's, under its first handle with a read to show; nothing ties it to the record. */
+function contrastFactsOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: PersonaProbe,
+  principalIds: ReadonlyMap<string, ReadonlySet<string>>,
+  everyRead: readonly KisFact[],
+): readonly OwnerIdentityFact[] {
+  const signedIn = everyRead.filter(f => !isAnonymousKisFact(snapshot, f))
+  const handles = new Set([...principalIds.keys(), ...signedIn.flatMap(f => f.actorPersona ?? [])])
+  const facts: OwnerIdentityFact[] = []
+  for (const persona of handles) {
+    const taken = [probe.actorPersona, ...facts.map(f => f.persona)]
+    if (taken.some(handle => sharesAccount(snapshot, persona, handle))) continue
+    const ownIds = principalIds.get(persona) ?? new Set<string>()
+    const own = identityReadsOf(snapshot, probe, persona, ownIds, signedIn)
+    if (own.length > 0)
+      facts.push({ persona, relation: 'none_recorded', references: [], reads: own })
   }
   return facts
 }

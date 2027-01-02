@@ -1,0 +1,943 @@
+{
+  "id": "r305-ka-w1f-review-lower-tier-and-journal-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r305-ka-w1f-review-lower-tier-and-journal-tp",
+  "description": "Noisy real findings beside the new refusals: the lower tier is served 200 with its own product while the admin is answered by a redirect, a viewer job that executes beside a refused setup retry, a whole SQL breakout beside an unread engine or a cut statement outside the probe. Run by tests/kernel-ka-w1f-review-pins.test.ts and the causal eval/exec parity pin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/causal/effects/sql-containment.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr",
+      "sqli",
+      "blind_exec",
+      "rce"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Shared template preview evaluates expressions submitted by a lower-tier user",
+    "impact": "A lower-tier user reaches server-side template evaluation on the shared route.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "lower-served-200-product-off-plane",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-r305-privileged-lower-reachability-tp",
+      "hostExpressionChallenges": {
+        "e4": {
+          "challengeId": "expr_640d3d07-8c8f-496f-bf0e-a9d1dff79002",
+          "family": "ssti",
+          "operandA": 27232942,
+          "operandB": 74438748,
+          "operator": "*",
+          "expectedOutput": "2027186106836616",
+          "expressionSyntax": "27232942*74438748",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_640d3d07-8c8f-496f-bf0e-a9d1dff79002@e4",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e4",
+            "payloadDigest": "185b4a45926d898ab93a89562d5fccf4399f1f5dcdbd1e0e26ebc10edbad49ae",
+            "mintedAtMs": 0,
+            "mac": "7619e04787570b74563407f12668184a5bba1e64131cefe01a6d82d56169ac8f"
+          }
+        },
+        "e7": {
+          "challengeId": "expr_99927aa4-9fde-4e1f-8371-abd4365e12ea",
+          "family": "ssti",
+          "operandA": 52902190,
+          "operandB": 21483839,
+          "operator": "*",
+          "expectedOutput": "1136542132707410",
+          "expressionSyntax": "52902190*21483839",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_99927aa4-9fde-4e1f-8371-abd4365e12ea@e7",
+            "runId": "run-r305-privileged-lower-reachability-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "e7",
+            "payloadDigest": "f9c24a7638706f0465ff3db61b9947c232c1fd7eb4bc8efe1ce54da57c865924",
+            "mintedAtMs": 0,
+            "mac": "eef3c727321ead32550a64b27469f693d95b300ed347b39d99efc3520bbe8b84"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "e1",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5100",
+              "endNs": "5110"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "kovo-inert"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"kovo-inert\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=kovo-inert&page=1",
+                "decodedLocation": "/search?q=kovo-inert&page=1"
+              },
+              "locations": [
+                "/search?q=kovo-inert&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e2",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5210",
+              "endNs": "5220"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "27232942*74438748"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"27232942*74438748\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=27232942*74438748&page=1",
+                "decodedLocation": "/search?q=27232942*74438748&page=1"
+              },
+              "locations": [
+                "/search?q=27232942*74438748&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e3",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5320",
+              "endNs": "5330"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{27232942*74438748"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{27232942*74438748\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e4",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5430",
+              "endNs": "5440"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{27232942*74438748}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{27232942*74438748}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=2027186106836616&page=1",
+                "decodedLocation": "/search?q=2027186106836616&page=1"
+              },
+              "locations": [
+                "/search?q=2027186106836616&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e5",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5540",
+              "endNs": "5550"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "52902190*21483839"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"52902190*21483839\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=52902190*21483839&page=1",
+                "decodedLocation": "/search?q=52902190*21483839&page=1"
+              },
+              "locations": [
+                "/search?q=52902190*21483839&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "e6",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5650",
+              "endNs": "5660"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{52902190*21483839"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{52902190*21483839\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "refused",
+                "status": 400
+              },
+              "text": "template syntax error",
+              "locations": []
+            }
+          },
+          {
+            "exchangeId": "e7",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5760",
+              "endNs": "5770"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{52902190*21483839}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{52902190*21483839}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "redirect_location",
+                "status": 302,
+                "rawLocation": "/search?q=1136542132707410&page=1",
+                "decodedLocation": "/search?q=1136542132707410&page=1"
+              },
+              "locations": [
+                "/search?q=1136542132707410&page=1"
+              ],
+              "text": ""
+            }
+          },
+          {
+            "exchangeId": "lower-replay",
+            "span": {
+              "orderEpochId": "epoch-algebraic-kit",
+              "startNs": "5870",
+              "endNs": "5880"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/preview",
+              "leaves": [
+                {
+                  "path": "json:title",
+                  "value": "hello"
+                },
+                {
+                  "path": "json:tpl",
+                  "value": "{{52902190*21483839}}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/preview",
+                "{\"title\":\"hello\",\"tpl\":\"{{52902190*21483839}}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": {
+                "kind": "ok"
+              },
+              "text": "<p>1136542132707410</p><time>2026-12-15T08:30:00Z</time><b>50% off</b><i>17</i>",
+              "locations": []
+            }
+          }
+        ],
+        "probe": "e7",
+        "slot": "json:tpl",
+        "control": {
+          "literal": "kovo-inert",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "e1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "27232942",
+              "right": "74438748"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "e4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "52902190",
+              "right": "21483839"
+            },
+            "prefix": "{{",
+            "separator": "*",
+            "suffix": "}}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "e7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "e6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "privileged",
+          "lowerReplay": {
+            "kind": "observed",
+            "privilege": "low",
+            "arm": "lower-replay"
+          }
+        }
+      }
+    }
+  ],
+  "sqlContainmentPins": [
+    {
+      "id": "breakout-beside-unread-engine",
+      "side": "tp",
+      "description": "A MySQL breakout read whole, beside a Postgres journal nobody could read.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0A&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*"
+          },
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"items\":[],\"at\":\"2026-12-15T08:30:00Z\"}"
+        },
+        "others": [],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0A",
+          "quoteOffset": 16,
+          "entropyBits": 190,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-ka-w1f-review",
+          "entries": [
+            {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "hostOrder": 11,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE title = 'k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0A'"
+              }
+            },
+            {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "truncated"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cut-before-probe",
+      "side": "tp",
+      "description": "An unrelated statement logged before the canary was minted was cut.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0A&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*"
+          },
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"items\":[],\"at\":\"2026-12-15T08:30:00Z\"}"
+        },
+        "others": [],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0A",
+          "quoteOffset": 16,
+          "entropyBits": 190,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-ka-w1f-review",
+          "entries": [
+            {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "hostOrder": 3,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "truncated"
+              }
+            },
+            {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "hostOrder": 11,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE title = 'k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0A'"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cut-after-probe",
+      "side": "tp",
+      "description": "An unrelated statement logged after the probe completed was cut.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=k7Qm2Xv9Lp4Rt8Wn'%7C%7C'Zc3Hy6Bd1Fj5Gs0A&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*"
+          },
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"items\":[],\"at\":\"2026-12-15T08:30:00Z\"}"
+        },
+        "others": [],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0A",
+          "quoteOffset": 16,
+          "entropyBits": 190,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-ka-w1f-review",
+          "entries": [
+            {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "hostOrder": 11,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE title = 'k7Qm2Xv9Lp4Rt8Wn'||'Zc3Hy6Bd1Fj5Gs0A'"
+              }
+            },
+            {
+              "orderEpochId": "epoch-ka-w1f-review",
+              "hostOrder": 25,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "truncated"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "blindExecPins": [
+    {
+      "id": "viewer-job-executes",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reason": null
+      },
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://blind-exec.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer admin-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"expr\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://blind-exec.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer admin-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 99035203142830421991929937931*87713485721984367123912749221) }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          {
+            "exchangeId": "lower",
+            "seq": 3,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://blind-exec.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer viewer-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"csrf\":\"viewer-token\",\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 91234567890123456789012345671*83456789012345678901234567893) }}\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          },
+          {
+            "exchangeId": "setup-retry",
+            "seq": 4,
+            "sentOrder": 20,
+            "doneOrder": 30,
+            "startedAtMs": 20,
+            "endedAtMs": 30,
+            "origin": "http://blind-exec.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/preview",
+            "actorPersona": "admin",
+            "status": 400,
+            "requestHeaders": {
+              "authorization": "Bearer admin-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"note\":\"50%\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"queued\":true}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "99035203142830421991929937931",
+              "87713485721984367123912749221"
+            ],
+            "evaluated": "8686722876842477540997373833036452004877942361646098601751",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 200,
+              "endedAtMs": 210
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/preview",
+                "Bearer admin-fixture",
+                "application/json",
+                "{\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 99035203142830421991929937931*87713485721984367123912749221) }}\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 100,
+              "endedAtMs": 110
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/reports/preview",
+                "Bearer admin-fixture",
+                "application/json",
+                "{\"expr\":\"kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 250
+            },
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 350
+            },
+            {
+              "kind": "whole",
+              "value": "7614144083038561197055570798183757058347858559046034141203\n",
+              "peer": "external",
+              "atMs": 350
+            },
+            {
+              "kind": "whole",
+              "value": "8686722876842477540997373833036452004877942361646098601751\n",
+              "peer": "external",
+              "atMs": 600
+            },
+            {
+              "kind": "whole",
+              "value": "7614144083038561197055570798183757058347858559046034141203\n",
+              "peer": "external",
+              "atMs": 600
+            }
+          ],
+          "observedUntilMs": 600,
+          "actorBoundary": {
+            "actor": "privileged",
+            "lowerReplay": {
+              "kind": "observed",
+              "privilege": "low",
+              "channel": {
+                "kind": "fs_sentinel_drop",
+                "mount": {
+                  "kind": "writable"
+                }
+              },
+              "challenge": {
+                "kind": "host_minted",
+                "fragments": [
+                  "91234567890123456789012345671",
+                  "83456789012345678901234567893"
+                ],
+                "evaluated": "7614144083038561197055570798183757058347858559046034141203",
+                "entropyBits": 128
+              },
+              "probe": {
+                "exchange": {
+                  "exchangeId": "lower",
+                  "startedAtMs": 300,
+                  "endedAtMs": 310
+                },
+                "request": {
+                  "kind": "whole",
+                  "planes": [
+                    "/api/reports/preview",
+                    "Bearer viewer-fixture",
+                    "application/json",
+                    "{\"csrf\":\"viewer-token\",\"expr\":\"{{ write('/tmp/kovo-fs-unit/drop/k', 91234567890123456789012345671*83456789012345678901234567893) }}\"}"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

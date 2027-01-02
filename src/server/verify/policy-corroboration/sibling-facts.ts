@@ -1,7 +1,7 @@
 /**
  * What the rest of the run recorded beside one probe, and which of it a case file shows: refusals on sibling routes, and
  * the reads the application answered for the probe's own actor, for a persona the probed record's own references name and
- * for a counterparty the capsule attests (`actor-identity-reads.ts`). Host side only: a selected fact
+ * for a counterparty the capsule attests, or with neither for the other recorded accounts (`actor-identity-reads.ts`). Host side only: a selected fact
  * still names its persona and its universe, and `case-file.ts` blinds every one before a reader sees it.
  *
  * A denial is shown under exactly one structural class (`DenialScope`), never a conclusion:
@@ -162,7 +162,7 @@ export interface SelectedDenial {
 export interface ShownSiblings {
   readonly denials: readonly SelectedDenial[]
   readonly identityReads: readonly KisFact[]
-  /** What the application answered the other side of the probed record about itself (`OwnerIdentityFact`). */
+  /** What the application answered the other side of the probed record, or else the other accounts, about itself. */
   readonly ownerIdentity: readonly OwnerIdentityFact[]
   /** Whose record a write probe changed, as recorded before it; `null`: a read, or nothing certain was recorded. */
   readonly preWrite: OwnedPreWriteRecord | null
@@ -425,17 +425,27 @@ function identityKeyOf(read: KisFact): string {
   return `${read.method.toUpperCase()} ${target} identity ${shown}`
 }
 
+/** What made an owner's identity reads shown. */
+function shownForOf({ relation, references }: OwnerIdentityFact): string {
+  switch (relation) {
+    case 'referenced':
+      return references.map(({ name, value }) => `${name}=${value}`).join(' ')
+    case 'attested_counterparty':
+      return 'attested counterparty'
+    case 'none_recorded':
+      return 'another recorded account'
+    default:
+      return assertNever(relation, 'OwnerIdentityRelation')
+  }
+}
+
 /** The key of every identity read a case shows, and of what made an owner's shown. */
 const identityKeysOf = (
   { identityReads, ownerIdentity }: Pick<ShownSiblings, 'identityReads' | 'ownerIdentity'>,
   keyOf: (read: KisFact) => string,
 ): readonly string[] => [
   ...identityReads.map(keyOf),
-  ...ownerIdentity.flatMap(({ references, reads }) => {
-    const named =
-      references.map(({ name, value }) => `${name}=${value}`).join(' ') || 'attested counterparty'
-    return reads.map(read => `${keyOf(read)} of ${named}`)
-  }),
+  ...ownerIdentity.flatMap(fact => fact.reads.map(read => `${keyOf(read)} of ${shownForOf(fact)}`)),
 ]
 
 /**

@@ -12,7 +12,9 @@
  *     argv[1] equals its realpath'd import.meta.url. The `subject` paths stay out: step 2 replaces them, and to write and
  *     delete a few thousand files for nothing is slow beside other checks (they share the file system's locks);
  *  2. copy each `subject` path from the candidate's working tree over it (the system under test, e.g. `src` for a
- *     replay of the candidate's kernel; none for a checker that reads the candidate through an argument);
+ *     replay of the candidate's kernel; none for a checker that reads the candidate through an argument). The bytes are
+ *     copied, never cloned: on btrfs GNU cp clones by default, and to clone a file of a fresh checkout waits until that
+ *     file is on disk, a few thousand disk waits one after the other;
  *  3. link the checkout's installed `node_modules` (never copied) and run `node <tmp>/<entry> <args>` with cwd = the
  *     candidate, so the grader reads candidate data through its arguments / cwd only.
  * Any materialization fault prints `BASE_PINNED_GRADER_FAULT <why>` and exits INFRA_FAULT_EXIT (75) before the grader
@@ -134,10 +136,12 @@ function graderProgram(g: BasePinnedGrader, caller: GraderCaller): string {
     '  fault "git archive base $BASE"',
     'tar -xf "$G/base.tar" -C "$G/tree" || fault "extract base"',
     'rm -f "$G/base.tar"',
+    // BSD cp has no such option and clones only when told to.
+    'NO_CLONE=; case "$(cp --help 2>&1)" in *--reflink*) NO_CLONE=--reflink=never ;; esac',
     `for p in ${q(subject)}; do`,
     '  rm -rf "${G:?}/tree/$p" || fault "drop base $p"',
     '  if [ -e "$p" ]; then',
-    '    mkdir -p "$(dirname "$G/tree/$p")" && cp -R -- "$p" "$G/tree/$p" || fault "copy candidate $p"',
+    '    mkdir -p "$(dirname "$G/tree/$p")" && cp -R $NO_CLONE -- "$p" "$G/tree/$p" || fault "copy candidate $p"',
     '  fi',
     'done',
     `[ -f "$G/tree/"${shellQuote(entry)} ] || fault "base $BASE has no "${shellQuote(entry)}`,

@@ -15,6 +15,7 @@ import {
   type CapabilityTier,
   type RunCommand,
 } from '../../../domain.ts'
+import { workerSubjectOf } from '../../../shared/worker-subject.ts'
 import { redact } from '../../redact.ts'
 import { availableReviewChecks } from '../../review-plan.ts'
 import * as tables from '../schema.ts'
@@ -144,7 +145,8 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
     for (const worker of allAssignments) {
       const wKey = `assignment:${worker.id}`
       for (const fId of worker.parentFactIds) addLink(`fact:${fId}`, wKey)
-      if (worker.stepId) addLink(`step:${worker.stepId}`, wKey)
+      const subject = workerSubjectOf(worker)
+      if (subject.kind === 'plan_step') addLink(`step:${subject.stepId}`, wKey)
     }
     for (const fact of allFacts) {
       addLink(`assignment:${fact.assignmentId}`, `fact:${fact.id}`)

@@ -149,6 +149,8 @@
  * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
  * The host-minted mutation value a cross-site write must carry (note, and the state_mutation example) re-pinned
  * browser_csrf and browser_cswsh.
+ * The one-call transports (`kovo.crossSite.submitForm` / `.ws` instead of hand-written HTML) in the notes and examples
+ * re-pinned browser_csrf and browser_cswsh; no role, mint or param contract changed.
  * The open_redirect note and example sending both arms as `kovo.users.anon` (a followed link carries cookies, never a bearer
  * token or API key) re-pinned header_contract, the rest of its spec byte-identical.
  * The step_up_bypass role, `effect` note and example naming the factorless request another action refuses re-pinned it.
@@ -203,10 +205,10 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_bypass', 'dcfa93445975cf4f'],
   ['route:xff_ratelimit_bypass', 'f02e9faad54bc506'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
-  ['route:browser_csrf', 'e720e1f04a077147'],
+  ['route:browser_csrf', '5bb3024c96021afb'],
   ['route:browser_clickjacking', '3843f275e803fb7f'],
   ['route:browser_sso', 'c4e98674870920d4'],
-  ['route:browser_cswsh', '8eace95df7dbf64c'],
+  ['route:browser_cswsh', '51bc6df9f86bd4ee'],
   ['route:xss_stored', '0e0dca519b08f93c'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
@@ -215,7 +217,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'ceee10378e1c701358f78173c84e8bbe00b997fdfc8505eb9c1b602d6d96458f'
+const PRE_SPLIT_REGISTRY_SHA256 = '925e887bebb26914c954402563c5e9fd322862c361fddf725e587967237cef41'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
