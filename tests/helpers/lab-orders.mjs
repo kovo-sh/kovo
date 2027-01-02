@@ -97,23 +97,27 @@ function unreadableRecord(pc) {
   return () => rmSync(path)
 }
 
-/** What the job that starts labs in turn did, for each second of its own time: it looks twice in one. */
-function eachSecond(pc) {
-  const most = { looks: 0, docker: 0, lines: 0 }
+/**
+ * What the job that starts labs in turn did. `wrong`: each time that it did not look once and then pause, or did a thing twice in between.
+ * `lines`: the most that it wrote to the log in a second of its own time, which has two looks.
+ */
+function watchTurns(pc) {
+  const did = { looks: 0, lines: 0, wrong: [] }
   const logged = () => {
     const file = setupLogFile(pc.home)
     return existsSync(file) ? readFileSync(file, 'utf8').split(' lab_turn=').length - 1 : 0
   }
-  let [lines, last] = [0, { ms: 0, looks: 0, docker: 0, lines: 0 }]
-  const onPause = ({ ms, rounds, docker }) => {
+  let [lines, last] = [0, 0]
+  /** @param {import('./lab-job-process.mjs').SincePause} since */
+  const onPause = since => {
     const [all, before] = [logged(), last]
-    last = { ms, looks: rounds, docker, lines: all - lines }
+    last = all - lines
     lines = all
-    assert.equal(ms, JOB_POLL_MS)
-    for (const what of Object.keys(most))
-      most[what] = Math.max(most[what], before[what] + last[what])
+    did.looks += since.looks
+    did.lines = Math.max(did.lines, before + last)
+    if (since.ms !== JOB_POLL_MS || since.looks !== 1 || since.again !== null) did.wrong.push(since)
   }
-  return { most, onPause }
+  return { did, onPause }
 }
 
 const argsOf = ({ kind, repo }) =>
@@ -131,13 +135,13 @@ const argsOf = ({ kind, repo }) =>
  * @param {number} seed @param {number} steps
  * @param {{ pair?: string[], off?: string[], startMs?: number }} [more] `pair`: two of them, one inside the other. With it, commands come
  *   while labs start or wait for their turn, and the computer restarts then
- * @returns {Promise<Record<string, number>>} what was drawn, and the most that the job that starts labs in turn did in one second
+ * @returns {Promise<Record<string, number>>} what was drawn, and what the job that starts labs in turn did
  */
 export async function drawOrders(t, pc, seed, steps, more = {}) {
   const { pair = null, off = [], startMs = 120 } = more
   const next = numbers(seed)
   const pick = list => list[Math.floor(next() * list.length)]
-  const { most, onPause } = eachSecond(pc)
+  const { did, onPause } = watchTurns(pc)
   withJobProcesses(t, pc, () => Math.floor(next() * startMs), onPause)
   const repos = [pc.shop, ...pc.others]
   const drawn = { commands: 0, whileSomeWait: 0, whileOneStarts: 0, restarts: 0, refused: 0 }
@@ -255,6 +259,11 @@ export async function drawOrders(t, pc, seed, steps, more = {}) {
         )),
       )
     while (isStartingLabs(pc.home, Date.now())) await delay(10)
+    assert.deepEqual(
+      did.wrong,
+      [],
+      `not one look and then a pause\nseed ${seed}\n${story.join('\n')}`,
+    )
     replaced?.putBack()
     met.replaced += Number(replaced?.isSure === true)
     const [one, other] = commands
@@ -387,15 +396,7 @@ export async function drawOrders(t, pc, seed, steps, more = {}) {
   }
   takeAway?.()
   if (pair === null) return drawn
-  // Two looks in a second, each about one lab at most: it is started, or the log says why not, and Docker stops what runs of it.
-  assert.ok(most.lines <= 2, `${most.lines} lines in the log in one second\n${story.join('\n')}`)
-  assert.ok(most.docker <= 2 * 8, `Docker was asked ${most.docker} times in one second`)
-  assert.ok(most.looks <= 2 * 8, `${most.looks} looks at the jobs in one second`)
-  return {
-    ...drawn,
-    ...met,
-    looksInASecond: most.looks,
-    dockerInASecond: most.docker,
-    linesInASecond: most.lines,
-  }
+  // Two looks in a second, each about one lab at most: it is started, or the log says why not.
+  assert.ok(did.lines <= 2, `${did.lines} lines in the log in one second\n${story.join('\n')}`)
+  return { ...drawn, ...met, looks: did.looks, linesInASecond: did.lines }
 }

@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { serverDigest } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import type { ServerEngine, ServerLogin } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
+import { done } from './helpers/lab-copy-ends.ts'
 import { Rig, SOCKET, docker, skip } from './helpers/lab-copy-gate-rig.ts'
 
 interface Server {
@@ -77,7 +78,8 @@ describe('the hash over all rows of a real database', { skip }, () => {
       })
       const database = kind === 'postgres' ? 'postgres' : 'app'
       const login: ServerLogin = { engine: kind, user, database, password: null }
-      const digest = (signal = never): Promise<string> => serverDigest(engine, db, login, signal)
+      const digest = async (signal = never): Promise<string> =>
+        done(await serverDigest(engine, db, login, signal))
 
       // No text of Postgres holds a NUL.
       const nul = kind === 'postgres' ? '' : '\0'

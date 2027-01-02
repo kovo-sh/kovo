@@ -15,7 +15,8 @@
  * A path is compared as discovery names it: one that leads through a symlink of the app counts as a file of its own.
  */
 import { posix } from 'node:path'
-import { SQLITE_SIDE_FILES, sqliteCheckOf } from '../lab-copy-gate/databases.ts'
+import { SQLITE_SIDE_FILES, sqliteCheckCommand, sqliteCheckIn } from '../lab-copy-gate/databases.ts'
+import type { Command, ExecResult } from '../lab-copy-gate/engine.ts'
 import { namesUnsafeJournal } from '../lab-copy-gate/sqlite-files.ts'
 import type { DbConnection } from './db-plant.ts'
 import type { PrimaryUser } from './lab-attach-fork-launch.ts'
@@ -236,7 +237,9 @@ export interface SqliteReaderCopy {
  * whole, for want of something only the app has (`SqliteCheck`); it found nothing wrong in the rest.
  */
 export async function checkFrozenSqlite(
-  engine: Parameters<typeof sqliteCheckOf>[0],
+  engine: {
+    exec(container: string, command: Command, signal: AbortSignal): Promise<ExecResult>
+  },
   copies: readonly SqliteReaderCopy[],
   signal: AbortSignal,
 ): Promise<
@@ -244,7 +247,7 @@ export async function checkFrozenSqlite(
 > {
   const notChecked: SqliteObserver[] = []
   for (const { observer, reader, file } of copies) {
-    const said = await sqliteCheckOf(engine, reader, file, signal)
+    const said = sqliteCheckIn(await engine.exec(reader, sqliteCheckCommand(file), signal))
     if (said === 'damaged')
       return unsettled('s0_freeze_refused', `the copy of ${observer.live.file} is damaged`)
     if (said === 'not_checked') notChecked.push(observer)

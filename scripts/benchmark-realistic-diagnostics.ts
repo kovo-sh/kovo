@@ -324,6 +324,36 @@ export function isInertAgenticRun(input: {
   )
 }
 
+/** Errors for graded cells whose scorecard does not measure recall; any entry makes the harness exit non-zero. */
+export function invalidCellErrors(
+  cells: ReadonlyArray<{
+    app: string
+    seed: number
+    terminalStatus: string
+    terminalPhase: string
+    inert: boolean
+  }>,
+): Array<{ message: string; exitCode: number }> {
+  const errors = cells
+    .filter(cell => cell.terminalStatus === 'failed')
+    .map(cell => ({
+      message:
+        `${cell.app} seed=${cell.seed}: the engine ended the run as failed (phase ${cell.terminalPhase}); ` +
+        'its scorecard does not measure recall',
+      exitCode: 1,
+    }))
+  const inert = cells.filter(cell => cell.inert).length
+  if (inert) {
+    errors.push({
+      message:
+        `${inert} agentic cell(s) were inert (no facts, no findings, no completed investigation); ` +
+        'their scorecards are not investigation evidence',
+      exitCode: 2,
+    })
+  }
+  return errors
+}
+
 /** Summarize assignment outcomes without leaking secrets or raw variant-input strings. */
 export function summarizeAssignments(
   assignments: readonly AssignmentDiagnosticInput[],

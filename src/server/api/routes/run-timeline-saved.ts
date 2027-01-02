@@ -21,7 +21,6 @@ import type { RunTimeline as RecordedTimeline } from '../../observability/run-ti
 import { redact, redactJsonValue, type NamedSecret } from '../../redact.ts'
 import {
   createSessionQuery,
-  SessionDbUnreadableError,
   type SessionToolCall,
   type SessionTurn,
 } from '../../session-query/index.ts'
@@ -112,14 +111,10 @@ function readSavedTurns(
   const sessionId = parseSessionId(file)
   if (sessionId === null)
     return refs.map(() => unavailable('The record names no valid transcript.'))
-  let sessions
-  try {
-    const at = refs.map(({ branch, index }) => ({ branchId: branch, branchTurn: index }))
-    sessions = createSessionQuery(directory).turns(sessionId, at)
-  } catch {
-    return refs.map(() => unavailable('The saved transcript could not be read.'))
-  }
-  return sessions.map(session => {
+  const at = refs.map(({ branch, index }) => ({ branchId: branch, branchTurn: index }))
+  const sessions = createSessionQuery(directory).turns(sessionId, at)
+  if (!sessions.ok) return refs.map(() => unavailable('The saved transcript could not be read.'))
+  return sessions.value.map(session => {
     const turn = session.kind === 'read' ? session.turns[0] : undefined
     return turn
       ? available(redactedTurn(turn, secrets))
@@ -178,17 +173,17 @@ export function readSavedAgents(
       unreadable += 1
       continue
     }
-    try {
-      const session = createSessionQuery(store.directory).session(file)
-      if (session.kind === 'absent') continue
-      unreadable += session.unreadableRows
-      // One file holds every agent of the run, each under `<runId>:<conversation ID>`.
-      const own = session.turns.filter(({ branchId }) => branchId?.startsWith(`${runId}:`))
-      if (own.length) sessions.push(own.map(turn => ({ file, turn })))
-    } catch (error) {
-      if (!(error instanceof SessionDbUnreadableError)) throw error
+    const read = createSessionQuery(store.directory).session(file)
+    if (!read.ok) {
       unreadable += 1
+      continue
     }
+    const session = read.value
+    if (session.kind === 'absent') continue
+    unreadable += session.unreadableRows
+    // One file holds every agent of the run, each under `<runId>:<conversation ID>`.
+    const own = session.turns.filter(({ branchId }) => branchId?.startsWith(`${runId}:`))
+    if (own.length) sessions.push(own.map(turn => ({ file, turn })))
   }
   const savedAt = ([first]: SavedAgentTurn[]) => first?.turn.timestamp ?? 0
   sessions.sort((a, b) => savedAt(a) - savedAt(b))

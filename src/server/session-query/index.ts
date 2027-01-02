@@ -6,6 +6,7 @@
  * before returning; nothing is cached between calls.
  */
 import type { SessionId } from '../../shared/brands.ts'
+import { mapResult, type Result } from '../core/fx/result.ts'
 import {
   diffExchanges,
   joinsForExchange,
@@ -14,7 +15,12 @@ import {
   whyForRun,
 } from './joins.ts'
 import { readExchange, withRunDb } from './run-db.ts'
-import { readSessionDb, readSessionTurns, type SessionTurnRef } from './session-db.ts'
+import {
+  readSessionDb,
+  readSessionTurns,
+  type SessionDbUnreadable,
+  type SessionTurnRef,
+} from './session-db.ts'
 import type {
   ExchangeDiff,
   ExchangeJoin,
@@ -27,18 +33,24 @@ import type {
 } from './types.ts'
 
 export type * from './types.ts'
-export { SessionDbUnreadableError } from './session-db.ts'
 
 export interface SessionQuery {
   /** Every turn of one worker session, unclipped. */
-  session(sessionId: SessionId): SessionRead
+  session(sessionId: SessionId): Result<SessionRead, SessionDbUnreadable>
   /** The rows of each named turn, unclipped and in the order asked for, from one pass over the transcript. */
-  turns(sessionId: SessionId, refs: readonly SessionTurnRef[]): SessionRead[]
+  turns(
+    sessionId: SessionId,
+    refs: readonly SessionTurnRef[],
+  ): Result<SessionRead[], SessionDbUnreadable>
   /**
    * One tool call joined to its turn, the explore rounds its `r<N>.call.json` sidecars attribute to it, and the browser
    * visits sharing an exchange id with those rounds.
    */
-  toolCall(sessionId: SessionId, scratch: ScratchScope, toolCallId: string): ToolCallJoin
+  toolCall(
+    sessionId: SessionId,
+    scratch: ScratchScope,
+    toolCallId: string,
+  ): Result<ToolCallJoin, SessionDbUnreadable>
   /** One exchange row joined to the explore rounds / browser visits citing it. */
   exchange(runId: string, exchangeId: string, scratch: ScratchScope): ExchangeJoin
   /** Field-level differential `a` -> `b`; `not_found` names the first id that does not resolve. */
@@ -51,12 +63,13 @@ export interface SessionQuery {
 }
 
 export function createSessionQuery(dataDir: string): SessionQuery {
-  const session = (sessionId: SessionId): SessionRead => readSessionDb(dataDir, sessionId)
   return {
-    session,
+    session: sessionId => readSessionDb(dataDir, sessionId),
     turns: (sessionId, refs) => readSessionTurns(dataDir, sessionId, refs),
     toolCall: (sessionId, scratch, toolCallId) =>
-      joinToolCall(session(sessionId), readScratchJoins(scratch), toolCallId),
+      mapResult(readSessionDb(dataDir, sessionId), session =>
+        joinToolCall(session, readScratchJoins(scratch), toolCallId),
+      ),
     exchange(runId, exchangeId, scratch) {
       const record = withRunDb(dataDir, db => readExchange(db, runId, exchangeId))
       return { record, ...joinsForExchange(readScratchJoins(scratch), exchangeId) }

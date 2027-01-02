@@ -6,10 +6,12 @@
 import type { SdkMemberSpec } from './sdk-surface-types.ts'
 
 export const CROSS_SITE_MEMBER: SdkMemberSpec = {
-  type: '(routes?: KovoCrossSiteRoutes | ((origin: string) => KovoCrossSiteRoutes)) => Promise<KovoCrossSiteOrigin>',
+  type: 'KovoCrossSiteApi',
   doc: [
     'Host-owned virtual cross-site origin (`kovo-xs-<hex>.invalid` on the target scheme) with isolated Mode 2 ' +
       'Chromium pages (`newPage`), replay-aware `waitForRequest`, and default `200 OK` capture for served routes.',
+    '`kovo.crossSite.submitForm(user, { action, fields })` and `kovo.crossSite.ws(user, { url })` send one cross-site ' +
+      'form or open one cross-site WebSocket as `user`, with no HTML to write.',
   ],
   optional: false,
 }
@@ -56,5 +58,57 @@ interface KovoCrossSiteOrigin {
   /** Every request captured on this origin so far (masked). */
   requests(): readonly KovoCrossSiteRequest[]
   close(): Promise<void>
+}
+/** A form as a foreign page would send it. Mint handles work in every string. */
+interface KovoCrossSiteForm {
+  /** Target url, absolute or relative to \`kovo.origin\`. */
+  action: string
+  /** Default \`'POST'\`. */
+  method?: 'POST' | 'GET'
+  /** Default urlencoded, or multipart when there are \`files\`. */
+  enctype?: 'application/x-www-form-urlencoded' | 'multipart/form-data' | 'text/plain'
+  fields: Readonly<Record<string, string>>
+  /** Chromium reports no file bytes, so a \`browser_csrf\` proof confirms only on a form without \`files\`. */
+  files?: readonly { name: string; filename: string; contentType?: string; content: string }[]
+  /** Longest wait for the target's answer, in ms (default 30000). */
+  waitMs?: number
+}
+interface KovoCrossSiteWsRequest {
+  /** Target url (\`ws(s):\`, \`http(s):\` or relative to \`kovo.origin\`). */
+  url: string
+  protocol?: string | readonly string[]
+  /** Text frames sent once the socket opens. */
+  messages?: readonly string[]
+  /** Close after this many received frames (default: when the server closes or \`timeoutMs\` is up). */
+  waitMessages?: number
+  /** Default 10000. */
+  timeoutMs?: number
+}
+/** \`kovo.crossSite\`: call it for an origin of your own, or use a one-call transport. */
+interface KovoCrossSiteApi {
+  (
+    routes?: KovoCrossSiteRoutes | ((origin: string) => KovoCrossSiteRoutes),
+  ): Promise<KovoCrossSiteOrigin>
+  /**
+   * Submit one form from a foreign origin in an isolated page with \`user\`'s own cookies (\`kovo.users.anon\`: none).
+   * \`status\` is the target's first answer (a redirect included; 502 when a plain-HTTP target drops the connection).
+   */
+  submitForm(
+    user: KovoUser | KovoPersonaId,
+    form: KovoCrossSiteForm,
+  ): Promise<{ readonly status: number; readonly origin: string }>
+  /**
+   * Open one WebSocket from a foreign origin in an isolated page with \`user\`'s own cookies. \`messages\` are the
+   * received frames (binary as base64); \`closeCode\` is \`null\` when the socket never opened.
+   */
+  ws(
+    user: KovoUser | KovoPersonaId,
+    request: KovoCrossSiteWsRequest,
+  ): Promise<{
+    readonly connected: boolean
+    readonly closeCode: number | null
+    readonly messages: readonly string[]
+    readonly origin: string
+  }>
 }
 `

@@ -341,9 +341,11 @@ test('a conversation is saved once beside the loop, without a planted credential
   assert.equal(row.turns.length, 3)
   const dir = reviewTranscriptDir(s.storage.directory, s.runId)
   const turns = row.turns.map(({ file, branch, index }) => {
-    const [read] = createSessionQuery(dir).turns(parseSessionId(file)!, [
+    const found = createSessionQuery(dir).turns(parseSessionId(file)!, [
       { branchId: branch, branchTurn: index },
     ])
+    assert.ok(found.ok)
+    const [read] = found.value
     assert.ok(read?.kind === 'read' && read.turns.length === 1)
     return read.turns[0]!
   })

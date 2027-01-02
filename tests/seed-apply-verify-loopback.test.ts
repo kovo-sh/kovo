@@ -19,6 +19,7 @@ import {
 } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
 import type { SeedRecipePin } from '../src/server/runtime/lab/seed-apply.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { seedDriftOf, seedOk } from './helpers/seed-results.ts'
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
@@ -282,15 +283,9 @@ async function fixture(
 }
 
 async function assertDrift(f: Fixture, stage: string, reason: string): Promise<void> {
-  await assert.rejects(
-    runLabSeedGeneration(f.input),
-    (err: Error & { code?: string; stage?: string; reason?: string }) => {
-      assert.equal(err.code, 'SEED_RECIPE_DRIFT', err.message)
-      assert.equal(err.stage, stage, err.message)
-      assert.equal(err.reason, reason, err.message)
-      return true
-    },
-  )
+  const drift = seedDriftOf(await runLabSeedGeneration(f.input))
+  assert.equal(drift.stage, stage, drift.detail)
+  assert.equal(drift.reason, reason, drift.detail)
   const leftovers = await readdir(join(f.root, 'gen')).catch((err: NodeJS.ErrnoException) =>
     err.code === 'ENOENT' ? [] : Promise.reject(err),
   )
@@ -340,7 +335,7 @@ describe('c57 seed apply + verify loopback', () => {
 
   it('seeds a vulnerable multi-tenant app, verifies the triad, and publishes one canary-free generation', async t => {
     const f = await fixture(t)
-    const gen = await runLabSeedGeneration(f.input)
+    const gen = seedOk(await runLabSeedGeneration(f.input))
     assert.equal(gen.counters['seed.apply.llm_calls'], 0)
     assert.equal(gen.counters['seed.apply.private_canaries_minted'], 2)
     assert.equal(gen.counters['seed.verify.whoami_distinct_ok'], 2)
@@ -379,8 +374,10 @@ describe('c57 seed apply + verify loopback', () => {
     )
     assert.notEqual(custody.personas[0]?.principalId, custody.personas[1]?.principalId)
 
-    await assert.rejects(readSeedManifest(gen.generationDir, 'boot-2'), /GENERATION_MISMATCH/)
-    await assert.rejects(runLabSeedGeneration(f.input), /GENERATION_EXISTS/)
+    const otherBoot = seedDriftOf(await readSeedManifest(gen.generationDir, 'boot-2'))
+    assert.equal(otherBoot.reason, 'GENERATION_MISMATCH')
+    const again = seedDriftOf(await runLabSeedGeneration(f.input))
+    assert.equal(again.reason, 'GENERATION_EXISTS')
   })
 
   it('pin mismatch fails closed before any lab mutation', async t => {
@@ -394,7 +391,7 @@ describe('c57 seed apply + verify loopback', () => {
       recipe: recipe({ pin: LAB_INPUTS_PIN }),
       pin: { ...PIN, baseTreeSha256: 'e'.repeat(64) },
     })
-    const gen = await runLabSeedGeneration(f.input)
+    const gen = seedOk(await runLabSeedGeneration(f.input))
     assert.deepEqual(
       gen.manifest.personas.map(p => p.handle),
       ['alice', 'bob'],
@@ -425,11 +422,9 @@ describe('c57 seed apply + verify loopback', () => {
 
   it('a work-tree pin is never satisfied by a lab-inputs-only observation', async t => {
     const f = await fixture(t, { pin: LAB_INPUTS_PIN })
-    await assert.rejects(runLabSeedGeneration(f.input), (err: Error & { path?: string }) => {
-      assert.match(err.message, /PIN_MISMATCH/)
-      assert.equal(err.path, '$.pin.baseTreeSha256')
-      return true
-    })
+    const drift = seedDriftOf(await runLabSeedGeneration(f.input))
+    assert.equal(drift.reason, 'PIN_MISMATCH')
+    assert.equal(drift.path, '$.pin.baseTreeSha256')
     assert.equal(f.app.requests(), 0)
   })
 

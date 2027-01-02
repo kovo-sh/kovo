@@ -69,8 +69,18 @@ const charsMeet = (x, y) => Boolean(x.any || y.any || x.ch === y.ch)
 const segmentsMeet = (x, y) => sequencesIntersect(x, y, t => Boolean(t.star), charsMeet)
 const pathsMeet = (x, y) => sequencesIntersect(x, y, s => s === '**', segmentsMeet)
 
+/** The one path a lease entry without any glob syntax names, as `compileSegments` reads it; null for every other entry. */
+function plainPath(entry) {
+  const path = String(entry).trim()
+  if (/[*?{}]|\/$/.test(path)) return null
+  return path.replace(/^\.\//, '').split('/').filter(Boolean).join('/')
+}
+
 /** True iff some repo path can match both lease globs (`{a,b}`, `*`, `?`, `**` aware). */
 export function leaseGlobsOverlap(a, b) {
+  const plain = plainPath(a) // most entries name one file: two of those meet when they are equal
+  const other = plain === null ? null : plainPath(b)
+  if (other !== null) return plain === other
   const left = compileGlob(a)
   return compileGlob(b).some(y => left.some(x => pathsMeet(x, y)))
 }
