@@ -22,6 +22,7 @@ import { personaVerifyPathOn } from '../custody/persona-verify-path.ts'
 import { cookieHeaderPairs } from './broker-hop-cookies.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
+import { HostRequest, type HostRequestInput } from './broker-host-request.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import type { HeldBack, SlotRefusal } from './broker-errors.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest } from './broker-types.ts'
@@ -68,9 +69,7 @@ export interface IdentityBaselineInput {
   readonly origin: CanonicalOrigin
   readonly personas: ReadonlyMap<string, ResolvedPersona>
   /** `Err`: the broker held the request back, so the app was not asked. */
-  readonly ask: (
-    request: BrokerHttpRequest & JarIsolationScope,
-  ) => Promise<Result<BaselineAnswer, HeldBack>>
+  readonly ask: (read: HostRequest) => Promise<Result<BaselineAnswer, HeldBack>>
   /** The request whose hop starts the baseline: it lends its run, assignment and lease, never its credentials. */
   readonly from: BrokerHttpRequest
   readonly releaseVisitorJar: (session: string) => void
@@ -100,26 +99,23 @@ function baselineRequest(
   { from, origin }: IdentityBaselineInput,
   pathAndQuery: string,
   caller: BaselineCaller,
-): BrokerHttpRequest & JarIsolationScope {
-  const common: BrokerHttpRequest = {
-    ...{ origin, pathAndQuery, method: 'GET', followRedirects: false, disableAutoReauth: true },
-    ...{ probeClass: PERSONA_LIVENESS_PROBE_CLASS, hopCustody: from.hopCustody },
-    egress: { plane: 'auth_handshake', roundId: null },
-    ...(from.runId !== undefined ? { runId: from.runId } : {}),
-    ...(from.assignmentId !== undefined ? { assignmentId: from.assignmentId } : {}),
-    ...(from.scopeRevision !== undefined ? { scopeRevision: from.scopeRevision } : {}),
-    ...(from.lane !== undefined ? { lane: from.lane } : {}),
-    ...(from.leaseToken !== undefined ? { leaseToken: from.leaseToken } : {}),
-    ...(from.timeoutMs !== undefined ? { timeoutMs: from.timeoutMs } : {}),
-  }
+): HostRequest {
+  const sendAs = (who: Partial<HostRequestInput['own']>): HostRequest =>
+    HostRequest.for({
+      ...{ sentFor: from, round: 'none', lane: 'its_lane', hold: 'its_hold', time: 'its_time' },
+      own: {
+        ...{ origin, pathAndQuery, method: 'GET', followRedirects: false, disableAutoReauth: true },
+        ...{ probeClass: PERSONA_LIVENESS_PROBE_CLASS, ...who },
+      },
+    })
   switch (caller.kind) {
     case 'persona':
-      return { ...common, personaHandle: caller.handle }
+      return sendAs({ personaHandle: caller.handle })
     case 'new_visitor':
     case 'known_visitor':
-      return { ...common, session: caller.session, jarIsolation: 'isolated' }
+      return sendAs({ session: caller.session, jarIsolation: 'isolated' })
     case 'other_visitor':
-      return { ...common, discardResponseCookies: true }
+      return sendAs({ discardResponseCookies: true })
     default:
       return assertNever(caller)
   }
@@ -313,7 +309,8 @@ export class IdentityBaselines {
           const page = finished[0]
           if (persona === undefined || page === undefined) continue
           signal.throwIfAborted()
-          await x.settlePersona(persona, baselineRequest(x, page, { kind: 'persona', handle }))
+          const read = baselineRequest(x, page, { kind: 'persona', handle })
+          await x.settlePersona(persona, read.request)
         }
         if (finished.length === 0) return
         const detail = { origin: x.origin, personas: handles.length, pages: finished.length, read }

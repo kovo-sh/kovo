@@ -208,7 +208,7 @@ function windowOf(log: HostFactLog, origin: string, ids: readonly string[]) {
   })
   const w = roundQuiesceWindowOf(
     core,
-    { choreography: newRoundChoreographyState(), exchanges, session: 'r1' },
+    { choreography: newRoundChoreographyState(), exchanges, notes: new Map(), session: 'r1' },
     exchanges,
     'write',
     'tenancy',

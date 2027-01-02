@@ -109,10 +109,18 @@ function valueSpelling(carrier: SecretCarrier, text: string): (value: string) =>
   }
 }
 
-type SecretRefused =
+export type SecretRefused =
   | {
       readonly kind: 'refused'
-      readonly reason: 'secret_foreign_origin' | 'secret_retired'
+      readonly reason: 'secret_foreign_origin'
+      /** The origins the placeholder does resolve at. */
+      readonly acceptedOrigins: readonly string[]
+    }
+  | {
+      readonly kind: 'refused'
+      /** The host no longer holds a value behind the placeholder. */
+      readonly reason: 'secret_retired'
+      readonly placeholderKind: SecretPlaceholderEntry['kind']
     }
   | {
       readonly kind: 'refused'
@@ -147,17 +155,21 @@ function entryValue(
   origin: string,
   factors: RequestFactors,
 ): { readonly kind: 'value'; readonly value: string } | SecretRefused {
-  const refused = (reason: 'secret_foreign_origin' | 'secret_retired'): SecretRefused => ({
+  const accepted =
+    entry.kind === 'ephemeral'
+      ? custody.port.allowedOrigins
+      : custody.port.personaLoginOrigins(entry.persona)
+  if (!accepted.has(origin))
+    return { kind: 'refused', reason: 'secret_foreign_origin', acceptedOrigins: [...accepted] }
+  const retired: SecretRefused = {
     kind: 'refused',
-    reason,
-  })
-  if (entry.kind === 'ephemeral') {
-    if (!custody.port.allowedOrigins.has(origin)) return refused('secret_foreign_origin')
-    const value = liveLeaseValue(entry.lease, entry.mint)
-    return value === null ? refused('secret_retired') : { kind: 'value', value }
+    reason: 'secret_retired',
+    placeholderKind: entry.kind,
   }
-  if (!custody.port.personaLoginOrigins(entry.persona).has(origin))
-    return refused('secret_foreign_origin')
+  if (entry.kind === 'ephemeral') {
+    const value = liveLeaseValue(entry.lease, entry.mint)
+    return value === null ? retired : { kind: 'value', value }
+  }
   if (entry.kind === 'factor') {
     const factor = secretLabel(entry)
     const { mode, sender, codes } = factors
@@ -168,7 +180,7 @@ function entryValue(
         mode,
         sender,
       })
-      if (drawn === null) return refused('secret_retired')
+      if (drawn === null) return retired
       if (drawn.kind === 'step_spent')
         return { kind: 'refused', reason: 'factor_step_spent', retryAfterMs: drawn.retryAfterMs }
       held = drawn
@@ -178,7 +190,7 @@ function entryValue(
     return { kind: 'value', value: held.code }
   }
   const value = custody.port.vaultSecret(entry.persona, entry.slot)
-  return value === null ? refused('secret_foreign_origin') : { kind: 'value', value }
+  return value === null ? retired : { kind: 'value', value }
 }
 
 /** Whether `text` carries any registered placeholder (a carrier that may never hold one fails closed on it). */

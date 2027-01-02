@@ -411,7 +411,7 @@ export function selectReportFindings(
 
 /**
  * What the run itself recorded that it could not do, or that a budget or an early end kept it from: the last word of each kind,
- * in the order of the run.
+ * in the order of the run. A run that goes on takes back how its main part had ended before.
  */
 export function recordedGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
   const last = new Map<string, string>()
@@ -427,12 +427,18 @@ export function recordedGapsOf(session: RunsFacadeHost['session'], runId: string
           MAIN_PART_ENDED_EARLY_EVENT,
           JUDGING_SHORT_OF_MONEY_EVENT,
           STORED_ANSWERS_LOST_EVENT,
+          'run.resumed',
         ]),
       ),
     )
     .orderBy(asc(tables.events.id))
     .all()
-  for (const { kind, message } of rows) last.set(kind, message)
+  for (const { kind, message } of rows) {
+    if (kind === 'run.resumed') {
+      last.delete(MAIN_PART_STOPPED_AT_BUDGET_EVENT)
+      last.delete(MAIN_PART_ENDED_EARLY_EVENT)
+    } else last.set(kind, message)
+  }
   return [...last.values()]
 }
 

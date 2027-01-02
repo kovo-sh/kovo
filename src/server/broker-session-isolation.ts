@@ -61,6 +61,10 @@ export type LoginUniverse =
 
 export const CANONICAL_LOGIN: LoginUniverse = Object.freeze({ kind: 'canonical' })
 
+/** The copy of the target a request goes to. */
+export const loginUniverseOf = ({ forkDial }: { readonly forkDial?: RuntimeForkDial }): LoginUniverse =>
+  forkDial === undefined ? CANONICAL_LOGIN : { kind: 'fork', dial: forkDial }
+
 export interface MintIsolatedSessionInput {
   runId: string
   personaHandle: string
@@ -567,7 +571,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
     ...(personaHandle !== undefined ? { personaHandle } : {}),
   })
   const forkKey = req.forkDial !== undefined && personaHandle ? forkSessionKey(req.forkDial.forkId, ownKey) : null
-  const universe: LoginUniverse = req.forkDial === undefined ? CANONICAL_LOGIN : { kind: 'fork', dial: req.forkDial }
+  const universe = loginUniverseOf(req)
   const isolatedKey = forkKey ?? ownKey
   const loginSource = universe.kind === 'fork' ? 'fork_local_login' : 'live'
   if (refreshedHeaders) {

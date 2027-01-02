@@ -45,11 +45,8 @@ import {
 } from './prove-transport-error.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import { rehandleExecMints } from './prove-exec-mints.ts'
-import {
-  replayProveWireBody,
-  swapRecordedWireBody,
-  swapWireBodyText,
-} from './prove-recorded-wire-body.ts'
+import { replayProveWireBody, swapWireBodyText } from './prove-recorded-wire-body.ts'
+import { type SendableRequest, sendableOf } from './prove-sendable-request.ts'
 import {
   replayStoredRender,
   type RecordedStoredStep,
@@ -188,16 +185,23 @@ const attestedCsrfModeOf = (src: RecordedRoundExchange): RuntimeCsrfMode | null 
  * The recorded request of `src` re-sent verbatim (method, script-authored URL / headers / wire body), its attested
  * anti-forgery binding reproduced (unattested: the transport default).
  */
-export const replayRequestOf = (src: RecordedRoundExchange): ProveHttpRequest =>
-  requestWith(src, [], replayProveWireBody(src))
+export const replayRequestOf = ({ exchange }: SendableRequest): ProveHttpRequest =>
+  requestWith(exchange, [], replayProveWireBody(exchange))
 
 /** {@link replayRequestOf} with each `[from, to]` handle swapped. */
 export const swappedRequestOf = (
+  { exchange }: SendableRequest,
+  swaps: readonly HandleSwap[],
+): Result<ProveHttpRequest, BodyNotBuilt> =>
+  swappedWith(exchange, replayProveWireBody(exchange), swaps)
+
+const swappedWith = (
   src: RecordedRoundExchange,
+  body: ProveWireBody,
   swaps: readonly HandleSwap[],
 ): Result<ProveHttpRequest, BodyNotBuilt> =>
   mapResult(
-    swapRecordedWireBody(src, t => swapHandleMap(t, swaps)!),
+    swapWireBodyText(body, t => swapHandleMap(t, swaps)!),
     wire => requestWith(src, swaps, wire),
   )
 
@@ -223,17 +227,17 @@ function requestWith(
 /** `src` swapped after the challenges in its sealed wire body are named by their handles again. */
 function handledRequestOf(
   state: RoundState,
-  src: RecordedRoundExchange,
+  src: SendableRequest,
   swaps: readonly HandleSwap[],
 ): Result<ProveHttpRequest, BodyNotBuilt> {
-  if (src.wireRequestBody === undefined) return swappedRequestOf(src, swaps)
-  const named = swapWireBodyText(src.wireRequestBody, rehandleExecMints(state, src.usedHandles))
-  return flatMapResult(named, wireRequestBody =>
-    swappedRequestOf({ ...src, wireRequestBody }, swaps),
-  )
+  const { exchange } = src
+  if (exchange.wireRequestBody === undefined) return swappedRequestOf(src, swaps)
+  const rehandle = rehandleExecMints(state, exchange.usedHandles)
+  const named = swapWireBodyText(exchange.wireRequestBody, rehandle)
+  return flatMapResult(named, body => swappedWith(exchange, body, swaps))
 }
 
-/** Why a replay holds no exchange: no answer came, or its body could not be built and nothing was sent. */
+/** Why a replay holds no exchange: no answer came, or its request could not be sent again or built and nothing was sent. */
 export type ReplayFailure = NoAnswer | BodyNotBuilt
 
 /** A {@link ReplayFailure} as it ends a settlement: unjudged, under its own reason code. */
@@ -255,7 +259,9 @@ export async function sendReplay(
   src: RecordedRoundExchange,
   swaps: readonly HandleSwap[],
 ): Promise<Result<RecordedRoundExchange, ReplayFailure>> {
-  const req = handledRequestOf(state, src, swaps)
+  const source = sendableOf(src)
+  if (isErr(source)) return source
+  const req = handledRequestOf(state, source.value, swaps)
   return isErr(req) ? req : sendExchange(core, state, src.actorPersona, req.value)
 }
 
@@ -287,7 +293,9 @@ export async function replayExchangeWithHostCookieSwap(
     core.onCounter?.('coding_prove.control_replay.cookie_swap_refused.source_unrecorded')
     return err({ kind: 'source_unrecorded' })
   }
-  const sent = await sendOnHostJar(core, state, src.actorPersona, replayRequestOf(src), {
+  const source = sendableOf(src)
+  if (isErr(source)) return source
+  const sent = await sendOnHostJar(core, state, src.actorPersona, replayRequestOf(source.value), {
     sessionKey: roundReadbackJarSessionKey(state.session),
     cookieCustody: { kind: 'slot_swap', swap, frozenForkFromJarId },
   })
@@ -342,7 +350,7 @@ const samePrincipal = (srcs: readonly RecordedRoundExchange[]): boolean =>
 /**
  * Re-run one family's full `control -> A -> B` differential sequence as fresh host-sent exchanges, in tuple order,
  * each awaited before the next. Refuses (sending nothing) when the sources span principals or bindings, or an
- * arm cannot be built.
+ * arm cannot be built. A source that is not sent again rejects, as a send without an answer does.
  */
 export async function replayDifferentialArm(
   core: ProveHostCore,
@@ -361,7 +369,8 @@ export async function replayDifferentialArm(
   if (binding.kind === 'refused') return refused(binding)
   const requests: { readonly persona: string; readonly req: ProveHttpRequest }[] = []
   for (const { src, swap } of steps) {
-    const replay = handledRequestOf(state, src, handleSwapsOf(swap))
+    const source = unwrapOrThrow(sendableOf(src), noAnswerError)
+    const replay = handledRequestOf(state, source, handleSwapsOf(swap))
     if (isErr(replay)) return refused({ kind: 'refused', refusal: 'body_not_built' })
     requests.push({ persona: src.actorPersona, req: { ...replay.value, csrf: binding.mode } })
   }

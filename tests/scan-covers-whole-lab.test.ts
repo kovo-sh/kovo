@@ -166,6 +166,12 @@ test('--origin of the app, of the gateway, of both and none: each scan of a lab 
     assert.doesNotMatch(data.message, /Not covered/)
     // The gateway's name sorts first; the target of the run is the app all the same.
     assert.equal(runPrimaryOriginOf(w.db.run(runId)), lab.app)
+    const { capabilityTier, maxRpsPerOrigin } = w.db.run(runId)
+    assert.deepEqual(
+      [capabilityTier, maxRpsPerOrigin],
+      [3, 5],
+      'as the recommended scan of the dashboard',
+    )
   }
   assert.deepEqual((await w.scan(other.repo)).approved, [other.app, other.gateway].sort())
 })

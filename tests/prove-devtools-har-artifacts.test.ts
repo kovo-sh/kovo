@@ -115,7 +115,7 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
       redirect: 'manual',
     })
     const responseBody = await res.text()
-    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+    const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 }, 'can_be_sent')
     const fields: ExploreRecordedExchange = {
       exchangeId: `x${exchanges.length + 1}`,
       actorPersona: persona,

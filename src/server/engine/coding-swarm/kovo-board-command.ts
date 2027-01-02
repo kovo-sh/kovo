@@ -8,8 +8,8 @@
 import type { MutatedInput } from '../../core/dedup/finding-fingerprint.ts'
 import { isExactOperation, isHttpMethod } from '../../core/url/exact-operation.ts'
 import {
+  namesDeclaredOracle,
   oracleNotRoutableHint,
-  resolveOracleRoute,
   routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { isMatchableCatchAllTemplate } from './catch-all-projection.ts'
@@ -644,7 +644,7 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
-      if (resolveOracleRoute(value) === null) return unroutableOracleReason(value)
+      if (!namesDeclaredOracle(value)) return unroutableOracleReason(value)
       oracle = value
     } else if (flag === '--at') {
       ats.push(value)

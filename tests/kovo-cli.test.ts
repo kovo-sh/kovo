@@ -973,6 +973,7 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
   assert.deepEqual(summary.findings.bySeverity, { critical: 0, high: 1, medium: 1, low: 0, informational: 0 })
   assert.equal(summary.findings.total, 3)
   assert.deepEqual(summary.verifiedFindings.map((f: { id: string }) => f.id), ['f1', 'f3'], 'candidates are not verified findings')
+  assert.deepEqual([summary.capabilityTier, summary.changes], [1, 'This scan only sends requests that read: no POST, PUT, PATCH or DELETE and no uploads.'], 'an older run keeps its level')
   assert.match((await cli(['runs', 'inspect', RUN_ID, ...conn])).stdout, /Findings  : 2 verified of 3/)
 
   const sarifPath = join(dir, 'out', 'kovo.sarif')

@@ -31,6 +31,7 @@ import { personaVerifyPathOn } from '../custody/persona-verify-path.ts'
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
 import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
+import { HostRequest } from './broker-host-request.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import type { SessionJar } from './broker-jar-types.ts'
 import { identityReadRequest, ridesOwnSession } from './broker-renewal-proof.ts'
@@ -43,7 +44,11 @@ import type { Grant, RequestBroker } from './broker.ts'
 import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { CustodyExchange, RunPersonaCustodyBinding } from './persona-auth-custody-types.ts'
-import { PERSONA_LIVENESS_PROBE_CLASS, readFirstHop } from './persona-custody-host.ts'
+import {
+  LIVENESS_TERMS,
+  PERSONA_LIVENESS_PROBE_CLASS,
+  readFirstHop,
+} from './persona-custody-host.ts'
 import { isSettledStatus } from './persona-identity-reads.ts'
 import { checkReadOf } from './persona-session-standing.ts'
 import {
@@ -313,7 +318,7 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
       if (sessionWindows.unverifiedServes(x) === null) return
     }
     if (identityReads.readOf(x.runKey, x.origin, x.handle) !== null) {
-      await this.askAsHost(identityReadRequest(req, read), grant, signal, {})
+      await this.askAsHost(identityReadRequest(req, read, {}), grant, signal, {})
       return
     }
     // A page that tells no two accounts apart is compared with what it answers somebody signed out.
@@ -380,23 +385,19 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
     const made = madeUpAccountOf(x.persona, origin, place)
     if (made === null) return null
     const { persona, secrets } = made
-    const ask: BrokerHttpRequest & JarIsolationScope = {
-      ...{ origin, method: 'GET', pathAndQuery, personaHandle: persona.handle },
-      headers: {
-        ...framingOf(headers),
-        ...Object.fromEntries(personaCompanionHeaders(x.persona, url)),
+    const ask = HostRequest.for({
+      ...{ sentFor: req, round: 'none', lane: 'none' },
+      ...{ hold: 'its_hold_on_its_origin', time: 'its_time' },
+      own: {
+        ...{ origin, method: 'GET', pathAndQuery, personaHandle: persona.handle },
+        headers: {
+          ...framingOf(headers),
+          ...Object.fromEntries(personaCompanionHeaders(x.persona, url)),
+        },
+        ...{ jarIsolation: 'isolated', discardResponseCookies: true, followRedirects: false },
+        ...{ disableAutoReauth: true, probeClass: PERSONA_LIVENESS_PROBE_CLASS },
       },
-      ...{ jarIsolation: 'isolated', discardResponseCookies: true, followRedirects: false },
-      ...{ disableAutoReauth: true, probeClass: PERSONA_LIVENESS_PROBE_CLASS },
-      ...{ hopCustody: req.hopCustody, egress: { plane: 'auth_handshake', roundId: null } },
-      ...(req.leaseToken !== undefined && req.origin === origin
-        ? { leaseToken: req.leaseToken }
-        : {}),
-      ...(req.runId !== undefined ? { runId: req.runId } : {}),
-      ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
-      ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
-      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
-    }
+    })
     const asNobody: Grant = {
       ...grant,
       personas: new Map([[persona.handle, persona]]),
@@ -415,14 +416,15 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
   ): Promise<{ readonly isServed: boolean; readonly body: string | null }> {
     let body: string | null = null
     const page = { origin: requireCanonicalOrigin(x.origin), pathAndQuery }
-    const read = { ...identityReadRequest(req, page), headers: framingOf(headers) }
+    const read = identityReadRequest(req, page, { headers: framingOf(headers) })
     const send = async () => {
       const asked = await this.askAsHost(read, grant, signal, {})
       body = asked.body
       const { status, respHeaders } = asked.res
       return { status, respHeaders, captured: readCompleteBrokerBody(asked.res) }
     }
-    const io = { personaHandle: x.handle, persona: x.persona, request: req, send }
+    const about = { personaHandle: x.handle, persona: x.persona, request: req }
+    const io = { ...about, terms: LIVENESS_TERMS, send }
     const hop = await readFirstHop(io, { ...page, template: page.pathAndQuery }, 'persona')
     return {
       isServed: isHttp2xxStatus(hop.status) && hop.redirect === null && hop.expiry === null,

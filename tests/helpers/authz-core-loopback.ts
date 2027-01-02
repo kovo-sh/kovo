@@ -29,6 +29,7 @@ import { forkableAtS0, remoteForkUniverse } from './forkable-at-s0.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
+  type SeamScanPersonaWire,
   type SeamScanRuntimeOptions,
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
@@ -154,6 +155,8 @@ export interface AuthzLoopbackRound {
   readonly listing?: Listing
   /** One fresh copy of another app on 127.0.0.1 (the finance-report app unless given). */
   readonly serve?: () => Promise<AppCopy>
+  /** More signed-in people beside Olga and Mia (none unless given; the app given by `serve` has to know them). */
+  readonly colleagues?: Readonly<Record<string, SeamScanPersonaWire>>
   /** Principals the operator's vault sign-ins attest (the in-process cell declares static personas, which attest none). */
   readonly attestedPrincipals?: readonly string[]
   /** The lab mail and webhook planes the app delivers into (the cell's own unless given). */
@@ -220,7 +223,11 @@ export async function openAuthzLab(round: AuthzLoopbackLab) {
       ...(budgetUsd === undefined ? {} : { budgetUsd }),
       ...(workerShellPool === undefined ? {} : { workerShellPool }),
       ...(round.planeCaptures === undefined ? {} : { planeCaptures: round.planeCaptures }),
-      personas: { olga: persona('olga', 'owner'), mia: persona('mia', 'member') },
+      personas: {
+        olga: persona('olga', 'owner'),
+        mia: persona('mia', 'member'),
+        ...round.colleagues,
+      },
       forkUniverse:
         universe === 'live'
           ? remoteForkUniverse()

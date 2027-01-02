@@ -46,7 +46,7 @@ import {
 } from './prove-state-plane-domain.ts'
 import { grantedTokensOf } from './prove-round-origin-lease.ts'
 import { recordedExchangeOfFact } from './support/host-tenancy-helpers.ts'
-import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
+import { isNonMutatingHop } from './graphql-read-wire-attestation.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { tokenLinkToRound } from './prove-prior-token-links.ts'
@@ -56,10 +56,15 @@ import {
   type DispatchUniverses,
   includesUniverse,
   originDispatchLedgerOf,
+  type UnrecordedDispatch,
 } from './prove-origin-dispatch-ledger.ts'
 import { isCreditedSignIn, type RoundSignInCredit } from './prove-sign-in-credit.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
-import { windowRaceOf, type WindowRace } from './prove-window-race.ts'
+import {
+  foreignMutationCountOf,
+  NO_FOREIGN_WRITERS,
+  type ForeignWriters,
+} from './prove-window-race.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -400,11 +405,11 @@ export type ProveQuiesceWindow =
   | { readonly kind: 'single_worker_transcript'; readonly reason: string }
 
 /** A window as the host mints it, with who else wrote inside it. */
-export type MintedQuiesceWindow = ProveQuiesceWindow & { readonly race: WindowRace }
+export type MintedQuiesceWindow = ProveQuiesceWindow & { readonly writers: ForeignWriters }
 
 const unquiesced = (reason: string): MintedQuiesceWindow => ({
   kind: 'run_window',
-  race: 'none',
+  writers: NO_FOREIGN_WRITERS,
   proof: { kind: 'unquiesced', reason },
 })
 
@@ -458,36 +463,6 @@ export const judgedQuiesceSpan = (judged: readonly RecordedProveExchange[]): Pro
  * `ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES` may overlap the window, or the round's exclusive lease on any domain origin
  * retired an in-flight hop on a stalled drain (`OriginQuiesceLeaseSnapshot.uncertainEpoch`).
  */
-/**
- * Non-mutating hop: a replay-safe verb, or a `POST` the host Operation IR stamp decodes as GraphQL whose every
- * executed operation is a `query` AND whose recorded response attests the GraphQL protocol
- * ({@link isWireAttestedGraphqlRead}): the body shape alone never qualifies (c60: a REST `POST` carrying a
- * `query { ... }` string is a write). Fails closed: an unparseable body, a mutation / subscription, an unselected
- * multi-operation document, a mixed or overflowing batch, an unrecorded or non-GraphQL response, or any
- * non-GraphQL `POST` stays mutating.
- */
-export function isNonMutatingHop(f: NonMutatingHopFact): boolean {
-  const op = f.operation
-  if (op.safeRead) return true
-  return (
-    f.method.toUpperCase() === 'POST' &&
-    op.transport === 'graphql' &&
-    op.isReadOperation &&
-    isWireAttestedGraphqlRead(f)
-  )
-}
-
-type NonMutatingHopFact = Pick<
-  HostExchangeFact,
-  | 'origin'
-  | 'method'
-  | 'pathAndQuery'
-  | 'requestHeaders'
-  | 'rawRequestBody'
-  | 'rawResponseBody'
-  | 'operation'
->
-
 export function proveOriginQuiesceWindow(
   evidence: ProveEvidenceBinding,
   round: readonly { readonly exchangeId: string }[],
@@ -495,7 +470,11 @@ export function proveOriginQuiesceWindow(
   scope: RoundQuiesceScope,
 ): MintedQuiesceWindow {
   if (evidence.kind === 'unbound')
-    return { kind: 'single_worker_transcript', reason: evidence.reason, race: 'none' }
+    return {
+      kind: 'single_worker_transcript',
+      reason: evidence.reason,
+      writers: NO_FOREIGN_WRITERS,
+    }
   const judged = windowFacts(evidence.factLog, span.judged)
   const verdictControls = windowFacts(evidence.factLog, span.verdictControls)
   if (
@@ -592,7 +571,11 @@ export function proveOriginQuiesceBySeqSpan(
   scope: RoundQuiesceScope,
 ): MintedQuiesceWindow {
   if (evidence.kind === 'unbound')
-    return { kind: 'single_worker_transcript', reason: evidence.reason, race: 'none' }
+    return {
+      kind: 'single_worker_transcript',
+      reason: evidence.reason,
+      writers: NO_FOREIGN_WRITERS,
+    }
   const { startSeq, endSeq } = span
   if (!isSeq(startSeq) || !isSeq(endSeq) || startSeq > endSeq)
     return unquiesced('quiesce_seq_span_malformed')
@@ -611,27 +594,28 @@ export function proveOriginQuiesceBySeqSpan(
   const own = new Set(round.map(e => e.exchangeId))
   let epochStart = 0
   let ownMutatingExchanges = 0
-  let foreignMutationsInWindow = 0
-  let foreignRecorded = 0
+  const [recorded, unplaced]: [string[], string[]] = [[], []]
   for (const f of evidence.factLog.orderedExchanges()) {
     if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
     if (!own.has(f.exchangeId) && !dispatches.mayReach(f, universes)) continue
     if (f.seq < startSeq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
-    else if (dispatches.dispatchedAfterSeq(f) < endSeq) {
-      foreignMutationsInWindow += 1
-      if (dispatches.dispatchStampOf(f).kind === 'dispatched') foreignRecorded += 1
-    }
+    else if (dispatches.dispatchedAfterSeq(f) < endSeq)
+      (dispatches.dispatchStampOf(f).kind === 'dispatched' ? recorded : unplaced).push(f.method)
   }
+  const foreignUnrecorded: UnrecordedDispatch[] = []
   for (const d of unrecorded.spans) {
     if (isReplaySafeReadMethod(d.method) || !inDomain(d.origin)) continue
     if (isCreditedSignIn(d, scope.signInCredit, dispatches)) ownMutatingExchanges += 1
-    else foreignMutationsInWindow += 1
+    else foreignUnrecorded.push(d)
   }
   const unfinished = dispatches.unfinishedInWindow({ anchorSeq: startSeq, endSeq }, universes)
+  const counted = { recorded, unplaced, unrecorded: foreignUnrecorded }
+  const writers: ForeignWriters = { ...counted, uncertain: uncertainEpoch, unfinished }
+  const foreignMutationsInWindow = foreignMutationCountOf(writers)
   return {
     kind: 'run_window',
-    race: windowRaceOf(foreignMutationsInWindow, foreignRecorded, uncertainEpoch || unfinished),
+    writers,
     proof: {
       kind: 'broker_origin_quiesced',
       epochStart,
