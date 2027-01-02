@@ -1,21 +1,19 @@
 /**
  * Where our private content lives: `private-sources.json` in the host state root (kovo-state-dir.mts `privateSources`;
- * `KOVO_PRIVATE_SOURCES` names another file). The file is written by the operator, never committed, and holds paths only:
+ * `KOVO_PRIVATE_SOURCES` names another file). The file is written by the operator (mode 600) and never committed:
  *
  *   {
  *     "schema": "kovo.private-sources/v1",
- *     "keys": [{ "label": "model key file", "files": ["~/keys/*.key"], "notSecret": { "~/keys/b.key": ["MODEL"] } }],
+ *     "keys": [{ "label": "model key file", "files": ["~/keys/*.key"], "notSecret": { "~/keys/b.key": ["a-model-name-4.1"] } }],
  *     "names": "~/private/app-names.txt",
  *     "reports": { "dirs": ["~/private/reports"], "runWords": 12, "rareWords": 3 }
  *   }
  *
  *   - a path is absolute, starts with `~/`, or is relative to this file; `files` are globs (`*` skips dot files);
- *   - `label` is printed with a finding (`model key file 3, setting "MODEL"`: the third of its files in sorted order), so
- *     it must not say anything private; the name of a setting that does is withheld;
- *   - `notSecret` (optional): per credential file the settings whose value is no key, by the name a refusal prints (of JSON
- *     the path: `a.0.b`; of any other file every setting of that name). The whole value then counts for nothing: when a
- *     part of it is secret, list a file that holds this part alone as well. A value without a name cannot be listed: give
- *     it one in its file (`NAME=value`);
+ *   - `label` is printed with a finding (`model key file 3, line 2`: the third of its files in sorted order), so it must not
+ *     say anything private;
+ *   - `notSecret` (optional): per credential file the texts in it that are no secret, such as the name of a model, as they
+ *     stand in the line a refusal names. A run of key characters that is part of such a text is no key of that file;
  *   - `names`: one name per line, `common: <name>` for a plain English word (private-names.mts `readNameList`). Write a
  *     name in its parts (`zork-quux` or `Zork Quux`): it is then found with any joint, in camel case and as one word. A
  *     name in one part (`zorkquux`) is NOT found as `ZorkQuux`, on purpose: two words of camel-case code that together
@@ -35,7 +33,7 @@ import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { KeyIndex, keyValues } from './private-keys.mts'
 import { type NameMatcher, readNameList, tokenMatcher } from './private-names.mts'
 import { RunIndex, type Words, keepWords, wordsOf } from './private-report-text.mts'
-import { isBinary } from './public-push-commits.mts'
+import { isBinary, withoutNul } from './public-push-commits.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -69,7 +67,7 @@ interface SourcesFile {
   readonly keys: readonly {
     readonly label: string
     readonly files: readonly string[]
-    /** Credential file -> its settings that are no secret. */
+    /** Credential file -> texts in it that are no secret. */
     readonly notSecret: readonly (readonly [string, readonly string[]])[]
   }[]
   readonly names: string
@@ -132,8 +130,8 @@ function decode(raw: string): SourcesFile {
     const at = `keys[${i}]`
     const k = fields(entry, at, ['label', 'files'], ['notSecret'])
     const listed = Object.entries(object(k.notSecret ?? {}, `${at}.notSecret`))
-    const notSecret = listed.map(([path, names], j) => {
-      return [path, texts(names, `${at}.notSecret[${j}]`)] as const
+    const notSecret = listed.map(([path, plain], j) => {
+      return [path, texts(plain, `${at}.notSecret[${j}]`)] as const
     })
     return { label: text(k.label, `${at}.label`), files: texts(k.files, `${at}.files`), notSecret }
   })
@@ -186,11 +184,12 @@ function contentsBelow(dir: string, seen: Set<string>): Buffer[] {
 }
 
 function loadKeys(file: SourcesFile, pathOf: (p: string) => string, names: NameMatcher) {
-  const values = new Map<string, { readonly name: string; readonly setting: string | null }>()
-  const notSecret = new Map<string, Set<string>>()
-  for (const [glob, settings] of file.keys.flatMap(k => k.notSecret))
+  /** Key -> the file and line it stands in. */
+  const values = new Map<string, string>()
+  const notSecret = new Map<string, readonly string[]>()
+  for (const [glob, plain] of file.keys.flatMap(k => k.notSecret))
     for (const path of globSync(pathOf(glob)))
-      notSecret.set(path, new Set([...(notSecret.get(path) ?? []), ...settings]))
+      notSecret.set(path, [...(notSecret.get(path) ?? []), ...plain])
   let files = 0
   /** The first credential file that gave no key; told once no label can hold private content. */
   let unusable: Unusable | null = null
@@ -205,32 +204,24 @@ function loadKeys(file: SourcesFile, pathOf: (p: string) => string, names: NameM
       const name = `${label} ${n + 1}`
       files++
       try {
-        const content = readable(name, () => readFileSync(path, 'utf8'))
-        const found = keyValues(content, notSecret.get(path) ?? new Set())
+        const content = withoutNul(readable(name, () => readFileSync(path))).toString()
+        const found = keyValues(content, notSecret.get(path) ?? [])
         if (found.size === 0) throw new Unusable(`${name} holds no key`)
-        for (const [v, setting] of found) if (!values.has(v)) values.set(v, { name, setting })
+        for (const [v, line] of found) if (!values.has(v)) values.set(v, `${name}, line ${line}`)
       } catch (err) {
         if (!(err instanceof Unusable)) throw err
         unusable ??= err
       }
     }
   })
-  const keys = new KeyIndex(new Map([...values].map(([v, { name }]) => [v, name])))
-  const isPrivate = (printed: string): boolean => {
-    const bytes = Buffer.from(printed)
-    return names(bytes).length + keys.find(bytes).length > 0
-  }
-  for (const [i, { label }] of file.keys.entries())
-    if (isPrivate(label))
+  const index = new KeyIndex(values)
+  for (const [i, { label }] of file.keys.entries()) {
+    const printed = Buffer.from(label)
+    if (names(printed).length + index.find(printed).length > 0)
       throw new Unusable(`keys[${i}].label is printed, but holds private content`)
-  if (unusable) throw unusable as Unusable
-  const labelOf = (name: string, setting: string | null): string => {
-    if (setting === null) return name
-    return `${name}, setting ${isPrivate(setting) ? '(name withheld)' : JSON.stringify(setting)}`
   }
-  const labels = [...values].map(([v, { name, setting }]) => [v, labelOf(name, setting)] as const)
-  const told = `${values.size} key values of ${files} files`
-  return { index: new KeyIndex(new Map(labels)), told }
+  if (unusable) throw unusable as Unusable
+  return { index, told: `${values.size} key values of ${files} files` }
 }
 
 function loadReports(file: SourcesFile, pathOf: (p: string) => string) {

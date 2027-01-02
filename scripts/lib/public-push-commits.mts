@@ -1,5 +1,5 @@
 /**
- * The one reader of what a range of commits makes public: of EVERY commit its message, its author and committer, its new
+ * The one reader of what a range of commits makes public: of EVERY commit the whole commit object, its new
  * lines and the paths it adds (public-push-guard.mts, check-provider-secrets.mts, check-no-oss-vuln-leaks.mts). A line added in one commit and
  * deleted in the next is pushed with the first one, so the final diff of a branch never answers this.
  *
@@ -24,8 +24,10 @@ export interface AddedFile {
 export const COMMIT_MESSAGE = '(commit message)'
 /** Line 1 the name and address of the author, line 2 those of the committer. */
 export const COMMIT_PEOPLE = '(author and committer)'
+/** Every other line of the commit object before its message: a merged signed tag stands here with its own message. */
+export const COMMIT_HEADER = '(commit header)'
 export interface CommitText {
-  readonly place: typeof COMMIT_MESSAGE | typeof COMMIT_PEOPLE
+  readonly place: typeof COMMIT_MESSAGE | typeof COMMIT_PEOPLE | typeof COMMIT_HEADER
   readonly text: string
 }
 export interface PublicCommit {
@@ -64,12 +66,13 @@ export const PUBLIC_MAIN = 'main'
 /**
  * The one answer to what is public already: the commits that origin's main and release branches stand at, as far as this
  * clone knows. What they reach is pushed, and the files at these tips are public text. Only the merge train and releases
- * push, and only to these branches, so no other tracking ref counts. None: nothing is known to be public. Throws when one
- * of them is broken: git itself only warns and leaves it out.
+ * push, and only to these branches, so no other tracking ref counts. Main comes first. None: nothing is known to be
+ * public. Throws when one of them is broken: git itself only warns and leaves it out.
  */
 export function publicTips(repo: string): string[] {
   const refs = [PUBLIC_MAIN, 'release/'].map(branch => `refs/remotes/origin/${branch}`)
-  const args = ['-C', repo, 'for-each-ref', '--format=%(objectname)', ...refs]
+  // By name: `main` stands before `release/…`.
+  const args = ['-C', repo, 'for-each-ref', '--sort=refname', '--format=%(objectname)', ...refs]
   const r = spawnSync('git', args, { encoding: 'utf8' })
   if (r.status !== 0 || r.stderr !== '')
     throw new Error("a tracking ref of origin's main or release branches cannot be read")
@@ -85,6 +88,10 @@ export function commitsBeyond(repo: string, known: readonly string[], head: stri
 
 /** A file holding a NUL byte is no text: its bytes spell words by accident, so only keys are looked for in it. */
 export const isBinary = (content: Uint8Array): boolean => content.includes(0)
+
+/** The same bytes without NUL: of a text in UTF-16 its ASCII characters. It has the same line feeds. */
+export const withoutNul = (content: Buffer): Buffer =>
+  isBinary(content) ? Buffer.from(content.filter(byte => byte !== 0)) : content
 
 /** Each of these objects with its content, in order. */
 function* readObjects(
@@ -170,12 +177,18 @@ function newLines(content: Buffer, parents: readonly Buffer[]): Pick<AddedFile, 
   return { added: lines.length === line ? content : Buffer.concat(rows), lines }
 }
 
-/** The message of a commit object (what follows its first empty line) and its people, in every reading of `PublicCommit.texts`. */
+/** The author and committer lines of a commit object: the name and address, then the time. */
+const PEOPLE = /^(?:author|committer) (.*?)(?: \d+ [+-]\d+)?$/gm
+
+/** All of a commit object: its people, the other lines of its header and its message (what follows the first empty line). */
 function textsOf(repo: string, sha: string, commit: Buffer): CommitText[] {
   const end = commit.indexOf('\n\n')
   const header = commit.toString('utf8', 0, end < 0 ? commit.length : end)
-  const people = [...header.matchAll(/^(?:author|committer) (.*?)(?: \d+ [+-]\d+)?$/gm)]
-  const texts: CommitText[] = [{ place: COMMIT_PEOPLE, text: people.map(p => p[1]).join('\n') }]
+  const people = [...header.matchAll(PEOPLE)].map(p => p[1]).join('\n')
+  const texts: CommitText[] = [
+    { place: COMMIT_PEOPLE, text: people },
+    { place: COMMIT_HEADER, text: header.replaceAll(PEOPLE, '') },
+  ]
   if (end >= 0) texts.push({ place: COMMIT_MESSAGE, text: commit.toString('utf8', end + 2) })
   if (!/^encoding /m.test(header)) return texts
   const read = (place: CommitText['place'], format: string): CommitText => {
@@ -222,33 +235,31 @@ export function* publicCommits(
 }
 
 /**
- * One commit after the other: hands all paths so far to `onPaths`, then each file content no commit before had, with its
- * first path, to `onBlob`, until that returns false.
+ * One commit after the other: hands its paths to `onPaths`, then each file content no commit before had to `onBlob`, until
+ * that returns false.
  */
 export function readTrees(
   repo: string,
   commits: readonly string[],
-  onPaths: (paths: ReadonlySet<string>) => void,
-  onBlob: (content: Buffer, path: string) => boolean,
+  onPaths: (paths: readonly string[], commit: string) => void,
+  onBlob: (content: Buffer, commit: string) => boolean,
 ): void {
-  const paths = new Set<string>()
   const read = new Set<string>()
   for (const commit of commits) {
-    const blobs = new Map<string, string>()
+    const paths: string[] = []
+    const oids: string[] = []
     const entries = gitBytes(repo, ['ls-tree', '-r', '-z', commit]).toString().split('\0')
     for (const e of entries.filter(Boolean)) {
       const tab = e.indexOf('\t')
       const [, type, oid] = e.slice(0, tab).split(' ')
-      const path = e.slice(tab + 1)
-      paths.add(path)
+      paths.push(e.slice(tab + 1))
       if (type !== 'blob' || read.has(oid!)) continue
       read.add(oid!)
-      blobs.set(oid!, path)
+      oids.push(oid!)
     }
-    onPaths(paths)
-    const oids = [...blobs.keys()]
+    onPaths(paths, commit)
     for (let i = 0; i < oids.length; i += BLOBS_PER_READ)
-      for (const [oid, content] of readObjects(repo, 'blob', oids.slice(i, i + BLOBS_PER_READ)))
-        if (!onBlob(content, blobs.get(oid)!)) return
+      for (const [, content] of readObjects(repo, 'blob', oids.slice(i, i + BLOBS_PER_READ)))
+        if (!onBlob(content, commit)) return
   }
 }

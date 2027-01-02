@@ -1,137 +1,101 @@
 /**
  * Our own keys, read from the credential files at run time and found in text byte for byte (public-push-guard.mts). The
- * values stay in this process: a match names the file and the setting it came from, never the value.
+ * values stay in this process: a match names the file and the line in it, never anything that is written there.
  *
- * One rule says what a key is: every run of 20 or more characters of `[A-Za-z0-9_\-+/]` in a value (`=` at its end fills
- * it up), wherever it stands between other signs. A part of 20 or more between two `/` counts too: that sign stands in
- * base64 and in addresses. A `%XX` ends a run; the decoded value counts as well. Nothing is guessed from how a value looks:
- * the name of a model or an address counts like a password, until the private sources file lists its setting as no secret
- * (`notSecret`, private-sources.mts). A plain text without a run is one key as a whole (a pass phrase).
+ * One rule says what a key is, and it knows no file format: every run of 20 or more characters of `[A-Za-z0-9_\-+/]`, in
+ * a comment too, and every part of 20 or more between two `/` of it (that sign stands in base64 and in addresses). The
+ * padding `=` is no part of it. Before that the text is normalised once: no NUL bytes (UTF-16), a written `\n`, `\r` or `\t`
+ * is a break, and the decoded reading of `%XX` counts as well.
  *
- * What is no value of ours, by the format of the file:
- *   - the names: a field of JSON, `NAME` of `NAME=value` / `NAME: value`, a `[section]`, a name without a value;
- *   - a comment line; a certificate or public key in PEM or PGP form, the armor lines of a private one and the first of its
- *     lines, which says which kind of key it is (but an RSA private key in PGP form opens with the lines of its own public
- *     key, so that one public key counts as well);
- *   - the header of a JWT, the same for every JWT of that kind.
- * A secret without any run of 20 characters beside other settings is not found: list a file that holds it alone.
+ * Only the run itself can say that it is none:
+ *   - a name: two or more words joined by `_` or `-`, all letters in one case; a word is a plain number, or letters that
+ *     digits may follow (`R2_SECRET_ACCESS_KEY`, `client_x509_cert_url`);
+ *   - what is public by its form: a certificate or public key in PEM or PGP form, the first line of a private one, which
+ *     says which kind of key it is (an RSA private key in PGP form opens with the lines of its own public key, so that one
+ *     public key counts), and the header of a JWT, the same for every JWT of that kind;
+ *   - a part of a text that `notSecret` lists for the file (private-sources.mts).
+ *
+ * A file whose one line beside comments has no such run is a pass phrase: the whole line is the key.
+ *
+ * What this misses: a pass phrase of plain words joined by `-` or `_` and a code in groups that all look like words (both
+ * read as a name; a file that holds nothing else is refused, not skipped); a secret of fewer than 20 characters beside
+ * other text (list a file that holds it alone); a key that JSON writes with `\/` or directly behind a `\u0026`.
  */
 
-const RUN = /[\w\-+/]+(?:={1,2}(?![\w\-+/=]))?/g
 const TOKEN_MIN = 20
+const RUN = /[\w\-+/]+/g
 const PERCENT = /(?:%[0-9a-f]{2})+/gi
-const PEM_LINE = /^[A-Za-z0-9+/=]{20,}$/
-const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g
+const WRITTEN_BREAK = /\\+[nrt]/g
+const BYTE_ORDER_MARK = /^[\uFEFF\uFFFD]+/
+const NAME = /^[-_]*(?:[a-z]+\d*|\d+)(?:[-_]+(?:[a-z]+\d*|\d+))+[-_]*$/i
+const PUBLIC_BLOCK =
+  /-----BEGIN ((?:[A-Z0-9]+ )*(?:CERTIFICATE|PUBLIC KEY(?: BLOCK)?))-----[\s\S]*?-----END \1-----/g
+const PRIVATE_BLOCK = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?-----END \1-----/g
+const PEM_LINE = /[A-Za-z0-9+/]{20,}/g
 const JWT_HEADER = /\beyJ[\w-]*(?=\.[\w-]*\.)/g
-const COMMENT = /^[ \t]*#(?:[ \t].*)?$/gm
-/** A `[section]` or a name without a value. An indented `text=` is none: it may be the last line of a base64 value. */
-const LABEL = /^(?:\s*\[.*\]|(?:export\s+)?[\w.-]+=|\s*[\w.-]+(?:\s+=|\s*:))\s*$/
-/** `NAME = value` and `NAME: value`: the rest of the line is the value. */
-const SPACED = /^\s*(?:-\s+)?(["']?)([A-Za-z_][\w.-]*)\1(?:\s+=\s*|\s*[=:]\s+)(?=\S)/
-/** A word as a shell reads it, and `NAME=` before the rest of it: one line may set several names. */
-const WORD = /(?:"[^"]*"|'[^']*'|\S)+/g
-const ASSIGNED = /^-*([A-Za-z_][\w.-]*)=(?!=|["']?$)/
-/** A whole file shorter than this (`{}`, `true`) is no secret: it would match ordinary text everywhere. */
-const WHOLE_FILE_MIN = 8
+const COMMENT = /^#(?:\s|$)/
+/** A pass phrase shorter than this (`{}`, `true`) would match ordinary text everywhere. */
+const PHRASE_MIN = 8
 
-/** A value of a credential file and the setting it belongs to (of JSON the path: `a.0.b`); null: it has no name. */
-interface Value {
-  readonly setting: string | null
-  readonly text: string
-}
+const isName = (text: string): boolean =>
+  NAME.test(text) && /[a-z]/i.test(text) && [text.toLowerCase(), text.toUpperCase()].includes(text)
 
-/** Every string value in parsed JSON. */
-function stringsIn(json: unknown, setting: string | null): Value[] {
-  if (typeof json === 'string') return [{ setting, text: withoutPublicParts(json) }]
-  if (json === null || typeof json !== 'object') return []
-  return Object.entries(json).flatMap(([name, value]) =>
-    stringsIn(value, setting === null ? name : `${setting}.${name}`),
-  )
-}
-
-/** The string values of a JSON object or list; null: the file is none. */
-function jsonValues(content: string): Value[] | null {
-  try {
-    const json: unknown = JSON.parse(content)
-    return json !== null && typeof json === 'object' ? stringsIn(json, null) : null
-  } catch {
-    return null // not JSON: read as text
-  }
-}
-
-/** `text` with the lines of each private key in place of its PEM block, and without what is public by its format. */
+/** `text` without what is public by its form; every line keeps its number. */
 function withoutPublicParts(text: string): string {
   return text
-    .replaceAll(PEM_BLOCK, (_block, label: string, body: string) => {
-      if (!/PRIVATE KEY(?: BLOCK)?$/.test(label)) return ''
-      // An env file holds the line breaks of a quoted key as `\n` or as spaces.
-      const lines = body.split(/\s+|\\[nr]/).filter(l => PEM_LINE.test(l))
-      return lines
-        .map(l => l.replace(/=+$/, ''))
-        .slice(lines.length > 1 ? 1 : 0)
-        .join(' ')
+    .replaceAll(PUBLIC_BLOCK, block => block.replaceAll(/[^\n]+/g, ' '))
+    .replaceAll(PRIVATE_BLOCK, block => {
+      const lines = block.match(PEM_LINE) ?? []
+      return lines.length > 1 ? block.replace(lines[0]!, ' ') : block
     })
-    .replaceAll(/\\[nrt]/g, ' ')
-    .replaceAll(JWT_HEADER, '')
+    .replaceAll(JWT_HEADER, ' ')
 }
 
-/** The values of a text file, line by line. */
-function textValues(content: string): Value[] {
-  const values: Value[] = []
-  const labels: Value[] = []
-  for (const line of withoutPublicParts(content.replaceAll(COMMENT, '')).split('\n')) {
-    if (LABEL.test(line)) {
-      labels.push({ setting: null, text: line })
-      continue
-    }
-    const spaced = SPACED.exec(line)
-    if (spaced) {
-      values.push({ setting: spaced[2]!, text: line.slice(spaced[0].length) })
-      continue
-    }
-    let setting: string | null = null
-    for (const [word] of line.matchAll(WORD)) {
-      const name = ASSIGNED.exec(word)
-      if (name) setting = name[1]!
-      values.push({ setting, text: name ? word.slice(name[0].length) : word })
-    }
-  }
-  // In a file without any setting, `text=` is no name but base64 with its padding.
-  return values.some(v => v.setting !== null) ? values : [...values, ...labels]
-}
+/** A text as it is written, and with each `%XX` decoded. */
+const readings = (text: string): string[] => [
+  text.replaceAll(PERCENT, ' '),
+  text.replaceAll(PERCENT, hex => Buffer.from(hex.replaceAll('%', ''), 'hex').toString()),
+]
 
-/** The keys in a value, in every way a text may hold them: without padding, and as a URL writes them. */
-function keysIn(value: string): string[] {
-  const decoded = value.replaceAll(PERCENT, hex =>
-    Buffer.from(hex.replaceAll('%', ''), 'hex').toString(),
-  )
-  return [value.replaceAll(PERCENT, ' '), decoded]
+/** The long runs of a line, and the long parts of each. */
+const runsIn = (line: string): string[] =>
+  readings(line)
     .flatMap(text => text.match(RUN) ?? [])
     .flatMap(run => [run, ...run.split('/')])
-    .filter(run => run.length >= TOKEN_MIN && /[A-Za-z0-9]/.test(run))
-    .flatMap(run => {
-      const key = run.replace(/=+$/, '')
-      const inUrl = encodeURIComponent(key)
-      return [key, inUrl, inUrl.replaceAll(PERCENT, hex => hex.toLowerCase())]
-    })
+    .filter(run => run.length >= TOKEN_MIN)
+
+/** A key as it is, and as a URL writes it. */
+function spellings(key: string): string[] {
+  const inUrl = encodeURIComponent(key)
+  return [key, inUrl, inUrl.replaceAll(PERCENT, hex => hex.toLowerCase())]
 }
 
-/** The keys of one credential file, each with its setting; none: the file gives no key. `notSecret`: settings that hold none. */
+/**
+ * The keys of one credential file (its text without NUL bytes), each with the first line that holds it, from 1; none: the
+ * file gives no key. `notSecret`: texts of it that are no secret.
+ */
 export function keyValues(
   content: string,
-  notSecret: ReadonlySet<string>,
-): ReadonlyMap<string, string | null> {
-  const text = content.replaceAll('\r\n', '\n')
-  const json = jsonValues(text)
-  const values = json ?? textValues(text)
-  const keys = new Map<string, string | null>()
-  for (const { setting, text: value } of values)
-    if (setting === null || !notSecret.has(setting))
-      for (const key of keysIn(value)) if (!keys.has(key)) keys.set(key, setting)
-  const whole = text.trim()
-  const plain = json === null && values.some(v => !LABEL.test(v.text))
-  if (keys.size === 0 && plain && values.every(v => v.setting === null))
-    if (whole.length >= WHOLE_FILE_MIN) keys.set(whole, null)
+  notSecret: readonly string[],
+): ReadonlyMap<string, number> {
+  const text = content.replace(BYTE_ORDER_MARK, '')
+  const listed = notSecret.flatMap(readings)
+  const isKey = (run: string): boolean =>
+    /[A-Za-z0-9]/.test(run) && !isName(run) && !listed.some(l => l.includes(run))
+  const keys = new Map<string, number>()
+  const add = (key: string, line: number) => {
+    for (const s of spellings(key)) if (!keys.has(s)) keys.set(s, line)
+  }
+  const lines = withoutPublicParts(text.replaceAll(WRITTEN_BREAK, ' ')).split('\n')
+  for (const [i, line] of lines.entries())
+    for (const run of runsIn(line).filter(isKey)) add(run, i + 1)
+  const rows = text.split('\n').map((row, i) => ({ row: row.trim(), line: i + 1 }))
+  const [only, ...more] = rows.filter(({ row }) => row !== '' && !COMMENT.test(row))
+  if (only === undefined || more.length > 0) return keys
+  const { row, line } = only
+  // U+FFFD: bytes that are no UTF-8. No text would ever match them, so the file is refused instead.
+  const phrase = row.length >= PHRASE_MIN && runsIn(row).length === 0 && !row.includes('\uFFFD')
+  if (phrase && isKey(row.replace(/=+$/, ''))) add(row, line)
   return keys
 }
 
@@ -155,7 +119,7 @@ export class KeyIndex {
   private readonly byHash = new Map<number, Key[]>()
   private readonly filter = new Uint8Array(1 << FILTER_BITS)
 
-  /** `values`: key value -> label of the file and setting it came from. */
+  /** `values`: key value -> label of the file and line it came from. */
   constructor(values: ReadonlyMap<string, string>) {
     const keys = [...values].map(([value, label]) => ({ value: Buffer.from(value), label }))
     this.size = keys.length

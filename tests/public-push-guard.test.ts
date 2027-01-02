@@ -10,11 +10,16 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { providerSecretFindings } from '../scripts/check-provider-secrets.mts'
 import { loadPrivateSources } from '../scripts/lib/private-sources.mts'
-import { COMMIT_MESSAGE, COMMIT_PEOPLE } from '../scripts/lib/public-push-commits.mts'
+import {
+  COMMIT_HEADER,
+  COMMIT_MESSAGE,
+  COMMIT_PEOPLE,
+} from '../scripts/lib/public-push-commits.mts'
 import {
   BRANCH_NAME,
   findPrivateContent,
   formatPrivateFinding,
+  guardPublicRange,
 } from '../scripts/lib/public-push-guard.mts'
 import { doorRig, publisher } from './helpers/private-push-doors.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -30,8 +35,10 @@ import {
 
 /* ---- What counts, and where it is found ---- */
 
-const KEY_A = { kind: 'key', label: 'model key file 1' }
-const KEY_B = { kind: 'key', label: 'model key file 2, setting "SERVICE_TOKEN"' }
+const keyAt = (file: number, line: number) => ({
+  ...{ kind: 'key', label: `model key file ${file}, line ${line}` },
+})
+const [KEY_A, KEY_B] = [keyAt(1, 1), keyAt(2, 1)]
 const A_NAME = { kind: 'name', label: 'private app name' }
 
 test('a key that a later commit deletes again is found in the commit that added it', t => {
@@ -124,7 +131,7 @@ test('attributes, binary content and git settings hide nothing', t => {
   assert.deepEqual(places, ['odd "name"\t.txt:3', 'x.dat:1', 'x.gen:1'])
 })
 
-test('a key counts inside other text, as a value without its name, and by the lines of a PEM key', t => {
+test('a key counts inside other text, without the name before it, and by the lines of a PEM key', t => {
   const r = pushRig(t)
   const line = (c: string) => `${c}9`.repeat(32)
   const pem = (kind: string, lines: string[]) =>
@@ -141,10 +148,10 @@ test('a key counts inside other text, as a value without its name, and by the li
   assert.deepEqual(
     r.find().map(f => `${f.path} ${f.label}`),
     [
-      'url.txt model key file 2, setting "SERVICE_TOKEN"',
-      'json.txt model key file 4, setting "pem"',
-      'pem.txt model key file 3',
-      'short.txt model key file 5',
+      'url.txt model key file 2, line 1',
+      'json.txt model key file 4, line 1',
+      'pem.txt model key file 3, line 3',
+      'short.txt model key file 5, line 1',
     ],
   )
   const clean = r.git('rev-parse', 'HEAD')
@@ -154,7 +161,7 @@ test('a key counts inside other text, as a value without its name, and by the li
   assert.deepEqual(r.find(clean), [])
 })
 
-/* ---- What counts as a key, by the form of the file ---- */
+/* ---- What counts as a key, by its own text ---- */
 
 const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url')
 const jwt = (payload: object, signature: string) =>
@@ -172,7 +179,7 @@ test('of a JWT only the signature counts: a branch with another JWT lands', t =>
   assert.deepEqual(r.find(), [{ commit, path: 'real.ts', line: 1, ...KEY_A }])
 })
 
-test('of a JSON credential file the values count, not the field names nor a listed address', t => {
+test('of a JSON credential file the keys count, not the field names nor a listed address', t => {
   const r = pushRig(t)
   const line = (c: string) => `${c}9`.repeat(32)
   const armor = (at: string) => `-----${at} ${['PRIVATE', 'KEY'].join(' ')}-----`
@@ -184,7 +191,7 @@ test('of a JSON credential file the values count, not the field names nor a list
   }
   r.secret({
     'keys/a.key': JSON.stringify(account, null, 2),
-    ...notSecret(r, { 'keys/a.key': ['client_x509_cert_url'] }),
+    ...notSecret(r, { 'keys/a.key': [cert] }),
   })
   r.commit({
     'account.ts': `export interface Account {\n  client_x509_cert_url: '${cert}'\n  oauth2_client_secret_value: string\n}\n`,
@@ -193,10 +200,7 @@ test('of a JSON credential file the values count, not the field names nor a list
   r.commit({ 'pem.txt': line('B'), 'secret.txt': SECOND_KEY })
   assert.deepEqual(
     r.find().map(f => `${f.path} ${f.label}`),
-    [
-      'pem.txt model key file 1, setting "private_key"',
-      'secret.txt model key file 1, setting "nested.0.oauth2_client_secret_value"',
-    ],
+    ['pem.txt model key file 1, line 5', 'secret.txt model key file 1, line 8'],
   )
 })
 
@@ -213,8 +217,8 @@ test('of NAME=value lines the value counts, in every way to write them', t => {
     r.commit({ '.env.example': `${name}="your-secret"\n` })
     assert.deepEqual(r.find(), [], line)
     const commit = r.commit({ 'a.ts': `// ${KEY}\n` })
-    const label = `${KEY_A.label}, setting "${name}"`
-    assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 1, kind: 'key', label }], line)
+    const at = keyAt(1, line.split('\n').length)
+    assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 1, ...at }], line)
   }
 })
 
@@ -232,12 +236,12 @@ test('the body of an armored PGP private key counts; its armor lines and a publi
   assert.deepEqual(r.find(), [])
   const commit = r.commit({ 'b.txt': readFileSync(join(r.root, 'secret/keys/a.key'), 'utf8') })
   assert.deepEqual(r.find(), [
-    { commit, path: 'b.txt', line: 5, ...KEY_A },
-    { commit, path: 'b.txt', line: 6, ...KEY_A },
+    { commit, path: 'b.txt', line: 5, ...keyAt(1, 5) },
+    { commit, path: 'b.txt', line: 6, ...keyAt(1, 6) },
   ])
 })
 
-/** The sources with these settings listed as no secret. */
+/** The sources with these texts listed as no secret. */
 const notSecret = (r: ReturnType<typeof pushRig>, listed: Record<string, string[]>) => ({
   'sources.json': JSON.stringify({
     ...r.sources,
@@ -245,35 +249,28 @@ const notSecret = (r: ReturnType<typeof pushRig>, listed: Record<string, string[
   }),
 })
 
-test('the name of a model counts like a key until its setting is listed, and the key beside it always', t => {
+test('the name of a model counts like a key until it is listed, and the key beside it always', t => {
   const model = 'deepseek/deepseek-v4.1-flash-1017'
   const url = `postgres://app:${KEY}@h.test/db?sig=${SECOND_KEY}%3D`
   const json = { token: KEY, nested: { model, header: `Bearer ${SECOND_KEY}` } }
-  for (const [what, file, listed, alone] of [
-    [
-      'env',
-      `SERVICE_TOKEN=${KEY}\nSERVICE_MODEL=${model}\nFREE_MODEL="${model}:free"\n`,
-      ['SERVICE_MODEL', 'FREE_MODEL'],
-    ],
-    ['one line', `export MODEL=${model} A=1 SERVICE_TOKEN=${KEY}\n`, ['MODEL']],
-    ['yaml', `- token: ${KEY}\n  model: ${model}\n`, ['model']],
-    ['JSON', JSON.stringify(json), ['nested.model']],
-    ['URL', `DATABASE_URL=${url}\nMODEL=${model}\n`, ['MODEL']],
-    // The whole value is no secret then, so the part that is one is listed as a file of its own.
+  for (const [what, file, line] of [
+    ['env', `SERVICE_TOKEN=${KEY}\nSERVICE_MODEL=${model}\nFREE_MODEL="${model}:free"\n`, 2],
+    ['one line', `export MODEL=${model} A=1 SERVICE_TOKEN=${KEY}\n`, 1],
+    ['yaml', `- token: ${KEY}\n  model: ${model}\n`, 2],
+    ['JSON', JSON.stringify(json), 1],
+    ['URL', `DATABASE_URL=${url}\nMODEL=${model}\n`, 2],
     [
       'connection string',
       `C="Name=x;AccountKey=${KEY}==;Model=${model}"\nOTHER=${SECOND_KEY}9\n`,
-      ['C'],
-      KEY,
+      1,
     ],
   ] as const) {
     const r = pushRig(t)
     r.secret({ 'keys/a.key': file, 'keys/b.key': 'x1'.repeat(20) })
-    if (alone) r.secret({ 'keys/c.key': `${alone}\n` })
     r.commit({ 'src/model.ts': `export const MODEL = '${model}:free'\n` })
     const [first] = r.find()
-    assert.equal(first?.label, `${KEY_A.label}, setting "${listed[0]}"`, what)
-    r.secret(notSecret(r, { 'keys/a.key': [...listed] }))
+    assert.equal(first?.label, keyAt(1, line).label, what)
+    r.secret(notSecret(r, { 'keys/a.key': [model] }))
     assert.deepEqual(r.find(), [], what)
     const text = [...new Set(file.match(new RegExp(`(?:${KEY}|${SECOND_KEY})[%=\\w]*`, 'g')))]
     r.commit({ 'a.ts': text.join('\n') })
@@ -285,16 +282,18 @@ test('the name of a model counts like a key until its setting is listed, and the
   }
 })
 
-test('a listed setting is no secret in its own file only', t => {
+test('a listed text is no secret in its own file only, and never a part of a longer key', t => {
   const r = pushRig(t)
   r.secret({ 'keys/a.key': `NAME=${KEY}\nOTHER=${SECOND_KEY}\n`, 'keys/b.key': `NAME=${KEY}\n` })
-  r.secret(notSecret(r, { 'keys/a.key': ['NAME'] }))
-  const commit = r.commit({ 'a.ts': KEY })
-  const label = 'model key file 2, setting "NAME"'
-  assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 1, kind: 'key', label }])
+  r.secret(notSecret(r, { 'keys/a.key': [KEY, SECOND_KEY.slice(0, -1)] }))
+  const commit = r.commit({ 'a.ts': `${KEY}\n${SECOND_KEY}\n` })
+  assert.deepEqual(r.find(), [
+    { commit, path: 'a.ts', line: 1, ...keyAt(2, 1) },
+    { commit, path: 'a.ts', line: 2, ...keyAt(1, 2) },
+  ])
 })
 
-test('every long run of a value counts, wherever it stands and however it is written', t => {
+test('every long run counts, wherever it stands and however it is written', t => {
   const [left, right] = [KEY.slice(0, 15), SECOND_KEY.slice(0, 15)]
   const letters = ['QaZwSxEdCrFv', 'TgByHnUjMiKo'].join('')
   for (const [credential, leak] of [
@@ -329,32 +328,160 @@ test('every long run of a value counts, wherever it stands and however it is wri
   }
 })
 
-test('a private key in one line of an env file counts under its setting, with any line breaks', t => {
+test('a key counts in every form of file, as the last word of a line and in a comment too', t => {
+  const [a, b] = [KEY, SECOND_KEY]
+  for (const [what, credential, leak] of [
+    ['the private key of `wg show wg0 dump`', `${a}=\t${b}=\t51820\toff\n`, `${a}=`],
+    ['a padded key with a note behind it', `OTHER=${b}\n${a}= # laptop\n`, `${a}=`],
+    ['a YAML list on a line of its own', `other: ${b}\napi_keys:\n  [${a}]\n`, a],
+    ['the last row of a TOML list of lists', `a = "${b}"\nkeys = [\n  ["ci", "${a}"]\n]\n`, a],
+    ['`user:` with an empty password', `OTHER=${b}\n${a}:\n`, a],
+    ['two padded keys in a row', `${a}= ${b}=\n`, `${b}=`],
+    ['the field name of a JSON object', JSON.stringify({ s: { [a]: { refresh: b } } }), a],
+    ['an old key in a comment', `# before: ${a}\nTOKEN=${b}\n`, a],
+    ['behind a written line break', `{"note":"first\\n${a}"}\n`, a],
+  ] as const) {
+    const r = pushRig(t)
+    r.secret({ 'keys/a.key': credential, 'keys/b.key': 'x1'.repeat(20) })
+    r.commit({ 'docs/x.md': `uses ${leak}\n` })
+    const line = credential.split('\n').findIndex(row => row.includes(leak)) + 1
+    assert.deepEqual(
+      r.find().map(f => f.label),
+      [keyAt(1, line).label],
+      what,
+    )
+  }
+})
+
+test('the public name of a setting is no key in any form of file; a code or a mixed word is no name', t => {
+  const name = 'AWS_SECRET_ACCESS_KEY'
+  for (const [what, credential] of [
+    ['docker compose, quoted entry', `environment:\n  - "${name}=${KEY}"\n`],
+    ['systemd drop-in', `[Service]\nEnvironment="${name}=${KEY}"\n`],
+    ['PowerShell profile', `$env:${name}="${KEY}"\n`],
+    ['TOML inline table', `aws = { ${name} = "${KEY}" }\n`],
+    ['JSON lines', `{"${name}":"${KEY}"}\n{"${name}":"${SECOND_KEY}"}\n`],
+    ['fish', `set -gx ${name} ${KEY}\n`],
+  ] as const) {
+    const r = pushRig(t)
+    r.secret({ 'keys/a.key': credential })
+    r.commit({ 'docs/x.md': `Set \`${name}\` first.\n` })
+    assert.deepEqual(r.find(), [], what)
+    r.commit({ 'docs/x.md': KEY })
+    assert.equal(r.find().length, 1, what)
+  }
+  const keys = [
+    'AWS_secret_ACCESS_key_MIXED', // two cases
+    'kq7w-mm2x-9pt4-zz8r-c3vb', // letters behind a digit
+    '4821-9937-1205-7746-3318', // no letter at all
+    'qwpoeirutyalskdjfhgzmxn', // one word
+  ]
+  const r = pushRig(t)
+  r.secret({ 'keys/a.key': `${keys.join('\n')}\n` })
+  r.commit({ 'a.txt': keys.join('\n') })
+  assert.deepEqual(
+    r.find().map(f => f.label),
+    keys.map((_, i) => keyAt(1, i + 1).label),
+  )
+})
+
+test('a file with one line beside comments and no long run is a pass phrase; any other without a key is refused', t => {
+  const phrase = 'horse staple 9!'
+  const r = pushRig(t)
+  r.secret({ 'keys/a.key': `# the vault, see https://docs.example.test/vault/open\n\n${phrase}\n` })
+  const commit = r.commit({ 'a.md': `say ${phrase} twice\n` })
+  assert.deepEqual(r.find(), [{ commit, path: 'a.md', line: 1, ...keyAt(1, 3) }])
+  for (const content of [
+    `${phrase}\nand a second line\n`,
+    'seven 7',
+    `# ${phrase}\n`,
+    // What the rule misses is at least refused when the file holds nothing else.
+    'correct-horse-battery-staple\n',
+    // Latin-1: no text would ever match what is read of it.
+    Buffer.from('caf\u00e9 staple 9!\n', 'latin1'),
+  ]) {
+    r.secret({ 'keys/a.key': content })
+    const loaded = loadPrivateSources(r.env)
+    assert.match(
+      loaded.kind === 'unusable' ? loaded.reason : '',
+      /file 1 holds no key$/,
+      `${content}`,
+    )
+  }
+})
+
+test('a key is found in UTF-16, in the credential file and in the pushed file', t => {
+  for (const [order, mark] of [
+    ['little', [0xff, 0xfe]],
+    ['big', [0xfe, 0xff]],
+  ] as const) {
+    const utf16 = (text: string) => {
+      const bytes = Buffer.from(text, 'utf16le')
+      return Buffer.concat([Buffer.from(mark), order === 'little' ? bytes : bytes.swap16()])
+    }
+    const text = utf16(`# ours\r\nSERVICE_TOKEN=${KEY}\r\n`)
+    const r = pushRig(t)
+    r.secret({ 'keys/a.key': text, 'keys/b.key': utf16('horse staple 9!\r\n') })
+    const plain = r.commit({ 'a.txt': KEY, 'b.txt': 'horse staple 9!' })
+    const wide = r.commit({ 'c.txt': text })
+    assert.deepEqual(
+      r.find(),
+      [
+        { commit: plain, path: 'a.txt', line: 1, ...keyAt(1, 2) },
+        { commit: plain, path: 'b.txt', line: 1, ...keyAt(2, 1) },
+        { commit: wide, path: 'c.txt', line: 2, ...keyAt(1, 2) },
+      ],
+      order,
+    )
+  }
+})
+
+test('a private key in one line of an env file counts, with any line breaks', t => {
   const row = (c: string) => `${c}9`.repeat(32)
   const armor = (at: string) => `-----${at} ${['PRIVATE', 'KEY'].join(' ')}-----`
-  for (const br of ['\\n', '\\r\\n', ' ', '\n']) {
+  for (const br of ['\\n', '\\r\\n', '\\\\n', ' ', '\n']) {
     const r = pushRig(t)
     const pem = [armor('BEGIN'), row('H'), row('B'), armor('END')].join(br)
     r.secret({ 'keys/a.key': `OTHER=${KEY}\nOUR_KEY="${pem}"\n` })
     const commit = r.commit({ 'a.ts': `${row('H')}\n${row('B')}\n` })
-    const label = `${KEY_A.label}, setting "OUR_KEY"`
-    assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 2, kind: 'key', label }])
+    const at = keyAt(1, br === '\n' ? 4 : 2)
+    assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 2, ...at }])
   }
 })
 
-test('names, sections, comments, rules and empty settings of a credential file are no keys', t => {
+test('a private key inside escaped JSON counts, and what stands below a certificate keeps its line number', t => {
+  const row = (c: string) => `${c}9`.repeat(32)
+  const armor = (at: string) => `-----${at} ${['PRIVATE', 'KEY'].join(' ')}-----`
+  const pem = [armor('BEGIN'), row('H'), row('B'), row('C'), armor('END')].join('\\\\n')
+  const cert = ['-----BEGIN CERTIFICATE-----', row('E'), row('F'), '-----END CERTIFICATE-----']
+  const r = pushRig(t)
+  r.secret({
+    'keys/a.key': [...cert, `OTHER=${KEY}`, `ACCOUNT="{\\"private_key\\":\\"${pem}\\"}"`].join(
+      '\n',
+    ),
+  })
+  const commit = r.commit({ 'a.ts': ['E', 'F', 'H', 'B', 'C'].map(row).join('\n') + `\n${KEY}` })
+  assert.deepEqual(r.find(), [
+    { commit, path: 'a.ts', line: 4, ...keyAt(1, 6) },
+    { commit, path: 'a.ts', line: 5, ...keyAt(1, 6) },
+    { commit, path: 'a.ts', line: 6, ...keyAt(1, 5) },
+  ])
+})
+
+test('names and rules of a credential file are no keys, wherever they stand', t => {
   const r = pushRig(t)
   const names = [
     'OUR_LONG_R2_SETTING_NAME_ONE',
     'our-long-section-name-two',
     'our_long_yaml_name_3',
+    'maker-small-4-5-20251001',
   ]
   const comment = 'see-the-long-page-of-the-provider'
   const rule = '-'.repeat(40)
   r.secret({
     'keys/a.key': [
       ...[`# ${comment}`, rule, `[${names[1]}]`, `${names[0]}=`, `${names[2]}:`],
-      ...[`  ${names[0]}_B=${KEY}`, ''],
+      ...[`  ${names[0]}_B=${KEY}`, `MODEL=${names[3]}`, ''],
     ].join('\n'),
   })
   r.commit({ 'a.ts': [...names, `${names[0]}_B`, comment, rule].join('\n') })
@@ -363,13 +490,13 @@ test('names, sections, comments, rules and empty settings of a credential file a
   assert.equal(r.find().length, 1)
 })
 
-test('the name of a setting is withheld when it holds private content itself', t => {
+test('a refusal repeats nothing that stands in the credential file', t => {
   const r = pushRig(t)
   r.commit({ 'a.ts': `${KEY}\n` })
   for (const setting of [`${NAME.toUpperCase()}_KEY`, `X_${SECOND_KEY}`]) {
     r.secret({ 'keys/a.key': `${setting}=${KEY}\n` })
     const [found] = r.find().map(formatPrivateFinding)
-    assert.match(found!, /key \(model key file 1, setting \(name withheld\)\)$/)
+    assert.match(found!, /key \(model key file 1, line 1\)$/)
     assertNothingPrivate(found!)
   }
 })
@@ -384,7 +511,7 @@ test('of a URL every part counts, the address as well', t => {
   r.commit({ 'b.txt': `${KEY}\n${SECOND_KEY}\nhttps://${path}?sig=x\nh.test\n` })
   assert.deepEqual(
     r.find().map(f => `${f.line} ${f.label}`),
-    ['1 model key file 1', '2 model key file 2', '3 model key file 1'],
+    ['1 model key file 1, line 1', '2 model key file 2, line 1', '3 model key file 1, line 1'],
   )
 })
 
@@ -519,6 +646,29 @@ test('the names and addresses of author and committer are public too', t => {
   ])
 })
 
+test('the signed tag a merge commit carries in its header is public too', t => {
+  const r = pushRig(t)
+  const key = join(r.root, 'sign')
+  assert.equal(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]).status, 0)
+  r.git('checkout', '-q', '-b', 'side')
+  r.commit({ 'a.txt': 'a\n' })
+  const sign = ['-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`]
+  const message = `uses ${KEY}\n\nfor ${NAME}, ${KEYS['npm-token']}`
+  r.git(...sign, 'tag', '-s', '-m', message, 'v9')
+  r.git('checkout', '-q', 'main')
+  r.git('merge', '-q', '--no-ff', '-m', 'merge', 'v9')
+  const commit = r.git('rev-parse', 'HEAD')
+  const lines = r.git('cat-file', 'commit', commit).split('\n')
+  const at = lines.findIndex(l => l.includes(KEY)) + 1
+  assert.deepEqual(r.find(), [
+    { commit, path: COMMIT_HEADER, line: at, ...KEY_A },
+    { commit, path: COMMIT_HEADER, line: at + 2, ...A_NAME },
+  ])
+  assert.deepEqual(providerSecretFindings({ cwd: r.repo, base: 'origin/main', head: 'HEAD' }), [
+    { commit, file: COMMIT_HEADER, line: at + 2, provider: 'npm-token' },
+  ])
+})
+
 test('empty and merge-only commits are read', t => {
   const r = pushRig(t)
   r.git('checkout', '-q', '-b', 'side')
@@ -564,10 +714,7 @@ test('sources that are missing, broken, or give no key, name or report are unusa
       /keys\[0\]\.notSecret\[0\] must be a non-empty list/,
       doc({ keys: [{ label: 'k', files: ['keys/*'], notSecret: { 'keys/a.key': 'MODEL' } }] }),
     ],
-    [
-      /model key file 2 holds no key$/,
-      r => r.secret(notSecret(r, { 'keys/b.key': ['SERVICE_TOKEN'] })),
-    ],
+    [/model key file 2 holds no key$/, r => r.secret(notSecret(r, { 'keys/b.key': [SECOND_KEY] }))],
     [/model key file 1 holds no key$/, r => r.secret({ 'keys/a.key': '{}' })],
     [/model key file 2 holds no key$/, r => r.secret({ 'keys/b.key': '' })],
     [/model key file 2 holds no key$/, r => r.secret({ 'keys/b.key': 'SERVICE_TOKEN=\n' })],
@@ -683,6 +830,31 @@ test('a run that main already holds does not count, nor one of common words or o
   r.secret(reports)
   r.commit({ 'docs/new.md': `${PARAGRAPH.join(' ')}\n`, 'years.ts': `[${years}]\n`, 'p.md': plain })
   assert.deepEqual(r.find(), [])
+})
+
+test('a file moved and edited since the last release does not make its rare words common', t => {
+  const words = [...new Set(PARAGRAPH.join(' ').match(/\w+/g))].sort().join(' ')
+  const many = Object.fromEntries(
+    Array.from({ length: 3000 }, (_, i) => [`src/f${i}.ts`, `${i}\n`]),
+  )
+  const docs = (dir: string, text: string | null) =>
+    Object.fromEntries(
+      [1, 2, 3].map(n => [`${dir}/${n}.md`, text === null ? null : `${n} ${text}\n`]),
+    )
+  const r = pushRig(t, { ...many, ...docs('docs', words) })
+  r.git('push', '-q', 'origin', 'main:release/v1')
+  r.commit({ ...docs('docs', null), ...docs('guide', `${words} edited`) })
+  r.git('push', '-q', 'origin', 'main')
+  const verdict = () =>
+    guardPublicRange({ repo: r.repo, target: 'main', head: r.git('rev-parse', 'HEAD') }, r.env).kind
+  r.commit({ 'x.md': `${PARAGRAPH.join('\n')}\n` })
+  assert.equal(verdict(), 'private_content')
+  // A fourth file of main with these words: now they are common there.
+  r.git('reset', '-q', '--hard', 'origin/main')
+  r.commit({ 'guide/4.md': `4 ${words}\n` })
+  r.git('push', '-q', 'origin', 'main')
+  r.commit({ 'x.md': `${PARAGRAPH.join('\n')}\n` })
+  assert.equal(verdict(), 'clean')
 })
 
 /* ---- Provider shapes ---- */

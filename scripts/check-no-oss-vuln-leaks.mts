@@ -2,7 +2,7 @@
  * No-OSS-vuln-leak guard (public-repo hygiene, permanent, fail closed, <2s). The public repo must never carry the
  * private planning ledger, real-app vulnerability disclosure ids, or the names of audited OSS benchmark targets.
  * Scans every tracked path + working-tree content (minus PSL data and lockfiles) and the
- * message, people and added lines of every commit of `merge-base(--base, HEAD)..HEAD` (of `HEAD` when that is empty) for:
+ * whole commit object and added lines of every commit of `merge-base(--base, HEAD)..HEAD` (of `HEAD` when that is empty) for:
  *
  *   1. `plans` — any tracked or untracked (unignored) path under top-level `plans/`.
  *   2. `upper-bound-spec` — an `upper-bound-*` real-app spec/data file (`.json`/`.yaml`/`.yml`/`.md`/`.txt`).
@@ -30,7 +30,7 @@ import {
   readNameList,
   targetsOfTokens,
 } from './lib/private-names.mts'
-import { COMMIT_MESSAGE, isBinary, publicCommits } from './lib/public-push-commits.mts'
+import { isBinary, publicCommits } from './lib/public-push-commits.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const NAME = 'check-no-oss-vuln-leaks'
@@ -238,7 +238,7 @@ function scanRepo(root: string, base: string, matcher: NameMatcher): Scan {
     const at = `commit ${c.sha.slice(0, 12)}`
     for (const { place, text } of c.texts)
       for (const h of scanBytes(Buffer.from(text), at, matcher)) {
-        const where = place === COMMIT_MESSAGE ? 'message' : 'author and committer'
+        const where = place.slice(1, -1).replace('commit ', '')
         commitHits.push(`${at} ${where} line ${h.line}: ${h.kind} ${h.text}`)
       }
     // A later commit that deletes it does not unpublish it; what is still there is reported as a file hit.

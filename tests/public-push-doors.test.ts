@@ -20,6 +20,7 @@ import {
   KEY,
   NAME,
   PARAGRAPH,
+  SECOND_KEY,
   COMMON,
   assertNothingPrivate,
 } from './helpers/private-push-rig.ts'
@@ -54,7 +55,7 @@ test('enqueue refuses a branch before any check, and no flag turns that off', t 
     const at = `commit ${first.slice(0, 12)}`
     assert.ok(p.out.includes(`${at} (name withheld): name (private app name)`), p.out)
     assert.ok(p.out.includes(`${at} src/a.ts:1: report (report text)`), p.out)
-    assert.ok(p.out.includes(`${at} src/a.ts:3: key (model key file 1)`), p.out)
+    assert.ok(p.out.includes(`${at} src/a.ts:3: key (model key file 1, line 1)`), p.out)
     assert.match(p.out, /Rewrite the history .* a later commit that deletes it is not enough/)
     assert.match(p.out, /Replace a real key by a new one first; it counts as leaked only once/)
     assert.doesNotMatch(p.out, /PRE_ENQUEUE/, 'no check was placed')
@@ -425,23 +426,39 @@ const enqueueBranch = (r: ReturnType<typeof doorRig>) =>
 
 test('a branch refused for the name of a model is let in by what the refusal says to list', t => {
   const r = doorRig(t)
-  const model = 'maker-small-4-5-20251001'
+  const model = 'maker-large/maker-small-v4.5-20251001'
   r.secret({ 'keys/b.key': `API_KEY=${KEY}\nMODEL=${model}\n` })
   r.addedAndDeleted({ 'src/a.ts': `export const MODEL = '${model}'\n` })
   const refused = enqueueBranch(r)
   assert.equal(refused.status, 1, refused.out)
-  const setting = /src\/a\.ts:1: key \(model key file 2, setting "(\w+)"\)/.exec(refused.out)?.[1]
-  assert.equal(setting, 'MODEL', refused.out)
-  assert.match(refused.out, /"keys" entry of its file: "notSecret": \{"<credential file>": \["<se/)
+  assert.match(refused.out, /src\/a\.ts:1: key \(model key file 2, line 2\)/)
+  assert.match(refused.out, /"keys" entry of the file: "notSecret": \{"<credential file>": \["<te/)
   assert.ok(!refused.out.includes(model))
 
-  const notSecret = { 'keys/b.key': [setting] }
+  const notSecret = { 'keys/b.key': [model] }
   const keys = [{ ...r.sources.keys[0], notSecret }]
   r.secret({ 'sources.json': JSON.stringify({ ...r.sources, keys }) })
   const clean = enqueueBranch(r)
   assert.equal(clean.status, 0, clean.out)
   r.addedAndDeleted({ 'src/a.ts': `${KEY}\n` })
   assert.equal(enqueueBranch(r).status, 1)
+})
+
+test('a refusal of one key never prints another key of the same file', t => {
+  for (const credential of [
+    `${SECOND_KEY}= ${KEY}=\n`,
+    `${SECOND_KEY}=,${KEY}=\n`,
+    JSON.stringify({ s: { [SECOND_KEY]: { refresh: KEY } } }),
+  ]) {
+    const r = doorRig(t)
+    r.secret({ 'keys/a.key': credential })
+    const { head } = r.addedAndDeleted({ 'docs/x.md': `${KEY}=\n` })
+    const argv = [join(SCRIPTS, 'lib/public-push-cli.mts'), '--repo', r.repo, '--branch', 'main']
+    const p = r.run(process.execPath, [...argv, '--check', head])
+    assert.equal(p.status, 3, p.out)
+    assert.match(p.out, /docs\/x\.md:1: key \(model key file 1, line 1\)/)
+    assertNothingPrivate(p.out + written(r.state))
+  }
 })
 
 test('what a release branch has on origin is public text, for a fix on that branch', t => {

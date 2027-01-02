@@ -11,7 +11,7 @@
  *   node scripts/check-provider-secrets.mts [--base <ref>] [--head <ref>]
  *
  * Scans every commit of `base..head` (default `main..HEAD`) through the one reader of commits (lib/public-push-commits.mts):
- * its message, author and committer, added lines and new paths. A later commit that deletes the key does not help: both are pushed. Exit 0
+ * the whole commit object, added lines and new paths. A later commit that deletes the key does not help: both are pushed. Exit 0
  * clean, 1 finding or unreadable range (fail closed), 2 usage.
  */
 

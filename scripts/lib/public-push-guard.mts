@@ -13,6 +13,7 @@ import { NAME_EXEMPT_PATH, lineFinder } from './private-names.mts'
 import { wordsOf } from './private-report-text.mts'
 import { type PrivateSources, loadPrivateSources } from './private-sources.mts'
 import {
+  COMMIT_HEADER,
   COMMIT_MESSAGE,
   COMMIT_PEOPLE,
   type PublicCommit,
@@ -21,6 +22,7 @@ import {
   isBinary,
   publicCommits,
   publicTips,
+  withoutNul,
 } from './public-push-commits.mts'
 
 export type PrivateKind = 'key' | 'name' | 'report'
@@ -28,15 +30,15 @@ export interface PrivateFinding {
   readonly commit: string
   /** The file, or one of `NO_FILE`; a private part of a path is withheld. */
   readonly path: string
-  /** Line in that commit's version of the file, or of its message or people; 0: the path itself. */
+  /** Line in that commit's version of the file, or of its message, people or header; 0: the path itself. */
   readonly line: number
   readonly kind: PrivateKind
-  /** What matched: `model key file 3, setting "MODEL"`, `private app name`, `report text`. */
+  /** What matched: `model key file 3, line 2`, `private app name`, `report text`. */
   readonly label: string
 }
 
 export const BRANCH_NAME = '(branch name)'
-const NO_FILE: readonly string[] = [COMMIT_MESSAGE, COMMIT_PEOPLE, BRANCH_NAME]
+const NO_FILE: readonly string[] = [COMMIT_MESSAGE, COMMIT_PEOPLE, COMMIT_HEADER, BRANCH_NAME]
 const WITHHELD = '(name withheld)'
 const NAME_LABEL = 'private app name'
 const REPORT_LABEL = 'report text'
@@ -51,7 +53,7 @@ interface Unit {
   readonly text: Buffer
   /** Line to report for the n-th line of `text` (from 1). */
   readonly lineOf: (n: number) => number
-  /** Names and report text count: not in bytes that are no text, nor in lists of other people's packages. */
+  /** Names and report text count: not in a file with NUL bytes, nor in lists of other people's packages. */
   readonly prose: boolean
 }
 
@@ -71,7 +73,7 @@ function* unitsOf(
       if (f.created) yield whole(c.sha, f.path, f.path, () => 0)
       const prose = !isBinary(f.content) && !NAME_EXEMPT_PATH.some(re => re.test(f.path))
       const lineOf = (n: number) => f.lines[n - 1] ?? 0
-      yield { commit: c.sha, place: f.path, text: f.added, lineOf, prose }
+      yield { commit: c.sha, place: f.path, text: withoutNul(f.added), lineOf, prose }
     }
   }
 }
@@ -188,8 +190,9 @@ export function formatPrivateFinding(f: PrivateFinding): string {
 export const PRIVATE_CONTENT_REMEDY =
   'Nothing was pushed. Rewrite the history of the branch so that no commit holds it: a later commit that deletes it is ' +
   'not enough, because every commit is pushed. Replace a real key by a new one first; it counts as leaked only once it ' +
-  'is pushed. A key whose named setting is no secret, such as the name of a model, is none once the private sources file ' +
-  'lists that setting, in the "keys" entry of its file: "notSecret": {"<credential file>": ["<setting>"]}.'
+  'is pushed. A text that is no secret, such as the name of a model, is no key once the private sources file lists it as it ' +
+  'stands in the named line of that credential file, in the "keys" entry of the file: ' +
+  '"notSecret": {"<credential file>": ["<text>"]}.'
 
 export type PushGuardVerdict =
   | { readonly kind: 'clean'; readonly summary: string }

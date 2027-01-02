@@ -28,7 +28,7 @@ const GIT_ENV = {
   ...{ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
 }
 
-export type Files = Readonly<Record<string, string | null>>
+export type Files = Readonly<Record<string, string | Buffer | null>>
 
 export function pushRig(t: TestContext, baseFiles: Files = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-push-guard-'))
