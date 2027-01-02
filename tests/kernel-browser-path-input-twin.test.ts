@@ -8,12 +8,16 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   createKernel,
   type CausalProofRequest,
   type CausalRejectCode,
 } from '../src/server/kernel/index.ts'
+import { isPathInputTwin } from '../src/server/kernel/support/browser-path-input-twin.ts'
+import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
 
 const kernel = createKernel()
@@ -138,11 +142,23 @@ const PINS: readonly Pin[] = [
   fp('the plain value called the binding too', VIEW, PLAIN, 'clean_twin_fired', true),
 ]
 
+/** The page rule alone, on the pin's own sealed ledger. */
+function samePage(pin: Pin): boolean {
+  assert.ok('ledger' in pin.request)
+  const { exchanges } = buildEvidenceFactGraph({ exchanges: pin.request.ledger })
+  const p = projectFactEvidence(exchanges, sealLiveEvidenceView)
+  assert.ok(p)
+  const [twin, probe] = p.facts.map(p.arm)
+  assert.ok(twin && probe)
+  return isPathInputTwin(p.view, probe, twin, SINK_NONCE)
+}
+
 describe('browser_sink: the clean twin of an input in one path segment', () => {
   for (const pin of PINS.filter(p => p.side === 'tp'))
     test(`TP twin: ${pin.id}`, () => {
       const r = kernel.evaluateCausalProof(pin.request)
       assert.equal(r.ok, true, JSON.stringify(r))
+      assert.equal(samePage(pin), true)
     })
 
   for (const pin of PINS.filter(p => p.side === 'fp'))
@@ -152,6 +168,8 @@ describe('browser_sink: the clean twin of an input in one path segment', () => {
       if (r.ok || pin.expected.confirmed) return
       const { reason } = r.unsat as { readonly reason?: string }
       assert.deepEqual([r.rejectCode, reason], [pin.expected.rejectCode, pin.expected.reason])
+      // The method is the caller's to bind, and a twin that called the binding may still be the same page.
+      if (reason === OFF_PAGE && pin.id !== 'another method') assert.equal(samePage(pin), false)
     })
 
   test('the persisted corpus pins are exactly the in-code pins', () => {
