@@ -3,11 +3,10 @@
  * values stay in this process: a match names the file and the setting it came from, never the value.
  *
  * One rule says what a key is: every run of 20 or more characters of `[A-Za-z0-9_\-+/]` in a value (`=` at its end fills
- * it up), wherever it stands between other signs. A part of 20 or more between two `/` counts too: the sign stands in
- * base64 and in addresses. A `%XX` ends a run; the decoded value counts as well. Nothing is guessed
- * from how a value looks: the name of a model or an address counts like a password, until the private sources file lists
- * its setting as no secret (`notSecret`, private-sources.mts). A plain text without a run is one key as a whole (a pass
- * phrase).
+ * it up), wherever it stands between other signs. A part of 20 or more between two `/` counts too: that sign stands in
+ * base64 and in addresses. A `%XX` ends a run; the decoded value counts as well. Nothing is guessed from how a value looks:
+ * the name of a model or an address counts like a password, until the private sources file lists its setting as no secret
+ * (`notSecret`, private-sources.mts). A plain text without a run is one key as a whole (a pass phrase).
  *
  * What is no value of ours, by the format of the file:
  *   - the names: a field of JSON, `NAME` of `NAME=value` / `NAME: value`, a `[section]`, a name without a value;
@@ -65,10 +64,12 @@ function withoutPublicParts(text: string): string {
   return text
     .replaceAll(PEM_BLOCK, (_block, label: string, body: string) => {
       if (!/PRIVATE KEY(?: BLOCK)?$/.test(label)) return ''
-      // An env file holds the line breaks of a quoted key as `\n`.
-      const lines = body.split(/\n|\\[nr]/).map(l => l.trim())
-      const key = lines.filter(l => PEM_LINE.test(l)).map(l => l.replace(/=+$/, ''))
-      return key.slice(key.length > 1 ? 1 : 0).join(' ')
+      // An env file holds the line breaks of a quoted key as `\n` or as spaces.
+      const lines = body.split(/\s+|\\[nr]/).filter(l => PEM_LINE.test(l))
+      return lines
+        .map(l => l.replace(/=+$/, ''))
+        .slice(lines.length > 1 ? 1 : 0)
+        .join(' ')
     })
     .replaceAll(/\\[nrt]/g, ' ')
     .replaceAll(JWT_HEADER, '')
@@ -154,7 +155,7 @@ export class KeyIndex {
   private readonly byHash = new Map<number, Key[]>()
   private readonly filter = new Uint8Array(1 << FILTER_BITS)
 
-  /** `values`: key value -> label of the file it came from. */
+  /** `values`: key value -> label of the file and setting it came from. */
   constructor(values: ReadonlyMap<string, string>) {
     const keys = [...values].map(([value, label]) => ({ value: Buffer.from(value), label }))
     this.size = keys.length

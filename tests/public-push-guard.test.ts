@@ -329,6 +329,19 @@ test('every long run of a value counts, wherever it stands and however it is wri
   }
 })
 
+test('a private key in one line of an env file counts under its setting, with any line breaks', t => {
+  const row = (c: string) => `${c}9`.repeat(32)
+  const armor = (at: string) => `-----${at} ${['PRIVATE', 'KEY'].join(' ')}-----`
+  for (const br of ['\\n', '\\r\\n', ' ', '\n']) {
+    const r = pushRig(t)
+    const pem = [armor('BEGIN'), row('H'), row('B'), armor('END')].join(br)
+    r.secret({ 'keys/a.key': `OTHER=${KEY}\nOUR_KEY="${pem}"\n` })
+    const commit = r.commit({ 'a.ts': `${row('H')}\n${row('B')}\n` })
+    const label = `${KEY_A.label}, setting "OUR_KEY"`
+    assert.deepEqual(r.find(), [{ commit, path: 'a.ts', line: 2, kind: 'key', label }])
+  }
+})
+
 test('names, sections, comments, rules and empty settings of a credential file are no keys', t => {
   const r = pushRig(t)
   const names = [
