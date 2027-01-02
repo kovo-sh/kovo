@@ -181,7 +181,7 @@ export function wakeExecution(ctx: ExecutionContext): void {
 
   // 3. Process runnable runs: each run is isolated, so one run's fault never starves its siblings this tick.
   let profileLoad: WakeProfileLoad | undefined
-  const loadProfiles = (): WakeProfileLoad => 
+  const loadProfiles = (): WakeProfileLoad =>
     (profileLoad ??= resolveRuntimeModelProfiles(ctx.storage))
   const runnableRuns = wakePassStep('runnable_scan', () => ctx.storage.runnable())
   for (const run of runnableRuns ?? []) {

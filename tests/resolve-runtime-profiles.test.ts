@@ -221,9 +221,9 @@ test('the same scan starts when the keys can be read', async t => {
 
 test('a store that cannot be read is no answer about models: the run is left as it was', async t => {
   const { storage, id } = await investigation(t, ['First'], 'readable')
-  const list = t.mock.method(storage.modelProfileRows, 'list', () => {
-    throw new Error('disk I/O error')
-  })
+  // A write makes the next look read the table again, and it is not there.
+  for (const { id } of storage.modelProfileRows.list()) storage.modelProfileRows.update(id, { priority: 1 })
+  storage.client.exec('ALTER TABLE model_profiles RENAME TO model_profiles_gone')
   class NeverLaunched extends Execution {
     override startThreatModel(): void {
       assert.fail('no model was resolved')
@@ -232,11 +232,10 @@ test('a store that cannot be read is no answer about models: the run is left as 
   const execution = new NeverLaunched(storage)
   t.after(() => execution.stop())
   execution.wake()
-  assert.ok(list.mock.callCount() > 0)
   assert.equal(storage.run(id).status, 'running')
   const events = storage.eventsAfter(id, 0, 1000)
   assert.ok(!events.some(e => e.kind === 'v9.option7.unconfigured'))
   const failed = events.find(e => e.kind === 'run.wake_step_failed')
   assert.equal(failed?.detail['step'], 'runtime_profiles')
-  assert.equal(failed?.detail['error'], 'disk I/O error')
+  assert.match(String(failed?.detail['error']), /model_profiles/)
 })

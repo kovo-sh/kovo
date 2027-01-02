@@ -51,6 +51,7 @@ import {
   seedPatchRun,
   seedPricedModel,
 } from './helpers/patch-budget-run.ts'
+import { Execution } from '../src/server/execution.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -233,13 +234,10 @@ test('a patch without a usable model tells the person who asked which key failed
   })
   await seedPricedModel(storage, 'http://127.0.0.1:9/v1')
   rmSync(join(dir, 'credentials'), { recursive: true })
-  const host = {
-    storage,
-    projectReposMount: (id: string) => projectReposMount({ storage }, id),
-    safeEvent: () => assert.fail('no model was resolved'),
-  } as unknown as PatchWorkflowHost
+  const execution = new Execution(storage)
+  t.after(() => execution.stop())
   await assert.rejects(
-    runExecutionPatchWorkflow(host, runId, findingId),
+    execution.runPatchWorkflow(runId, findingId),
     /^Error: V9_MODEL_REQUIRED: None of the 1 enabled.*'Priced model': The saved API key is gone/,
   )
 })

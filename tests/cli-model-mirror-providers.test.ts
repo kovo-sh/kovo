@@ -107,11 +107,9 @@ test('an operator store whose keys cannot be read says why', async t => {
 
 test('a store that cannot be read is not taken for one without a model', async t => {
   const { operator, scan } = await operatorAndScan(t)
-  t.mock.method(scan.modelProfileRows, 'list', () => {
-    throw new Error('disk I/O error')
-  })
+  scan.client.exec('ALTER TABLE model_profiles RENAME TO model_profiles_gone')
   await assert.rejects(
     ensureCliRuntimeModelProfiles(scan, () => operator),
-    /disk I\/O error/,
+    /model_profiles/,
   )
 })

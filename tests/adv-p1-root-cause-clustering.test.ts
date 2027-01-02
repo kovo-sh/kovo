@@ -171,16 +171,13 @@ test('without a usable model every finding is its own bundle, and the summary sa
 test('a store that fails while the model is looked up ends the export: it is no missing model', async t => {
   const f = await threeFindings(t)
   await scriptedModel(t, f.store, [GROUPED])
+  const exported = scan(f)
+  // The keys to hide are read by now. The model is looked up after the repository is pinned.
+  // A write makes that look read the table again, and it is not there.
   const rows = f.store.modelProfileRows
-  const list = rows.list.bind(rows)
-  let reads = 0
-  // The first read collects the keys to hide, the second looks up the model.
-  t.mock.method(rows, 'list', (...args: Parameters<typeof list>) => {
-    if ((reads += 1) === 2) throw new Error('disk I/O error')
-    return list(...args)
-  })
-  await assert.rejects(scan(f), /disk I\/O error/)
-  assert.equal(reads, 2)
+  for (const { id } of rows.list()) rows.update(id, { priority: 1 })
+  f.store.client.exec('ALTER TABLE model_profiles RENAME TO model_profiles_gone')
+  await assert.rejects(exported, /model_profiles/)
 })
 
 test('--fix asks for one patch per root cause, for its strongest confirmed finding', async t => {
