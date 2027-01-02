@@ -578,18 +578,10 @@ test('kovo scan exports into the repo whose lab registered the project once the 
     assert.ok(!readFileSync(join(parentPath, name), 'utf8').includes(LINK_TOKEN), name)
 })
 
-test('a URL app or an unlinked project is skipped with a note; nothing is written', async t => {
+test('an unlinked project is skipped with a note; nothing is written', async t => {
   const { root, repo, home } = fixture(t)
   const state = setupState.initialSetupState(CREATED_AT)
-  const local = { kind: 'url', url: 'http://127.0.0.1:3000' }
-  setupState.saveSetupState(home, { ...state, app: local })
   const url = await fakeKovo(t)
-  const conn = ['--dir', home, '--url', url, '--token', TOKEN, '--json']
-  const byUrl = await cli(['runs', 'export', RUN_ID, ...conn], repo)
-  assert.equal(byUrl.code, 0, byUrl.stderr)
-  assert.equal(JSON.parse(byUrl.stdout).data.export.kind, 'skipped')
-  assert.match(JSON.parse(byUrl.stdout).data.export.reason, /running URL/)
-
   setupState.saveSetupState(home, state)
   const r = await cli(
     ['runs', 'export', RUN_ID, '--dir', home, '--url', url, '--token', TOKEN, '--json'],

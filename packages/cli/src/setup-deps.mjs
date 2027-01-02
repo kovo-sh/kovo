@@ -24,7 +24,7 @@ import { hostPreflightContext, preflight } from './preflight.mjs'
 import { resolveHome } from './rpc.mjs'
 import { allowWslUp, appDriveNote, runtimeCommandContext, wslNews } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
-import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
+import { askApp } from './setup-app.mjs'
 import { scanWorkerRemembered } from './scan-worker.mjs'
 import { runtimeChoiceDeps } from './setup-runtime.mjs'
 import { ask } from './setup-host.mjs'
@@ -37,20 +37,28 @@ import { CliError } from './util.mjs'
 
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
 
-/** The app the flags name, if any. */
+const OTHER_FOLDER = remediation('Use the folder of an app on this computer', 'kovo setup --json --app-folder <path>')
+const FROM_GITHUB = remediation('Use a GitHub repository, which Kovo clones', 'kovo setup --json --app-github <url>')
+
+/** The app the flags name, if any. An address names none: no scan would accept it. */
 export function explicitApp(flags) {
+  if (flags['app-url'] !== undefined)
+    throw new CliError(
+      'Kovo tests only apps that it runs itself, not one that runs already. Name the folder of the app (`--app-folder <path>`) or ' +
+        'its GitHub repository (`--app-github <url>`), and Kovo runs it in a lab.',
+      { exitCode: 8, remediation: [OTHER_FOLDER, FROM_GITHUB].map(({ text, command }) => ({ code: 'next_step', message: text, command })) },
+    )
   const choices = [
     ['app-current', { kind: 'current' }],
     ['app-folder', { kind: 'folder', path: flags['app-folder'] }],
     ['app-github', { kind: 'github', url: flags['app-github'] }],
-    ['app-url', { kind: 'running_url', url: flags['app-url'] }],
   ].filter(([flag]) => flags[flag] !== undefined)
   if (choices.length > 1) throw new CliError('Choose one app option.', { exitCode: 8 })
   return choices[0]?.[1]
 }
 
 /**
- * Pick and resolve a repo, folder, GitHub checkout or running origin.
+ * Pick and resolve a repo, folder or GitHub checkout.
  * @returns {Promise<{kind:'selected', app:SetupApp, crlfScripts:string[]} | {kind:'needs_human', reason:string, fixes:object[], candidates:object[]}>}
  */
 export async function pickApp(ctx, flags, deps, interactive) {
@@ -62,9 +70,8 @@ export async function pickApp(ctx, flags, deps, interactive) {
     ...(current
       ? [remediation(`Use the current ${currentIs}`, 'kovo setup --json --app-current')]
       : []),
-    remediation('Use another folder on this computer', 'kovo setup --json --app-folder <path>'),
-    remediation('Use a GitHub repository, which Kovo clones', 'kovo setup --json --app-github <url>'),
-    remediation('Use an app that already runs', 'kovo setup --json --app-url <url>'),
+    OTHER_FOLDER,
+    FROM_GITHUB,
   ]
   if (!choice && interactive) choice = await askApp(deps, current)
   if (!choice)
@@ -72,7 +79,7 @@ export async function pickApp(ctx, flags, deps, interactive) {
       kind: 'needs_human',
       reason: current
         ? `Which app should Kovo test? The current ${currentIs} is ${current.pick.name}.`
-        : 'Which app should Kovo test? Choose a folder, a GitHub repository or a running URL.',
+        : 'Which app should Kovo test? Choose a folder or a GitHub repository.',
       fixes,
       candidates,
     }
@@ -90,29 +97,16 @@ export async function pickApp(ctx, flags, deps, interactive) {
       fixes,
       candidates,
     }
-  if (result.app.kind === 'url') {
-    const probe = await deps.probeRunningApp(ctx, result.app.origin)
-    if (probe.kind === 'unreachable')
-      return {
-        kind: 'needs_human',
-        reason: `Kovo could not reach ${result.app.origin} from this computer (${probe.reason}). Start the app, or ` +
-          'check the URL, then run setup again with the same --app-url.',
-        fixes,
-        candidates,
-      }
-  }
   const known = path => {
     const home = resolveHome(ctx)
     return (choice.kind === 'folder' ? namedFolder : knownFolder)(home, appFolders(loadSetupState(home, ctx.now())), path)
   }
   const app =
-    result.app.kind === 'url'
-      ? { kind: 'url', url: result.app.origin }
-      : choice.kind === 'github'
-        ? { kind: 'github', url: choice.url, path: result.app.path }
-        : { kind: result.app.kind, path: known(result.app.path) }
+    choice.kind === 'github'
+      ? { kind: 'github', url: choice.url, path: result.app.path }
+      : { kind: result.app.kind, path: known(result.app.path) }
   // Kovo's own clone has the repository's bytes; a folder the user checked out may not.
-  const scripts = app.kind === 'repo' || app.kind === 'folder' ? await deps.crlfScripts(ctx, app.path) : []
+  const scripts = app.kind === 'github' ? [] : await deps.crlfScripts(ctx, app.path)
   return { kind: 'selected', app, crlfScripts: scripts }
 }
 
@@ -155,8 +149,6 @@ export const setupDeps = {
   appDriveNote,
   scanWorkerRemembered,
   pickApp,
-  probeRunningApp,
-  registerRunningApp,
   startImagePrefetch,
   notify: (ctx, title, body, link) => windows.notify(runtimeCommandContext(ctx), title, body, link),
   realPath,

@@ -33,7 +33,7 @@ export const isSameFolder = (a, b) =>
 
 /** The app folders in setup's state, the chosen one first. @param {import('./setup-state.mjs').SetupState} state @returns {string[]} */
 export const appFolders = ({ app, labBoots = {}, leftLabs = [] }) =>
-  [...(app === null || app.kind === 'url' ? [] : [app.path]), ...Object.keys(labBoots), ...leftLabs]
+  [...(app === null ? [] : [app.path]), ...Object.keys(labBoots), ...leftLabs]
 
 /** The app folders of the labs in `<kovoHome>/labs/`. @param {string} home @returns {string[]} */
 export function labFolders(home) {

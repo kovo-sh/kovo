@@ -509,9 +509,10 @@ test('the question which app to test names every option that answers it', async 
   const h = harness(t)
   const asked = await h.cli(['setup', '--json', '--skip-model-key'])
   assert.match(asked.data.message, /Which app should Kovo test\?/)
+  assert.doesNotMatch(JSON.stringify(asked.envelope), /running|already runs|app-url/i)
   assert.deepEqual(
     asked.envelope.remediation.map(fix => fix.command),
-    ['--app-current', '--app-folder <path>', '--app-github <url>', '--app-url <url>'].map(
+    ['--app-current', '--app-folder <path>', '--app-github <url>'].map(
       option => `kovo setup --json ${option}`,
     ),
   )

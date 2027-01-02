@@ -270,7 +270,7 @@ async function allowLimits(local, home, deps, { deadline, reader, say }) {
  */
 export async function limitsBeforeLab(local, home, deps, state, call) {
   const unchanged = { kind: /** @type {const} */ ('unchanged') }
-  if (local.platform !== 'linux' || linuxEngine(state) !== 'native' || state.app === null || state.app.kind === 'url') return unchanged
+  if (local.platform !== 'linux' || linuxEngine(state) !== 'native' || state.app === null) return unchanged
   if (stepJobStatus(home, state, 'lab_boot', local.now())?.kind === 'running') return unchanged
   return (await deps.engineLimits(local, home)).kind === 'off' ? allowLimits(local, home, deps, call) : unchanged
 }

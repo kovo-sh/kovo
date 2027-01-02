@@ -351,7 +351,7 @@ function withScan(t) {
   const h = harness(t)
   let state = initialSetupState(Date.now())
   for (const step of ['preflight', 'runtime', 'start', 'model_key', 'app', 'lab_boot', 'ready']) {
-    const app = step === 'app' ? { app: { kind: 'url', url: 'http://localhost' } } : {}
+    const app = step === 'app' ? { app: { kind: 'repo', path: '/apps/a' } } : {}
     state = applyOutcome(state, step, { kind: 'done', details: {}, ...app }, Date.now(), 1)
   }
   mkdirSync(h.home, { recursive: true })

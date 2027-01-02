@@ -164,14 +164,11 @@ export function harness(t: TestContext, platform = 'linux') {
     listCandidates: async (): Promise<Record<string, unknown>[]> => [
       { kind: 'cwd_repo', pick: { kind: 'repo', name: 'repo', path: repo } },
     ],
-    resolveChoice: async (_ctx: unknown, choice: { kind: string; url: string }) => {
+    resolveChoice: async (): Promise<Record<string, unknown>> => {
       calls.push('app')
       return {
         kind: 'resolved',
-        app:
-          choice.kind === 'running_url'
-            ? { kind: 'url', origin: choice.url }
-            : { kind: 'repo', path: repo },
+        app: { kind: 'repo', path: repo },
       }
     },
     // Reads the picked folder with git; tests that need it pass the real one (`crlfScripts: undefined`).

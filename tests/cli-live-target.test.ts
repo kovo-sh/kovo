@@ -33,8 +33,6 @@ const { runCli } = await load('src/cli.mjs')
 const wire = await load('src/wire.mjs')
 const setupState = await load('src/setup-state.mjs')
 const { isLabOrigin, isLabProject: isLabProjectRow } = await load('src/lab-origin.mjs')
-const { resolveChoice } = await load('src/app-pick.mjs')
-const { registerRunningApp } = await load('src/setup-app.mjs')
 
 const TOKEN = 'a'.repeat(64)
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
@@ -308,36 +306,39 @@ test('the commands and options for live apps are gone', async t => {
   for (const text of texts) assert.doesNotMatch(text, gone)
 })
 
-test('loading the setup state clears a saved live app, and keeps the steps before it', async t => {
+test('loading the setup state opens the app step again when an older Kovo saved an address there', async t => {
   const dir = home(t)
-  const { saveSetupState, loadSetupState, initialSetupState, setupStatePath, nextStep } = setupState
+  const { loadSetupState, initialSetupState, setupStatePath, nextStep } = setupState
   const done = { status: 'done', at: '2026-11-01T00:00:00.000Z', details: {} }
-  const stateOf = (url: string) => {
+  const save = (state: object) =>
+    writeFileSync(setupStatePath(dir), JSON.stringify(state), { mode: 0o600 })
+  mkdirSync(dir, { recursive: true })
+  const onDisk = () => JSON.parse(readFileSync(setupStatePath(dir), 'utf8'))
+  const liveTarget = join(dir, 'live-target.json')
+
+  for (const url of [STAGING, 'http://127.0.0.1:3000', undefined]) {
     const state = initialSetupState(0)
     for (const step of Object.keys(state.steps)) state.steps[step] = done
-    return { ...state, app: { kind: 'url', url }, labBoots: { '/apps/a': done.at } }
+    const kept = { labBoots: { '/apps/a': done.at } }
+    save({ ...state, ...kept, app: { kind: 'url', url }, labBootedAt: done.at })
+    writeFileSync(liveTarget, '{"kind":"staging"}')
+    const migrated = loadSetupState(dir, 0)
+    assert.equal(migrated.app, null)
+    assert.equal(nextStep(migrated), 'app', 'setup asks for the app again')
+    assert.deepEqual(migrated.steps.model_key, done)
+    assert.deepEqual(migrated.labBoots, kept.labBoots)
+    assert.equal(migrated.labBootedAt, undefined, 'no lab of the next app has booted')
+    assert.deepEqual(onDisk(), migrated)
+    assert.equal(existsSync(liveTarget), false)
+    assert.deepEqual(loadSetupState(dir, 0), migrated, 'a second load changes nothing')
   }
-  const liveTarget = join(dir, 'live-target.json')
-  const onDisk = () => JSON.parse(readFileSync(setupStatePath(dir), 'utf8'))
 
-  saveSetupState(dir, stateOf(STAGING))
-  writeFileSync(liveTarget, '{"kind":"staging"}')
-  const migrated = loadSetupState(dir, 0)
-  assert.equal(migrated.app, null)
-  assert.equal(nextStep(migrated), 'app', 'setup asks for the app again')
-  assert.deepEqual(migrated.steps.model_key, done)
-  assert.deepEqual(migrated.labBoots, { '/apps/a': done.at })
-  assert.deepEqual(onDisk(), migrated)
-  assert.equal(existsSync(liveTarget), false)
-  assert.deepEqual(loadSetupState(dir, 0), migrated, 'a second load changes nothing')
-
-  // A named app that waits for its step is forgotten too; an app on this computer is none of this.
-  const named = (url: string) => ({ kind: 'running_url', url, cwd: '/' })
-  saveSetupState(dir, { ...initialSetupState(0), namedApp: named(STAGING) })
-  assert.equal(loadSetupState(dir, 0).namedApp, undefined)
-  const local = { ...stateOf('http://127.0.0.1:3000'), namedApp: named('http://localhost:3000') }
-  saveSetupState(dir, local)
-  assert.deepEqual(loadSetupState(dir, 0), local)
+  // One that an option named, and that waited for its step.
+  for (const url of [STAGING, 'http://localhost:3000']) {
+    save({ ...initialSetupState(0), namedApp: { kind: 'running_url', url, cwd: '/' } })
+    const { namedApp, hadAddress } = loadSetupState(dir, 0)
+    assert.deepEqual({ namedApp, hadAddress }, { namedApp: undefined, hadAddress: true })
+  }
 
   // Without a state file there is still the confirmation to delete.
   rmSync(setupStatePath(dir))
@@ -345,50 +346,6 @@ test('loading the setup state clears a saved live app, and keeps the steps befor
   loadSetupState(dir, 0)
   assert.equal(existsSync(liveTarget), false)
   assert.equal(existsSync(setupStatePath(dir)), false)
-})
-
-test('setup takes the URL of an app on this computer, and of no other', async () => {
-  const pick = (url: string) => resolveChoice({}, { kind: 'running_url', url })
-  assert.deepEqual(await pick('http://localhost:3000/login'), {
-    kind: 'resolved',
-    app: { kind: 'url', origin: 'http://localhost:3000' },
-  })
-  const refused = await pick(STAGING)
-  assert.equal(refused.kind, 'invalid')
-  assert.match(refused.reason, /is not on this computer, and Kovo tests no live app/)
-})
-
-test('the server takes the project of every running app that setup takes', async t => {
-  const fake = await fakeKovo(t)
-  const created: unknown[] = []
-  // The validator of the real server function, so a request it refuses fails here too.
-  fake.handlers.createProject = data => {
-    const { seeds } = newProject.refine(isLabProject).parse(data)
-    created.push({ seeds })
-    return { id: PROJECT_ID }
-  }
-  const conn = { url: fake.url, origin: fake.url, token: TOKEN }
-  const origins = [
-    'http://localhost:3000',
-    'http://127.0.0.1:8080',
-    'https://127.0.0.1:8443',
-    'http://[::1]:3000',
-    'http://web.app-a.localhost:3000',
-    'http://app-a-web:3000',
-  ]
-  for (const url of origins) {
-    const choice = await resolveChoice({}, { kind: 'running_url', url })
-    assert.equal(choice.kind, 'resolved', url)
-    assert.deepEqual(
-      await registerRunningApp({ env: {} }, conn, choice.app.origin),
-      { kind: 'registered', projectId: PROJECT_ID },
-      url,
-    )
-  }
-  assert.deepEqual(
-    created,
-    origins.map(origin => ({ seeds: [origin] })),
-  )
 })
 
 test('a run may scan loopback and lab names, with no environment switch, and nothing else; the CLI has the same rule', () => {

@@ -15,7 +15,7 @@ const askedOf = repo => ({ thing: `lab_commit:${repo}`, mark: 'asked' })
 
 /**
  * @param {{ runner: (command: string, args: string[], options: object) => Promise<{ code: number, stdout: string }> }} ctx
- * @param {string} home @param {string | null} repo host path of the app, or null when the app is a running URL
+ * @param {string} home @param {string | null} repo host path of the app, or null when setup has no app
  * @returns {Promise<LabCommitOffer>}
  */
 export async function labCommitOffer(ctx, home, repo) {

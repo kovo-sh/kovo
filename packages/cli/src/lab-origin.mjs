@@ -1,5 +1,5 @@
 // @ts-check
-// Which addresses can be an app on this computer. The server scans nothing else, so setup keeps no other URL.
+// Which addresses can be an app on this computer. The server scans nothing else.
 import { isLoopbackHostname } from './util.mjs'
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/

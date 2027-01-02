@@ -73,6 +73,6 @@ export function recordLabBoot(home, outcome, now, tookMs = null) {
  */
 export function recordOtherLabBoot(home, repo, outcome, now) {
   const state = loadSetupState(home, now())
-  if (outcome.kind !== 'done' || state.app === null) return
+  if (outcome.kind !== 'done' || (state.app === null && !state.hadAddress)) return
   saveSetupState(home, { ...state, labBoots: { ...state.labBoots, [repo]: new Date(now()).toISOString() } })
 }
