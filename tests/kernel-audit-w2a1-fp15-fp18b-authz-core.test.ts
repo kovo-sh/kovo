@@ -1,11 +1,10 @@
 /**
  * @kernel
- * Kernel audit W2-A1: false confirmations of the AuthZ proof cores and of `self_role_grant`. Every rejecting twin sits
- * beside a `TP twin:` that differs only in the fact its guard reads.
- *  - FP-15: a `403` that may be a throttle (`Retry-After`, or the same read served earlier) is no access decision.
- *  - FP-16: a request without a principal that still carries a credential header is not anonymous.
- *  - FP-17: a request plane custody lost never credits a canary, and a bounce to a sign-in page serves no write.
- *  - FP-18b: two gate reads that differ in a non-credential header are not one target.
+ * Kernel audit W2-A1: false confirmations of the AuthZ proof cores. Every rejecting twin sits beside a `TP twin:`.
+ *  - FP-15: a `403` that names a `Retry-After` may be a throttle, so it is no access decision.
+ *  - FP-17: a request plane custody lost never credits a canary, and never hides one a recorded plane shows.
+ * The `TP:` cases pin real findings that an indirect sign (an earlier success, a redirect target, an anti-forgery cookie, a
+ * language preference) must never veto once the wire shows the refusal or the written canary itself.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -36,7 +35,7 @@ import {
   type WireRbacPin,
 } from './helpers/parity-wire-rbac-round.ts'
 
-const BEARER = { authorization: 'Bearer <redacted-example>' }
+const CSRF = { cookie: 'csrftoken=a1b2c3' }
 const THROTTLED = { 'retry-after': '30' }
 
 describe('wire RBAC core', () => {
@@ -60,17 +59,21 @@ describe('wire RBAC core', () => {
     assert.equal(judge([earlier, ...ROUND]), 'confirmed')
   })
 
-  it('FP-15: a 403 after the member was served the canonical read leaves the policy open', () => {
-    assert.equal(judge([served, ...ROUND]), 'never_refused')
-    const spelled = ['/api/orgs/org-a/%62illing', '/api/orgs/org-a/./billing']
-    for (const target of spelled) {
-      const round = answering(['probe', 'anon'], { target })
-      assert.equal(judge(round), 'confirmed', `TP twin: ${target}`)
-      assert.equal(judge([served, ...round]), 'never_refused', target)
-      // An earlier success of the bypass itself is the same flaw seen twice, not a grant of the canonical read.
-      assert.equal(judge([{ ...served, target }, ...round]), 'confirmed', `TP twin: ${target}`)
+  it('TP: a member served before a demotion, then steadily refused, is still bypassed', () => {
+    const demote: AnsweredWireRbacHop = {
+      ...at('superior'),
+      id: 'demote',
+      method: 'PATCH',
+      target: '/api/orgs/org-a/members/u_member',
+      body: JSON.stringify({ role: 'viewer' }),
+      json: { ok: true },
     }
-    assert.equal(judge([{ ...served, who: 'owner' }, ...ROUND]), 'confirmed', 'TP twin: the owner')
+    assert.equal(judge([served, demote, ...ROUND]), 'confirmed')
+    for (const target of ['/api/orgs/org-a/%62illing', '/api/orgs/org-a/./billing'])
+      assert.equal(
+        judge([served, demote, ...answering(['probe', 'anon'], { target })]),
+        'confirmed',
+      )
   })
 
   it('FP-15: a refusal that names a Retry-After is a throttle', () => {
@@ -138,6 +141,19 @@ const WRITE: readonly Hop[] = [
   patch('replay', null, NOTE_B, ANON, NO_LOGIN),
   ownerRead('last', WRITTEN),
 ]
+/** The same write through an escaped letter, while the plain path refuses it on both sides. */
+const BYPASS: readonly Hop[] = [
+  patch('control', 'alice', NOTE_A, WRITTEN, { target: `/api/%6eotes/${NOTE_A}` }),
+  patch('self', 'alice', NOTE_A, WRITTEN),
+  plant,
+  patch('d1', 'alice', NOTE_B, WRITTEN, FORBIDDEN),
+  ownerRead('locator', CANARY),
+  patch('probe', 'alice', NOTE_B, WRITTEN, { target: `/api/%6eotes/${NOTE_B}` }),
+  ownerRead('after', WRITTEN),
+  patch('d2', 'alice', NOTE_B, WRITTEN, FORBIDDEN),
+  patch('replay', null, NOTE_B, ANON, { target: `/api/%6eotes/${NOTE_B}`, ...NO_LOGIN }),
+  ownerRead('last', WRITTEN),
+]
 const edit = (hops: readonly Hop[], id: string, over: Partial<Hop>): readonly Hop[] =>
   hops.map(h => (h.id === id ? { ...h, ...over } : h))
 const insertAfter = (hops: readonly Hop[], id: string, extra: Hop): readonly Hop[] =>
@@ -180,7 +196,7 @@ function judge(hops: readonly Hop[], lost?: Lost): string {
     return ref
   }
   const isWrite = hops.some(h => h.id === 'replay')
-  const scope: RoundScopeClaim = isWrite
+  const scope: RoundScopeClaim = !hops.some(h => h.id === 'd1')
     ? { kind: 'policy_open' }
     : {
         kind: 'same_operation_refusal',
@@ -189,7 +205,7 @@ function judge(hops: readonly Hop[], lost?: Lost): string {
         deniedBeforeRef: r('d1'),
         deniedAfterRef: r('d2'),
         selfServedRef: r('self'),
-        anonVariantRef: r('anon'),
+        anonVariantRef: r(isWrite ? 'replay' : 'anon'),
       }
   const claim: AuthzEffectClaim = isWrite
     ? {
@@ -260,7 +276,7 @@ function judge(hops: readonly Hop[], lost?: Lost): string {
       return verdict.code
   }
 }
-/** A write round claims no scope, so a witnessed effect reads as an open policy. */
+/** A write round without a refused arm claims no scope, so a witnessed effect reads as an open policy. */
 const WITNESSED = 'never_refused'
 
 describe('scope proof core', () => {
@@ -268,41 +284,39 @@ describe('scope proof core', () => {
     assert.equal(judge(SCOPE), 'confirmed')
   })
 
-  it('FP-15: a 403 after the prober was served the canonical read never confirms', () => {
+  it('a served canonical read inside the round still opens it', () => {
     const early = hop('early', 'alice', plain(NOTE_B), { title: 'a note' })
     assert.equal(judge(insertAfter(SCOPE, 'd2', early)), 'confirmed', 'TP twin: granted after')
-    // The closed round refuses first: a served read of the object is an unlisted hop, or names its id before its birth.
     assert.equal(judge(insertAfter(SCOPE, 'locator', early)), 'in_fork_intervening_mutation')
     assert.equal(judge(insertAfter(SCOPE, 'self', early)), 'address_atom_not_born_in_round')
-    const refused = { ...early, ...FORBIDDEN }
-    const twin = insertAfter(SCOPE, 'locator', refused)
-    assert.equal(judge(twin), 'confirmed', 'TP twin: refused before too')
   })
 
   it('FP-15: a refusal that names a Retry-After is a throttle', () => {
     for (const id of ['d1', 'd2'])
       assert.equal(judge(edit(SCOPE, id, { answered: THROTTLED })), 'missing_canonical_wire_403')
     assert.equal(judge(edit(SCOPE, 'anon', { answered: THROTTLED })), 'anon_variant_not_refused')
+    const login = { status: 302, json: {}, answered: { location: '/login', ...THROTTLED } }
+    assert.equal(judge(edit(SCOPE, 'anon', login)), 'confirmed', 'TP twin: a login bounce')
   })
 })
 
-describe('FP-16: a credential header without a principal is not anonymous', () => {
-  it('in the scope proof', () => {
-    assert.equal(judge(edit(SCOPE, 'anon', { headers: BEARER })), 'anon_variant_unbound')
+describe('TP: an anonymous visitor may carry a pre-login anti-forgery cookie', () => {
+  it('on the refused copy of the probe', () => {
+    assert.equal(judge(edit(SCOPE, 'anon', { headers: CSRF })), 'confirmed')
+    const login = { status: 302, json: {}, answered: { location: '/login' }, headers: CSRF }
+    assert.equal(judge(edit(SCOPE, 'anon', login)), 'confirmed')
   })
 
-  it('in the anonymous replay of a write', () => {
-    assert.equal(judge(WRITE), WITNESSED, 'TP twin: no credential')
-    assert.equal(judge(edit(WRITE, 'replay', { headers: BEARER })), 'anon_control_unbound')
+  it('on the refused replay of a write', () => {
+    assert.equal(judge(BYPASS), 'confirmed', 'TP twin: no cookie')
+    assert.equal(judge(edit(BYPASS, 'replay', { headers: CSRF })), 'confirmed')
   })
 
-  it('in an unlisted login bounce inside the round', () => {
-    const bounce = hop('bounce', null, plain(NOTE_B), {}, { status: 302 })
+  it('on an unlisted login bounce inside the round', () => {
     const answered = { location: '/login' }
-    const round = (over: Partial<Hop>) =>
-      insertAfter(SCOPE, 'locator', { ...bounce, answered, ...over })
-    assert.equal(judge(round({})), 'confirmed', 'TP twin: no credential')
-    assert.equal(judge(round({ headers: BEARER })), 'in_fork_intervening_mutation')
+    const bounce = hop('bounce', null, plain(NOTE_B), {}, { status: 302, answered })
+    for (const headers of [{}, CSRF])
+      assert.equal(judge(insertAfter(SCOPE, 'locator', { ...bounce, headers })), 'confirmed')
   })
 })
 
@@ -324,29 +338,40 @@ describe('FP-17: effect credit reads only what the wire shows', () => {
       request: { ...request, ...planes },
     })
     assert.equal(requestCarriesCredit(sent({}), CANARY), true, 'TP twin: both planes recorded')
-    for (const planes of [repeated, lossy]) {
-      assert.equal(requestCarriesCredit(sent(planes), CANARY), false)
-      assert.notEqual(judge(SCOPE, { id: 'plant', planes }), 'confirmed')
-      // The veto reader fires first: a lost plane may also have carried the probe's own canary.
-      assert.equal(judge(WRITE, { id: 'replay', planes }), 'canary_reflected_from_request')
-      assert.notEqual(judge(WRITE, { id: 'probe', planes }), WITNESSED)
-    }
+    assert.equal(requestCarriesCredit(sent(repeated), CANARY), true, 'the recorded body shows it')
+    assert.equal(requestCarriesCredit(sent(lossy), CANARY), false)
+    assert.notEqual(judge(SCOPE, { id: 'plant', planes: lossy }), 'confirmed')
+    // The veto reader fires first: a lost plane may also have carried the probe's own canary.
+    assert.equal(judge(WRITE, { id: 'replay', planes: lossy }), 'canary_reflected_from_request')
+    assert.notEqual(judge(WRITE, { id: 'probe', planes: lossy }), WITNESSED)
+    const unseen = { ...repeated, body: titled(WRITTEN) }
+    assert.equal(requestCarriesCredit(sent(unseen), CANARY), false, 'only the repeat could hold it')
   })
 
-  it('a probe bounced to a sign-in page, off-origin or nowhere was not served', () => {
-    const bounced = (location: string | null, status = 302) =>
-      judge(
-        edit(WRITE, 'probe', { status, json: {}, answered: location === null ? {} : { location } }),
-      )
-    for (const status of [302, 303])
-      assert.equal(bounced(`/api/notes/${NOTE_B}/view`, status), WITNESSED, 'TP twin: a form')
-    for (const location of ['/login', '/login?next=%2Fapi', 'https://other.example.test/x', null])
-      assert.equal(bounced(location), 'effect_probe_not_served', `${location}`)
-    assert.equal(bounced(`/api/notes/${NOTE_B}/view`, 307), 'effect_probe_not_served')
+  it("TP: the owner's readback proves the write, wherever its answer redirects", () => {
+    const redirected = (answered: Readonly<Record<string, string>>, status = 303) =>
+      judge(edit(BYPASS, 'probe', { status, json: {}, answered }))
+    const view = `/api/notes/${NOTE_B}/view`
+    const answers: readonly Readonly<Record<string, string>>[] = [
+      { location: view },
+      { location: `http://app-a.example.test${view}` },
+      { location: view, 'x-action-redirect': `${view};push` },
+      { location: '/login?next=%2Fapi' },
+      { location: 'https://other.example.test/x' },
+      {},
+    ]
+    for (const answered of answers)
+      assert.equal(redirected(answered), 'confirmed', JSON.stringify(answered))
+    assert.equal(redirected({ location: view }, 307), 'confirmed')
+    const inert = edit(BYPASS, 'probe', { status: 303, json: {}, answered: { location: '/login' } })
+    const unwritten = edit(edit(inert, 'after', { json: { title: CANARY } }), 'last', {
+      json: { title: CANARY },
+    })
+    assert.equal(judge(unwritten), 'effect_not_in_owner_scope', 'a bounce that wrote nothing')
   })
 })
 
-describe('FP-18b: self_role_grant gate reads', () => {
+describe('self_role_grant gate reads', () => {
   const BILLING = { plan: 'enterprise', seats: 40, invoiceContact: 'finance desk' }
   const WRITES = { profile: { role: 'admin' } }
   const GATE = '/api/admin/billing'
@@ -446,7 +471,8 @@ describe('FP-18b: self_role_grant gate reads', () => {
     }
   })
 
-  it('a superior or anonymous read under another header is no control of the refused one', () => {
-    for (const id of ['sup', 'anon']) assert.notEqual(reject({ [id]: ORG }), null, id)
+  it('TP: a superior or anonymous read in another language is still the same gate', () => {
+    for (const id of ['sup', 'anon'])
+      assert.equal(reject({ [id]: { 'accept-language': 'de-DE,de;q=0.9' } }), null, id)
   })
 })

@@ -162,9 +162,9 @@ function closeError(
   const [d, m] = chain as [Fx, Fx],
     gr = chain[chain.length - 1]!
   if (!granted(gr)) return 'granted_after_not_substantive'
-  if (!nonCredHeadersMatch(d, gr)) return 'non_credential_headers_drift'
   if (body(v, d) === null || !sameTarget(v, d, gr) || d.tenant !== gr.tenant)
     return 'target_scope_drift'
+  if (!nonCredHeadersMatch(d, gr)) return 'non_credential_headers_drift'
   const priorOnG = (x: Fx): boolean =>
     x.canonicalActor === actor && isHttp2xx(x.status) && !distinctOperation(v, d, x)
   if (g.exchanges.some(x => x !== gr && priorOnG(x) && !isAuthDenied(x) && !v.before(m, x)))
@@ -259,7 +259,7 @@ export function showsStateDelta(
   path: Path,
   expected: unknown,
 ): boolean {
-  if (!sameTarget(v, before, after)) return false
+  if (!sameTarget(v, before, after) || !nonCredHeadersMatch(before, after)) return false
   const was = canon(at(responseJsonOf(v, before), path))
   return was !== null && was !== canon(expected)
 }

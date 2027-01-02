@@ -3,19 +3,13 @@
  * one claim is `canonical_refusal`: the member's canonical read is a wire `403` on both sides of the probe, and the probe
  * is a non-canonical spelling (RFC 3986) of that request, served the superior's exact marked answer. A `403` on another
  * operation, beside a query / header change, or on a non-canonical spelling (a default-deny path policy refuses those
- * while it grants the canonical read) says nothing about the probe: the policy stays open. So does a `403` that may be a
- * throttle: one sent with `Retry-After`, or one that follows a `2xx` the member was served for the same canonical read.
+ * while it grants the canonical read) says nothing about the probe: the policy stays open. So does a `403` sent with
+ * `Retry-After`: it may be a throttle.
  * Writes have no claim here and refuse (`wire_rbac_arms_unbound`): a policy that lets a member overwrite the role a
  * superior assigned is wire-identical to a self-promotion.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import {
-  foldOutcome,
-  foldStatus,
-  outcomeIsAuthDenial,
-  outcomeIsOk,
-  outcomeIsWholeOk,
-} from '../../protocol/wire-outcome.ts'
+import { foldOutcome, outcomeIsAuthDenial, outcomeIsWholeOk } from '../../protocol/wire-outcome.ts'
 import type { HostCanary } from '../causal/db-row-diff-types.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -101,14 +95,6 @@ function canonicalSegments(x: SightingExchange): readonly string[] | null {
   return segments?.some(s => s.includes('..')) ? null : segments
 }
 
-/** Whether `x` was sent without any credential: no principal, and no credential header on a header plane with one reading. */
-export function isAnon({ principal, request }: SightingExchange): boolean {
-  const { headers, attestedAuthHeaders } = request
-  if (principal !== null || headers.kind !== 'folded') return false
-  const requestHeaders = Object.fromEntries(headers.entries)
-  return credentialHeaderEntries({ requestHeaders, attestedAuthHeaders }).length === 0
-}
-
 /**
  * Whether the refusal `x` may be a throttle, not an access decision: its recorded response headers name a `Retry-After`. A
  * view without a response-header plane names none; the fact graph every live round is sealed from always records one.
@@ -154,12 +140,6 @@ function readerOf({ view, ledger }: WireRbacInput) {
     /** A whole `2xx` whose complete body holds no protocol error. */
     served: (x: SightingExchange) => outcomeIsWholeOk(outcome(x)) && text(x) !== null,
     denied: (x: SightingExchange) => outcomeIsAuthDenial(outcome(x)) && !mayBeThrottle(view, x),
-    /** Veto polarity: a `2xx` that is no typed denial, sent by `first`'s principal and not surely after `first`. */
-    servedBy: (first: SightingExchange) => (x: SightingExchange) =>
-      x.principal === first.principal &&
-      view.order(x.ref, first.ref) !== 'after' &&
-      outcomeIsOk(foldStatus(view.read(view.status(x.ref)))) &&
-      !outcomeIsAuthDenial(outcome(x)),
     /** A `401` is a lost session and an envelope denial is no canonical `403`. */
     wire403: (x: SightingExchange) =>
       outcome(x).kind === 'forbidden' && outcome(x).source === 'wire' && !mayBeThrottle(view, x),
@@ -177,6 +157,12 @@ function readerOf({ view, ledger }: WireRbacInput) {
         const disjoint = 'kind' in b && b.fact.suffix === 'principal_unbound'
         return x.principal !== null && x.principal !== p.principal && disjoint
       }),
+    isAnon: (x: SightingExchange): boolean => {
+      const requestHeaders = headersOf(x)
+      const { attestedAuthHeaders } = x.request
+      if (x.principal !== null || requestHeaders === null) return false
+      return credentialHeaderEntries({ requestHeaders, attestedAuthHeaders }).length === 0
+    },
     ordered: (...xs: readonly SightingExchange[]) =>
       xs.every((x, i) => i === 0 || view.order(xs[i - 1]!.ref, x.ref) === 'before'),
     /** No other hop touches the window, whatever its method (a `GET` can redeem an invite). */
@@ -190,7 +176,7 @@ function readerOf({ view, ledger }: WireRbacInput) {
 }
 
 function judgeRefusal(
-  { view, ledger, anon }: WireRbacInput,
+  { view, anon }: WireRbacInput,
   r: ReturnType<typeof readerOf>,
   probe: SightingExchange,
   { marker, deniedBefore, deniedAfter, superior }: WireRbacClaim,
@@ -219,9 +205,6 @@ function judgeRefusal(
     return refuse('wire_rbac_superior_control_unproven')
   if (!r.sameRequest(a.deniedBefore, a.deniedAfter) || !r.wire403(a.deniedAfter))
     return refuse('wire_rbac_refusal_not_reconfirmed')
-  const servedBefore = r.servedBy(a.deniedBefore)
-  if (ledger.some(x => servedBefore(x) && r.sameRequest(a.deniedBefore, x)))
-    return open('never_refused')
   return { kind: 'confirmed', via: 'canonical_refusal' }
 }
 
@@ -245,7 +228,7 @@ export function evaluateWireRbac(input: WireRbacInput): WireRbacVerdict {
   if (listed === null) return refuse('wire_rbac_window_unquiesced')
   if (new Set(listed).size !== refs.size || !listed.every(ref => refs.has(ref)))
     return refuse('wire_rbac_ledger_unsealed')
-  if (!isAnon(a.anon) || !r.sameRequest(a.probe, a.anon) || !r.denied(a.anon))
+  if (!r.isAnon(a.anon) || !r.sameRequest(a.probe, a.anon) || !r.denied(a.anon))
     return refuse('wire_rbac_anon_not_refused')
   return judgeRefusal(input, r, a.probe, claim)
 }

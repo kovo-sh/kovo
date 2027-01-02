@@ -12,7 +12,13 @@
  * core judges entitlement. Residual: an owner read embedding the prober's records under a lagging index can show it late.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import { foldOutcome, outcomeIsWholeOk, writeAccepted } from '../../protocol/wire-outcome.ts'
+import {
+  foldOutcome,
+  foldStatus,
+  outcomeIsRedirect,
+  outcomeIsWholeOk,
+  writeAccepted,
+} from '../../protocol/wire-outcome.ts'
 import { hostDraw } from '../causal/db-row-create-binding.ts'
 import { evaluateDbRowDiffStage } from '../causal/db-row-diff-stage.ts'
 import type {
@@ -22,7 +28,6 @@ import type {
 } from '../causal/db-row-diff-types.ts'
 import type { ProberIdentityAttestation } from '../causal/run-grant-custody-input.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
-import type { EvidenceView } from '../evidence-view/types.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import { foldIdentityText } from '../support/entity-handle.ts'
 import type { SightingExchange } from '../support/first-sight.ts'
@@ -35,8 +40,7 @@ import type {
   UniverseIsolationRejectCode,
   UniverseIsolationResult,
 } from './types.ts'
-import { evaluateUniverseIsolation, redirectsWrite } from './universe-isolation.ts'
-import { isAnon } from './wire-rbac-core.ts'
+import { evaluateUniverseIsolation } from './universe-isolation.ts'
 
 type Ref = AttestedExchangeRef
 type EffectOf<K extends EffectWitness['kind']> = Extract<EffectWitness, { readonly kind: K }>
@@ -109,42 +113,32 @@ interface Anchored extends Record<'probe' | 'plant' | 'locator', SightingExchang
 
 const hopOf = (round: AuthzEffectInput['round'], ref: Ref) => round.ledger.find(x => x.ref === ref)
 
-/** Whether `x`'s own request carries `canary` in any spelling (`null`: custody lost a plane or a header repeats). */
+/** Whether `x`'s own request carries `canary` in any spelling (`null`: only a plane custody lost could carry it). */
 function requestCarries({ request }: SightingExchange, canary: string): boolean | null {
   const { headers, body, target } = request
-  if (headers.kind === 'duplicate_key' || (body !== null && typeof body !== 'string')) return null
-  const planes = [target, body ?? '', ...[...headers.entries].flat()]
-  return planes.some(p => carriesCanaryBytes(p, canary))
+  const repeated = headers.kind === 'duplicate_key'
+  const lossy = body !== null && typeof body !== 'string'
+  const planes = [
+    target,
+    lossy ? '' : (body ?? ''),
+    ...(repeated ? [] : [...headers.entries].flat()),
+  ]
+  if (planes.some(p => carriesCanaryBytes(p, canary))) return true
+  return repeated || lossy ? null : false
 }
-/** Credit polarity: the recorded request provably carries `canary`. */
+/** Credit polarity: a recorded plane of the request carries `canary`. */
 export const requestCarriesCredit = (x: SightingExchange, canary: string): boolean =>
   requestCarries(x, canary) === true
 /** Veto polarity: the request carries `canary`, or a plane custody lost may carry it. */
 const requestMayCarryVeto = (x: SightingExchange, canary: string): boolean =>
   requestCarries(x, canary) !== false
 
-/** The response headers the wire fold reads (`null`: an unrecorded plane, or a name with more than one line). */
-function foldedResponseHeaders(
-  view: EvidenceView,
-  { ref }: SightingExchange,
-): Record<string, string> | null {
-  const out = new Map<string, string>()
-  for (const name of ['location', 'content-type', 'content-range']) {
-    const lines = view.wireHeaders(ref, 'response', name)
-    if ('kind' in lines || lines.length > 1) return null
-    if (lines.length === 1) out.set(name, view.read(lines[0]!))
-  }
-  return Object.fromEntries(out)
-}
-
-/** `x` (and its response text) as the pure wire fold reads it (`null`: a cut response, or a plane custody lost). */
+/** `x` (and its response text) as the pure wire fold reads it (`null`: a cut response, or a request plane custody lost). */
 function wireExchange(round: AuthzEffectInput['round'], x: SightingExchange) {
   const { method, target, headers, body } = x.request
   const response = round.view.rawBodyText(x.ref, 'response')
   if ('kind' in response || headers.kind === 'duplicate_key') return null
   if (typeof body === 'object' && body !== null) return null
-  const responseHeaders = foldedResponseHeaders(round.view, x)
-  if (responseHeaders === null) return null
   const text = round.view.read(response)
   const exchange = {
     status: round.view.read(round.view.status(x.ref)),
@@ -152,7 +146,6 @@ function wireExchange(round: AuthzEffectInput['round'], x: SightingExchange) {
     pathAndQuery: target,
     requestHeaders: Object.fromEntries(headers.entries),
     requestBody: body,
-    responseHeaders,
     responseBody: text,
   }
   return { text, exchange }
@@ -219,10 +212,9 @@ function readbackMiss(
   const others = ledger.filter(x => ![before, probe, after].includes(x))
   if (others.some(x => foldPlacementForVeto(view.placeIn(x.ref, window))))
     return 'readback_window_intruded'
-  // A form's same-origin Post/Redirect/Get answer serves the write; a bounce to a sign-in page refused it.
-  const bounced = redirectsWrite(view, probe.ref, probe.request.target)
-  const answered = bounced || servedText(round, probe) !== null
-  if (!answered || !requestCarriesCredit(probe, writeCanary)) return 'effect_probe_not_served'
+  const bounced = outcomeIsRedirect(foldStatus(view.read(view.status(probe.ref))))
+  if ((!bounced && servedText(round, probe) === null) || !requestCarriesCredit(probe, writeCanary))
+    return 'effect_probe_not_served'
   if (ledger.some(x => x.principal !== probe.principal && requestMayCarryVeto(x, writeCanary)))
     return 'canary_reflected_from_request'
   if (carriesCanaryBytes(was, writeCanary)) return 'canary_present_before_probe'
@@ -234,7 +226,7 @@ function readbackMiss(
     JSON.stringify([r.method, r.target, r.body])
   const replayed =
     replay !== undefined &&
-    isAnon(replay) &&
+    replay.principal === null &&
     requestCarriesCredit(replay, anon.canary) &&
     wire(replay) === wire(probe).replaceAll(writeCanary, anon.canary) &&
     !('kind' in view.bind(probe.ref, replay.ref, ['origin', 'requestPlane'], { baseline: null }))

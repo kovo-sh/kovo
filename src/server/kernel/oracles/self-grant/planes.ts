@@ -125,12 +125,11 @@ export const operationGap = (v: V, a: Fx, b: Fx): ReturnType<typeof operationBin
   if (ra === null || rb === null) return 'operation_unobserved'
   return operationBindingSuffix(bindEvidence([operationRequirement(ra, rb)]))
 }
+export const sameTarget = (v: V, a: Fx, b: Fx): boolean =>
+  operationGap(v, a, b) === null && a.pathAndQuery === b.pathAndQuery && sameBody(v, a, b)
 /** Same request skeleton: decoded operation, path + query and non-credential headers (the body may differ). */
 export const sameSkeleton = (v: V, a: Fx, b: Fx): boolean =>
   operationGap(v, a, b) === null && a.pathAndQuery === b.pathAndQuery && nonCredHeadersMatch(a, b)
-/** Same request but for its credentials: one skeleton and one readable body. */
-export const sameTarget = (v: V, a: Fx, b: Fx): boolean =>
-  sameSkeleton(v, a, b) && sameBody(v, a, b)
 /** Decoded operations provably differ (an opaque / unobserved decode never counts as distinct). */
 export const distinctOperation = (v: V, a: Fx, b: Fx): boolean =>
   operationGap(v, a, b) === 'operation_unbound'
