@@ -30,7 +30,6 @@ import { PersonaAuthError, type PersonaAuthErrorCode } from './persona-auth-type
 import { controlSelectors, otherWayIn, pathOf, type ProviderSearch } from './provider-control.ts'
 import { loginInterstitialOf } from './session-liveness.ts'
 import type { FailedSessionCheck } from './session-liveness-refusal.ts'
-import { UnprovenSessionHeadersError } from './session-header-settlement.ts'
 import {
   blockedRequestMessage,
   blockedScriptsNote,
@@ -39,12 +38,13 @@ import {
   type SignInBlockRecorder,
 } from './sign-in-blocked-requests.ts'
 import { acceptedSecret } from './sign-in-accepted.ts'
-import { NoSessionError, otherFolderNote, UnansweredChangeError } from './sign-in-proof.ts'
-import { MailNotRequestedError, type Typing } from './sign-in-mail-form.ts'
+import { otherFolderNote } from './sign-in-proof.ts'
+import type { Typing } from './sign-in-mail-form.ts'
 import {
   pageErrorOf,
   signInCause,
   subtleMissedAt,
+  type NamedStop,
   type SignInFacts,
   type SignInStop,
 } from './sign-in-cause.ts'
@@ -68,7 +68,6 @@ import {
 } from './sign-in-observation.ts'
 import { shownPageError } from './sign-in-page-error.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
-import { FailedReturnError } from './sign-in-return.ts'
 import type {
   FormChoice,
   ProviderRefusal,
@@ -126,8 +125,14 @@ export type FailedRenewal =
   | FailureOf<'rate_limited' | 'unreachable' | 'credentials_refused' | 'origin_refused'>
   | FailedSessionCheck
 
-/** What stopped a browser sign-in: a throttled answer of the app or its provider, or what a step of it threw. */
-export type StoppedBy = Throttled | { readonly kind: 'threw'; readonly error: unknown }
+/**
+ * What stopped a browser sign-in: a throttled answer of the app or its provider, an ending that a step says by name, or what a
+ * step threw (a `PersonaAuthError`, the browser's own error or a bug).
+ */
+export type StoppedBy =
+  | Throttled
+  | { readonly kind: 'stopped'; readonly stop: NamedStop }
+  | { readonly kind: 'threw'; readonly error: unknown }
 
 /** The sign-in as it stood when it failed. */
 interface FailedSignIn {
@@ -293,23 +298,48 @@ const pageErrorNote = (thrown: string | null): string =>
   thrown === null ? '' : ` The page itself threw an error: "${thrown}".`
 
 function stopOf(stopped: StoppedBy, hidden: readonly string[]): SignInStop {
-  if (stopped.kind === 'rate_limited') return { kind: 'rate_limited', limit: stopped }
-  const { error } = stopped
-  if (error instanceof UnprovenSessionHeadersError)
-    return { kind: 'headers_unproven', message: error.message }
-  if (error instanceof MailNotRequestedError)
-    return { kind: 'mail_not_requested', message: error.message }
-  if (error instanceof UnansweredChangeError)
-    return { kind: 'change_unanswered', message: error.message }
+  switch (stopped.kind) {
+    case 'rate_limited':
+      return { kind: 'rate_limited', limit: stopped }
+    case 'stopped':
+      return stopped.stop
+    case 'threw':
+      return thrownStop(stopped.error, hidden)
+    default:
+      return assertNever(stopped)
+  }
+}
+
+/** What a step threw, as a stop. */
+function thrownStop(error: unknown, hidden: readonly string[]): SignInStop {
   if (error instanceof CoveredFormError) return { kind: 'covered', message: error.message }
   if (error instanceof FormNotSentError) return { kind: error.why, message: error.message }
-  if (error instanceof FailedReturnError)
-    return { kind: 'failed_return', message: error.message, answer: error.answer }
   if (error instanceof PersonaAuthError)
-    return { kind: 'told', code: error.code, message: error.message }
+    return { kind: 'told', ended: 'on_the_way', code: error.code, message: error.message }
   // The browser's own error may quote the page.
   const reason = error instanceof Error ? error.message : String(error)
   return { kind: 'browser_error', message: hideValues(reason, hidden, []) }
+}
+
+/** Whether the steps of the sign-in were done and only its session was missing: then the app may have taken the account. */
+function endedWithoutSession(stop: SignInStop): boolean {
+  switch (stop.kind) {
+    case 'told':
+      return stop.ended === 'without_session'
+    case 'failed_return':
+    case 'headers_unproven':
+      return true
+    case 'mail_not_requested':
+    case 'change_unanswered':
+    case 'covered':
+    case 'button_off':
+    case 'form_not_sent':
+    case 'rate_limited':
+    case 'browser_error':
+      return false
+    default:
+      return assertNever(stop)
+  }
 }
 
 /** What stands beside the cause in its message. */
@@ -639,13 +669,8 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Faile
     },
     everywhere,
   )
-  const { stopped } = failed
-  const stop = stopOf(stopped, everywhere)
-  const endedWithoutSession =
-    stopped.kind === 'threw' &&
-    (stopped.error instanceof NoSessionError ||
-      stopped.error instanceof UnprovenSessionHeadersError)
-  const accepted = endedWithoutSession
+  const stop = stopOf(failed.stopped, everywhere)
+  const accepted = endedWithoutSession(stop)
     ? await acceptedSecret({
         ...{ exchanges, account: failed.account, secrets: failed.typedSecrets, typed },
         ...{ hidden: secrets, responderOf },

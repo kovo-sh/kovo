@@ -8,7 +8,7 @@
 
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
-import { err, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { err, isErr, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
 import { credentialTargetError } from './credential-unanswered.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { CredentialAuthRequest, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
@@ -59,6 +59,7 @@ import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, SignInForms, type Typing } from './sign-in-mail-form.ts'
 import { openMailedLink } from './sign-in-mailed-link.ts'
+import type { NamedStop } from './sign-in-cause.ts'
 import type { PageJudge } from './sign-in-on-page.ts'
 import {
   accountTyping,
@@ -406,7 +407,7 @@ export async function browserLoginStrategy(
         await firstReached(page, [renders(OTP_INPUT)], 500)
     }
     /** Signs in on the page that is open, by what that page is. */
-    const signInHere = async (): Promise<void> => {
+    const signInHere = async (): Promise<Result<void, NamedStop>> => {
       assertLive()
       if (atLabIdp(page) !== null) {
         step = 'identifier'
@@ -419,7 +420,7 @@ export async function browserLoginStrategy(
         soFar = { kind: 'lab_provider' }
         // A password typed on a page before this one was handed to nobody.
         given = { kind: 'nothing' }
-        return
+        return ok(undefined)
       }
       if (mail !== null) {
         await assertDeclaredField(page, emailField, 'emailField')
@@ -435,7 +436,7 @@ export async function browserLoginStrategy(
         if (submit.kind === 'press')
           await submitStep(signInBrowser, { kind: 'identifier', typed: email }, submit.press, next)
         step = 'mail'
-        const secret = await awaitMailedSecret({
+        const came = await awaitMailedSecret({
           ...{ mail, email, sinceId, timeoutMs: deps.timeoutMs, timers: deps.signInTimers },
           account: persona.handle,
           notRequested: () =>
@@ -448,6 +449,8 @@ export async function browserLoginStrategy(
           ),
           assertLive,
         })
+        if (isErr(came)) return came
+        const secret = came.value
         given = { kind: 'mailed', secret }
         if (secret.kind === 'link') {
           soFar = { kind: 'mailed', secret: 'link' }
@@ -466,7 +469,7 @@ export async function browserLoginStrategy(
               '(an input with autocomplete="one-time-code").',
           )
         else soFar = { kind: 'none', because: 'mailed_code_not_typed' }
-        return
+        return ok(undefined)
       }
       soFar = { kind: 'none', because: 'password_not_asked' }
       await assertDeclaredField(page, emailField, 'emailField')
@@ -503,9 +506,10 @@ export async function browserLoginStrategy(
       await assertDeclaredField(page, passwordField, 'passwordField')
       // Asked again: the page may have gone on since the address was typed.
       soFar = (await enterPassword('first', formChanged)) ?? soFar
+      return ok(undefined)
     }
     const untilMs = Date.now() + deps.timeoutMs
-    await signInPageByPage({
+    const signedIn = await signInPageByPage({
       at: () => atLabIdp(page),
       signInHere,
       isDone: () => soFar.kind !== 'none',
@@ -518,6 +522,7 @@ export async function browserLoginStrategy(
         return !viaProvider || signInProviderOrigin(providerSearch.signIn, page.url()) !== null
       },
     })
+    if (isErr(signedIn)) return await failedOn(opened(), { kind: 'stopped', stop: signedIn.error })
 
     await settle()
     // The page asks for the password and never sent the one Kovo typed, as when that went into a field only password managers

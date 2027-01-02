@@ -134,9 +134,9 @@ test('each proof of a sign-in says what an app that asks again refused', () => {
   }
   for (const [proof, code, message] of Object.values(said)) {
     assert.equal(refusalCode(proof), code)
-    const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie', atProvider: false })
-    assert.equal(error.code, code)
-    assert.match(error.message, message)
+    const stop = askedAgain(proof, { ...at, otherwise: 'Use a cookie', atProvider: false })
+    assert.deepEqual([stop.kind, stop.ended, stop.code], ['told', 'without_session', code])
+    assert.match(stop.message, message)
     assert.equal(provenSignIn(proof, { ...at, page: 'p', byHand: '' }), proof)
     assert.equal(withCode(proof, false), proof, 'a second factor adds no proof')
   }

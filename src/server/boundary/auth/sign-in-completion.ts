@@ -24,12 +24,12 @@ import type {
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import { openSignedInAtProvider } from './provider-session.ts'
 import {
-  assertPersonalCredentials,
+  checkPersonalCredentials,
   candidateHeaders,
   settleSessionHeaders,
-  UnprovenSessionHeadersError,
   unprovenHeadersMessage,
 } from './session-header-settlement.ts'
+import type { NamedStop } from './sign-in-cause.ts'
 import { unopenedPage, type SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
 import type { FailedOnPage, StoppedBy } from './sign-in-failure.ts'
@@ -37,7 +37,7 @@ import type { LoginFieldSelector } from './sign-in-fields.ts'
 import type { SignInHoldings } from './sign-in-holdings.ts'
 import type { SignInForms } from './sign-in-mail-form.ts'
 import { asksToSignInAgain } from './sign-in-page-steps.ts'
-import { askedAgain, NoSessionError, refusalCode, type SignInProof } from './sign-in-proof.ts'
+import { askedAgain, noSession, refusalCode, type SignInProof } from './sign-in-proof.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import type { SignInRecord } from './sign-in-record.ts'
 import { failedReturn } from './sign-in-return.ts'
@@ -85,6 +85,7 @@ export async function completeSignIn(
   const { typed, typedAt, responderOf, isApp, receivesCredentials, candidatesIn } = record
   const { secretsIn, hiddenNow, everythingHidden, isForOnce, signedInGets } = record
   const { page, observer, writes } = signInBrowser
+  const endedBy = (stop: NamedStop) => failedOn(opened(), { kind: 'stopped', stop })
   const validatedLoginUrl = loginUrl.toString()
   const signedInAt = { account: persona.handle, loginUrl: validatedLoginUrl }
   // A sign-in that kept no session because the browser dropped a plain-HTTP `Secure` cookie fails with that reason.
@@ -97,7 +98,8 @@ export async function completeSignIn(
     await openSignedInAtProvider(signInBrowser, opening)
   }
   // The page stays open while its session is read and proven: from here on it writes nothing.
-  await signInBrowser.endSignIn(deps.timeoutMs)
+  const over = await signInBrowser.endSignIn(deps.timeoutMs)
+  if (isErr(over)) return await endedBy(over.error)
   // A throttled sign-in request signs nobody in, whatever anonymous cookies (such as a CSRF one) the app set.
   const seen = await observer.settleCustody()
   const limited = signInRateLimit({
@@ -110,7 +112,7 @@ export async function completeSignIn(
     const hidden = hiddenValues(secretsIn(seen.exchanges), typed)
     const at = { exchanges: seen.exchanges, page, signIn: labSignIn, isApp, hidden }
     const failed = await failedReturn(at)
-    if (failed !== null) throw failed
+    if (failed !== null) return await endedBy(failed)
   }
   const asks = { loginUrl, typedAt, emailField, forms }
   if (await asksToSignInAgain(page, proof, asks)) {
@@ -118,7 +120,7 @@ export async function completeSignIn(
     const atProvider = responderOf(new URL(page.url()).origin) === 'identity_provider'
     const otherwise =
       'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead'
-    throw askedAgain(proof, { ...signedInAt, otherwise, atProvider })
+    return await endedBy(askedAgain(proof, { ...signedInAt, otherwise, atProvider }))
   }
 
   const cookieRecords = await appCookies()
@@ -158,13 +160,16 @@ export async function completeSignIn(
       return ok({ kind: 'needs_second_sign_in', first, standing: null })
     await assertKeptCookies()
     if (candidates.size > 0)
-      throw new UnprovenSessionHeadersError(
-        unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
-      )
-    throw new NoSessionError(
-      refusalCode(proof),
-      `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.` +
-        (unread.length > 0 ? ` ${unreadPlanesNote(unread)}` : ''),
+      return await endedBy({
+        kind: 'headers_unproven',
+        message: unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
+      })
+    return await endedBy(
+      noSession(
+        refusalCode(proof),
+        `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.` +
+          (unread.length > 0 ? ` ${unreadPlanesNote(unread)}` : ''),
+      ),
     )
   }
 
@@ -200,7 +205,8 @@ export async function completeSignIn(
   }
   if (settled.needsSecondSignIn)
     return ok({ kind: 'needs_second_sign_in', first, standing: { session, result } })
-  assertPersonalCredentials(validatedLoginUrl, session, request.peerCredentials())
+  const personal = checkPersonalCredentials(validatedLoginUrl, session, request.peerCredentials())
+  if (isErr(personal)) return await endedBy(personal.error)
   assertNotContained()
   deps.finishSession(persona.sessionPath, session, persist)
   if (afterSignIn.kind === 'use_page') {

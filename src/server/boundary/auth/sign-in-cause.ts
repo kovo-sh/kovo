@@ -32,7 +32,16 @@ import { assertNever } from '../../../shared/run-status.ts'
 
 /** How the sign-in stopped, as whoever stopped it says. */
 export type SignInStop =
-  | { readonly kind: 'told'; readonly code: PersonaAuthErrorCode; readonly message: string }
+  /**
+   * `without_session`: the account had given its proof, and the app then asked again or left no session. `on_the_way`: the
+   * sign-in stopped before that.
+   */
+  | {
+      readonly kind: 'told'
+      readonly ended: 'without_session' | 'on_the_way'
+      readonly code: PersonaAuthErrorCode
+      readonly message: string
+    }
   | { readonly kind: 'headers_unproven'; readonly message: string }
   | { readonly kind: 'mail_not_requested'; readonly message: string }
   /** The page had signed in, and a change it made in the lab's Firestore got no answer. */
@@ -43,7 +52,10 @@ export type SignInStop =
   | { readonly kind: 'button_off'; readonly message: string }
   /** The page sent nothing when Kovo pressed, and stood there as before: its message says so. */
   | { readonly kind: 'form_not_sent'; readonly message: string }
-  /** The app failed at the address the sign-in provider sent the browser back to. */
+  /**
+   * The provider signed the account in, and the app failed at the address it was sent back to. `answer`: null when the app gave
+   * none at all; then the message says why.
+   */
   | {
       readonly kind: 'failed_return'
       readonly message: string
@@ -54,6 +66,11 @@ export type SignInStop =
       readonly limit: Pick<SignInRateLimit, 'message' | 'retryAfterSec'>
     }
   | { readonly kind: 'browser_error'; readonly message: string }
+
+/** A stop that a step of the sign-in returns by name: no throttled answer, and nothing that was thrown. */
+export type NamedStop = Exclude<SignInStop, { kind: 'rate_limited' | 'browser_error' }>
+/** The named stop of one kind. */
+export type StopOf<Kind extends NamedStop['kind']> = Extract<NamedStop, { kind: Kind }>
 
 /** Whether the page still stands at an identity provider that took what Kovo typed, and where. */
 export type SignInWhereabouts =

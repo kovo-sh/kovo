@@ -2,9 +2,11 @@
  * What a sign-in does on the pages it meets (`layer: boundary`): how Kovo types into a field of the account, and that it looks
  * again from the start which page is open when the app has sent the browser on.
  */
+import { isErr, type Result } from '../../core/fx/result.ts'
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { SignInStepHandle } from './form-login-write-guard.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import type { NamedStop } from './sign-in-cause.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
 import { actOn, fillField, pressControl } from './sign-in-cover.ts'
 import { isRenderedInput, isShown, type LoginFieldSelector } from './sign-in-fields.ts'
@@ -68,23 +70,26 @@ export function accountTyping(typing: AccountTyping) {
 /**
  * Signs in on the page that is open, and again from the start on the next one when the browser went on before the sign-in there
  * was done. `at`: which page is open, or null for one of the app or of a registered provider. `mayGoOn`: whether a page that came
- * by itself may be signed in on now.
+ * by itself may be signed in on now. Returns how the last page stopped the sign-in; what stopped it on one that went on is over.
  */
 export async function signInPageByPage(steps: {
   readonly at: () => string | null
-  readonly signInHere: () => Promise<void>
+  readonly signInHere: () => Promise<Result<void, NamedStop>>
   readonly isDone: () => boolean
   readonly mayGoOn: () => Promise<boolean>
-}): Promise<void> {
+}): Promise<Result<void, NamedStop>> {
   for (;;) {
     const from = steps.at()
     const wentOn = async (): Promise<boolean> => (await steps.mayGoOn()) && steps.at() !== from
+    let ended: Result<void, NamedStop>
     try {
-      await steps.signInHere()
-      if (steps.isDone() || !(await wentOn())) return
+      ended = await steps.signInHere()
+      if (!isErr(ended) && (steps.isDone() || !(await wentOn()))) return ended
     } catch (error) {
       if (!(await wentOn())) throw error
+      continue
     }
+    if (isErr(ended) && !(await wentOn())) return ended
   }
 }
 
