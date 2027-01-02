@@ -39,6 +39,7 @@ import {
   bearerArmIdentityStamp,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { NO_FOREIGN_WRITERS } from '../src/server/verify/coding-prove/prove-window-race.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -104,7 +105,11 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
         }),
       },
     )
-    assert.deepEqual(w, { kind: 'single_worker_transcript', reason: 'test', race: 'none' })
+    assert.deepEqual(w, {
+      kind: 'single_worker_transcript',
+      reason: 'test',
+      writers: NO_FOREIGN_WRITERS,
+    })
   })
 
   it('own hops only => quiesced, epoch span = own mutations, kernel accepts', () => {

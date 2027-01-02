@@ -20,11 +20,8 @@ import { roundHostNsSpan, roundHostOrder } from './prove-host-order.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { evidenceFactLog, type ProvePlaneCapturePort } from './prove-host-ports.ts'
-import {
-  isNonMutatingHop,
-  projectKernelExchange,
-  universeStampOf,
-} from './prove-prior-run-grants.ts'
+import { projectKernelExchange, universeStampOf } from './prove-prior-run-grants.ts'
+import { isNonMutatingHop } from './graphql-read-wire-attestation.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 

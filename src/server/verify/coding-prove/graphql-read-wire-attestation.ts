@@ -39,3 +39,33 @@ export const isAttestedGraphqlReadExchange = (ex: RecordedProveExchange): boolea
     rawRequestBody: ex.requestBody ?? null,
     rawResponseBody: ex.responseBody,
   })
+
+/**
+ * Non-mutating hop: a replay-safe verb, or a `POST` the host Operation IR stamp decodes as GraphQL whose every
+ * executed operation is a `query` AND whose recorded response attests the GraphQL protocol
+ * ({@link isWireAttestedGraphqlRead}): the body shape alone never qualifies (c60: a REST `POST` carrying a
+ * `query { ... }` string is a write). Fails closed: an unparseable body, a mutation / subscription, an unselected
+ * multi-operation document, a mixed or overflowing batch, an unrecorded or non-GraphQL response, or any
+ * non-GraphQL `POST` stays mutating.
+ */
+export function isNonMutatingHop(f: NonMutatingHopFact): boolean {
+  const op = f.operation
+  if (op.safeRead) return true
+  return (
+    f.method.toUpperCase() === 'POST' &&
+    op.transport === 'graphql' &&
+    op.isReadOperation &&
+    isWireAttestedGraphqlRead(f)
+  )
+}
+
+type NonMutatingHopFact = Pick<
+  HostExchangeFact,
+  | 'origin'
+  | 'method'
+  | 'pathAndQuery'
+  | 'requestHeaders'
+  | 'rawRequestBody'
+  | 'rawResponseBody'
+  | 'operation'
+>
