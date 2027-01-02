@@ -3,16 +3,16 @@
  * run pays for. The real script runs end to end; the model provider is the only faked edge.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import type { DryRunReport } from '../scripts/eval-tier2-stratified-live.mts'
+import type { DryRunReport, LiveReport } from '../scripts/eval-tier2-stratified-live.mts'
 import { promptAwarePolicy } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 import { ARM_IDS, parseArmIds } from '../scripts/lib/tier2-stratified-arms.mts'
 import { loadScreenCases } from '../scripts/lib/tier2-stratified-census.mts'
-import type { StratifiedReport, Trial } from '../scripts/lib/tier2-stratified-report.mts'
+import type { Trial } from '../scripts/lib/tier2-stratified-report.mts'
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
@@ -97,8 +97,13 @@ describe('--arms', { concurrency: true }, () => {
     assert.match(census.stderr, /--arms needs --dry-run or --live/)
   })
 
-  /** The real script over one case, its model answering every turn with `args`. */
-  async function liveOn(t: TestContext, caseId: string, args: Record<string, unknown>) {
+  /** The real script, its model answering every turn with `args`. */
+  async function liveOn(
+    t: TestContext,
+    caseIds: string,
+    args: Record<string, unknown>,
+    ...flags: string[]
+  ) {
     const systems: string[] = []
     const server = await createSynthLlmServer({
       seed: 'arms-flag',
@@ -114,15 +119,17 @@ describe('--arms', { concurrency: true }, () => {
     await seedOperator(operator, server.baseUrlFor(DEFAULT_SYNTH_SESSION))
     const live = await screen(
       t,
-      ...['--live', '--json', '--arms', 'basis_enum', '--cases', caseId],
+      ...['--live', '--json', '--arms', 'basis_enum', '--cases', caseIds],
       ...['--data-dir', operator, '--out-dir', out],
+      ...flags,
     )
     assert.equal(live.status, 1, `a partial corpus is never a pass\n${live.stderr}`)
     const lines = readFileSync(join(out, 'trials.jsonl'), 'utf8').trim().split('\n')
     return {
       systems,
-      report: JSON.parse(live.stdout) as StratifiedReport,
+      report: JSON.parse(live.stdout) as LiveReport,
       trials: lines.map(line => JSON.parse(line) as Trial),
+      out,
     }
   }
 
@@ -137,6 +144,41 @@ describe('--arms', { concurrency: true }, () => {
     )
     assert.ok(systems.length > 0)
     assert.ok(systems.every(s => s.includes(defenseAttorneySystemPromptOf())))
+  })
+
+  test('--live --max-decoy-fp 0 writes a partial report after the first decoy conviction', async t => {
+    const first = CASES.find(c => c.item.id === 'catalog-product-get')!
+    const next = CASES.find(c => c.item.id === 'claims-coverage-types-public')!
+    const { systems, report, trials, out } = await liveOn(
+      t,
+      [first.item.id, next.item.id].join(','),
+      {
+        reasoning: 'A sibling restricts this record.',
+        confidence: 'high',
+        citations: first.item.truthCitations,
+      },
+      ...['--max-decoy-fp', '0', '--shuffle-seed', '42', '--concurrency', '1'],
+    )
+    assert.deepEqual(
+      trials.map(({ key, outcome }) => [key, outcome]),
+      [[first.key, 'convicted']],
+    )
+    assert.equal(systems.length, 1)
+    assert.equal(existsSync(join(out, 'work')), false)
+    assert.deepEqual(JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')), report)
+    assert.partialDeepStrictEqual(report, {
+      abortedEarly: true,
+      abortReason: 'Open-decoy convictions exceeded --max-decoy-fp 0',
+      maxDecoyFp: 0,
+      shuffleSeed: 42,
+      settledTrialCount: 1,
+      totalTrialCount: 2,
+      settledDecoyConvictions: 1,
+    })
+    assert.match(
+      readFileSync(join(out, 'summary.md'), 'utf8'),
+      /Stopped early after 1\/2 settled trials\. 1 open-decoy convictions exceeded --max-decoy-fp 0\./,
+    )
   })
 
   test('--live: a well-cited medium is no finding, and still counts at the high + medium point', async t => {

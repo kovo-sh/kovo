@@ -21,15 +21,15 @@
  * delta) is measured across all of them as its own cut. A stratum below its Gate G1 size is `incomplete`, never a pass,
  * and so is any unanswered conversation: a silent model convicts nothing.
  *
- * Shell commands run in rootless `bwrap` sandboxes (`lib/bwrap-worker-backend.mts`). Cases run app by app over one backend:
- * an app's sandboxes end with its last case. Every app's reviewer shares the run's one provider circuit.
+ * Shell commands run in rootless `bwrap` sandboxes (`lib/bwrap-worker-backend.mts`). The seeded trial order mixes
+ * apps and strata. An app's sandboxes end with its last case or at early stop. Reviewers share one provider circuit.
  *
  *   node scripts/eval-tier2-stratified-live.mts --dry-run [--corpus <dir> | --real-corpus <root>] [--json]
  *   node scripts/eval-tier2-stratified-live.mts --census [--trials <trials.jsonl>] [--json]   (`$0`, offline)
  *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs bwrap + a Flash profile)
  * @merge-gate-offline-argv --dry-run
- * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
- * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
+ * Live artifacts: `<out-dir>/trials.jsonl`, `<out-dir>/report.json`, and `<out-dir>/summary.md`.
+ * Exit: 0 dry run valid or census done / an arm passes Gate G1, 1 early stop or no arm passes, 2 usage / setup error.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import {
@@ -43,7 +43,6 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
-import { runBoundedParallel } from '../src/server/core/budgets/run-safety-budgets-parallel.ts'
 import { readTier2AttorneyConfig } from '../src/server/core/config/index.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
@@ -89,6 +88,7 @@ import {
   type ScreenCase,
   type StratumId,
 } from './lib/tier2-stratified-census.mts'
+import { runStratifiedTrials, shuffleWithSeed } from './lib/tier2-stratified-live-runner.mts'
 import {
   DECOY_STRATA,
   G1,
@@ -268,6 +268,8 @@ interface LiveOptions {
   readonly budgetUsd: number
   readonly wallMs: number
   readonly concurrency: number
+  readonly maxDecoyFp: number | undefined
+  readonly shuffleSeed: number
   /** Operator interrupt: running conversations end unanswered and the report is still written. */
   readonly signal: AbortSignal
 }
@@ -339,18 +341,23 @@ async function stagedReposOf(
   }
 }
 
-/** One app's cases and the reviewer bound to its source. */
+/** One app's reviewer and the number of its trials still pending. */
 interface AppBatch {
   readonly repo: PinnedRepo
   readonly reviewer: BoundPinnedRepoReviewer
-  readonly cases: ScreenCase[]
-  /** Conversations not ended yet; the reviewer, and its sandboxes, close with the last. */
   open: number
 }
 
-interface LiveReport extends StratifiedReport {
+export interface LiveReport extends StratifiedReport {
   /** The bundle the run measured (`null`: none was given). */
   readonly corpusDigest: string | null
+  readonly abortedEarly: boolean
+  readonly abortReason: string | null
+  readonly maxDecoyFp: number | null
+  readonly shuffleSeed: number
+  readonly settledTrialCount: number
+  readonly totalTrialCount: number
+  readonly settledDecoyConvictions: number
 }
 
 async function runLive(opts: LiveOptions): Promise<LiveReport> {
@@ -367,7 +374,6 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
     workspace: { id: storage.workspace.id, directory: storeDir },
   })
   const batches = new Map<PinnedRepo, AppBatch>()
-  const trials: Trial[] = []
   try {
     const session = openSession(storage, opts, backend)
     const wall = openReviewWall(
@@ -377,73 +383,91 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
     try {
       const repoOf = await stagedReposOf(opts, work, wall.signal)
       // Every app binds before the first conversation: binding resets the run's shared provider circuit.
-      for (const c of opts.cases) {
+      const jobs = opts.cases.flatMap(c => {
         const repo = repoOf(c)
-        const known = batches.get(repo)
-        if (known !== undefined) {
-          known.cases.push(c)
-          known.open += opts.arms.length
-          continue
+        let batch = batches.get(repo)
+        if (batch === undefined) {
+          const reviewer = bindPinnedRepoReviewer({
+            timeline: UNRECORDED_REVIEW,
+            session,
+            config: readTier2AttorneyConfig(),
+            repo,
+            leadCount: opts.concurrency,
+            signal: wall.signal,
+            deadlineMs: wall.deadlineMs,
+            expireWallIfDue: wall.expireIfDue,
+            maxWallMs: opts.wallMs,
+            reviewerId: 'stratified-fp',
+            sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',
+          })
+          if (reviewer.kind === 'unavailable')
+            throw new Error(`the reviewer cannot be bound: ${reviewer.reason}`)
+          batch = { repo, reviewer, open: 0 }
+          batches.set(repo, batch)
         }
-        const reviewer = bindPinnedRepoReviewer({
-          timeline: UNRECORDED_REVIEW,
-          session,
-          config: readTier2AttorneyConfig(),
-          repo,
-          leadCount: opts.concurrency,
-          signal: wall.signal,
-          deadlineMs: wall.deadlineMs,
-          expireWallIfDue: wall.expireIfDue,
-          maxWallMs: opts.wallMs,
-          reviewerId: 'stratified-fp',
-          sandboxCloseFailedEvent: 'eval.stratified_fp.sandbox_close_failed',
-        })
-        if (reviewer.kind === 'unavailable')
-          throw new Error(`the reviewer cannot be bound: ${reviewer.reason}`)
-        batches.set(repo, { repo, reviewer, cases: [c], open: opts.arms.length })
-      }
-      // App by app, and the arms of a case side by side, so a spent budget or wall cuts them evenly.
-      const jobs = [...batches.values()].flatMap(batch =>
-        batch.cases.flatMap(c => opts.arms.map(arm => ({ batch, c, arm }))),
-      )
-      const trialsFile = join(opts.outDir, 'trials.jsonl')
-      await runBoundedParallel(jobs, opts.concurrency, async ({ batch, c, arm }) => {
-        const { reviewer, repo } = batch
-        let trial: Trial
-        try {
-          trial = await runTrial(c, arm, reviewer, repo, wall.signal)
-        } catch (err) {
-          const detail = err instanceof Error ? err.message : String(err)
-          trial = { key: c.key, arm, outcome: 'unanswered', detail, reply: null }
-        }
-        trials.push(trial)
-        const { stratum, gatePasses, noReadback } = c
-        appendFileSync(
-          trialsFile,
-          `${JSON.stringify({ ...trial, stratum, gatePasses, noReadback })}\n`,
-        )
-        batch.open -= 1
-        if (batch.open === 0) await reviewer.close()
+        batch.open += opts.arms.length
+        const isDecoy = DECOY_STRATA.some(stratum => stratum === c.stratum)
+        return opts.arms.map(arm => ({ batch, c, arm, isDecoy }))
       })
+      const trialsFile = join(opts.outDir, 'trials.jsonl')
+      writeFileSync(trialsFile, '')
+      const { trials, ...progress } = await runStratifiedTrials(
+        shuffleWithSeed(jobs, opts.shuffleSeed),
+        ({ batch, c, arm }, signal) => runTrial(c, arm, batch.reviewer, batch.repo, signal),
+        {
+          concurrency: opts.concurrency,
+          maxDecoyFp: opts.maxDecoyFp,
+          wallSignal: wall.signal,
+          onTrialError: ({ c, arm }, err) => ({
+            key: c.key,
+            arm,
+            outcome: 'unanswered',
+            detail: err instanceof Error ? err.message : String(err),
+            reply: null,
+          }),
+          onSettled: async ({ batch, c }, trial) => {
+            const { stratum, gatePasses, noReadback } = c
+            appendFileSync(
+              trialsFile,
+              `${JSON.stringify({ ...trial, stratum, gatePasses, noReadback })}\n`,
+            )
+            batch.open -= 1
+            if (batch.open === 0) await batch.reviewer.close()
+          },
+        },
+      )
+      const meta = {
+        model: DEFAULT_PROVIDER.model,
+        spendUsd: [...batches.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
+        tier1Proved: new Set(opts.cases.flatMap(c => (c.tier1Proved ? [c.item.id] : []))),
+      }
+      const report: LiveReport = {
+        ...stratifiedReportOf(opts.cases, trials, meta),
+        ...progress,
+        corpusDigest: opts.corpus?.digest ?? null,
+        maxDecoyFp: opts.maxDecoyFp ?? null,
+        shuffleSeed: opts.shuffleSeed,
+      }
+      writeFileSync(join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
+      return report
     } finally {
       wall.end()
     }
-    const meta = {
-      model: DEFAULT_PROVIDER.model,
-      spendUsd: [...batches.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
-      tier1Proved: new Set(opts.cases.flatMap(c => (c.tier1Proved ? [c.item.id] : []))),
-    }
-    const report: LiveReport = {
-      ...stratifiedReportOf(opts.cases, trials, meta),
-      corpusDigest: opts.corpus?.digest ?? null,
-    }
-    writeFileSync(join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
-    return report
   } finally {
-    for (const { reviewer, open } of batches.values()) if (open > 0) await reviewer.close()
-    await backend.close()
-    storage.close()
-    rmSync(work, { recursive: true, force: true })
+    try {
+      // Lanes have drained. Batches with aborted or unstarted trials still own a reviewer.
+      const closed = await Promise.allSettled(
+        [...batches.values()].filter(batch => batch.open > 0).map(batch => batch.reviewer.close()),
+      )
+      for (const result of closed) if (result.status === 'rejected') throw result.reason
+    } finally {
+      try {
+        await backend.close()
+      } finally {
+        storage.close()
+        rmSync(work, { recursive: true, force: true })
+      }
+    }
   }
 }
 
@@ -454,6 +478,15 @@ async function runLive(opts: LiveOptions): Promise<LiveReport> {
 function positive(flag: string, raw: string): number {
   const n = Number(raw)
   if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} needs a positive number (got ${raw})`)
+  return n
+}
+
+const DEFAULT_SHUFFLE_SEED = '20270102'
+
+function nonNegativeInteger(flag: string, raw: string): number {
+  const n = Number(raw)
+  if (raw.trim() === '' || !Number.isSafeInteger(n) || n < 0)
+    throw new Error(`${flag} needs a non-negative integer (got ${raw})`)
   return n
 }
 
@@ -468,6 +501,8 @@ const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --
   --trials <file>        with --census: trials.jsonl of an earlier live run, for its confidence buckets
   --data-dir <dir>       operator store holding the model profile (default: $KOVO_DATA_DIR or ~/guardian-data)
   --out-dir <dir>        live artifacts (default: ~/runs/unified-tier2-stratified-fp/<utc-stamp>)
+  --max-decoy-fp <N>     stop when open-decoy convictions exceed N (default: no threshold)
+  --shuffle-seed <int>   set the live trial order (default: ${DEFAULT_SHUFFLE_SEED})
   --budget-usd <n>=2     --wall-sec <n>=600     --concurrency <n>=6     --json`
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -488,6 +523,8 @@ async function main(argv: readonly string[]): Promise<number> {
         'budget-usd': { type: 'string', default: '2' },
         'wall-sec': { type: 'string', default: '600' },
         concurrency: { type: 'string', default: '6' },
+        'max-decoy-fp': { type: 'string' },
+        'shuffle-seed': { type: 'string', default: DEFAULT_SHUFFLE_SEED },
         json: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -502,6 +539,11 @@ async function main(argv: readonly string[]): Promise<number> {
     if (values.trials !== undefined && !values.census) throw new Error('--trials needs --census')
     if (values.arms !== undefined && values.census)
       throw new Error('--arms needs --dry-run or --live')
+    const maxDecoyFp =
+      values['max-decoy-fp'] === undefined
+        ? undefined
+        : nonNegativeInteger('--max-decoy-fp', values['max-decoy-fp'])
+    const shuffleSeed = nonNegativeInteger('--shuffle-seed', values['shuffle-seed'])
     const arms = parseArmIds(values.arms)
     if (values.corpus !== undefined && values['real-corpus'] !== undefined)
       throw new Error('--corpus and --real-corpus fill the same strata: pass one')
@@ -566,17 +608,23 @@ async function main(argv: readonly string[]): Promise<number> {
       budgetUsd: positive('--budget-usd', values['budget-usd']),
       wallMs: positive('--wall-sec', values['wall-sec']) * 1000,
       concurrency: Math.ceil(positive('--concurrency', values.concurrency)),
+      maxDecoyFp,
+      shuffleSeed,
       signal: interrupt.signal,
     })
-    console.log(
-      values.json
-        ? JSON.stringify(report, null, 2)
-        : [
-            ...reportLines(report),
-            ...(corpus === null ? [] : [`corpus: ${corpus.digest} (${corpus.cases.length} cases)`]),
-            `artifacts: ${outDir}`,
-          ].join('\n'),
-    )
+    const lines = reportLines(report)
+    if (report.abortedEarly) {
+      lines.unshift(
+        `Stopped early after ${report.settledTrialCount}/${report.totalTrialCount} settled trials. ` +
+          `${report.settledDecoyConvictions} open-decoy convictions exceeded --max-decoy-fp ${report.maxDecoyFp}.`,
+      )
+    }
+    if (corpus !== null) lines.push(`corpus: ${corpus.digest} (${corpus.cases.length} cases)`)
+    lines.push(`artifacts: ${outDir}`)
+    const summary = lines.join('\n')
+    writeFileSync(join(outDir, 'summary.md'), `${summary}\n`)
+    console.log(values.json ? JSON.stringify(report, null, 2) : summary)
+    if (report.abortedEarly) return 1
     return arms.some(a => report.arms[a]?.gateG1 === 'pass') ? 0 : 1
   } catch (err) {
     console.error(
