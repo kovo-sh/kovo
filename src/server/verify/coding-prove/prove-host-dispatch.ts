@@ -62,6 +62,7 @@ import {
   type HopSecretPlane,
   type HopWireForm,
 } from './prove-hop-vault-secrets.ts'
+import { isCrossSiteProbe } from './prove-cross-site-probe.ts'
 import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-auth-jar-bearer.ts'
 import { KOVO_HTTP_USAGE } from './prove-fetch-init.ts'
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
@@ -405,6 +406,7 @@ async function prepareHop(
   const rideFrozen = hostRideAutoReauthOf(core, persona) === 'disabled'
   if (rideFrozen) core.onCounter?.('coding_prove.persona_ride.auto_reauth_disabled')
   const lone = hopVaultAtomOf(state, { persona, method, path: resolvedUrl.pathname })
+  const isForged = isCrossSiteProbe(state, { ...pre, rawReq })
   return ok({
     ...{
       persona,
@@ -426,7 +428,7 @@ async function prepareHop(
     sessionKey: rateLimitHopSessionOf(state, persona, rawReq),
     hopRole: role,
     dbPreWindow,
-    hostCookieCustody: lone,
+    hostCookieCustody: isForged ? { kind: 'cookies_alone' } : lone,
   })
 }
 
@@ -441,7 +443,8 @@ function routeStampOf(
   state: RoundState,
   p: PreparedExchange,
 ): { readonly routeStamp?: RuntimeRouteStamp } {
-  if (p.wireArm !== 'hop' || p.hostCookieCustody.kind !== 'none') return {}
+  const { kind } = p.hostCookieCustody
+  if (p.wireArm !== 'hop' || (kind !== 'none' && kind !== 'cookies_alone')) return {}
   const { origin, pathname: path } = p.resolvedUrl
   const wireRoute = wireRouteOf({ rawRequestUrl: p.rawReq.url, origin, path })
   return { routeStamp: { round: state.round, wireRoute } }
