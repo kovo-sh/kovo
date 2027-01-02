@@ -32,6 +32,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
+import { perFileFindingsCache } from './lib/static-check-file-cache.mts'
 import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 
 export interface GuardedUnionSpec {
@@ -337,6 +338,8 @@ export function checkExhaustiveSource(
   return { switchesChecked, violations }
 }
 
+const fileCache = perFileFindingsCache(import.meta.url)
+
 export function runExhaustiveCheck(options: ExhaustiveCheckOptions = {}): ExhaustiveReport {
   const started = Date.now()
   const rootDir = resolve(options.rootDir ?? join(fileURLToPath(new URL('..', import.meta.url))))
@@ -348,11 +351,13 @@ export function runExhaustiveCheck(options: ExhaustiveCheckOptions = {}): Exhaus
 
   let switchesChecked = 0
   const violations: ExhaustiveViolation[] = []
+  // The guarded unions are read from other files, so their members are part of the scan id.
+  const scanId = `exhaustive\0${JSON.stringify(unions)}`
 
   for (const absPath of files) {
     const relPath = relative(rootDir, absPath).replace(/\\/g, '/')
     const sourceText = readFileSync(absPath, 'utf8')
-    const res = checkExhaustiveSource(relPath, sourceText, unions)
+    const res = fileCache.findings(scanId, relPath, sourceText, (rel, text) => checkExhaustiveSource(rel, text, unions))
     switchesChecked += res.switchesChecked
     violations.push(...res.violations)
   }

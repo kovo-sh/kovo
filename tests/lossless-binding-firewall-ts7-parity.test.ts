@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import { main, scannedFiles } from '../scripts/check-lossless-binding-firewall.ts'
 import { scanSingleValueMapReads } from '../scripts/lib/lossless-binding-keyed-reads.ts'
+import { keyedReadSpans } from '../scripts/lib/lossless-binding-scanners.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -253,7 +254,8 @@ describe('lossless-binding firewall single-value-map-read: native TS 7 checker =
 
   it('real tree: the script rule-8 scan reports exactly the v6 oracle findings over every scanned file', () => {
     const sources = parseScanned(REPO_ROOT)
-    const native = scanSingleValueMapReads(REPO_ROOT, sources).map(f => `${f.file}:${f.line}`)
+    const reads = new Map([...sources].map(([rel, sf]) => [rel, keyedReadSpans(sf)]))
+    const native = scanSingleValueMapReads(REPO_ROOT, reads).map(f => `${f.file}:${f.line}`)
     assert.ok(native.length > 0)
     assert.deepEqual(native, v6Oracle(REPO_ROOT, sources))
   })
