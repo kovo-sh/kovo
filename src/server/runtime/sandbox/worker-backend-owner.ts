@@ -69,6 +69,16 @@ export function normalizeDockerLabel(raw: string | undefined): string | null {
   return trimmed
 }
 
+// @syntactic-regex: wire-grammar OCI image id — the 64 hex digits of a sha256 digest
+const BARE_IMAGE_ID = /^[0-9a-f]{64}$/
+
+/** An image id as an engine printed it, always as `sha256:<hex>`: Podman leaves the prefix out. Null for anything else. */
+export function engineImageId(raw: string | undefined): string | null {
+  const id = normalizeDockerLabel(raw)
+  if (id === null || id.startsWith('sha256:')) return id
+  return BARE_IMAGE_ID.test(id) ? `sha256:${id}` : null
+}
+
 /**
  * Return `true` if host `pid` is still alive, `false` when definitely dead (`ESRCH`).
  * `EPERM` means the process exists under another UID, so we fail safe and treat it as alive.
@@ -173,7 +183,7 @@ export function inspectWorkerImageIdentity(
   const cached = inspectedWorkerImageCache.get(imageRef)
   if (cached) return cached
   let identity: WorkerImageIdentity = { imageId: null, sourceHash: null }
-  const format = '{{.Id}}\t{{index .Config.Labels "kovo.worker.source_hash"}}'
+  const format = '{{.ID}}\t{{index .Config.Labels "kovo.worker.source_hash"}}'
   // SANDBOX-RULE admission + validated worker endpoint; a refused / failed probe returns '' (and is logged there).
   const stdout = runEngineArgvSyncAs(
     ['image', 'inspect', '--format', format, imageRef],
@@ -183,9 +193,8 @@ export function inspectWorkerImageIdentity(
   )
   if (stdout) {
     const [rawId = '', rawHash = ''] = (stdout.trim().split(/\r?\n/)[0] ?? '').split('\t')
-    const cleanId = normalizeDockerLabel(rawId)
     identity = {
-      imageId: cleanId && cleanId.startsWith('sha256:') ? cleanId : null,
+      imageId: engineImageId(rawId),
       sourceHash: normalizeDockerLabel(rawHash),
     }
   }

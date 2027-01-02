@@ -9,7 +9,7 @@ import type { ForkBridgePeer } from './lab-fork-pg-bridge.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** One full id a line, in the order the containers were named. */
-export const FORK_OOB_PEER_FORMAT = '{{.Id}}'
+export const FORK_OOB_PEER_FORMAT = '{{.ID}}'
 
 /**
  * The fork's app container and opaque siblings, by the ids the engine gave them; `unattributed` when no bridge of the

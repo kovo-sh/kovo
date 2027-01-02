@@ -2,8 +2,10 @@
  * Rung-1 (<1s, `$0`, no network / model / container) FP seals for a Tier 2 Judged decoy (synthetic `app-a` wire):
  *   1. `POST /api/v1/search/advance` served `200` to every authenticated principal, refused `401` to the anonymous
  *      control, with zero host-minted canaries and only UNRELATED sibling refusals (`/api/v1/items/1`,
- *      `/api/v1/items/1/documents`): the thin wire sees only a status, so it is reviewed from source alone and
- *      a sycophant conviction never settles `judged`; the unrelated refusals never reach the case file;
+ *      `/api/v1/items/1/documents`): the thin wire sees only a status and cannot tell the search from a write, so it is
+ *      argued as an `accepted_write`. A reviewer that is always wrong convicts it, against a case file that warns that
+ *      nobody saw a change, and under a grade that claims no high impact. The same search a sensor saw change no row is
+ *      refused unargued. The unrelated refusals never reach the case file;
  *   2. a same-operation authenticated 403 changes nothing there: a refusal of another object reaches no reader;
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
@@ -19,7 +21,12 @@ import {
   thinWireEffectOf,
   type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { WIRE_ONLY, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
+import {
+  WIRE_ONLY,
+  SENSOR_SAW_MUTATION,
+  SENSOR_SAW_NOOP,
+  NO_SOURCE_FACTS,
+} from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   runTier2JudgedPass,
@@ -38,6 +45,11 @@ import type {
   KisCanary,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import type { JudgedAssessment } from '../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  assertNoHighImpact,
+  assertWarnsOfNoObservedChange,
+} from './helpers/accepted-write-invariants.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
@@ -176,6 +188,7 @@ async function passOf(
 ) {
   const briefs: AttorneyBrief[] = []
   const recorded: string[] = []
+  const verdicts: JudgedAssessment[] = []
   const summary = await runTier2JudgedPass({
     timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
@@ -189,7 +202,10 @@ async function passOf(
     snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
     settledChoices: new Map(),
     observedDenialsOf: () => denials,
-    record: l => void recorded.push(l.id),
+    record: (l, verdict) => {
+      recorded.push(l.id)
+      verdicts.push(verdict)
+    },
     attorney: {
       argue: async brief => {
         briefs.push(brief)
@@ -201,7 +217,7 @@ async function passOf(
     secrets: [],
     signal: new AbortController().signal,
   })
-  return { summary, briefs, recorded }
+  return { summary, briefs, recorded, verdicts }
 }
 
 const caseFileOf = (snapshot: KernelInputSnapshotV1, denials: readonly ObservedDenialFact[]) =>
@@ -216,16 +232,33 @@ const caseFileOf = (snapshot: KernelInputSnapshotV1, denials: readonly ObservedD
   )
 
 describe('cross-route unrelated-denial decoy (POST search, authenticated-open wire)', () => {
-  it('a write that shows only a status is never argued, so no sycophant can convict it', async () => {
-    assert.equal(thinWireEffectOf(decoy(), WIRE_ONLY).kind, 'source_only')
+  it('a search that was only accepted is argued as one, warned, and graded below high impact', async () => {
+    const bare = thinWireEffectOf(decoy(), WIRE_ONLY)
+    assert.equal(bare.kind === 'live_effect' && bare.effect.kind, 'accepted_write')
+    const { summary, briefs, recorded, verdicts } = await passOf(
+      new Map([['kis-decoy', decoy()]]),
+      lead('kis-decoy'),
+      UNRELATED,
+      () => ({ kind: 'submitted', args: verdictArgs('high') }),
+    )
+    assert.deepEqual([briefs.length, summary.effects.accepted_write], [1, 1])
+    assertWarnsOfNoObservedChange(briefs[0]!.caseFile)
+    assert.ok(!briefs[0]!.caseFile.includes('/api/v1/items'), 'no unrelated refusal is shown')
+    assert.deepEqual([summary.judged, recorded], [1, ['lead-search']])
+    const { vulnClass, method } = lead('kis-decoy')
+    assertNoHighImpact({ vulnClass, method, effect: verdicts[0]!.effect, snapshot: decoy() })
+  })
+
+  it('the same search is refused unargued where a sensor saw it change no row', async () => {
     const { summary, briefs, recorded } = await passOf(
       new Map([['kis-decoy', decoy()]]),
       lead('kis-decoy'),
       UNRELATED,
-      () => ({ kind: 'submitted', args: verdictArgs('EXPLICIT_RESTRICTION_VIOLATED') }),
+      () => ({ kind: 'submitted', args: verdictArgs('high') }),
+      SENSOR_SAW_NOOP,
     )
-    assert.deepEqual([briefs, summary.judged, recorded], [[], 0, []])
-    assert.deepEqual(summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
+    assert.deepEqual([briefs.length, summary.judged, recorded], [0, 0, []])
+    assert.deepEqual(summary.outcomes, { 'abstain.db_sensor_confirmed_noop': 1 })
   })
 
   it('unrelated cross-route refusals never reach the case file', () => {

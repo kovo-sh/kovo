@@ -118,7 +118,7 @@ async function lab(t: TestContext, services: object) {
     const said = await docker([
       'inspect',
       '-f',
-      '{{.Id}} {{.State.StartedAt}}',
+      '{{.ID}} {{.State.StartedAt}}',
       `${project}-${service}-1`,
     ])
     assert.equal(said.code, 0, said.stderr)

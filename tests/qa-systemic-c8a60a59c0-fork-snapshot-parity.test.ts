@@ -37,7 +37,7 @@ function readerOver(conn: DbConnection, answer: (argv: readonly string[]) => str
   const engine: TargetLogEngine = {
     listSqliteFiles: noSqliteSearch,
     run: async argv => {
-      const out = argv.includes('{{.Id}}')
+      const out = argv.includes('{{.ID}}')
         ? idOf(conn.container)
         : argv.includes('{{json .Mounts}}')
           ? '[]'

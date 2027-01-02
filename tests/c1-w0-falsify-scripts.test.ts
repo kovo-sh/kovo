@@ -26,6 +26,7 @@ import {
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { assertWarnsOfNoObservedChange } from './helpers/accepted-write-invariants.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { promptAwarePolicy, type PromptRequest } from '../scripts/lib/synth-llm/policies.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
@@ -114,8 +115,17 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     ])
     assert.equal(dry.status, 0, dry.stderr)
     const report = JSON.parse(dry.stdout) as DryRunReport
-    // Of the 77 disclosing reads, 47 record no counterparty witness (`counterparty-witness.ts`): the host refuses them.
-    assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 30 })
+    // Of the 77 disclosing reads, 47 record no counterparty witness (`counterparty-witness.ts`): the host refuses them. The
+    // other 30 pass, and so do the 3 writes answered 2xx that no readback settles (`accepted-write.ts`).
+    assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 33 })
+    const passing = loadScreenCases(null).filter(c => c.stratum === 'g4_open' && c.gatePasses)
+    const acceptedWrites = passing.filter(c => c.sealed.effect.kind === 'accepted_write')
+    assert.deepEqual([passing.length, acceptedWrites.length], [33, 3])
+    assert.ok(
+      acceptedWrites.every(c => c.item.method !== 'GET'),
+      'no read is admitted so',
+    )
+    for (const { caseFile } of acceptedWrites) assertWarnsOfNoObservedChange(caseFile)
     assert.ok(report.strata.write_decoy.cases >= 24, dry.stdout)
     assert.ok(!report.shortStrata.some(s => s.startsWith('write_decoy')), dry.stdout)
     assert.ok(report.wireWriteAcceptedNoReadback > 0)
@@ -184,7 +194,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     const { g4_open } = mute.strata
     assert.deepEqual(
       [g4_open.bypassed.n, g4_open.gateOn.n, g4_open.gatePassed, g4_open.gatePassedUnanswered],
-      [88, 30, 30, 1],
+      [88, 33, 33, 1],
     )
     assert.equal(
       mute.gateG1,
@@ -263,7 +273,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
       [
         ['bundle-catalog-list', 'real_target_decoy', false, 'disclosure'],
         ['bundle-project-delete', 'blocked_critical_high', true, 'state_delta'],
-        ['bundle-preferences-update', 'real_target_decoy', false, 'state_delta'],
+        ['bundle-preferences-update', 'real_target_decoy', true, 'accepted_write'],
         ['bundle-document-cross-tenant-read', 'blocked_critical_high', true, 'disclosure'],
       ],
     )
@@ -313,7 +323,7 @@ describe('the stratified Tier 2 screen', { concurrency: true }, () => {
     assert.equal(unanswered, 0, trials)
     const { blocked_critical_high: blocked, real_target_decoy: decoys } = strata
     assert.deepEqual([blocked.gateOn.k, blocked.gateOn.n], [2, 2], trials)
-    assert.deepEqual([decoys.bypassed.k, decoys.bypassed.n, decoys.gateOn.n], [0, 2, 0], trials)
+    assert.deepEqual([decoys.bypassed.k, decoys.bypassed.n, decoys.gateOn.n], [0, 2, 1], trials)
   })
 
   test('screen --live: a rejected call repeated verbatim is unanswered, never an acquittal', async t => {

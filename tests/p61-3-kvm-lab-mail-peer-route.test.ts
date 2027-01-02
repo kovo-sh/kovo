@@ -55,7 +55,7 @@ import {
   podmanNetnsRouteOf,
 } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
-import { awaitVmExit, launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
+import { launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { openPodmanPeerRelay } from '../src/server/runtime/lab/vm/vm-podman-peer-relay.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 // Registers the OOB relay module a broker is built with, as the composition root does.
@@ -65,7 +65,7 @@ import { spawnDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { BRIDGE_MAC, NETWORK_ID, ipv4, podmanShim, routeTable } from './helpers/podman-shim.ts'
 import type { Namespace } from './helpers/podman-shim.ts'
-import { VM_HOST, scratch } from './helpers/scripted-qemu.ts'
+import { HEALTHY, VM_HOST, scratch, scripted } from './helpers/scripted-qemu.ts'
 import {
   NO_RUN_RELAYS,
   appNetworkOf,
@@ -436,12 +436,23 @@ describe('a relay process that names the socket directory of its VM', () => {
   it('does not hold up the capture, which waits for QEMU alone', async t => {
     const vm = claimed(t)
     const relay = await helper(t, `${vm.socketDir}/r/peer-8100.sock`)
-    await awaitVmExit(vm, AbortSignal.timeout(5_000))
+    const { input, signal } = await scripted(t, HEALTHY)
+    const scope = new RunScope()
+    t.after(() => scope.dispose())
+    const { overlayDir, socketDir } = vm
+    const { qmp, ended } = await launchVm(scope, {
+      ...{ host: input.ports.host, vm, guest: input.template.guest, signal },
+      relays: { socketDir, guestForwards: [], endHelpers: async () => {}, close: async () => {} },
+      machine: {
+        ...{ mode: 'restore', ramWrites: 'private', ramFile: join(overlayDir, 'ram') },
+        ...{ overlayDisk: join(overlayDir, 'disk'), backingDisk: join(socketDir, 'disk') },
+        generationId: '00000000-0000-4000-8000-000000000000',
+      },
+    })
+    assert.equal(ended.aborted, false, 'QEMU runs')
+    assert.equal((await qmp.execute('quit', {})).kind, 'ok')
+    if (!ended.aborted) await once(ended, 'abort', { signal: AbortSignal.timeout(5_000) })
     assert.equal(relay.child.exitCode, null, 'the relay still runs')
-    const qemu = await helper(t, `${vm.overlayDir}/disk`)
-    await assert.rejects(awaitVmExit(vm, AbortSignal.timeout(200)), { name: 'AbortError' })
-    await qemu.killGroup()
-    await awaitVmExit(vm, AbortSignal.timeout(5_000))
   })
 
   it('is ended by its relays before the VM is killed, and by SIGKILL when that fails', async t => {

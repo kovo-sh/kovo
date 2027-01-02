@@ -54,6 +54,6 @@ export async function ensureLabHelperImage(
   const ref = assertSafeLabImageReference(image, 'lab helper')
   const limit = AbortSignal.timeout(workerPullTimeoutMs(undefined, env))
   const pullSignal = signal === undefined ? limit : AbortSignal.any([signal, limit])
-  const input = { what: 'Lab helper image', ref, format: '{{.Id}}', engineOptions: [] }
+  const input = { what: 'Lab helper image', ref, format: '{{.ID}}', engineOptions: [] }
   await inspectOrPullImage(docker, input, signal, pullSignal)
 }

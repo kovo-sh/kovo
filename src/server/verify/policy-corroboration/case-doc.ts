@@ -48,6 +48,7 @@ import {
   type SymmetricSiblingSpanPool,
   type WithholdsPriorJudgment,
 } from './blindness.ts'
+import type { CaseAccessFacts } from './case-access-facts.ts'
 import { gatedCredentialOf, type GatedCredentialRefs } from './gated-credential.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
@@ -134,6 +135,8 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   /** Case-file tokens for exchanges whose answers may have supplied a value the probe presented. */
   readonly presentedValueSources: readonly string[]
   readonly authorityGain: CaseAuthorityGain | 'none'
+  /** `none`: the effect under review is no write whose change went unobserved. */
+  readonly acceptedWrite: CaseReadAnswer | 'none'
   /** `none`: the host witnessed no stored script running in a browser. */
   readonly storedExecution: CaseStoredExecution | 'none'
   /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
@@ -377,9 +380,10 @@ export const defenseCaseDocOf = (
   suspectedGrants: readonly string[] = [],
   delivery: SealedDeliveryFact | 'none' = 'none',
   credential: CredentialTakeoverWitness | MintedCredentialReachWitness | 'none' = 'none',
-  accessFacts: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+  accessFacts: CaseAccessFacts = {
     authorityGain: 'none',
     presentedValueSources: [],
+    acceptedWrite: 'none',
   },
 ): DefenseCaseDoc => {
   const refs = gatedCredentialOf(snapshot, context.secrets)?.refs ?? null
@@ -745,6 +749,8 @@ function caseDocOf(
     suspectedGrants: tokensOf(reviewed.suspectedGrants),
     presentedValueSources: tokensOf(reviewed.presentedValueSources),
     authorityGain: authorityGainOf(),
+    acceptedWrite:
+      reviewed.acceptedWrite === 'none' ? 'none' : answerOf(reviewed.acceptedWrite.probeExchangeId),
     storedExecution:
       ran === null
         ? 'none'

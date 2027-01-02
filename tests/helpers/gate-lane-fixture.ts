@@ -1,7 +1,6 @@
 /**
  * A scratch Git repo for the gate's lane plan: base commit on `main`, branch `batch` checked out, the real
- * `scripts/worker-gate.sh` copied in and the real selector modules symlinked (a fixture file of the same path wins,
- * e.g. a stub base selector). `plan()` runs the real `worker-gate.sh --print-plan`.
+ * `scripts/worker-gate.sh` copied in and the real selector modules symlinked (a fixture file of the same path wins). `plan()` runs the real `worker-gate.sh --print-plan`.
  */
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
@@ -23,7 +22,6 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const SELECTOR_LINKS = [
-  'scripts/lib/gate-lane-plan.mts',
   'scripts/lib/gate-graph-select.mts',
   'scripts/lib/test-impact.ts',
   'scripts/lib/preflight-test-select.ts',
@@ -31,7 +29,7 @@ const SELECTOR_LINKS = [
   'scripts/test-tiers.ts',
 ]
 const KERNEL_SRC = 'src/server/kernel/oracle.ts'
-/** Kernel manifest, kernel file + its importer, and the kernel-core safety anchors every fixture ships. */
+/** Kernel manifest, kernel file + its importer, and the kernel tests every fixture ships. */
 const BASE_FILES: Readonly<Record<string, string>> = {
   '.gitignore': '/node_modules/\n/.kovo/\n',
   'scripts/kernel-manifest.json': `{"version":1,"files":["${KERNEL_SRC}"]}\n`,

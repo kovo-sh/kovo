@@ -122,7 +122,7 @@ function fakeEngine(
     // Every other network of the primary (`servers.network` is answered above) holds only the primary itself.
     if (verb === 'network' && args[1] === 'inspect')
       return JSON.stringify({ [PRIMARY_ID]: { Name: 'app-a-web-1' } })
-    if (verb === 'inspect' && args[4]?.startsWith('[{{json .Id}}')) {
+    if (verb === 'inspect' && args[4]?.startsWith('[{{json .ID}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
       const labels = { 'com.docker.compose.project': 'app-a' }
       return [

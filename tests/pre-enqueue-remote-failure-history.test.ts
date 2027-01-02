@@ -35,8 +35,9 @@ const TREE_REL = 'scripts/lib/pre-enqueue-check.mts'
 const LEDGER = 'merge-train-failure-classes.json'
 const QUEUE = 'merge-train-queue.json'
 const CHANGED = 'scripts/lib/a.mts'
-const VIA = 'scripts/lib/b.mts'
-/** Two hops from the change and over the budget, so only a promotion runs them. */
+/** Each imports the one before it; the first imports the changed file. */
+const CHAIN = ['b', 'c', 'd'].map(n => `scripts/lib/${n}.mts`)
+/** Four import steps from the change, so only a promotion runs them. */
 const [OVERLAP, RECENT, ONCE, OWN, NODE_ONLY] = [
   'overlap',
   'recent',
@@ -46,9 +47,8 @@ const [OVERLAP, RECENT, ONCE, OWN, NODE_ONLY] = [
 ].map(n => `tests/far-${n}.test.ts`)
 const UNRELATED = 'tests/unrelated.test.ts'
 const PASS = "import test from 'node:test'\ntest('ok', () => {})\n"
-/** Directly affected suites that fill the budget (an untimed suite is estimated at 1 s); enough that the plan shards. */
+/** Suites that import the changed file; enough that the plan shards. */
 const NEAR = Array.from({ length: 45 }, (_, i) => `tests/near-${i}.test.ts`)
-const BUDGET_MS = String(NEAR.length * 1000)
 /** The runner stand-in: every listed suite passes. */
 const RUNNER = `#!/usr/bin/env bash
 node -e '
@@ -94,12 +94,19 @@ describe('recorded gate failures sent to a pool node', () => {
     dir = mkdtempSync(join(tmpdir(), 'pre-enqueue-history-'))
     wt = join(dir, 'repo')
     write(wt, CHANGED, 'export const a = 1\n')
-    write(wt, VIA, "import { a } from './a.mts'\nexport const b = a\n")
+    for (const [i, rel] of CHAIN.entries())
+      write(wt, rel, `export * from '../../${CHAIN[i - 1] ?? CHANGED}'\n`)
+    write(wt, 'src/server/kernel/index.ts', 'export const kernel = 1\n')
+    write(
+      wt,
+      'scripts/kernel-manifest.json',
+      JSON.stringify({ version: 1, files: ['src/server/kernel/index.ts'] }),
+    )
     write(wt, 'scripts/run-fast-tests.sh', RUNNER)
     chmodSync(join(wt, 'scripts/run-fast-tests.sh'), 0o755)
     for (const t of NEAR) write(wt, t, `import '../${CHANGED}'\n${PASS}`)
     for (const t of [OVERLAP, RECENT, ONCE, OWN, NODE_ONLY])
-      write(wt, t, `import '../${VIA}'\n${PASS}`)
+      write(wt, t, `import '../${CHAIN.at(-1)}'\n${PASS}`)
     write(wt, UNRELATED, PASS)
     git('init', '-q', '-b', 'main')
     git('add', '.')
@@ -150,7 +157,6 @@ describe('recorded gate failures sent to a pool node', () => {
       KOVO_CACHE_DIR: join(dir, 'cache'),
       KOVO_FAST_TEST_JOBS: '1',
       KOVO_FAST_TEST_TIMINGS: 'off',
-      KOVO_PREFLIGHT_TEST_BUDGET_MS: BUDGET_MS,
     }
     return spawnSync(process.execPath, [cli, ...args], { cwd: wt, env, encoding: 'utf8' })
   }
@@ -174,7 +180,7 @@ describe('recorded gate failures sent to a pool node', () => {
       assert.ok(!tests.includes(absent), selection)
     assert.match(
       selection,
-      /; 1 promoted from recorded gate failures, 1 must-run from recent .*, 0\/1 budgeted from recent/,
+      /; 1 promoted from recorded gate failures, 1 far test\(s\) that recently failed 2\+ other branches$/,
     )
   }
 
@@ -222,20 +228,6 @@ describe('recorded gate failures sent to a pool node', () => {
     }
   })
 
-  test('an open gate failure of the branch itself: the plan names the tests over its budget too', () => {
-    const failure = { status: 'GATE_FAILED', sha: tip, failedMainSha: main, failedTests: [OWN] }
-    const planFor = (branch: string) => {
-      const train = state({ [QUEUE]: { entries: [{ branch, state: 'failed', failure }] } })
-      return runPlan(gateFailureArgs(resolveFor(train)))
-    }
-    const own = planFor('agents/mine')
-    assert.deepEqual(own.extra?.toSorted(), [OVERLAP, RECENT, ONCE, NODE_ONLY].toSorted())
-    // The same failure of another branch promotes its test, and nothing more.
-    const other = planFor('agents/earlier')
-    assert.equal(other.extra, undefined)
-    assert.deepEqual(own.tests, other.tests)
-  })
-
   test('unsharded tree: the node runs the sent names', () => {
     const args = gateFailureArgs(resolveFor(trainState()))
     const r = node(join(ROOT, TREE_REL), ['tree', ...range(), ...args])
@@ -261,7 +253,6 @@ describe('recorded gate failures sent to a pool node', () => {
       [body({ recentOnce: 'tests/a.test.ts' })],
       [body({ recentOnce: ['tests/../../x.test.ts'] })],
       [body({ unreadable: -1 })],
-      [body({ ownGateFailed: 'yes' })],
       [body({ recent: ['tests/../../x.test.ts'] })],
       [body({ overlap: ["tests/a'; id;.test.ts"] })],
     ]
@@ -285,7 +276,7 @@ describe('recorded gate failures sent to a pool node', () => {
     assert.deepEqual(torn, { kind: 'sent', overlap: [], recent: [], recentOnce: [], unreadable: 2 })
     assert.match(
       runPlan(gateFailureArgs(torn)).selection,
-      /0\/0 budgeted from recent .* \(2 unreadable record\(s\)\)/,
+      /; 0 promoted .*, 0 far test\(s\) .* \(2 unreadable record\(s\)\)$/,
     )
     // One unusable recorded name is counted; it never turns every check into a usage error.
     const odd = state({ [LEDGER]: ledger(failed('agents/other', ['tests/a b.test.ts', RECENT])) })
@@ -299,12 +290,12 @@ describe('recorded gate failures sent to a pool node', () => {
     assert.deepEqual(resolveFor(odd), sent)
   })
 
-  test('without the argument a host reads its own state; with no state the selection is the budgeted one', () => {
+  test('without the argument a host reads its own state; with no state only the near tests run', () => {
     const own = runPlan([])
     assert.ok(own.tests.includes(NODE_ONLY), own.selection)
     const none = runPlan([], state({}))
     assert.deepEqual(none.tests.toSorted(), NEAR.toSorted())
-    assert.match(none.selection, /; 0 promoted from recorded gate failures, 0 must-run from recent/)
+    assert.match(none.selection, /; 0 promoted from recorded gate failures, 0 far test\(s\)/)
   })
 
   test('a coordinator older than `recentOnce` sends every recent failure as must-run', () => {

@@ -85,6 +85,7 @@ import { RunForkTemplate } from './lab-fork-snapshot.ts'
 import type { ForkSnapshots, SnapshotCandidate } from './lab-fork-snapshot.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type { EngineEndpoint } from '../../core/ports/engine-endpoint.ts'
+import type { EngineCpus } from './lab-engine-cpus.ts'
 import type {
   CheckedOutForkEntropy,
   ForkCheckoutOutcome,
@@ -127,6 +128,16 @@ export interface LaunchedForkUniverse {
   /** Proof that no round has dialed it yet: the pool never takes one back. */
   readonly heap: AttestedCleanS0Heap
 }
+
+/**
+ * The sensor ports of a launched fork: every property but its identity, its databases (the prove host reads those through
+ * `dbSnapshots`) and its `heap` proof. Derived by exclusion, so a new property counts as a sensor until someone says otherwise here,
+ * and `tests/fork-sensor-seam-matrix.test.ts` stops compiling until it has a case for it.
+ */
+export type ForkSensorKey = Exclude<
+  keyof LaunchedForkUniverse,
+  'forkId' | 'backend' | 'origin' | 'containerName' | 'sql' | 'heap'
+>
 
 /** A DB executor that names the engine it reaches: a clone's containers do not exist on the host's. */
 export type ForkDbExecutor = DbPlantExecutor & { readonly endpoint: EngineEndpoint }
@@ -175,6 +186,8 @@ export interface ForkRunInput {
   /** Live mounts the fork launches without: a guest carries none of the run's sentinel binds. */
   readonly droppedMounts: readonly AttachMount[]
   readonly owner: Record<string, string>
+  /** The CPUs of the engine the fork runs on, which refuses a `--cpus` above them. */
+  readonly engineCpus: EngineCpus
 }
 
 /** The live primary a fork copies, as the engine and its launch attest it now. */

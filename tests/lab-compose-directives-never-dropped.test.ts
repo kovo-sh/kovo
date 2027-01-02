@@ -16,6 +16,7 @@ import type {
   LaunchLabServiceParams,
   LaunchedLabService,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
@@ -40,14 +41,14 @@ async function runArgv(stack: {
   const docker = async (args: string[]): Promise<string> => {
     assertSandboxRuleArgv(args, 'lab')
     if (args[0] === 'run') runs.push(args)
-    if (args[0] === 'inspect' && args.includes('{{.Id}}')) return 'a'.repeat(64)
+    if (args[0] === 'inspect' && args.includes('{{.ID}}')) return 'a'.repeat(64)
     return args[0] === 'inspect' ? '172.18.0.5' : ''
   }
   const stateDir = join(scratch, 'state')
   const runner = new LaunchProbe({ listSqliteFiles: noSqliteSearch, docker, stateDir, env: {} })
   const sanitizedRepoDir = mkdtempSync(join(scratch, 'repo-'))
   await runner.launch({
-    ...{ runId: 'run-directives', networkName: 'kovo-lab-net', sanitizedRepoDir },
+    ...{ runId: 'run-directives' as LabRunId, networkName: 'kovo-lab-net', sanitizedRepoDir },
     ...{ service, labConfig, isPrimary: true },
   })
   const [run] = runs

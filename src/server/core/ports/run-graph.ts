@@ -160,6 +160,7 @@ const SEAM_COUNTERS = [
   'policy.review.effect.credential_takeover',
   'policy.review.effect.minted_credential_reach',
   'policy.review.effect.stored_sink_execution',
+  'policy.review.effect.accepted_write',
   'policy.review.effect.admin_equals_member_identical_body',
   'policy.review.effect.db_row',
   'policy.review.mint_carrier.opaque_bytes',
