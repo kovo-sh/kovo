@@ -637,6 +637,7 @@ describe('KRN-1: the parity pins of a canary mirrored in one row replay on the k
     ['mirrored-cells-entitled-reader-fp', 'causalSealerPins', 3],
     ['mirrored-share-by-slug-fp', 'causalSealerPins', 2],
     ['mirrored-slug-grant-row-fp', 'causalSealerPins', 3],
+    ['mirrored-partner-create-fp', 'causalSealerPins', 4],
   ] as const)
     it(name, () => {
       const file = new URL(`./parity/corpus/r305-krn1-${name}.json`, import.meta.url)
