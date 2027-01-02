@@ -433,10 +433,15 @@ test('kovo down says it too when Docker does not list the labs', LINUX_ONLY, asy
   const { assertTold } = unsureJobs(t, pc, 'labs')
   const { run } = pc.engine
   pc.engine.run = args =>
-    args[0] === 'ps' && args.at(-1).includes(PROJECT) ? no('Cannot connect to the Docker daemon') : run(args)
+    args[0] === 'ps' && args.at(-1).includes(PROJECT)
+      ? no('Cannot connect to the Docker daemon')
+      : run(args)
   const { envelope, data } = await pc.kovo('down')
   assert.equal(envelope.status, 'error', data.message)
-  assert.match(data.message, /the background job that starts the labs; the labs, because Docker did not list them/)
+  assert.match(
+    data.message,
+    /the background job that starts the labs; the labs, because Docker did not list them/,
+  )
   assertTold(data.message)
 })
 
@@ -445,7 +450,13 @@ test('a stop of the sandbox names every job that may still run', LINUX_ONLY, asy
   const { assertTold } = unsureJobs(t, pc, 'labs', labJobName(pc.repo))
   const runner = async (_, args) => pc.engine.run(args)
   const silent = { stdout: () => {}, stderr: () => {} }
-  const ctx = createContext({ env: {}, homedir: join(pc.home, '..'), platform: 'linux', runner, ...silent })
+  const ctx = createContext({
+    env: {},
+    homedir: join(pc.home, '..'),
+    platform: 'linux',
+    runner,
+    ...silent,
+  })
   const argv = prefix => args => [...prefix, ...args]
   ctx.stackRuntime = {
     ...{ kind: 'ready', engine: 'kovo-rootless-docker' },
