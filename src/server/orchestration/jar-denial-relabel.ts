@@ -49,7 +49,7 @@ export function relabelJarAccountDenialRows(
 }
 
 /** {@link relabelJarAccountDenialRows} over capsules already read. */
-export function relabelledBy(
+function relabelledBy(
   rows: readonly ObservedWireRow[],
   capsules: readonly KernelInputSnapshotV1[],
 ): readonly ObservedWireRow[] {
@@ -84,11 +84,15 @@ export function relabelledBy(
 type IndexInput = Parameters<typeof siblingFactIndexOf>[0]
 type IndexedLead = Parameters<ReturnType<typeof siblingFactIndexOf>>[0]
 
-/** The sibling facts of a lead. `capsules`: its readable witnesses, when the caller has just read them; absent: read here. */
-export type SiblingFactReader = (
+/** The sibling facts of a lead; `onCapsules`: for a caller that has just read its witnesses, whose `capsules` it takes. */
+export type SiblingFactReader = ((
   lead: IndexedLead | StoredVerificationLead,
-  capsules?: readonly KernelInputSnapshotV1[],
-) => readonly ObservedDenialFact[]
+) => readonly ObservedDenialFact[]) & {
+  readonly onCapsules: (
+    lead: StoredVerificationLead,
+    capsules: readonly KernelInputSnapshotV1[],
+  ) => readonly ObservedDenialFact[]
+}
 
 /** What settling a lead reads: its witnesses, each capsule asked for once, then its sibling facts off those capsules. */
 export function settlingReadsOf(
@@ -108,26 +112,28 @@ export function settlingReadsOf(
       readOf.set(lead, read)
       return witnesses
     },
-    observedDenialsOf: lead => observedDenialsOf(lead, readOf.get(lead)),
+    observedDenialsOf: lead => {
+      const read = readOf.get(lead)
+      return read === undefined ? observedDenialsOf(lead) : observedDenialsOf.onCapsules(lead, read)
+    },
   }
 }
 
 /**
- * `siblingFactIndexOf`, where a lead whose capsules seal a minted token reads its denials off `rowsFor` that lead.
+ * `siblingFactIndexOf`, where a lead whose capsules seal a minted token reads its denials off the rows those capsules name
+ * ({@link relabelledBy}).
  */
 export function siblingFactReaderOf(
   input: IndexInput,
-  rowsFor: (
-    lead: StoredVerificationLead,
-    capsules: readonly KernelInputSnapshotV1[] | undefined,
-  ) => readonly ObservedWireRow[],
+  evidence: Pick<RunEvidence, 'snapshotOf'>,
 ): SiblingFactReader {
   const shared = siblingFactIndexOf(input)
   const byAccounts = new Map<string, ReturnType<typeof observedDenialIndexOf>>()
-  return (lead, capsules) => {
+  const factsOn = (
+    lead: IndexedLead | StoredVerificationLead,
+    rows: readonly ObservedWireRow[],
+  ): readonly ObservedDenialFact[] => {
     const facts = shared(lead)
-    // A confirmed finding's operation names no stored lead, so no capsule to read a token off.
-    const rows = 'kisSnapshotId' in lead ? rowsFor(lead, capsules) : input.rows
     if (rows === input.rows) return facts
     const renamed = rows.filter((row, i) => row !== input.rows[i])
     const key = JSON.stringify(renamed.map(r => [r.id, r.personaHandle]))
@@ -139,4 +145,20 @@ export function siblingFactReaderOf(
     const beside = facts.filter(f => f.kind === 'identity_read' || f.kind === 'redirect_denial')
     return [...denialsOf(lead), ...beside]
   }
+  return Object.assign(
+    (lead: IndexedLead | StoredVerificationLead) =>
+      // A confirmed finding's operation names no stored lead, so no capsule to read a token off.
+      factsOn(
+        lead,
+        'kisSnapshotId' in lead
+          ? relabelJarAccountDenialRows(input.rows, evidence, [lead])
+          : input.rows,
+      ),
+    {
+      onCapsules: (
+        lead: StoredVerificationLead,
+        capsules: readonly KernelInputSnapshotV1[],
+      ): readonly ObservedDenialFact[] => factsOn(lead, relabelledBy(input.rows, capsules)),
+    },
+  )
 }

@@ -609,10 +609,10 @@ describe('what the application refused a minted token, in the case file of its p
   })
 
   it('TP (1): a settlement reads D1 off the capsule it was settled on, asked for once', async t => {
-    const { evidence, lead, denialsOf, doc } = await reviewed(t, SIBLING, {
+    const { evidence, lead, denialsOf } = await reviewed(t, SIBLING, {
       refuses: refusesHistory,
     })
-    const asked: (string | null)[] = []
+    const asked: unknown[] = []
     const reads = settlingReadsOf(
       {
         snapshotOf: ref => {
@@ -620,16 +620,18 @@ describe('what the application refused a minted token, in the case file of its p
           return evidence.snapshotOf(ref)
         },
       },
-      (settled, capsules) => {
-        assert.deepEqual(capsules, [evidence.snapshotOf({ kisSnapshotId: lead.kisSnapshotId })])
-        return denialsOf(settled, capsules)
-      },
+      denialsOf,
     )
     assert.equal(reads.witnessesOf(lead).kind, 'complete')
     const denials = reads.observedDenialsOf(lead)
     assert.deepEqual(asked, [lead.kisSnapshotId])
-    assert.equal(denials.length, doc.observedDenials.length)
-    assert.deepEqual(denials, denialsOf(lead), 'the same facts as when the reader reads the capsule itself')
+    const own = denials.filter(d => d.kind === 'object_denial' && d.refused.status === 403)
+    assert.ok(own.length > 0, JSON.stringify(denials))
+    assert.deepEqual(
+      denials,
+      denialsOf(lead),
+      'the same facts as when the reader reads the capsule itself',
+    )
   })
 
   it('TP (10): the same on a custom header', async t => {

@@ -47,8 +47,6 @@ import type { ObservedDenialFact } from '../verify/policy-corroboration/case-fil
 import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
 import { judgedAttemptOf } from './judged-attempt.ts'
 import {
-  relabelJarAccountDenialRows,
-  relabelledBy,
   settlingReadsOf,
   siblingFactReaderOf,
   type SiblingFactReader,
@@ -389,10 +387,7 @@ export const observedDenialsReaderOf = (
   const { authority, readExchange } = evidence
   return siblingFactReaderOf(
     { ...{ rows, routes, personas, identities }, flips: authority.flips, readExchange },
-    (lead, capsules) =>
-      capsules === undefined
-        ? relabelJarAccountDenialRows(rows, evidence, [lead])
-        : relabelledBy(rows, capsules),
+    evidence,
   )
 }
 
