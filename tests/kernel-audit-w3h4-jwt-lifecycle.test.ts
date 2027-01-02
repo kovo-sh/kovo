@@ -155,6 +155,8 @@ interface Run {
   readonly unminted?: true
   /** The raw body of one operation (default: its amount and its minted id). */
   readonly body?: (op: Op, id: string | number) => string
+  /** What each operation's target ends in, by its place in send order (default: nothing). */
+  readonly target?: (place: number) => string
 }
 const hex = (n: number) => `${'3f9a1c7e5b2d4860a1c3e5f708192a'}${n.toString(16).padStart(2, '0')}`
 const ids = (n: number): Run['ids'] => ({ withdraw: hex(2 * n), transfer: hex(2 * n + 1) })
@@ -192,29 +194,32 @@ function raceOf(...runs: readonly Run[]): MixedOpRaceCausalRequest {
     return exchangeId
   }
   let releaseTick = 0
-  const built = runs.map(({ ids: minted, first = 'withdraw', body = send('50'), unminted }, r) => {
-    const isBurst = r === 0
-    const ops: readonly Op[] = first === 'withdraw' ? [first, 'transfer'] : [first, 'withdraw']
-    for (const op of unminted ? [] : (['withdraw', 'transfer'] as const))
-      add(
-        `r${r}-id-${op}`,
-        ['POST', '/requests', `{"for":"${op}"}`],
-        [201, { id: minted[op] }, `/requests/${minted[op]}`],
-      )
-    const read = (edge: string, balance: number) =>
-      add(`r${r}-${edge}`, ['GET', '/wallet', null], [200, { balance }])
-    read('before', 100)
-    if (isBurst) releaseTick = ++tick
-    const t = tick
-    const spans = isBurst ? [[t + 1, t + 3] as const, [t + 2, t + 4] as const] : []
-    if (isBurst) tick += 4
-    const slots = ops.map((op, i) => {
-      const answer = isBurst || i === 0 ? ([200, { ok: true }] as const) : REFUSED
-      return add(`r${r}-${op}`, ['POST', `/wallet/${op}`, body(op, minted[op])], answer, spans[i])
-    })
-    read('after', isBurst ? 0 : 50)
-    return { slots, ops }
-  })
+  const built = runs.map(
+    ({ ids: minted, first = 'withdraw', body = send('50'), unminted, target }, r) => {
+      const isBurst = r === 0
+      const ops: readonly Op[] = first === 'withdraw' ? [first, 'transfer'] : [first, 'withdraw']
+      for (const op of unminted ? [] : (['withdraw', 'transfer'] as const))
+        add(
+          `r${r}-id-${op}`,
+          ['POST', '/requests', `{"for":"${op}"}`],
+          [201, { id: minted[op] }, `/requests/${minted[op]}`],
+        )
+      const read = (edge: string, balance: number) =>
+        add(`r${r}-${edge}`, ['GET', '/wallet', null], [200, { balance }])
+      read('before', 100)
+      if (isBurst) releaseTick = ++tick
+      const t = tick
+      const spans = isBurst ? [[t + 1, t + 3] as const, [t + 2, t + 4] as const] : []
+      if (isBurst) tick += 4
+      const slots = ops.map((op, i) => {
+        const answer = isBurst || i === 0 ? ([200, { ok: true }] as const) : REFUSED
+        const path = `/wallet/${op}${target?.(i) ?? ''}`
+        return add(`r${r}-${op}`, ['POST', path, body(op, minted[op])], answer, spans[i])
+      })
+      read('after', isBurst ? 0 : 50)
+      return { slots, ops }
+    },
+  )
   const { p, arm } = project(ledger)
   const readback = (id: string, edge: 'sent' | 'done') => ({
     kind: 'whole',
@@ -292,6 +297,33 @@ describe('U-20b conserved quantity with fresh request ids (@kernel)', () => {
       { ids: A, body },
       { ids: A, body: numbered(['transfer', 'withdraw']), ...last },
     )
+  })
+  const targets = [
+    (n: number) => `/a1b2c3d${n}`,
+    (n: number) => `/730${n}`,
+    (n: number) => `?target=t${n}`,
+  ]
+  const unminted = { ids: A, unminted: true } as const
+  it('FP: a twin trades the targets of the two operations, so one of them never went first', () => {
+    for (const target of targets) {
+      const run = { ...unminted, target }
+      const v = kernel.evaluateCausalProof(raceOf(run, run, { ...run, ...last }))
+      assert.ok(!v.ok, `confirmed ${target(0)}`)
+      assert.equal('reason' in v.unsat ? v.unsat.reason : '', 'sequential_order_uncovered')
+    }
+  })
+  it('TP twin: each operation keeps its own target in every run', () => {
+    for (const target of targets) {
+      const run = { ...unminted, target }
+      confirmed(run, run, { ...run, ...last, target: n => target(1 - n) })
+    }
+  })
+  it('TP twin: each run on its own shift, its team taking the id of the shift in the run before', () => {
+    const nested = (team: number) => ({
+      ...unminted,
+      target: () => `/teams/${team}/shifts/${team + 1}`,
+    })
+    confirmed(nested(1), nested(2), { ...nested(3), ...last })
   })
   it('FP: every run sends its own minted id, which may be a price quote or may have expired', () => {
     unbound({ ids: A }, { ids: B }, { ids: C, ...last })
