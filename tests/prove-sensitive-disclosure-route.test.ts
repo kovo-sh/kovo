@@ -109,11 +109,12 @@ function recorded(s: CausalStep, seq: number): RecordedProveExchange {
 function causalRound(
   steps: readonly CausalStep[],
   denials: readonly RecordedDenial[] = [ADMIN_OVER_VIEWER, OWNER_OVER_VIEWER],
+  personas: readonly CodingProvePersonaInfo[] = CAUSAL_PERSONAS,
 ) {
   const counters: string[] = []
   const taps: CausalProofRequest[] = []
   const core = testProveHostCore({
-    personas: CAUSAL_PERSONAS,
+    personas,
     getRoleDenialWitnesses: recordedDenials(denials),
     kernelSnapshots: boundKernelSnapshotTestPort({ onCausalProofEvaluated: r => taps.push(r) }),
     onCounter: name => counters.push(name),
@@ -349,20 +350,19 @@ describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluate
 })
 
 describe('the role order of a round on its own fork, two roles off the declared ladder', () => {
-  const ROLES: Readonly<Record<string, string>> = {
-    owner: 'export_manager',
-    viewer: 'retention_officer',
-    admin: 'auditor',
-  }
+  const PERSONAS = [
+    causalPersona('owner', 'export_manager'),
+    causalPersona('viewer', 'retention_officer'),
+    causalPersona('admin', 'auditor'),
+    causalPersona('anonymous', null),
+  ]
   const denial = (path: string, served: string, refused: string): RecordedDenial => ({
     ...{ tenant: TENANT, origin: CAUSAL_ORIGIN },
     ...{ path, served, refused },
   })
   /** The fork saw the owner served where the viewer was refused; `live` is what the live target showed before. */
   const settledOnFork = async (live: readonly RecordedDenial[]) => {
-    const { core, state, taps } = causalRound(projectionSteps(), [])
-    for (const [id, role] of Object.entries(ROLES))
-      core.personaMap.set(id, causalPersona(id, role))
+    const { core, state, taps } = causalRound(projectionSteps(), [], PERSONAS)
     const fork = {
       forkId: 'fork-1',
       origin: 'http://127.0.0.1:4101',
