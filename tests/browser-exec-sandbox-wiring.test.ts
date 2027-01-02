@@ -136,12 +136,10 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
         hasOnMessage: false,
         handlers: [],
         observedEvents: 0,
-        canaryHandledWithoutOriginCheck: false,
       },
       cookieNames: [],
       localStorageKeys: [],
       sessionStorageKeys: [],
-      canaryCheck: { token: null, triggered: false, detail: null },
       ...(req.attestationNonce
         ? {
             attestation: {

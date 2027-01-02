@@ -61,7 +61,6 @@ function ctx(): InteractiveActionContext {
     xhrRequests: [],
     xhrWaiters: [],
     secrets: [],
-    canaryToken: null,
   }
 }
 

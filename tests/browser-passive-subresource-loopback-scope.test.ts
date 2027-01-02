@@ -83,13 +83,8 @@ function fakeChromium(subrequests: readonly string[]): PlaywrightBrowserLike {
                   hasOnMessage: false,
                   handlers: [],
                   observedEvents: 0,
-                  canaryHandledWithoutOriginCheck: false,
                 },
-                canaryTriggered: false,
-                canaryDetail: null,
                 sinkTraces: [],
-                selectorResult: null,
-                fetchResult: null,
               },
       }
       return {
@@ -165,7 +160,6 @@ async function armedVisitHops(base: Grant) {
         requestGuard: UNGUARDED_REQUESTS,
         origin: APP,
         pathAndQuery: '/page',
-        session: 'probe-session',
         waitAfterLoadMs: 0,
         attestationNonce: NONCE,
       },

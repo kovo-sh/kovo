@@ -273,7 +273,7 @@ export class EgressSanitizer {
    *   only raw `cookie`/`set-cookie` string properties.
    * - On `worker_rpc`, `browser_result`, `llm_context`, `storage_log`, `export`: strips sensitive
    *   HTTP header maps uniformly via `sanitizeHttpHeaders` and scrubs every string leaf via
-   *   `redactText` (without clobbering benign structured fields like `canaryCheck.token`).
+   *   `redactText` (without clobbering benign structured fields like `attestation.nonce`).
    */
   sanitizeValue<T>(value: T, channel: EgressChannel = 'worker_rpc'): T {
     return this.sanitizeNode(value, channel, this.getCompiledMatcher())

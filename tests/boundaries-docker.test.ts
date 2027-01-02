@@ -530,12 +530,11 @@ test('ScopedBrowser enforces 100%-brokered third-party abort', { timeout: 30_000
       requestGuard: UNGUARDED_REQUESTS,
       origin: northstar,
       pathAndQuery: '/vulnerable',
-      checkKind: 'postmessage',
     },
     makeGrant(),
     AbortSignal.timeout(25_000),
   )
-  assert.equal(visit.postMessageListeners.canaryHandledWithoutOriginCheck, true)
+  assert.equal(visit.postMessageListeners.count, 1)
   assert.equal(
     thirdPartyHits,
     0,

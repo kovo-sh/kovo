@@ -27,6 +27,7 @@ import type {
   BrowserVisitResult,
   PlaywrightBrowserLike,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   Grant,
@@ -127,13 +128,8 @@ function fakeChromium(subrequests: readonly Sub[], outcomes: Outcome[]): Playwri
                   hasOnMessage: false,
                   handlers: [],
                   observedEvents: 0,
-                  canaryHandledWithoutOriginCheck: false,
                 },
-                canaryTriggered: false,
-                canaryDetail: null,
                 sinkTraces: [],
-                selectorResult: null,
-                fetchResult: null,
               },
       }
       return {
@@ -193,7 +189,14 @@ function wireBroker(sent: WireHop[], bodyFor: (path: string) => string): Request
   return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
+/** An account: its jar is what the page's own hops ride, and no passive hop may. */
+const MEMBER: ResolvedPersona = {
+  ...{ id: 'persona-member', handle: 'member', roleLabel: 'member', originAllowlist: [APP] },
+  ...{ authKind: 'bearer', headerName: null, secret: 'fixture-member-value', canaryMarkers: [] },
+}
+
 const appGrant = (): Grant => ({
+  personas: new Map([['member', MEMBER]]),
   origin: APP,
   tier: 2,
   maxRpsPerOrigin: 1000,
@@ -227,7 +230,7 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
           requestGuard: UNGUARDED_REQUESTS,
           origin: APP,
           pathAndQuery: '/page',
-          session: 'probe-session',
+          persona: 'member',
           waitAfterLoadMs: 0,
           ...(attestationNonce ? { attestationNonce } : {}),
         },
@@ -247,7 +250,7 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
         assert.equal(hop.authorization, null, 'no persona credential on a passive hop')
         assert.equal(hop.cookie, null, 'no session jar on a passive hop')
       }
-      assert.equal(sent.find(r => r.origin === APP)?.cookie, null, 'fresh probe-session jar')
+      assert.equal(sent.find(r => r.origin === APP)?.cookie, null, 'fresh jar')
       assert.equal(sent.filter(r => r.origin === FOREIGN).length, 0)
       const served = outcomes.filter(o => o.fulfilled !== null).map(o => o.url)
       assert.deepEqual(
@@ -280,7 +283,7 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
       assert.equal(
         sent.find(r => r.origin === APP)?.cookie,
         'sid_app=jar-bound',
-        'the document hop rides the probe-session jar',
+        'the document hop rides the jar of its account',
       )
       assert.equal(outcomes.find(o => o.url === `${CDN}/w.js`)?.fulfilled, `${WIDGET}//v1`)
       assert.deepEqual(second.subresources?.pinned, first.subresources?.pinned)

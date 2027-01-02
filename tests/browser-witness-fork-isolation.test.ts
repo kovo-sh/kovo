@@ -129,6 +129,12 @@ before(async () => {
   }
 })
 
+/** An account whose own credential is no cookie, so that a hop's cookies are those of its jar alone. */
+const memberOn = (origin: string): ResolvedPersona => ({
+  ...{ id: 'p_member', handle: 'member', roleLabel: 'member', originAllowlist: [origin] },
+  ...{ authKind: 'bearer', headerName: null, secret: 'fixture-member-value', canaryMarkers: [] },
+})
+
 function openBrowser(t: TestContext, live: string, sibling: string) {
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const browser = new ScopedBrowser(broker, { launchBrowser })
@@ -137,7 +143,10 @@ function openBrowser(t: TestContext, live: string, sibling: string) {
     await broker.closeTransport()
   })
   const canRead = (o: string) => o === live || o === sibling
-  const grant = makeLabGrant(live, { tier: 3, maxRpsPerOrigin: 1_000, canRead }) as unknown as Grant
+  const grant = makeLabGrant(live, {
+    ...{ tier: 3, maxRpsPerOrigin: 1_000, canRead },
+    personas: new Map([['member', memberOn(live)]]),
+  }) as unknown as Grant
   const runId = `run-${randomUUID()}`
   return (
     pathAndQuery: string,
@@ -146,7 +155,7 @@ function openBrowser(t: TestContext, live: string, sibling: string) {
   ) =>
     browser.visitPage(
       {
-        ...{ origin: live, pathAndQuery, runId, session: 'r1', assignmentId: 'a1', requestGuard },
+        ...{ origin: live, pathAndQuery, runId, persona: 'member', requestGuard },
         ...{ timeoutMs: 15_000, ...(forkDial ? { forkDial } : {}) },
       },
       grant,

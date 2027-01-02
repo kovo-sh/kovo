@@ -72,10 +72,8 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
       ...{ links: [], forms: [], xhrRequests: [], blockedOrigins: [], consoleMessages: [] },
       postMessageListeners: {
         ...{ count: 0, hasOnMessage: false, handlers: [], observedEvents: 0 },
-        canaryHandledWithoutOriginCheck: false,
       },
       ...{ cookieNames: [], localStorageKeys: [], sessionStorageKeys: [] },
-      canaryCheck: { token: null, triggered: false, detail: null },
       ...(req.attestationNonce
         ? {
             attestation: {
