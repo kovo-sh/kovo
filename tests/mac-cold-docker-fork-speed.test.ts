@@ -2,7 +2,7 @@
  * Rung-1 (<5s, $0) contract of fork speed on a Mac, whose lab forks are all cold-Docker boots:
  *   (a) available memory is what `vm_stat` calls reclaimable, not the few free pages `os.freemem()` counts;
  *   (b) a prewarmed run boots its standby before any round asks, and that memory reading lets the stock deepen;
- *   (c) one round on a clean independent boot is the verdict, a predicted id included; a shared live target needs two.
+ *   (c) one round on a clean independent boot is the verdict, a predicted value included; a shared live target needs two.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,13 +14,13 @@ import {
   readHostAvailMemBytes,
 } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import {
-  proveOnForks,
-  TWO_WORKSPACES,
-  useAuthzLoopbackHost,
-} from './helpers/authz-core-loopback.ts'
+import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
 import { forkOf, GIB, scriptedForkPool, settle } from './helpers/lab-fork-pool-harness.ts'
-import { SEQUENTIAL, sequentialApp } from './helpers/sequential-app-loopback.ts'
+import {
+  PREDICTED_REF,
+  PREDICTED_REF_PRINCIPALS,
+  servePredictedRefApp,
+} from './helpers/predicted-ref-loopback.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 useAuthzLoopbackHost()
@@ -136,15 +136,14 @@ describe('(b) cold-Docker prewarm at t=0', () => {
   })
 })
 
-describe('(c) rounds a predicted id needs', () => {
-  const oracle = 'tenancy_handle_squat'
-  /** `reads`: how many foreign reads each copy of the app serves before it answers 404. */
-  const prove = (t: TestContext, universe: 'forks' | 'live', reads: number) =>
+describe('(c) rounds a predicted value needs', () => {
+  const oracle = 'identity_binding'
+  /** `takeovers`: how many foreign confirmations each copy of the app takes before it answers 400. */
+  const prove = (t: TestContext, universe: 'forks' | 'live', takeovers: number) =>
     proveOnForks({
-      ...{ universe, oracle, mode: 'sequential_prediction', tenants: TWO_WORKSPACES },
-      guard: 'raw_path',
-      script: SEQUENTIAL.replace("'member_a'", "'mia'").replace("'owner_b'", "'olga'"),
-      serve: async () => ({ origin: await sequentialApp(t, reads), close: async () => {} }),
+      ...{ universe, oracle, script: PREDICTED_REF, tenants: ONE_WORKSPACE, guard: 'none' },
+      serve: () => servePredictedRefApp(t, takeovers),
+      attestedPrincipals: PREDICTED_REF_PRINCIPALS,
     })
 
   it('one, on a clean independent boot', async t => {

@@ -91,8 +91,10 @@ function isRouteIRPath(path: string): boolean {
 }
 
 /** A route-IR record anchored in a declared API document (JSON / YAML spec) rather than in code. */
-export const isDeclaredSpecPath = (path: string): boolean => DECLARED_SPEC_EXTS.some(ext => path.endsWith(ext))
-
+export const isDeclaredSpecPath = (path: string): boolean => {
+  const lower = path.toLowerCase()
+  return DECLARED_SPEC_EXTS.some(ext => lower.endsWith(ext))
+}
 
 type GlobToken =
   | { readonly t: 'lit'; readonly c: string }

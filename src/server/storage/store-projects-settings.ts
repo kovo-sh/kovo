@@ -1,29 +1,19 @@
 /**
- * `ProjectsRepository` layer: project create/update, lab configuration, and sandbox write allowlist.
+ * `ProjectsRepository` layer: project create/update, and lab configuration.
  */
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
-  assetOriginForProject,
   isLabProject,
-  isSameSandboxWriteRule,
   labAssetOrigin,
   LabSeedCommandRetiredError,
   legacyLabSeedCommandMigration,
   maxProjectSeeds,
-  sandboxWriteAllowlistSchema,
   seedOriginSchema,
   shortText,
 } from '../../domain.ts'
-import type {
-  ApprovedEndpointPattern,
-  LabConfig,
-  newProject,
-  SandboxWriteRuleChange,
-  SandboxWriteRuleKey,
-} from '../../domain.ts'
-import { assertNever } from '../../shared/run-status.ts'
+import type { LabConfig, newProject } from '../../domain.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
 import {
@@ -79,74 +69,6 @@ function unmaskLabConfigEnv(next: LabConfig | null, stored: LabConfig | null): L
   }
 }
 
-/** Applies one rule edit to the stored list; an edit made against an outdated list fails instead of overwriting it. */
-function applySandboxWriteRuleChange(
-  stored: readonly ApprovedEndpointPattern[],
-  change: SandboxWriteRuleChange,
-  originSchema: ReturnType<typeof assetOriginForProject>,
-): ApprovedEndpointPattern[] {
-  const normalize = (rule: SandboxWriteRuleKey): SandboxWriteRuleKey => {
-    const pathPattern = rule.pathPattern.trim()
-    if (!pathPattern.startsWith('/')) {
-      throw new Error('Allowlist path pattern must start with "/".')
-    }
-    return {
-      origin: originSchema.parse(rule.origin),
-      method: rule.method.trim().toUpperCase(),
-      pathPattern,
-    }
-  }
-  const requireStored = (target: SandboxWriteRuleKey): ApprovedEndpointPattern => {
-    const found = stored.find(entry => isSameSandboxWriteRule(entry, target))
-    if (!found) {
-      throw new Error(
-        'This write rule was changed or removed since the page loaded. Reload the page and try again.',
-      )
-    }
-    return found
-  }
-  const requireUnused = (rule: SandboxWriteRuleKey, others: readonly ApprovedEndpointPattern[]) => {
-    if (others.some(entry => isSameSandboxWriteRule(entry, rule))) {
-      throw new Error(
-        'This write rule is already approved. Reload the page to see the current rules.',
-      )
-    }
-  }
-  switch (change.kind) {
-    case 'add': {
-      const rule = normalize(change.rule)
-      requireUnused(rule, stored)
-      const next = [...stored, { ...rule, createdAt: Date.now() }]
-      const checked = sandboxWriteAllowlistSchema.safeParse(next)
-      if (!checked.success) {
-        throw new Error(checked.error.issues[0]?.message ?? 'Invalid write rule.')
-      }
-      return next
-    }
-    case 'change': {
-      const found = requireStored(change.target)
-      const rule = normalize(change.rule)
-      requireUnused(
-        rule,
-        stored.filter(entry => !isSameSandboxWriteRule(entry, change.target)),
-      )
-      // A legacy list may hold the same rule twice: the edit replaces every copy with one changed rule.
-      return stored.flatMap(entry =>
-        entry === found
-          ? [{ ...entry, ...rule }]
-          : isSameSandboxWriteRule(entry, change.target)
-            ? []
-            : [entry],
-      )
-    }
-    case 'remove':
-      requireStored(change.target)
-      return stored.filter(entry => !isSameSandboxWriteRule(entry, change.target))
-    default:
-      return assertNever(change, 'SandboxWriteRuleChange')
-  }
-}
-
 export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore {
   createProject(input: z.output<typeof newProject>) {
     return this.session.operate(input, () => {
@@ -173,14 +95,6 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           seeds: validatedSeeds,
           defaultScope: validatedSeeds,
           labConfig,
-          sandboxWriteAllowlist: (input.sandboxWriteAllowlist ?? []).map(
-            ({ source, scopeRevision, createdAt, ...pattern }): ApprovedEndpointPattern => ({
-              ...pattern,
-              ...(source !== undefined ? { source } : {}),
-              ...(scopeRevision !== undefined ? { scopeRevision } : {}),
-              ...(createdAt !== undefined ? { createdAt } : {}),
-            }),
-          ),
           createdAt: Date.now(),
         })
         .returning()
@@ -302,36 +216,6 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
       })
       // The idempotency record and the caller only ever see the masked config.
       return toClientProject({ id: project.id, labConfig: nextConfig })
-    })
-  }
-
-  updateProjectSandboxWriteAllowlist(input: {
-    requestId: string
-    projectId: string
-    change: SandboxWriteRuleChange
-  }) {
-    return this.session.operate(input, () => {
-      const project = this.project(input.projectId)
-      const sandboxWriteAllowlist = applySandboxWriteRuleChange(
-        project.sandboxWriteAllowlist,
-        input.change,
-        assetOriginForProject(project),
-      )
-      this.session.db
-        .update(tables.projects)
-        .set({ sandboxWriteAllowlist })
-        .where(eq(tables.projects.id, project.id))
-        .run()
-      this.session.event(
-        null,
-        'project.sandbox_allowlist_updated',
-        'Project sandbox write allowlist updated.',
-        {
-          projectId: project.id,
-          count: sandboxWriteAllowlist.length,
-        },
-      )
-      return { id: project.id, sandboxWriteAllowlist }
     })
   }
 }

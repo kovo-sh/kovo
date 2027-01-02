@@ -119,8 +119,6 @@ export async function stageCodeGraph(
     bump('surface.code_graph.files', stats.files)
     bump('surface.code_graph.worker_shards_conserved', stats.workerShards)
     if (stats.walkTruncated) bump('surface.code_graph.walk_truncated')
-    if (stats.oversizeSkipped > 0)
-      bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)
     for (const [reason, n] of Object.entries(stats.skipped))
       bump(`surface.code_graph.skipped.${reason}`, n)
     bumpWithheld(bump, 'surface.code_graph.withheld', stats.withheld)

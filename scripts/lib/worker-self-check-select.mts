@@ -4,8 +4,10 @@
  *
  * Selection: `selectPreflightTests`, the nearest tests under the self-check's wall-clock budget. It never adds what the
  * check before queueing always runs (gate-graph-select.mts): the pool runs that right after the worker exits, and running
- * it here too costs a worker minutes per run. What it adds to the budget is the selector's own must-run set, which needs the train's
- * failure history: a suite that keeps failing other branches ranks far from most diffs, so the budget alone defers it.
+ * it here too costs a worker minutes per run. What it adds to the budget is the selector's own must-run set, which needs
+ * the train's failure history: a suite this change already failed. A suite that only failed two or more OTHER branches
+ * gets no such place here (`recent` is dropped; the check before queueing runs it by the same rule): on 2 Jan 2027 eleven
+ * such suites took 64% of the self-checks' test time and were never red.
  *
  * Every selected test carries its class (`classByTest`); `worker-self-check-run.mts` runs them and holds the budget by
  * the clock.
@@ -22,7 +24,11 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { readGateFailureHistory, type GateFailureHistory } from './gate-failure-history.mts'
+import {
+  promotableGateFailures,
+  readGateFailureHistory,
+  type GateFailureHistory,
+} from './gate-failure-history.mts'
 import { parseSentGateFailures } from './pre-enqueue-gate-failures.mts'
 import {
   readExpectedTimings,
@@ -41,6 +47,10 @@ function historyOf(root: string, env: Env): GateFailureHistory {
   return sent
 }
 
+/** What `history` holds for `changed`, without the suites that failed two or more other branches (module doc). */
+const withoutRepeats = (history: GateFailureHistory, changed: readonly string[]) =>
+  ({ ...promotableGateFailures(history, changed), kind: 'sent', recent: [] }) as const
+
 function main(argv: readonly string[], env: Env): number {
   const { values } = parseArgs({
     args: [...argv],
@@ -50,11 +60,12 @@ function main(argv: readonly string[], env: Env): number {
   if (!values.changed || !(budgetMs > 0))
     throw new Error('--changed <files> and a positive --budget-ms are required')
   const root = process.cwd()
-  const selection = selectPreflightTests(root, values.changed.split(','), {
+  const changed = values.changed.split(',')
+  const selection = selectPreflightTests(root, changed, {
     budgetMs,
     jobs: resolveFastTestJobs(root, env),
     expectedMs: readExpectedTimings(root, env),
-    gateFailures: historyOf(root, env),
+    gateFailures: withoutRepeats(historyOf(root, env), changed),
   })
   process.stdout.write(`${JSON.stringify(selection)}\n`)
   return 0

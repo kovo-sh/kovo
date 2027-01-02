@@ -48,8 +48,12 @@ const ADDED_COLUMNS: readonly (readonly [table: string, columns: string])[] = [
   ['replay_specs', 'proof_artifact_id proof_receipt'],
 ]
 
-/** Those of them that step v22 dropped again. */
-const DROPPED_COLUMNS: ReadonlySet<string> = new Set(['environment_mode', 'route_denylist'])
+/** Those of them that steps v22 and v24 dropped again. */
+const DROPPED_COLUMNS: ReadonlySet<string> = new Set([
+  'environment_mode',
+  'route_denylist',
+  'sandbox_write_allowlist',
+])
 
 const FINDING = {
   ...{ id: 'find-1', origin: ORIGIN, title: 'Old finding', status: 'pending', severity: 'high' },
@@ -188,7 +192,6 @@ test('a database of every earlier form opens with its rows, the newer columns an
       assertColumnsOfTheForm(storage.client)
 
       assert.equal(storage.listWorkspace().projects[0]?.name, 'Old project')
-      assert.deepEqual(storage.project('proj-1').sandboxWriteAllowlist, [])
       const [profile] = storage.modelProfileRows.list()
       assert.deepEqual([profile?.name, profile?.roleAffinity], ['Old profile', 'any'])
       const run = storage.run('run-1')

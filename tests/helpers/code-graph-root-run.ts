@@ -48,7 +48,6 @@ export async function runRootOverCorpus(
 ) {
   const surface = createSeamSurface({
     timeline,
-    runtime: liveHostRuntime,
     repoRoot: rootDir,
     origins: ['http://127.0.0.1:9'],
     externalReport: null,

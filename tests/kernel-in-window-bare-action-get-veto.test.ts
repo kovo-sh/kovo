@@ -124,9 +124,9 @@ const hsBare = (action: string, order: Order, o: Over = ACK) =>
   hsEx('bare', 35, order, 'owner_b', { path: `${DOC}/${action}`, ...o })
 
 describe('tenancy_handle_squat: an undeclared bare GET action straddling the probe vetoes', () => {
-  it('clean twin: no bare action confirms', () => {
+  it('clean twin: no bare action stays open', () => {
     const v = evaluateTenancyHandleSquat(hsInput(null))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   for (const action of ACTIONS) {
     it(`rejects GET ${DOC}/${action} -> {"ok":true} in flight across the probe`, () => {
@@ -134,18 +134,18 @@ describe('tenancy_handle_squat: an undeclared bare GET action straddling the pro
       assert.equal(v.confirmed, false, `${action}: ${v.reason}`)
       assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     })
-    it(`clean twin: GET ${DOC}/${action} sent after the probe completed confirms`, () => {
+    it(`clean twin: GET ${DOC}/${action} sent after the probe completed stays open`, () => {
       const v = evaluateTenancyHandleSquat(hsInput(hsBare(action, [9, 10])))
-      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
     })
-    it(`clean twin: GET ${DOC}/${action} refused with a 403 confirms`, () => {
+    it(`clean twin: GET ${DOC}/${action} refused with a 403 stays open`, () => {
       const v = evaluateTenancyHandleSquat(hsInput(hsBare(action, [6, 9], REFUSED)))
-      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
     })
   }
-  it('clean twin: an in-flight sub-collection read returning a representation confirms', () => {
+  it('clean twin: an in-flight sub-collection read returning a representation stays open', () => {
     const v = evaluateTenancyHandleSquat(hsInput(hsBare('comments', [6, 9], REPRESENTATION)))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 })
 

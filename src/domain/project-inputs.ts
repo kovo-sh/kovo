@@ -1,6 +1,6 @@
 /** Lab config, scoped asset origin schemas, and project/run/asset/spec creation inputs. */
 import { z } from 'zod'
-import { approvalPolicies, capabilityTiers, sandboxWriteAllowlistSchema } from './approval.ts'
+import { approvalPolicies, capabilityTiers } from './approval.ts'
 import {
   defaultBudgetRequests,
   defaultBudgetUsd,
@@ -303,7 +303,6 @@ export const newProject = z
     name: shortText,
     seeds: z.array(z.string().trim().min(1).max(253)).min(1).max(maxProjectSeeds),
     labConfig: labConfigSchema.optional(),
-    sandboxWriteAllowlist: sandboxWriteAllowlistSchema.optional(),
   })
   .transform((data, ctx) => {
     const originSchema = seedOriginSchema(data.seeds)

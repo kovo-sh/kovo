@@ -21,6 +21,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { guardedDisclosureOf, guardedHandleDecoyOf } from './anonymous-read-corroboration.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
+import { dbInsertEffectOf } from './db-insert-effect.ts'
 import { decoyBaselineOf, type DecoyBaseline } from './decoy-selector-control.ts'
 import { presentedCredentialCrossingOf } from './gated-credential.ts'
 import { issuedHandleReachOf } from './issued-handle-reach.ts'
@@ -45,7 +46,10 @@ export type TokenGatedCrossing = {
 
 export type AnonCrossingProof =
   | TokenGatedCrossing
-  /** The credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`). */
+  /**
+   * The credential-free write changed what a signed-in principal reads: two of that principal's reads show it
+   * (`anonymousWriteEffectOf`), or the host read the new row in the database itself (`dbInsertEffectOf`).
+   */
   | { readonly kind: 'anonymous_write_effect' }
   /**
    * A request that is no read answered with an owner's data once it named that owner: `bareRefusalId` named nobody and was
@@ -131,7 +135,8 @@ export function anonCrossingProofOf(
   if (!isAnonymousKisFact(snapshot, probe)) return null
   const gated = tokenGatedCrossingOf(snapshot, probe)
   if (gated !== null) return gated
-  if (read.hasAnonymousWriteEffect) return { kind: 'anonymous_write_effect' }
+  if (read.hasAnonymousWriteEffect || dbInsertEffectOf(snapshot, probe) !== null)
+    return { kind: 'anonymous_write_effect' }
   if (read.isWithheldElsewhere) {
     const guarded = guardedDisclosureOf(snapshot, probe)
     return guarded === null

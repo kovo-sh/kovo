@@ -635,6 +635,11 @@ function soloDetail(r: SoloReason): string {
   }
 }
 
+/** Does a claim isolate `t` wherever it stands, so that the next group never takes it (`soloReason`)? */
+export function gatesAlone(t: GroupableTicket, queueDir: string): boolean {
+  return soloReason(t, queueDir) !== null
+}
+
 /**
  * May waiting ticket `e` join the retest of a red batch's `kept` members (merge-batch-top-up.mts)? Only one that a
  * claim would have grouped with them: their kernel class and gate lane, not critical, nothing that gates alone.

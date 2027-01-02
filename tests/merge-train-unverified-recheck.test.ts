@@ -167,6 +167,30 @@ test('(c) a re-check that finds no host leaves it unverified: it gates alone, th
   )
 })
 
+test('re-checks run by queue priority, then oldest first, whatever the list order', async t => {
+  const { file } = queueOf(t, [])
+  const enqueue = (name: string, priority: string | undefined, minute: number) => {
+    const now = () => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString()
+    const ticket = { branch: `agents/${name}`, sha: shaOf(minute + 1), nonKernel: true, priority }
+    // An operator reason other than main-red: a critical ticket the emergency lane leaves to the re-check.
+    const reason = priority === 'critical' ? { criticalReason: 'merge-infra' } : {}
+    recordPreEnqueueVerdict(dirname(file), { ...ticket, result: NO_HOST })
+    q.enqueueBranch({ ...ticket, ...reason }, { file, now })
+  }
+  enqueue('low-old', 'low', 0)
+  enqueue('low-new', 'low', 1)
+  enqueue('normal', undefined, 2)
+  enqueue('high-new', 'high', 5)
+  enqueue('high-old', 'high', 3)
+  enqueue('critical', 'critical', 6)
+  const checked: string[] = []
+  await recheckUnverifiedTickets({
+    ...{ file, mainHealth: GREEN_MAIN, mainSha: MAIN, say: () => {}, flake: NO_FLAKE },
+    check: h => (checked.push(h.branch.slice('agents/'.length)), NO_HOST),
+  })
+  assert.deepEqual(checked, ['critical', 'high-old', 'high-new', 'normal', 'low-old', 'low-new'])
+})
+
 test('a ticket whose container suites alone gave way is never re-checked, and a re-check may end so', async t => {
   const { dir, file, branches } = queueOf(t, [CONTAINERS_LEFT, NO_HOST, PASS])
   assert.equal(factOf(file, branches[0]!), 'containers_left')

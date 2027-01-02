@@ -13,12 +13,12 @@ import type { HostFactorCodes } from '../inline/step-up-factor-twin.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { personaIdOf, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 import { phaseRemainingMs } from './prove-settlement-clock.ts'
 
 const STEP_UP_FACTOR_USAGE =
-  "kovo.mint('stepUpFactor', { persona: owner.id }) // the valid code; { persona: owner.id, decoy: true }: a wrong one"
+  "kovo.mint('stepUpFactor', { persona: owner }) // the valid code; { persona: owner, decoy: true }: a wrong one"
 
 const factorMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.mint("stepUpFactor"): ${problem}`, STEP_UP_FACTOR_USAGE)
@@ -37,9 +37,11 @@ export function mintStepUpFactor(
 ): string {
   const unknown = Object.keys(opts ?? {}).find(k => k !== 'persona' && k !== 'decoy')
   if (unknown !== undefined) throw factorMisuse(`unknown option "${unknown}"`)
-  const persona = opts?.['persona']
+  const persona = personaIdOf(opts?.['persona'])
   if (typeof persona !== 'string' || persona.trim() === '')
-    throw factorMisuse('opts.persona must name the persona whose enrolled factor signs the code')
+    throw factorMisuse(
+      'opts.persona must be the user (or persona id) whose enrolled factor signs the code',
+    )
   const validity = validityOf(opts?.['decoy'])
   const custody = roundSecretCustodyOf(state)[0]
   const ask = { validity, sender: OWNER_SENDER, mode: 'peek' } as const

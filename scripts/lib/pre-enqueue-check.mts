@@ -320,7 +320,10 @@ function runPrepared(
   if (main.code !== 0 || tip.code !== 0)
     throw new Error(`pre-enqueue: cannot resolve ${MAIN_REF} or ${sha || branch} in ${repoRoot}`)
   tested = { testedMain: main.stdout }
-  const fork = forkDiff(git, repoRoot, main.stdout, tip.stdout)
+  const forked = forkDiff(git, repoRoot, main.stdout, tip.stdout)
+  if (forked.kind === 'no-common-history')
+    throw new Error(`pre-enqueue: ${branch} shares no history with main ${main.stdout}`)
+  const fork = forked.diff
   const changedFiles = fork.changed
   if (changedFiles.length === 0) return skipped('no-changes')
   // A generated-JSON-only conflict resolves exactly as the merge batch resolves it (pre-enqueue-merged-commit.mts).
@@ -643,7 +646,10 @@ export function runPreEnqueueTreeCli(
   // Every merged-tree role but the test-only shard needs the real changed files: the kernel-lane gates (Proof-GT
   // replay, clean-twin fuzz, parity pins) key on them, a checks-only or pinned run included; only the test scope
   // ignores the diff when a list is given.
-  const diff = testOnly ? null : forkDiff(defaultGit, io.cwd, main, tip)
+  const fork = testOnly ? null : forkDiff(defaultGit, io.cwd, main, tip)
+  if (fork?.kind === 'no-common-history')
+    throw new Error(`pre-enqueue: ${tip} shares no history with main ${main}`)
+  const diff = fork?.diff ?? null
   const changedFiles = diff?.changed ?? []
   const checksPassed = (tsc: string) => io.out(CHECKS_PASSED_MARKER + tsc)
   const shard = testOnly
