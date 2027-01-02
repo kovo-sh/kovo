@@ -153,15 +153,15 @@ Never use a copy of your real data.
 
 In the lab, a stand-in usually answers in place of other companies' services. No real payment is made and no real email is sent.
 
-| Service                                   | In the lab                                                                         |
-| ----------------------------------------- | ---------------------------------------------------------------------------------- |
-| Email                                     | Kovo catches every message. `kovo lab mail` shows them.                            |
-| Google, Microsoft, OpenID Connect sign-in | A stand-in with made-up accounts                                                   |
-| {{LAB_STAND_INS}}                         | A stand-in for the most used features                                              |
-| Supabase                                  | Supabase's own database, sign-in, storage and data API, run in the lab             |
-| Clerk                                     | Clerk's real test mode, for sign-in only. It needs the internet, but no Clerk account.              |
-| Firebase sign-in                          | A stand-in for accounts with an email and a password                               |
-| Anything else                             | Your agent writes a small stand-in, uses the service's test mode, or leaves it out |
+| Service                                   | In the lab                                                                             |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- |
+| Email                                     | Kovo catches every message. `kovo lab mail` shows them.                                |
+| Google, Microsoft, OpenID Connect sign-in | A stand-in with made-up accounts                                                       |
+| {{LAB_STAND_INS}}                         | A stand-in for the most used features                                                  |
+| Supabase                                  | Supabase's own database, sign-in, storage and data API, run in the lab                 |
+| Clerk                                     | Clerk's real test mode, for sign-in only. It needs the internet, but no Clerk account. |
+| Firebase sign-in                          | A stand-in for accounts with an email and a password                                   |
+| Anything else                             | Your agent writes a small stand-in, uses the service's test mode, or leaves it out     |
 
 **Not covered yet:**
 

@@ -194,13 +194,13 @@ Local stand-ins usually answer for outside services. For sign-in, Kovo can also 
 
 ## How it stacks up
 
-| Dimension               | **Kovo**                                                | ARTEX                                                  | Strix                                  | Classic DAST (ZAP / Nuclei)                        |
-| ----------------------- | ------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------- | -------------------------------------------------- |
-| **Safety & guardrails** | Private local copy, air-gapped worker, opaque vault     | Built for red-teaming; easy to misuse on your own apps | Containerized; operator-managed safety | Rule/template driven; manual auth and scope tuning |
-| **Finding proof**       | Zero-LLM replay proof + Verify Fix                      | Agent-generated PoCs and reports                       | Agent exploit scripts and PoCs         | Signature match; manual false-positive triage      |
-| **Code context**        | Source required; read-only `/repos` mounts              | Primarily external / black-box                         | Source + dynamic hybrid                | Black-box HTTP only                                |
-| **Interface**           | Self-hosted end-to-end management UI                    | Self-hosted web UI                                     | CLI-first                              | Desktop GUI (ZAP) / CLI (Nuclei)                   |
-| **License**             | Apache 2.0                                              | Open-source / source-available                         | Apache 2.0                             | Apache 2.0 / MIT                                   |
+| Dimension               | **Kovo**                                            | ARTEX                                                  | Strix                                  | Classic DAST (ZAP / Nuclei)                        |
+| ----------------------- | --------------------------------------------------- | ------------------------------------------------------ | -------------------------------------- | -------------------------------------------------- |
+| **Safety & guardrails** | Private local copy, air-gapped worker, opaque vault | Built for red-teaming; easy to misuse on your own apps | Containerized; operator-managed safety | Rule/template driven; manual auth and scope tuning |
+| **Finding proof**       | Zero-LLM replay proof + Verify Fix                  | Agent-generated PoCs and reports                       | Agent exploit scripts and PoCs         | Signature match; manual false-positive triage      |
+| **Code context**        | Source required; read-only `/repos` mounts          | Primarily external / black-box                         | Source + dynamic hybrid                | Black-box HTTP only                                |
+| **Interface**           | Self-hosted end-to-end management UI                | Self-hosted web UI                                     | CLI-first                              | Desktop GUI (ZAP) / CLI (Nuclei)                   |
+| **License**             | Apache 2.0                                          | Open-source / source-available                         | Apache 2.0                             | Apache 2.0 / MIT                                   |
 
 ---
 
