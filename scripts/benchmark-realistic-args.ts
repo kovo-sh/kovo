@@ -303,6 +303,7 @@ Parallel agentic matrix:
   to how many cells run in parallel.
 
 Agentic runs need a worker-session-capable verifier:
+  no enabled model profile             -> exit 2 (several cells need --isolate-data-dir to share one)
   model profile + --verifier local-jq  -> exit 2 (inert workers) unless --no-llm
   model profile + --verifier docker    -> requires Docker socket access; run under
                                           newgrp docker -c '<command>'
