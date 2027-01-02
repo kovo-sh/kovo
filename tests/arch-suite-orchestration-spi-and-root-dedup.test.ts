@@ -187,7 +187,8 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       producedCapabilities: ['grant_handle'], proofReceipt: { vulnClass: 'bola' },
     }
     const last = { hopId: 'ht', target: { method: 'GET', pathAndQuery: '/v1/a' } }
-    assert.deepEqual(extractRootViolationEdge({ origin: ORIGIN, compositeReceipt: { hops: [messyHop, last] }, hopActors: { h1: ' user-1 ' } }), {
+    const messy: RootMintSubject = { origin: ORIGIN, compositeReceipt: { hops: [messyHop, last] }, hopActors: { h1: ' user-1 ' } }
+    assert.deepEqual(extractRootViolationEdge(messy), {
       origin: ORIGIN, rootStepMethod: 'POST', rootStepRouteTemplate: '/v1/grants', boundaryClass: 'acquired_capability_lineage',
       sourcePrincipal: 'user-1', targetAuthority: null, acquiredCapabilityKind: 'grant_handle', vulnFamily: 'authorization',
     })
@@ -287,7 +288,11 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       ['distinct minted principals', ...(['p-1', 'p-2'].map((k, i) => subjectOf(i ? t2 : t1, {
         path: '/v1/sessions/exchange', actor: 'unauthenticated', mintedPrincipal: `principal:${k}:member`,
       }, { vulnClass: 'jwt_forgery' })) as [DedupSubject, DedupSubject])],
-      ['plain single-hop findings', { origin: ORIGIN, endpoint: 'GET /v1/a', vulnClass: 'bola' }, { origin: ORIGIN, endpoint: 'GET /v1/b', vulnClass: 'bola' }],
+      [
+        'plain single-hop findings',
+        { origin: ORIGIN, endpoint: 'GET /v1/a', vulnClass: 'bola' },
+        { origin: ORIGIN, endpoint: 'GET /v1/b', vulnClass: 'bola' },
+      ],
     ]
     for (const [label, a, b] of pairs) {
       assert.equal(collapseAll([a, b]).length, 2, label)
