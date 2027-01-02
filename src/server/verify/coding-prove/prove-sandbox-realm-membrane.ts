@@ -294,6 +294,9 @@ function createRealmMembrane(
     } else if (typeof v === 'function') {
       const fn = wrapFn(v as (...a: unknown[]) => unknown)
       hostMethods.add(fn)
+      // A callable host namespace (`kovo.crossSite.submitForm`): its enumerable members cross like a record's.
+      for (const [key, member] of Object.entries(v))
+        Object.defineProperty(fn, key, { value: toRealm(member), enumerable: true })
       out = fn
     } else if (isUint8Array(v)) {
       out = tk.newBytes(v)

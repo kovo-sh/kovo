@@ -66,6 +66,7 @@ export function roundCrossSitePortOf(core: ProveHostCore, state: RoundState): Ro
   if (port.kind === 'unavailable') return port
   return {
     kind: 'bound',
+    dial: () => openPageDialOf(core, state),
     open: async req => {
       const dial = await openPageDialOf(core, state)
       const admission =
