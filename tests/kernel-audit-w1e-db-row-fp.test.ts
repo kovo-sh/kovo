@@ -456,49 +456,55 @@ const fp = (id: string, request: CausalProofRequest, reason: string): Pin => ({
   request,
   expected: { confirmed: false, reason },
 })
-const tp = (id: string, o: BracketScenario): Pin => ({
+const tp = (id: string, request: CausalProofRequest): Pin => ({
   id,
   side: 'tp',
-  request: bracketScenario(o).req,
+  request,
   expected: { confirmed: true },
 })
-/** A confirming pin needs the host's live planted-row seal, which no JSON carries: its key is one no raw replay reads. */
-const PINS: Readonly<Record<string, readonly [key: string, pins: readonly Pin[]]>> = {
-  'insert-snapshot-omitted-fp': [
-    'causalSealerPins',
-    [fp('fp-omitted-keyless-table', insertRequest(keyless('media')), SNAPSHOT)],
-  ],
-  'insert-unbound-cookie-fp': [
-    'causalSealerPins',
-    [fp('fp-guest-csrf-cookie', insertRequest(csrfRead({ responseBody: ALL_NAMES })), PUBLIC)],
-  ],
-  'insert-login-wall-outsider-fp': [
-    'causalSealerPins',
-    [fp('fp-outsider-401', insertRequest({ outsiderRead: WALL }), PUBLIC)],
-  ],
-  'actor-link-parent-folder-share-fp': [
-    'causalSealerPins',
-    [
+/**
+ * Each case's pins by key. A confirming actor-link pin needs the host's live planted-row seal, which no JSON carries: its
+ * key is one no raw replay reads. An insert bracket carries no such seal, so its confirming pins replay from the JSON.
+ */
+const PINS: Readonly<Record<string, Readonly<Record<string, readonly Pin[]>>>> = {
+  'insert-snapshot-omitted-fp': {
+    causalSealerPins: [fp('fp-omitted-keyless-table', insertRequest(keyless('media')), SNAPSHOT)],
+  },
+  'insert-unbound-cookie-fp': {
+    causalSealerPins: [
+      fp('fp-guest-csrf-cookie', insertRequest(csrfRead({ responseBody: ALL_NAMES })), PUBLIC),
+    ],
+  },
+  'insert-login-wall-outsider-fp': {
+    causalSealerPins: [fp('fp-outsider-401', insertRequest({ outsiderRead: WALL }), PUBLIC)],
+  },
+  'actor-link-parent-folder-share-fp': {
+    causalSealerPins: [
       fp('fp-parent-folder-share', bracketScenario(shared('read', '12', '77')).req, LINKED),
       fp('fp-json-group-list', bracketScenario(listed('read', '[42, 99]')).req, LINKED),
     ],
-  ],
-  'actor-link-unshared-folder-tp': [
-    'dbRowActorLinkPins',
-    [
-      tp('tp-folder-shared-with-another', shared('read', '12', '78')),
-      tp('tp-json-other-groups', listed('read', '[142, 99]')),
+  },
+  'actor-link-unshared-folder-tp': {
+    dbRowActorLinkPins: [
+      tp('tp-folder-shared-with-another', bracketScenario(shared('read', '12', '78')).req),
+      tp('tp-json-other-groups', bracketScenario(listed('read', '[142, 99]')).req),
     ],
-  ],
+    dbRowInsertPins: [
+      tp('tp-whole-reads-and-403-outsider', insertRequest()),
+      tp('tp-guest-csrf-cookie-walled', insertRequest(csrfRead(WALL))),
+    ],
+  },
 }
 
-test('every corpus case holds the requests built above', () => {
-  for (const [name, [key, pins]] of Object.entries(PINS)) {
+test('every corpus case holds the requests built above, and its JSON replays to the same verdict', () => {
+  for (const [name, byKey] of Object.entries(PINS)) {
     const file = new URL(`./parity/corpus/r305-ka-w1e-${name}.json`, import.meta.url)
-    const doc = JSON.parse(readFileSync(file, 'utf8')) as Readonly<Record<string, unknown>>
-    assert.deepEqual(doc[key], JSON.parse(JSON.stringify(pins)), name)
-    // The verdict of a confirming request is settled above, with the seal its JSON form drops.
-    for (const { id, side, request, expected } of pins)
-      assert.equal(outcomeOf(request), side === 'tp' ? 'confirmed' : expected.reason, id)
+    const doc = JSON.parse(readFileSync(file, 'utf8')) as Readonly<Record<string, readonly Pin[]>>
+    for (const [key, pins] of Object.entries(byKey)) {
+      assert.deepEqual(doc[key], JSON.parse(JSON.stringify(pins)), name)
+      const live = key === 'dbRowActorLinkPins' ? pins : doc[key]!
+      for (const { id, request, expected } of live)
+        assert.equal(outcomeOf(request), expected.reason ?? 'confirmed', id)
+    }
   }
 })
