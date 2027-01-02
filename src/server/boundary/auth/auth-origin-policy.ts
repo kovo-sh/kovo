@@ -166,7 +166,7 @@ export function isCredentialAddressAdmitted(
   return kind === 'private' && grant.labOrigin
 }
 
-function denylistVerdict(
+function ambiguousPathVerdict(
   scopePolicy: ScopePolicy | undefined,
   normalized: string,
   method: string,
@@ -176,10 +176,10 @@ function denylistVerdict(
   if (!scopePolicy || method === 'CONNECT') return null
   if (scopeEvaluator.originRole(scopePolicy, normalized) !== 'target') return null
   const pathAndQuery = `${url.pathname}${url.search}`
-  return scopeEvaluator.isRouteDenylisted(scopePolicy, pathAndQuery)
+  return scopeEvaluator.isAmbiguousPath(pathAndQuery)
     ? {
         allowed: false,
-        reason: `${refuser} refused denylisted route "${pathAndQuery}" on "${normalized}".`,
+        reason: `${refuser} refused ambiguous path "${pathAndQuery}" on "${normalized}".`,
       }
     : null
 }
@@ -262,7 +262,7 @@ function interactiveCapturePolicy(
       }
     }
     return (
-      denylistVerdict(scopePolicy, normalized, (method || 'GET').toUpperCase(), url, INTERACTIVE) ??
+      ambiguousPathVerdict(scopePolicy, normalized, (method || 'GET').toUpperCase(), url, INTERACTIVE) ??
       ALLOWED
     )
   }
@@ -413,7 +413,7 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
   const scope = effectiveScope
   const refreshTuples = admittedRefreshTuples(custodyManifest, p.declaredRefreshUrl)
   /**
-   * R3-H-3 / R4-H-3: ONLY `allowed` origins, enforcing scheme, `allowLocalLab`, ScopePolicy (`routeDenylist`), and
+   * R3-H-3 / R4-H-3: ONLY `allowed` origins, enforcing scheme, `allowLocalLab`, an unambiguous path, and
    * blocking non-GET/HEAD mutations unless they match an exact custody-manifest `(origin, method, path)` minter tuple.
    * Approving an IdP origin admits its reads, never its writes (a revoke or logout endpoint lives there too); no
    * manifest admits no mutation.
@@ -442,7 +442,7 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
         reason: `${REFRESH} refused origin "${normalized}" outside project ScopePolicy.`,
       }
     }
-    const denied = denylistVerdict(scope, normalized, upperMethod, url, REFRESH)
+    const denied = ambiguousPathVerdict(scope, normalized, upperMethod, url, REFRESH)
     if (denied) return denied
     if (
       upperMethod === 'GET' ||

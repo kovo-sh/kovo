@@ -502,7 +502,7 @@ async function scan(ctx, typed, emit) {
   if (flags.project && !UUID_RE.test(flags.project)) throw usage('--project must be a project id (UUID).', example)
   const failOn = flags['fail-on'] ?? 'high'
   if (!FAIL_ON_LEVELS.includes(failOn)) throw usage(`--fail-on must be one of ${FAIL_ON_LEVELS.join('|')} (got "${failOn}").`, example)
-  const tierRaw = parseIntOption('tier', flags.tier, { min: 0, max: 3 })
+  const tierRaw = parseIntOption('tier', flags.tier, { min: 1, max: 3 })
   const budget = resolveScanBudget(flags)
   const budgetUsd = budget.usd
   const maxRps = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 })

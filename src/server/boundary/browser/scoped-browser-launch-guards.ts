@@ -9,7 +9,7 @@ import type { ChromiumPlaywrightLauncher } from './launch.ts'
 import type { BrowserWsFrameTap } from './scoped-browser-ws-tap.ts'
 import type { WsConnectPermits } from './ws-connect-permits.ts'
 import type { Grant } from '../transport/broker.ts'
-import { evaluateBrowserScopeRequest, isRouteDenylisted } from '../../core/scope/policy.ts'
+import { evaluateBrowserScopeRequest, isAmbiguousPath } from '../../core/scope/policy.ts'
 import type {
   AssetOriginScope,
   PlaywrightContext,
@@ -127,7 +127,7 @@ function isScopedWebSocketAllowed(httpEquivalent: URL, scope: ScopedSocketScope 
     if (
       !decision.allowed ||
       decision.role !== 'target' ||
-      isRouteDenylisted(grant.scopePolicy, wsPath)
+      isAmbiguousPath(wsPath)
     )
       return deny()
   }

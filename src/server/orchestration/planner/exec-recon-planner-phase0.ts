@@ -221,7 +221,6 @@ export async function runPhase0InWorker(
         storage: host.storage,
         runId: freshRun.id,
         scopeRevision: freshRun.scopeRevision,
-        tier: freshRun.capabilityTier,
         origins: prioritizePhase0Origins(
           [...approvedOrigins],
           [...(grant.personas?.values() ?? [])].flatMap(p => p.originAllowlist),
@@ -253,7 +252,6 @@ export async function runPhase0InWorker(
               storage: host.storage,
               runId: freshRun.id,
               scopeRevision: freshRun.scopeRevision,
-              tier: freshRun.capabilityTier,
               budgetRequests: freshRun.budgetRequests,
               broker: host.broker,
               grant,

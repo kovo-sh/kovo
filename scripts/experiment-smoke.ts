@@ -526,7 +526,7 @@ async function microRun(
       services,
       engine: bounded,
       target,
-      environment: local ? 'local-lab' : 'public',
+      environment: 'local-lab',
       capabilityTier: 2,
       goal: `experiment-smoke first-contact liveness (${cellId})`,
       personas: declared,

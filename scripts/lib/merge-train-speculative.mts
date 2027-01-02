@@ -123,7 +123,6 @@ import { entryPriority, type ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { ClaimWindow } from './merge-batch-landing-timing.mts'
 import { handOver, type StartedChecks } from './merge-batch-spec-checks.mts'
-import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { timingOnlyGateLog } from './merge-train-head-refusal.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import type {

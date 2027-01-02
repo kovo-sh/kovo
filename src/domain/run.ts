@@ -1,6 +1,6 @@
 /** Run command union, run/worker lifecycle states, and run phase predicates. */
 import { z } from 'zod'
-import { approvalPolicies } from './approval.ts'
+import { approvalPolicies, capabilityTiers } from './approval.ts'
 import {
   goalText,
   id,
@@ -34,7 +34,7 @@ export const runCommand = z.discriminatedUnion('action', [
     expectedScopeRevision: z.number().int().nonnegative(),
     consent: z.literal(true),
     saveProject: z.boolean().optional(),
-    capabilityTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    capabilityTier: z.literal(capabilityTiers).optional(),
     approvalPolicy: z.enum(approvalPolicies).optional(),
     approvedPersonaIds: z.array(id).max(32).optional(),
     budgetUsd: z.number().min(0.1).max(500).optional(),
@@ -56,10 +56,6 @@ export const runCommand = z.discriminatedUnion('action', [
     action: z.literal('inject_hint'),
     hint: goalText,
     targetAssetId: id.optional(),
-  }),
-  commandBase.extend({
-    action: z.literal('set_approval_policy'),
-    approvalPolicy: z.enum(approvalPolicies),
   }),
   commandBase.extend({ action: z.literal('rename_run'), label: runLabelText }),
   commandBase.extend({ action: z.literal('cancel_step'), stepId: id }),

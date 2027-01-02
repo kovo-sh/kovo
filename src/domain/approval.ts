@@ -1,10 +1,10 @@
 /** Capability tiers, approval policies/scopes, and browser-safe approval lease eligibility primitives. */
 import { z } from 'zod'
 
-export const capabilityTiers = [0, 1, 2, 3] as const
+export const capabilityTiers = [1, 2, 3] as const
 export type CapabilityTier = (typeof capabilityTiers)[number]
 
-export const approvalPolicies = ['auto_review', 'yolo', 'strict'] as const
+export const approvalPolicies = ['auto_review'] as const
 export type ApprovalPolicy = (typeof approvalPolicies)[number]
 
 export const approvalScopes = ['once', 'route', 'prefix', 'host_nondestructive'] as const
@@ -500,10 +500,8 @@ export function approvalRouteDedupeKey(ap: {
 export function defaultPrimaryApprovalScope(ap: {
   method?: string | null
   riskLevel?: string | null
-  environmentMode?: string | null
 }): 'once' | 'route' {
   if (
-    ap.environmentMode === 'prod_readonly' ||
     ap.riskLevel === 'high' ||
     (ap.method ?? '').trim().toUpperCase() === 'DELETE'
   )
@@ -527,13 +525,9 @@ export function evaluateClientApprovalLeaseEligibility(input: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
   routePattern?: string | null
 }): ApprovalScopeEligibility {
   const method = input.method.trim().toUpperCase()
-  if (input.environmentMode === 'prod_readonly') {
-    return { eligible: false, reason: 'Read-only environments never permit approval leases.' }
-  }
   if (!method) return { eligible: false, reason: 'HTTP method is required.' }
   if (input.scope === 'route') {
     const route = normalizeClientApprovalPath(input.pathAndQuery)
@@ -591,7 +585,6 @@ export function eligibleApprovalPrefixPattern(ap: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
 }): string | null {
   const res = evaluateClientApprovalLeaseEligibility({ scope: 'prefix', ...ap })
   return res.eligible ? (res.prefixPattern ?? null) : null
@@ -602,7 +595,6 @@ export function isHostNonDestructiveEligibleCard(ap: {
   method: string
   pathAndQuery: string
   riskLevel?: string | null
-  environmentMode?: string | null
 }): boolean {
   return evaluateClientApprovalLeaseEligibility({ scope: 'host_nondestructive', ...ap }).eligible
 }

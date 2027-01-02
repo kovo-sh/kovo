@@ -17,7 +17,6 @@ type SkipReason =
   | 'already_mapped'
   | 'declared_surface_covers_target'
   | 'no_repository'
-  | 'live_requests_not_allowed'
 
 /** The steps that can be skipped as a whole; probes are named after their origin and exist only when attempted. */
 type SkippableStep =

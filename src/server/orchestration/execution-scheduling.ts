@@ -136,12 +136,6 @@ function retireStoredReplays(
 }
 
 export function driveVerification(ctx: ExecutionContext, run: Run): void {
-  settleOrReport(
-    run.id,
-    'approval.reconcile',
-    () => ctx.tier3Approvals.reconcileSettledApprovalWorkers(run),
-    (id, k, m, d) => ctx.safeEvent(id, k, m, d),
-  )
   const approvedOrigins = approvedOriginsSet(run)
   const workers = ctx.storage.workerList(run.id)
   const maxConc = Math.max(

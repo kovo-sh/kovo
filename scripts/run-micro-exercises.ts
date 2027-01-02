@@ -7,7 +7,7 @@
  *   node scripts/run-micro-exercises.ts [--only ex1,ex3] [--filter <substr>]
  *        [--budget 0.25] [--timeout-sec 120] [--no-llm] [--concurrency 6] [--no-stop-on-first-confirm]
  *        [--stream-jsonl <path|->] [--cells-dir <dir>] [--out <scorecard.json>] [--data-dir <dir>]
- *        [--live-session none|prover|root] [--profile-filter <substr>] [--capability-tier 0-3] [--dry-run]
+ *        [--live-session none|prover|root] [--profile-filter <substr>] [--capability-tier 1-3] [--dry-run]
  *        [--local | --remote auto|<n1,n2,..>] [--frontier-only | --all] [--graduation-ledger <path>]
  *   node scripts/run-micro-exercises.ts --reset-graduation [ex1,ex7 | <id>,..] [--graduation-ledger <path>]
  *
@@ -216,7 +216,7 @@ const BOOL_FLAGS: ReadonlySet<string> = new Set(
 
 function tierFlag(raw = `${LOCAL_LAB_CAPABILITY_TIER}`): CapabilityTier {
   const tier = capabilityTiers.find(t => `${t}` === raw)
-  if (tier === undefined) throw new MicroUsageError('--capability-tier must be 0|1|2|3')
+  if (tier === undefined) throw new MicroUsageError('--capability-tier must be 1|2|3')
   return tier
 }
 

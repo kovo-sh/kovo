@@ -583,7 +583,6 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     }
     if (
       origin &&
-      decision.reasonCode !== 'tier_offline' &&
       decision.reasonCode !== 'malformed_origin'
     )
       audit(origin)
@@ -612,16 +611,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     )
   }
 
-  /** fx-5 typed grant-scope seam: tier-0 offline, session-handle shape, and scope-revision freshness. */
+  /** fx-5 typed grant-scope seam: session-handle shape, and scope-revision freshness. */
   tryCheckGrantScope(
     req: Pick<BrokerHttpRequest, 'runId' | 'session' | 'scopeRevision'>,
     grant: Grant,
   ): Result<GrantScopeCheck, BrokerRejection> {
-    if ((grant.tier ?? 1) === 0)
-      return err({
-        kind: 'denied',
-        message: 'Live HTTP requests are disabled in Tier 0 (offline prepared mode).',
-      })
     if (req.session !== undefined && !sessionHandleRegex.test(req.session)) {
       return err({
         kind: 'denied',

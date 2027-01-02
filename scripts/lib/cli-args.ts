@@ -102,7 +102,7 @@ export function formatCliHelp(): string {
     '  --diff-base <ref>          PR-diff CI mode: scope audit to `git diff --name-only <ref>...HEAD`',
     '  --origin <url>             Target on this computer or in one of its labs: localhost, 127.0.0.1, a .localhost',
     '                             name or a lab container name, with an optional port (repeatable)',
-    '  --tier <0-3>               Capability tier (0=offline/static, 1=read-only, 2=auth, 3=active/HITL)',
+    '  --tier <1-3>               Capability tier (1=read-only, 2=signed in, 3=active, may change the lab)',
     '  --persona <handle:file>    Persona credential file (repeatable; file MUST be mode 0600)',
     '                             JSON form: {"secret","authKind":"cookie|bearer|header","headerName",',
     '                             "headers":{"x-api-key":"..."}} sends extra headers with the credential',

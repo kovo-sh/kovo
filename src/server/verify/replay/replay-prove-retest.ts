@@ -305,11 +305,6 @@ export async function retestPersistedProveArtifact(
       { origin },
     )
   }
-  if ((params.grant.tier ?? 1) === 0) {
-    return refusal('live_retest_disabled', 'Live prove-script retest is disabled in Tier 0.', {
-      origin,
-    })
-  }
   const exchanges: BrokerExchangeResult[] = []
   const exchangeIds: string[] = []
   const personas = provePersonasOfGrant(params.grant)

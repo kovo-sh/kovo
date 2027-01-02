@@ -94,7 +94,12 @@ export function projectReposMount(
 /** Why a run may not start. The message is for the user, whole. */
 export class RunIntakeRefusedError extends Error {
   override readonly name = 'RunIntakeRefusedError'
-  readonly code: 'target_missing' | 'target_not_local_lab' | 'source_missing' | 'source_unreadable'
+  readonly code:
+    | 'target_missing'
+    | 'target_not_local_lab'
+    | 'source_missing'
+    | 'source_unreadable'
+    | 'mode_retired'
 
   constructor(code: RunIntakeRefusedError['code'], message: string) {
     super(message)
@@ -161,8 +166,27 @@ export function requireProjectIntake(storage: Store, projectId: string): void {
   requireRunSource(storage, projectId)
 }
 
-/** What a run needs before it sends any request at all: approved targets that are all on this computer or in its labs. */
+/**
+ * Why a run that an older Kovo stored may not send requests; null when it may. Offline runs (tier 0) sent none, and `strict`
+ * ones asked before every write. No mode left is as careful, so such a run never goes on under another one.
+ */
+export function retiredModeRefusal(
+  run: Readonly<{ capabilityTier: number; approvalPolicy: string }>,
+): string | null {
+  const retired =
+    run.capabilityTier === 0 ? 'offline' : run.approvalPolicy === 'strict' ? 'strict' : null
+  return retired === null
+    ? null
+    : `Not started: this scan was created in the ${retired} mode, which Kovo no longer has. Start a new scan.`
+}
+
+/**
+ * What a run needs before it sends any request at all: a mode Kovo still has, and approved targets that are all on this
+ * computer or in its labs.
+ */
 export function requireRunTargets(run: Run): void {
+  const retired = retiredModeRefusal(run)
+  if (retired !== null) throw new RunIntakeRefusedError('mode_retired', retired)
   requireScanTargets(approvedOriginsSet(run))
 }
 
@@ -236,7 +260,6 @@ export function grantStateChangeApprover(
     const localLabAutoApproval =
       allowLocalLab &&
       fresh.capabilityTier >= 3 &&
-      (fresh.approvalPolicy ?? 'auto_review') !== 'strict' &&
       isLocalLabAutoApprovalOrigin(origin)
     // Approved only by the local-lab rule or an exact single-use fingerprint (`R3-03`).
     const verdict = authorizeStateChange({
@@ -251,7 +274,7 @@ export function grantStateChangeApprover(
     })
     if (verdict.via === 'local_lab') {
       // Persist the zero-trust audit trail BEFORE the state change leaves the broker:
-      // origin-bound local-lab auto-approval is attributed distinctly from rule/judge/yolo.
+      // origin-bound local-lab auto-approval is attributed distinctly from a single-use approval.
       ctx.storage.recordAutoApprovalDecision(fresh, job.assignment, {
         origin,
         method,

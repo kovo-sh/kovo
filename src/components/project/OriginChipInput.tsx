@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { parseSeedOrigin } from '../../domain/project-inputs.ts'
+import { parseLabOrigin, parsePublicOrigin } from '../../domain/project-inputs.ts'
 import { cn } from '../../lib/cn.ts'
 import { Icon } from '../run/icons.tsx'
 
@@ -28,21 +28,20 @@ export interface OriginSummary {
 const SEPARATOR_RE = /[\n,]/
 
 /**
- * Validates one origin with the server's own rule (`parseSeedOrigin`). The editor does not know
- * the project's environment, so a token is valid when the server accepts it under some environment
- * (public HTTPS hostname, or a local-lab origin); the server re-checks against the real one on save.
+ * Validates one origin with the server's own rules: a public HTTPS hostname or a local-lab origin. The server
+ * re-checks on save which of the two the project takes.
  * `key` is the normalized origin, used for dedupe.
  */
 export function normalizeOrigin(token: string): { valid: boolean; key: string } {
   const trimmed = token.trim()
   if (!trimmed) return { valid: false, key: '' }
-  const origin = parseSeedOrigin(trimmed, 'public', false) ?? parseSeedOrigin(trimmed, 'local-lab', true)
+  const origin = parsePublicOrigin(trimmed) ?? parseLabOrigin(trimmed)
   return origin ? { valid: true, key: origin } : { valid: false, key: trimmed.toLowerCase() }
 }
 
-/** Whitespace only separates tokens that every environment accepts (public HTTPS hostnames). */
-function isOriginInEveryEnvironment(token: string): boolean {
-  return parseSeedOrigin(token, 'public', false) !== null
+/** Whitespace only separates public HTTPS hostnames. */
+function isPublicOrigin(token: string): boolean {
+  return parsePublicOrigin(token) !== null
 }
 
 /**
@@ -56,7 +55,7 @@ export function tokenizeOrigins(text: string): string[] {
     const trimmed = chunk.trim()
     if (!trimmed) continue
     const parts = trimmed.split(/\s+/)
-    if (parts.length > 1 && !parts.every(isOriginInEveryEnvironment)) tokens.push(trimmed)
+    if (parts.length > 1 && !parts.every(isPublicOrigin)) tokens.push(trimmed)
     else tokens.push(...parts)
   }
   return tokens
@@ -101,7 +100,7 @@ export function formatOriginCount(total: number, invalid: number): string {
  */
 export function applyOriginDraft(values: readonly string[], draft: string): { values: string[]; draft: string } {
   if (SEPARATOR_RE.test(draft)) return { values: mergeOrigins(values, tokenizeOrigins(draft)), draft: '' }
-  if (/\s$/.test(draft) && draft.trim() && isOriginInEveryEnvironment(draft.trim())) {
+  if (/\s$/.test(draft) && draft.trim() && isPublicOrigin(draft.trim())) {
     return { values: mergeOrigins(values, [draft.trim()]), draft: '' }
   }
   return { values: [...values], draft }

@@ -164,12 +164,11 @@ export function computeApprovalHeadersDigest(
  *
  * Evaluates whether a request is non-destructive enough for the requested scope (`'route'`, `'prefix'`,
  * `'host_nondestructive'`, or `'any'`):
- *   1. NEVER overrides `prod_readonly` (`readonly_environment`) under any scope.
- *   2. NEVER allows non-overridable structural risks (RCE proof, race burst, method-override
+ *   1. NEVER allows non-overridable structural risks (RCE proof, race burst, method-override
  *      carriers, compressed bodies, >64 KiB bodies, unscannable bodies, malformed multipart).
- *   3. Refuses `DELETE`, structural mutations, GraphQL mutations/unverified probes, and
+ *   2. Refuses `DELETE`, structural mutations, GraphQL mutations/unverified probes, and
  *      destructive/malformed JSON-RPC payloads (with explicit Stage 1B exact-route opt-in).
- *   4. On `'prefix'`, `'host_nondestructive'`, and `'any'` (broker pre-check): enforces
+ *   3. On `'prefix'`, `'host_nondestructive'`, and `'any'` (broker pre-check): enforces
  *      `isHighRiskOrExternalMutationPath`, `hostFloor !== 'high'`, `POST|PUT|PATCH` only,
  *      no worker globs, >= 2 fixed prefix segments (for `'prefix'`), no JSON-RPC mutations,
  *      and no query- or body-carried destructive/privilege fields.
@@ -178,16 +177,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
   const method = (input.method || '').trim().toUpperCase()
   const pathAndQuery = input.pathAndQuery || '/'
 
-  // 1. NEVER allow any approval lease to override `prod_readonly` (`readonly_environment`).
-  if (input.environmentMode === 'prod_readonly') {
-    return {
-      eligible: false,
-      code: 'readonly_environment',
-      reason: 'Read-only environments (prod_readonly) never permit approval lease overrides.',
-    }
-  }
-
-  // 2. Universal non-overridable structural invariants (apply across ALL scopes).
+  // 1. Universal non-overridable structural invariants (apply across ALL scopes).
   if (input.isRceProof) {
     return { eligible: false, code: 'non_overridable_structural', reason: 'RCE proofs are never eligible for approval leases.' }
   }
@@ -223,7 +213,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     }
   }
 
-  // 3. Structural mutations, GraphQL mutations, and destructive/malformed JSON-RPC.
+  // 2. Structural mutations, GraphQL mutations, and destructive/malformed JSON-RPC.
   const explicitRouteStructural = input.scope === 'route' && input.allowExplicitRouteStructural === true
   const { jsonRpc, graphqlBody } = classifyLeaseMutationCarriers(input, pathAndQuery, effectiveMethod)
 
@@ -271,14 +261,13 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     return { eligible: true }
   }
 
-  // 4. Broad scopes (`prefix`, `host_nondestructive`) and broker admission pre-check (`any`).
+  // 3. Broad scopes (`prefix`, `host_nondestructive`) and broker admission pre-check (`any`).
   const clientScope: ApprovalLeaseScope = input.scope === 'any' ? 'host_nondestructive' : input.scope
   const clientCheck = evaluateClientApprovalLeaseEligibility({
     scope: clientScope,
     method: effectiveMethod,
     pathAndQuery,
     ...(input.riskLevel !== undefined ? { riskLevel: input.riskLevel } : {}),
-    ...(input.environmentMode !== undefined ? { environmentMode: input.environmentMode } : {}),
     ...(input.scope === 'prefix' && input.routePattern !== undefined ? { routePattern: input.routePattern } : {}),
   })
   if (!clientCheck.eligible) {
