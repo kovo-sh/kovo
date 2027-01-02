@@ -21,6 +21,7 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { resolveLabServiceUser } from '../src/server/runtime/lab/lab-service-launch.ts'
 import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
@@ -73,7 +74,7 @@ async function launch(input: {
   })
   const repo = mkdtempSync(join(scratch, 'repo-'))
   await runner.launch({
-    runId: 'run-prebuilt',
+    runId: 'run-prebuilt' as LabRunId,
     networkName: 'kovo-lab-net',
     sanitizedRepoDir: repo,
     service: input.service,

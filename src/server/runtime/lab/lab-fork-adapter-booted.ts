@@ -19,6 +19,7 @@ import type {
   ForkTarget,
   ForkTargetAdapter,
   LabForkCoordinatorDeps,
+  LabForkPort,
 } from './lab-fork-coordinator.ts'
 import { appImageOf, inheritedLabelArgs } from './lab-attach-fork-launch.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
@@ -26,6 +27,7 @@ import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { primaryMountsOfArgs } from './lab-fork-mount-argv.ts'
 import type { PgServerFronts } from './lab-fork-pg-route.ts'
 import { bootedForkMountArgs, readonlyMountArgs } from './lab-fork-shared-mounts.ts'
+import type { LabRunId } from './lab-run-id.ts'
 import type { LabLaunchProfile } from './lab-launch-profile.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
@@ -119,6 +121,13 @@ export function buildLabForkRunArgs(
   // Emptied first: of two values of one label, the engine keeps the last.
   const emptied = inheritedLabelArgs(rootfs)
   return [verb, detach, ...emptied, '--label', `${LAB_LABELS.role}=fork`, ...rest]
+}
+
+/** The booted labs' forks as `LabRunner` asks for them: by the id the lab was booted under, never an adopter's. */
+export interface BootedLabForks {
+  portFor(labRunId: LabRunId): LabForkPort
+  disposeRun(labRunId: LabRunId): Promise<void>
+  disposeAll(): Promise<void>
 }
 
 /** The fork engine over the labs this runner booted or adopted. */

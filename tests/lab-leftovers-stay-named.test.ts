@@ -27,6 +27,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
+import type { LabRunId } from '../src/server/runtime/lab/lab-run-id.ts'
 import { LAB_PATHS } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import {
   ContainerSupervisor,
@@ -40,7 +41,7 @@ import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { clearBooting, markBooting, putUp, type PlainStack } from './helpers/lab-states.ts'
 
-const RUN = 'run-leftovers-a'
+const RUN = 'run-leftovers-a' as LabRunId
 const LAB_STATES = new URL('./helpers/lab-states.ts', import.meta.url).href
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
