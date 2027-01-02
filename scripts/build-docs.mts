@@ -389,7 +389,7 @@ function extractUnforkableTopologies() {
   const descriptions: Record<string, [string, string]> = {
     run_has_no_lab: [
       'No access to the app’s containers',
-      'A lab from `kovo setup`, a remote or production app, or an app that runs outside Docker. Kovo tests the running app itself.',
+      'A lab from `kovo setup`, or an app on your computer that runs outside Docker, such as a dev server. Kovo tests the running app itself.',
     ],
     engine_unforkable: [
       'Mounts Kovo cannot copy',
