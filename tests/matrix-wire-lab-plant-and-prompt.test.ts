@@ -59,7 +59,7 @@ describe('turn-0 surface: the opening tool list and run facts', () => {
       floorPersona('bob', 'tenant-b', []),
     ]
     const bare = [floorPersona('alice', 'tenant-a', []), floorPersona('bob', 'tenant-b', [])]
-    for (const kind of ['root', 'child_prover'] as const) {
+    for (const kind of ['root', 'root_solo', 'child_prover'] as const) {
       assert.equal(promptFor(marked, kind), promptFor(bare, kind), kind)
       assert.ok(!promptFor(marked, kind).includes(MARKER), kind)
     }

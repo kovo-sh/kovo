@@ -46,7 +46,7 @@ import {
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
-import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { EMPTY_TALLY, NO_PROVES, NO_PROVES_LINE } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
@@ -133,7 +133,8 @@ describe('(a) open work stands until it is settled', () => {
         footer = next.state
         return next.text
       },
-      named: () => renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], []), FRESH_OPEN_WORK),
+      named: () =>
+        renderRootOpenWork(rootOpenWorkOf(adapter.tally(), [], [], NO_PROVES), FRESH_OPEN_WORK),
       frontier: () => rootFrontierOf(adapter.tally()),
       send: (method: string, path: string, persona: string, status: number): void => {
         const exchangeId = `x${++n}`
@@ -174,6 +175,7 @@ describe('(a) open work stands until it is settled', () => {
     }
     const refused = 'answered=bob:403 untested=anonymous,ada'
     assert.deepEqual(s.named().trim().split('\n'), [
+      NO_PROVES_LINE,
       '[host facts] unproved_served_claims=1 [GET /notes (authz,input_execution,header_contract) ' +
         'coverage=single_persona_2xx served=ada untested=anonymous,bob proves=0]',
       '[host facts] unsent_mutating_ops=1 [DELETE /notes (sibling_acted=ada)]',
@@ -192,7 +194,7 @@ describe('(a) open work stands until it is settled', () => {
     s.settle('GET', '/admin', 'bob')
     assert.match(s.turn(), / probed_unserved_ops=none/, 'the drop is stated once')
     assert.doesNotMatch(s.turn(), WORK_KEYS)
-    assert.equal(s.named(), '')
+    assert.equal(s.named(), `\n${NO_PROVES_LINE}`)
     assert.deepEqual(Object.values(s.frontier()).flat(), [])
     const { operations } = s.adapter.coverage()
     const confirmed = operations.flatMap(o =>
@@ -205,7 +207,7 @@ describe('(a) open work stands until it is settled', () => {
     const s = session()
     for (const persona of ['ada', 'bob']) s.send('GET', '/guess', persona, 404)
     assert.doesNotMatch(s.turn(), WORK_KEYS)
-    assert.equal(s.named(), '')
+    assert.equal(s.named(), `\n${NO_PROVES_LINE}`)
   })
 })
 

@@ -114,6 +114,7 @@ import { ROOT_SESSION_TOOLS, sessionTools } from '../src/server/engine/coding-sw
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   buildWorkerSystemPrompt,
+  ROUND_TARGET_FACT,
   NON_DESTRUCTIVE_SAFETY_RULES,
   sessionKindOf,
   WORKER_WORKFLOW_LINE,
@@ -189,8 +190,11 @@ const promptRuntime: WorkerPromptRuntime = {
 }
 const sessionKinds = [
   'root',
+  'root_solo',
   'child_prover',
 ] as const satisfies readonly SwarmSessionKind[]
+/** A Root with sub-workers coordinates: the sessions that prove carry the Script API and the facts of a round. */
+const provesLive = (kind: SwarmSessionKind): boolean => kind === 'root_solo' || kind === 'child_prover'
 const workerPrompt = (kind: SwarmSessionKind) =>
   buildWorkerSystemPrompt(promptRuntime, promptOrigin, kind)
 
@@ -201,8 +205,9 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     .join('\n')
   for (const kind of sessionKinds) {
     const prompt = workerPrompt(kind)
+    const isRoot = kind !== 'child_prover'
     const tools =
-      kind === 'root'
+      isRoot
         ? ROOT_SESSION_TOOLS
         : sessionTools({
             kind: 'subworker',
@@ -216,17 +221,18 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     // The CLI forms are documented once, in the generated bash tool schema; the prompt never restates them.
     assert.equal(prompt.includes('--dry-run'), false, kind)
     assert.equal(prompt.includes('--oracle'), false, kind)
-    assert.equal(opening.match(/\bfinish_scan\b/g)?.length ?? 0, kind === 'root' ? 1 : 0, kind)
+    assert.equal(opening.match(/\bfinish_scan\b/g)?.length ?? 0, isRoot ? 1 : 0, kind)
     // DJ-PROVE S1: one universal `kovo.probe` marker replaces the per-prompt oracle menu (catalog: `kovo-run --help`).
-    assert.equal(opening.match(/^Proofs: mark the ONE probe once/gm)?.length ?? 0, 1, kind)
+    assert.equal(opening.match(/^Proofs: mark the ONE probe once/gm)?.length ?? 0, provesLive(kind) ? 1 : 0, kind)
     assert.equal(prompt.includes('Oracles, name (aliases'), false, kind)
-    for (const witness of PROVE_WITNESS_KINDS) assert.ok(prompt.includes(witness), `${kind}: witness ${witness}`)
+    if (provesLive(kind)) for (const witness of PROVE_WITNESS_KINDS) assert.ok(prompt.includes(witness), `${kind}: witness ${witness}`)
     const [head, facts] = prompt.split('\nRun facts:\n') as [string, string]
     const factLines = facts.split('\n')
     const hasSection = (section: string) => head.includes(section)
-    // Every session, audit included, runs the full Script API (FCJ-DISPATCH-3: no audit egress block).
+    // No head refuses kovo-run (FCJ-DISPATCH-3); the Script API rides the head of each session that proves.
     assert.equal(head.includes('kovo-run calls are refused'), false, kind)
-    assert.equal(hasSection(CODING_SWARM_PROOF_API_PREAMBLE), true, kind)
+    assert.equal(hasSection(CODING_SWARM_PROOF_API_PREAMBLE), provesLive(kind), kind)
+    assert.equal(factLines.includes(ROUND_TARGET_FACT), provesLive(kind), kind)
     // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
     assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_prover', kind)
     // Capability facts are typed Tier-2 run facts: no premise-gap / peer-tier pivot prose rides any static head.
@@ -276,14 +282,18 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
   assert.deepEqual((MESSAGE_WORKER_PI_TOOL.parameters as ToolSchema).required, ['workerId', 'message'])
 })
 
-test('the Root brief times initial spawns ahead of the first kovo-run, outside every static prompt head', () => {
-  const overlap =
+test('the Root brief times initial spawns on Turn 0 while a lab copy boots, outside every static prompt head', () => {
+  const overlap = /spawn your initial workers on Turn 0 while any lab copy is still booting/
+  const soloOverlap =
     /when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn as your first kovo-run/
-  const brief = renderRootBrief({
-    ...{ target: promptOrigin, maxChildren: 4 },
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-  })
+  const briefOf = (maxChildren: number) =>
+    renderRootBrief({
+      ...{ target: promptOrigin, maxChildren },
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+  const brief = briefOf(4)
   assert.match(brief, overlap)
+  assert.match(briefOf(0), soloOverlap)
   assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
   // Warm workers pull operation rows themselves.
   assert.match(
@@ -292,19 +302,22 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
   )
   // Conditional timing only: the model still decides whether to delegate.
   assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
-  for (const kind of sessionKinds) assert.doesNotMatch(workerPrompt(kind), overlap)
+  for (const kind of sessionKinds)
+    for (const timing of [overlap, soloOverlap]) assert.doesNotMatch(workerPrompt(kind), timing)
 })
 
 test('rendered prompts, docs and tool schemas only reference mounted paths and valid CLI syntax', () => {
-  const rootBrief = renderRootBrief({
-    target: promptOrigin,
-    maxChildren: 1,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-  })
-  assert.equal(rootBrief.includes(FINISH_SCAN_PI_TOOL.name), false)
+  const rootBriefs = [1, 0].map(maxChildren =>
+    renderRootBrief({
+      target: promptOrigin,
+      maxChildren,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    }),
+  )
+  for (const brief of rootBriefs) assert.equal(brief.includes(FINISH_SCAN_PI_TOOL.name), false)
   const sources = [
     ...sessionKinds.map(workerPrompt),
-    rootBrief,
+    ...rootBriefs,
     renderRootWorkerBrief('fixture', { area: 'src', brief: 'Review the assigned area.' }),
     ...ROOT_SESSION_TOOLS.map(t => t.function.description),
     ...ROOT_SESSION_TOOLS.map(t => JSON.stringify(t.function.parameters)),
@@ -421,7 +434,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '4f252d478f8c6407a96a30d02a3dad5281ad7ca83de2be174d78041a5fa94bdd',
+    root: '2ae6ae34b13f4e899700c5a327b82b851dbae921bcad876993e7e9dfe55850aa',
+    root_solo: '4f252d478f8c6407a96a30d02a3dad5281ad7ca83de2be174d78041a5fa94bdd',
     child_prover: 'efd716ba079cae9865ccbbcaf2ba856c9eaafed0ea1e753a8d6241d7a0ee6a0d',
   }
   const split = (prompt: string) => {
@@ -452,11 +466,13 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   assert.equal(sha256(auditor), '9b5de905b1e06185094083731ed3b357e4e38c54eb0525c8eab27728d9aacb68')
   // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
-    sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
+    ...[4, 0].map(maxChildren =>
+      sessionKindOf({ kind: 'root', orchestrator: { topology: { maxChildren } } as never, brief: '' }),
+    ),
     sessionKindOf({ kind: 'subworker', duty: 'auditor', brief: '' }),
     sessionKindOf({ kind: 'subworker', duty: 'prover', brief: '' }),
   ]
-  assert.deepEqual([...routed].sort(), ['child_auditor', 'child_prover', 'root'])
+  assert.deepEqual([...routed].sort(), ['child_auditor', 'child_prover', 'root', 'root_solo'])
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
@@ -478,7 +494,7 @@ test('the host starts no worker on a lead: no tool offers a mode and every sessi
     spawn.description,
     /The host starts no worker on a lead: to have an open one proved, pass it as lead, or message_worker it to a warm prover/,
   )
-  for (const kind of ['root', 'child_prover'] as const)
+  for (const kind of sessionKinds)
     assert.match(
       workerPrompt(kind),
       /whoever claims a lead settles it; the host starts no worker on a lead and compares no two of them/,
@@ -2295,7 +2311,7 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
   for (const call of ["kovo.mint('stepUpFactor', { persona: <id> })", 'decoy: true']) {
     assert.equal(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), false, call)
     for (const kind of sessionKinds) {
-      assert.ok(factsOf(kind, true).includes(call), `${kind}: ${call}`)
+      assert.equal(factsOf(kind, true).includes(call), provesLive(kind), `${kind}: ${call}`)
       assert.equal(factsOf(kind, false).includes(call), false, `${kind}: ${call}`)
     }
   }
