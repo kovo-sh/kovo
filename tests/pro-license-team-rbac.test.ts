@@ -29,7 +29,14 @@ import { proLicenseTeamRpc } from '../src/server/app/rpc/pro-license-team.ts'
 import { installTeamAuthTables } from '../src/server/storage/store-facade-migrations-team.ts'
 import { Store, store as defaultStore } from '../src/server/store.ts'
 import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
-import { ACCESS_TOKEN, openTeamWorkspace, startFakeGithub, TEAM_NOW_SEC, tempStore } from './helpers/team-workspace.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+import {
+  ACCESS_TOKEN,
+  openTeamWorkspace,
+  startFakeGithub,
+  TEAM_NOW_SEC,
+  tempStore,
+} from './helpers/team-workspace.ts'
 import type { FakeGithub } from './helpers/team-workspace.ts'
 
 const DAY = 86_400
