@@ -603,64 +603,64 @@ function talk(port: number, steps: ReadonlyArray<Buffer>, awaitReplies: boolean)
 
 describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded', () => {
   test('Postgres Query + Parse observations are attested, in wire order, and none of them reaches a run event', async t => {
-      const upstream = await fakeUpstream(
-        t,
-        (_chunk, socket) => void socket.write(pgMessage('Z', Buffer.from('I'))),
-      )
-      const { observed, emitted, engine } = await withTap(
-        t,
-        'postgres',
-        upstream,
-        RUN_LABELS,
-        port =>
-          talk(
-            port,
-            [
-              pgStartup({ user: 'app', database: 'appdb' }),
-              pgMessage('Q', cstr("SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'")),
-              pgMessage('P', Buffer.concat([cstr(''), cstr('SELECT 1'), i16(0)])),
-              pgMessage('X', Buffer.alloc(0)),
-            ],
-            true,
-          ),
-        ws => ws.length >= 3,
-      )
-      assert.deepEqual(
-        observed.map(o => o.event),
-        [
-          { protocol: 'postgres', message: 'startup', user: 'app', database: 'appdb' },
-          {
-            protocol: 'postgres',
-            message: 'query',
-            sql: "SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'",
-          },
-          {
-            protocol: 'postgres',
-            message: 'parse',
-            statement: '',
-            sql: 'SELECT 1',
-            paramTypeOids: [],
-          },
-        ],
-      )
-      for (const o of observed)
-        assert.deepEqual(o.peer, {
-          kind: 'attested',
-          containerId: 'cid1234',
-          containerName: 'kovo-lab-app-1',
-        })
-      assert.equal(new Set(observed.map(o => o.connectionId)).size, 1, 'one client connection')
-      assert.deepEqual(
-        emitted.map(e => e.kind),
-        ['lab.db_tap.bound'],
-      )
-      assert.equal(JSON.stringify(emitted).includes('canary-p6bc-7f3a'), false)
-      const run = engine.runs[0] ?? []
-      assert.equal(run.includes('--read-only') && run.includes('ALL') && run.includes('none'), true)
-      assert.deepEqual(
-        run.filter((_, i) => run[i - 1] === '--network-alias'),
-        ['db', 'postgres'],
-      )
+    const upstream = await fakeUpstream(
+      t,
+      (_chunk, socket) => void socket.write(pgMessage('Z', Buffer.from('I'))),
+    )
+    const { observed, emitted, engine } = await withTap(
+      t,
+      'postgres',
+      upstream,
+      RUN_LABELS,
+      port =>
+        talk(
+          port,
+          [
+            pgStartup({ user: 'app', database: 'appdb' }),
+            pgMessage('Q', cstr("SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'")),
+            pgMessage('P', Buffer.concat([cstr(''), cstr('SELECT 1'), i16(0)])),
+            pgMessage('X', Buffer.alloc(0)),
+          ],
+          true,
+        ),
+      ws => ws.length >= 3,
+    )
+    assert.deepEqual(
+      observed.map(o => o.event),
+      [
+        { protocol: 'postgres', message: 'startup', user: 'app', database: 'appdb' },
+        {
+          protocol: 'postgres',
+          message: 'query',
+          sql: "SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'",
+        },
+        {
+          protocol: 'postgres',
+          message: 'parse',
+          statement: '',
+          sql: 'SELECT 1',
+          paramTypeOids: [],
+        },
+      ],
+    )
+    for (const o of observed)
+      assert.deepEqual(o.peer, {
+        kind: 'attested',
+        containerId: 'cid1234',
+        containerName: 'kovo-lab-app-1',
+      })
+    assert.equal(new Set(observed.map(o => o.connectionId)).size, 1, 'one client connection')
+    assert.deepEqual(
+      emitted.map(e => e.kind),
+      ['lab.db_tap.bound'],
+    )
+    assert.equal(JSON.stringify(emitted).includes('canary-p6bc-7f3a'), false)
+    const run = engine.runs[0] ?? []
+    assert.equal(run.includes('--read-only') && run.includes('ALL') && run.includes('none'), true)
+    assert.deepEqual(
+      run.filter((_, i) => run[i - 1] === '--network-alias'),
+      ['db', 'postgres'],
+    )
   })
 
   test('MySQL COM_QUERY through the tee', async t => {

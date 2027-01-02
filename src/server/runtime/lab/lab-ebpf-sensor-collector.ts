@@ -445,7 +445,9 @@ export class LabEbpfSensorCollector {
   /** Said once per cause: an unsettled reading is asked again at every use of the log. */
   #reportUnsettledSqliteDb(detail: string): void {
     if (this.#sqliteDb.kind === 'unsettled' && this.#sqliteDb.detail === detail) return
-    console.warn(`[lab] sqlite sensor: whether the target holds a SQLite database is open: ${detail}`)
+    console.warn(
+      `[lab] sqlite sensor: whether the target holds a SQLite database is open: ${detail}`,
+    )
   }
 
   #request(request: EbpfRequest): Promise<ControlOutcome> {
