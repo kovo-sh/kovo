@@ -78,7 +78,7 @@ The fast battery answers one question: **did this change break the funnel, the p
 
 | Tier | Budget | Contents | Catches |
 | :--- | :--- | :--- | :--- |
-| **Tier 0** | < 90 s, $0 | `scripts/worker-gate.sh` (typecheck + fast contract invariants + targeted slice) and deterministic replay of past FP/over-claim archetypes through verifier → dedupe → scheduler | Type/contract breakage and regressions in previously-fixed over-claims, with no LLM and no Docker-heavy run |
+| **Tier 0** | < 90 s, $0 | `scripts/worker-gate.sh` (typecheck + fast contract invariants) and deterministic replay of past FP/over-claim archetypes through verifier → dedupe → scheduler | Type/contract breakage and regressions in previously-fixed over-claims, with no LLM and no Docker-heavy run |
 | **Tier 1** | ~6 min, ~$1, 4 parallel cells | Paired lift from post-floor snapshots (acme); one rotating second app (shopflow or opsportal); the **pre-exhausted precision trap**; one realism conversion micro-slice (async OOB / staging race / 4-hop) | Floor preservation, net-new lift shape, precision boundary, one live realism path |
 | **Tier 2** | 30–45 min | Cold 3-app dev n=3, salted held-out n=2, one 45-min endurance cell, realism suite, xben + held-out-saas | Cold Phase-A→B integration and multi-hour DB drift — the two known Tier-0/1 blind spots |
 
