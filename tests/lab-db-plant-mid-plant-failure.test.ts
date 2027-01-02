@@ -1,6 +1,6 @@
 /**
  * Canary-less custody W2: a lab-startup DB plant whose engine fails AFTER catalog introspection (the persona identity
- * lookup exec dies; a failed owned `INSERT` is already a typed `insert_rejected` row refusal) is a typed, non-fatal skip of that database: `runLabDbPlantStartup` resolves a `skipped`
+ * lookup exec dies; an owned `INSERT` the database refuses is a typed `insert_rejected` row refusal) is a typed, non-fatal skip of that database: `runLabDbPlantStartup` resolves a `skipped`
  * outcome (`db_unreachable`, detail naming the plant failure), never rejects into lab startup, and hands no persona a
  * planted-row handle for the failed database. An operator abort still propagates. Rung 1, hermetic, `$0`, < 5s: a
  * real temp SQLite lab DB behind a SANDBOX-RULE-admitting stub engine (`ps` / `inspect` / `exec sqlite3`).

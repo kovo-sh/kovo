@@ -632,7 +632,11 @@ async function writeFirstAccepted(
  * Whether the database took `p`'s row. Each engine words a refusal its own way, so after a failure the same client runs a
  * statement no database refuses: if that fails too, the client or its connection did, and its error is thrown.
  */
-async function writeAlone(host: InsertOwnedHost, p: Planned, signal: AbortSignal): Promise<boolean> {
+async function writeAlone(
+  host: InsertOwnedHost,
+  p: Planned,
+  signal: AbortSignal,
+): Promise<boolean> {
   if (await tryWrite(host, [p], signal)) return true
   await host.write(['SELECT 1'], signal)
   return false

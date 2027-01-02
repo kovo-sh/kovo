@@ -9,7 +9,10 @@ import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import type { AgentChat, RunTimeline } from '../src/actions/run-timeline.ts'
-import { runTimelineResponse, type RunTimelineQuery } from '../src/server/api/routes/run-timeline.ts'
+import {
+  runTimelineResponse,
+  type RunTimelineQuery,
+} from '../src/server/api/routes/run-timeline.ts'
 import { withSavedTurns } from '../src/server/api/routes/run-timeline-saved.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
 import { reviewTranscriptDir } from '../src/server/orchestration/reviewer-conversation.ts'
@@ -99,8 +102,7 @@ test('only a transcript that is not there is absent', { skip: AS_ROOT }, t => {
 test('the timeline counts a transcript it may not open', { skip: AS_ROOT }, async t => {
   const { store, runId, folder, get } = savedRun(t)
   const { sessionIds } = store.session.collectRunCleanupFiles(runId)
-  const unread = async () =>
-    (await get<RunTimeline>({ kind: 'timeline', runId })).unreadableRecords
+  const unread = async () => (await get<RunTimeline>({ kind: 'timeline', runId })).unreadableRecords
   {
     using _ = shut(folder)
     assert.equal(await unread(), sessionIds.length, 'nobody can say which of them was never saved')
@@ -110,23 +112,27 @@ test('the timeline counts a transcript it may not open', { skip: AS_ROOT }, asyn
   assert.equal(await unread(), 0, 'a transcript that was never saved is not a damaged one')
 })
 
-test('a turn in a transcript that may not be opened is not "still running"', { skip: AS_ROOT }, t => {
-  const { store, sessionId, branch, folder } = savedRun(t)
-  const read = (index: number) =>
-    withSavedTurns(
-      store.directory,
-      () => [],
-      readTurn => readTurn({ file: sessionId, branch, index }),
-    )
-  {
-    using _ = shut(folder)
-    assert.deepEqual(read(1), COULD_NOT_BE_READ)
-  }
-  const saved = read(1)
-  assert.equal(saved.kind === 'saved' && saved.value.reply, 'I looked.')
-  const later = read(2)
-  assert.match(later.kind === 'unavailable' ? later.reason : '', /^This turn is not in the saved/)
-})
+test(
+  'a turn in a transcript that may not be opened is not "still running"',
+  { skip: AS_ROOT },
+  t => {
+    const { store, sessionId, branch, folder } = savedRun(t)
+    const read = (index: number) =>
+      withSavedTurns(
+        store.directory,
+        () => [],
+        readTurn => readTurn({ file: sessionId, branch, index }),
+      )
+    {
+      using _ = shut(folder)
+      assert.deepEqual(read(1), COULD_NOT_BE_READ)
+    }
+    const saved = read(1)
+    assert.equal(saved.kind === 'saved' && saved.value.reply, 'I looked.')
+    const later = read(2)
+    assert.match(later.kind === 'unavailable' ? later.reason : '', /^This turn is not in the saved/)
+  },
+)
 
 test('a reviewer chat says that its transcript could not be read', { skip: AS_ROOT }, async t => {
   const { store, runId, get } = savedRun(t)
@@ -147,7 +153,10 @@ test('a reviewer chat says that its transcript could not be read', { skip: AS_RO
     const step = turns[0]!.steps.find(({ detail }) => detail.kind === 'model_asked')
     return step?.detail.kind === 'model_asked' ? step.detail.saved : null
   }
-  const transcript = sessionDbPath(reviewTranscriptDir(store.directory, runId), sessionIdOf(at.file))
+  const transcript = sessionDbPath(
+    reviewTranscriptDir(store.directory, runId),
+    sessionIdOf(at.file),
+  )
   {
     using _ = shut(dirname(transcript))
     assert.deepEqual(await reply(), COULD_NOT_BE_READ)
