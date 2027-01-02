@@ -29,10 +29,7 @@ const sentBy = ({ ex }: SealedSighting, value: string): boolean =>
 const superiorOf = (round: AttestedRound, wire: SealedSighting): SealedSighting | undefined =>
   round.hops.findLast(
     h =>
-      senderOf(h) === 'named' &&
-      !sameActor(h, round.probe) &&
-      served(h) &&
-      sameWire(h.ex, wire.ex),
+      senderOf(h) === 'named' && !sameActor(h, round.probe) && served(h) && sameWire(h.ex, wire.ex),
   )
 
 function refusalClaim(round: AttestedRound, base: Omit<WireRbacInput, 'claim'>): Build {
