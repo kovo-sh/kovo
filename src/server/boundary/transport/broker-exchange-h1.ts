@@ -25,7 +25,6 @@ import {
 } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import { frozenForkSourceKey } from './broker-jar-seed.ts'
-import { isJarBudgetExhausted } from './broker-jar-policy.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
 import {
   type ExchangeHopState,
@@ -34,27 +33,21 @@ import {
 } from './broker-exchange-stages.ts'
 import { BrokerRefusedSessionBase } from './broker-refused-session.ts'
 import {
-  type AskerGone,
   type CredentialAnswer,
   type KnownPlace,
-  learnPlace,
   mayAskAfter,
   ridesAt,
 } from '../auth/credential-place.ts'
 import type { CredentialPlace } from '../custody/vault-types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import { heldBackError } from './broker-errors.ts'
-import { reauthErrorClass } from '../auth/session-liveness.ts'
 import {
+  askPlace,
   credentialDigest,
   hopPlace,
-  lostItsAsker,
   type PageAt,
+  type PlaceQuestion,
   SHARED_LOGIN,
 } from './broker-credential-place.ts'
-import { firstHopRead } from './persona-custody-host.ts'
-import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import {
@@ -504,55 +497,30 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     // A sign-in check holds a session of its own and gives it back: a read as its account opens no other one.
     const { session, jarIsolation } = req
     const held = jarIsolation && session !== undefined ? { session, jarIsolation } : {}
-    // A cancelled request, or one whose hold ended, says nothing of the app: the next one that waits asks.
-    const gone: AskerGone = { kind: 'asker_gone' }
-    let isGone = false
-    const read = async (as: CredentialAnswer['sent']) => {
-      const failed = (message: string, errorClass: string): null => {
-        const detail = { persona: persona.handle, sent: as, errorClass }
-        const store = this.options.storage ?? grant.storage
-        store?.event(s.telemetryRunId, 'broker.credential_place.read_failed', message, detail)
-        return null
-      }
-      const io = { personaHandle: persona.handle, persona, request: req }
-      const { probe, hopOf } = firstHopRead(io, page, as === 'nothing' ? 'signed_out' : 'persona')
-      try {
-        const asked = { ...probe, ...own, ...(as === 'nothing' ? {} : held) }
-        const sent = await this.executePreparedHttp(null, asked, grant, signal, {
+    const send = (as: CredentialAnswer['sent'], probe: BrokerHttpRequest) =>
+      this.executePreparedHttp(
+        null,
+        { ...probe, ...own, ...(as === 'nothing' ? {} : held) },
+        grant,
+        signal,
+        {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(as === 'nothing'
             ? {}
             : { refreshedPersonaHeaders: personaHeaders, credentialPlace: as }),
-        })
-        if (isErr(sent)) {
-          const { refusal } = sent.error
-          if (refusal.kind !== 'no_turn') throw heldBackError(sent.error)
-          isGone = lostItsAsker(refusal)
-          const why = 'A read that asks which credentials the app takes was not sent: it got no turn.'
-          return isGone ? null : failed(why, refusal.code)
-        }
-        const { status, respHeaders } = sent.value
-        const hop = hopOf({ status, respHeaders, captured: readCompleteBrokerBody(sent.value) })
-        return { status: hop.status, expired: hop.expiry !== null }
-      } catch (err) {
-        const byKovo = err instanceof KillSwitchTrippedError || isJarBudgetExhausted(err)
-        if (byKovo || signal.aborted) throw err
-        return failed(
-          'The app gave no answer to a read that asks which credentials it takes.',
-          reauthErrorClass(err),
-        )
-      }
+        },
+      )
+    const report: PlaceQuestion['report'] = (message, detail) => {
+      const store = this.options.storage ?? grant.storage
+      store?.event(s.telemetryRunId, 'broker.credential_place.read_failed', message, detail)
     }
-    const goneOr = (err: unknown): AskerGone => {
-      if (signal.aborted && !(signal.reason instanceof KillSwitchTrippedError)) return gone
-      throw err
-    }
+    const io = { personaHandle: persona.handle, persona, request: req }
     const refused = { sent: sent.place, status: isRead ? s.response.status : null }
     const learned = await this.credentialPlaces.learn(
       { runKey: this.resolveScopeRunKey(req, grant), persona, url },
       { credential: credentialDigest(personaHeaders), hold: req.leaseToken ?? null },
       s.deadline,
-      () => learnPlace(refused, read).then(got => (isGone ? gone : got), goneOr),
+      () => askPlace({ refused, page, io, signal, send, report }),
     )
     return learned.kind === 'learned' && learned.place !== sent.place && !signal.aborted
   }
