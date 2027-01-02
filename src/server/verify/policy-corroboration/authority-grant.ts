@@ -1,29 +1,19 @@
 /**
  * A write that changed what a role or a permission allows, on the very state the probe ran on. It names the role and not
  * who holds it (`PUT /roles/3/permissions`), so the wire does not say whom it helped, and the probe may have been served
- * only because of it. Such a write is tied to the probe wherever before the probe it stands, a round's own setup included.
+ * only because of it. The reviewer is shown such a write wherever before the probe it stands, a round's own setup included.
  */
 import { isPrivilegePath } from '../../../domain.ts'
 import { removesTarget } from '../../core/http/action-method.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { isGrantRouteWord } from '../../kernel/support/tenancy-third-party-reach.ts'
-import {
-  isOpenGrantSegment,
-  publicishScalar,
-} from '../../kernel/support/tenancy-visibility-helpers.ts'
+import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
-import {
-  isGrantKey,
-  madeIdsOf,
-  sealedFactOf,
-  segmentsNamedBy,
-  sentLeavesOf,
-} from './record-id-handover.ts'
-import { leafKeyOf } from './referent-names.ts'
+import { madeIdsOf, sealedFactOf, segmentsNamedBy, sentLeavesOf } from './record-id-handover.ts'
 import { accountHandlesOf, identitiesOf } from './shared-account.ts'
-import { isSameOperation, operationKeyOf } from './wire-request.ts'
+import { isSameOperation } from './wire-request.ts'
 
 /** Where the exchanges of one round stand (`readRoundOf`). */
 export interface AuthorityRound {
@@ -31,12 +21,6 @@ export interface AuthorityRound {
   readonly inRound: (f: KisFact) => boolean
   readonly isBefore: (a: KisFact, b: KisFact) => boolean
 }
-
-/**
- * What a write says of the authority the probe ran under. `undecided`: it is a write to a role that may have helped the
- * probe and may not, and the wire shows neither, so whoever reads it must weigh it and never drop it.
- */
-export type AuthorityReading = 'not_an_authority_write' | 'explains_probe' | 'undecided'
 
 /** The path segments of `f` that address a role, a permission or an access list: the kernel reads them as a grant, never as a share. */
 function authoritySegmentsOf(f: KisFact): ReadonlySet<number> {
@@ -50,56 +34,31 @@ function authoritySegmentsOf(f: KisFact): ReadonlySet<number> {
 const foldedText = (value: unknown): string => String(value).trim().toLowerCase()
 
 /**
- * What `f` made, when it is a `POST` to a collection of no named object that answered with the id of what it made.
- * `empty_role`: it sent nothing, so it named nobody. `role_or_seat`: it sent a single plain text, the name of a new role or,
- * where the collection itself says what is given (`/role-members`), the login of whom it seats. `grant`: anything else, a
- * grant, an id or a flag it sent among it (fail closed).
+ * `f` only made an empty role: a `POST` to a collection of roles that sent nothing and answered with the id of what it made.
+ * `/users/bob/roles` may name whom it helps: only the mount the probe shares, or a privileged area, says nothing of a user.
  */
-function madeBy(
-  f: KisFact,
-  probe: KisFact,
-  authority: ReadonlySet<number>,
-): 'empty_role' | 'role_or_seat' | 'grant' {
+function madeEmptyRole(f: KisFact, probe: KisFact, authority: ReadonlySet<number>): boolean {
   const written = segmentsNamedBy(f)
-  const sent = sentLeavesOf(f)
-  if (madeIdsOf(f).length === 0 || sent === null || sent.length > 1) return 'grant'
-  if (authority.size !== 1 || !authority.has(written.length - 1)) return 'grant'
-  // `/users/bob/roles` may name whom it helps: only the mount the probe shares, or a privileged area, says nothing of a user.
+  if (madeIdsOf(f).length === 0 || sentLeavesOf(f)?.length !== 0) return false
+  if (authority.size !== 1 || !authority.has(written.length - 1)) return false
   const probed = segmentsNamedBy(probe)
-  const isMount = (seg: string, i: number): boolean =>
-    seg === probed[i] || isPrivilegePath(`/${seg}`)
-  if (!written.slice(0, -1).every(isMount)) return 'grant'
-  const [only] = sent
-  if (only === undefined) return 'empty_role'
-  if (operationKeyOf(f, null).includes(':id')) return 'grant'
-  const [keys, value] = only
-  const isPlainText =
-    typeof value === 'string' &&
-    !publicishScalar(value) &&
-    leafKeyOf(keys.join('.')).kind === 'plain' &&
-    !keys.some(isGrantKey)
-  return isPlainText ? 'role_or_seat' : 'grant'
+  return written.slice(0, -1).every((seg, i) => seg === probed[i] || isPrivilegePath(`/${seg}`))
 }
 
 /**
- * The reader of one round. `explains_probe`: `f`, an effective grant, is somebody else's write to a role or a permission on
- * the probe's own universe, not provably after the probe. Not one that names another attested user (`/users/ann/roles`): it says whom it
- * helped. The name of a role is no user (`/roles/ann`, `{"role":"ann"}`). Nor a run-wide sibling whose universe nobody
- * attests: no record places it on the probe's fork. A `DELETE` takes away.
- *
- * Nor the making of a role that says nothing of anybody (`empty_role`) and that no other write before the probe names.
- *
- * Two writes are `undecided`, unless an attested login of the actor's account stands in them: a control that replays the
- * probed operation (the legitimate write a probe of a role route is measured against, which may as well have given the
- * prober's role the permission to send it), and a `role_or_seat` no later write names. A control on another operation counts.
+ * The reader of one round: whether `f`, an effective grant, is somebody else's write to a role or a permission on the
+ * probe's own universe, not provably after the probe. Not one that names another attested user (`/users/ann/roles`): it says
+ * whom it helped. The name of a role is no user (`/roles/ann`, `{"role":"ann"}`). Nor a run-wide sibling whose universe nobody
+ * attests: no record places it on the probe's fork. A `DELETE` takes away. Nor the making of an empty role
+ * (`madeEmptyRole`) that no other write before the probe names, unless it is a control that replays the probed operation.
  */
 export function authorityGrantReaderOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   { inRound, isBefore }: AuthorityRound,
-): (f: KisFact) => AuthorityReading {
+): (f: KisFact) => boolean {
   const { actorPersona } = probe
-  if (actorPersona === null) return () => 'not_an_authority_write'
+  if (actorPersona === null) return () => false
   const account = accountHandlesOf(snapshot, actorPersona)
   // A number alone is no login for certain (`shared-account.ts`): it may be the id of the role.
   const own = new Set(
@@ -127,10 +86,7 @@ export function authorityGrantReaderOf(
   const replaysProbe = (f: KisFact): boolean => isSameOperation(f, probe, snapshot.opId)
   /** A write that may have run before the probe, neither it nor a replay of it, names the role `f` made. */
   const isMadeRoleUsed = (f: KisFact): boolean => {
-    const names = new Set([
-      ...madeIdsOf(f),
-      ...(sentLeavesOf(f) ?? []).map(([, v]) => foldedText(v)),
-    ])
+    const names = new Set(madeIdsOf(f))
     return snapshot.facts.some(r => {
       if (r === f || isSafeMethod(r.method) || replaysProbe(r) || isBefore(probe, r)) return false
       const sent = sentLeavesOf(r)
@@ -142,17 +98,14 @@ export function authorityGrantReaderOf(
     })
   }
   return f => {
-    if (isSafeMethod(f.method) || removesTarget(f.method)) return 'not_an_authority_write'
-    if (f.actorPersona === null || account.has(f.actorPersona)) return 'not_an_authority_write'
-    if (f.origin !== probe.origin || !sharesState(f) || isBefore(probe, f))
-      return 'not_an_authority_write'
+    if (isSafeMethod(f.method) || removesTarget(f.method)) return false
+    if (f.actorPersona === null || account.has(f.actorPersona)) return false
+    if (f.origin !== probe.origin || !sharesState(f) || isBefore(probe, f)) return false
     const authority = authoritySegmentsOf(f)
-    if (authority.size === 0) return 'not_an_authority_write'
-    if (namesAny(own, f, authority)) return 'explains_probe'
-    if (namesAny(others, f, authority)) return 'not_an_authority_write'
-    if (controls.has(f.exchangeId) && replaysProbe(f)) return 'undecided'
-    const made = madeBy(f, probe, authority)
-    if (made === 'grant' || isMadeRoleUsed(f)) return 'explains_probe'
-    return made === 'empty_role' ? 'not_an_authority_write' : 'undecided'
+    if (authority.size === 0) return false
+    if (namesAny(own, f, authority)) return true
+    if (namesAny(others, f, authority)) return false
+    const isReplayedControl = controls.has(f.exchangeId) && replaysProbe(f)
+    return isReplayedControl || !madeEmptyRole(f, probe, authority) || isMadeRoleUsed(f)
   }
 }

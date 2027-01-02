@@ -38,7 +38,6 @@ import { preRunVaultCustodyOf } from '../src/server/verify/coding-prove/prove-pr
 import { withoutUnusedRenewals } from '../src/server/verify/policy-corroboration/principal-renewal.ts'
 import {
   NO_RUN_AUTHORITY,
-  SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
   type SuspectedGrantFact,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -132,7 +131,7 @@ function settle(snapshot: KernelInputSnapshotV1): { code: string | null; shown: 
   })
   return { code: pollution?.code ?? null, shown: suspected.flatMap(g => g.exchangeIds) }
 }
-const POLLUTED = { code: SEALED_GRANT_BEFORE_PROBE, shown: [] }
+const SHOWN = { code: null, shown: ['g'] }
 
 describe('a token an answer issued beside its own work', () => {
   const INVITATION = 'GET /invitations/3'
@@ -141,17 +140,17 @@ describe('a token an answer issued beside its own work', () => {
 
   test('TP: the actor’s own refresh is no grant, however the probe rode on', () => {
     const refresh = fact('g', 1, 'member', 'POST /session/refresh', RENEWED)
-    assert.equal(statePollutionOf(round([refresh]), NO_RUN_AUTHORITY), null)
+    assert.deepEqual(settle(round([refresh])), { code: null, shown: [] })
     const rode: Partial<KisFact> = {
       requestHeaders: { authorization: `Bearer ${FRESH}` },
       wireAuthCustody: custodyOf('member', FRESH),
     }
-    assert.equal(statePollutionOf(round([refresh], { probed: rode }), NO_RUN_AUTHORITY), null)
+    assert.deepEqual(settle(round([refresh], { probed: rode })), { code: null, shown: [] })
   })
 
   test('TP: a read is weighed as the same read without the token', () => {
     const plain = settle(round([fact('g', 1, 'member', INVITATION)]))
-    assert.deepEqual(plain, { code: null, shown: ['g'] })
+    assert.deepEqual(plain, { code: null, shown: [] })
     assert.deepEqual(settle(round([fact('g', 1, 'member', INVITATION, RENEWED)])), plain)
   })
 
@@ -169,14 +168,14 @@ describe('a token an answer issued beside its own work', () => {
     assert.deepEqual(settle(round([late])), { code: null, shown: [] })
   })
 
-  test('CLEAN: a grant and a role change beside a fresh token still close the lead', () => {
+  test('CLEAN: a grant and a role change beside a fresh token are still shown', () => {
     for (const g of [
       fact('g', 1, 'owner', 'POST /docs/7/shares', { ...sending({ to: 'member' }), ...RENEWED }),
       fact('g', 1, 'owner', 'POST /teams/3/shares', { ...sending({ to: 'member' }), ...RENEWED }),
       fact('g', 1, 'member', 'POST /me/role', { ...sending({ role: 'admin' }), ...RENEWED }),
       fact('g', 1, 'member', 'POST /invitations/3/accept', RENEWED),
     ])
-      assert.deepEqual(settle(round([g])), POLLUTED, `${g.method} ${g.path}`)
+      assert.deepEqual(settle(round([g])), SHOWN, `${g.method} ${g.path}`)
   })
 
   test('CLEAN: a token the member used is no unused one', () => {
@@ -185,43 +184,39 @@ describe('a token an answer issued beside its own work', () => {
       requestHeaders: { authorization: `Bearer ${FRESH}` },
       wireAuthCustody: custodyOf('member', FRESH),
     }
-    assert.deepEqual(settle(round([read], { probed: rode })), POLLUTED, 'ridden')
+    assert.deepEqual(settle(round([read], { probed: rode })), SHOWN, 'ridden')
     assert.deepEqual(
       settle(round([read], { probed: rode, held: [FIRST, FRESH] })),
-      POLLUTED,
+      SHOWN,
       'ridden, and in the vault since',
     )
     const spelled = { path: `/docs/7?key=${FRESH}` }
-    assert.deepEqual(settle(round([read], { probed: spelled })), POLLUTED, 'spelled')
+    assert.deepEqual(settle(round([read], { probed: spelled })), SHOWN, 'spelled')
     const between = fact('r', 2, 'member', `GET /notes?key=${FRESH}`)
-    assert.deepEqual(settle(round([read, between])), POLLUTED, 'spelled by an earlier request')
+    assert.deepEqual(settle(round([read, between])), SHOWN, 'spelled by an earlier request')
     const cookie = fact('g', 1, 'member', INVITATION, {
       responseHeaders: { ...JSON_TYPE, 'set-cookie': `sid=${FRESH}; Path=/` },
       wireAuthCustody: custodyOf('member', FIRST, [FIRST]),
     })
     const scrubbed = { requestHeaders: {} }
-    assert.deepEqual(settle(round([cookie], { probed: scrubbed })), POLLUTED, 'the cookie it set')
+    assert.deepEqual(settle(round([cookie], { probed: scrubbed })), SHOWN, 'the cookie it set')
   })
 
   test('CLEAN: a token nothing accounts for counts as handed on', () => {
     const read = fact('g', 1, 'member', INVITATION, RENEWED)
-    assert.deepEqual(settle(round([read], { held: 'unattested' })), POLLUTED, 'no vault custody')
-    assert.deepEqual(
-      settle(round([read], { held: [] })),
-      POLLUTED,
-      'a credential of another source',
-    )
+    assert.deepEqual(settle(round([read], { held: 'unattested' })), SHOWN, 'no vault custody')
+    assert.deepEqual(settle(round([read], { held: [] })), SHOWN, 'a credential of another source')
     const unrecorded = { kind: 'unprojected', reason: 'broker_unprojected' } as const
     assert.deepEqual(
       settle(round([read], { probed: { wireAuthCustody: unrecorded } })),
-      POLLUTED,
+      SHOWN,
       'no broker record of the probe',
     )
     const hidden = fact('g', 1, 'member', INVITATION, {
       responseHeaders: { ...JSON_TYPE, authorization: 'Bearer [redacted]' },
     })
     const spelled = { path: `/docs/7?key=${FRESH}` }
-    assert.deepEqual(settle(round([hidden], { probed: spelled })), POLLUTED, 'hidden')
+    assert.deepEqual(settle(round([hidden], { probed: spelled })), SHOWN, 'hidden')
   })
 })
 
@@ -345,7 +340,7 @@ describe('a server that renews the session on every answer', () => {
     assert.deepEqual(strippedOf([...chain(), unsigned('owner-2')], 'sid-3'), ['p'], 'its cookie')
     const spelled = unsigned('guest-1', withHeader(FRESH))
     assert.deepEqual(strippedOf([...shownChain(), spelled], 'sid-3'), [], 'its token')
-    assert.deepEqual(settledWith([...shownChain(), spelled]), POLLUTED, 'the lead stays closed')
+    assert.deepEqual(settledWith([...shownChain(), spelled]), SHOWN, 'the lead stays closed')
   })
 
   /** The broker's own trace of a renewed cookie, when the answer that set it is not in the capsule. */

@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import {
   runDeadlineReserveMs,
@@ -19,19 +20,35 @@ import {
   LabForkRssLedger,
   type LabForkStandbySized,
 } from '../src/server/runtime/lab/lab-fork-memory.ts'
-import { timedRoundDbRead } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
+import type { DbRowTarget } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { discoverPeerRow } from '../src/server/verify/coding-prove/prove-db-bracket-peer.ts'
+import {
+  locatedTargetsOf,
+  timedRoundDbRead,
+} from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
+import { foreignTargetOf } from '../src/server/verify/coding-prove/prove-db-bracket-target.ts'
+import { preSeededTargetOf } from '../src/server/verify/coding-prove/prove-db-preseeded-target.ts'
+import { boundSnapshotPort } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   ProveRoundClock,
   type RoundClockBreakdown,
 } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   attestedPersonas,
   proveHostTestPorts,
   testProveHostCore,
+  testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { printedRows } from './helpers/fake-sqlite3-cli.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
@@ -97,6 +114,90 @@ describe('1. standby depth of a heavy fork set', () => {
   })
 })
 
+const CLIENT_MS = 3_000
+const SCRIPT_MS = 2_000
+const keyOf = (n: number): string => `3f2b8c1e-5a74-4d09-9e6b-7c1d2a4f80${n}`
+const rowOf = (who: string, table: string, n: number): DbRowTarget => ({
+  ...{ table, pk: keyOf(n) },
+  owner: { principal: who, tenant: `tenant_${who}` },
+})
+const BOB_ROW = rowOf('bob', 'docs', 11)
+const BOB_PARENT = rowOf('bob', 'folders', 12)
+const BOB_SEEDED = rowOf('bob', 'docs', 13)
+const CAROL_ROW = rowOf('carol', 'docs', 14)
+const FRESH = `kovo_tc_${'a1b2c3d4'.repeat(4)}`
+const PEOPLE = ['alice', 'bob', 'carol']
+
+/** A round over a real SQLite lab each database client of which takes {@link CLIENT_MS} to answer. */
+function slowLab(t: TestContext) {
+  const runtime = virtualHostRuntime()
+  const clock = new ProveRoundClock(runtime)
+  const { signal } = new AbortController()
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+    CREATE TABLE folders (id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id));
+    CREATE TABLE docs (id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id),
+      folder_id TEXT REFERENCES folders(id), title TEXT NOT NULL);
+    INSERT INTO users VALUES (101, 'alice'), (102, 'bob'), (103, 'carol');
+    INSERT INTO folders VALUES ('${BOB_PARENT.pk}', 102);
+    INSERT INTO docs VALUES ('${BOB_ROW.pk}', 102, '${BOB_PARENT.pk}', '${FRESH}'),
+      ('${BOB_SEEDED.pk}', 102, NULL, 'plan b'), ('${CAROL_ROW.pk}', 103, NULL, 'plan c');
+  `)
+  let clients = 0
+  const dbSnapshots = bindLabDbSnapshotPort({
+    exec: {
+      run: async argv => {
+        assertSandboxRuleArgv(argv, 'lab')
+        clients++
+        await runtime.sleep(CLIENT_MS, signal)
+        clients--
+        return printedRows(db, argv.at(-1)!)
+      },
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
+    connections: async () => ({
+      conns: [{ engine: 'sqlite', container: 'lab-db', file: '/data/lab.sqlite' }],
+      gaps: [],
+    }),
+  })
+  let creditedMs = 0
+  const core = testProveHostCore({
+    ...{ runtime, dbSnapshots },
+    personas: PEOPLE.map(id => testProvePersona(id, `tenant_${id}`)),
+    onCounter: (name, delta = 1) => {
+      if (name === 'coding_prove.db_snapshot_wait_credited_ms') creditedMs += delta
+    },
+  })
+  const state = {
+    ...newRoundExecLedgers(),
+    ...{ clock, notes: [], canaries: [{ kind: 'victimCanary', plaintext: FRESH }] },
+    exchanges: [
+      { pathAndQuery: '/docs', requestBody: `{"title":"${FRESH}"}`, actorPersona: 'bob' },
+    ],
+  } as unknown as RoundState
+  /** `work`'s value, once every database client it waited for was credited to a script budget shorter than one. */
+  const unspent = async <T>(work: () => Promise<T>): Promise<T> => {
+    clock.arm(SCRIPT_MS, () => assert.fail('a database read spent the script budget'))
+    const [startedAt, before] = [runtime.monotonicNow(), creditedMs]
+    let settled = false
+    const done = work().finally(() => (settled = true))
+    while (!settled) {
+      await runtime.advance(clients > 0 ? CLIENT_MS : 0)
+    }
+    const value = await done
+    const elapsedMs = runtime.monotonicNow() - startedAt
+    assert.ok(elapsedMs >= CLIENT_MS, 'the database was read')
+    assert.equal(creditedMs - before, elapsedMs)
+    assert.equal(clock.drainTimeoutMs(), SCRIPT_MS)
+    clock.end()
+    return value
+  }
+  return { clock, signal, core, state, unspent }
+}
+
 describe('2. the round clock and host instrumentation', () => {
   it('a DB-snapshot span never spends the script budget, up to its own ceiling', async () => {
     const runtime = virtualHostRuntime()
@@ -134,6 +235,51 @@ describe('2. the round clock and host instrumentation', () => {
     assert.equal(clock.drainTimeoutMs(), 10_000)
     assert.equal(counters['coding_prove.db_snapshot_wait_credited_ms'], 13_000)
     clock.end()
+  })
+
+  it('every discovery read before the probe pauses the clock too', async t => {
+    const { core, state, signal, unspent } = slowLab(t)
+    const ownership = {
+      personas: PEOPLE.map(id => ({ handle: id, tenant: `tenant_${id}`, identities: [id] })),
+    }
+    const located = await unspent(() =>
+      locatedTargetsOf(core, state, signal, { kind: 'fresh_only' }),
+    )
+    assert.deepEqual(
+      located.map(l => l.target),
+      [BOB_ROW],
+    )
+    const hopTo = (path: string) => ({
+      ...{ persona: 'alice', method: 'PATCH', resolvedHeaders: {}, resolvedBody: undefined },
+      resolvedUrl: new URL(path, 'http://127.0.0.1:9'),
+    })
+    const seeded = await unspent(() =>
+      preSeededTargetOf(core, state, hopTo(`/docs/${BOB_SEEDED.pk}`), { ownership }, signal),
+    )
+    assert.ok(seeded.kind === 'row')
+    assert.deepEqual(seeded.target, BOB_SEEDED)
+
+    const scope = { targets: [BOB_ROW], ownership, plant: { kind: 'by_tables' } as const }
+    const at = { target: BOB_ROW, slot: 'target' } as const
+    const peer = await unspent(() => discoverPeerRow(core, state, at, scope, 'alice', signal))
+    assert.deepEqual(peer, CAROL_ROW)
+
+    const hits = { hits: [BOB_PARENT, BOB_ROW], located }
+    const nested = hopTo(`/folders/${BOB_PARENT.pk}/docs/${BOB_ROW.pk}`)
+    await unspent(() => foreignTargetOf(core, state, hits, nested, signal))
+  })
+
+  it('no read of the round port spends the script budget', async t => {
+    const { core, state, signal, unspent } = slowLab(t)
+    const port = boundSnapshotPort(core, state)
+    assert.ok(port !== null)
+    const ownership = { personas: [] }
+    await unspent(() => port.capture([BOB_ROW], ownership, signal))
+    await unspent(() => port.capturePlant(0, [BOB_ROW], ownership, signal))
+    await unspent(() => port.captureScope(signal))
+    await unspent(() => port.streamScope(signal))
+    await unspent(() => port.digestScope(signal))
+    await unspent(() => port.scanGrantRows(0, signal))
   })
 
   it('an expired phase reports each wait kind beside the script time', async () => {

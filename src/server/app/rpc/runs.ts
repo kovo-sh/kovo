@@ -24,14 +24,16 @@ import { budgetWarning } from '../../../shared/scan-budget.ts'
  */
 const MODEL_REQUIRED_ERROR = 'MODEL_REQUIRED: Configure an AI model provider in Settings before starting a scan.'
 
-/** Run commands that start or restart scanning work and therefore fail closed without a model. */
-type RunCommandAction = z.output<typeof runCommand>['action']
-const MODEL_GATED_ACTIONS: Partial<Record<RunCommandAction, true>> = { scope: true, resume: true }
+/**
+ * Whether the command starts or restarts the scan itself. Without a usable model it is refused as a whole: the next wake
+ * would end the run as `failed`, which nothing can resume.
+ */
+const startsScan = (data: z.output<typeof runCommand>): boolean =>
+  data.action === 'scope' || data.action === 'resume' || (data.action === 'raise_budget' && data.resume)
 
 /** Whether the command makes a run send requests: the caller then gets a refusal of its addresses as the answer. */
 const startsRequests = (data: z.output<typeof runCommand>): boolean =>
-  data.action === 'scope' || data.action === 'resume' || data.action === 'retest_finding' ||
-  (data.action === 'raise_budget' && Boolean(data.resume))
+  startsScan(data) || data.action === 'retest_finding'
 
 /** Fail closed when no enabled model profile can be used (web RPC only), and say what is wrong with those there are. */
 function assertModelReadyForScan(db: Store): void {
@@ -88,7 +90,7 @@ function removeRun({ store, execution }: ActionContext, data: { runId: string; s
 async function commandRun({ store, execution }: ActionContext, data: z.output<typeof runCommand>) {
   const db = store()
   // `pause` / `stop` / `approve_tier3` / … stay available so a run can always be wound down.
-  if (Object.hasOwn(MODEL_GATED_ACTIONS, data.action)) {
+  if (startsScan(data)) {
     assertModelReadyForScan(db)
     await assertScanWorkerLimits()
   }

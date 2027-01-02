@@ -40,6 +40,8 @@ export interface RbacRefusedThenDoneDeps {
    * Seals the round afresh for one judgment (never kept: the run log may refute a hop's custody at any time).
    */
   readonly sealEnvelope: (onCounter: (name: string, delta?: number) => void) => ProofRoundEnvelope
+  /** The persona each round persona is a session of (`selfGrantLineageOf`): a second vault login is its own persona. */
+  readonly lineageOf: (persona: string) => string
 }
 
 /**
@@ -233,7 +235,9 @@ export function settleRefusedThenDone(
   if (!replay || !arms) return NO_CHOREOGRAPHY
   const { effect, end } = arms
   // Sealed before the run log is asked anything else: custody as it attests it now, over exactly this judgment's hops. A
-  // persona label the broker bound to another vault principal is that principal, never a tenant peer of it.
+  // persona label the broker bound to another vault principal is that principal, never a tenant peer of it. A hop whose
+  // custody went unbound (a rotated cookie no renewal proof covers) falls back to its label, so that label is read as the
+  // persona whose vault login the host registered it under.
   const round = deps.sealEnvelope(deps.onCounter)
   const rejected = (kind: RefusedThenDoneWitness['kind'], code: string): RbacRefusedThenDone => {
     deps.onCounter(`${COUNTER}.${code}`)
@@ -244,9 +248,13 @@ export function settleRefusedThenDone(
   const unquiesced =
     window.kind === 'run_window' ? quiesceWindowReject(window, 'write') : 'origin_quiesce_unproven'
   if (unquiesced) return rejected('origin_quiesce', unquiesced)
+  const transcript = authzRoundFacts(round, exchanges).map(fact => ({
+    ...fact,
+    actorPersona: fact.actorPersona ? deps.lineageOf(fact.actorPersona) : null,
+  }))
   const seqs = exchanges.map(e => e.seq)
   const verdict = deps.kernel.evaluateSameTenantRefusedThenDone({
-    transcript: authzRoundFacts(round, exchanges),
+    transcript,
     deniedId: d.exchangeId,
     replayId: replay.exchangeId,
     effect,

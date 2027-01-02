@@ -11,7 +11,11 @@
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import { foldStatus } from '../../protocol/wire-outcome.ts'
 import { ranOnForeignFork } from '../policy-corroboration/fork-universe-scope.ts'
-import { NO_RUN_AUTHORITY, statePollutionOf } from '../policy-corroboration/state-pollution.ts'
+import {
+  NO_RUN_AUTHORITY,
+  statePollutionOf,
+  type SuspectedGrantFact,
+} from '../policy-corroboration/state-pollution.ts'
 import {
   decodedRequestOf,
   dominatesOnWire,
@@ -141,9 +145,16 @@ export function withRunDominance(
   const equals = new Set(
     others.flatMap(f => (isConfiguredEqual(snapshot, f, probe) ? (f.actorPersona ?? []) : [])),
   )
-  /** The capsule's own pollution: the run's is settled over the ranked capsule (`settleWitnessEffect`). */
-  const pollutionOf = (s: KernelInputSnapshotV1): string | null =>
-    statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
+  /**
+   * The capsule's own pollution, a grant that is only suspected included: no reviewer weighs the evidence added here. The
+   * run's is settled over the ranked capsule (`settleWitnessEffect`).
+   */
+  const pollutionOf = (s: KernelInputSnapshotV1): string | null => {
+    const suspected: string[] = []
+    const onSuspected = ({ code }: SuspectedGrantFact): void => void suspected.push(code)
+    const windowGrants = { kind: 'shown_to_reviewer', onSuspected } as const
+    return statePollutionOf(s, { ...NO_RUN_AUTHORITY, windowGrants })?.code ?? suspected[0] ?? null
+  }
   const pollution = pollutionOf(snapshot)
   const read = (ids: readonly string[]): readonly KisFact[] =>
     ids.flatMap(id => readExchange(id) ?? [])

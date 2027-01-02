@@ -68,7 +68,7 @@ let loads = 0
 /** One render of `href` with `armed` armed: what its scripts called, and where its router left it. */
 function render(model: PageModel, href: string, armed: string) {
   const url = new URL(href)
-  const input = decodeURIComponent(url.hash + url.search)
+  const input = decodeURIComponent(url.pathname + url.hash + url.search)
   model.first ??= input
   const ran = model.sink === 'sticky' ? model.first : input
   const calls = model.sink === 'hardened' ? [] : [...ran.matchAll(CALL)].map(m => m[1])
@@ -227,6 +227,12 @@ describe('plain replay of a client-routed probe (page model)', () => {
     const { verdict, replays } = await round({ path: byHistory.path, routed: same })
     assert.deepEqual(verdict, [false, 'browser_exec_clean_twin_missing'])
     assert.deepEqual(replays, [])
+  })
+
+  it('an input in the path: even a silent recorded control of the plain path is another page to the kernel', async () => {
+    const shape = { path: (p: string) => `/app/view/${p}`, routed: same }
+    const { verdict } = await round({ ...shape, control: '/app/view/plain' })
+    assert.deepEqual(verdict, [false, 'clean_twin_not_same_page'])
   })
 
   it('a control the script recorded keeps the slot, and no replay is opened', async () => {

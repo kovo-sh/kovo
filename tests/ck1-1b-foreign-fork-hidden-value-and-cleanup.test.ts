@@ -10,10 +10,7 @@ import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  NO_RUN_AUTHORITY,
-  statePollutionOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   exclusionDetailOf,
   oneReviewPerProbeExchange,
@@ -24,6 +21,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantReadingOf, withProvenFlip } from './helpers/earlier-grants.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
@@ -124,14 +122,10 @@ function shownBeside(s: KernelInputSnapshotV1, name?: string): readonly string[]
   assert.equal(entry.case.doc.suspectedGrants.length, entry.suspectedGrantIds.length)
   return entry.suspectedGrantIds
 }
-function excludedAs(s: KernelInputSnapshotV1, clause: string, name: string): void {
-  const entry = decide(s)
-  assert.ok(entry.kind === 'excluded' && entry.reason === 'state_pollution', `${name}: argued`)
-  assert.deepEqual(
-    entry.pollution.map(p => p.forkScope),
-    [[clause]],
-    name,
-  )
+/** The mint is shown, and `clause` says how it may have reached the round. */
+function shownAs(s: KernelInputSnapshotV1, clause: string, name: string): void {
+  assert.deepEqual(shownBeside(s, name), ['g'], name)
+  assert.deepEqual(grantReadingOf(s).shown?.forkScope, [clause], name)
 }
 
 describe('1. the mint matrix', () => {
@@ -145,9 +139,7 @@ describe('1. the mint matrix', () => {
   test('TP: a foreign-fork mint nobody presented is argued, with the mint shown', () => {
     for (const who of [OWNER, ACTOR])
       assert.deepEqual(shownBeside(round([mint(A, who)]), who), ['g'], who)
-    // Every reader but the review intake still counts it, by the same clause.
-    const pollution = statePollutionOf(round([mint(A)]), NO_RUN_AUTHORITY)
-    assert.deepEqual(pollution?.forkScope, ['hidden_value_shown'])
+    shownAs(round([mint(A)]), 'hidden_value_shown', 'by its clause')
   })
 
   test("TP: the prober's own credential is no presented token", () => {
@@ -155,28 +147,27 @@ describe('1. the mint matrix', () => {
     assert.deepEqual(shownBeside(round([mint(A)], { probed })), ['g'])
   })
 
-  test('CLEAN: a foreign-fork mint its own persona presented is excluded', () => {
+  test('a foreign-fork mint its own persona presented is shown', () => {
     const plain = mint(A, ACTOR, '{"note":"ZQ81x"}')
-    excludedAs(round([plain], { probed: presenting('ZQ81x') }), 'shown_value_presented', 'plain')
-    // The clause of a sealed one still says why it cannot be read, but it is no longer only suspected.
+    shownAs(round([plain], { probed: presenting('ZQ81x') }), 'shown_value_presented', 'plain')
     const s = round([mint(A, ACTOR)], { probed: presenting(TOKEN) })
-    excludedAs(s, 'hidden_value_shown', 'sealed')
+    shownAs(s, 'hidden_value_shown', 'sealed')
   })
 
-  test('CLEAN: a foreign-fork mint another persona presented is excluded', () => {
+  test('a foreign-fork mint another persona presented is shown', () => {
     const plain = mint(A, OWNER, '{"note":"ZQ81x"}')
-    excludedAs(round([plain], { probed: presenting('ZQ81x') }), 'shown_value_presented', 'plain')
+    shownAs(round([plain], { probed: presenting('ZQ81x') }), 'shown_value_presented', 'plain')
     for (const [name, probed] of [
       ['a header', presenting(TOKEN)],
       ['a query value', { query: { invite: TOKEN } }],
       ['a credential', { requestHeaders: { authorization: `Bearer ${TOKEN}` } }],
     ] as const)
-      excludedAs(round([mint(A)], { probed }), 'hidden_value_shown', name)
+      shownAs(round([mint(A)], { probed }), 'hidden_value_shown', name)
   })
 
-  test('CLEAN: a same-fork mint is excluded, presented or not', () => {
-    excludedAs(round([mint(B)]), 'same_fork', 'unused')
-    excludedAs(round([mint(B)], { probed: presenting(TOKEN) }), 'same_fork', 'presented')
+  test('a same-fork mint is shown, presented or not', () => {
+    shownAs(round([mint(B)]), 'same_fork', 'unused')
+    shownAs(round([mint(B)], { probed: presenting(TOKEN) }), 'same_fork', 'presented')
   })
 })
 
@@ -185,12 +176,12 @@ describe('1b. what may still tie a hidden value to the round', () => {
 
   test('CLEAN: a readable token shown beside the hidden one, and presented', () => {
     const both = mint(A, OWNER, `{"token":"${TOKEN}","code":"ZQ81x"}`)
-    excludedAs(round([both], { probed: presenting('ZQ81x') }), 'hidden_value_shown', 'code')
+    shownAs(round([both], { probed: presenting('ZQ81x') }), 'hidden_value_shown', 'code')
     assert.deepEqual(shownBeside(round([both])), ['g'], 'its twin that presents none')
   })
 
   test('CLEAN: a placeholder equals nothing, so any token of unknown source may be it', () => {
-    excludedAs(round([blank], { probed: presenting('ZQ81x') }), 'hidden_value_shown', 'unknown')
+    shownAs(round([blank], { probed: presenting('ZQ81x') }), 'hidden_value_shown', 'unknown')
     assert.deepEqual(shownBeside(round([blank])), ['g'], 'its twin that presents none')
   })
 
@@ -208,21 +199,21 @@ describe('1b. what may still tie a hidden value to the round', () => {
       wireAuthCustody,
     }
     assert.deepEqual(shownBeside(round([blank], { probed: vaulted })), ['g'], 'the vault session')
-    excludedAs(round([blank], { probed: { requestHeaders: auth } }), 'hidden_value_shown', 'CLEAN')
+    shownAs(round([blank], { probed: { requestHeaders: auth } }), 'hidden_value_shown', 'CLEAN')
     const both = { ...vaulted, requestHeaders: { ...auth, 'x-invite': 'ZQ81x' } }
-    excludedAs(round([blank], { probed: both }), 'hidden_value_shown', 'CLEAN: a token beside it')
+    shownAs(round([blank], { probed: both }), 'hidden_value_shown', 'CLEAN: a token beside it')
 
     const marked = round([blank], { probed: presenting('mark-zq81kd93x7') })
     const mint_ = { value: 'mark-zq81kd93x7', purpose: 'attacker_mutation', ownerPersona: ACTOR }
     const canaries = [mint_] as unknown as KernelInputSnapshotV1['canaries']
     assert.deepEqual(shownBeside({ ...marked, canaries }), ['g'], 'a host mint')
-    excludedAs(marked, 'hidden_value_shown', 'CLEAN: nobody minted it')
+    shownAs(marked, 'hidden_value_shown', 'CLEAN: nobody minted it')
   })
 
   test('TP: a placeholder the round sent is no sealed value another fork showed', () => {
     const probed = presenting('[redacted]')
     assert.deepEqual(shownBeside(round([mint(A)], { probed })), ['g'])
-    excludedAs(round([blank], { probed }), 'hidden_value_shown', 'CLEAN: two placeholders')
+    shownAs(round([blank], { probed }), 'hidden_value_shown', 'CLEAN: two placeholders')
   })
 
   test("TP: the owner's own setup beside the probe redeems nothing for the prober", () => {
@@ -243,14 +234,13 @@ describe('1b. what may still tie a hidden value to the round', () => {
     for (const over of [uploaded, password]) {
       assert.deepEqual(shownBeside(owned(round([blank, setup(OWNER, over)]))), ['g'])
       for (const who of [ACTOR, PEER])
-        excludedAs(owned(round([blank, setup(who, over)])), 'hidden_value_shown', `CLEAN: ${who}`)
+        shownAs(owned(round([blank, setup(who, over)])), 'hidden_value_shown', `CLEAN: ${who}`)
     }
   })
 
-  test('CLEAN: a request nobody can read whole', () => {
+  test('a request nobody can read whole', () => {
     const probed = { method: 'POST', requestBody: 'opaque text' }
-    const entry = decide(round([mint(A)], { probed }))
-    assert.ok(entry.kind === 'excluded' && entry.reason === 'state_pollution')
+    assert.deepEqual(grantReadingOf(round([mint(A)], { probed })).shown?.exchangeIds, ['g'])
   })
 
   test("CLEAN: another exchange on the probe's fork redeemed it", () => {
@@ -258,27 +248,25 @@ describe('1b. what may still tie a hidden value to the round', () => {
       ...{ path: '/api/session', responseBody: '{"ok":true}' },
       ...presenting(TOKEN),
     })
-    excludedAs(round([mint(A), redeemed]), 'hidden_value_shown', 'redeemed')
+    shownAs(round([mint(A), redeemed]), 'hidden_value_shown', 'redeemed')
   })
 
   test('CLEAN: the only denial the witness rests on ran on the fork of the mint', () => {
-    excludedAs(round([mint(A)], { peerAt: A }), 'hidden_value_shown', 'moved')
+    shownAs(round([mint(A)], { peerAt: A }), 'hidden_value_shown', 'moved')
     assert.deepEqual(shownBeside(round([mint(A)], { peerAt: C })), ['g'], 'TP twin: elsewhere')
   })
 
-  test('CLEAN: a kernel code or a tied grant beside it still excludes', () => {
+  test('a kernel code that cites nothing, or a grant on the record beside it, is shown with it', () => {
     const cited = { ...round([mint(A)]), reasonCode: 'intervening_role_mutation' }
-    const tied = { ...mint(B), exchangeId: 'g2', path: `${DOC}/shares` }
-    for (const s of [cited as KernelInputSnapshotV1, round([mint(A), tied])]) {
-      const entry = decide(s)
-      assert.ok(entry.kind === 'excluded' && entry.reason === 'state_pollution')
-    }
+    assert.deepEqual(shownBeside(cited as KernelInputSnapshotV1), ['g'])
+    const onRecord = { ...mint(B), exchangeId: 'g2', path: `${DOC}/shares` }
+    assert.deepEqual(shownBeside(round([mint(A), onRecord])), ['g', 'g2'])
   })
 })
 
 describe('2. a pollution never conceals that nothing was witnessed', () => {
   const pollutedBy = (probed: Partial<KisFact>) => {
-    const entry = decide(round([mint(B)], { probed }))
+    const entry = decide(withProvenFlip(round([mint(B)], { probed }), 'g'))
     assert.ok(entry.kind === 'excluded' && entry.reason === 'state_pollution')
     return { wire: entry.wire, detail: exclusionDetailOf(entry) ?? '' }
   }
@@ -286,13 +274,12 @@ describe('2. a pollution never conceals that nothing was witnessed', () => {
   test('a served probe with no body keeps `unwitnessed_source_only` beside the pollution', () => {
     const { wire, detail } = pollutedBy({ responseBody: '' })
     assert.equal(wire.kind, 'source_only')
-    assert.match(detail, /^sealed_grant_before_probe: .* \| unwitnessed_source_only: 200/)
+    assert.match(detail, /^persona_authority_changed: .* \| unwitnessed_source_only: 200/)
   })
 
   test('a refused probe keeps its refusal', () => {
-    const { wire, detail } = pollutedBy({ status: 403 })
-    assert.ok(wire.kind === 'refused' && wire.reason === 'probe_not_served')
-    assert.match(detail, / \| probe_not_served: /)
+    const entry = decide(round([mint(B)], { probed: { status: 403 } }))
+    assert.ok(entry.kind === 'refused' && entry.refusal.reason === 'probe_not_served')
   })
 
   test('a live effect is recorded as one, and only the pollution is told', () => {
@@ -370,8 +357,13 @@ describe('5. the production close over a real store', () => {
 
   for (const [name, forkId, query, shown] of [
     ['TP: a foreign-fork mint nobody presented is argued and counted', 'fork-a', '', 1],
-    ['CLEAN: not when the probe presents its token', 'fork-a', `?invite=${TOKEN}`, 0],
-    ['CLEAN: not when it was minted on the probed fork', 'fork-b', '', 0],
+    [
+      'CLEAN: a probe that presents its token shows no data of another principal',
+      'fork-a',
+      `?invite=${TOKEN}`,
+      0,
+    ],
+    ['one minted on the probed fork is shown as well', 'fork-b', '', 1],
   ] as const)
     test(name, async t => {
       const s = await closeScan(t, {

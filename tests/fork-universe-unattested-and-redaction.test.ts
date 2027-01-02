@@ -4,8 +4,8 @@
  *
  *   TP     an unattested health check blinds nothing, and an id the live target showed whole before the broker cut its
  *          answer came from no fork, so the lead reaches the reviewer (real store, real intake);
- *   CLEAN  an unattested sender of the value, a value only fork 1 minted, a value the cut may have shortened, and an
- *          unknown `[redacted]` beside a foreign mint all stay `state_pollution`.
+ *   shown  an unattested sender of the value, a value only fork 1 minted, a value the cut may have shortened, and an
+ *          unknown `[redacted]` beside a foreign mint all leave the foreign share for the reviewer to weigh.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -22,7 +22,6 @@ import { wholeJsonPrefixOf } from '../src/server/verify/policy-corroboration/cut
 import { NO_DECLARED_ROUTES } from '../src/server/verify/policy-corroboration/declared-route-words.ts'
 import {
   forkScopeClauseOf,
-  hidValueNonePresented,
   NO_OWN_STATE,
   ownStateReaderOf,
   type StateUniverse,
@@ -34,7 +33,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { fingerprintOf } from '../src/server/verify/replay/kis-fingerprint.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { evidenceOf, leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -169,12 +168,13 @@ async function decide(
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
-  const forkScope = statePollutionOf(snapshot, evidence.authority)?.forkScope ?? []
+  const forkScope = grantFactOf(snapshot, evidence.authority)?.forkScope ?? []
   evidence.release()
   return { goes: entry?.kind === 'excluded' ? entry.reason : entry?.kind, forkScope }
 }
 const REVIEWED = { goes: 'review', forkScope: [] }
-const HANDED = { goes: 'state_pollution', forkScope: ['shown_value_presented'] }
+/** The reviewer is shown the share, by the value that may have crossed. */
+const HANDED = { goes: 'review', forkScope: ['shown_value_presented'] }
 
 describe('1. an unattested exchange and a cut answer (real store, real intake)', () => {
   test('TP: a health check blinds nothing, and an id listed before the cut is known', async t => {
@@ -238,11 +238,7 @@ const presenting = (value: string): KisFact =>
 
 describe('3. whose value the seal hid', () => {
   const minted = fact('g', ONE, { responseBody: JSON.stringify({ token: HIDDEN }) })
-  const scopedOut = (value: string, mints: readonly string[]): boolean =>
-    hidValueNonePresented(minted, [presenting(value)], NO_DECLARED_ROUTES, NO_OWN_STATE, mints)
-
-  test('CLEAN: an unknown placeholder beside a foreign mint, even when a mint is recorded as one', () => {
-    for (const mints of [[], [TEAM], [HIDDEN]]) assert.equal(scopedOut(HIDDEN, mints), false)
+  test('CLEAN: an unknown placeholder beside a foreign mint', () => {
     const clause = forkScopeClauseOf(
       ...([minted, [presenting(HIDDEN)], NO_DECLARED_ROUTES, NO_OWN_STATE] as const),
     )
@@ -257,12 +253,6 @@ describe('3. whose value the seal hid', () => {
       forkScopeClauseOf(cut, [presenting(TEAM)], NO_DECLARED_ROUTES, isKnown),
       'unreadable_answer',
     )
-  })
-
-  test('TP: a value the host minted, readable or sealed, is no other fork’s', () => {
-    assert.equal(scopedOut(TEAM, [TEAM]), true)
-    assert.equal(scopedOut(fingerprintOf(TEAM), [TEAM]), true)
-    assert.equal(scopedOut(fingerprintOf(TEAM), [OTHER]), false, 'CLEAN: somebody else’s seal')
   })
 })
 

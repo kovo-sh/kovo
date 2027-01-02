@@ -75,6 +75,8 @@ export async function settleProveIntraTenantRbac(
   const planes = { hostOrder, wireAuthCustodyOf, armIdentityOf }
   const deps: ProveRbacSettlementDeps = {
     mountsOn: () => [],
+    // No host sign-in registry behind the stubs: every label is its own persona.
+    lineageOf: persona => persona,
     ...ports,
     sealEnvelope: () => ({
       ...stubRoundEnvelope(exchanges, planes),
@@ -87,7 +89,7 @@ export async function settleProveIntraTenantRbac(
   return result
 }
 
-type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope' | 'mountsOn'> &
+type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope' | 'mountsOn' | 'lineageOf'> &
   Partial<Pick<ProveRbacSettlementDeps, 'mountsOn'>> &
   Pick<JudgePort, 'kernelSnapshots'> &
   EnvelopeStubs & {

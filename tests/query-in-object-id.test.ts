@@ -10,13 +10,13 @@ import { preWriteRecordOf } from '../src/server/verify/policy-corroboration/pre-
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   priorRunExchangesOf,
   probeReachOf,
 } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -44,7 +44,7 @@ describe('an earlier grant on the probed record', () => {
     return {
       object: probeReachOf(snapshot, probe).object(grant),
       touching: priorRunExchangesOf(snapshot).touching.map(f => f.exchangeId),
-      pollution: statePollutionOf(snapshot, NO_RUN_AUTHORITY)?.code ?? null,
+      pollution: grantFactOf(snapshot, NO_RUN_AUTHORITY)?.code ?? null,
     }
   }
   const TIED = { object: true, touching: ['grant'], pollution: SEALED_GRANT_BEFORE_PROBE }

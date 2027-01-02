@@ -48,6 +48,7 @@ export {
   emptyJsonRootOf,
   isTypedForbiddenFact,
   isRefusedProbe,
+  statesDataFreeRefusal,
   leafCarries,
 } from './wire-answer.ts'
 export {

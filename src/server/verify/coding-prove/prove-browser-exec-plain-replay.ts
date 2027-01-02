@@ -1,12 +1,13 @@
 /**
  * The host's benign control of a client-routed reflected / DOM probe (`layer: verify`). A page that reads its input from
- * the fragment, or moves itself with `history.pushState` / `replaceState`, runs the inert copy of the payload too: the
- * inert-mint control is then no clean page, and a script control opened on the route the page ended on loaded another
- * document. So the host opens the probe's own URL once more, as the same viewer with the same nonce armed and a plain
+ * the fragment, moves itself with `history.pushState` / `replaceState`, or renders a deep link's query on load, runs the
+ * inert copy of the payload too: the inert-mint control is then no clean page, and a script control opened on the route
+ * the page ended on loaded another document. So the host opens the probe's own URL once more, as the same viewer with the same nonce armed and a plain
  * value where the payload was: the same document makes the same client-side move.
  *
  * The render is the round's clean twin whatever it shows. One that called the binding goes to the kernel, which rejects
- * the pair; one that did not settle, loaded another document or ended on another client route is withheld.
+ * the pair; one that did not settle, loaded another document or ended on another client route is withheld. A payload in
+ * the document's own path is never replayed: the plain path is another page to the kernel (`clean_twin_not_same_page`).
  */
 import {
   CLEAN_TWIN_TAG,
@@ -17,9 +18,13 @@ import {
   samePage,
   sweptRecordOf,
 } from './prove-browser-exec-twin-controls.ts'
+import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import type { SweptRender } from './prove-browser-render-sweep.ts'
 import { withoutFragment } from './prove-browser-wire-document.ts'
 import type { BrowserAttestationRecord, RoundState } from './prove-round-state.ts'
+import { carriesBodyTruncatedMark } from './prove-web-response.ts'
+
+type BoundBrowser = Extract<InertControlBrowser, { kind: 'bound' }>
 
 /** The input rode the fragment, or the page left the URL its document was served at without loading another one. */
 function clientRouted(control: SweptRender, requested: string, nonce: string): boolean {
@@ -29,6 +34,21 @@ function clientRouted(control: SweptRender, requested: string, nonce: string): b
     URL.canParse(finalPageUrl) &&
     withoutFragment(finalPageUrl) !== withoutFragment(documentLoad.finalUrl)
   )
+}
+
+/**
+ * Whether the document the server sent for `probe` holds its nonce. `absent`: the page's own script put the input on the
+ * page (a client route rendered on load). `unread`: no whole body on record, so nobody can say who rendered it.
+ */
+function servedInputOf(
+  probe: BrowserAttestationRecord,
+  log: BoundBrowser['log'],
+): 'present' | 'absent' | 'unread' {
+  const id = sealedDocumentLoadOf(probe)
+  const fact = id === null ? undefined : log?.getExchange(id)
+  if (fact === undefined || fact.rawResponseBody === null) return 'unread'
+  if (fact.rawResponseBody.includes(probe.attestationNonce)) return 'present'
+  return carriesBodyTruncatedMark(fact.responseHeaders) ? 'unread' : 'absent'
 }
 
 /** A client-side router's route in the fragment: what stands before its own query. */
@@ -52,15 +72,23 @@ export async function plainReplayTwinOf(
   state: RoundState,
   probe: BrowserAttestationRecord,
   control: SweptRender,
-  browser: Extract<InertControlBrowser, { kind: 'bound' }>,
+  browser: BoundBrowser,
 ): Promise<BrowserAttestationRecord | null> {
   const { attestationNonce: nonce, committedUrls, priorExchangeCount } = probe
-  if (!clientRouted(control, committedUrls[0], nonce)) return null
+  const count = (outcome: string) =>
+    browser.emitCounter(`coding_prove.browser_exec.plain_replay.${outcome}`)
+  if (!clientRouted(control, committedUrls[0], nonce)) {
+    const served = servedInputOf(probe, browser.log)
+    if (served === 'present') count('unrun.server_rendered_input')
+    if (served !== 'absent') return null
+  }
+  if (new URL(probe.documentLoad?.finalUrl ?? committedUrls[0]).pathname.includes(nonce)) {
+    count('unrun.input_in_document_path')
+    return null
+  }
   const url = plainHrefOf(committedUrls[0], nonce)
   // Nothing stands in for the nonce in a landing URL here, so none is read back: the document must be the probe's own.
   const visit = await observedVisitOf(probe, url, nonce, nonce, priorExchangeCount, browser)
-  const count = (outcome: string) =>
-    browser.emitCounter(`coding_prove.browser_exec.plain_replay.${outcome}`)
   if (visit.kind === 'unrun') {
     count(`unrun.${visit.reason}`)
     return null

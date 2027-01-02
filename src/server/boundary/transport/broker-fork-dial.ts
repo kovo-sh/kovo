@@ -161,7 +161,8 @@ export function forkDialExchangeHooks(hooks: ExchangeHooks, dial: BrokerForkDial
     stages: {
       ...hooks.stages,
       'rate-limit-lease': async ctx => {
-        await lease(ctx)
+        const refusal = await lease(ctx)
+        if (refusal !== null) return refusal
         try {
           const staged = ctx.hop.wire
           const dialed = staged ? forkDialedWire(staged, dial) : null
@@ -169,6 +170,7 @@ export function forkDialExchangeHooks(hooks: ExchangeHooks, dial: BrokerForkDial
             canonicalWire = staged
             ctx.hop.wire = dialed
           }
+          return null
         } catch (err) {
           // The lease stage already holds the hop's slot; the wire stage that would release it never runs.
           const release = ctx.hop.release

@@ -26,12 +26,12 @@ import {
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
@@ -84,7 +84,7 @@ function registered(t: TestContext, rows: readonly string[]) {
 
 describe('the declared route reader', () => {
   const codeUnder = (routes: readonly HeldRoute[], path: string, shown: string) =>
-    statePollutionOf(
+    grantFactOf(
       exportSnapshotOf(
         [
           fact('p', 'member', 'GET', path, 200, {
@@ -185,25 +185,25 @@ describe('the production close of a spec-less run', () => {
     },
   }
 
-  for (const { name, path, shown, rows, reviewed } of [
+  for (const { name, path, shown, rows, scoped } of [
     {
       name: 'TP: the menu word of a route a worker read in the source',
-      ...{ path: CONFIG, shown: 'crmwrkspcs', reviewed: 1 },
+      ...{ path: CONFIG, shown: 'crmwrkspcs', scoped: 1 },
       rows: [`GET ${CONFIG} ${ROUTES_FILE}:1`],
     },
     {
       name: 'CLEAN: the same round when only the wire showed the route',
-      ...{ path: CONFIG, shown: 'crmwrkspcs', reviewed: 0 },
+      ...{ path: CONFIG, shown: 'crmwrkspcs', scoped: 0 },
       rows: [],
     },
     {
       name: 'CLEAN: a leaked token on a parameter of the source route',
-      ...{ path: `/join/${TOKEN}`, shown: TOKEN, reviewed: 0 },
+      ...{ path: `/join/${TOKEN}`, shown: TOKEN, scoped: 0 },
       rows: [`GET /join/:token ${ROUTES_FILE}:2`],
     },
     {
       name: 'CLEAN: a leaked token a worker registered as a route at a real line',
-      ...{ path: `/join/${TOKEN}`, shown: TOKEN, reviewed: 0 },
+      ...{ path: `/join/${TOKEN}`, shown: TOKEN, scoped: 0 },
       rows: [`GET /join/${TOKEN} ${ROUTES_FILE}:2`],
     },
   ])
@@ -254,7 +254,12 @@ describe('the production close of a spec-less run', () => {
       } as KernelInputSnapshotV1)
       const session = s.open()
       await s.close(session, 'complete', async () => CONVICTION)
-      assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, reviewed)
-      assert.equal(session.graph.trace.get('policy.review.pollution_fork_scoped'), reviewed)
+      assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
+      assert.equal(session.graph.trace.get('policy.review.pollution_fork_scoped'), scoped)
+      // A value that may have crossed the forks is no proof of a grant: the reviewer is shown the write beside the probe.
+      assert.equal(
+        session.graph.trace.get('policy.review.suspected_grants_shown') ?? 0,
+        scoped === 1 ? 0 : 1,
+      )
     })
 })

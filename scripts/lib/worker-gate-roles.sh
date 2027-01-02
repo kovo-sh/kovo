@@ -18,7 +18,7 @@
 gate_role_resolve() {
   local spec="$1" role="$2"
   if ! [[ "$spec" =~ ^(0|[1-9][0-9]*)/([1-9][0-9]*)$ ]] || (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
-    echo "worker-gate: --shard needs <k>/<n> (0 <= k <= n; 0 = check-only shard) and no --preflight/--full/slice" >&2
+    echo "worker-gate: --shard needs <k>/<n> (0 <= k <= n; 0 = check-only shard) and no --preflight/--full" >&2
     return 2
   fi
   SHARD_K="${BASH_REMATCH[1]}"

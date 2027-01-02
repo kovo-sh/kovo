@@ -120,8 +120,7 @@ describe("the actor's own page view before the probe", () => {
   })
 
   test('TP: re-issuing the cookie the probe also sends changes nothing', () => {
-    // Whether the page is also shown to the reviewer (`+g`) is the fix's choice.
-    assert.match(decide(round(page(setting(SESSION)), true)), /^review:p(?:\+g)?$/)
+    assert.equal(decide(round(page(setting(SESSION)), true)), 'review:p')
   })
 
   test('CLEAN: the app refuses the actor as well, so no lead is argued', () => {
@@ -129,8 +128,8 @@ describe("the actor's own page view before the probe", () => {
       assert.doesNotMatch(decide(round(page(cookie), false)), /^review:/)
   })
 
-  test('CLEAN: an invite link that installed the session the probe presents', () => {
+  test('an invite link that installed the session the probe presents is shown', () => {
     const invite = page(setting(OTHER_SESSION), '/invitations/3/accept')
-    assert.equal(decide(round(invite, true, OTHER_SESSION)), 'state_pollution')
+    assert.equal(decide(round(invite, true, OTHER_SESSION)), 'review:p+g')
   })
 })

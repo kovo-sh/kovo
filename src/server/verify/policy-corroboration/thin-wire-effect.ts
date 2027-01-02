@@ -20,7 +20,8 @@
  *     route may have ignored the foreign selector and served the actor's own rows. A non-authz claim never rests on
  *     another principal's data;
  *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained (a redirect that is no Post-Redirect-Get counts as
- *     nothing only while neither a readback delta nor a sensor's mutation proves the write landed);
+ *     nothing only while neither a readback delta nor a sensor's mutation proves the write landed; so does an
+ *     access-control read whose `2xx` states a refusal and no data, `disclosesRefusalAlone`);
  *   - `intervening_state_pollution`: an effect was obtained, but the run changed a grant, role or the state under test
  *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
  *     (`unified-intake.ts`) can argue the sealed lead from source alone without arguing past a veto.
@@ -95,6 +96,7 @@ import {
   acknowledgesProbe,
   anchorNamesProber,
   disclosureAttestationOf,
+  disclosesRefusalAlone,
   disclosureOf,
   leakedMintOf,
   writeInducedDisclosureOf,
@@ -377,7 +379,7 @@ export function admissibleLiveEffectOf(
           const isMintKnown = bearing.kind === 'principal' && bearing.mint === 'counterparty'
           if (carrier.kind === 'later_read_leaves') return effect
           const attested = disclosureAttestationOf(snapshot, probe, isMintKnown)
-          if (attested === null) return null
+          if (attested === null || disclosesRefusalAlone(snapshot, probe, effect)) return null
           const mint = attested === 'mint' ? 'counterparty' : 'none'
           return { ...effect, bearing: { kind: 'principal', mint } }
         }
@@ -508,7 +510,8 @@ function isAnchoredByOwnAccount(snapshot: KernelInputSnapshotV1, probe: KisFact)
 }
 
 /**
- * The settlement as it stands, unless it is an access-control / tenancy disclosure with no counterparty mint: that one is
+ * The settlement as it stands, unless it is a disclosure of a refusal's own words (`disclosesRefusalAlone`), which served
+ * nothing whatever the claim, or an access-control / tenancy disclosure with no counterparty mint: that one is
  * refused when no recorded fact ties it to another principal, and names the witness it rests on when two roles do.
  * A non-authz claim (`publicServeRefutes`) never rests on another principal's data, so the floor does not apply to it.
  */
@@ -518,9 +521,14 @@ function witnessedReadOf(
 ): ObtainedSettlement {
   if (settled.kind !== 'obtained' || settled.effect.kind !== 'disclosure') return settled
   const { bearing } = settled.effect
+  const probe = probeOf(snapshot)
+  if (probe !== undefined && disclosesRefusalAlone(snapshot, probe, settled.effect))
+    return refuse(
+      'probe_not_served',
+      `${probe.method} probe was answered ${probe.status} with a refusal and no data`,
+    )
   if (!publicServeRefutes(snapshot) || bearing.kind !== 'principal' || bearing.mint !== 'none')
     return settled
-  const probe = probeOf(snapshot)
   const witness = probe === undefined ? null : counterpartyWitnessOf(snapshot, probe)
   switch (witness) {
     case null:

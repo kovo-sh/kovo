@@ -145,6 +145,8 @@
  * The note on `operator: "+"` for a target syntax that only adds re-pinned compute_expr, the rest of its spec byte-identical.
  * The example comment on how many baselines a limiter that only answers 429 needs re-pinned xff_ratelimit_bypass, the rest
  * of its spec byte-identical.
+ * The note naming the restricted-field premise and the optional restrictionAnchor / restriction params that cite it
+ * re-pinned authority_twin_mass_assign, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -185,7 +187,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:csrf_bypass', 'afbcb464ae2968a3'],
   ['route:serial_twin_race', '49241b2358693c6f'],
   ['route:mixed_op_race', '75933041a1c8b2cf'],
-  ['route:authority_twin_mass_assign', '2cd26b88b081cb3b'],
+  ['route:authority_twin_mass_assign', '41c81d7a963310a0'],
   ['route:step_up_bypass', '457cd2eaf7f22aa7'],
   ['route:prerequisite_omission', '8b4a5d2f9d3df528'],
   ['route:forced_session_invalidation', '5f7e55312a56a003'],
@@ -208,7 +210,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'fca00d8f172ac2aa5f3e56886bca41fd5f2b2468302272d61bb08adbbc7dac52'
+const PRE_SPLIT_REGISTRY_SHA256 = '6b7f5dd113ebbc5275178ba5f989abca4a7ff8717ec696e8fa03c0d39292d276'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

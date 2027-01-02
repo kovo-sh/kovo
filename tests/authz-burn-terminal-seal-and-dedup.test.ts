@@ -30,6 +30,7 @@ import { settleUniversalSet } from '../src/server/verify/coding-prove/choreograp
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { grantReadingOf } from './helpers/earlier-grants.ts'
 import {
   crossScript,
   ONE_WORKSPACE,
@@ -162,8 +163,8 @@ describe('Tier 1 is untouched', () => {
   })
 })
 
-describe('what speaks against a claim is never read as sealed', () => {
-  it('an earlier grant that may explain the access', async () => {
+describe('what may speak against a claim', () => {
+  it('an earlier grant that may explain the access is shown to the reviewer, and confirms nothing at Tier 1', async () => {
     const r = await prove({
       ...{ tenants: TWO_WORKSPACES, guard: 'none', universe: 'live' },
       earlier: `
@@ -174,14 +175,10 @@ await kovo.user('olga').fetch('/api/members/usr_mia_41c7/role', {
 await kovo.probe(() => kovo.user('mia').fetch('/api/settings'))`,
       script: crossScript(false),
     })
-    assert.match(r.header, /^REJECTED \[kernel_open\] effect_policy_open /, r.why)
-    assert.match(
-      r.text,
-      /NOT sealed for Tier 2 policy review \(intervening_state_pollution\)/,
-      r.why,
-    )
-    assert.match(r.text, /PUT \/api\/members\//, 'the polluting write is named')
-    assert.match(r.text, CANDIDATES)
+    assert.equal(r.out.confirmed, false, r.why)
+    assert.match(r.header, /^SEALED \[policy_sealed\] effect_policy_open /, r.why)
+    const shown = r.rows.flatMap(({ snapshot }) => grantReadingOf(snapshot).shown?.events ?? [])
+    assert.ok(shown.includes('PUT /api/members/usr_mia_41c7/role -> 200'), JSON.stringify(shown))
   })
 
   const rejected = (reasonCode: string): RoundExecutionResult => ({

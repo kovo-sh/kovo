@@ -5,6 +5,7 @@
  */
 import type { BrokerRejection } from '../../core/fx/index.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 export class BrokerDenied extends Error {
   static {
@@ -58,21 +59,12 @@ export type CircuitRecovery = 'transient' | 'terminal'
 abstract class BrokerAdmissionStop extends Error {
   readonly origin: string
   readonly reason: string
-  #wire: CircuitOpenWire
+  readonly wire: CircuitOpenWire
   constructor(message: string, origin: string, reason: string, wire: CircuitOpenWire) {
     super(message)
     this.origin = origin
     this.reason = reason
-    this.#wire = wire
-  }
-
-  get wire(): CircuitOpenWire {
-    return this.#wire
-  }
-
-  /** Monotonic: the exchange that propagates this refusal had already dispatched a hop. */
-  markWireSent(): void {
-    this.#wire = 'sent'
+    this.wire = wire
   }
 }
 
@@ -114,12 +106,59 @@ export class BrokerThrottled extends BrokerAdmissionStop {
 
   readonly code = 'BROKER_THROTTLED'
   readonly retryAfterMs: number
-  constructor(origin: string, retryAfterMs: number, detail: string) {
+  constructor(
+    origin: string,
+    retryAfterMs: number,
+    detail: string,
+    wire: CircuitOpenWire = 'unsent',
+  ) {
     const waitMs = Number.isFinite(retryAfterMs) ? Math.max(0, Math.ceil(retryAfterMs)) : 0
     const reason = `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`
-    super(`Rate-limit admission deferral for ${origin}: ${reason}`, origin, reason, 'unsent')
+    super(`Rate-limit admission deferral for ${origin}: ${reason}`, origin, reason, wire)
     this.name = 'BrokerThrottled'
     this.retryAfterMs = waitMs
+  }
+}
+
+/** Why a hop got no slot at its origin: that hop never left Kovo, so it says nothing of the app. */
+export type SlotRefusal =
+  /** The circuit of the origin, or of this one route, is open. */
+  | {
+      readonly kind: 'circuit_open'
+      readonly origin: string
+      readonly reason: string
+      readonly covers:
+        | { readonly scope: 'origin'; readonly recovery: CircuitRecovery }
+        | { readonly scope: 'route'; readonly routeTemplate: string }
+    }
+  /** The origin is up and asked for fewer requests: the slot is `retryAfterMs` away. */
+  | {
+      readonly kind: 'throttled'
+      readonly origin: string
+      readonly retryAfterMs: number
+      readonly detail: string
+    }
+
+/** An exchange that ended because a hop got no slot. `wire`: `sent` once an earlier hop of it was dispatched. */
+export interface HeldBack {
+  readonly refusal: SlotRefusal
+  readonly wire: CircuitOpenWire
+}
+
+/** A {@link HeldBack} as the broker's public methods throw it. */
+export function heldBackError({ refusal, wire }: HeldBack): BrokerCircuitOpen | BrokerThrottled {
+  const { kind, origin } = refusal
+  switch (kind) {
+    case 'circuit_open': {
+      const { reason, covers } = refusal
+      return covers.scope === 'route'
+        ? new BrokerCircuitOpen(origin, reason, wire, 'route', covers.routeTemplate)
+        : new BrokerCircuitOpen(origin, reason, wire, 'origin', undefined, covers.recovery)
+    }
+    case 'throttled':
+      return new BrokerThrottled(origin, refusal.retryAfterMs, refusal.detail, wire)
+    default:
+      return assertNever(kind, 'SlotRefusal')
   }
 }
 

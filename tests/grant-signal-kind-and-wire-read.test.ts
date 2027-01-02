@@ -1,23 +1,17 @@
 /**
  * Rung-1 (<5s, $0, no network): what an earlier write by somebody else is worth when its answer reached the actor.
  *
- *   TP     a write that only a visibility stem calls a grant (`{"discoveryType":"local"}`) and that made the record the probe
- *          addresses, whoever sent it, and an invitation whose token the actor read off the app, with no refusal before it,
- *          are shown to the reviewer raw;
- *   CLEAN  an explicit share or public audience, a cookie, a write after the refusal and a token no recorded read showed
- *          keep the lead out of review.
+ *   TP     a write that reads as a grant by any word, whoever sent it and whatever it answered, and an invitation whose token
+ *          the actor presents, wherever it got it, are shown to the reviewer raw;
+ *   CLEAN  a write across which the actor's very request was refused, then served, keeps the lead out of review.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import { NO_OWN_STATE } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
-import { grantCandidatesOf } from '../src/server/verify/policy-corroboration/grant-candidates.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   isGrantOnWire,
   NO_RUN_AUTHORITY,
-  SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {
@@ -117,11 +111,6 @@ function decide(s: KernelInputSnapshotV1): string {
   if (entry.kind === 'excluded') return entry.reason
   return entry.kind === 'review' ? `review:${entry.suspectedGrantIds.join()}` : entry.kind
 }
-const tieOf = (s: KernelInputSnapshotV1): string | undefined =>
-  grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false, NO_OWN_STATE).find(
-    c => c.grant.exchangeId === 'w',
-  )?.tie
-
 describe('a write that made the record the probe addresses', () => {
   const LOCAL = { discoveryType: 'local' }
   const make = (body: unknown, over: Partial<KisFact> = {}, id = 'sel-1'): KisFact =>
@@ -139,10 +128,7 @@ describe('a write that made the record the probe addresses', () => {
 
   test('TP: a visibility stem alone is weighed by the reviewer', () => {
     assert.ok(isGrantOnWire(make(LOCAL)), 'the kernel reads the write as a grant')
-    assert.equal(tieOf(made(LOCAL)), 'lexical_word_only')
     assert.equal(decide(made(LOCAL)), 'review:w')
-    // Every other reader still counts it as pollution.
-    assert.equal(statePollutionOf(made(LOCAL), NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE)
   })
 
   test('TP: whatever the id looks like, and when the kernel cited the write', () => {
@@ -152,7 +138,7 @@ describe('a write that made the record the probe addresses', () => {
     assert.equal(decide(made({ discovery: LOCAL, enabled: true })), 'review:w')
   })
 
-  test('CLEAN: an explicit share or public audience stays tied', () => {
+  test('TP: so is an explicit share or public audience', () => {
     for (const body of [
       { isPublic: true },
       { ...LOCAL, isPublic: true },
@@ -168,18 +154,16 @@ describe('a write that made the record the probe addresses', () => {
       { ...LOCAL, config: '{"isPublic":true}' },
     ]) {
       assert.ok(isGrantOnWire(make(body)), JSON.stringify(body))
-      assert.equal(tieOf(made(body)), 'tied', JSON.stringify(body))
-      assert.equal(decide(made(body)), 'state_pollution', JSON.stringify(body))
+      assert.equal(decide(made(body)), 'review:w', JSON.stringify(body))
     }
   })
 
   test('TP: a record the actor made itself, whose answer gave it nothing but the id', () => {
     const own = { actorPersona: ACTOR }
-    assert.equal(tieOf(made(LOCAL, own)), 'lexical_word_only')
     assert.equal(decide(made(LOCAL, own)), 'review:w')
   })
 
-  test('CLEAN: a share route, a host flag, a cookie, an explicit share and a refusal before it stay tied', () => {
+  test('TP: a share route, a host flag, a cookie, and a refusal at a step nobody can order', () => {
     const refused = fact('d', 0, ACTOR, 'POST /selector/sel-1/rules', 403)
     const cookie = { ...JSON_TYPE, 'set-cookie': 'sid=k7Qm2Xv9Rp4LtB8sWn3Z; Path=/' }
     const cases: readonly (readonly [string, KernelInputSnapshotV1])[] = [
@@ -191,10 +175,10 @@ describe('a write that made the record the probe addresses', () => {
       ['sent by nobody recorded', made(LOCAL, { actorPersona: null })],
       ['after the refusal', round([refused, make(LOCAL)], probeOf())],
     ]
-    for (const [name, s] of cases) assert.equal(decide(s), 'state_pollution', name)
+    for (const [name, s] of cases) assert.equal(decide(s), 'review:w', name)
   })
 
-  test('CLEAN: a value it answered that is more than the id of the record stays tied', () => {
+  test('TP: a value it answered that is more than the id of the record', () => {
     const token = '9c16b2d4-5d47-4a90-8c1e-7be0d2a4f815'
     const header = { requestHeaders: { ...JSON_TYPE, 'x-key': token } }
     const cases: readonly (readonly [unknown, KisFact])[] = [
@@ -205,12 +189,12 @@ describe('a write that made the record the probe addresses', () => {
     for (const [answer, probe] of cases)
       assert.equal(
         decide(round([make(LOCAL, answering(answer))], probe)),
-        'state_pollution',
+        'review:w',
         JSON.stringify(answer),
       )
     const joined = fact('j', 5, ACTOR, `POST /join/${token}`, 200)
     const s = round([make(LOCAL, {}, token), joined], probeOf(token))
-    assert.equal(decide(s), 'state_pollution', 'redeemed on a grant route')
+    assert.equal(decide(s), 'review:w,j', 'redeemed on a grant route')
   })
 })
 
@@ -233,17 +217,16 @@ describe('an invitation whose token the actor presents', () => {
 
   test('TP: the actor was refused after it, then read the token off the app', () => {
     assert.equal(decide(round([invite(1), denied(2), read(3)], probe, CITED)), 'review:w')
-    assert.equal(decide(round([invite(1), denied(2)], probe, CITED)), 'state_pollution')
+    assert.equal(decide(round([invite(1), denied(2)], probe, CITED)), 'review:w')
   })
 
-  test('TP: the scan itself ties it by the read, for a write in the round or one naming the record', () => {
+  test('TP: the scan itself finds it, for a write in the round or one naming the record', () => {
     const naming = invite(1, sending({ audience: 'link', docId: 7 }))
     const s = after(naming, denied(2), read(3))
-    assert.equal(tieOf(s), 'actor_read_from_wire')
     assert.equal(decide(s), 'review:w')
     const claims = { ...s.claims, transcript: ['w', 'd', 'r', 'p', 'peer'], priorRunGrants: [] }
     const inRound = { ...after(invite(1), denied(2), read(3)), claims }
-    assert.equal(tieOf(inRound), 'actor_read_from_wire')
+    assert.equal(decide(inRound), 'review:w')
   })
 
   const naming = sending({ audience: 'link', docId: 7 })
@@ -252,12 +235,11 @@ describe('an invitation whose token the actor presents', () => {
       [invite(1, naming), read(3)],
       [invite(1, naming), denied(2, 500), read(3)],
     ]) {
-      assert.equal(tieOf(after(...earlier)), 'actor_read_from_wire')
       assert.equal(decide(after(...earlier)), 'review:w')
     }
   })
 
-  const hard: readonly (readonly [string, readonly KisFact[]])[] = [
+  const shown: readonly (readonly [string, readonly KisFact[]])[] = [
     ['no recorded read showed the token', [invite(1, naming), denied(2)]],
     ['a read showed another one', [invite(1, naming), denied(2), read(3, ACTOR, 'hw52-Lm07y')]],
     ['somebody else read it', [invite(1, naming), denied(2), read(3, 'viewer_z')]],
@@ -272,11 +254,6 @@ describe('an invitation whose token the actor presents', () => {
       ],
     ],
     ['the read came after the probe', [invite(1, naming), denied(2), read(95)]],
-    ['the write came after the refusal', [denied(1), invite(2, naming), read(3)]],
-    [
-      'a second refusal came before it',
-      [denied(0), invite(1, naming), { ...denied(2), exchangeId: 'd2' }, read(3)],
-    ],
     ['it names the actor', [invite(1, sending({ docId: 7, to: ACTOR })), denied(2), read(3)]],
     [
       'the host flagged it',
@@ -291,11 +268,18 @@ describe('an invitation whose token the actor presents', () => {
       ],
     ],
   ]
-  for (const [name, earlier] of hard)
-    test(`CLEAN: ${name}`, () => {
-      assert.equal(tieOf(after(...earlier)), 'tied')
-      assert.equal(decide(after(...earlier)), 'state_pollution')
+  for (const [name, earlier] of shown)
+    test(`TP: ${name}`, () => {
+      assert.equal(decide(after(...earlier)), 'review:w')
     })
+
+  test('CLEAN: the write came after a refusal of the same request', () => {
+    const lifted = [
+      [denied(1), invite(2, naming), read(3)],
+      [denied(0), invite(1, naming), { ...denied(2), exchangeId: 'd2' }, read(3)],
+    ]
+    for (const earlier of lifted) assert.equal(decide(after(...earlier)), 'state_pollution')
+  })
 
   const LIVE: KisFact['stateUniverse'] = { kind: 'canonical' }
   const NONE: KisFact['stateUniverse'] = { kind: 'unattested' }
@@ -312,7 +296,6 @@ describe('an invitation whose token the actor presents', () => {
   }
 
   test('TP: wherever the actor was refused after it, the refusal decides nothing', () => {
-    assert.equal(tieOf(refusedOn(forkOf('fork-b'))), 'actor_read_from_wire')
     assert.equal(decide(refusedOn(forkOf('fork-b'))), 'review:w')
     const cases: readonly (readonly [string, KernelInputSnapshotV1])[] = [
       ['refused on the live target', refusedOn(LIVE)],
@@ -321,25 +304,7 @@ describe('an invitation whose token the actor presents', () => {
       ['written and refused off the probed fork', refusedOn(LIVE, LIVE)],
     ]
     for (const [name, s] of cases) {
-      assert.equal(tieOf(s), 'actor_read_from_wire', name)
       assert.equal(decide(s), 'review:w', name)
-    }
-  })
-
-  test('a write nobody can place is weighed too, unless a refusal may have come before it', () => {
-    const search = fact('s', 4, ACTOR, `GET /api/notes?q=${TOKEN}`, 200, answering({ notes: [] }))
-    const bare = fact('p', 90, ACTOR, DOC, 200, answering({ id: 7, title: 'Plan' }))
-    const s = round([invite(1, naming), denied(2), read(3), search], bare)
-    assert.equal(tieOf(s), 'actor_read_from_wire', 'all on the live target')
-    for (const stateUniverse of [NONE, forkOf('')]) {
-      const facts = s.facts.map(f =>
-        ['w', 'd', 'p'].includes(f.exchangeId) ? { ...f, stateUniverse } : f,
-      )
-      assert.equal(tieOf({ ...s, facts }), 'actor_read_from_wire', JSON.stringify(stateUniverse))
-      const early = facts.map(f =>
-        f.exchangeId === 'd' ? { ...f, sentOrder: 1, doneOrder: 2 } : f,
-      )
-      assert.equal(tieOf({ ...s, facts: early }), 'tied', JSON.stringify(stateUniverse))
     }
   })
 })

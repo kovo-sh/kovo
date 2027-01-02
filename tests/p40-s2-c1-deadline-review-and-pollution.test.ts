@@ -40,13 +40,13 @@ import type { AttorneyPort } from '../src/server/verify/policy-corroboration/att
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { grantFactOf } from './helpers/earlier-grants.ts'
 import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
@@ -333,7 +333,7 @@ const share = (
     isShareOrGrantMutation: true,
     ...extra,
   })
-const codeOf = (s: KernelInputSnapshotV1) => statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
+const codeOf = (s: KernelInputSnapshotV1) => grantFactOf(s, NO_RUN_AUTHORITY)?.code ?? null
 
 describe('(b) sealed_grant_before_probe stays scoped to what a grant touches', () => {
   test('a grant on another object and another principal pollutes only the round whose window it landed in', () => {

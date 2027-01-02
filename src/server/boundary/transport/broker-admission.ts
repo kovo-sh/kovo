@@ -36,9 +36,7 @@ import { resolveRunOriginBudgetBreaker } from './origin-budget-breaker.ts'
 import {
   type AllowedAdmissionDecision,
   BrokerApprovalRequired,
-  BrokerCircuitOpen,
   type BrokerHttpRequest,
-  BrokerThrottled,
   type GrantScopeCheck,
   normalizeRunKey,
   type OriginHealth,
@@ -51,6 +49,7 @@ import {
   type RouteThrottleHealth,
   toBrokerDenied,
 } from './broker-types.ts'
+import type { SlotRefusal } from './broker-errors.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
 import { vaultHeaderGuard } from './broker-redeemed-admission.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -95,34 +94,27 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
 
   /**
    * Admission lease wrapper. Callers arm the per-request wire deadline only AFTER this returns, so Retry-After / token /
-   * queue waits never consume the network timeout; an admission abort while queued (run still live) is a typed
-   * `BrokerThrottled` deferral, never a `TimeoutError` that host breakers would count as an origin hang. A typed
-   * refusal (open circuit, or a deferral that already carries its own wait) passes through unchanged.
+   * queue waits never consume the network timeout; an admission abort while queued (run still live) is a `throttled`
+   * refusal, never a `TimeoutError` that host breakers would count as an origin hang. A refusal of the lease itself
+   * (open circuit, or a deferral that already carries its own wait) passes through unchanged.
    */
   protected async admitWithinBudget(
     origin: string,
     lane: string,
     run: AbortSignal,
     admission: AbortSignal,
-    lease: () => Promise<() => void>,
-  ): Promise<() => void> {
+    lease: () => Promise<Result<() => void, SlotRefusal>>,
+  ): Promise<Result<() => void, SlotRefusal>> {
     try {
       return await lease()
-    } catch (err) {
-      if (
-        run.aborted ||
-        !admission.aborted ||
-        err instanceof BrokerCircuitOpen ||
-        err instanceof BrokerThrottled ||
-        err instanceof KillSwitchTrippedError
-      )
-        throw err
+    } catch (cause) {
+      if (run.aborted || !admission.aborted || cause instanceof KillSwitchTrippedError) throw cause
       const until = this.origins.get(lane)?.retryAfterUntil
-      throw new BrokerThrottled(
-        origin,
-        Math.max(0, (until ?? this.now()) - this.now()),
-        'admission queue wait exceeded its budget',
-      )
+      return err({
+        ...{ kind: 'throttled', origin },
+        retryAfterMs: Math.max(0, (until ?? this.now()) - this.now()),
+        detail: 'admission queue wait exceeded its budget',
+      })
     }
   }
 
@@ -394,7 +386,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   /**
    * Origin-wide 429 exhaustion is pacing, never a breaker: the target is up and asking us to slow down. Arm an origin
    * cooldown on `retryAfterUntil` (doubling per consecutive exhaustion until a healthy response, at least the
-   * target's Retry-After) so admissions wait — or surface a typed `BrokerThrottled` past their budget — and drop the
+   * target's Retry-After) so admissions wait — or are refused as `throttled` past their budget — and drop the
    * banked burst. Never throws and never sets `openReason`: the response that tripped it is still delivered, and only
    * gateway/edge 5xx and transport failures open the hard `BrokerCircuitOpen`.
    */

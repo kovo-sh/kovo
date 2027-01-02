@@ -18,7 +18,6 @@ import { reviewPlanOf } from '../src/server/verify/policy-corroboration/review-p
 import {
   NO_RUN_AUTHORITY,
   PERSONA_AUTHORITY_CHANGED,
-  SEALED_GRANT_BEFORE_PROBE,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -30,6 +29,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { withProvenFlip } from './helpers/earlier-grants.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -178,10 +178,14 @@ describe('2. an excluded lead keeps what polluted it', () => {
     ...{ rejectCode: 'missing_role_restriction_premise', admitClass: 'premise_gap' },
     kisSnapshotId: 'kis-0',
   } as StoredVerificationLead
+  /** A share across which the actor's own request was refused, then served. */
   const sharedOn = (at: StateUniverse, path = `${DOC}/shares`): KernelInputSnapshotV1 =>
-    attempt(
-      [fact('g', OWNER, 'POST', path, 201, { requestBody: { to: ACTOR }, stateUniverse: at })],
-      at,
+    withProvenFlip(
+      attempt(
+        [fact('g', OWNER, 'POST', path, 201, { requestBody: { to: ACTOR }, stateUniverse: at })],
+        at,
+      ),
+      'g',
     )
   const SHARED = `POST ${DOC}/shares -> 201`
 
@@ -216,12 +220,12 @@ describe('2. an excluded lead keeps what polluted it', () => {
     const { entry, pollution, decision } = pollutionOf([sharedOn(LIVE)])
     assert.deepEqual(pollution, [
       {
-        ...{ code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED], forkScope: ['live_target'] },
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [SHARED], forkScope: [] },
         scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['g'] },
       },
     ])
-    const detail = `${SEALED_GRANT_BEFORE_PROBE}: ${SHARED} (live_target)`
+    const detail = `${PERSONA_AUTHORITY_CHANGED}: ${SHARED}`
     assert.deepEqual(decision, { kind: 'skipped', reason: 'state_pollution', detail })
     const outcome: LeadJudgedOutcome = {
       ...{ kind: 'source_excluded', reason: entry.reason, detail: exclusionDetailOf(entry) },
@@ -262,9 +266,7 @@ describe('2. an excluded lead keeps what polluted it', () => {
     assert.ok(decision?.kind === 'skipped')
     assert.equal(
       decision.detail,
-      [SHARED, `POST ${members} -> 201`]
-        .map(e => `${SEALED_GRANT_BEFORE_PROBE}: ${e} (same_fork)`)
-        .join(' | '),
+      [SHARED, `POST ${members} -> 201`].map(e => `${PERSONA_AUTHORITY_CHANGED}: ${e}`).join(' | '),
     )
   })
 

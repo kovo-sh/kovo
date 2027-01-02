@@ -72,6 +72,7 @@ async function armedRecord(
     kind: 'bound',
     port: scopedRenderSweepPort(runtime, state.signal, () => undefined),
     budget: { remainingMs: () => 30_000 },
+    log: undefined,
     openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,
   })

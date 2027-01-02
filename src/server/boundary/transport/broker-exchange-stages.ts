@@ -45,6 +45,8 @@ import { assertForkHopIsolated } from './broker-contracts.ts'
 import type { RecoveredCredential } from './broker-reauth-recovery.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { isErr, mapResult, ok, type Result, unwrapOrThrow } from '../../core/fx/result.ts'
+import { type HeldBack, heldBackError, type SlotRefusal } from './broker-errors.ts'
 import type { ExchangeCtx, WireRequest } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { ExchangeWireDeadline } from './broker-wire-deadline.ts'
@@ -108,6 +110,12 @@ const SESSION_END_EXPIRY: SessionExpirySignal = Object.freeze({
   reason: 'session_end_wire',
 })
 
+/** What a host-made read got, and its whole body before redaction (`null`: the broker did not keep all of it). */
+interface HostAnswer {
+  readonly res: BrokerExchangeResult
+  readonly body: string | null
+}
+
 /** Exchange-stage layer of `RequestBroker` (shared hop steps + session recovery). */
 export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionBase {
   /**
@@ -130,7 +138,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       /** The hop's broker-injected CSRF header (excluded from the jar-lineage context digest). */
       injectedCsrfHeaderName: string | undefined
     },
-  ): Promise<Pick<WireRequest, 'address' | 'admitted'>> {
+  ): Promise<Result<Pick<WireRequest, 'address' | 'admitted'>, SlotRefusal>> {
     s.hopRouteTemplate = routeScopeForHop(lease.method, s.url.pathname, s.outboundHeaders)
     const chosenAddress = preferredPinnedAddress(s.addresses)
     const scopeRunKey = this.resolveScopeRunKey(req, grant)
@@ -184,7 +192,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           lane: admissionLane,
         },
       )
-    const slotRelease = await this.admitWithinBudget(
+    const slot = await this.admitWithinBudget(
       origin,
       admissionLane,
       lease.signal,
@@ -194,12 +202,16 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       quiesce.release()
       throw err
     })
+    if (isErr(slot)) {
+      quiesce.release()
+      return slot
+    }
     req.slotTurn?.taken()
-    ctx.hop.release = () => (slotRelease(), quiesce.release())
+    ctx.hop.release = () => (slot.value(), quiesce.release())
     this.stampHopJarLineage(s, ctx, req, grant, lease.injectedCsrfHeaderName)
     s.signal ??= lease.signal
     s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // wire clock starts after admission
-    return { address: chosenAddress, admitted }
+    return ok({ address: chosenAddress, admitted })
   }
 
   /** The identity questions of every live run (`broker-identity-baseline.ts`). */
@@ -239,21 +251,29 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   }
 
   /** One host-made identity read and its whole body before redaction (`null`: the broker did not keep all of it). */
-  protected async askAsHost(
+  private async tryAskAsHost(
     read: BrokerHttpRequest,
     grant: Grant,
     signal: AbortSignal,
     options: Omit<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>,
-  ): Promise<{ readonly res: BrokerExchangeResult; readonly body: string | null }> {
+  ): Promise<Result<HostAnswer, HeldBack>> {
     const got: { body: CapturedResponseBody | null } = { body: null }
-    const res = await this.executePreparedHttp(
+    const asked = await this.executePreparedHttp(
       null,
       { ...read, onRawResponse: raw => (got.body = readCompleteBrokerBody(raw)) },
       grant,
       signal,
       { bypassConcurrency: true, reauthAttempted: true, ...options },
     )
-    return { res, body: got.body?.kind === 'complete' ? got.body.text : null }
+    const body = got.body?.kind === 'complete' ? got.body.text : null
+    return mapResult(asked, res => ({ res, body }))
+  }
+
+  /** {@link tryAskAsHost} where no answer settles nothing, whatever kept it away. */
+  protected async askAsHost(
+    ...args: Parameters<BrokerExchangeStagesBase['tryAskAsHost']>
+  ): Promise<HostAnswer> {
+    return unwrapOrThrow(await this.tryAskAsHost(...args), heldBackError)
   }
 
   /**
@@ -275,9 +295,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const inputOf = (signal: AbortSignal): IdentityBaselineInput => ({
       ...x,
       ask: async read => {
-        const { res, body } = await this.askAsHost(read, grant, signal, { identityBaseline: true })
-        this.recordHostExchange('host_identity_read', read, grant, res)
-        return { status: res.status, body, exchange: res }
+        const asked = await this.tryAskAsHost(read, grant, signal, { identityBaseline: true })
+        return mapResult(asked, ({ res, body }) => {
+          this.recordHostExchange('host_identity_read', read, grant, res)
+          return { status: res.status, body, exchange: res }
+        })
       },
       releaseVisitorJar: session => void this.releaseRoundSessionJar(runKey, session),
       note: (pathAndQuery, reader, answer) =>
@@ -770,9 +792,15 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
             probe.onRawResponse?.(raw)
           },
         }
-        const res = await this.executePreparedHttp(null, asked, grant, s.signal ?? s.deadline, {
-          ...{ bypassConcurrency: true, reauthAttempted: true },
-        })
+        const res = await this.executePreparedHttpOrThrow(
+          null,
+          asked,
+          grant,
+          s.signal ?? s.deadline,
+          {
+            ...{ bypassConcurrency: true, reauthAttempted: true },
+          },
+        )
         // Another hop signed this fork in meanwhile: that answer says nothing of the clone's own copy.
         if (as === 'persona' && res.forkSession?.kind === 'fork_local_login')
           throw new Error('the read rode a login of the fork')
