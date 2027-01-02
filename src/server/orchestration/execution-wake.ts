@@ -38,8 +38,10 @@ import {
 } from './execution-lanes.ts'
 import { reapOrphanedAssignments, startRetestWorker } from './execution-scheduling.ts'
 import {
+  MODEL_REQUIRED_CODE,
+  noUsableModelText,
   resolveRuntimeModelProfiles,
-  RuntimeModelProfileError,
+  type NoUsableModel,
 } from './resolve-runtime-profiles.ts'
 
 /** Per-run wake steps whose failure is reported instead of treated as a deleted run. */
@@ -61,18 +63,21 @@ type WakeStep =
 /** Run-agnostic wake phases: a throw is surfaced as a process warning and the remaining pass still runs. */
 type WakePassStep = 'retest_scan' | 'runnable_scan' | 'unsettled_end_scan'
 
-type WakeProfileLoad =
-  | { ok: true; resolution: ReturnType<typeof resolveRuntimeModelProfiles> }
-  | { ok: false; error: unknown }
+type WakeProfileLoad = ReturnType<typeof resolveRuntimeModelProfiles>
 
-/** Phases launched through `startThreatModel`, which cannot run without a resolved model profile set. */
-function describeWakeError(error: unknown): { errorClass: string; message: string } {
+interface WakeFailure {
+  readonly errorClass: string
+  readonly message: string
+}
+
+function describeWakeError(error: unknown): WakeFailure {
   return {
     errorClass: error instanceof Error ? error.name : typeof error,
     message: redact(error instanceof Error ? error.message : String(error)),
   }
 }
 
+/** Phases launched through `startThreatModel`, which cannot run without a resolved model profile set. */
 function phaseRequiresLlmProfiles(run: Run): boolean {
   return run.phase === 'threat_model' || run.phase === 'investigation'
 }
@@ -176,7 +181,8 @@ export function wakeExecution(ctx: ExecutionContext): void {
 
   // 3. Process runnable runs: each run is isolated, so one run's fault never starves its siblings this tick.
   let profileLoad: WakeProfileLoad | undefined
-  const loadProfiles = (): WakeProfileLoad => (profileLoad ??= loadWakeProfiles(ctx))
+  const loadProfiles = (): WakeProfileLoad => 
+    (profileLoad ??= resolveRuntimeModelProfiles(ctx.storage))
   const runnableRuns = wakePassStep('runnable_scan', () => ctx.storage.runnable())
   for (const run of runnableRuns ?? []) {
     wakeStep(ctx, run.id, 'runnable_drive', () => driveRunnableRun(ctx, run, loadProfiles))
@@ -369,17 +375,22 @@ function driveRunnableRun(
   let profiles: readonly ResolvedModelProfile[] = []
   let profilesResolved = ctx.deterministicOnly
   if (!ctx.deterministicOnly) {
-    const profileLoad = loadProfiles()
-    if (profileLoad.ok) {
-      profiles = profileLoad.resolution.profiles
+    const needsModel = phaseRequiresLlmProfiles(run)
+    // `undefined`: the store could not be read, which is reported and says nothing about the models.
+    const loaded = wakeStep(ctx, run.id, 'runtime_profiles', loadProfiles)
+    if (loaded?.ok) {
+      profiles = loaded.value.profiles
       profilesResolved = true
-    } else if (phaseRequiresLlmProfiles(run)) {
-      // Only a run whose current phase cannot proceed without a model profile is failed by the load error.
-      failRuntimeProfileLoad(ctx, run, profileLoad.error)
+    } else if (needsModel) {
+      // Only a run whose current phase cannot proceed without a model is failed by the lack of one.
+      if (loaded) failWithoutModel(ctx, run, loaded.error)
       return
-    } else {
-      // Non-LLM phases keep driving; the load fault is surfaced per run, never escalated to a run failure.
-      reportWakeStepFailure(ctx, run.id, 'runtime_profiles', profileLoad.error)
+    } else if (loaded) {
+      // Non-LLM phases keep driving. `errorClass` is the name this stored event has always had.
+      recordWakeStepFailure(ctx, run.id, 'runtime_profiles', {
+        errorClass: 'RuntimeModelProfileError',
+        message: noUsableModelText(loaded.error),
+      })
     }
   }
 
@@ -430,7 +441,7 @@ function driveRunnableRun(
           run.id,
           'llm.runtime_profile.resolved',
           'Resolved runtime model profiles.',
-          loaded.resolution.provenance,
+          loaded.value.provenance,
         )
       }
       recordPersonasWithoutSignIn(ctx, run)
@@ -455,27 +466,15 @@ function driveRunnableRun(
   }
 }
 
-function loadWakeProfiles(ctx: ExecutionContext): WakeProfileLoad {
-  try {
-    return { ok: true, resolution: resolveRuntimeModelProfiles(ctx.storage) }
-  } catch (error) {
-    return { ok: false, error }
-  }
-}
-
-function failRuntimeProfileLoad(ctx: ExecutionContext, run: Run, error: unknown): void {
-  if (!(error instanceof RuntimeModelProfileError)) {
-    reportWakeStepFailure(ctx, run.id, 'runtime_profiles', error)
-    return
-  }
+function failWithoutModel(ctx: ExecutionContext, run: Run, failure: NoUsableModel): void {
   wakeStep(ctx, run.id, 'runtime_profiles', () => {
-    const message = redact(error.message)
+    const message = noUsableModelText(failure)
     const fail = () => {
       ctx.storage.setStatus(run, 'failed')
       ctx.storage.event(run.id, 'v9.option7.unconfigured', message, {
-        code: error.code,
+        code: MODEL_REQUIRED_CODE,
         role: 'tactical',
-        enabledProfiles: 0,
+        enabledProfiles: failure.kind === 'none_enabled' ? 0 : failure.enabled,
       })
       ctx.storage.event(run.id, 'threat_model.failed', `Threat modeling failed: ${message}`)
       ctx.storage.writeReport(ctx.storage.run(run.id), true)
@@ -518,14 +517,22 @@ function wakePassStep<T>(step: WakePassStep, fn: () => T): T | undefined {
   }
 }
 
-/** Record one failed step. The event does not wake the scheduler: the next real event or safety tick retries it. */
 function reportWakeStepFailure(
   ctx: ExecutionContext,
   runId: string,
   step: WakeStep,
   error: unknown,
 ): void {
-  const { errorClass, message } = describeWakeError(error)
+  recordWakeStepFailure(ctx, runId, step, describeWakeError(error))
+}
+
+/** Record one failed step. The event does not wake the scheduler: the next real event or safety tick retries it. */
+function recordWakeStepFailure(
+  ctx: ExecutionContext,
+  runId: string,
+  step: WakeStep,
+  { errorClass, message }: WakeFailure,
+): void {
   ctx.safeEvent(
     runId,
     WAKE_STEP_FAILED_EVENT_KIND,

@@ -168,6 +168,21 @@ test('without a usable model every finding is its own bundle, and the summary sa
   assert.match(summary.clusteringDegraded.join(), /acme\/app-a: V9_MODEL_REQUIRED/)
 })
 
+test('a store that fails while the model is looked up ends the export: it is no missing model', async t => {
+  const f = await threeFindings(t)
+  await scriptedModel(t, f.store, [GROUPED])
+  const rows = f.store.modelProfileRows
+  const list = rows.list.bind(rows)
+  let reads = 0
+  // The first read collects the keys to hide, the second looks up the model.
+  t.mock.method(rows, 'list', (...args: Parameters<typeof list>) => {
+    if ((reads += 1) === 2) throw new Error('disk I/O error')
+    return list(...args)
+  })
+  await assert.rejects(scan(f), /disk I\/O error/)
+  assert.equal(reads, 2)
+})
+
 test('--fix asks for one patch per root cause, for its strongest confirmed finding', async t => {
   const f = await threeFindings(t)
   const [readNote, , search] = f.ids

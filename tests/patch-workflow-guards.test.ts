@@ -222,6 +222,28 @@ test('a patch that fails for another reason keeps the words of that failure', as
   assert.ok(calls > 0)
 })
 
+test('a patch without a usable model tells the person who asked which key failed', async t => {
+  const dir = storeScratchDir('kovo-patch-no-model-')
+  const storage = openPrimedStore(dir)
+  const { runId, findingId } = await seedPatchRun(storage, 4)
+  t.after(() => {
+    disposeRunScope(runId)
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  await seedPricedModel(storage, 'http://127.0.0.1:9/v1')
+  rmSync(join(dir, 'credentials'), { recursive: true })
+  const host = {
+    storage,
+    projectReposMount: (id: string) => projectReposMount({ storage }, id),
+    safeEvent: () => assert.fail('no model was resolved'),
+  } as unknown as PatchWorkflowHost
+  await assert.rejects(
+    runExecutionPatchWorkflow(host, runId, findingId),
+    /^Error: V9_MODEL_REQUIRED: None of the 1 enabled.*'Priced model': The saved API key is gone/,
+  )
+})
+
 test('Gate-6 setup failure: event,failed claim settle or queued-row cancel, proposal withheld', () => {
   const events: Array<{ kind: string; detail?: Record<string, unknown> }> = []
   const updates: Array<{ id: string; event: OnWorker['kind'] }> = []
