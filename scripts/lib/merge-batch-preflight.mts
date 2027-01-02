@@ -1,16 +1,21 @@
 /**
  * merge-batch step 1 (scripts/merge-batch.mjs): which members may gate on a base. Each is resolved to its pinned head,
  * checked for superseded content and unlanded upstreams, merged in compose order in one throwaway worktree and put
- * through its own R3-05 kernel review. A top-up runs the same preflight for the tickets it joins to a red batch.
+ * through its own R3-05 kernel review. The reviews of one composition run beside each other, each on its own range and
+ * tree; a refused member is taken out and everything composed on top of it is merged and reviewed again. A top-up runs the same preflight for the tickets it joins to a red batch.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { git } from './merge-batch-git.mts'
-import { preflightMergeStep } from './merge-batch-git-verdict.mts'
+import { type PreflightStep, preflightMergeStep } from './merge-batch-git-verdict.mts'
 import { leadsFirst } from './merge-batch-piggyback.mts'
 import { resolvePending } from './merge-batch-pin.mts'
-import { settlePreflightViolation } from './merge-batch-preflight-review.mts'
+import {
+  createPreflightChecks,
+  OWN_TREE,
+  settlePreflightViolation,
+} from './merge-batch-preflight-review.mts'
 import {
   type BatchOpts,
   type FaultRow,
@@ -28,14 +33,33 @@ import {
   assertNever,
   foldInfraVerdict,
   type InfraVerdict,
+  type MergeOutcome,
   reviewOutcome,
 } from './merge-infra-verdict.mts'
 import { resolveManifestConflictInChild } from './merge-train-compose-child.mts'
+import type { TrainKernelReview } from './merge-train-kernel-review.mts'
 import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
 import {
   type findUnlandedUpstreams as FindUnlandedUpstreams,
   formatUnlandedUpstream,
 } from './unlanded-upstream-guard.mts'
+
+/** One member of a composition; nothing about it is settled before every member ahead of it is. */
+type ComposedStep =
+  | {
+      readonly kind: 'unmerged'
+      readonly member: Member
+      readonly pre: string
+      readonly merge: Exclude<PreflightStep, { kind: 'merged' }>
+    }
+  | {
+      readonly kind: 'checking'
+      readonly member: Member
+      /** The reviewed range is exactly `pre..tip`. */
+      readonly pre: string
+      readonly tip: string
+      readonly answer: Promise<TrainKernelReview>
+    }
 
 export type Preflight = Made<typeof createPreflight>
 
@@ -126,80 +150,134 @@ export function createPreflight(d: {
     rmSync(wt, { recursive: true, force: true })
     try {
       git(repo, ['worktree', 'add', '--quiet', '--detach', wt, base])
-      for (const b of pending) {
-        const pre = git(wt, ['rev-parse', 'HEAD']).out
-        const pm = await preflightMergeStep({
-          worktree: wt,
-          base: pre,
-          branch: b,
-          depsSource: repo,
-          env: idEnv,
-          resolve: resolveManifestConflictInChild,
-        })
-        if (pm.kind === 'fault') {
-          fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`)
-          continue
-        }
-        if (pm.kind === 'conflict') {
-          const onto = pre === base ? `main ${short(base)}` : 'main or an earlier batch branch'
-          set(b.name, 'CONFLICT_DEFERRED', b.sha, batchConflictMessage(onto, pm.reason))
-          continue
-        }
-        const review = reviewOutcome(
-          await timing.timeAsync(timing.shared, 'preflight_review', () =>
-            kernelReview({ repo, worktree: wt, base: pre, branch: b.name, stop: null }),
-          ),
-        )
-        if (review.kind !== 'pass') {
-          git(wt, ['reset', '--hard', '-q', pre])
-          switch (review.kind) {
-            case 'infra_fault': // the checker never ran (timeout / spawn / no verdict): re-queue, never blame
-              fault(
-                [b],
-                'preflight_review',
-                review.fault,
-                `preflight R3-05 review faulted: ${review.detail}`,
-              )
-              continue
-            case 'violation': {
-              // terminal only if it reproduces solo on `base` (`pre` carries earlier siblings)
-              const d = await settlePreflightViolation({
-                repo,
-                worktree: wt,
-                startBase: base,
-                pre,
-                member: b,
-                env: idEnv,
-                note: review.note,
-                kernelReview,
-              })
-              switch (d.kind) {
-                case 'requeue':
-                  fault([b], 'preflight_review', d.fault, d.note)
-                  break
-                case 'sibling_requeue':
-                  fault([b], 'preflight_review', 'no_verdict', d.note, { namesHead: false })
-                  break
-                case 'blocked':
-                  set(b.name, d.status, b.sha, d.note)
-                  break
-                default:
-                  assertNever(d)
-              }
-              continue
-            }
-            default:
-              assertNever(review)
-          }
-        }
-        passed.add(pre, git(wt, ['rev-parse', 'HEAD']).out)
-        ready.push(b)
-      }
+      for (let rest: readonly Member[] = pending; rest.length;)
+        rest = await composeAndCheck(wt, base, rest, ready)
     } finally {
       git(repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
       rmSync(wt, { recursive: true, force: true })
     }
     return ready
+  }
+  /**
+   * Merge `members` in order onto HEAD of `wt`, each with its check under way from its merge on, then settle them in that
+   * order. The first check that does not pass ends the round: every later member was composed on top of the refused one, so
+   * its merge, conflict or answer names nothing yet. Returns those members, to be composed again with `wt` back on the
+   * tip before the refused one; passed members are added to `ready`.
+   */
+  async function composeAndCheck(
+    wt: string,
+    base: string,
+    members: readonly Member[],
+    ready: Member[],
+  ): Promise<readonly Member[]> {
+    const checks = createPreflightChecks({ repo, kernelReview })
+    const head = () => git(wt, ['rev-parse', 'HEAD']).out
+    try {
+      const steps: ComposedStep[] = []
+      for (const [i, member] of members.entries()) {
+        const pre = head()
+        const pm = await preflightMergeStep({
+          worktree: wt,
+          base: pre,
+          branch: member,
+          depsSource: repo,
+          env: idEnv,
+          resolve: resolveManifestConflictInChild,
+        })
+        if (pm.kind !== 'merged') {
+          steps.push({ kind: 'unmerged', member, pre, merge: pm })
+          continue
+        }
+        const tip = head()
+        // No merge follows the last member's: its check reads `wt` itself.
+        const tree = i === members.length - 1 ? { kind: 'shared' as const, worktree: wt } : OWN_TREE
+        const { answer } = await checks.start({ branch: member.name, base: pre, head: tip, tree })
+        steps.push({ kind: 'checking', member, pre, tip, answer })
+      }
+      for (const [i, s] of steps.entries()) {
+        if (s.kind === 'unmerged') {
+          settleUnmerged(s, base)
+          continue
+        }
+        const review = reviewOutcome(
+          await timing.timeAsync(timing.shared, 'preflight_review', () => s.answer),
+        )
+        if (review.kind === 'pass') {
+          passed.add(s.pre, s.tip)
+          ready.push(s.member)
+          continue
+        }
+        await timing.timeAsync(timing.shared, 'preflight_review', () => checks.end())
+        git(wt, ['reset', '--hard', '-q', s.pre])
+        await settleRefused(wt, base, s, review)
+        return members.slice(i + 1)
+      }
+      return []
+    } finally {
+      await checks.end()
+    }
+  }
+  function settleUnmerged(s: Extract<ComposedStep, { kind: 'unmerged' }>, base: string): void {
+    const { member: b, merge } = s
+    switch (merge.kind) {
+      case 'fault':
+        fault([b], 'preflight_merge', merge.fault, `preflight merge faulted: ${merge.detail}`)
+        return
+      case 'conflict': {
+        const onto = s.pre === base ? `main ${short(base)}` : 'main or an earlier batch branch'
+        set(b.name, 'CONFLICT_DEFERRED', b.sha, batchConflictMessage(onto, merge.reason))
+        return
+      }
+      default:
+        assertNever(merge)
+    }
+  }
+  /** The row of a member whose check did not pass; `wt` is on `s.pre`, on entry and on return. */
+  async function settleRefused(
+    wt: string,
+    base: string,
+    s: Extract<ComposedStep, { kind: 'checking' }>,
+    review: Exclude<MergeOutcome, { kind: 'pass' }>,
+  ): Promise<void> {
+    const b = s.member
+    switch (review.kind) {
+      case 'infra_fault': // the checker never ran (timeout / spawn / no verdict): re-queue, never blame
+        fault(
+          [b],
+          'preflight_review',
+          review.fault,
+          `preflight R3-05 review faulted: ${review.detail}`,
+        )
+        return
+      case 'violation': {
+        // terminal only if it reproduces solo on `base` (`pre` carries earlier siblings)
+        const d = await settlePreflightViolation({
+          repo,
+          worktree: wt,
+          startBase: base,
+          pre: s.pre,
+          member: b,
+          env: idEnv,
+          note: review.note,
+          kernelReview,
+        })
+        switch (d.kind) {
+          case 'requeue':
+            fault([b], 'preflight_review', d.fault, d.note)
+            return
+          case 'sibling_requeue':
+            fault([b], 'preflight_review', 'no_verdict', d.note, { namesHead: false })
+            return
+          case 'blocked':
+            set(b.name, d.status, b.sha, d.note)
+            return
+          default:
+            return assertNever(d)
+        }
+      }
+      default:
+        assertNever(review)
+    }
   }
   return preflight
 }

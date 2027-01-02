@@ -102,7 +102,7 @@ export type KernelReview = (r: {
   readonly worktree: string
   readonly base: string
   readonly branch: string
-  /** Ends the review without a verdict (null: a preflight review runs to its end). */
+  /** Ends the review without a verdict (null: a solo re-check of the preflight runs to its end). */
   readonly stop: AbortSignal | null
 }) => Promise<TrainKernelReview>
 
