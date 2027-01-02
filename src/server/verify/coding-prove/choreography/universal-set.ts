@@ -279,6 +279,8 @@ export async function settleUniversalSet(
     .map((s, i) => `${labelOf(candidates[i]!)}: ${s.result.reasonCode}`)
     .join('; ')
   const rejects = [primary, ...settled.filter(s => s !== primary)].map(candidateRejectOf)
+  const scopedVetoes = scopedVetoesOf(facts, rejects)
+  for (const { kind } of scopedVetoes) onCounter(`coding_prove.universal.scoped_veto.${kind}`)
   return {
     ...head,
     hint: [`${CANDIDATES_REJECTED}${reasons})`, ...(head.hint ? [head.hint] : [])].join('\n'),
@@ -286,7 +288,7 @@ export async function settleUniversalSet(
       kind: 'unconfirmed',
       candidates: names,
       rejects,
-      scopedVetoes: scopedVetoesOf(facts, rejects),
+      scopedVetoes,
     },
   }
 }

@@ -14,6 +14,7 @@ import type {
 import type { BracketAddress } from './prove-db-bracket-peer.ts'
 import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
 import type { DbRowDiffBracketArgs } from './prove-db-row-bracket.ts'
+import type { DbWholeScope } from './prove-db-whole-scope.ts'
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
 
 /**
@@ -78,6 +79,8 @@ export interface DbBracketLedger {
   peerReplay: DbPeerReplay | null
   /** The probe's sealed row delta (`null`: none sealed). */
   mutationWitness: HostDbMutationWitness | null
+  /** What the whole-scope digests around the write bracket's probe show. */
+  wholeScope: DbWholeScope
   /** The round's read bracket (`null`: none opened). */
   read: ReadBracketState | null
   /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
@@ -93,6 +96,7 @@ export const newDbBracketLedger = (): DbBracketLedger => ({
   armed: null,
   peerReplay: null,
   mutationWitness: null,
+  wholeScope: { kind: 'unproven' },
   read: null,
   replayLocated: null,
 })

@@ -6,7 +6,7 @@ export const UNARMED_SENSORS: ExploreSensorFacts = {
     oob: { kind: 'none' },
     browserExec: { kind: 'none' },
     fsSentinel: { kind: 'none' },
-    dbDiff: { kind: 'unavailable' },
+    dbDiff: { kind: 'none' },
   },
   universe: 'canonical',
   oobCredit: { kind: 'credited' },
