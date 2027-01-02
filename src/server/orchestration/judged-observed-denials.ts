@@ -29,6 +29,7 @@
  * Beside the denials ride the whole served reads that may answer their own caller, of every persona
  * and the answers that may have signed one in (`identityReadIndexOf`): the rows are picked off the same decoded stream, and only those have their bodies read.
  */
+import { assertNever } from '../../shared/run-status.ts'
 import type { PublicPersona } from '../../domain/persona.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
@@ -141,6 +142,35 @@ const forCaseFile = <T extends DecodedWire>(wire: T): T =>
   wire.graphqlJoin === null ? wire : { ...wire, ...wire.graphqlJoin }
 
 /**
+ * The row may be the served side of a denial. A cut answer may: its status served what the request names. Not where
+ * only the roots of an oversized document are known (`graphqlJoin`): there each root has to be seen answered.
+ */
+function isServedSide({ reading, graphqlJoin }: DecodedWire): boolean {
+  switch (reading) {
+    case 'served':
+      return true
+    case 'served_unread':
+      return graphqlJoin === null
+    case 'unanswered':
+    case 'refused':
+    case 'refused_document':
+    case 'login':
+    case 'other':
+      return false
+    default:
+      return assertNever(reading, 'WireReading')
+  }
+}
+
+/**
+ * The answer may show who its caller is. That is read off its body, so a cut write never stands in for a later whole one of
+ * the same request.
+ */
+const mayShowItsCaller = (row: DecodedWire): boolean =>
+  isServedSide(row) &&
+  (row.isReadOperation || (row.reading !== 'served_unread' && row.issuesCredential))
+
+/**
  * A `403` on a REST read naming no object, or only a query (the case file shows that one only when it filters by an id the
  * probed record held), which never served the refused persona either, before or after a role grant (that
  * would be a passing refusal, no line). On a protocol call only a typed refusal inside a `2xx` counts, of a read naming no
@@ -180,7 +210,7 @@ export function observedDenialIndexOf(
     const typed = wire.reading === 'refused_document' && wire.call !== null
     const refused = typed || denialOutcomeOf(status) !== null
     // A protocol `200` that errored in its envelope without a clean typed refusal served and refused nobody.
-    if (!refused && wire.reading !== 'served') continue
+    if (!refused && !isServedSide(wire)) continue
     const origin = originOf(row.origin)
     if (origin === null) continue
     if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue
@@ -335,8 +365,7 @@ function identityReadIndexOf({
   for (const recorded of rows) {
     const row = forCaseFile(recorded)
     const { personaHandle: handle, method, pathAndQuery, forkId, target } = row
-    if (handle === null || row.reading !== 'served') continue
-    if (!row.isReadOperation && !row.issuesCredential) continue
+    if (handle === null || !mayShowItsCaller(row)) continue
     const origin = originOf(row.origin)
     if (origin === null) continue
     if (row.finalOrigin !== null && originOf(row.finalOrigin) !== origin) continue
