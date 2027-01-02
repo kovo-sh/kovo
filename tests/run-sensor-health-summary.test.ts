@@ -85,7 +85,13 @@ test('working sensors and sensors the run never had stay quiet', () => {
     'kernel.fs_sentinel_unavailable': 1,
     'kernel.statement_journal_unavailable': 1,
   })
-  for (const plane of ['oob', 'browser_exec', 'fs_sentinel', 'db_diff', 'statement_journal'] as const)
+  for (const plane of [
+    'oob',
+    'browser_exec',
+    'fs_sentinel',
+    'db_diff',
+    'statement_journal',
+  ] as const)
     assert.deepEqual(planeOf(remote, plane), UNPROVISIONED)
   assert.deepEqual(degradedOf(remote), [])
 })

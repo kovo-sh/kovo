@@ -663,7 +663,7 @@ describe('coverage summary', () => {
     const v2 = v2Of(runId)
     storage.writeReport(storage.run(runId), false, { coverageSummary: v2 })
     const portable = exported()
-    const { openFrontierSnapshot, surface, ...listed } = v2
+    const { openFrontierSnapshot, surface, sensorHealth: _hostOnly, ...listed } = v2
     assert.equal(openFrontierSnapshot?.length, 1, 'the persisted summary did hold an obligation')
     assert.ok(surface.kind === 'recorded' && surface.found > 0, 'and the routes the run found')
     assert.deepEqual(summaryOf(runId), v2)

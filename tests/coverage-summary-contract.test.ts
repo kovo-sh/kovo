@@ -165,7 +165,12 @@ test('each integrity invariant refuses the summary that breaks it', () => {
 
 test('the portable summary carries exactly its listed fields, at every depth', () => {
   for (const summary of [v1, v2] satisfies RunCoverageSummary[]) {
-    const { openFrontierSnapshot: _resumeOnly, surface: _routeNames, sensorHealth: _hostOnly, ...expected } = summary
+    const {
+      openFrontierSnapshot: _resumeOnly,
+      surface: _routeNames,
+      sensorHealth: _hostOnly,
+      ...expected
+    } = summary
     const leaky = {
       ...summary,
       internalNote: 'PRIVATE',

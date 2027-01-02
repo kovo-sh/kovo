@@ -115,7 +115,12 @@ export function buildRunSensorHealth(counters: Counters | null): RunSensorHealth
     const unavailable = total(names.unavailable)
     const provisioned = total(names.bound) > 0 || exercised > 0
     const isSilent = exercised > 0 && hits === 0
-    return { provisioned, hits, unavailable, degraded: provisioned && (unavailable > 0 || isSilent) }
+    return {
+      provisioned,
+      hits,
+      unavailable,
+      degraded: provisioned && (unavailable > 0 || isSilent),
+    }
   }
   const planes = {
     oob: healthOf('oob'),
