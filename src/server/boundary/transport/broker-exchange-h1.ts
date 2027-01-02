@@ -489,18 +489,13 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
     if (!isRead && s.redirect > 0) return false
     const template = `${url.origin}${url.pathname}`
     const page = { origin: url.origin, pathAndQuery: `${url.pathname}${url.search}`, template }
-    // The reads belong to this request: they enter the hold it is in, and each has as long as the request itself.
-    const own = {
-      ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
-      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
-    }
     // A sign-in check holds a session of its own and gives it back: a read as its account opens no other one.
     const { session, jarIsolation } = req
     const held = jarIsolation && session !== undefined ? { session, jarIsolation } : {}
     const send = (as: CredentialAnswer['sent'], probe: BrokerHttpRequest) =>
       this.executePreparedHttp(
         null,
-        { ...probe, ...own, ...(as === 'nothing' ? {} : held) },
+        { ...probe, ...(as === 'nothing' ? {} : held) },
         grant,
         signal,
         {
@@ -514,7 +509,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
       const store = this.options.storage ?? grant.storage
       store?.event(s.telemetryRunId, 'broker.credential_place.read_failed', message, detail)
     }
-    const io = { personaHandle: persona.handle, persona, request: req }
+    // The reads belong to this request: they enter the hold it is in, and each has as long as the request itself.
+    const terms = { round: 'none', lane: 'none', hold: 'its_hold', time: 'its_time' } as const
+    const io = { personaHandle: persona.handle, persona, request: req, terms }
     const refused = { sent: sent.place, status: isRead ? s.response.status : null }
     const learned = await this.credentialPlaces.learn(
       { runKey: this.resolveScopeRunKey(req, grant), persona, url },

@@ -10,7 +10,9 @@ import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import {
-  CANONICAL_LOGIN,
+  type IsolatedSessionCache,
+  type LoginUniverse,
+  loginUniverseOf,
   resolveEffectiveBrokerPersonaHeaders,
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
@@ -33,6 +35,7 @@ import { createExchangeCtx, runExchangePipeline } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks, ExchangeRequest } from './spi.ts'
 import { isOk, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import type { HeldBack } from './broker-errors.ts'
+import { HostRequest } from './broker-host-request.ts'
 import type { NoOriginTurn } from './origin-quiesce-barrier.ts'
 import { BrokerAdmissionBase } from './broker-admission.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
@@ -63,6 +66,7 @@ import {
 import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import type { Grant, RequestBroker } from './broker.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { AdmittedRequestTarget } from './admitted-request-target.ts'
 import { recordAdmittedExecUpload } from './admitted-upload-body.ts'
 
@@ -360,6 +364,18 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     if (runKey !== 'default') this.s0Vault.capture(runKey, grant.personas)
   }
 
+  /** The logins of one copy of the app: a copy's own never mix with those of the real one. */
+  private loginsIn(universe: LoginUniverse): IsolatedSessionCache {
+    switch (universe.kind) {
+      case 'canonical':
+        return this.isolatedSessions
+      case 'fork':
+        return this.forkSessions
+      default:
+        return assertNever(universe, 'LoginUniverse')
+    }
+  }
+
   /**
    * Shared or isolated persona headers of one exchange. A login freshly minted for an isolated session runs the
    * custody's one-GET `SessionConcurrencyMode` probe of the shared session (single-session eviction + cookie escrow).
@@ -384,7 +400,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       fallbackHeaders,
       refreshedHeaders,
       extraSecrets,
-      isolatedSessions: req.forkDial === undefined ? this.isolatedSessions : this.forkSessions,
+      isolatedSessions: this.loginsIn(loginUniverseOf(req)),
       forkLogins: this.forkLogins,
       s0Vault: this.s0Vault,
       signal,
@@ -457,6 +473,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     const { req, grant, prepared, urlOrigin, personaHandle, isolatedKey, jar } = params
     const reauthRunId = req.runId ?? grant.scopePolicy?.runId ?? undefined
     const runId = this.resolveScopeRunKey(req, grant)
+    const universe = loginUniverseOf(req)
     return refreshBrokerPersonaHeadersForRetry({
       ...{ runId, surface: reauthSurface(grant.storage ?? this.options.storage, runId) },
       ...(reauthRunId !== undefined ? { reauthRunId } : {}),
@@ -465,8 +482,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       personaHandle,
       isolatedKey,
       servedIsolated: params.servedIsolated,
-      isolatedSessions: req.forkDial === undefined ? this.isolatedSessions : this.forkSessions,
-      universe: req.forkDial === undefined ? CANONICAL_LOGIN : { kind: 'fork', dial: req.forkDial },
+      isolatedSessions: this.loginsIn(universe),
+      universe,
       ...(this.mintIsolatedSessionHandler !== undefined
         ? { mintIsolatedSession: this.mintIsolatedSessionHandler }
         : {}),
@@ -665,22 +682,18 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       } catch {
         deny('rs256_to_hs256_jwks jwksUrl is malformed.')
       }
-      const jwksEx = await this.executeHttp(
-        {
-          origin: parsedJwks.origin,
-          method: 'GET',
+      // Read where the token goes; without the request's own hold a burst would keep the read waiting for itself.
+      const keyRead = HostRequest.for({
+        ...{ sentFor: req, round: 'its_round', lane: 'none' },
+        ...{ hold: 'its_hold_on_its_origin', time: 'default' },
+        own: {
+          ...{ origin: parsedJwks.origin, method: 'GET', followRedirects: false },
           pathAndQuery: parsedJwks.pathname + parsedJwks.search,
           headers: { accept: 'application/json' },
-          followRedirects: false,
-          hopCustody: req.hopCustody,
-          egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
-          ...(req.runId !== undefined ? { runId: req.runId } : {}),
-          ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
           ...(req.traceId !== undefined ? { traceId: req.traceId } : {}),
         },
-        grant,
-        signal,
-      )
+      })
+      const jwksEx = await this.executeHttp(keyRead.request, grant, signal)
       if (jwksEx.status < 200 || jwksEx.status >= 300) {
         deny(`Failed to fetch JWKS (${jwksEx.status}) for rs256_to_hs256_jwks.`)
       }

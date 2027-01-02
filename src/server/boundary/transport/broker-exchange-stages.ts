@@ -94,6 +94,7 @@ import { SHARED_LOGIN } from './broker-credential-place.ts'
 import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import type { SessionJar } from './broker-jar-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
+import type { HostRequest } from './broker-host-request.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 
 export type {
@@ -255,7 +256,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
 
   /** One host-made identity read and its whole body before redaction (`null`: the broker did not keep all of it). */
   private async tryAskAsHost(
-    read: BrokerHttpRequest,
+    { request }: HostRequest,
     grant: Grant,
     signal: AbortSignal,
     options: Omit<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>,
@@ -263,7 +264,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const got: { body: CapturedResponseBody | null } = { body: null }
     const asked = await this.executePreparedHttp(
       null,
-      { ...read, onRawResponse: raw => (got.body = readCompleteBrokerBody(raw)) },
+      { ...request, onRawResponse: raw => (got.body = readCompleteBrokerBody(raw)) },
       grant,
       signal,
       { bypassConcurrency: true, reauthAttempted: true, ...options },
@@ -300,7 +301,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       ask: async read => {
         const asked = await this.tryAskAsHost(read, grant, signal, { identityBaseline: true })
         return mapResult(asked, ({ res, body }) => {
-          this.recordHostExchange('host_identity_read', read, grant, res)
+          this.recordHostExchange('host_identity_read', read.request, grant, res)
           return { status: res.status, body, exchange: res }
         })
       },
@@ -399,16 +400,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       companionProof?: CompanionProofHop,
     ) => {
       const asksNobody = companionProof !== undefined && companionProof.rides !== 'renewed'
-      const read: BrokerHttpRequest = {
-        ...identityReadRequest(req, { origin, pathAndQuery }),
-        ...(asksNobody ? { discardResponseCookies: true } : {}),
-      }
+      const extra = asksNobody ? ({ discardResponseCookies: true } as const) : {}
+      const read = identityReadRequest(req, { origin, pathAndQuery }, extra)
       const { res, body } = await this.askAsHost(read, grant, ride.signal, {
         ...{ renewalProof: true, renewalProofOnlyCookies: only, credentialPlace: 'cookie' },
         ...(companionProof ? { companionProof } : {}),
       })
       const kind = asksNobody ? 'host_identity_read' : 'host_renewal_proof'
-      const exchangeId = this.recordHostExchange(kind, read, grant, res)
+      const exchangeId = this.recordHostExchange(kind, read.request, grant, res)
       const atoms = res.wireAuth?.wireCredentialAtoms ?? []
       const minted = new Map(
         (res.wireAuth?.setCookieTransitions ?? []).flatMap(t =>
@@ -751,7 +750,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           ? { recovery: null, evidence: 'session_doubt' }
           : await runForkSessionSentinel(
               sentinel,
-              this.forkPageReads(s, req, grant, req.forkDial, signal.expired),
+              this.forkPageReads(s, req, grant, req.forkDial.forkId, signal.expired),
             )
     // A signed-out answer in the persona's name, and no login on the fork replaced it: no access-control evidence.
     if (evidence === 'void') s.evidenceInvalid = 'stale_generation'
@@ -768,7 +767,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     s: ExchangeHopState,
     req: BrokerHttpRequest,
     grant: Grant,
-    forkDial: NonNullable<BrokerHttpRequest['forkDial']>,
+    forkId: string,
     expired: boolean,
   ): ForkPageReads {
     const personaHandle = s.personaHandle ?? ''
@@ -783,12 +782,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         answer: null,
       }
       const send = async (probe: BrokerHttpRequest) => {
-        // The reads belong to this request: they enter the hold it is in, and have as long as the request itself.
         const asked: BrokerHttpRequest = {
-          ...{ ...probe, forkDial },
-          egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
-          ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
-          ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+          ...probe,
           onRawResponse: raw => {
             got.answer = raw
             probe.onRawResponse?.(raw)
@@ -809,7 +804,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         const { status, respHeaders } = res
         return { status, respHeaders, captured: readCompleteBrokerBody(res) }
       }
-      const io = { personaHandle, persona, request: req, send }
+      // The reads belong to this request: they enter the hold it is in, and have as long as the request itself.
+      const terms = {
+        round: 'its_round',
+        lane: 'none',
+        hold: 'its_hold',
+        time: 'its_time',
+      } as const
+      const io = { personaHandle, persona, request: req, terms, send }
       const hop = await readFirstHop(io, { origin, pathAndQuery, template: pathAndQuery }, as)
       if (got.answer === null) throw new Error('the read captured no answer')
       return forkPageAnswer(
@@ -819,7 +821,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       )
     }
     const own: ForkPageAnswer = forkPageAnswer(s.response, redirect, expired)
-    return { forkId: forkDial.forkId, signedInPage: signedInPageOf(persona, origin), own, read }
+    return { forkId, signedInPage: signedInPageOf(persona, origin), own, read }
   }
 
   /**

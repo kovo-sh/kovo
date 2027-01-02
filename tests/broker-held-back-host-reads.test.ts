@@ -311,7 +311,7 @@ describe('(e) what an identity page settles', () => {
       }
       const input: IdentityBaselineInput = {
         ...x,
-        ask: async ({ pathAndQuery }) => {
+        ask: async ({ request: { pathAndQuery } }) => {
           if (held.includes(pathAndQuery)) return err({ refusal, wire: 'unsent' })
           asked.add(pathAndQuery)
           return ok({ status: 200, body: '{"id":"a"}', exchange: { setCookies: [] } })

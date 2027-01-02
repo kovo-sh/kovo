@@ -18,6 +18,7 @@ import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { capturedBodyText, type CapturedResponseBody } from './broker-response-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
+import { HostRequest, type HostRequestTerms } from './broker-host-request.ts'
 
 /**
  * `as_signed_out`: the page refused the persona with the same plain status as a signed-out caller (403 / 404 / 500 ...).
@@ -186,50 +187,45 @@ export interface CustodyHost {
 /** `probeClass` of a custody liveness probe (its own response never feeds the custody it is confirming). */
 export const PERSONA_LIVENESS_PROBE_CLASS = 'session_liveness'
 
+/** A liveness read is no part of its request's round. On that request's origin it enters the hold the request is in. */
+export const LIVENESS_TERMS: HostRequestTerms = {
+  ...{ round: 'none', lane: 'none', hold: 'its_hold_on_its_origin', time: 'default' },
+}
+
 /** What a host read of one broker exchange is sent with (`CustodyHost`, `BrokerH1ExchangeBase.askCredentialPlace`). */
 export interface HostReadIo {
   readonly personaHandle: string
   /** The grant persona (login URL + liveness calibration of the first-hop classifier; `undefined` = none). */
   readonly persona: ResolvedPersona | undefined
-  readonly request: Pick<
-    BrokerHttpRequest,
-    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody' | 'origin' | 'leaseToken'
-  >
+  /** The request the read is sent for, and what it takes from there. */
+  readonly request: BrokerHttpRequest
+  readonly terms: HostRequestTerms
   /** Send through the full broker pipeline without auto re-auth. */
   send(probe: BrokerHttpRequest): Promise<LivenessProbeResponse>
 }
 
 /** The ONE host `GET` of a page, as the persona or signed out: first hop only, never re-authed. `hopOf` reads its answer. */
 export function firstHopRead(
-  { personaHandle, persona, request }: Omit<HostReadIo, 'send'>,
+  { personaHandle, persona, request, terms }: Omit<HostReadIo, 'send'>,
   liveness: LivenessTemplate,
   as: 'persona' | 'signed_out',
 ): {
-  readonly probe: BrokerHttpRequest
+  readonly probe: HostRequest
   readonly hopOf: (res: LivenessProbeResponse) => LivenessFirstHop
 } {
   const wire: { headers: Record<string, string> | null } = { headers: null }
-  const probe: BrokerHttpRequest = {
-    origin: liveness.origin,
-    method: 'GET',
-    pathAndQuery: liveness.pathAndQuery,
-    disableAutoReauth: true,
-    followRedirects: false,
-    hopCustody: request.hopCustody,
-    egress: { plane: 'auth_handshake', roundId: null },
-    probeClass: PERSONA_LIVENESS_PROBE_CLASS,
-    onRawResponse: raw => {
-      wire.headers = raw.headers
+  const probe = HostRequest.for({
+    ...{ sentFor: request, ...terms },
+    own: {
+      ...{ origin: liveness.origin, method: 'GET', pathAndQuery: liveness.pathAndQuery },
+      ...{ disableAutoReauth: true, followRedirects: false },
+      probeClass: PERSONA_LIVENESS_PROBE_CLASS,
+      onRawResponse: raw => {
+        wire.headers = raw.headers
+      },
+      ...(as === 'persona' ? { personaHandle } : {}),
     },
-    ...(as === 'persona' ? { personaHandle } : {}),
-    // It belongs to the request it is asked for: on its origin it enters the hold that request is in.
-    ...(request.leaseToken !== undefined && request.origin === liveness.origin
-      ? { leaseToken: request.leaseToken }
-      : {}),
-    ...(request.runId !== undefined ? { runId: request.runId } : {}),
-    ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
-    ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
-  }
+  })
   const hopOf = (res: LivenessProbeResponse) =>
     firstHopOf(liveness, persona, res, wire.headers ?? res.respHeaders)
   return { probe, hopOf }
@@ -242,7 +238,7 @@ export async function readFirstHop(
   as: 'persona' | 'signed_out',
 ): Promise<LivenessFirstHop> {
   const { probe, hopOf } = firstHopRead(io, liveness, as)
-  return hopOf(await send(probe))
+  return hopOf(await send(probe.request))
 }
 
 /**
@@ -253,7 +249,7 @@ export async function readFirstHop(
  * asked its first witnesses.
  */
 export function createCustodyHost(
-  io: Omit<HostReadIo, 'send'> & {
+  host: Omit<HostReadIo, 'send' | 'terms'> & {
     /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
     send(
       probe: BrokerHttpRequest,
@@ -265,6 +261,7 @@ export function createCustodyHost(
     now(): number
   },
 ): CustodyHost {
+  const io = { ...host, terms: LIVENESS_TERMS }
   let lastTurn: Promise<void> = Promise.resolve()
   const sendInTurn = async (probe: BrokerHttpRequest, headers: Record<string, string> | null) => {
     const { promise, resolve } = Promise.withResolvers<void>()
