@@ -488,7 +488,6 @@ describe('har-scratch-sink: container-readable modes', () => {
         },
         { scrub: text => text },
       )
-      const snapshot = visit.writeDomSnapshot(0, '<html></html>')
       const summary = visit.close([])
       assert.equal(statSync(dir).mode & 0o777, 0o755)
       assert.equal(
@@ -497,7 +496,6 @@ describe('har-scratch-sink: container-readable modes', () => {
         'created ancestors widened too',
       )
       assert.equal(statSync(join(dir, basename(summary.path))).mode & 0o777, 0o644)
-      assert.equal(statSync(join(dir, basename(snapshot))).mode & 0o777, 0o644)
     } finally {
       process.umask(prior)
     }
@@ -505,7 +503,7 @@ describe('har-scratch-sink: container-readable modes', () => {
 })
 
 describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
-  test('visit/session persist per-visit HAR + DOM snapshot and return scratch paths and frame counts', async t => {
+  test('visits persist per-visit HAR and return scratch paths and frame counts', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-har-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const seen: BrowserVisitRequest[] = []
@@ -521,11 +519,6 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
           visitPage: async (req: BrowserVisitRequest) => {
             seen.push(req)
             await driveWire(f => req.onCapturedFrame?.(f))
-            const actionResults = (req.actions ?? []).map(a =>
-              a.type === 'dom_snapshot'
-                ? { type: a.type, ok: true, data: { html: `<html><body>${NEEDLE}</body></html>` } }
-                : { type: a.type, ok: true },
-            )
             return {
               ...QUIESCED_VISIT_OUTCOME,
               status: 200,
@@ -535,7 +528,6 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
               xhrRequests: [],
               consoleMessages: [],
               exchangeIds: [],
-              actionResults,
             } as unknown as BrowserVisitResult
           },
         },
@@ -562,41 +554,21 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
     assert.match(visited.har?.path ?? '', /^\/kovo-scratch\/browser\/v[0-9a-z]+\.jsonl$/)
     assert.equal(readJsonl(join(root, 'browser', basename(visited.har!.path))).length, WIRE.length)
 
-    const session = await runtime.runSession(
-      'owner',
-      `${APP}/`,
-      [
-        { kind: 'navigate', url: `${APP}/settings` },
-        { kind: 'selectOption', selector: '#plan', value: 'pro' },
-        { kind: 'waitForXhr', urlPattern: '/api/me' },
-        { kind: 'domSnapshot' },
-      ],
-      options,
-    )
-    assert.deepEqual(seen[1]!.actions, [
-      { type: 'navigate', url: `${APP}/settings` },
-      { type: 'select_option', selector: '#plan', value: 'pro' },
-      { type: 'wait_for_xhr', urlPattern: '/api/me' },
-      { type: 'dom_snapshot' },
-    ])
-    const snapPath = session.steps[3]!.path!
-    assert.match(snapPath, /^\/kovo-scratch\/browser\/v[0-9a-z]+\.dom-3\.html$/)
-    const html = readFileSync(join(root, 'browser', basename(snapPath)), 'utf8')
-    assert.equal(html, '<html><body>[redacted:persona]</body></html>')
-    assert.equal(session.har?.frames, WIRE.length)
+    const again = await runtime.visitPage('owner', `${APP}/`, options)
+    assert.equal(again.har?.frames, WIRE.length)
     assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 2 * WIRE.length)
     await visitLivePage(runtime, 'owner', `${APP}/`, { kind: 'scratch', scratch })
     assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 3 * WIRE.length)
     const files = readdirSync(join(root, 'browser')).filter(f => f.endsWith('.jsonl'))
-    const known = [visited, session].map(r => basename(r.har!.path))
+    const known = [visited, again].map(r => basename(r.har!.path))
     const [livePage, ...rest] = files.filter(f => !known.includes(f))
     assert.deepEqual(rest, [])
     assert.equal(readJsonl(join(root, 'browser', livePage!)).length, WIRE.length)
     const onDisk = readdirSync(join(root, 'browser')).join('\n')
     assert.equal(
       onDisk.split('\n').length,
-      7,
-      'visit, session and live-page JSONL files + their three meta.json sidecars + one DOM snapshot',
+      6,
+      'two visit and one live-page JSONL files + their three meta.json sidecars',
     )
     for (const name of onDisk.split('\n')) {
       assert.equal(readFileSync(join(root, 'browser', name), 'utf8').includes(NEEDLE), false, name)
@@ -621,31 +593,6 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
     assert.equal(seen.length, visits, 'the refused origin never opened a page')
   })
 
-  test('a DOM snapshot without a bound scratch dir fails closed: its markup is never returned', async () => {
-    const port = createBrowserPort({
-      openBrowser: async () => ({
-        browser: {
-          openLivePage: drivenLivePage(async () => undefined),
-          visitPage: async () =>
-            ({
-              ...QUIESCED_VISIT_OUTCOME,
-              ...{ status: 200, finalUrl: `${APP}/`, title: 't', domSnippet: 'd' },
-              ...{ xhrRequests: [], consoleMessages: [], exchangeIds: [] },
-              actionResults: [{ type: 'dom_snapshot', ok: true, data: { html: '<p>x</p>' } }],
-            }) as unknown as BrowserVisitResult,
-        },
-        close: async () => undefined,
-      }),
-    })
-    const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
-    await assert.rejects(
-      runtime.runSession('owner', `${APP}/`, [{ kind: 'domSnapshot' }], {
-        signal: undefined,
-        requestGuard: UNGUARDED_REQUESTS,
-      }),
-      /domSnapshot requires a scratch dir/,
-    )
-  })
 })
 
 describe('browser request policy: Operation IR read-only check', () => {

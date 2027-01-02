@@ -1,7 +1,7 @@
 /**
  * `ScopedBrowser` grant binder: binds the run `Grant` (narrowed to the approved origins) to a hardware-bounded
  * `BrowserPort` lease pool and projects each rendered visit into the secret-free `RuntimeBrowserVisitResult`
- * shape (`visitPage` / `runSession`). Every request still rides the broker-proxied `ScopedBrowser` (scope policy,
+ * shape (`visitPage`). Every request still rides the broker-proxied `ScopedBrowser` (scope policy,
  * C-8 attestor); this module only owns lease lifetime and the credential-free projection.
  */
 import { availableParallelism } from 'node:os'
@@ -13,7 +13,6 @@ import type {
   RuntimeBrowserNonceDom,
   RuntimeBrowserSubresources,
   RuntimeBrowserScratch,
-  RuntimeBrowserStep,
   RuntimeBrowserVisitOptions,
   RuntimeBrowserVisitResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -29,9 +28,7 @@ import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } fro
 import { mintExecutionAttestationNonce } from './scoped-browser.ts'
 import { emitHydrationTelemetry } from './scoped-browser-hydration-csp.ts'
 import type {
-  BrowserActionOutcome,
   BrowserExecutionAttestation,
-  BrowserInteractiveAction,
   BrowserJsChunk,
   BrowserVisitResult,
 } from './scoped-browser-types.ts'
@@ -99,12 +96,6 @@ export interface ScopedBrowserRuntime {
   visitPage(
     persona: string,
     url: string,
-    opts: ScopedBrowserVisitOptions,
-  ): Promise<RuntimeBrowserVisitResult>
-  runSession(
-    persona: string,
-    url: string,
-    steps: readonly RuntimeBrowserStep[],
     opts: ScopedBrowserVisitOptions,
   ): Promise<RuntimeBrowserVisitResult>
   /**
@@ -192,44 +183,6 @@ export interface ScopedBrowserGrantOptions {
    * its host id lands on the visit's `exchangeIds`. Unbound (`undefined`) only for grant binders with no run store.
    */
   readonly onExchange?: VisitExchangeSink
-}
-
-function toAction(step: RuntimeBrowserStep): BrowserInteractiveAction {
-  switch (step.kind) {
-    case 'click':
-      return { type: 'click', selector: step.selector }
-    case 'hover':
-      return { type: 'hover', selector: step.selector }
-    case 'fill':
-      return { type: 'fill', selector: step.selector, value: step.value }
-    case 'selectOption':
-      return { type: 'select_option', selector: step.selector, value: step.value }
-    case 'navigate':
-      return { type: 'navigate', url: step.url }
-    case 'domSnapshot':
-      return { type: 'dom_snapshot' }
-    case 'setInputFiles':
-      // In-memory payloads only; the visit's pre-flight `validateVisitActions` screens them before any launch.
-      return { type: 'set_input_files', selector: step.selector, files: step.files }
-    case 'waitForXhr':
-      return {
-        type: 'wait_for_xhr',
-        ...(step.urlPattern !== undefined ? { urlPattern: step.urlPattern } : {}),
-        ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
-      }
-    case 'waitForSelector':
-      return {
-        type: 'wait_for_selector',
-        selector: step.selector,
-        ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
-      }
-  }
-}
-
-/** A `dom_snapshot` outcome's redacted HTML (`data.html`), else `null`. */
-function snapshotHtml(outcome: BrowserActionOutcome): string | null {
-  const html = outcome.type === 'dom_snapshot' && outcome.ok ? outcome.data?.html : undefined
-  return typeof html === 'string' ? html : null
 }
 
 /**
@@ -418,7 +371,6 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
   const project = (
     r: BrowserVisitResult,
     scratch: BrowserScratchVisit | null,
-    stepKinds: readonly RuntimeBrowserStep['kind'][],
     onCounter: RuntimeBrowserScratch['onCounter'],
   ): RuntimeBrowserVisitResult => {
     const xhr = r.xhrRequests.filter(isXhrRecord)
@@ -459,23 +411,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         ...scratch?.takeRequestTemplate(x.method, scrub(x.url)),
       })),
       console: r.consoleMessages.map(m => ({ type: m.type, text: scrub(m.text) })),
-      steps: (r.actionResults ?? []).map((a, i) => {
-        const html = snapshotHtml(a)
-        if (html !== null && !scratch) throw new Error('browser domSnapshot requires a scratch dir')
-        const kind = stepKinds[i]
-        if (kind === undefined) {
-          throw new Error(
-            `browser returned step outcome ${i} for ${stepKinds.length} requested steps`,
-          )
-        }
-        return {
-          // Echo the caller's canonical camelCase `step.kind`, never the internal snake_case action type.
-          kind,
-          ok: a.ok,
-          ...(a.detail ? { detail: scrub(a.detail) } : {}),
-          ...(html !== null && scratch ? { path: scratch.writeDomSnapshot(i, html) } : {}),
-        }
-      }),
+      steps: [],
       c8Attested: r.attestation?.verified === true,
       c8Attestation: r.attestation
         ? {
@@ -504,7 +440,6 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
   const visit = async (
     persona: string,
     rawUrl: string,
-    steps: readonly RuntimeBrowserStep[],
     opts: ScopedBrowserVisitOptions,
   ): Promise<RuntimeBrowserVisitResult> => {
     const url = new URL(rawUrl)
@@ -542,7 +477,6 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
           ...(opts.forkDial ? { forkDial: opts.forkDial } : {}),
           requestGuard: opts.requestGuard,
-          ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
           ...(chunks ? { onJsChunk: chunks.onChunk } : {}),
           ...(options.onExchange ? { onExchange: options.onExchange } : {}),
@@ -551,12 +485,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         lease.signal,
       )
       chunks?.settle()
-      return project(
-        result,
-        scratch,
-        steps.map(st => st.kind),
-        opts.scratch?.onCounter,
-      )
+      return project(result, scratch, opts.scratch?.onCounter)
     } finally {
       // Releases the JSONL fd on the error path too (no-op once `project` closed it); never masks the visit error.
       scratch?.release()
@@ -637,14 +566,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
 
   return Object.freeze({
     openLivePage,
-    visitPage: (persona: string, url: string, opts: ScopedBrowserVisitOptions) =>
-      visit(persona, url, [], opts),
-    runSession: (
-      persona: string,
-      url: string,
-      steps: readonly RuntimeBrowserStep[],
-      opts: ScopedBrowserVisitOptions,
-    ) => visit(persona, url, steps, opts),
+    visitPage: visit,
   })
 }
 
@@ -668,11 +590,5 @@ export function withBrowserQuiesce(
       runtime.openLivePage(persona, { ...opts, quiesceOf, universe }),
     visitPage: (persona: string, url: string, opts: ScopedBrowserVisitOptions) =>
       runtime.visitPage(persona, url, inRound(opts)),
-    runSession: (
-      persona: string,
-      url: string,
-      steps: readonly RuntimeBrowserStep[],
-      opts: ScopedBrowserVisitOptions,
-    ) => runtime.runSession(persona, url, steps, inRound(opts)),
   })
 }

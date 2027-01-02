@@ -146,7 +146,6 @@ function loopbackBrowser(
   return withRenderedLivePages(
     {
       visitPage: (persona, url, o) => visit(persona, url, o?.attestationNonce),
-      runSession: (persona, url, _steps, o) => visit(persona, url, o?.attestationNonce),
     },
     bindingOf,
   )

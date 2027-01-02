@@ -65,9 +65,7 @@ function illegalUnguardedVisits(runtime: ScopedBrowserRuntime): readonly unknown
   const opts: ScopedBrowserVisitOptions = { timeoutMs: 1_000 }
   // @ts-expect-error -- a runtime visit cannot omit its options (and with them the guard).
   const visit = runtime.visitPage('alice', `${APP}/`)
-  // @ts-expect-error -- a runtime session cannot omit its options either.
-  const session = runtime.runSession('alice', `${APP}/`, [])
-  return [req, opts, visit, session]
+  return [req, opts, visit]
 }
 void illegalUnguardedVisits
 
@@ -119,7 +117,7 @@ describe('scoped browser request guard is a required seam member', () => {
   test('the grant forwards the caller guard verbatim for both variants', async () => {
     const { runtime, seen } = recordingGrant()
     await runtime.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
-    await runtime.runSession('alice', `${APP}/`, [], {
+    await runtime.visitPage('alice', `${APP}/`, {
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
@@ -132,10 +130,9 @@ describe('scoped browser request guard is a required seam member', () => {
     const { runtime, seen } = recordingGrant()
     const round = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, CANONICAL_LOGIN)
     await round.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
-    await round.runSession('alice', `${APP}/`, [], { requestGuard: GUARDED, signal: undefined })
     assert.deepEqual(
       seen.map(r => r.requestGuard),
-      [GUARDED, GUARDED],
+      [GUARDED],
     )
     assert.ok(seen.every(r => r.quiesceOf === HOP_LEASE_ONLY))
   })
@@ -171,7 +168,6 @@ describe('scoped browser request guard is a required seam member', () => {
     const loads: BrowserRequestGuard[] = []
     const rendered = withRenderedLivePages({
       visitPage: async (_p, url, opts) => (loads.push(opts.requestGuard), emptyVisit(url)),
-      runSession: async (_p, url, _steps, opts) => (loads.push(opts.requestGuard), emptyVisit(url)),
     })
     const port: ProveBrowserPort = {
       ...rendered,

@@ -1,22 +1,16 @@
 /**
  * Pointer hover, end to end through the shared browser spine: a script's `page.locator(selector).hover()` reaches the
- * live page (and fails closed without a selector), the grant maps an isolated session's `hover` step to the interactive
- * `hover` action and echoes the camelCase kind, the safe-selector screen covers it, the executor drives Playwright's
+ * live page (and fails closed without a selector), the safe-selector screen covers it, the executor drives Playwright's
  * `hover(selector, { timeout })` with the same `min(5s, remaining)` bound as `click` (an in-page pointer/mouse event
  * fallback when the page shim lacks it), and the rendered SDK `.d.ts` advertises it.
  *
- * Hermetic: in-memory ports and page fakes; no Chromium, no network, well under 5s.
+ * Hermetic: in-memory page fakes; no Chromium, no network, well under 5s.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 
-import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
-import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import { runInteractiveActions } from '../src/server/boundary/browser/scoped-browser-interactive.ts'
 import type {
-  BrowserInteractiveAction,
-  BrowserVisitRequest,
-  BrowserVisitResult,
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
@@ -27,9 +21,7 @@ import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-b
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
-import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -61,7 +53,7 @@ describe('page.locator(selector).hover()', () => {
   async function runScript(script: string) {
     const hovers: string[] = []
     const visit = async (_persona: string, url: string) => emptyVisit(url)
-    const rendered = withRenderedLivePages({ visitPage: visit, runSession: visit })
+    const rendered = withRenderedLivePages({ visitPage: visit })
     const port: ProveBrowserPort = {
       ...rendered,
       openLivePage: async (persona, opts) => {
@@ -114,55 +106,7 @@ describe('page.locator(selector).hover()', () => {
   })
 })
 
-describe('scoped browser grant hover action', () => {
-  test('a hover step maps to the hover interactive action and echoes kind `hover`', async t => {
-    const seen: BrowserInteractiveAction[] = []
-    const port = createBrowserPort({
-      openBrowser: async () => ({
-        browser: {
-          openLivePage: unexpectedHandleLivePage,
-          visitPage: async (req: BrowserVisitRequest) => {
-            seen.push(...(req.actions ?? []))
-            return {
-              ...QUIESCED_VISIT_OUTCOME,
-              status: 200,
-              finalUrl: `${APP}/`,
-              title: 't',
-              domSnippet: '',
-              xhrRequests: [],
-              consoleMessages: [],
-              actionResults: (req.actions ?? []).map(a => ({ type: a.type, ok: true })),
-            } as unknown as BrowserVisitResult
-          },
-        },
-        close: async () => undefined,
-      }),
-    })
-    const runtime = bindScopedBrowserGrant({
-      port,
-      grant: grant(t),
-      allowedOrigins: [APP],
-      maxConcurrent: 1,
-    })
-    const r = await runtime.runSession(
-      'alice',
-      `${APP}/`,
-      [
-        { kind: 'hover', selector: '#menu' },
-        { kind: 'click', selector: '#go' },
-      ],
-      { requestGuard: UNGUARDED_REQUESTS, signal: undefined },
-    )
-    assert.deepEqual(seen, [
-      { type: 'hover', selector: '#menu' },
-      { type: 'click', selector: '#go' },
-    ])
-    assert.deepEqual(
-      r.steps.map(s => s.kind),
-      ['hover', 'click'],
-    )
-  })
-
+describe('scoped browser hover screen', () => {
   test('the safe-selector screen admits a CSS hover selector and denies an empty one', t => {
     validateVisitActions([{ type: 'hover', selector: '#menu .item' }], APP, grant(t), () => false)
     assert.throws(

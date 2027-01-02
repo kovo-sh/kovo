@@ -276,7 +276,6 @@ function browserRun(): HostPorts & { readonly runtime: ScopedBrowserRuntime } {
         documentLoad: sealedLoad(url, run.sealLoad(persona, url, page.status, html), page.status),
       }
     },
-    runSession: () => Promise.reject(new Error('no session is driven here')),
   }
   return { send: run.send, evidence: run.evidence, runtime }
 }

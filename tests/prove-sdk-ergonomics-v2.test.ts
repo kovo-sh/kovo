@@ -277,26 +277,24 @@ describe('browser session and page C-8 options', () => {
     return { out: await host.runExploreScript({ script }), opened }
   }
 
-  test('session forwards attest / attestationNonce / timeoutMs exactly like visit', async t => {
+  test('a visit forwards attestationNonce / timeoutMs exactly, and adds nothing unasked', async t => {
     const seen: BrowserVisitRequest[] = []
     const runtime = grantOver(t, seen)
     const base = { requestGuard: UNGUARDED_REQUESTS, signal: undefined }
     const attestationNonce = 'n0nce-'.padEnd(24, 'x')
     const armed = { ...base, attestationNonce, timeoutMs: 900 }
-    await runtime.runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], armed)
     await runtime.visitPage('alice', `${APP}/app`, armed)
-    await runtime.runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], base)
-    const { actions, ...session } = seen[0]!
-    assert.deepEqual(actions, [{ type: 'click', selector: '#go' }])
-    assert.deepEqual(session, {
-      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
-      ...{ attestationNonce, timeoutMs: 900, requestGuard: UNGUARDED_REQUESTS },
-    })
-    assert.deepEqual(seen[1], session)
-    assert.deepEqual(seen[2], {
-      ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
-      ...{ requestGuard: UNGUARDED_REQUESTS, actions },
-    })
+    await runtime.visitPage('alice', `${APP}/app`, base)
+    assert.deepEqual(seen, [
+      {
+        ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
+        ...{ attestationNonce, timeoutMs: 900, requestGuard: UNGUARDED_REQUESTS },
+      },
+      {
+        ...{ origin: APP, pathAndQuery: '/app', persona: 'alice' },
+        requestGuard: UNGUARDED_REQUESTS,
+      },
+    ])
   })
 
   test('a script page is armed with every minted browserExecNonce, no option needed', async t => {
@@ -336,7 +334,7 @@ describe('browser session and page C-8 options', () => {
   test('invalid options fail closed: a weak nonce or page option opens nothing', async t => {
     const seen: BrowserVisitRequest[] = []
     await assert.rejects(
-      grantOver(t, seen).runSession('alice', `${APP}/app`, [{ kind: 'click', selector: '#go' }], {
+      grantOver(t, seen).visitPage('alice', `${APP}/app`, {
         ...{ requestGuard: UNGUARDED_REQUESTS, signal: undefined },
         attestationNonce: 'short',
       }),

@@ -199,7 +199,6 @@ const browserOver = (
   kind: 'bound',
   forRound: () => ({
     visitPage: () => Promise.reject(new Error('unused')),
-    runSession: () => Promise.reject(new Error('unused')),
     openLivePage: () => Promise.reject(new Error('unused')),
   }),
   crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
@@ -253,7 +252,6 @@ function writingBrowser(write: string) {
     kind: 'bound',
     forRound: () => ({
       visitPage: visit,
-      runSession: (p, u, _steps, o) => visit(p, u, o),
       openLivePage: async (_persona, o) => {
         await pageWrites(o.requestGuard, origin)
         return {
