@@ -6,7 +6,7 @@
  * persona-scoped port (`ProveCorsReadPort`, boundary-owned credential custody: this layer never sees a cookie). Only when
  * Chromium's own CORS enforcement let the canary page script read the body AND that body carries one of the owner
  * read's private leaves (absent from the anonymous control) does it mint the witness; a blocked read, a read missing every
- * private leaf (e.g. `SameSite` kept the cookie home), or no browser runtime returns no witness, so the kernel keeps its
+ * private leaf (e.g. `SameSite` kept the cookie home), a read nobody answered, or no browser runtime returns no witness, so the kernel keeps its
  * fail-closed rejection. Never fabricated: the leaked-leaf digest is computed from the bytes the page script read.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -15,6 +15,7 @@ import { isErr, type Result } from '../../core/fx/result.ts'
 import { roundSessionBrokerHandle, type LoginUniverse } from '../../broker-session-isolation.ts'
 import type {
   CorsCrossOriginReadOutcome,
+  CorsReadUnansweredCause,
   CrossSiteCookieSource,
   PersonaCorsReadTarget,
 } from '../../boundary/browser/cross-site-browser-session.ts'
@@ -70,7 +71,9 @@ export type CorsBrowserWitnessGap =
   | 'cors_browser_port_unavailable'
   | 'cors_browser_method_not_read'
   | 'cors_browser_no_private_leaf'
+  | 'cors_browser_account_has_no_cookie'
   | 'cors_browser_runtime_unavailable'
+  | 'cors_browser_target_unanswered'
   | 'cors_browser_read_blocked'
   | 'cors_browser_read_missing_private_leaf'
 
@@ -94,17 +97,36 @@ function readerOf(v: WitnessedWireExchange): PersonaCorsReadTarget['from'] {
   return origins.length === 1 && origins[0] === 'null' ? 'opaque_child' : 'canary'
 }
 
+/** The outcomes of a read a browser page really sent. */
+type SentRead = Exclude<CorsCrossOriginReadOutcome, { kind: 'unavailable' | 'no_cookie' }>
+type DeliveredRead = Extract<CorsCrossOriginReadOutcome, { kind: 'read' }>
+
 /** Seeded vs Chromium-attached cookie counts (CDP ExtraInfo; `unobserved` when no ExtraInfo arrived). */
-function cookieCustodyOf(
-  outcome: Exclude<CorsCrossOriginReadOutcome, { kind: 'unavailable' }>,
-): string {
+function cookieCustodyOf(outcome: SentRead): string {
   const attached = outcome.attachedCookies === null ? 'unobserved' : String(outcome.attachedCookies)
   return `${outcome.seededCookies} cookie(s) seeded, ${attached} attached by Chromium`
 }
 
+/** What the page got instead of the app's whole answer, in plain words for the agent. */
+function unansweredText(cause: CorsReadUnansweredCause): string {
+  switch (cause.kind) {
+    case 'own_proxy':
+      return `Kovo's own proxy got no whole answer from the app: ${cause.why}`
+    case 'body_cut':
+      return `the app sent status ${cause.status} and its headers, then the body broke off`
+    case 'no_answer': {
+      const { chromium } = cause
+      const said = chromium.kind === 'load_error' ? chromium.errorText : `load ${chromium.kind}`
+      return `no answer of the app was seen, Chromium reports: ${said}`
+    }
+    default:
+      return assertNever(cause, 'CorsReadUnansweredCause')
+  }
+}
+
 /** The first leaf of the page-read body whose value digest is an owner-private leaf of the witnessed read. */
 function leakedLeafDigest(
-  outcome: Extract<CorsCrossOriginReadOutcome, { kind: 'read' }>,
+  outcome: DeliveredRead,
   privateDigests: ReadonlySet<string>,
 ): string | null {
   const read = extractWireLeafSet({ body: outcome.body, contentType: outcome.contentType })
@@ -113,6 +135,38 @@ function leakedLeafDigest(
     if (privateDigests.has(digest)) return digest
   }
   return null
+}
+
+/** The witness of a body the page read, if it holds one of the owner's private leaves. */
+export function witnessOfRead(
+  outcome: DeliveredRead,
+  canaryOrigin: string,
+  privateDigests: ReadonlySet<string>,
+): CorsBrowserWitnessResult {
+  const digest = leakedLeafDigest(outcome, privateDigests)
+  if (!digest) {
+    return none(
+      'cors_browser_read_missing_private_leaf',
+      `status ${outcome.status}, ${cookieCustodyOf(outcome)}`,
+    )
+  }
+  const bodyDigest = createHash('sha256').update(outcome.body, 'utf8').digest('hex')
+  return {
+    kind: 'witnessed',
+    witness: Object.freeze({
+      hostWitness: createHostVerifiedExchangeWitness(
+        `cors-browser-${randomUUID()}`,
+        'proof_receipt',
+        bodyDigest,
+      ),
+      engine: 'chromium' as const,
+      isolated: true,
+      crossOriginRead: true,
+      canaryOrigin,
+      initiator: outcome.initiator,
+      leakedLeafDigest: digest,
+    }),
+  }
 }
 
 /** Drive one real Chromium cross-origin read and mint the witness only from what the canary page actually read. */
@@ -137,36 +191,25 @@ export async function produceCorsBrowserWitness(
     signal: input.signal,
   })
   switch (outcome.kind) {
+    case 'no_cookie':
+      return none(
+        'cors_browser_account_has_no_cookie',
+        `${outcome.reason}; this account signs in without a cookie that a browser would send by itself`,
+      )
     case 'unavailable':
       return none('cors_browser_runtime_unavailable', outcome.reason)
+    case 'unanswered':
+      return none(
+        'cors_browser_target_unanswered',
+        `${unansweredText(outcome.cause)}; this says nothing about the app's cross-site policy, ` +
+          `and the round can be run again; ${cookieCustodyOf(outcome)}`,
+      )
     case 'blocked':
       return none('cors_browser_read_blocked', `${outcome.detail}; ${cookieCustodyOf(outcome)}`)
     case 'read':
-      break
-  }
-  const digest = leakedLeafDigest(outcome, privateDigests)
-  if (!digest) {
-    return none(
-      'cors_browser_read_missing_private_leaf',
-      `status ${outcome.status}, ${cookieCustodyOf(outcome)}`,
-    )
-  }
-  const bodyDigest = createHash('sha256').update(outcome.body, 'utf8').digest('hex')
-  return {
-    kind: 'witnessed',
-    witness: Object.freeze({
-      hostWitness: createHostVerifiedExchangeWitness(
-        `cors-browser-${randomUUID()}`,
-        'proof_receipt',
-        bodyDigest,
-      ),
-      engine: 'chromium' as const,
-      isolated: true,
-      crossOriginRead: true,
-      canaryOrigin: input.canaryOrigin,
-      initiator: outcome.initiator,
-      leakedLeafDigest: digest,
-    }),
+      return witnessOfRead(outcome, input.canaryOrigin, privateDigests)
+    default:
+      return assertNever(outcome, 'CorsCrossOriginReadOutcome')
   }
 }
 

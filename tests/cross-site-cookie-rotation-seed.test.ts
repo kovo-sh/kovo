@@ -277,7 +277,7 @@ describe('cross-site pages fail closed without a cookie', () => {
       h.broker,
       async () => assert.fail('no browser is launched'),
     )
-  const none = { kind: 'unavailable', reason: 'cors_probe_persona_no_browser_cookies' }
+  const none = { kind: 'no_cookie', reason: 'cors_probe_persona_no_browser_cookies' }
 
   test('a persona the target signed out, or the grant does not hold, opens nothing', async () => {
     const h = await harness()

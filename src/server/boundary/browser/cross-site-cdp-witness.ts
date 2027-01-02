@@ -23,9 +23,11 @@ import {
   cdpStr as str,
   crossSiteHostNow as hostNow,
   type CdpJson as Json,
+  type CdpLoadEnd,
   type CdpSend,
   type CdpWitnessSession,
   type CdpWitnessTarget,
+  type CdpWitnessedHop,
 } from './browser-witness-wire-ledger.ts'
 import {
   mergeWitnessDrains,
@@ -41,6 +43,7 @@ import {
 } from './cross-site-post-message.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { HostExecutionAttestor } from './scoped-browser-types.ts'
+import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers.ts'
 
 export type { CdpWitnessTarget } from './browser-witness-wire-ledger.ts'
 
@@ -66,6 +69,23 @@ const WITNESS_LISTENER_SCRIPT = `(() => {
     reportClick(JSON.stringify({ isTrusted: e.isTrusted === true, userActivation: navigator.userActivation?.isActive === true }));
   }, true);
 })();`
+/**
+ * Who answered one request: the target, the host's own proxy in its place (and why), or nobody as far as the record goes,
+ * with what Chromium said of the load. The record of a refused load may trail its failure, so `nobody` alone never proves
+ * that the target was silent.
+ */
+export type CdpResponder =
+  | { readonly kind: 'target'; readonly status: number }
+  | { readonly kind: 'own_proxy'; readonly why: OwnAnswerReason }
+  | { readonly kind: 'nobody'; readonly chromium: CdpLoadEnd }
+
+function responderOf({ exchange: ex, load }: CdpWitnessedHop): CdpResponder {
+  if (ex.status === 0) return { kind: 'nobody', chromium: load }
+  const lines = ex.responseHeaders.kind === 'lossless' ? ex.responseHeaders.lines : []
+  const why = ownAnswerReason(ex.url, Object.fromEntries(lines.map(l => [l.name, l.value])))
+  return why === null ? { kind: 'target', status: ex.status } : { kind: 'own_proxy', why }
+}
+
 /** One request Chromium put on the wire, as its own DevTools ExtraInfo reported it (names only, never values). */
 export interface CdpExtraInfoRequest {
   readonly requestId: string
@@ -77,7 +97,7 @@ export interface CdpExtraInfoRequest {
   readonly blockedCookies: readonly { readonly name: string; readonly reasons: readonly string[] }[]
   /** `true` once this hop's own `Network.requestWillBeSentExtraInfo` is known (its redirect chain is answered). */
   readonly extraInfoSeen: boolean
-  readonly responseStatus: number | null
+  readonly responder: CdpResponder
 }
 
 export interface CrossSitePostMessage {
@@ -654,19 +674,21 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
 
     return {
       requests: () =>
-        bus.hops().map(({ requestId, target, exchange: ex, blockedCookies }) => ({
-          requestId,
-          target,
-          url: ex.url === '' ? null : ex.url,
-          method: ex.method === '' ? null : ex.method,
-          attachedCookieNames:
-            ex.attachedCookies.kind === 'lossless'
-              ? ex.attachedCookies.cookies.map(c => c.name)
-              : [],
-          blockedCookies,
-          extraInfoSeen: ex.attachedCookies.kind === 'lossless',
-          responseStatus: ex.status === 0 ? null : ex.status,
-        })),
+        bus.hops().map(hop => {
+          const { requestId, target, exchange: ex, blockedCookies } = hop
+          const attached = ex.attachedCookies
+          return {
+            requestId,
+            target,
+            url: ex.url === '' ? null : ex.url,
+            method: ex.method === '' ? null : ex.method,
+            attachedCookieNames:
+              attached.kind === 'lossless' ? attached.cookies.map(c => c.name) : [],
+            blockedCookies,
+            extraInfoSeen: attached.kind === 'lossless',
+            responder: responderOf(hop),
+          }
+        }),
       messageLog: () =>
         gaps.length === 0 && omitted === 0
           ? { kind: 'complete', messages: [...messages] }

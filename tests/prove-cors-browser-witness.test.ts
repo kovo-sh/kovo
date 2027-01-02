@@ -8,6 +8,7 @@
  *   - clean twin (no ACAO): Chromium natively blocks the read -> no witness -> kernel REJECTS;
  *   - `SameSite=Lax` session behind permissive headers: Chromium keeps the cookie home, the page reads only anonymous
  *     data -> no witness -> kernel REJECTS `cors_browser_witness_missing` (the header-only FP the kernel guards);
+ *   - the app hangs up, is not there, or breaks its body off -> `unanswered`, never a refusal -> no witness;
  *   - no browser runtime / no persona cookies -> no witness, never fabricated.
  *
  * Real-Chromium cases skip (with the launch error) only when this node has no Playwright Chromium; `$0`, loopback only.
@@ -49,11 +50,19 @@ const SESSION = 'sess-b-7f3a9c'
 const VICTIM_EMAIL = 'victim-b@tenant-b.test'
 
 type CorsTwin = 'reflect_credentials' | 'null_origin' | 'strict'
+/** How the app treats every later request: as its twin says, or not with a whole answer. */
+type Delivery = 'answers' | 'hangs_up' | 'breaks_body_off' | 'redirects'
 
 /** Loopback `/api/me`: the session cookie reads the victim profile; anonymous reads get a decisive 401. */
-async function startTarget(
-  twin: CorsTwin,
-): Promise<{ origin: string; close: () => Promise<void> }> {
+async function startTarget(twin: CorsTwin): Promise<{
+  origin: string
+  /** From now on every request is treated so; `received` counts them. */
+  later: (delivery: Delivery) => void
+  received: () => number
+  close: () => Promise<void>
+}> {
+  let delivery: Delivery = 'answers'
+  let received = 0
   const server = http.createServer((req, res) => {
     const headers: Record<string, string> = { 'content-type': 'application/json' }
     if (twin === 'reflect_credentials' && req.headers.origin) {
@@ -63,6 +72,15 @@ async function startTarget(
     if (twin === 'null_origin' && req.headers.origin === 'null') {
       headers['access-control-allow-origin'] = 'null'
       headers['access-control-allow-credentials'] = 'true'
+    }
+    received += 1
+    if (delivery === 'hangs_up') return void req.socket.destroy()
+    if (delivery === 'redirects')
+      return void res.writeHead(302, { ...headers, location: '/api/you' }).end()
+    if (delivery === 'breaks_body_off') {
+      res.writeHead(200, { ...headers, 'content-length': '4096' })
+      // The socket closes once the headers and the first bytes are out.
+      return void res.write('{"email":', () => req.socket.end())
     }
     const authed = (req.headers.cookie ?? '').split(/;\s*/).includes(`sid=${SESSION}`)
     res.writeHead(authed ? 200 : 401, headers)
@@ -77,6 +95,11 @@ async function startTarget(
   return {
     // `localhost` is a potentially trustworthy origin, so Chromium delivers its `Secure` cookies over plain HTTP.
     origin: `http://localhost:${port}`,
+    later: next => {
+      delivery = next
+      received = 0
+    },
+    received: () => received,
     close: () =>
       new Promise<void>(resolve => {
         server.closeAllConnections()
@@ -317,6 +340,173 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
   })
 })
 
+describe('a cross-site read without the whole answer of the app (real Chromium)', () => {
+  const targets: Array<{ close: () => Promise<void> }> = []
+  after(() => Promise.all(targets.map(t => t.close())))
+
+  const NOT_ABOUT_THE_APP =
+    "; this says nothing about the app's cross-site policy, and the round can be run again; "
+
+  /** The app allows the read while the arms are recorded; `change` is what happens before Chromium reads. */
+  async function settleAfter(
+    change: (target: Awaited<ReturnType<typeof startTarget>>) => unknown,
+    from = CANARY,
+  ) {
+    const target = await startTarget(from === 'null' ? 'null_origin' : 'reflect_credentials')
+    targets.push(target)
+    const arms = await recordArms(target.origin, from)
+    await change(target)
+    const counters: string[] = []
+    const outcomes: Awaited<ReturnType<ReturnType<typeof readerFor>>>[] = []
+    const read = readerFor(custodyWith(sessionCookie('None')))
+    const port: ProveCorsReadPort = {
+      kind: 'bound',
+      read: async (persona, tgt) => {
+        const outcome = await read(persona, tgt)
+        outcomes.push(outcome)
+        return outcome
+      },
+    }
+    const settled = await settleCorsRead(hostWith(port, counters), round(), arms)
+    assert.equal(outcomes.length, 1, 'one read per round')
+    assert.equal(settled.verdict.confirmed, false)
+    assert.equal(settled.verdict.rejectedBy, 'cors_browser_witness_missing')
+    const { input } = settled
+    assert.equal(input.mode === 'cors_credentialed_read' && input.browserExecWitness, null)
+    return { outcome: outcomes[0]!, counters, witnessGap: settled.witnessGap, target }
+  }
+  const UNANSWERED = ['coding_prove.cors_browser_witness.cors_browser_target_unanswered']
+
+  for (const from of [CANARY, 'null']) {
+    const reader = from === 'null' ? 'a sandboxed frame' : 'the canary page'
+    test(`${reader}: the app closes the connection without an answer`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const { outcome, counters, witnessGap, target } = await settleAfter(
+        app => app.later('hangs_up'),
+        from,
+      )
+      assert.ok(target.received() > 0, 'the read reached the app')
+      assert.deepEqual(outcome, {
+        kind: 'unanswered',
+        cause: { kind: 'own_proxy', why: 'connection_reset' },
+        seededCookies: 1,
+        attachedCookies: 1,
+      })
+      assert.deepEqual(counters, UNANSWERED)
+      assert.equal(
+        witnessGap,
+        'host browser witness: cors_browser_target_unanswered ' +
+          "(Kovo's own proxy got no whole answer from the app: connection_reset" +
+          `${NOT_ABOUT_THE_APP}1 cookie(s) seeded, 1 attached by Chromium)`,
+      )
+    })
+
+    test(`${reader}: the body breaks off after headers that allow the read`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const { outcome, counters, witnessGap } = await settleAfter(
+        app => app.later('breaks_body_off'),
+        from,
+      )
+      assert.deepEqual(outcome, {
+        kind: 'unanswered',
+        cause: { kind: 'body_cut', status: 200 },
+        seededCookies: 1,
+        attachedCookies: 1,
+      })
+      assert.deepEqual(counters, UNANSWERED)
+      assert.equal(
+        witnessGap,
+        'host browser witness: cors_browser_target_unanswered ' +
+          '(the app sent status 200 and its headers, then the body broke off' +
+          `${NOT_ABOUT_THE_APP}1 cookie(s) seeded, 1 attached by Chromium)`,
+      )
+    })
+
+    test(`${reader}: an answer that redirects is refused by Chromium`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const { outcome, counters } = await settleAfter(app => app.later('redirects'), from)
+      assert.equal(outcome.kind, 'blocked', JSON.stringify(outcome))
+      assert.deepEqual(counters, [
+        'coding_prove.cors_browser_witness.cors_browser_read_blocked',
+      ])
+    })
+  }
+
+  test("the app's port is closed: the 502 is our proxy's, not the app's", async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { outcome, counters } = await settleAfter(app => app.close())
+    assert.deepEqual(outcome, {
+      kind: 'unanswered',
+      cause: { kind: 'own_proxy', why: 'connection_refused' },
+      seededCookies: 1,
+      attachedCookies: 1,
+    })
+    assert.deepEqual(counters, UNANSWERED)
+  })
+
+  test('an https app whose tunnel cannot be dialed leaves no answer at all', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const target = await startTarget('strict')
+    await target.close()
+    const outcome = await readerFor(custodyWith(sessionCookie('None')))(PERSONA, {
+      canaryOrigin: CANARY,
+      from: 'canary',
+      targetUrl: `${target.origin.replace('http:', 'https:')}/api/me`,
+      method: 'GET',
+      universe: CANONICAL_LOGIN,
+      cookieSource: BASELINE,
+      signal: AbortSignal.timeout(15_000),
+    })
+    const errorText = 'net::ERR_TUNNEL_CONNECTION_FAILED'
+    assert.deepEqual(outcome, {
+      kind: 'unanswered',
+      cause: { kind: 'no_answer', chromium: { kind: 'load_error', errorText } },
+      seededCookies: 1,
+      attachedCookies: null,
+    })
+  })
+})
+
+describe('an account without a cookie to send', () => {
+  const targets: Array<{ close: () => Promise<void> }> = []
+  after(() => Promise.all(targets.map(t => t.close())))
+
+  const unsendable: PersonaCookieRecord = { ...sessionCookie('None'), secure: false }
+  const CASES = [
+    { name: 'no cookie at all', cookie: null, reason: 'cors_probe_persona_no_browser_cookies' },
+    {
+      name: 'only a cookie no browser would take',
+      cookie: unsendable,
+      reason: 'cross_site_no_seedable_cookies: sid(samesite_none_without_secure)',
+    },
+  ]
+  for (const { name, cookie, reason } of CASES) {
+    test(`${name}: the gap is about the account, not about our browser`, async () => {
+      const target = await startTarget('reflect_credentials')
+      targets.push(target)
+      const arms = await recordArms(target.origin)
+      const counters: string[] = []
+      const read = readerFor(custodyWith(cookie), async () => assert.fail('nothing is launched'))
+      const { verdict, witnessGap, input } = await settleCorsRead(
+        hostWith({ kind: 'bound', read }, counters),
+        round(),
+        arms,
+      )
+      assert.equal(verdict.confirmed, false)
+      assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing')
+      assert.equal(input.mode === 'cors_credentialed_read' && input.browserExecWitness, null)
+      assert.deepEqual(counters, [
+        'coding_prove.cors_browser_witness.cors_browser_account_has_no_cookie',
+      ])
+      assert.equal(
+        witnessGap,
+        `host browser witness: cors_browser_account_has_no_cookie (${reason}; ` +
+          'this account signs in without a cookie that a browser would send by itself)',
+      )
+    })
+  }
+})
+
 describe('header_contract CORS browser witness: no runtime fails closed', () => {
   const targets: Array<{ close: () => Promise<void> }> = []
   after(() => Promise.all(targets.map(t => t.close())))
@@ -369,7 +559,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
       signal: AbortSignal.timeout(5_000),
     })
     assert.deepEqual(cookieless, {
-      kind: 'unavailable',
+      kind: 'no_cookie',
       reason: 'cors_probe_persona_no_browser_cookies',
     })
     const sameOrigin = await readerFor(custodyWith(sessionCookie('None')))(PERSONA, {
