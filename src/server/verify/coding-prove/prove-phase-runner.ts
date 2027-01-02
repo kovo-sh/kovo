@@ -168,6 +168,13 @@ const PROBE_NOT_FIRST =
   "const csrf = await kovo.setup(async () => (await (await user.fetch('/csrf')).json()).token); " +
   "await kovo.probe(() => user.fetch('/items', { method: 'POST', headers: { 'x-csrf-token': csrf }, json: {} }))"
 
+/** One cross-site arm beside a same-site one: the twin visit, as `kovo.d.ts` types it. */
+const CROSS_SITE_BOTH_BLOCKS =
+  ': use kovo.crossSite in both blocks or in neither, e.g. const visit = (user: KovoUser) => ' +
+  "kovo.crossSite.submitForm(user, { action: '/items', fields: { name: 'x' } }); " +
+  "const observe = () => owner.fetch('/items'); " +
+  'await kovo.control(() => visit(kovo.users.anon), { observe }); await kovo.probe(() => visit(owner), { observe })'
+
 /** Run `before? > probe > after?`. A cross-site probe is recorded with its window (`recordCrossSiteDiffInput`). */
 export async function runProbePhase<R extends PhaseRun>(
   spine: PhaseSpine<R>,
@@ -192,7 +199,7 @@ export async function runProbePhase<R extends PhaseRun>(
   })
   if (ran.crossSitePages.length > 0) {
     if (control.kind === 'exchange')
-      throw spine.misuse('probe used kovo.crossSite() but control did not')
+      throw spine.misuse(`probe used kovo.crossSite but control did not${CROSS_SITE_BOTH_BLOCKS}`)
     const after = await readbackOf(spine, 'afterRead', afterReadbackOf(readbacks))
     return {
       kind: 'cross_site',
@@ -203,7 +210,7 @@ export async function runProbePhase<R extends PhaseRun>(
     }
   }
   if (control.kind === 'cross_site')
-    throw spine.misuse('control used kovo.crossSite() but probe did not')
+    throw spine.misuse(`control used kovo.crossSite but probe did not${CROSS_SITE_BOTH_BLOCKS}`)
   const exchange = spine.attribute('probe', ran)
   // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
   const claimable = ran.recorded.filter(
