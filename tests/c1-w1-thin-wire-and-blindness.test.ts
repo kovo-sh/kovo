@@ -173,7 +173,12 @@ describe('round-close host gap over the production seam', () => {
       assert.equal(lead?.kisSnapshotId, gap.id)
       const wire = thinWireEffectOf(gap.snapshot, WIRE_ONLY)
       if (twin === 'noop_200') {
-        assert.equal(wire.kind, 'source_only', 'its 200 echoes the edit, and nothing changed')
+        assert.ok(wire.kind === 'live_effect')
+        assert.equal(
+          wire.effect.kind,
+          'accepted_write',
+          'its 200 echoes the edit, and nothing changed',
+        )
         return
       }
       assert.ok(wire.kind === 'live_effect' && wire.effect.kind === 'state_delta')
@@ -297,24 +302,27 @@ describe('thin-wire effect', () => {
   test('a readback delta must hold what the probe sent, with no other writer in between', () => {
     const [b, unchanged] = [read('b', 1, OLD), read('a', 3, OLD)]
     assert.equal(kindOf([b, PATCH, read('a', 3, { ...OLD, title: 'new' })]), 'state_delta')
-    assert.equal(kindOf([b, PATCH, unchanged]), 'source_only', 'a silent no-op')
-    assert.equal(kindOf([PATCH]), 'source_only', 'no readback at all')
+    assert.equal(kindOf([b, PATCH, unchanged]), 'accepted_write', 'a silent no-op')
+    assert.equal(kindOf([PATCH]), 'accepted_write', 'no readback at all')
     // A counter that moved on its own to a number the probe sent under another name.
-    assert.equal(kindOf([b, PATCH, read('a', 3, { ...OLD, views: 5 })]), 'source_only')
+    assert.equal(kindOf([b, PATCH, read('a', 3, { ...OLD, views: 5 })]), 'accepted_write')
     assert.equal(kindOf([b, PATCH, read('a', 3, { ...OLD, n: 5 })]), 'state_delta')
     const other = { ...fact('w', 3, 'PATCH', 'owner', 200, {}, { title: 'new' }) }
-    assert.equal(kindOf([b, PATCH, other, read('a', 4, { ...OLD, title: 'new' })]), 'source_only')
+    assert.equal(
+      kindOf([b, PATCH, other, read('a', 4, { ...OLD, title: 'new' })]),
+      'accepted_write',
+    )
     const cut = {
       ...read('a', 3, { ...OLD, title: 'new' }),
       responseHeaders: { 'x-kovo-truncated': '1' },
     }
-    assert.equal(kindOf([b, PATCH, cut]), 'source_only', 'a cut read shows no state')
+    assert.equal(kindOf([b, PATCH, cut]), 'accepted_write', 'a cut read shows no state')
   })
 
   test('a deleted target turns 404; a refused or anonymous-public probe is no effect at all', () => {
     const b = read('b', 1, OLD)
     assert.equal(kindOf([b, DELETE, read('a', 3, {}, 404)]), 'state_delta')
-    assert.equal(kindOf([b, DELETE, read('a', 3, OLD)]), 'source_only')
+    assert.equal(kindOf([b, DELETE, read('a', 3, OLD)]), 'accepted_write')
     assert.equal(kindOf([{ ...DELETE, status: 403 }]), 'probe_not_served')
     const anonymous = { ...DELETE, exchangeId: 'anon', actorPersona: null, isAnonymous: true }
     assert.equal(kindOf([DELETE, anonymous]), 'anonymous_public_object')
@@ -327,8 +335,8 @@ describe('thin-wire effect', () => {
       { custody: 'window_intruded' },
       { captureIntegrity: 'truncated' },
     ] as const) {
-      assert.equal(kindOf([DELETE], sensor('db_row_mutation', over)), 'source_only')
-      assert.equal(kindOf([DELETE], sensor('db_row_noop', over)), 'source_only')
+      assert.equal(kindOf([DELETE], sensor('db_row_mutation', over)), 'accepted_write')
+      assert.equal(kindOf([DELETE], sensor('db_row_noop', over)), 'accepted_write')
     }
     // The veto also overrules a wire delta: the row did not change, whatever a cache answered.
     const delta = [read('b', 1, OLD), PATCH, read('a', 3, { ...OLD, title: 'new' })]
@@ -344,12 +352,13 @@ describe('thin-wire effect', () => {
     assert.equal(thinWireEffectOf(withPeerRefusal(sealed), WIRE_ONLY).kind, 'live_effect')
   })
 
-  test('0-row no-op decoys: source-only on the wire, vetoed by a sensor, never a Tier 2 case', () => {
+  test('0-row no-op decoys: an accepted write on the wire, never a state delta, and vetoed by a sensor', () => {
     const noops = loadG4WriteDecoys().filter(c => c.archetype === 'zero_row_noop_write')
     assert.ok(noops.length >= 4)
     for (const c of noops) {
       const snapshot = g4SnapshotOf(c)
-      assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only', c.id)
+      const bare = thinWireEffectOf(snapshot, WIRE_ONLY)
+      assert.equal(bare.kind === 'live_effect' && bare.effect.kind, 'accepted_write', c.id)
       const vetoed = thinWireEffectOf(snapshot, sensor('db_row_noop'))
       assert.equal(vetoed.kind === 'refused' && vetoed.reason, 'db_sensor_confirmed_noop', c.id)
     }
@@ -571,7 +580,7 @@ function passOver(
   return summary.then(s => ({ summary: s, recorded }))
 }
 
-test('the pass: a served-only write is never argued; a sensor-attested one settles on the same reply', async () => {
+test('the pass: an accepted write is argued as one, never as a state delta; a sensor settles which it was', async () => {
   const violation = loadG4Cases().find(c => c.id === 'notes-delete-project')!
   const snapshot = g4SnapshotOf(violation)
   const lead = leadOf(violation.id, snapshot)
@@ -581,9 +590,16 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
     argue: async () => ({ kind: 'submitted', args: conviction({ citations }) }),
   }
   const served = await passOver(repo, [lead], snapshot, attorney)
-  assert.equal(served.summary.argued, 0)
-  assert.deepEqual([served.summary.judged, served.recorded], [0, []])
-  assert.deepEqual(served.summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 })
+  assert.equal(served.summary.argued, 1)
+  assert.deepEqual([served.summary.judged, served.recorded], [1, [lead.id]])
+  assert.deepEqual(
+    [served.summary.effects.accepted_write, served.summary.effects.state_delta],
+    [1, 0],
+  )
+  // The same reply convicts nothing once a sensor saw that no row changed.
+  const noop = await passOver(repo, [lead], snapshot, attorney, { effects: sensor('db_row_noop') })
+  assert.deepEqual([noop.summary.argued, noop.summary.judged, noop.recorded], [0, 0, []])
+  assert.equal(noop.summary.abstentions[0]?.assessment.reason, 'db_sensor_confirmed_noop')
 
   const effects = SENSOR_SAW_MUTATION
   const attested = await passOver(repo, [lead], snapshot, attorney, { effects })
@@ -595,6 +611,7 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
     credential_takeover: 0,
     minted_credential_reach: 0,
     stored_sink_execution: 0,
+    accepted_write: 0,
     admin_equals_member_identical_body: 0,
     db_row: 1,
     opaque_bytes: 0,

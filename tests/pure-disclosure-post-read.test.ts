@@ -147,6 +147,7 @@ describe('a POST with another live effect', () => {
       credential_takeover: WRITE,
       minted_credential_reach: WRITE,
       stored_sink_execution: WRITE,
+      accepted_write: WRITE,
     } as const satisfies Record<LiveEffectWitness['kind'], unknown>
     for (const kind of Object.keys(expected) as LiveEffectWitness['kind'][])
       assert.deepEqual(operationUnder(kind), expected[kind], kind)

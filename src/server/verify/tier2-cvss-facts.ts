@@ -4,6 +4,13 @@
  * (`policy-corroboration/effect-data-class.ts`). Whatever the capsule does not settle stays `unattested` or
  * uncrossed, which `deriveTier2VerifiedCvss31` scores as the lower arm.
  */
+import {
+  cvssV31BaseScore,
+  cvssV31Severity,
+  cvssV31Vector,
+  type CvssV31Components,
+  type CvssV31Impact,
+} from '../../shared/cvss-v31.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { canonicalRole } from '../core/auth/declared-role-rank.ts'
 import { reachedPersonaOf } from '../core/ports/sealed-effect-witness.ts'
@@ -112,6 +119,9 @@ function isCrossTenant(
       return isOfForeignTenant(snapshot, probe, effect.targetPersona, null)
     case 'minted_credential_reach':
       return isOfForeignTenant(snapshot, probe, reachedPersonaOf(effect.counterparty), null)
+    case 'accepted_write':
+      // No recorded state shows whose record it reached.
+      return false
     case 'stored_sink_execution':
       return storedWriterFactsOf(snapshot).crossTenant
     default:
@@ -130,7 +140,8 @@ export interface JudgedAttempt {
 }
 
 /**
- * A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`). Neither did an issued
+ * A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`), and nobody saw an accepted
+ * write change anything, so it is graded no higher. Neither did an issued
  * credential that only a read rode, unless a readback shows that the request which issued it changed something itself.
  */
 function changedNothing(
@@ -138,7 +149,7 @@ function changedNothing(
   probe: KisFact | undefined,
   effect: LiveEffectWitness,
 ): boolean {
-  if (effect.kind === 'disclosure') return true
+  if (effect.kind === 'disclosure' || effect.kind === 'accepted_write') return true
   if (effect.kind !== 'minted_credential_reach') return false
   if (effect.counterparty.kind === 'record_changed') return false
   return snapshot === null || probe === undefined || readbackDeltaOf(snapshot, probe) === null
@@ -181,8 +192,29 @@ function tier2CvssFactsOf(
   }
 }
 
+const atMostLow = (impact: CvssV31Impact): CvssV31Impact => (impact === 'H' ? 'L' : impact)
+
+/**
+ * The grade of a write that was only accepted. Some class profiles state full impact whatever the method, but nobody saw this
+ * request change, disclose or disrupt anything, so none of its three impacts is graded above low.
+ */
+function unwitnessedImpactOf(grade: Tier2VerifiedCvss31): Tier2VerifiedCvss31 {
+  const { C, I, A } = grade.components
+  const components: CvssV31Components = {
+    ...grade.components,
+    ...{ C: atMostLow(C), I: atMostLow(I), A: atMostLow(A) },
+  }
+  const score = cvssV31BaseScore(components)
+  const vector = cvssV31Vector(components)
+  return { ...grade, components, score, vector, severity: cvssV31Severity(score) }
+}
+
 /** The advisory CVSS v3.1 grade of a judged attempt; `null`: its class has no calibrated profile. */
 export function tier2CvssOf(attempt: JudgedAttempt): Tier2VerifiedCvss31 | null {
   const settled = settledClassOf(attempt.vulnClass)
-  return settled === null ? null : deriveTier2VerifiedCvss31(tier2CvssFactsOf(attempt, settled))
+  if (settled === null) return null
+  const grade = deriveTier2VerifiedCvss31(tier2CvssFactsOf(attempt, settled))
+  return grade !== null && attempt.effect.kind === 'accepted_write'
+    ? unwitnessedImpactOf(grade)
+    : grade
 }

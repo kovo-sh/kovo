@@ -71,6 +71,8 @@ export function withProvenFlip(
 /** What the wire alone settles of `s`, and `+shown` when its reviewer is shown an earlier grant beside it. */
 export function settledBesideGrants(s: KernelInputSnapshotV1): string {
   const settled = thinWireEffectOf(s, WIRE_ONLY)
-  const kind = settled.kind === 'refused' ? settled.reason : settled.kind
+  const isAccepted = settled.kind === 'live_effect' && settled.effect.kind === 'accepted_write'
+  const live = isAccepted ? 'accepted_write' : settled.kind
+  const kind = settled.kind === 'refused' ? settled.reason : live
   return grantReadingOf(s).shown === null ? kind : `${kind}+shown`
 }
