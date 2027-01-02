@@ -139,7 +139,7 @@ describe('FP-18: a write that is not held in every later read', () => {
     reads(then(WRITE, sent('/api/revisions/rev_5d80ce/restore'), late), 'qualified', 'a revision')
     const denied = sent(`${at}/restore`, { status: 403, body: '{"error":"forbidden"}' })
     reads(then(WRITE, denied, late), UNCHANGED, 'FP: a refused restore')
-    const again = { ...exOf(WRITE, 'hop2_prb'), id: 'again', arm: 'cleanup' }
+    const again: Ex = { ...exOf(WRITE, 'hop2_prb'), id: 'again', arm: 'cleanup' }
     reads(then(WRITE, again, late), UNCHANGED, "FP: the terminal's own value sent again")
   })
 
