@@ -418,10 +418,10 @@ instead. A host that stays blocked even then has a private address, or is a vend
   Kovo has saved it, it waits in a file in `~/.kovo` that only the user can read (encrypted on Windows), then that file
   is deleted. A newer key replaces it; "later", a reset and an uninstall delete it.
 - Kovo looks for a key that is there already, in this order: `OPENROUTER_API_KEY` in its own environment (on Windows also
-  in the user's environment variables), the key Kovo's server has already, then the one OpenCode saved. A key that setup did
-  not put into the server counts only in a first setup, until the user says anything about a key. Kovo never reads a
+  in the user's environment variables), the key Kovo's server has already, then the one OpenCode saved. It never reads a
   `.env` file for this, and it shows at most the last four characters of a key. The variable was set after your agent
   started: on macOS and Linux Kovo does not see it until the agent is restarted from a new shell.
+  A key that setup did not put into the server itself counts only in a first setup, until the user says anything about a key.
 - A key that another tool saved is used only after `kovo setup --json --found-key yes`. `kovo setup --json --found-key no`
   signs in for another key instead, also after Kovo has saved the one it found. When OpenRouter refuses a found key,
   `data.message` says which one it was, and setup goes on to the next key or the sign-in. A yes is only about the key of the last

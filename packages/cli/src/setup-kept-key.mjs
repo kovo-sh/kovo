@@ -58,7 +58,7 @@ export async function keepGivenKey(ctx, home, state, flags, deps) {
   return { kind: 'kept' }
 }
 
-/** @typedef {import('./model-in-use.mjs').SavedModel} SavedModel */
+/** @typedef {import('./model-in-use.mjs').SavedModel} SavedModel @typedef {import('./model-in-use.mjs').ModelPorts} ModelPorts */
 
 /** Kovo goes over to `next` as it is: the limit of region it does not keep. @param {readonly SavedModel[]} before without `next`, when that is new
  * @param {SavedModel} next @param {import('./setup-state.mjs').SetupState} state @param {(text: string) => void} say */
@@ -118,7 +118,7 @@ async function sayLimitOfOlder(ctx, home, state, profileId, deps, say) {
   else say('Kovo could not check in which region the new AI model may run: see its settings in the dashboard.')
 }
 
-/** The models of the server, and those setup can go on with. @param {any} ctx @param {string} home @param {import('./model-in-use.mjs').ModelPorts} deps */
+/** The models of the server, and those setup can go on with. @param {any} ctx @param {string} home @param {ModelPorts} deps */
 async function usableModels(ctx, home, deps) {
   // One at an address the user named in the dashboard is not setup's to judge.
   const lost = await lostKeysOfAll(ctx, home, deps)
@@ -133,17 +133,13 @@ const recordOf = model => ({
 })
 
 /**
- * The key step's outcome when the server has a key that setup did not save: the first model in use that works goes on as it is. Null when
- * there is none, or the server does not say all of it.
- * @param {any} ctx @param {string} home @param {import('./model-in-use.mjs').ModelPorts} deps @param {(text: string) => void} say
+ * The first model in use with a key that works, for the record; null: the server has none, or does not say all of it.
+ * @param {any} ctx @param {string} home @param {ModelPorts} deps @returns {Promise<ReturnType<typeof recordOf> | null>}
  */
-const serverKeyOutcome = (ctx, home, deps, say) => orNotSaid(async () => {
+const modelInServer = (ctx, home, deps) => orNotSaid(async () => {
   const keys = await deps.listSavedKeys(ctx, localConnection(ctx, home))
   const { usable: [model] } = await usableModels(ctx, home, { ...deps, listSavedKeys: async () => keys })
-  if (!Array.isArray(keys) || model === undefined) return null
-  const details = recordOf(model)
-  say(usesKey(recordedPlace(details), `of the AI model "${model.name}", which its server has already`, details.credit))
-  return completed({ ...details, source: 'kept' })
+  return Array.isArray(keys) && model !== undefined ? recordOf(model) : null
 })
 
 /**
@@ -432,8 +428,10 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   const declines = flags['found-key'] === 'no'
   const another = declines || (Boolean(flags['model-key']) && state.steps.model_key.status === 'done')
   const chosen = state.modelProvider !== undefined
-  const asksServer = serverMayHaveKey(home, state)
-  let kept = (state.keptKey !== undefined || asksServer) && !chosen && !flags['model-key'] && !declines
+  const asksServer = state.keptKey === undefined && serverMayHaveKey(home, state)
+  const inServer = asksServer && sink === 'save' ? await modelInServer(ctx, home, deps) : null
+  const mayHave = state.keptKey !== undefined || inServer !== null || (asksServer && sink === 'stage')
+  let kept = mayHave && !chosen && !flags['model-key'] && !declines
   // Only a server with data of before can have a model there.
   const hasModels = isPassed(state.steps.model_key) || state.keptKey !== undefined
   if ((chosen || flags['model-region'] !== undefined) && hasModels && sink === 'save' && !signedIn && !another) {
@@ -466,14 +464,16 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   }
   let found = await look()
   for (; declines && 'key' in found; found = await look()) passOver(ctx, home, found.key)
-  // The server of before is asked now, or another key or a link comes first.
+  // The server has said now what it has, or another key or a link comes first.
   if (found.kind !== 'kept' || sink === 'save') endKeyUnsaid(home, ctx.now())
   if (found.kind !== 'kept' && asksServer) kept = false
   if (found.kind !== 'kept') show(modelKeySource(home, flags, found))
   for (; found.kind !== 'none'; found = await look()) {
     if (found.kind === 'kept') {
       if (sink === 'stage') return { kind: 'once_kovo_runs' }
-      const outcome = await (asksServer ? serverKeyOutcome(ctx, home, deps, say) : keptKeyOutcome(ctx, home, state, deps, say))
+      const which = `of the AI model "${inServer?.profileName}", which its server has already`
+      if (inServer !== null) say(usesKey(recordedPlace(inServer), which, null))
+      const outcome = inServer === null ? await keptKeyOutcome(ctx, home, state, deps, say) : completed({ ...inServer, source: 'kept' })
       if (outcome !== null) {
         deps.stopSignInListener(home)
         return { kind: 'outcome', outcome }
