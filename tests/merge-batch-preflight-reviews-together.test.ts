@@ -1,6 +1,6 @@
 /**
  * The kernel-review checks of one landing group run beside each other in the preflight (merge-batch-preflight.mts):
- *   - every check is under way before any answers, each on its own range and its own tree;
+ *   - every check is under way before any answers, each on its own range and its own commit, with no worktree made for it;
  *   - the first refused member in compose order is settled, and everything composed on top of it is merged and checked
  *     again without it: what those checks (or merges) said before names nothing;
  *   - no check and no worktree outlives the preflight, whichever way it ends.
@@ -9,11 +9,12 @@
 import { type TestContext, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { setImmediate as loopTurn } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { ReviewedTree } from '../scripts/lib/kernel-check-offload.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
@@ -31,8 +32,10 @@ const NAMES = ['b1', 'b2', 'b3', 'b4']
 const PASS = { kind: 'pass', ok: true, note: '' }
 
 type Row = { branch: string; status: string; sha: string; note: string; outcome: string }
-type ReviewReq = { worktree: string; base: string; branch: string; stop: AbortSignal | null }
-type Review = (r: ReviewReq) => object | Promise<object>
+type ReviewReq = ReviewedTree & { base: string; branch: string; stop: AbortSignal | null }
+/** What the preflight asks: always about a commit. */
+type CommitReq = Extract<ReviewReq, { kind: 'commit' }>
+type Review = (r: CommitReq) => object | Promise<object>
 
 /** main plus `b1`..`b4`, each adding `<name>.txt`; `files` replaces what a branch writes. */
 function scratch(t: TestContext, files: Readonly<Record<string, Record<string, string>>> = {}) {
@@ -67,8 +70,7 @@ function scratch(t: TestContext, files: Readonly<Record<string, Record<string, s
 }
 type Env = ReturnType<typeof scratch>
 
-/** The members whose file the tree at `dir` / the commit `sha` holds. */
-const inTree = (dir: string) => NAMES.filter(n => existsSync(join(dir, `${n}.txt`)))
+/** The members whose file the commit `sha` holds. */
 const inCommit = (e: Env, sha: string) => {
   const files = e.git('ls-tree', '--name-only', sha).split('\n')
   return NAMES.filter(n => files.includes(`${n}.txt`))
@@ -94,8 +96,7 @@ async function runBatch(e: Env, review: Review, now: () => number = Date.now) {
       },
       {
         gate: async () => ({ ok: true }),
-        kernelReview: (r: ReviewReq) =>
-          basename(r.worktree).startsWith('kovo-merge-batch-pre-') ? review(r) : PASS,
+        kernelReview: (r: ReviewReq) => (r.kind === 'commit' ? review(r) : PASS),
         landingChecks: async () => ({ ok: true, reason: '' }),
         skipSync: true,
         now,
@@ -116,7 +117,7 @@ function assertNoWorktreeLeft(e: Env) {
 const statuses = (rows: Record<string, Row>) => NAMES.map(n => rows[n]?.status)
 
 /** A check that ends only when it is stopped. */
-const untilStopped = (r: ReviewReq) =>
+const untilStopped = (r: CommitReq) =>
   new Promise<object>((_, rej) => {
     assert.ok(r.stop, 'a check beside others can be stopped')
     r.stop.addEventListener('abort', () => rej(r.stop?.reason), { once: true })
@@ -134,9 +135,8 @@ test('all four checks are under way before one answers, each on its own range an
     async r => {
       if (++started === NAMES.length) allStarted.resolve()
       await release.promise // every later merge is done by now
-      const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: r.worktree, encoding: 'utf8' })
-      const tree = inTree(r.worktree)
-      seen.push({ branch: r.branch, base: r.base, head: head.stdout.trim(), tree })
+      const tree = inCommit(e, r.commit)
+      seen.push({ branch: r.branch, base: r.base, head: r.commit, tree })
       return PASS
     },
     () => clock,
@@ -157,6 +157,24 @@ test('all four checks are under way before one answers, each on its own range an
     if (i > 0) assert.equal(of(n).base, of(NAMES[i - 1]!).head, `${n} starts where the last ended`)
   }
   assert.match(stderr, /\bpreflight_review:6\.0\b/, 'the wall time of the wait, not the sum')
+  assertNoWorktreeLeft(e)
+})
+
+test('a group of four makes no worktree besides the one it merges in', async t => {
+  const e = scratch(t)
+  const during: string[][] = []
+  const { rows } = await runBatch(e, async r => {
+    await loopTurn()
+    during.push(readdirSync(e.tmp))
+    assert.equal(e.git('rev-parse', `${r.commit}^{commit}`), r.commit, 'an exact commit')
+    return PASS
+  })
+  assert.deepEqual(statuses(rows), ['MERGED', 'MERGED', 'MERGED', 'MERGED'])
+  assert.equal(during.length, NAMES.length)
+  for (const dirs of during) {
+    assert.equal(dirs.length, 1, dirs.join())
+    assert.match(dirs[0]!, /^kovo-merge-batch-pre-/)
+  }
   assertNoWorktreeLeft(e)
 })
 

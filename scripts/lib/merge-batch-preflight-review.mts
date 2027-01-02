@@ -6,71 +6,24 @@
  * the siblings may still fail their gate and never land. A member reviewed directly on `startBase` (the first one, or
  * any member once every earlier sibling was reset away) needs no re-check: its refusal is already solo.
  */
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { preflightReviewStatus } from './merge-batch-gate-exit.mts'
 import { git } from './merge-batch-git.mts'
 import { preflightMergeStep } from './merge-batch-git-verdict.mts'
 import type { KernelReview } from './merge-batch-run-state.mts'
-import { closeTempWorktree } from './merge-infra-temp-worktree.mts'
 import {
   assertNever,
-  childVerdict,
-  foldInfraVerdict,
   type InfraFault,
   type KernelReviewResult,
   reviewOutcome,
 } from './merge-infra-verdict.mts'
 import { resolveManifestConflictInChild } from './merge-train-compose-child.mts'
 import type { TrainKernelReview } from './merge-train-kernel-review.mts'
-import { runTrainChild, stderrLine } from './merge-train-kernel-review-child.mts'
 
 type Member = { readonly name: string; readonly sha: string }
 
-/** The tree a check reads: a worktree nothing moves while it runs, or (`OWN_TREE`) one made for it at its commit. */
-type CheckTree = { readonly kind: 'shared'; readonly worktree: string } | { readonly kind: 'own' }
-export const OWN_TREE = { kind: 'own' } as const satisfies CheckTree
-
-/** `git worktree ...` of a whole checkout takes seconds: in a child, so the consumer's event loop keeps answering. */
-async function worktreeGit(repo: string, args: readonly string[]): Promise<string | null> {
-  const end = await runTrainChild({
-    argv: ['git', 'worktree', ...args],
-    cwd: repo,
-    env: process.env,
-    say: stderrLine,
-    stop: null,
-  })
-  return foldInfraVerdict(
-    childVerdict(end.exit, `git worktree ${args[0]}`, code => code),
-    {
-      conclusive: code => (code === 0 ? null : `exit ${code}: ${end.tail}`),
-      inconclusive: (_fault, detail) => `${detail}: ${end.tail}`,
-    },
-  )
-}
-
-async function removeTree(repo: string, wt: string): Promise<void> {
-  try {
-    const failed = await worktreeGit(repo, ['remove', '--force', wt])
-    if (failed !== null || existsSync(wt)) closeTempWorktree(repo, wt, ensureKovoTmpEnv())
-  } catch (err) {
-    stderrLine(`merge-batch: warning: preflight worktree ${wt} not removed: ${String(err)}`)
-  }
-}
-
-async function addTree(repo: string, commit: string): Promise<string> {
-  const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-pre-check-'))
-  rmSync(wt, { recursive: true, force: true })
-  const failed = await worktreeGit(repo, ['add', '--quiet', '--detach', wt, commit])
-  if (failed === null) return wt
-  await removeTree(repo, wt)
-  throw new Error(`preflight review worktree at ${commit} failed: ${failed}`)
-}
-
 /**
- * The R3-05 reviews of one composition. `start` returns once the check is under way, so the next merge can go on;
- * `end` stops every check that has not answered and returns when none runs and no tree made here is left.
+ * The R3-05 reviews of one composition, each of its member's merge commit: no check needs a worktree of its own here.
+ * `end` stops every check that has not answered and returns when none runs.
  */
 export function createPreflightChecks(o: {
   readonly repo: string
@@ -78,22 +31,18 @@ export function createPreflightChecks(o: {
 }) {
   const stop = new AbortController()
   const ended: Promise<unknown>[] = []
-  const review = async (base: string, branch: string, worktree: string) =>
-    o.kernelReview({ repo: o.repo, worktree, base, branch, stop: stop.signal })
+  const review = async (base: string, commit: string, branch: string) =>
+    o.kernelReview({ kind: 'commit', repo: o.repo, commit, base, branch, stop: stop.signal })
   return {
     /** Review `base..head`, the range `branch`'s merge made. */
-    async start(r: {
+    start(r: {
       readonly branch: string
       readonly base: string
       readonly head: string
-      readonly tree: CheckTree
-    }): Promise<{ readonly answer: Promise<TrainKernelReview> }> {
-      const own = r.tree.kind === 'own'
-      const worktree = r.tree.kind === 'own' ? await addTree(o.repo, r.head) : r.tree.worktree
-      const answer = review(r.base, r.branch, worktree)
-      const settled = Promise.allSettled([answer]) // also keeps an unread rejection from ending the process
-      ended.push(own ? settled.then(() => removeTree(o.repo, worktree)) : settled)
-      return { answer }
+    }): Promise<TrainKernelReview> {
+      const answer = review(r.base, r.head, r.branch)
+      ended.push(Promise.allSettled([answer])) // also keeps an unread rejection from ending the process
+      return answer
     },
     async end(): Promise<void> {
       stop.abort()
@@ -125,8 +74,9 @@ export async function settlePreflightViolation(o: {
   readonly env: Record<string, string | undefined>
   readonly note: string
   readonly kernelReview: (r: {
+    readonly kind: 'commit'
     readonly repo: string
-    readonly worktree: string
+    readonly commit: string
     readonly base: string
     readonly branch: string
     readonly stop: null
@@ -167,8 +117,9 @@ export async function settlePreflightViolation(o: {
     }
     const solo = reviewOutcome(
       await o.kernelReview({
+        kind: 'commit',
         repo: o.repo,
-        worktree,
+        commit: git(worktree, ['rev-parse', 'HEAD']).out,
         base: startBase,
         branch: member.name,
         stop: null,

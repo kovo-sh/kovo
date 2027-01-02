@@ -5,6 +5,7 @@
  * `RunState` is ONE mutable object: gates, landings and settles of a run overlap, so every step holds the object and
  * reads the field where it uses it. Never destructure or copy a value out of it across an `await`.
  */
+import type { ReviewedTree } from './kernel-check-offload.mts'
 import type { BuildCache } from './merge-batch-build-cache.mts'
 import type { fastForward } from './merge-batch-landing.mts'
 import type { createLandingTiming } from './merge-batch-landing-timing.mts'
@@ -97,14 +98,15 @@ export type FaultRow = (
 ) => void
 
 /** The R3-05 kernel review of one range (an injected reviewer may answer synchronously: every reader awaits it). */
-export type KernelReview = (r: {
-  readonly repo: string
-  readonly worktree: string
-  readonly base: string
-  readonly branch: string
-  /** Ends the review without a verdict (null: a solo re-check of the preflight runs to its end). */
-  readonly stop: AbortSignal | null
-}) => Promise<TrainKernelReview>
+export type KernelReview = (
+  r: ReviewedTree & {
+    readonly repo: string
+    readonly base: string
+    readonly branch: string
+    /** Ends the review without a verdict (null: a solo re-check of the preflight runs to its end). */
+    readonly stop: AbortSignal | null
+  },
+) => Promise<TrainKernelReview>
 
 export const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 

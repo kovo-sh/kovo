@@ -2,7 +2,7 @@
  * merge-batch step 1 (scripts/merge-batch.mjs): which members may gate on a base. Each is resolved to its pinned head,
  * checked for superseded content and unlanded upstreams, merged in compose order in one throwaway worktree and put
  * through its own R3-05 kernel review. The reviews of one composition run beside each other, each on its own range and
- * tree; a refused member is taken out and everything composed on top of it is merged and reviewed again. A top-up runs the same preflight for the tickets it joins to a red batch.
+ * commit; a refused member is taken out and everything composed on top of it is merged and reviewed again. A top-up runs the same preflight for the tickets it joins to a red batch.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,11 +11,7 @@ import { git } from './merge-batch-git.mts'
 import { type PreflightStep, preflightMergeStep } from './merge-batch-git-verdict.mts'
 import { leadsFirst } from './merge-batch-piggyback.mts'
 import { resolvePending } from './merge-batch-pin.mts'
-import {
-  createPreflightChecks,
-  OWN_TREE,
-  settlePreflightViolation,
-} from './merge-batch-preflight-review.mts'
+import { createPreflightChecks, settlePreflightViolation } from './merge-batch-preflight-review.mts'
 import {
   type BatchOpts,
   type FaultRow,
@@ -174,7 +170,7 @@ export function createPreflight(d: {
     const head = () => git(wt, ['rev-parse', 'HEAD']).out
     try {
       const steps: ComposedStep[] = []
-      for (const [i, member] of members.entries()) {
+      for (const member of members) {
         const pre = head()
         const pm = await preflightMergeStep({
           worktree: wt,
@@ -189,9 +185,7 @@ export function createPreflight(d: {
           continue
         }
         const tip = head()
-        // No merge follows the last member's: its check reads `wt` itself.
-        const tree = i === members.length - 1 ? { kind: 'shared' as const, worktree: wt } : OWN_TREE
-        const { answer } = await checks.start({ branch: member.name, base: pre, head: tip, tree })
+        const answer = checks.start({ branch: member.name, base: pre, head: tip })
         steps.push({ kind: 'checking', member, pre, tip, answer })
       }
       for (const [i, s] of steps.entries()) {
