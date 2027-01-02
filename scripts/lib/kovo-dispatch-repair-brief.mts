@@ -50,6 +50,7 @@ import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { carryDeliverableCheck } from './deliverable-check-carry.mts'
 import { RAW_FACTS_SCOPE_DIRS, withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import { repairDeliverableCheck } from './repair-deliverable-check.mts'
+import { TEST_TOO_SLOW } from './pre-enqueue-slow-tests.mts'
 import { shellQuote } from './shell-quote.mts'
 
 const require = createRequire(import.meta.url)
@@ -133,6 +134,12 @@ export function buildRepairPrompt({
           '```',
           `node --test ${failedTests.map(shellQuote).join(' ')}`,
           '```',
+          ...(phaseTails.includes(TEST_TOO_SLOW)
+            ? [
+                `A file on a \`${TEST_TOO_SLOW}\` line may pass already: it needs too much processor time. Make it faster or split it,`,
+                'without dropping a case.',
+              ]
+            : []),
           '',
         ]
       : []),

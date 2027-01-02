@@ -474,7 +474,9 @@ const IS_CI = process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true'
 const CI_TIMEOUT_SCALE = IS_CI ? 2 : 1
 // A backend file is stopped after this much wall time, less the time it waited for a core (lib/fast-test-stuck-watch.mts),
 // so a loaded host does not use up its limit; its cases have no timeout of the runner's own.
-const FILE_STUCK_MS = 55_000 * CI_TIMEOUT_SCALE
+// The pre-queue check refuses a changed file that needs more processor time than this (lib/pre-enqueue-test-cpu.mts).
+const FILE_LIMIT_MS = 55_000
+const FILE_STUCK_MS = FILE_LIMIT_MS * CI_TIMEOUT_SCALE
 // UI suites drive real Chromium (20-80s per file), and keep a plain wall clock: a case timeout and the wall stop.
 const UI_TEST_TIMEOUT_MS = 180_000 * CI_TIMEOUT_SCALE
 const FILE_WALL_MS = 600_000 // the outer wall stop of every file, UI or backend
@@ -1731,12 +1733,13 @@ async function retryContendedTimeouts(failed) {
   return out.ok
 }
 // The report's row of a result. limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by
-// lib/pre-enqueue-slow-tests.mts.
+// lib/pre-enqueue-slow-tests.mts. cpuLimitMs (null: a browser suite): read by lib/pre-enqueue-test-cpu.mts.
 const fileRowOf = r => ({
   file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
   skippedNames: r.skippedNames ?? null,
   mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
+  cpuLimitMs: isUiTierFile(r.file) ? null : FILE_LIMIT_MS,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
 })
 const writeMarker = jsonOut ? line => writeFdAllSync(2, `${line}\n`) : line => console.log(line)
