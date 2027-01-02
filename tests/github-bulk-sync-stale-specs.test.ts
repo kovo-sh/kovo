@@ -243,3 +243,40 @@ test('a sync that stops before the walk completes deletes nothing', async t => {
   await assert.rejects(fx.single(), RepoFileLimitExceededError)
   assert.deepEqual(fx.names(), ['acme/app-a:gone.yaml'])
 })
+
+for (const mode of ['bulk', 'single'] as const) {
+  test(`${mode} sync keeps the last good spec when openapi.json grows past the default size limit`, async t => {
+    const fx = syncFixture(t)
+    const openapi = (kib: number) =>
+      JSON.stringify({
+        openapi: '3.1.0',
+        info: { title: 'x'.repeat(kib * 1024), version: '1.0.0' },
+        paths: { '/items': { get: { responses: { 200: { description: 'ok' } } } } },
+      })
+    const stored = () => {
+      const specs = fx.store.listProjectSpecs(fx.project.id)
+      assert.deepEqual(
+        specs.map(s => s.name),
+        ['acme/app-a:openapi.json'],
+      )
+      return fx.store.getProjectSpec(fx.project.id, specs[0]!.id).content
+    }
+    fx.commit('openapi.json', openapi(400))
+    await fx[mode]()
+    const before = stored()
+    assert.ok(JSON.parse(before).paths['/items'])
+
+    // Between the 512 KiB default and the 1 MiB read guard.
+    fx.commit('openapi.json', openapi(700))
+    const result = await fx[mode]()
+    const after = stored()
+    assert.doesNotThrow(() => JSON.parse(after), `stored spec (${after.length} chars) still parses`)
+    assert.ok(after === before, 'the last good spec is kept')
+    assert.equal(result.specsImported, 0)
+    assert.ok(
+      result.warnings.includes(
+        'Kept stored spec acme/app-a:openapi.json: the file is still in the repo but is too large to read.',
+      ),
+    )
+  })
+}
