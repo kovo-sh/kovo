@@ -76,8 +76,6 @@ import {
   type RequestWireBody,
 } from '../support/typed-outcome.ts'
 import { statusRefusesWrite } from '../../protocol/wire-outcome.ts'
-import { servesStaticMedia } from '../support/tenancy-static-media.ts'
-import { isIdSegment } from '../support/id-segment.ts'
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
@@ -423,23 +421,11 @@ const isRecordSource = (ex: FactExchange, roots: readonly unknown[], oversizedJs
   oversizedJson ||
   mediaTypeOf(ex).includes('json') ||
   mediaTypeOf(ex) === 'text/event-stream' // C91 SG-6: SSE `data:` lines are records
-/**
- * FP-14: any other document (HTML, CSV, XML, text) may name an object too; a stylesheet, script, font or media asset may
- * not (XML such as SVG is a document).
- */
-const isDocument = (ex: FactExchange): boolean =>
-  !servesStaticMedia(ex) || mediaTypeOf(ex).endsWith('+xml')
-/**
- * A document has no id fields, so only a token that cannot be a count, a word or a short code (`1`, `100`, `welcome`,
- * `h1`, `v1`) names an object there: an id segment with a letter beside its digit, five characters or more.
- */
-const namesObjectInDocument = (token: string): boolean =>
-  token.length >= 5 && isIdSegment(token) && token.toLowerCase() !== token.toUpperCase()
 const mediaTypeOf = (ex: FactExchange): string =>
   (ex.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase()
 const BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
-// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / `isRecordSource` response bodies, `namesObjectInDocument` tokens of an `isDocument` body, link/disposition headers, path/query tokens, of any length. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) or a cut capture hid records, so it counts as linked; the unread rest of a document names nothing.
+// C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request / `isRecordSource` response bodies, link/disposition headers, path/query tokens, of any length. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) or a cut capture hid records, so it counts as linked.
 function publicVetoObjectIds(
   ex: FactExchange,
   roots: readonly unknown[],
@@ -451,11 +437,11 @@ function publicVetoObjectIds(
     records && (carriesBrokerCutMark(ex.responseHeaders) || ex.responseBinary?.truncated === true)
   // No length bound: a long id links exactly, and a long token (a JWT, a data URI) names only itself.
   const addId = (val: string): void => addObjectId(ids, val, Infinity)
-  const addText = (val: string, nested: boolean, link = addId): void => {
+  const addText = (val: string, nested: boolean): void => {
     for (const s of new Set([val, canonicalizeReflectionText(val).text]))
       for (const t of new Set([s, ...VETO_TOKEN_SPLITS.flatMap(re => s.split(re))])) {
-        for (const u of [t, t.slice(t.indexOf('=') + 1)]) link(u)
-        if (!nested && t !== s) addText(t, true, link)
+        for (const u of [t, t.slice(t.indexOf('=') + 1)]) addId(u)
+        if (!nested && t !== s) addText(t, true)
       }
   }
   const add = (v: string | number | boolean): void =>
@@ -474,8 +460,6 @@ function publicVetoObjectIds(
   for (const v of [...raw, rh['content-location'], rh.location, rh['content-disposition']])
     if (v) add(v)
   for (const t of sse?.texts ?? []) add(t)
-  if (!records && isDocument(ex) && ex.responseBody)
-    addText(ex.responseBody, false, t => namesObjectInDocument(t) && addId(t))
   const visit = leafVisitor(add, { onEntry: k => (add(k), 'descend') })
   if (rawCut || sse?.linksTruncated === true) linksTruncated = true
   for (const root of roots)

@@ -368,15 +368,13 @@ describe('G5 / M5: public veto links any scalar leaf', () => {
     assert.equal(bigGraph.exchangesById.get('big_feed')?.objectIds.includes('item_a2'), false)
     assert.equal(vetoesTarget([probe, big('item_a2')]), true)
     assert.equal(vetoesTarget([probe, big('item_b9')]), false)
-    // FP-14: a public HTML page that names the target is a public sighting of it too.
-    const htmlPage = (id: string) =>
-      ex('html_page', 2, {
-        pathAndQuery: '/public/about',
-        responseHeaders: { 'content-type': 'text/html' },
-        body: `<html><body><p>${id}</p></body></html>`,
-      })
-    assert.equal(vetoesTarget([probe, htmlPage('item_a2')]), true)
-    assert.equal(vetoesTarget([probe, htmlPage('item_b9')]), false)
+    // Non-JSON HTML page text still stays excluded from raw responseBody tokenization.
+    const htmlPage = ex('html_page', 2, {
+      pathAndQuery: '/public/about',
+      responseHeaders: { 'content-type': 'text/html' },
+      body: '<html><body><p>item_a2</p></body></html>',
+    })
+    assert.equal(vetoesTarget([probe, htmlPage]), false)
   })
   // pmr-9ad678c6f5ce: a JSON-family 2xx body over MAX_WIRE_BODY_CHARS (1 MiB) is never tokenized, so its unseen ids
   // must count as linked (fail closed) instead of silently dropping the veto link.
@@ -403,7 +401,7 @@ describe('G5 / M5: public veto links any scalar leaf', () => {
     assert.equal(vetoesTarget([probe, oversizedJson('item_a2')]), true)
     // Accepted FN (fail closed): an unread id cannot be told apart from the target, so any target id vetoes.
     assert.equal(vetoesTarget([probe, oversizedJson('item_b9')]), true)
-    // Clean twin: under the cap the raw body is tokenized and links exactly.
+    // Clean twins: under the cap the raw body is tokenized and links exactly; a non-JSON page is never a link source.
     const under = buildEvidenceFactGraph({
       exchanges: [
         probe,
@@ -417,11 +415,8 @@ describe('G5 / M5: public veto links any scalar leaf', () => {
         v => v.exchangeId === 'huge_feed',
       )?.linksTruncated,
       false,
-      'FP-14: a document is read whole, so it names only what it holds',
     )
-    assert.equal(vetoesTarget([probe, html]), true)
-    const otherHtml = over('item_b9', 'text/html', `<p>${pad}</p><p>ID</p>`)
-    assert.equal(vetoesTarget([probe, otherHtml]), false)
+    assert.equal(vetoesTarget([probe, html]), false)
   })
   test('over-1-MiB XSSI JSON, deep Flight decodedJson, and deep tRPC args set linksTruncated (with clean twins)', () => {
     const pad = 'x'.repeat(1_050_000)

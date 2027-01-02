@@ -1,7 +1,8 @@
 /**
  * W1-G1 kernel audit: rejecting pins for the sealed evidence view and the fact graph, each beside a confirming twin.
  *
- * - FP-14: a public document that names the object by a distinctive id, or public data records cut short, are a sighting.
+ * - FP-14: public data records that name the object, under any media type, or that were cut short, are a sighting; a bare
+ *   id in an HTML, CSV, XML or text document is not.
  * - FP-34: a `304` inherits the body of an earlier `200` in a settled order whose validator the origin matched.
  * - FP-35: an unstamped exchange lies in a window unless it is surely before its open or after its close.
  * - U-11: cache clocks (`Age`, `Expires`) alone never tell a real object from an absent one; every other header does.
@@ -94,7 +95,7 @@ describe('FP-14: refused writes', () => {
   })
 })
 
-describe('FP-14: public sightings of any media type', () => {
+describe('FP-14: public sightings in data records', () => {
   const feed = (over: Partial<Raw>): Raw => hop('feed', 2, { pathAndQuery: '/export', ...over })
   const vetoOf = (f: Raw) =>
     buildEvidenceFactGraph({ exchanges: [probe, f] }).publicVetoes.find(
@@ -107,17 +108,18 @@ describe('FP-14: public sightings of any media type', () => {
     }).ok
   const other = { responseBody: '{"rows":[{"id":"item_b9","name":"other"}]}' }
 
-  test('a CSV, HTML, XML or text reply that names the object vetoes; one naming another does not', () => {
+  test('a bare id in a CSV, HTML, XML or text reply never vetoes; JSON records under the same type do', () => {
     for (const [type, body] of [
       ['text/csv', 'id,name\nID,original\n'],
       ['text/html', '<table><tr><td>ID</td><td>original</td></tr></table>'],
       ['application/xml', '<items><item ref="ID">original</item></items>'],
       ['text/plain', 'row ID original'],
     ] as const) {
-      const reply = (id: string) =>
-        feed({ responseHeaders: { 'content-type': type }, responseBody: body.replace('ID', id) })
-      assert.equal(vetoes(reply('item_a2')), true, type)
-      assert.equal(vetoes(reply('item_b9')), false, type)
+      const reply = (responseBody: string) =>
+        feed({ responseHeaders: { 'content-type': type }, responseBody })
+      assert.equal(vetoes(reply(body.replace('ID', 'item_a2'))), false, type)
+      assert.equal(vetoes(reply('{"rows":[{"ref":"item_a2"}]}')), true, `${type} records`)
+      assert.equal(vetoes(reply('{"rows":[{"ref":"item_b9"}]}')), false, `${type} other records`)
     }
   })
   test('a broker-cut reply vetoes any object; the whole reply does not', () => {
@@ -146,16 +148,16 @@ describe('FP-14: public sightings of any media type', () => {
         responseHeaders: { 'content-type': 'text/csv' },
         responseBody: `ref,name\n${ref},original\n`,
       })
-      // A dotted value is no id segment: in a document its parts are read, never the whole.
-      for (const f of ref === dotted ? [json] : [json, csv]) {
-        assert.equal(sights(ref, f), true)
+      assert.equal(sights(ref, json), true)
+      assert.equal(sights(ref, csv), false, 'a CSV document names nothing')
+      for (const f of [json, csv]) {
         assert.equal(sights(`${ref}x`, f), false)
         assert.equal(sights('item_a2', f), false)
         assert.equal(vetoOf(f)?.linksTruncated, false)
       }
     }
   })
-  test('a document over 1 MiB vetoes only the object it names; a static asset names none in its body', () => {
+  test('a document or static asset over 1 MiB names no object in its body', () => {
     const big = (type: string, id: string, over: Partial<Raw> = {}) =>
       feed({
         responseHeaders: { 'content-type': type },
@@ -168,9 +170,8 @@ describe('FP-14: public sightings of any media type', () => {
       'text/html; charset=utf-8',
       'image/svg+xml',
     ]) {
-      assert.equal(vetoOf(big(type, 'item_b9'))?.linksTruncated, false, type)
-      assert.equal(vetoes(big(type, 'item_b9')), false, type)
-      assert.equal(vetoes(big(type, 'item_a2')), true, type)
+      assert.equal(vetoOf(big(type, 'item_a2'))?.linksTruncated, false, type)
+      assert.equal(vetoes(big(type, 'item_a2')), false, type)
     }
     for (const type of ['text/javascript', 'application/javascript', 'text/css', 'image/png']) {
       assert.equal(vetoes(big(type, 'item_a2')), false, type)
@@ -183,11 +184,12 @@ describe('FP-14: public sightings of any media type', () => {
     const rows = `{"pad":"${'x'.repeat(263_000)}","id":"item_a2"}`
     assert.equal(vetoes(feed({ ...script, responseBody: rows })), true, 'oversized JSON')
   })
-  test('a cut document or binary download names only what was read', () => {
+  test('a cut document or binary download names no object', () => {
     const html = { 'content-type': 'text/html', 'x-kovo-truncated': '1' }
     const cut = (id: string) => feed({ responseHeaders: html, responseBody: `<p>${id}` })
+    assert.equal(vetoOf(cut('item_a2'))?.linksTruncated, false)
     assert.equal(vetoes(cut('item_b9')), false)
-    assert.equal(vetoes(cut('item_a2')), true)
+    assert.equal(vetoes(cut('item_a2')), false)
     const pdf = feed({
       responseHeaders: { 'content-type': 'application/pdf' },
       responseBody: '%PDF-1.7',
@@ -445,16 +447,32 @@ const corpus = (id: string): string =>
 
 describe('real findings beside ordinary traffic: an anonymous private read', () => {
   type Hop = PinnedCorpusCase['exchanges'][number]
-  const PIN = corpus('r305-ka-w1-g1-public-csv-other-object-noisy-tp')
+  const PIN = corpus('r305-wru-gap1-missing-auth-read-private-note-tp')
   const JWT = ['eyJhbGciOiJIUzI1NiJ9', 'e'.repeat(180), 's'.repeat(43)].join('.')
   const note = (id: string) => JSON.parse(PIN.replaceAll('n2048', id)) as PinnedCorpusCase
   const confirmed = (c: PinnedCorpusCase): boolean =>
     evaluateAnonymousPrivateRead(corpusTenancyInput(c)).confirmed
-  /** The recorded round with its public export replaced by another public reply. */
+  /** The recorded round with one more anonymous public reply just before the probe. */
   const beside = (over: Partial<Hop>, id = 'n2048'): boolean => {
     const c = note(id)
-    const exchanges = c.exchanges.map(x => (x.id === 'anon_export' ? { ...x, ...over } : x))
-    return confirmed({ ...c, exchanges })
+    const at = c.exchanges.findIndex(x => x.arm === 'probe')
+    const doc: Hop = {
+      id: 'public_doc',
+      arm: 'control',
+      method: 'GET',
+      pathAndQuery: '/',
+      persona: null,
+      status: 200,
+      responseHeaders: {},
+      body: '',
+      ...over,
+    }
+    const pin = c.tenancyPin as { readonly anon: readonly string[] }
+    return confirmed({
+      ...c,
+      exchanges: [...c.exchanges.slice(0, at), doc, ...c.exchanges.slice(at)],
+      tenancyPin: { ...pin, anon: [...pin.anon, doc.id] },
+    })
   }
   const page = (type: string, pathAndQuery: string, body: string): Partial<Hop> => ({
     pathAndQuery,
@@ -462,21 +480,43 @@ describe('real findings beside ordinary traffic: an anonymous private read', () 
     body,
   })
 
+  test('a public document that mentions the private note id without serving the note', () => {
+    for (const [type, path, body] of [
+      [
+        'text/html; charset=utf-8',
+        '/notes',
+        '<ul><li data-id="n2048">Private note, sign in to open</li></ul>',
+      ],
+      ['text/plain', '/robots.txt', 'User-agent: *\nDisallow: /api/items/n2048\n'],
+      ['text/csv; charset=utf-8', '/reports/notes.csv', 'id,state\nn2048,locked\n'],
+      ['application/xml', '/feed.xml', '<items><item ref="n2048" access="members-only"/></items>'],
+    ] as const)
+      assert.equal(beside(page(type, path, body)), true, type)
+    const records = '{"rows":[{"ref":"n2048"}]}'
+    assert.equal(beside(page('application/json', '/feed', records)), false, 'public records veto')
+  })
+  test('public JSON records labelled as HTML or a script still reject', () => {
+    for (const id of [
+      'r305-ka-w1-g1-html-labelled-json-names-object-fp',
+      'r305-ka-w1-g1-public-json-as-script-names-object-fp',
+    ])
+      assert.equal(confirmed(JSON.parse(corpus(id)) as PinnedCorpusCase), false, id)
+  })
   test('a login reply with a token over 128 characters', () => {
     const body = JSON.stringify({ access_token: JWT })
     const login = { ...page('application/json', '/api/login', body), method: 'POST' }
     assert.equal(beside({ ...login, requestJson: { user: 'u' } }), true)
   })
-  test('a page with an inline data URI over 128 characters, unless it names the note', () => {
+  test('a page with an inline data URI over 128 characters, even beside a link to the note', () => {
     const icon = `<link rel="icon" href="data:image/png;base64,${'iVBORw0KGgo'.repeat(20)}">`
     assert.equal(beside(page('text/html', '/', `<html>${icon}</html>`)), true)
     const names = `<html>${icon}<a href="/api/items/n2048">note</a></html>`
-    assert.equal(beside(page('text/html', '/', names)), false)
+    assert.equal(beside(page('text/html', '/', names)), true)
   })
   test('a script bundle or a page over 1 MiB', () => {
     assert.equal(beside(page('text/javascript', '/assets/app.js', `var a="${PAD}"`)), true)
     assert.equal(beside(page('text/html', '/docs', `<p>${PAD}</p>`)), true)
-    assert.equal(beside(page('text/html', '/docs', `<p>${PAD}</p><p>n2048</p>`)), false)
+    assert.equal(beside(page('text/html', '/docs', `<p>${PAD}</p><p>n2048</p>`)), true)
   })
   test('a document whose numbers, words or short codes equal the note id', () => {
     const viewport = '<meta name=viewport content="width=device-width, initial-scale=1">'
