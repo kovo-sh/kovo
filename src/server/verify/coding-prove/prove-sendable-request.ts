@@ -15,6 +15,8 @@ export type NotSendable =
   | { readonly kind: 'request_masked'; readonly exchangeId: string }
   /** A page's request that held the expected answer of a challenge, which the record hides. */
   | { readonly kind: 'request_answer_masked'; readonly exchangeId: string }
+  /** The broker sent it with a changed JWT (`authMutation`), which the record does not hold: a repeat would carry the real one. */
+  | { readonly kind: 'request_token_changed'; readonly exchangeId: string }
   /** No round commit recorded it, so nobody said how its text was kept. */
   | { readonly kind: 'request_not_committed'; readonly exchangeId: string }
 
@@ -33,6 +35,7 @@ export class SendableRequest {
     const { exchangeId } = ex
     const hop = hostHopOf(ex)
     if (hop === null) return err({ kind: 'request_not_committed', exchangeId })
+    if (hop.derivedJws !== null) return err({ kind: 'request_token_changed', exchangeId })
     switch (hop.keptText) {
       case 'can_be_sent':
         return ok(new SendableRequest(ex))
@@ -53,6 +56,8 @@ function notSentAnswer({ kind, exchangeId }: NotSendable): NoAnswer {
       return noAnswer(`${exchangeId} is not sent again: its credentials are masked`, kind)
     case 'request_answer_masked':
       return noAnswer(`${exchangeId} is not sent again: it held an expected answer`, kind)
+    case 'request_token_changed':
+      return noAnswer(`${exchangeId} is not sent again: its JWT was changed on the wire`, kind)
     case 'request_not_committed':
       return noAnswer(`${exchangeId} is not sent again: no round recorded it`, kind)
     default:

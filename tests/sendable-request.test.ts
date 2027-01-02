@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
+import { HostDerivedJws } from '../src/server/core/ports/host-derived-jws.ts'
 import { roundReadbackJarSessionKey } from '../src/server/broker-session-isolation.ts'
 import {
   replayDifferentialArm,
@@ -57,7 +58,13 @@ function lab() {
     onCounter: name => void counters.push(name),
     send: async (_persona, req) => {
       sent.push(req)
-      return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
+      const answer = { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
+      if (req.authMutation === undefined) return answer
+      const derivedJws = new HostDerivedJws(
+        ...([{ kind: 'authorization_bearer' }, 'h.p.changed', 'h.p.real'] as const),
+        () => assert.fail('no settlement asks for it'),
+      )
+      return { ...answer, derivedJws }
     },
   })
   const { state } = openRoundSandbox(
@@ -202,6 +209,21 @@ describe('a sign-in request', () => {
     const failed = 'coding_prove.neg_control.open_redirect.benign_twin.failed.transport'
     assert.equal(counters.filter(n => n === failed).length, 1)
     assert.equal(sent.length, 0)
+  })
+})
+
+describe('a request the broker sent with a changed JWT', () => {
+  it('is refused: a repeat would carry the real token and ask another question', async () => {
+    const at = lab()
+    const { core, state, sent } = at
+    const row = await dispatchExchange(core, state, 'alice', {
+      ...{ method: 'GET', url: '/me', headers: {}, authMutation: { kind: 'bad_sig' } },
+    })
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0]!.authMutation, { kind: 'bad_sig' })
+    sent.length = 0
+    await assertNeverSent(at, row, 'request_token_changed')
+    await assertNeverSent(at, retagRecordedExchange(row, 'probe'), 'request_token_changed')
   })
 })
 

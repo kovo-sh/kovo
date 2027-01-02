@@ -9,6 +9,7 @@ import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
 import type { ActiveJobs } from '../active-jobs.ts'
 import type { readReposMount } from '../execution-grants.ts'
 import type { ExecAdmittedJob, ExecCoordinatorTask, ExecCoreServices } from '../exec-exchange.ts'
+import type { HiddenText } from '../../core/redact/hidden-text.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SpawnTaskOptions, SupervisedTask } from '../../run-actor.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
@@ -30,10 +31,9 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
   completeWorker: (
     worker: Assignment,
     run: Run,
-    outcome: string,
+    outcome: HiddenText,
     evidenceIds: string[],
     checks?: CheckCoverage[],
-    secrets?: readonly NamedSecret[],
   ) => void
   /** Supervised per-run task spawner (`RunActor.spawn`); required so coordinator turns never detach. */
   spawnRunTask: <T = void>(

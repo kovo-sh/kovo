@@ -30,7 +30,6 @@ import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lea
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
 import type { ParamKnowledge, ParamFrontier, ProvedParam } from './param-frontier.ts'
-import type { ParamName } from '../../protocol/param-name.ts'
 import {
   accessJudgeOf,
   type AccessOpenFact,
@@ -232,22 +231,6 @@ function judgedVariantsOf(
     ...variant,
     settled: settledCoverageOf(variant, o, observedMounts, refusedPersonas),
   }))
-}
-
-/**
- * The parameters this run's `input_execution` verdicts tested on every variant of `o`: one tested on some of them alone is
- * still owed on another. `observedMounts`: those of its origin.
- */
-export function testedInputsOf(
-  o: SurfaceOperationRecord,
-  observedMounts: readonly string[],
-): readonly ParamName[] {
-  const [first = [], ...rest] = judgedVariantsOf(o, [o], observedMounts, new Set()).map(v =>
-    v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
-  )
-  return first.filter(({ plane, name }) =>
-    rest.every(tested => tested.some(p => p.plane === plane && p.name === name)),
-  )
 }
 
 /** What this run's verdicts settled on one operation. */

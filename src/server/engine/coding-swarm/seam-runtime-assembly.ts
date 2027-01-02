@@ -257,6 +257,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
     ...(view.jarLineage ? { jarLineage: view.jarLineage } : {}),
     ...(view.jarSnapshot ? { jarSnapshot: view.jarSnapshot } : {}),
+    ...(view.derivedJws ? { derivedJws: view.derivedJws } : {}),
     ...(view.forkSession ? { forkSession: view.forkSession } : {}),
     ...(view.responseSetCookieHeaderTruncated ? { responseSetCookieHeaderTruncated: true } : {}),
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
@@ -456,6 +457,7 @@ export function createSeamSend(
         : singleHop || req.followRedirects === false
           ? { followRedirects: false }
           : {}),
+      ...(proveHop && req.authMutation ? { authMutation: req.authMutation } : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       ...(proveHop && req.discardResponseCookies ? { discardResponseCookies: true } : {}),

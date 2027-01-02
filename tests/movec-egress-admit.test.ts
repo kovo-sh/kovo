@@ -242,12 +242,12 @@ test('H-3: GraphQL read-only requires confirmed endpoints, denies method overrid
   )
 
   // 6. Request admission enforces confirmedGraphqlEndpoints
-  const strictScope = makeScope({ mode: 'ephemeral_lab', confirmedGraphqlEndpoints: ['/v2/gql'] })
+  const confirmedGraphqlEndpoints = ['/v2/gql']
   for (const [pathAndQuery, kind] of [['/graphql', 'graphql_mutation_or_unverified'], ['/v2/gql', 'graphql_readonly_query']] as const)
     assert.equal(
       classifyRequestMutation({
         origin: APP_ORIGIN, method: 'POST', pathAndQuery, headers: { 'content-type': 'application/json' }, body: readQuery,
-        confirmedGraphqlEndpoints: strictScope.confirmedGraphqlEndpoints,
+        confirmedGraphqlEndpoints,
       }).kind,
       kind,
     )
@@ -258,7 +258,8 @@ test('H-3: GraphQL read-only requires confirmed endpoints, denies method overrid
     pathAndQuery: '/v2/gql',
     headers: { 'Content-Type': 'application/json', 'content-type': 'text/plain' },
     body: readQuery,
-  }, makeAdmissionGrant({ scopePolicy: strictScope }))
+    confirmedGraphqlEndpoints,
+  }, makeAdmissionGrant({ scopePolicy: makeScope({ mode: 'ephemeral_lab' }) }))
   assert.equal(dupHdr.outcome, 'deny')
   assert.equal(dupHdr.reasonCode, 'invalid_header')
 })

@@ -101,6 +101,7 @@ export type CsrfBind = z.output<typeof csrfBindSchema>
 export const authMutationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('alg_none') }),
   z.object({ kind: z.literal('strip_signature') }),
+  z.object({ kind: z.literal('bad_sig') }),
   z.object({ kind: z.literal('expired_replay'), skewSeconds: z.number().int().min(1).max(31_536_000).optional() }),
   z.object({ kind: z.literal('rs256_to_hs256_jwks'), jwksUrl: z.string().url().max(512).optional() }),
   z.object({

@@ -11,18 +11,21 @@
  * reasoning knob, auth/billing, and tool-schema acceptance. The wire check reads the exact outbound wire body the
  * provider recorded (`ProviderOptions.record`), never a re-serialization.
  *
- * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json]
+ * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr> | --model-preset <name>]
+ *     [--json]
  *   --data-dir     Kovo data dir (default `$KOVO_DATA_DIR`, else `~/guardian-data`).
  *   --profile-filter  Test only profiles whose name, model, or endpoint contains <substr> (`selectProfilePool`
  *                  filter; a filter matching nothing fails with `no_enabled_profiles`).
+ *   --model-preset  Test the profiles of this preset of `<data-dir>/model-presets.json`, in its order, whether or not they
+ *                  are enabled in the store, which is only read. Not together with --profile-filter.
  *   --json         Print the structured report instead of the table.
  * Only the top-priority profile must pass; lower-priority rows are reported for diagnosis.
  *
  * Exit codes: 0 = PASS, 1 = canary failure (sanitized provider + status + error code printed), 2 = usage error.
  * Never prints keys, headers, request/response bodies, or free-text provider error messages.
  */
-import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { providerOptionsFor } from '../src/server/provider-runtime-policy.ts'
@@ -32,6 +35,8 @@ import {
 } from '../src/server/runtime/llm/model-settings.ts'
 import { classifyProviderFailure, provider } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
+import { registerBenchmarkProviderHooks } from './lib/benchmark-provider-hooks.ts'
+import { presetProfiles } from './lib/eval-model-custody.mts'
 import { formatPreflightResult, PREFLIGHT_SCHEMA } from './lib/script-schemas.mts'
 
 /** `--json` emits the typed envelope (`formatPreflightResult`), parsed only by `parsePreflightResult`. */
@@ -39,7 +44,7 @@ export const REPORT_SCHEMA = PREFLIGHT_SCHEMA
 /** Wall-clock deadline per profile call (the canary as a whole must answer in under a minute). */
 export const CANARY_DEADLINE_MS = 55_000
 export const USAGE =
-  'Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json]'
+  'Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr> | --model-preset <name>] [--json]'
 
 const CALL_IDS = Object.freeze(['call_canary_1', 'call_canary_2'])
 const ZERO_COST = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 })
@@ -366,10 +371,21 @@ export function resolveEnabledProfiles(dataDir, profileFilter) {
   }
 }
 
+/** Every profile of a model preset, in its order. Throws when one of them cannot be used. */
+async function resolvePresetProfiles(dataDir, presetName) {
+  const scratch = mkdtempSync(join(tmpdir(), 'preflight-canary-'))
+  try {
+    return await presetProfiles(dataDir, scratch, presetName)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 export function parseCanaryArgs(argv, env = process.env) {
   const opts = {
     dataDir: env.KOVO_DATA_DIR || join(homedir(), 'guardian-data'),
     profileFilter: null,
+    modelPreset: null,
     json: false,
     help: false,
   }
@@ -385,10 +401,27 @@ export function parseCanaryArgs(argv, env = process.env) {
       const v = argv[++i]
       if (!v || !v.trim()) throw new Error('--profile-filter requires a non-empty value')
       opts.profileFilter = v
+    } else if (a === '--model-preset') {
+      const v = argv[++i]
+      if (!v) throw new Error('--model-preset requires a value')
+      opts.modelPreset = v
     } else throw new Error(`unknown argument: ${a}`)
   }
+  if (opts.modelPreset !== null && opts.profileFilter !== null)
+    throw new Error('--model-preset and --profile-filter are mutually exclusive')
   opts.dataDir = resolve(opts.dataDir)
   return opts
+}
+
+/** A preset may name providers that refuse a request without the headers the benchmark hooks add. */
+async function runPresetCanary(dataDir, presetName, invoke) {
+  const profiles = await resolvePresetProfiles(dataDir, presetName)
+  const unregister = registerBenchmarkProviderHooks()
+  try {
+    return await runProviderCanary({ profiles, invoke })
+  } finally {
+    unregister()
+  }
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -403,11 +436,17 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     console.log(USAGE)
     return 0
   }
-  const profiles = (deps.resolveProfiles ?? resolveEnabledProfiles)(
-    opts.dataDir,
-    opts.profileFilter,
-  )
-  const rows = await runProviderCanary({ profiles, invoke: deps.invoke ?? productionInvoke() })
+  const invoke = deps.invoke ?? productionInvoke()
+  const rows =
+    opts.modelPreset === null
+      ? await runProviderCanary({
+          profiles: (deps.resolveProfiles ?? resolveEnabledProfiles)(
+            opts.dataDir,
+            opts.profileFilter,
+          ),
+          invoke,
+        })
+      : await runPresetCanary(opts.dataDir, opts.modelPreset, invoke)
   const verdict = canaryVerdict(rows)
   if (opts.json) {
     console.log(formatPreflightResult({ ...verdict, rows }))

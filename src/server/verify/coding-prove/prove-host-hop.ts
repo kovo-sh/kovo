@@ -7,6 +7,7 @@
  */
 import type { GraphqlWsEnd } from '../../boundary/transport/ws-broker.ts'
 import type { CrossSiteHostSpan } from '../../core/ports/browser-witness.ts'
+import type { HostDerivedJws } from '../../core/ports/host-derived-jws.ts'
 import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ScriptCallCapture } from './unsat-callsite-table.ts'
 
@@ -46,8 +47,8 @@ export type WriteAcceptance =
 export type KeptRequestText = 'can_be_sent' | 'credentials_masked' | 'answer_masked'
 
 /**
- * One hop's host facts, each write-once: the commit stamps the acceptance of a hop a persona sent; the jar snapshot and
- * the two `kovo.*` call facts land after it.
+ * One hop's host facts, each write-once: the commit stamps the acceptance of a hop a persona sent; the jar snapshot, the
+ * derived JWT and the two `kovo.*` call facts land after it.
  */
 export class HostHop {
   readonly #span: HostHopSpan
@@ -56,6 +57,7 @@ export class HostHop {
   #callSpan: CrossSiteHostSpan | null = null
   #callsite: ScriptCallCapture | null = null
   #jarSnapshot: RuntimeJarSnapshotHandle | null = null
+  #derivedJws: HostDerivedJws | null = null
 
   constructor(span: HostHopSpan, keptText: KeptRequestText) {
     this.#span = span
@@ -104,6 +106,15 @@ export class HostHop {
 
   stampJarSnapshot(snapshot: RuntimeJarSnapshotHandle): void {
     this.#jarSnapshot ??= snapshot
+  }
+
+  /** The JWT the broker sent in place of the persona's own one (`null`: `authMutation` changed none on this hop). */
+  get derivedJws(): HostDerivedJws | null {
+    return this.#derivedJws
+  }
+
+  stampDerivedJws(jws: HostDerivedJws): void {
+    this.#derivedJws ??= jws
   }
 }
 

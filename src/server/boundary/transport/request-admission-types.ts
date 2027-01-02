@@ -121,7 +121,10 @@ export interface AdmissionRequest {
   normalizedHeaders?: HeaderBag
   /** Optional semantic or numeric tier override for standalone evaluation. */
   tierOverride?: CapabilityTier | AdmissionTier | undefined
-  /** H-3: Optional per-request confirmed GraphQL endpoints list. */
+  /**
+   * H-3: the paths this run saw answer as GraphQL (`ConfirmedGraphqlEndpoints`), stamped by `toAdmissionRequest` and by
+   * nothing else. Only there is a read-only GraphQL `POST` a read. Absent = no path answered as GraphQL.
+   */
   confirmedGraphqlEndpoints?: readonly string[] | undefined
   /**
    * Q4: Optional run-scoped predicate returning true ONLY when the exact SHA-256 digest of a

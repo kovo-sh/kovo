@@ -476,8 +476,8 @@ export class SpecifierFolder {
     const cached = this.sources.get(rel)
     if (cached !== undefined) return cached
     let sf: ts.SourceFile | null = null
-    try {
-      const text = readFileSync(resolvePath(this.root, rel), 'utf8')
+    const text = this.readText(rel)
+    if (text !== null) {
       const kind = rel.endsWith('.tsx')
         ? ts.ScriptKind.TSX
         : /\.[cm]?ts$/.test(rel)
@@ -486,11 +486,19 @@ export class SpecifierFolder {
             ? ts.ScriptKind.JSX
             : ts.ScriptKind.JS
       sf = ts.createSourceFile(rel, text, PARSE_OPTIONS, true, kind)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
     }
     this.sources.set(rel, sf)
     return sf
+  }
+
+  /** The text of a file, null when there is none. With `statKind` all that is read of the tree: a commit's folder has its own. */
+  protected readText(rel: string): string | null {
+    try {
+      return readFileSync(resolvePath(this.root, rel), 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      return null
+    }
   }
 
   /** Drop a parsed file no later lookup is expected to need (a lookup parses it again): its tree is then collectable. */
@@ -501,16 +509,20 @@ export class SpecifierFolder {
   kindOf(rel: string): 'file' | 'dir' | null {
     const cached = this.kinds.get(rel)
     if (cached !== undefined) return cached
-    let k: 'file' | 'dir' | null = null
+    const k = this.statKind(rel)
+    this.kinds.set(rel, k)
+    return k
+  }
+
+  protected statKind(rel: string): 'file' | 'dir' | null {
     try {
       const st = statSync(resolvePath(this.root, rel))
-      k = st.isFile() ? 'file' : st.isDirectory() ? 'dir' : null
+      return st.isFile() ? 'file' : st.isDirectory() ? 'dir' : null
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
+      return null
     }
-    this.kinds.set(rel, k)
-    return k
   }
 
   /** Repo-relative path named by a specifier evaluated in `file`; `undefined` = outside the repo / bare. */

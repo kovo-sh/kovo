@@ -517,13 +517,15 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
         "process.exit(Number(process.env.FIDELITY_STUB_RC ?? '0'))\n",
     )
     writeFileSync(join(repo, 'worker', 'Dockerfile'), 'FROM scratch\n')
+    writeFileSync(join(repo, 'docker-compose.yml'), 'services: {}\n')
     writeFileSync(join(repo, 'README.md'), 'fixture\n')
     git('init', '-q', '-b', 'main')
     git('config', 'core.hooksPath', '/dev/null')
     git('add', '-A')
     git('commit', '-q', '-m', 'base')
     for (const [branch, file] of [
-      ['feat/boundary', 'worker/Dockerfile'],
+      // Starts the boundary suite alone: what goes into the worker image starts the container reuse suite as well.
+      ['feat/boundary', 'docker-compose.yml'],
       ['feat/docs', 'README.md'],
     ] as const) {
       git('checkout', '-q', '-b', branch, 'main')
@@ -592,7 +594,7 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
       red.stdout + red.stderr,
       /merge-stream: GATE_FAILED .*docker landing suites \(tests\/docker-boundary-fidelity\.test\.ts\)/,
     )
-    assert.match(red.stderr, /== merge-stream: docker boundary fidelity \(worker\/Dockerfile\)/)
+    assert.match(red.stderr, /== merge-stream: docker boundary fidelity \(docker-compose\.yml\)/)
     assert.equal(s.stubRuns(), 'require=1\n')
     const green = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '0', FAKE_IMAGE_HASH: s.freshHash })
     assert.equal(green.status, 0, green.stdout + green.stderr)
@@ -615,7 +617,7 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
     const noDocker = s.run(['feat/boundary'], { FIDELITY_STUB_RC: '0', FAKE_DOCKER_RC: '1' })
     assert.equal(noDocker.status, 75, noDocker.stdout + noDocker.stderr)
     assert.match(noDocker.stdout + noDocker.stderr, /merge-stream: GATE_UNAVAILABLE/)
-    assert.match(noDocker.stderr, /docker boundary fidelity \(worker\/Dockerfile\) on a pool node/)
+    assert.match(noDocker.stderr, /docker boundary fidelity \(docker-compose\.yml\) on a pool node/)
     assert.match(noDocker.stderr, /no Docker daemon on /)
     // A stale image (built from an older worker/ tree) attests nothing about the merged tree: notice, never a bounce.
     const stale = s.run(['feat/boundary'], {
@@ -625,7 +627,7 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
     assert.equal(stale.status, 0, stale.stdout + stale.stderr)
     assert.match(
       stale.stderr,
-      /notice — boundary diff \(worker\/Dockerfile\) but kovo-worker:v4 is stale/,
+      /notice — boundary diff \(docker-compose\.yml\) but kovo-worker:v4 is stale/,
     )
     const docs = s.run(['feat/docs'], { FIDELITY_STUB_RC: '1', FAKE_IMAGE_HASH: s.freshHash })
     assert.equal(docs.status, 0, docs.stdout + docs.stderr)

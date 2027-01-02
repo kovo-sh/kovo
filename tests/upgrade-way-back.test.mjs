@@ -84,7 +84,7 @@ test('whoever follows each line that a failed update names, word for word, keeps
   t.after(() => keep.forEach(([, kept]) => rmSync(kept, { recursive: true, force: true })))
   for (const hasOlder of [false, true]) {
     if (hasOlder) olderCopy(t, pc, form)
-    else pc.sql("UPDATE workspaces SET name = 'work of 0.0.6'")
+    else pc.sql("UPDATE workspaces SET name = 'work of 0.0.8'")
     for (const [from, to] of keep) cpSync(from, to, { recursive: true, preserveTimestamps: true })
     for (const [why, { later, cutOff = false, ...failure }] of Object.entries(failures)) {
       const about = `${why}${hasOlder ? ', and there is a copy from the update before' : ''}`
@@ -103,7 +103,7 @@ test('whoever follows each line that a failed update names, word for word, keeps
         await goesBack()
       }
       assert.equal(lookAtStore(data, form).refusal, null, `the version before opens it: ${about}`)
-      assert.equal(pc.name(), 'work of 0.0.6', about)
+      assert.equal(pc.name(), 'work of 0.0.8', about)
       for (const [to, from] of keep) {
         rmSync(to, { recursive: true, force: true })
         cpSync(from, to, { recursive: true, preserveTimestamps: true })
@@ -121,9 +121,9 @@ test('--back names the time of a copy from before the last update, what is lost,
   assert.equal(question.status, 'needs_human')
   assert.match(
     question.data.message,
-    /as it was on 2026-01-02 03:04 UTC, .* is lost .* Kovo v0\.0\.6 can open the database as it is, with nothing lost\./,
+    /as it was on 2026-01-02 03:04 UTC, .* is lost .* Kovo v0\.0\.8 can open the database as it is, with nothing lost\./,
   )
-  assert.equal(pc.name(), 'work of 0.0.6')
+  assert.equal(pc.name(), 'work of 0.0.8')
   const back = await pc.json({ back: true, yes: true })
   assert.match(back.data.message, /is as it was on 2026-01-02 03:04 UTC, before the update/)
 })
@@ -313,7 +313,7 @@ for (const [about, way] of Object.entries(WAYS_BACK))
     if (earlier) await saveKey(pc, earlier)
     if (isSecond) {
       olderCopy(t, pc, form)
-      const byForm = { [form - 1]: { kind: 'release', tag: 'v0.0.5' } }
+      const byForm = { [form - 1]: { kind: 'release', tag: 'v0.0.7' } }
       pc.writeState(pc.home, { formerServers: { from: null, byForm } })
     }
     pc.sql("UPDATE workspaces SET name = 'before'")

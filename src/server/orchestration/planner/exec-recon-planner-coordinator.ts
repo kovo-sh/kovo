@@ -9,7 +9,7 @@ import {
 import { isErr, unwrapOrThrow } from '../../core/fx/result.ts'
 import type { UnansweredTurn } from '../../runtime/agent/agent-session.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { clipHidden, hideSecrets } from '../../core/redact/hidden-text.ts'
+import { clipHidden, hiddenText, hideSecrets } from '../../core/redact/hidden-text.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import { messages } from '../../storage/schema.ts'
 import { OnStep } from '../../storage/step-machine.ts'
@@ -173,15 +173,15 @@ export function startReconCoordinatorChat(
       const cause = coordinatorFailureCause(failed, profiles, currentRunSecrets(host.storage, run))
       const why =
         failed.kind === 'over_budget'
-          ? 'What is left of this scan’s budget does not pay for an answer.'
-          : 'The coordinator could not reach the model.'
+          ? hiddenText`What is left of this scan’s budget does not pay for an answer.`
+          : hiddenText`The coordinator could not reach the model.`
       host.storage.transaction(() => {
         if (!settles(OnStep.Fail())) return
         host.storage.message(
           run.id,
           run.coordinatorId,
           'kovo',
-          `${why} Review the workflow for current progress.`,
+          hiddenText`${why} Review the workflow for current progress.`,
           next.id,
         )
         host.storage.event(

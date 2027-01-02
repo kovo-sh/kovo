@@ -3,6 +3,7 @@
 // - The key the user just typed or piped is kept at once, before the server that saves it runs.
 // - After a reinstall: a plain uninstall keeps the data of the Kovo server, and the model key is in it, so setup asks the
 //   server that runs on that data before it asks the user. The server never gives the key itself back.
+// - In the server of a Kovo from before setup (an older one, `kovo up`), while the user has said nothing about a key (`serverMayHaveKey`).
 // - One that is on this computer (`found-model-key.mjs`): in the environment, or saved by another tool.
 // - After a change of provider: the one before stays in the server, switched off, so going back to it needs no key (`model-in-use.mjs`).
 import { WAIT_COMMAND, WAIT_UNTIL_OVER } from './agent-wait.mjs'
@@ -10,8 +11,8 @@ import { findModelKey, keyEnding, keyMark } from './found-model-key.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { noteKeyLine, noteKeyRefused } from './key-line.mjs'
 import { creditWarning } from './model-credit.mjs'
-import { hasLostKey, lostKeys, lostKeysOfAll, savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
-import { keyReceived } from './model-key-state.mjs'
+import { hasLostKey, lostKeys, lostKeysOfAll, orNotSaid, savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
+import { keyReceived, noteKeyWord, serverMayHaveKey } from './model-key-state.mjs'
 import {
   aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeArgs, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
   recordedPlace, regionOf, untestedNote, wantedPlace, withoutMetWish,
@@ -116,6 +117,27 @@ async function sayLimitOfOlder(ctx, home, state, profileId, deps, say) {
   else say('Kovo could not check in which region the new AI model may run: see its settings in the dashboard.')
 }
 
+/** What setup records of a model that it did not save itself. @param {SavedModel} model */
+const recordOf = model => ({
+  ...{ profileId: model.id, profileName: model.name, model: model.model, credit: { kind: 'ok', balanceUsd: null } },
+  ...placeRecord(placeOfModel(model) ?? OPENROUTER_PLACE),
+})
+
+/**
+ * {@link keptKeyOutcome} with a key that setup has not saved. The first model in use decides; null: there is none, it is at an address that
+ * the user named, or the server does not say all of it. @type {typeof keptKeyOutcome}
+ */
+async function serverKeyOutcome(ctx, home, state, deps, say) {
+  if (!serverMayHaveKey(home, state)) return null
+  const keys = await orNotSaid(() => deps.listSavedKeys(ctx, localConnection(ctx, home)))
+  const lost = await lostKeysOfAll(ctx, home, { ...deps, listSavedKeys: async () => keys })
+  const first = (await savedModelsIfSaid(ctx, home, deps))?.find(model => model.enabled && !hasLostKey(lost, model))
+  // Asked again: another call can have said something about a key since.
+  if (!Array.isArray(keys) || placeOfModel(first) === null || !serverMayHaveKey(home, state)) return null
+  say(usesKey(placeOfModel(first), `of the AI model "${first.name}", which its server has already`, null))
+  return completed({ ...recordOf(first), source: 'kept' })
+}
+
 /**
  * The key step's outcome when the server still has the key an earlier install saved; null when it is gone (the data was deleted, the
  * user removed the key, or a power cut took it) or its provider refuses it.
@@ -123,7 +145,7 @@ async function sayLimitOfOlder(ctx, home, state, profileId, deps, say) {
  * @param {import('./model-in-use.mjs').ModelPorts} deps @param {(text: string) => void} say
  */
 export async function keptKeyOutcome(ctx, home, state, deps, say) {
-  if (state.keptKey === undefined) return null
+  if (state.keptKey === undefined) return serverKeyOutcome(ctx, home, state, deps, say)
   // One at an address the user named in the dashboard is not setup's to judge.
   const lost = await lostKeysOfAll(ctx, home, deps)
   const models = await savedModels(ctx, home, deps)
@@ -134,11 +156,7 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
   const other = usable.find(model => placeOfModel(model)?.provider === wanted) ?? usable[0]
   if (other === undefined) return null
   // Another one was added in the dashboard since: nothing is known about its credit.
-  const added = {
-    ...{ profileId: other.id, profileName: other.name, model: other.model, credit: { kind: 'ok', balanceUsd: null } },
-    ...placeRecord(placeOfModel(other) ?? OPENROUTER_PLACE),
-  }
-  const details = same ? state.keptKey : added
+  const details = same ? state.keptKey : recordOf(other)
   if (!same) sayLostLimit(models, other, state, say)
   say(usesKey(recordedPlace(details), 'that an earlier install saved', details.credit))
   return completed({ ...details, source: 'kept' })
@@ -409,7 +427,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   const declines = flags['found-key'] === 'no'
   const another = declines || (Boolean(flags['model-key']) && state.steps.model_key.status === 'done')
   const chosen = state.modelProvider !== undefined
-  let kept = state.keptKey !== undefined && !chosen && !flags['model-key'] && !declines
+  let kept = !chosen && !flags['model-key'] && !declines
   // Only a server with data of before can have a model there.
   const hasModels = isPassed(state.steps.model_key) || state.keptKey !== undefined
   if ((chosen || flags['model-region'] !== undefined) && hasModels && sink === 'save' && !signedIn && !another) {
@@ -420,20 +438,21 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   const look = async () => {
     if (signedIn) return { kind: 'none' }
     const { passedKeys: passed = [] } = loadSetupState(home, ctx.now())
-    return keyThere(ctx, state, deps, { passed, kept, asks: !inChat, isGone })
+    return keyThere(ctx, state, deps, { passed, kept: kept && serverMayHaveKey(home, state), asks: !inChat, isGone })
   }
   // The key a `--found-key yes` is about: the one of the last question, else the first that needs a yes. Never a second one.
   let agreed = loadSetupState(home, ctx.now()).askedKey
   if (flags['found-key'] !== undefined) {
-    // A yes also takes back an earlier no to that key; a no is also about the kept key.
+    // A yes also takes back an earlier no to that key; a no is also about the kept key, and about the one in use.
     const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
     // Without the kept key nothing else would say that the user has chosen its provider.
     const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: wantedPlace(state) }
     // The server still has that key, and uses it until there is another.
-    const declinedKeyPlace = keptKey === undefined ? undefined : recordedPlace(keptKey)
+    const refused = keptKey ?? rest.steps.model_key.details
+    const declinedKeyPlace = refused === undefined ? undefined : recordedPlace(refused)
     const declined = declinedKeyPlace === undefined
       ? rest
-      : withUsedModel({ ...rest, declinedKeyPlace }, declinedKeyPlace.provider, String(keptKey?.profileId))
+      : withUsedModel({ ...rest, declinedKeyPlace }, declinedKeyPlace.provider, String(refused?.profileId))
     if (declines) saveSetupState(home, { ...choice, ...declined, ...(passedKeys === undefined ? {} : { passedKeys }) })
     else {
       const stillPassed = passedAfterYes({ passedKeys, askedKey: agreed })
@@ -442,8 +461,11 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   }
   let found = await look()
   for (; declines && 'key' in found; found = await look()) passOver(ctx, home, found.key)
-  if (found.kind !== 'kept') show(modelKeySource(home, flags, found))
-  for (; found.kind !== 'none'; found = await look()) {
+  for (; ; found = await look()) {
+    // Another key, a question or a link comes before the key of the server, in later calls too.
+    if (found.kind !== 'kept') noteKeyWord(home)
+    if (found.kind !== 'kept') show(modelKeySource(home, flags, found))
+    if (found.kind === 'none') break
     if (found.kind === 'kept') {
       if (sink === 'stage') return { kind: 'once_kovo_runs' }
       const outcome = await keptKeyOutcome(ctx, home, state, deps, say)

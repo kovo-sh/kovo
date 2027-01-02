@@ -204,10 +204,19 @@ describe('boundary WireTap -> Operation Ledger', () => {
 
   test('Apollo APQ: hash-only Tier-1 request is negotiated locally, full read re-send is sent, mutation re-send is denied + recorded', async () => {
     const runId = `run-${randomUUID()}`
-    const { broker, calls } = wireBroker()
-    // A verified GraphQL read is a POST: the real broker admits it at Tier 1 only under a host-confirmed read-only contract.
-    const scopePolicy: ScopePolicy = { mode: 'ephemeral_lab', targetOrigins: [APP, API], confirmedGraphqlEndpoints: ['/graphql'] }
+    const { broker, calls } = wireBroker('{"data":{"__typename":"Query"}}')
+    const scopePolicy: ScopePolicy = { mode: 'ephemeral_lab', targetOrigins: [APP, API] }
     const { site } = makeSite({ runId, broker, scopePolicy })
+    // A verified GraphQL read is a POST: the real broker admits it at Tier 1 only once the path answered this run as GraphQL.
+    await broker.executeHttp(
+      {
+        ...{ origin: API, method: 'GET', pathAndQuery: '/graphql?query=%7B__typename%7D', runId },
+        ...{ hopCustody: 'shared_explore', egress: { plane: 'script_http', roundId: null } },
+      },
+      site.grant,
+      AbortSignal.timeout(5_000),
+    )
+    assert.equal(calls.splice(0).length, 1)
     const query = 'query Feed { feed { id title } }'
     const hash = sha256(query)
     const ext = { persistedQuery: { version: 1, sha256Hash: hash } }
@@ -218,7 +227,6 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.equal(calls.length, 0, 'hash-only APQ is never sent blind')
 
     const resend = await tap(site, { url: `${API}/graphql`, method: 'POST', headers, body: JSON.stringify({ query, operationName: 'Feed', variables: {}, extensions: ext }) })
-    console.error("DBG", JSON.stringify(operationLedgerForRun(runId).snapshot().rows.map(r => [r.disposition, r.denyReason, r.source])))
     assert.equal(resend.fulfilled?.status, 200)
     assert.equal(calls.length, 1)
 

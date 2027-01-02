@@ -4,6 +4,7 @@
  */
 import type { ChainStepStatus } from '../../step-status.ts'
 import { type AnyOf, events, ignore, machine, states } from '../interlock/machine.ts'
+import { hiddenText, type HiddenText } from '../core/redact/hidden-text.ts'
 import { assertNever } from '../run-status.ts'
 
 export const Step = states('storage.step.Step', {
@@ -38,13 +39,12 @@ export type NoStep = (typeof NoStep)[keyof typeof NoStep]
 
 /** What the operator reads under a follow-up that closes before the model has answered it. */
 export const UNANSWERED_BECAUSE: Readonly<
-  Record<Exclude<OnStep['kind'], 'Answer' | 'Fail'>, string>
+  Record<Exclude<OnStep['kind'], 'Answer' | 'Fail'>, HiddenText>
 > = {
-  Cancel: 'You canceled this follow-up. The model does not answer it.',
-  ReviseGoal:
-    'The goal changed before the model answered this follow-up. Send it again if you still need it.',
-  RevokeScope: 'The host of this follow-up left the approved scope before the model answered it.',
-  RunEnded: 'The run ended before the model answered this follow-up.',
+  Cancel: hiddenText`You canceled this follow-up. The model does not answer it.`,
+  ReviseGoal: hiddenText`The goal changed before the model answered this follow-up. Send it again if you still need it.`,
+  RevokeScope: hiddenText`The host of this follow-up left the approved scope before the model answered it.`,
+  RunEnded: hiddenText`The run ended before the model answered this follow-up.`,
 }
 
 const over = {
