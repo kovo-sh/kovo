@@ -98,7 +98,10 @@ async function scanToItsEnd(t: TestContext, refused: Refused) {
 const FINISHED = { run: 'complete', isPartial: false, ended: 'completed', failures: 0 }
 
 test('a finished scan is not reported as partial and failed because its last log write was refused', async t => {
-  const { seen, unstored } = await scanToItsEnd(t, { event: 'v9.option7.completed', savedList: false })
+  const { seen, unstored } = await scanToItsEnd(t, {
+    event: 'v9.option7.completed',
+    savedList: false,
+  })
   assert.deepEqual(seen, FINISHED)
   assert.equal(unstored, 1, 'the store counted the refusal, for the report to name')
 })
