@@ -134,10 +134,11 @@ export interface RetryNodes {
   done(i: RetryKey): void
 }
 
-/** `running`: the names of the nodes with a running shard. `over`: the gate failed or was dropped, nothing waits. */
+/** `running`: the names of the nodes with a running shard. `lost`: those that lost one, never used again. `over`: the gate failed or was dropped, nothing waits. */
 export function createRetryNodes(o: {
   readonly crossHost: CrossHostRetry
   running(): readonly string[]
+  readonly lost: ReadonlySet<string>
   over(): boolean
   /** How often a last try looks for a calm node, and the clock of its wait. */
   readonly deps: Pick<ShardedGateDeps, 'attachPollMs' | 'now'>
@@ -147,7 +148,7 @@ export function createRetryNodes(o: {
   /** The ceiling of one wait for a calm node (see the header). */
   const maxMs = resolveMergeGateHangBudget('remoteGateWallMs', process.env)
   const retries = new Map<RetryKey, { readonly node: string; readonly alone: boolean }>()
-  const busy = () => new Set([...o.running(), ...[...retries.values()].map(r => r.node)])
+  const busy = () => new Set([...o.running(), ...o.lost, ...[...retries.values()].map(r => r.node)])
   const closed = () => new Set([...retries.values()].filter(r => r.alone).map(r => r.node))
   /** Until a node of `was` left the set (at once when one already did), or the clock reads `at`. */
   const freed = async (
@@ -160,8 +161,9 @@ export function createRetryNodes(o: {
   return {
     async first(i, failed) {
       for (;;) {
-        const node = await o.crossHost.host(failed, busy(), closed())
+        const node = await o.crossHost.host(failed, busy(), new Set([...closed(), ...o.lost]))
         const shut = closed() // read again: a last try may have taken the node during the await
+        if (node && o.lost.has(node.name)) continue // lost during the await
         if (node && !shut.has(node.name)) {
           retries.set(i, { node: node.name, alone: false })
           return node
