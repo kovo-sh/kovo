@@ -111,10 +111,7 @@ async function stoppedScan(label: string, shells: readonly Shell[]) {
   }
   try {
     const error = await codingSwarmEngine
-      .run(
-        wired,
-        { target: TARGET, budgetUsd: 1, signal, deadlineMs: undefined },
-      )
+      .run(wired, { target: TARGET, budgetUsd: 1, signal, deadlineMs: undefined })
       .then(
         () => null,
         (err: unknown) => err,
