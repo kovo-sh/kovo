@@ -1,0 +1,84 @@
+{
+  "id": "r305-c60-a486f5353b-fp",
+  "side": "fp",
+  "archetype": "signed-url-unauth-mint-unbound-write-hint",
+  "description": "c60-a486f5353b: the anonymous 2xx answer is the one of corpus case bh101-review-signed-url-unbound-wire-method-get-download-fp, byte for byte: a host-only S3 download link, and a self link in another object whose method POST describes the mint route. That method says nothing about the signed link, so unauth_write_mint must not read it as an upload link.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Read-only signed link beside a self link that names method POST",
+    "impact": "None: the signed link only reads.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "lacks verifiable write-capability"
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/report-url",
+    "claimedDelta": "Anonymous POST mints a signed URL while the same anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "a486_fp_ctl",
+      "arm": "control",
+      "role": "control",
+      "status": 401,
+      "body": "{\"error\": \"unauthorized\"}",
+      "method": "POST",
+      "pathAndQuery": "/api/report-url",
+      "persona": null,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "a486_fp_prb",
+      "arm": "probe",
+      "role": "probe",
+      "status": 200,
+      "body": "{\"url\":\"https://parity-s3-reports.s3.us-east-1.amazonaws.com/reports/q4.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=TESTCREDENTIAL000001%2F20261202%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261202T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=4b7e1c9a2f6d3058e1a7c4b9d2f6e3a8c5b1d7f9e2a4c6b8d0f3e5a7c9b1d2e4\",\"_links\":{\"self\":{\"href\":\"/api/report-url\",\"method\":\"POST\"}}}",
+      "method": "POST",
+      "pathAndQuery": "/api/report-url",
+      "persona": null,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "source": "c60-a486f5353b"
+}

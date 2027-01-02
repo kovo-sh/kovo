@@ -256,8 +256,8 @@ function ambiguityKindOf(
 export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedCloudUrlExtraction {
   const candidates: string[] = []
   const seen = new Set<string>()
-  let hasWriteEnvelopeHint = false
-  let writeHintReason: string | null = null
+  // c60-a486f5353b: a write hint speaks only for the signed URLs its own JSON object holds as direct string values.
+  const writeHints = new Map<string, string>()
 
   // c60-b99f315dd5: lossless walk. A candidate, array-item or depth ceiling silently drops URLs, and the
   // unauth_write_mint clean-control veto would then read "zero URLs extracted" as a clean negative control (fail-open).
@@ -268,11 +268,11 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     seen.add(trimmed)
     candidates.push(trimmed)
   }
-  const pushStringCandidates = (val: string) => {
-    if (!hasHttpsScheme(val)) return
+  const stringCandidates = (val: string): string[] => {
+    if (!hasHttpsScheme(val)) return []
     // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
-    if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
-    for (const url of httpsCandidates(val)) pushCandidate(url)
+    const whole = val.trimStart().toLowerCase().startsWith('https://') ? [val.trim()] : []
+    return [...whole, ...httpsCandidates(val)]
   }
 
   for (const [k, v] of Object.entries(exchange.responseHeaders ?? {})) {
@@ -286,7 +286,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     const val = pending.pop()
     if (val === null || val === undefined) continue
     if (typeof val === 'string') {
-      pushStringCandidates(val)
+      stringCandidates(val).forEach(pushCandidate)
       continue
     }
     if (Array.isArray(val)) {
@@ -295,16 +295,17 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     }
     if (typeof val !== 'object') continue
     const deferred: unknown[] = []
+    let objectHint: string | null = null
+    const held: Array<{ readonly value: string; readonly ownHint: string | null }> = []
     for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
       const lk = k.toLowerCase()
       if (typeof child === 'string') {
         // Key-context write hints are read here; the string's URL candidates are collected in preorder below.
         if (/^(?:method|http_?method|verb)$/i.test(lk) && /^(?:PUT|POST)$/i.test(child.trim())) {
-          hasWriteEnvelopeHint = true
-          writeHintReason = `response_method:${child.trim().toUpperCase()}`
-        } else if (/(?:upload|put|write)_?url/i.test(lk) && hasHttpsScheme(child)) {
-          hasWriteEnvelopeHint = true
-          writeHintReason = `response_field:${k}`
+          objectHint = `response_method:${child.trim().toUpperCase()}`
+        } else {
+          const namesUpload = /(?:upload|put|write)_?url/i.test(lk)
+          held.push({ value: child, ownHint: namesUpload ? `response_field:${k}` : null })
         }
       } else if (lk === 'fields' && child && typeof child === 'object' && !Array.isArray(child)) {
         // S3 presigned POST policy envelope
@@ -315,12 +316,15 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
           Object.hasOwn(fObj, 'X-Amz-Signature') ||
           Object.hasOwn(fObj, 'x-amz-signature')
         ) {
-          hasWriteEnvelopeHint = true
-          writeHintReason = 's3_presigned_post_fields'
+          objectHint = 's3_presigned_post_fields'
         }
       }
       // A member name is response text too: escaped (`https:\/\/`), only its decoded reading shows the URL it holds.
       deferred.push(k, child)
+    }
+    for (const { value, ownHint } of held) {
+      const hint = ownHint ?? objectHint
+      if (hint !== null) for (const url of stringCandidates(value)) writeHints.set(url, hint)
     }
     for (let i = deferred.length - 1; i >= 0; i--) pending.push(deferred[i])
   }
@@ -328,7 +332,8 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     for (const url of httpsCandidates(response.text)) pushCandidate(url)
   }
 
-  const urls: ParsedSignedCloudUrl[] = []
+  const signedUrls: ParsedSignedCloudUrl[] = []
+  const hintOf = new Map<string, string>()
   const ambiguousKeyUrls: string[] = []
   const ambiguousKinds = new Set<SignedCloudUrlAmbiguityKind>()
   const seenUrls = new Set<string>()
@@ -336,14 +341,21 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     const reading = readSignedCloudUrl(raw)
     if (reading.kind === 'not_signed') continue
     const rawUrl = reading.kind === 'signed' ? reading.url.rawUrl : reading.rawUrl
+    const hint = writeHints.get(raw)
+    if (hint !== undefined) hintOf.set(rawUrl, hint)
     if (seenUrls.has(rawUrl)) continue
     seenUrls.add(rawUrl)
-    if (reading.kind === 'signed') urls.push(reading.url)
+    if (reading.kind === 'signed') signedUrls.push(reading.url)
     else {
       ambiguousKeyUrls.push(rawUrl)
       ambiguousKinds.add(ambiguityKindOf(reading))
     }
   }
+  const urls = signedUrls.map(u => ({
+    ...u,
+    writeReason: u.writeReason ?? hintOf.get(u.rawUrl) ?? null,
+  }))
+  const writeHintReason = urls.find(u => hintOf.has(u.rawUrl))?.writeReason ?? null
   // R3-05: a signed URL only the decoded text shows (JSON held in a string, NDJSON, script or HTML text), or one another
   // response header carries (`Link`, a custom field), is still in the response. Its exact spelling is a guess, so it is
   // never evidence, but an arm holding one is never clean: fail closed. An apostrophe either ends a URL or is a legal
@@ -369,7 +381,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     urls,
     ambiguousKeyUrls,
     ambiguousKinds: [...ambiguousKinds],
-    hasWriteEnvelopeHint,
+    hasWriteEnvelopeHint: writeHintReason !== null,
     writeHintReason,
   }
 }
