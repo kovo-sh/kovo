@@ -36,9 +36,11 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
+  renamedRedirectOf,
   reviewerFactsOf,
   reviewerIdentityReadsOf,
   type CaseBody,
+  type CrossSiteRedirectFacts,
   type ShownSlot,
   type MintedReachRefs,
   type PriorAccountAccess,
@@ -154,6 +156,8 @@ export interface DefenseCaseDoc extends OmittedExchangeCatalog {
   readonly gatedCredential: CaseGatedCredential
   /** Present only where the effect under review is a read that a credential issued by the probe opened. */
   readonly mintedReach?: CaseMintedReach
+  /** Present only where the effect under review is the open redirect of a cross-site round. */
+  readonly crossSiteRedirect?: CrossSiteRedirectFacts<CaseReadAnswer>
   /** Route template of the parent collection the host chose not to read as the actor; absent: it skipped none. */
   readonly unfetchedListing?: string
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
@@ -699,7 +703,8 @@ function caseDocOf(
           }),
     }
   }
-  const { storedExecution: ran } = reviewed
+  const { storedExecution: ran, crossSiteRedirect: turned } = reviewed
+  const urlOf = (url: string): string => redactedUrlOf(url, secrets)
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
   const tokensOf = (ids: readonly string[]): readonly string[] => {
     const included = new Set(ids)
@@ -781,6 +786,7 @@ function caseDocOf(
     mintedCredential: mintedCredentialOf(),
     gatedCredential: gatedCredentialRowOf(reviewed.gatedCredential),
     ...(reached === null ? {} : { mintedReach: mintedReachOf(reached) }),
+    ...(turned === null ? {} : { crossSiteRedirect: renamedRedirectOf(turned, answerOf, urlOf) }),
     ...(reviewed.unfetchedListing === null
       ? {}
       : { unfetchedListing: redact(reviewed.unfetchedListing, secrets) }),
