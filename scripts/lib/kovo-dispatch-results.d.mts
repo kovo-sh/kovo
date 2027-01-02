@@ -33,6 +33,8 @@ export declare class KovoDispatchUsageError extends Error {}
 export declare const ABORT_EXIT_CODE: number
 export declare const MERGE_REMOTE_GATE: string
 export declare function buildMergeCommand(branch: string): string[]
+/** The `DONE` line and one `STREAM | MODE | ... | LOG` row per settled job. */
+export declare function formatSummary(rows: readonly object[], exitCode: number): string
 export declare function finalExitCode(exits: readonly number[]): number
 export declare function readOr<F extends string | null>(
   path: string | null | undefined,
