@@ -693,7 +693,8 @@ export async function observedVisitOf(
       const { documentLoad, startedAtMs, endedAtMs, attestation, hydration } = visit
       const served = documentLoad.status >= 200 && documentLoad.status < 300
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
-      if (!served || !onPage(documentLoad.finalUrl)) return { kind: 'unrun', reason: 'document_off_page' }
+      if (!served || !onPage(documentLoad.finalUrl))
+        return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
       const finalPageUrl = visit.finalUrl
       const facts = { persona, url, documentLoad, startedAtMs, endedAtMs, finalPageUrl }

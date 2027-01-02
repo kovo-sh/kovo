@@ -19,7 +19,8 @@ import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.t
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
 const CASE = 'r305-browser-path-input-twin-fp'
-const SHELL = '<!doctype html><html><body><main></main><script src="/app.js"></script></body></html>'
+const SHELL =
+  '<!doctype html><html><body><main></main><script src="/app.js"></script></body></html>'
 const INPUT = `%3Cimg%20onerror%3D${SINK_NONCE}%3E`
 const UNCONTROLLED = 'causal_boundary_uncontrolled'
 const OFF_PAGE = 'clean_twin_not_same_page'
@@ -138,8 +139,14 @@ const PINS: readonly Pin[] = [
 ]
 
 describe('browser_sink: the clean twin of an input in one path segment', () => {
-  for (const pin of PINS)
-    test(`${pin.side.toUpperCase()} ${pin.id}`, () => {
+  for (const pin of PINS.filter(p => p.side === 'tp'))
+    test(`TP twin: ${pin.id}`, () => {
+      const r = kernel.evaluateCausalProof(pin.request)
+      assert.equal(r.ok, true, JSON.stringify(r))
+    })
+
+  for (const pin of PINS.filter(p => p.side === 'fp'))
+    test(`FP ${pin.id}`, () => {
       const r = kernel.evaluateCausalProof(pin.request)
       assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
       if (r.ok || pin.expected.confirmed) return
